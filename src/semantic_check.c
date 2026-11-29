@@ -41,6 +41,11 @@ typedef struct LoopControl {
     size_t count, bindings, places, scopes;
 } LoopControl;
 
+typedef struct {
+    const NLFunctionBody *body; /* borrowed from the active registration */
+    NLSourceSpan span;          /* relative to the retained body source */
+} GuardedNarrowingFailure;
+
 typedef struct Check {
     NLCheckedFragment *origin_root, *origin_invocation;
     NLCheckedNodeId origin_call;
@@ -93,6 +98,7 @@ typedef struct Check {
     NLValueId custody_recovered, custody_saved;
     NLCheckStatus status;
     NLCheckDiagnostic diagnostic;
+    GuardedNarrowingFailure narrowing_failure;
 } Check;
 
 static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
@@ -115,6 +121,7 @@ static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
     check->status = status;
     check->diagnostic = (NLCheckDiagnostic){
         {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0}, span};
+    check->narrowing_failure = (GuardedNarrowingFailure){0};
 }
 
 static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
@@ -2148,9 +2155,16 @@ static NLCheckedNodeId local_conversion(Check *check,
         !nl_guarded_usize_same_current(check->guard_entry, check->context,
                                        formal) ||
         !guarded_u8_site(check, syntax)) {
+        const NLFunctionEntry *fn =
+            check->definition && check->status == NL_CHECK_OK
+                ? local_scalar_function(check)
+                : NULL;
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "NUMERIC-CONVERSION-PRECISION",
              "narrowing needs the same current formal on its proven true edge");
+        if (fn && fn->body && fn->body->source == check->source)
+            check->narrowing_failure =
+                (GuardedNarrowingFailure){fn->body, syntax->span};
         return 0;
     }
     /* Both arms are checked even for a concrete replay of a call. The guard
@@ -5208,11 +5222,13 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     nl_h_origin_take_body(caller->artifact, body.artifact, call_id, count);
     return true;
 failure:
-    /* Report a body diagnostic at the CALL site. The detailed definition
-     * diagnostic has already been checked against its own source at
-     * registration. */
-    fail(caller, body.status, call_span, body.diagnostic.diagnostic.code,
-         body.diagnostic.diagnostic.message);
+    /* Keep the call span as the fallback. Unit registration can recover an
+     * exact guarded-narrowing span from a retained same-input body. */
+    if (caller->status == NL_CHECK_OK) {
+        fail(caller, body.status, call_span, body.diagnostic.diagnostic.code,
+             body.diagnostic.diagnostic.message);
+        caller->narrowing_failure = body.narrowing_failure;
+    }
     nl_checked_destroy(body.artifact);
     return false;
 }
@@ -5889,6 +5905,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (branch.status != NL_CHECK_OK) {
             check->status = branch.status;
             check->diagnostic = branch.diagnostic;
+            check->narrowing_failure = branch.narrowing_failure;
         }
         if (branch.artifact != NULL)
             nl_checked_destroy(branch.artifact);
@@ -12544,6 +12561,7 @@ static bool check_definition(Check *registration, size_t function_id)
 failure:
     registration->status = definition.status;
     registration->diagnostic = definition.diagnostic;
+    registration->narrowing_failure = definition.narrowing_failure;
     nl_checked_destroy(definition.artifact);
     nl_semantic_destroy(definition.context);
     return false;
@@ -12638,6 +12656,38 @@ typedef struct {
     /* Names owned by this collection until copied into a durable body. */
     NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
 } FunctionDeclaration;
+
+static bool guarded_narrowing_unit_span(Check *check,
+                                        const FunctionDeclaration *declarations,
+                                        size_t total, size_t input)
+{
+    const GuardedNarrowingFailure failure = check->narrowing_failure;
+    if (!failure.body || failure.span.start_byte == failure.span.end_byte)
+        return false;
+    for (size_t i = 0; i < total; ++i) {
+        const FunctionDeclaration *d = &declarations[i];
+        if (d->input != input ||
+            check->context->functions[d->function - 1].body != failure.body)
+            continue;
+        const NLSource *original = nl_syntax_tree_source(d->tree);
+        const NLSource *retained = failure.body->source;
+        const NLSourceSpan block =
+            nl_syntax_node_view(d->syntax->data.function.body)->span;
+        NLSourceView declared, checked;
+        if (!nl_source_span_valid(retained, failure.span) ||
+            !nl_source_view(original, block, &declared) ||
+            nl_source_length(retained) != declared.length ||
+            !nl_source_view(retained, (NLSourceSpan){0, declared.length},
+                            &checked) ||
+            memcmp(declared.bytes, checked.bytes, checked.length) != 0)
+            return false;
+        check->diagnostic.span =
+            (NLSourceSpan){block.start_byte + failure.span.start_byte,
+                           block.start_byte + failure.span.end_byte};
+        return true;
+    }
+    return false;
+}
 
 static int declaration_order(const void *a, const void *b)
 {
@@ -13100,11 +13150,14 @@ register_function_unit(NLSemanticContext *context,
                 continue;
             input = d->input;
             if (!check_definition(&check, d->function)) {
-                const size_t start =
-                    nl_syntax_node_view(d->syntax->data.function.body)
-                        ->span.start_byte;
-                check.diagnostic.span.start_byte += start;
-                check.diagnostic.span.end_byte += start;
+                if (!guarded_narrowing_unit_span(&check, declarations, total,
+                                                 input)) {
+                    const size_t start =
+                        nl_syntax_node_view(d->syntax->data.function.body)
+                            ->span.start_byte;
+                    check.diagnostic.span.start_byte += start;
+                    check.diagnostic.span.end_byte += start;
+                }
                 goto failure;
             }
         }
