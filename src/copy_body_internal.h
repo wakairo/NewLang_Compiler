@@ -127,6 +127,10 @@ bool nl_copy_body_local_contents(const NLCheckedFragment *, NLCheckedNodeId,
                                  NLCopyLocalCall *);
 NLCheckStatus nl_copy_body_local_validate(const NLCheckedFragment *,
                                           NLCheckedNodeId);
+/* The C17 consumer can also replay a callee-local field read as its result. */
+NLCheckStatus nl_copy_body_c17_validate(const NLCheckedFragment *,
+                                        NLCheckedNodeId,
+                                        const NLCopyBodyView *);
 /* Called after the current relation authenticates current signature origins.
  * Consumes this same Copy entry/caller seal; never calls a current validator.
  */
