@@ -2890,8 +2890,8 @@ static bool octet_decoder_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
     const NLSemanticContext *c = nl_checked_context(f);
     const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
-    if (!call || call->first_argument >= id)
-        return false;
+    /* CHECK reserves the call node before filling its argument. Use the
+     * registered linkage and the actual's preceding declaration instead. */
     const NLSymbolId formal =
         nl_scalar_invocation_formal_at(f, id, c, byte, p->u8);
     if (!formal || !octet_byte_copy(f, call->first_argument, 0) ||
