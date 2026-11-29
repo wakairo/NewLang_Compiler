@@ -63,7 +63,7 @@ def direct_counts():
            oracle(4, 0, 173))
 
 
-def negatives():
+def named_control():
     seed = source(3, 0, NARROWING["direct"])
     writer = """fn exchange_mode(destination: ref<write,u8>, requested: u8) -> u8 {
     let displaced = replace(destination, requested);
@@ -73,6 +73,11 @@ def negatives():
 """
     alternate = seed.replace("fn main()", writer + "fn main()").replace(
         "replace(writer, incoming)", "exchange_mode(writer, incoming)")
+    return "registered-late", alternate, oracle(3, 0, 192)
+
+
+def negatives():
+    seed = source(3, 0, NARROWING["direct"])
     rejects = {
         "equal-literal-update": seed.replace("replace(writer, incoming)", "replace(writer, u8(192))"),
         "equal-literal-old": seed.replace("let old_again = old;", "let old_again = u8(11);"),
@@ -84,7 +89,6 @@ def negatives():
             "    let another = loan_write(original@mode) { |writer| replace(writer, incoming) };\n"
             "    let updated = original@mode;"),
         "early-computed": source(3, 0, NARROWING["direct"], early=True),
-        "registered-late": alternate,
     }
     for name, text in rejects.items():
         yield name, text, (3, 3, "P3-UNKNOWN-CALLEE")

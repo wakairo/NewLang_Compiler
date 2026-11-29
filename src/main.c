@@ -2829,8 +2829,8 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
                     call->results[0].value ==
                         nl_checked_node_view(body, returned)->results[0].value;
         }
-        /* Stateful internal returns require the new issuer-owned temporal
-         * certificate. Do not widen the separate foreign export contract. */
+        /* Borrow the retained Copy history for internal calls. The foreign
+         * export profile keeps its separate scalar-body gate. */
         NLCopyBodyParameters parameters;
         const bool write_formals =
             nl_checked_copy_body_parameters(fragment, id, &parameters);
@@ -2839,8 +2839,16 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
             body->copy_body->readonly_parameter == parameter;
         if (!composed && temporal && !program->u8_export &&
             (parameter == 0 || write_formals || readonly_formal)) {
+            const NLSemanticContext *context = nl_checked_context(fragment);
+            const bool direct =
+                program->scalar_depth == 1 && !parameter &&
+                program->entry_function &&
+                program->entry_function <= context->function_count &&
+                fragment->body_owner ==
+                    context->functions[program->entry_function - 1].body;
             const NLCheckStatus status =
-                nl_checked_copy_body_validate(fragment, id, &proof);
+                direct ? nl_copy_body_c17_validate(fragment, id, &proof)
+                       : nl_checked_copy_body_validate(fragment, id, &proof);
             if (status == NL_CHECK_OUT_OF_MEMORY ||
                 status == NL_CHECK_RESOURCE_LIMIT)
                 program->copy_body_status = status;

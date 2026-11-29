@@ -997,7 +997,7 @@ typedef struct {
     NLSemanticPlaceView *model;
     NLSymbolId *bound;
     size_t events, depth;
-    NLCheckedNodeId policy_selection, policy_call;
+    NLCheckedNodeId policy_selection, policy_call, return_operand;
     NLTypeId u8;
     NLCheckStatus status;
     bool current_seen;
@@ -1539,6 +1539,8 @@ static bool expression(Replay *r, NLCheckedNodeId id,
              n->returned.value == r->proof->view.result.value &&
              n->returned.value ==
                  r->f->nodes[n->initializer - 1].results[0].value;
+        if (ok)
+            r->return_operand = n->initializer;
         break;
     default:
         break;
@@ -1907,13 +1909,89 @@ bool nl_copy_body_readonly_valid(const NLCheckedFragment *f)
            call && readonly_entry(p, p->caller, call);
 }
 
+/* The ordered replay has already checked initialization, both current
+ * fields and all Copy uses. Trace the actual result to a read of that
+ * original using the same binding map and the issued read events. */
+static bool read_field_result(const Replay *r, const NLCheckedNodeView *root,
+                              const NLSemanticContext *caller)
+{
+    const NLCopyBodyProof *p = r->proof;
+    const CopyEvent *init = p->first;
+    if (p->formal_write || p->readonly_parameter || p->readonly_local ||
+        p->current_loop || p->current_call || !init ||
+        init->view.kind != NL_COPY_BODY_INITIALIZE ||
+        !nl_h_custody_is_body(p->caller) || !nl_h_custody_is_body(r->f))
+        return false;
+    const NLControlExits *exits = nl_checked_control_exits(r->f);
+    NLCheckedNodeId id = root->tail;
+    if (root->terminates) {
+        const NLControlExitView *edge = nl_control_exit_view(exits, 0);
+        if (root->tail || root->result_count || !r->return_operand ||
+            root->returned.type != r->u8 ||
+            root->returned.value != p->view.result.value ||
+            nl_control_exits_count(exits) != 1 || !edge ||
+            edge->kind != NL_EXIT_RETURN || !edge->target ||
+            edge->target != r->f->function_target || !edge->state ||
+            edge->count != 1 || edge->values[0].type != r->u8 ||
+            edge->values[0].value != p->view.result.value)
+            return false;
+        id = r->return_operand;
+    } else if (nl_control_exits_count(exits)) {
+        return false;
+    }
+    const NLCheckedNodeView *n = nl_checked_node_view(r->f, id);
+    while (n && n->kind == NL_CHECKED_IDENTIFIER) {
+        if (!n->symbol || n->symbol > p->exit->binding_count)
+            return false;
+        const NLCheckedNodeView *binding =
+            nl_checked_node_view(r->f, r->bound[n->symbol]);
+        if (!binding || binding->initializer >= id)
+            return false;
+        id = binding->initializer;
+        n = nl_checked_node_view(r->f, id);
+    }
+    if (!n || n->kind != NL_CHECKED_FIELD_READ ||
+        n->value_use != NL_VALUE_COPIED)
+        return false;
+    bool issued = false;
+    for (const CopyEvent *e = init->next; e; e = e->next) {
+        if (e->view.kind != NL_COPY_BODY_READ ||
+            e->view.field.parent != init->view.field.parent ||
+            e->view.field.base != init->view.binding)
+            return false;
+        issued |= e->view.node == id && e->view.result == n->results[0].value;
+    }
+    if (!issued)
+        return false;
+    /* Teardown ends the same original and both children. The dependency-free
+     * scalar result itself remains valid in the caller. */
+    const NLPlaceId places[] = {init->view.field.parent,
+                                init->post[0].fixed_fields[0],
+                                init->post[0].fixed_fields[1]};
+    for (size_t i = 0; i < 3; ++i) {
+        NLSemanticPlaceView ended;
+        if (!nl_semantic_place_view(caller, places[i], &ended) || ended.live ||
+            ended.current_fact || ended.current_value ||
+            ended.incarnation != init->post[i].incarnation)
+            return false;
+    }
+    return true;
+}
+
+typedef enum {
+    COPY_REPLAY_CHANGE,
+    COPY_REPLAY_POLICY,
+    COPY_REPLAY_C17
+} CopyReplay;
+
 static NLCheckStatus copy_body_validate(const NLCheckedFragment *caller,
                                         NLCheckedNodeId id,
                                         const NLCopyBodyView *candidate,
-                                        bool policy)
+                                        CopyReplay replay)
 {
     if (!nl_h_unchecked_machine_only(caller))
         return INVALID;
+    const bool policy = replay == COPY_REPLAY_POLICY;
     const NLCopyBodyProof *p = proof_for_validation(caller, id);
     if (!p || !caller->nodes || policy_writer(p) != policy ||
         (candidate && !same_body_view(candidate, &p->view)))
@@ -2034,7 +2112,8 @@ static NLCheckStatus copy_body_validate(const NLCheckedFragment *caller,
             !modeled(&r, exit, e->view.field.parent))
             goto done;
     }
-    if (!changed)
+    if (!changed &&
+        (replay != COPY_REPLAY_C17 || !read_field_result(&r, root, c)))
         goto done;
     for (size_t i = 0; i < p->exit->scope_count; ++i)
         if (p->exit->scopes[i].active &&
@@ -2102,12 +2181,18 @@ NLCheckStatus nl_checked_copy_body_validate(const NLCheckedFragment *caller,
                                             NLCheckedNodeId id,
                                             const NLCopyBodyView *candidate)
 {
-    return copy_body_validate(caller, id, candidate, false);
+    return copy_body_validate(caller, id, candidate, COPY_REPLAY_CHANGE);
+}
+NLCheckStatus nl_copy_body_c17_validate(const NLCheckedFragment *caller,
+                                        NLCheckedNodeId id,
+                                        const NLCopyBodyView *candidate)
+{
+    return copy_body_validate(caller, id, candidate, COPY_REPLAY_C17);
 }
 NLCheckStatus nl_copy_policy_writer_validate(const NLCheckedFragment *caller,
                                              NLCheckedNodeId id)
 {
-    return copy_body_validate(caller, id, NULL, true);
+    return copy_body_validate(caller, id, NULL, COPY_REPLAY_POLICY);
 }
 NLCheckStatus
 nl_checked_copy_body_event_validate(const NLCheckedFragment *caller,
