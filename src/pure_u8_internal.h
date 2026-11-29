@@ -845,13 +845,15 @@ static NLSymbolId nl_scalar_invocation_formal_at(const NLCheckedFragment *f,
     if (!c || !c->functions || !call || !body ||
         body->context != nl_checked_context(f) ||
         call->kind != NL_CHECKED_REGISTERED_CALL || !call->function ||
-        call->function > c->function_count || call->argument_count != 1 ||
-        call->result_count != 1)
+        call->function > c->function_count || call->argument_count != 1)
         return 0;
+    const bool unit = result_type == nl_semantic_unit_type(c);
     const NLFunctionEntry *fn = &c->functions[call->function - 1];
     const NLCheckedNodeView *arg =
         nl_checked_node_view(f, call->first_argument);
-    if (call->type != result_type || call->results[0].type != result_type ||
+    if (call->type != result_type || call->result_count != (size_t)!unit ||
+        (unit ? call->results[0].value != 0
+              : call->results[0].type != result_type) ||
         fn->kind != NL_CHECKED_REGISTERED_CALL || fn->count != 1 ||
         !fn->parameters || fn->parameters[0] != parameter ||
         fn->result != result_type || !fn->body || fn->body->count != 1 ||
@@ -878,6 +880,14 @@ static NLSymbolId nl_scalar_invocation_formal_at(const NLCheckedFragment *f,
     const NLCheckedNodeView *root = nl_checked_node_view(body, body->root);
     if (!formal || !root)
         return 0;
+    if (unit) {
+        if (root->result_count || root->results[0].value ||
+            (root->terminates
+                 ? root->returned.type != result_type || root->returned.value
+                 : root->type != result_type))
+            return 0;
+        return formal;
+    }
     const NLCheckedResult result =
         root->terminates ? root->returned : root->results[0];
     if (result.type != call->results[0].type ||

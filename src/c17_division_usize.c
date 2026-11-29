@@ -576,6 +576,32 @@ static bool division_emit_byte_selector(DivisionText *t,
            division_text_append(t, ";\n}\n\n");
 }
 
+static bool division_emit_byte_readonly(DivisionText *t,
+                                        const NLDivisionUsizePlan *entry)
+{
+    const NLCheckedFragment *caller = entry->body;
+    const NLCheckedNodeView *call =
+        nl_checked_node_view(caller, entry->byte_readonly);
+    const NLCheckedFragment *body =
+        nl_checked_call_body(caller, entry->byte_readonly);
+    if (!call || !body || !entry->byte_readonly_formal)
+        return false;
+    const bool unit = call->type == nl_semantic_unit_type(caller->context);
+    if (!division_text_append(t,
+                              "static %s nl_qty_fn_%zu(uint8_t nl_local_%zu)\n"
+                              "{\n",
+                              unit ? "void" : "uint8_t", call->function,
+                              entry->byte_readonly_formal) ||
+        !division_emit_items(t, body, body->root, 4))
+        return false;
+    if (unit)
+        return division_text_append(t, "    return;\n}\n\n");
+    const NLCheckedNodeView *root = nl_checked_node_view(body, body->root);
+    return division_text_append(t, "    return ") &&
+           division_emit_expression(t, body, root->tail) &&
+           division_text_append(t, ";\n}\n\n");
+}
+
 static bool division_emit_writer_selector(DivisionText *t,
                                           const NLCheckedFragment *caller,
                                           NLCheckedNodeId id)
@@ -653,8 +679,8 @@ typedef struct {
 static NLCheckStatus division_collect_helpers(
     const NLCheckedFragment *body, QuantityCallValidator valid, size_t depth,
     bool count_nodes, NLCheckedNodeId byte_selector,
-    NLCheckedNodeId byte_writer, NLCheckedNodeId second_byte_writer,
-    DivisionProgram *program)
+    NLCheckedNodeId byte_readonly, NLCheckedNodeId byte_writer,
+    NLCheckedNodeId second_byte_writer, DivisionProgram *program)
 {
     if (depth >= NL_SEMANTIC_MAX_DEPTH ||
         body->body_count > NL_CHECKED_MAX_BODY_CALLS)
@@ -671,6 +697,7 @@ static NLCheckStatus division_collect_helpers(
         --program->remaining;
         const NLCheckedNodeId id = body->body_calls[i];
         if ((byte_selector && id == byte_selector) ||
+            (byte_readonly && id == byte_readonly) ||
             (byte_writer && id == byte_writer) ||
             (second_byte_writer && id == second_byte_writer)) {
             const NLCheckedFragment *typed = nl_checked_call_body(body, id);
@@ -691,8 +718,9 @@ static NLCheckStatus division_collect_helpers(
                     return NL_CHECK_SEMANTIC_UNSUPPORTED;
                 nested_selector = policy.delegate;
             }
-            const NLCheckStatus status = division_collect_helpers(
-                typed, valid, depth + 1, true, nested_selector, 0, 0, program);
+            const NLCheckStatus status =
+                division_collect_helpers(typed, valid, depth + 1, true,
+                                         nested_selector, 0, 0, 0, program);
             if (status != NL_CHECK_OK)
                 return status;
             continue; /* The whole-entry plan selected its typed definition. */
@@ -707,7 +735,7 @@ static NLCheckStatus division_collect_helpers(
          * definition, after visiting its callees in source order. */
         const bool new_definition = !program->seen[helper.function - 1];
         const NLCheckStatus status = division_collect_helpers(
-            helper.body, valid, depth + 1, new_definition, 0, 0, 0, program);
+            helper.body, valid, depth + 1, new_definition, 0, 0, 0, 0, program);
         if (status != NL_CHECK_OK)
             return status;
         if (new_definition) {
@@ -721,7 +749,7 @@ static NLCheckStatus division_collect_helpers(
         --program->remaining;
         const NLCheckStatus status =
             division_collect_helpers(body->arms[i].artifact, valid, depth + 1,
-                                     count_nodes, 0, 0, 0, program);
+                                     count_nodes, 0, 0, 0, 0, program);
         if (status != NL_CHECK_OK)
             return status;
     }
@@ -738,7 +766,8 @@ static NLCheckStatus literal_divisor_c17(const NLDivisionUsizePlan *main,
     DivisionProgram program = {.remaining = NL_SEMANTIC_MAX_ENTRIES};
     const NLCheckStatus status = division_collect_helpers(
         main->body, call_valid, 0, true, main->byte_selector,
-        main->byte_update_call, main->byte_second_update_call, &program);
+        main->byte_readonly, main->byte_update_call,
+        main->byte_second_update_call, &program);
     if (status != NL_CHECK_OK)
         return status;
     DivisionText text = {.capacity = program.nodes * 512 + 2048};
@@ -757,6 +786,8 @@ static NLCheckStatus literal_divisor_c17(const NLDivisionUsizePlan *main,
     if (emitted && main->byte_selector)
         emitted = division_emit_byte_selector(
             &text, main->body, main->byte_selector, !main->byte_descriptor);
+    if (emitted && main->byte_readonly)
+        emitted = division_emit_byte_readonly(&text, main);
     if (emitted && main->byte_update_call)
         emitted = division_emit_byte_writer(
             &text, main->body, main->byte_update_call, !main->byte_selector);
