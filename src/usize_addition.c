@@ -2012,6 +2012,60 @@ static bool guarded_byte_source_name(const NLSource *source,
            source_spans_match(source, name, use->data.name);
 }
 
+/* Recognize the same one-Change body before checking the selector. The
+ * checked entry still validates the actual scoped call and replays its Change.
+ */
+static bool guarded_byte_named_writer_source(const NLSource *source,
+                                             const NLSemanticContext *c,
+                                             NLSourceSpan callee, NLTypeId u8)
+{
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *fn = &c->functions[i];
+        if (!token(source, callee, fn->name))
+            continue;
+        if (fn->kind != NL_CHECKED_REGISTERED_CALL || !fn->body ||
+            fn->count != 2 || !fn->parameters || fn->parameters[1] != u8 ||
+            fn->result != u8 ||
+            !nl_c17_scalar_ref(c, fn->parameters[0], u8, NL_ACCESS_WRITE) ||
+            fn->caller_effects || fn->hidden_dependencies ||
+            fn->owner_receiver || fn->owner_producer || fn->custody_recipient)
+            return false;
+
+        const NLFunctionBody *writer = fn->body;
+        const NLSyntaxView *block =
+            nl_syntax_node_view(nl_syntax_tree_root(writer->syntax));
+        if (!block || block->kind != NL_SYNTAX_BLOCK)
+            return false;
+        const NLSyntaxNode *operation = block->data.block.tail;
+        const NLSyntaxNode *item = block->data.block.items;
+        if (item) {
+            const NLSyntaxView *local = nl_syntax_node_view(item);
+            if (!local || local->kind != NL_SYNTAX_BINDING ||
+                nl_syntax_next_argument(item) ||
+                !guarded_byte_source_name(writer->source, operation,
+                                          local->data.binding.name))
+                return false;
+            operation = local->data.binding.initializer;
+        }
+        const NLSyntaxView *replace = nl_syntax_node_view(operation);
+        if (!replace || replace->kind != NL_SYNTAX_EXPR_CALL ||
+            replace->data.call.argument_count != 2 ||
+            !token(writer->source, replace->data.call.callee, "replace"))
+            return false;
+        const NLSyntaxNode *first = replace->data.call.arguments;
+        const NLSyntaxView *slot = nl_syntax_node_view(first);
+        const NLSyntaxView *value =
+            nl_syntax_node_view(nl_syntax_next_argument(first));
+        return slot && slot->kind == NL_SYNTAX_EXPR_NAME && value &&
+               value->kind == NL_SYNTAX_EXPR_NAME &&
+               token(writer->source, slot->data.name,
+                     writer->parameter_names[0]) &&
+               token(writer->source, value->data.name,
+                     writer->parameter_names[1]);
+    }
+    return false;
+}
+
 static const NLSyntaxView *
 guarded_byte_source_copy(const NLCheckedFragment *caller,
                          const NLSyntaxNode *item, NLSourceSpan from)
@@ -2283,18 +2337,20 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
     const NLSyntaxView *loan = init[5];
     const NLSyntaxView *field = nl_syntax_node_view(loan->data.loan.source);
     const NLSyntaxView *block = nl_syntax_node_view(loan->data.loan.body);
-    const NLSyntaxView *replace =
+    const NLSyntaxView *update =
         block && block->kind == NL_SYNTAX_BLOCK && !block->data.block.items
             ? nl_syntax_node_view(block->data.block.tail)
             : NULL;
     if (loan->data.loan.from_ptr || loan->data.loan.is_exclusive ||
         loan->data.loan.stability || !field ||
-        field->kind != NL_SYNTAX_FIELD_DESIGNATOR || !replace ||
-        replace->kind != NL_SYNTAX_EXPR_CALL ||
-        replace->data.call.argument_count != 2 ||
-        !token(source, replace->data.call.callee, "replace"))
+        field->kind != NL_SYNTAX_FIELD_DESIGNATOR || !update ||
+        update->kind != NL_SYNTAX_EXPR_CALL ||
+        update->data.call.argument_count != 2 ||
+        (!token(source, update->data.call.callee, "replace") &&
+         (direct || !guarded_byte_named_writer_source(
+                        source, c, update->data.call.callee, u8))))
         return false;
-    const NLSyntaxNode *writer = replace->data.call.arguments;
+    const NLSyntaxNode *writer = update->data.call.arguments;
     if (!guarded_byte_source_name(source, writer, loan->data.loan.binding) ||
         !guarded_byte_source_name(source, nl_syntax_next_argument(writer),
                                   binding[3]->data.binding.name) ||
@@ -4749,11 +4805,13 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
                              bindings[1]->symbol, direct) ||
         !guarded_byte_product(&b, product, initializers[2]))
         return false;
-    /* The computed byte feeds the one inline replacement. An early direct
-     * original must also pass the existing frame checks below. */
+    const bool late_writer =
+        entry && descriptor_entry && !early && !direct && f->body_count == 3;
+    /* This named route takes a caller-IF result. The direct-count route
+     * keeps its inline Change and the early original's frame checks. */
     const bool guarded_narrowing =
         entry && ((f->body_count == 2 && (!early || direct_descriptor)) ||
-                  (!descriptor_entry && readonly));
+                  (!descriptor_entry && readonly) || late_writer);
     if (!local_policy &&
         (f->body_calls[1] != selector ||
          !guarded_byte_actual(f, c, selector, initializers[3],
@@ -4761,7 +4819,7 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
          !nl_pure_u8_threshold_at(f, c, selector, guarded_narrowing, &pure)))
         return false;
     NLPureU8Call literal;
-    if ((direct || readonly) &&
+    if ((direct || readonly || late_writer) &&
         nl_pure_u8_contents_at(f, selector, c, &literal))
         return false;
 
@@ -4827,9 +4885,10 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
         } else if (local_policy) {
             if (f->body_calls[1] != fields.writer)
                 return false;
-        } else if (fields.writer ? (!early || f->body_count != 3 ||
-                                    f->body_calls[2] != fields.writer)
-                                 : f->body_count != 2) {
+        } else if (fields.writer
+                       ? ((!early && !late_writer) || f->body_count != 3 ||
+                          f->body_calls[2] != fields.writer)
+                       : f->body_count != 2) {
             return false;
         }
         if (early &&
