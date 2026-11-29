@@ -1974,9 +1974,9 @@ static bool guarded_product_selector(const NLCheckedFragment *f,
 }
 
 static const NLFunctionEntry *
-guarded_byte_source_call(const NLCheckedFragment *caller,
-                         const NLSemanticContext *c, const NLSyntaxView *call,
-                         NLTypeId input, NLTypeId result)
+guarded_byte_source_call(const NLSource *source, const NLSemanticContext *c,
+                         const NLSyntaxView *call, NLTypeId input,
+                         NLTypeId result)
 {
     if (!call || call->kind != NL_SYNTAX_EXPR_CALL ||
         !call->data.call.arguments ||
@@ -1987,23 +1987,29 @@ guarded_byte_source_call(const NLCheckedFragment *caller,
         if (fn->kind == NL_CHECKED_REGISTERED_CALL && fn->count == 1 &&
             fn->parameters && fn->parameters[0] == input &&
             fn->result == result &&
-            token(caller->source, call->data.call.callee, fn->name))
+            token(source, call->data.call.callee, fn->name))
             return fn;
     }
     return NULL;
 }
 
-static bool guarded_byte_source_name(const NLCheckedFragment *caller,
+static bool source_spans_match(const NLSource *source, NLSourceSpan a,
+                               NLSourceSpan b)
+{
+    NLSourceView first, second;
+    return nl_source_view(source, a, &first) &&
+           nl_source_view(source, b, &second) &&
+           first.length == second.length &&
+           !memcmp(first.bytes, second.bytes, first.length);
+}
+
+static bool guarded_byte_source_name(const NLSource *source,
                                      const NLSyntaxNode *syntax,
                                      NLSourceSpan name)
 {
     const NLSyntaxView *use = nl_syntax_node_view(syntax);
-    NLSourceView declaration, actual;
     return use && use->kind == NL_SYNTAX_EXPR_NAME &&
-           nl_source_view(caller->source, name, &declaration) &&
-           nl_source_view(caller->source, use->data.name, &actual) &&
-           declaration.length == actual.length &&
-           !memcmp(declaration.bytes, actual.bytes, declaration.length);
+           source_spans_match(source, name, use->data.name);
 }
 
 static const NLSyntaxView *
@@ -2013,27 +2019,27 @@ guarded_byte_source_copy(const NLCheckedFragment *caller,
     const NLSyntaxView *binding = nl_syntax_node_view(item);
     return binding && binding->kind == NL_SYNTAX_BINDING &&
                    guarded_byte_source_name(
-                       caller, binding->data.binding.initializer, from)
+                       caller->source, binding->data.binding.initializer, from)
                ? binding
                : NULL;
 }
 
-static bool guarded_byte_source_unit(const NLCheckedFragment *caller,
+static bool guarded_byte_source_unit(const NLSource *source,
                                      const NLSyntaxNode *syntax)
 {
     const NLSyntaxView *unit = nl_syntax_node_view(syntax);
     return unit && unit->kind == NL_SYNTAX_EXPR_NAME &&
-           token(caller->source, unit->data.name, "unit");
+           token(source, unit->data.name, "unit");
 }
 
-static bool guarded_byte_source_return(const NLCheckedFragment *caller,
+static bool guarded_byte_source_return(const NLSource *source,
                                        const NLSyntaxNode *item,
                                        const NLSyntaxNode *tail)
 {
     const NLSyntaxView *end = nl_syntax_node_view(item);
     return end && end->kind == NL_SYNTAX_RETURN && !tail &&
            !nl_syntax_next_argument(item) &&
-           guarded_byte_source_unit(caller, end->data.statement.expression);
+           guarded_byte_source_unit(source, end->data.statement.expression);
 }
 
 /* This source walk bounds the pending product seal. The completed entry
@@ -2058,11 +2064,12 @@ static bool guarded_direct_readonly_source(const NLCheckedFragment *caller,
                                    : use->data.statement.expression);
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     const NLFunctionEntry *fn = guarded_byte_source_call(
-        caller, c, call, u8, scalar ? u8 : nl_semantic_unit_type(c));
+        caller->source, c, call, u8, scalar ? u8 : nl_semantic_unit_type(c));
     if (!fn || !fn->body || !fn->body->syntax || fn->caller_effects ||
         fn->hidden_dependencies || fn->owner_receiver || fn->owner_producer ||
         fn->custody_recipient ||
-        !guarded_byte_source_name(caller, call->data.call.arguments, supplied))
+        !guarded_byte_source_name(caller->source, call->data.call.arguments,
+                                  supplied))
         return false;
     item = nl_syntax_next_argument(item);
     if (scalar) {
@@ -2073,8 +2080,8 @@ static bool guarded_direct_readonly_source(const NLCheckedFragment *caller,
     if (!guarded_byte_source_copy(caller, item, field))
         return false;
     item = nl_syntax_next_argument(item);
-    return item ? guarded_byte_source_return(caller, item, tail)
-                : !tail || guarded_byte_source_unit(caller, tail);
+    return item ? guarded_byte_source_return(caller->source, item, tail)
+                : !tail || guarded_byte_source_unit(caller->source, tail);
 }
 
 /* Before the complete entry exists, the first call sees its retained source
@@ -2112,7 +2119,7 @@ static bool guarded_direct_count_source(const NLCheckedFragment *caller,
         return false;
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    if (!guarded_byte_source_call(caller, c, init[2], usize, u8))
+    if (!guarded_byte_source_call(caller->source, c, init[2], usize, u8))
         return false;
     const NLSyntaxView *copy = nl_syntax_node_view(item);
     const NLSyntaxView *value =
@@ -2122,9 +2129,10 @@ static bool guarded_direct_count_source(const NLCheckedFragment *caller,
     const NLSyntaxNode *tail = source->data.block.tail;
     const bool two_calls =
         value && value->kind == NL_SYNTAX_EXPR_NAME &&
-        guarded_byte_source_return(caller, nl_syntax_next_argument(item), tail);
+        guarded_byte_source_return(caller->source,
+                                   nl_syntax_next_argument(item), tail);
     if (!two_calls &&
-        (!guarded_byte_source_name(caller, init[2]->data.call.arguments,
+        (!guarded_byte_source_name(caller->source, init[2]->data.call.arguments,
                                    binding[1]->data.binding.name) ||
          !guarded_direct_readonly_source(caller, c, item, tail,
                                          binding[2]->data.binding.name)))
@@ -2140,6 +2148,117 @@ static bool guarded_direct_count_source(const NLCheckedFragment *caller,
                        binding[0]->data.binding.initializer, &count);
     }
     return false;
+}
+
+/* Before the entry is checked, find only the retained call site in the
+ * selected late-descriptor source. CHECK still proves the numeric edge and
+ * the complete entry still validates the actual loan, Change and Copies. */
+bool nl_guarded_byte_descriptor_source(const NLSemanticContext *c,
+                                       size_t selector, size_t *entry,
+                                       NLSourceSpan *site)
+{
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    NLTypeId descriptor = 0;
+    for (size_t i = 0; i < c->type_count; ++i) {
+        const NLTypeEntry *type = &c->types[i];
+        if (type->recursive_header)
+            return false;
+        if (!type->view.field_count)
+            continue;
+        if (descriptor || !nl_c17_pair_type(c, i + 1, u8))
+            return false;
+        descriptor = i + 1;
+    }
+    if (!descriptor || !selector || selector > c->function_count)
+        return false;
+    size_t main = 0;
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *fn = &c->functions[i];
+        if (fn->kind == NL_CHECKED_REGISTERED_CALL && fn->body && !fn->count &&
+            fn->result == nl_semantic_unit_type(c) && !fn->caller_effects &&
+            !fn->hidden_dependencies && !strcmp(fn->name, "main")) {
+            main = i + 1;
+            break;
+        }
+    }
+    if (!main)
+        return false;
+    const NLFunctionBody *body = c->functions[main - 1].body;
+    const NLSource *source = body->source;
+    const NLSyntaxView *root =
+        nl_syntax_node_view(nl_syntax_tree_root(body->syntax));
+    if (!root || root->kind != NL_SYNTAX_BLOCK)
+        return false;
+    const NLSyntaxKind shape[] = {
+        NL_SYNTAX_USIZE_LITERAL,    NL_SYNTAX_IF,
+        NL_SYNTAX_EXPR_CALL,        NL_SYNTAX_EXPR_CALL,
+        NL_SYNTAX_AGGREGATE,        NL_SYNTAX_LOCAL_WRITE_LOAN,
+        NL_SYNTAX_FIELD_DESIGNATOR, NL_SYNTAX_FIELD_DESIGNATOR,
+        NL_SYNTAX_EXPR_NAME};
+    const NLSyntaxView *binding[sizeof(shape) / sizeof(shape[0])];
+    const NLSyntaxView *init[sizeof(shape) / sizeof(shape[0])];
+    const NLSyntaxNode *item = root->data.block.items;
+    for (size_t i = 0; i < sizeof(shape) / sizeof(shape[0]); ++i) {
+        binding[i] = nl_syntax_node_view(item);
+        if (!binding[i] || binding[i]->kind != NL_SYNTAX_BINDING)
+            return false;
+        init[i] = nl_syntax_node_view(binding[i]->data.binding.initializer);
+        if (!init[i] || init[i]->kind != shape[i])
+            return false;
+        item = nl_syntax_next_argument(item);
+    }
+    const NLFunctionEntry *product =
+        guarded_byte_source_call(source, c, init[2], usize, usize);
+    if (!guarded_byte_source_return(source, item, root->data.block.tail) ||
+        init[4]->data.aggregate.count != 2 ||
+        !token(source, init[4]->data.aggregate.type_name,
+               c->types[descriptor - 1].name) ||
+        !product || !product->body || product->caller_effects ||
+        product->hidden_dependencies ||
+        guarded_byte_source_call(source, c, init[3], usize, u8) !=
+            &c->functions[selector - 1] ||
+        !guarded_byte_source_name(source, init[2]->data.call.arguments,
+                                  binding[1]->data.binding.name) ||
+        !guarded_byte_source_name(source, init[3]->data.call.arguments,
+                                  binding[2]->data.binding.name))
+        return false;
+
+    const NLSourceSpan original = binding[4]->data.binding.name;
+    const NLSyntaxView *loan = init[5];
+    const NLSyntaxView *field = nl_syntax_node_view(loan->data.loan.source);
+    const NLSyntaxView *block = nl_syntax_node_view(loan->data.loan.body);
+    const NLSyntaxView *replace =
+        block && block->kind == NL_SYNTAX_BLOCK && !block->data.block.items
+            ? nl_syntax_node_view(block->data.block.tail)
+            : NULL;
+    if (loan->data.loan.from_ptr || loan->data.loan.is_exclusive ||
+        loan->data.loan.stability || !field ||
+        field->kind != NL_SYNTAX_FIELD_DESIGNATOR || !replace ||
+        replace->kind != NL_SYNTAX_EXPR_CALL ||
+        replace->data.call.argument_count != 2 ||
+        !token(source, replace->data.call.callee, "replace"))
+        return false;
+    const NLSyntaxNode *writer = replace->data.call.arguments;
+    if (!guarded_byte_source_name(source, writer, loan->data.loan.binding) ||
+        !guarded_byte_source_name(source, nl_syntax_next_argument(writer),
+                                  binding[3]->data.binding.name) ||
+        !source_spans_match(source, original,
+                            field->data.field_designator.base) ||
+        !source_spans_match(source, original,
+                            init[6]->data.field_designator.base) ||
+        !source_spans_match(source, original,
+                            init[7]->data.field_designator.base) ||
+        !source_spans_match(source, field->data.field_designator.field,
+                            init[6]->data.field_designator.field) ||
+        source_spans_match(source, field->data.field_designator.field,
+                           init[7]->data.field_designator.field) ||
+        !guarded_byte_source_name(source, binding[8]->data.binding.initializer,
+                                  binding[5]->data.binding.name))
+        return false;
+    *entry = main;
+    *site = init[3]->span;
+    return true;
 }
 
 /* The unit composition planner borrows the authenticated guarded result.
@@ -4553,10 +4672,10 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
                              bindings[1]->symbol, direct) ||
         !guarded_byte_product(&b, product, initializers[2]))
         return false;
-    /* The plain entry can consume the actual product through the checked
-     * narrowing proof. Descriptor policies stay literal. */
-    const bool guarded_narrowing =
-        entry && !descriptor_entry && (f->body_count == 2 || readonly);
+    /* The checked narrowing can feed the plain entry or the selected
+     * late original with one inline replacement. */
+    const bool guarded_narrowing = entry && ((f->body_count == 2 && !early) ||
+                                             (!descriptor_entry && readonly));
     if (!local_policy &&
         (f->body_calls[1] != selector ||
          !guarded_byte_actual(f, c, selector, initializers[3],

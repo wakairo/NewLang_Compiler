@@ -1902,18 +1902,27 @@ static bool custody_preflight(Check *check, const NLSyntaxView *syntax,
     return true;
 }
 
-/* Recursive and aggregate units retain their current source rules. */
-static const NLFunctionEntry *local_scalar_function(const Check *check)
+static const NLFunctionEntry *local_body_function(const Check *check)
 {
     const NLSemanticContext *c = check->context;
     if (!check->in_function_body || check->in_source_loan ||
         check->allocated_slice || check->body_function == 0 ||
         check->body_function > c->function_count)
         return NULL;
+    return &c->functions[check->body_function - 1];
+}
+
+/* Recursive and aggregate units retain their current scalar source rules. */
+static const NLFunctionEntry *local_scalar_function(const Check *check)
+{
+    const NLFunctionEntry *function = local_body_function(check);
+    const NLSemanticContext *c = check->context;
+    if (!function)
+        return NULL;
     for (size_t i = 0; i < c->type_count; ++i)
         if (c->types[i].recursive_header || c->types[i].view.field_count != 0)
             return NULL;
-    return &c->functions[check->body_function - 1];
+    return function;
 }
 
 static bool local_address_context(const Check *check)
@@ -1926,13 +1935,34 @@ static bool local_address_context(const Check *check)
 
 static bool guarded_u8_context(const Check *check)
 {
-    const NLFunctionEntry *f = local_scalar_function(check);
+    const NLFunctionEntry *f = local_body_function(check);
     const NLSemanticContext *c = check->context;
-    return f && f->body && f->body->syntax && !check->loop &&
-           f->kind == NL_CHECKED_REGISTERED_CALL && !f->caller_effects &&
-           !f->hidden_dependencies && f->count == 1 && f->parameters &&
-           f->parameters[0] == nl_semantic_core_type(c, NL_TYPE_USIZE) &&
-           f->result == nl_semantic_core_type(c, NL_TYPE_U8);
+    if (!f || !f->body || !f->body->syntax || check->loop ||
+        f->kind != NL_CHECKED_REGISTERED_CALL || f->caller_effects ||
+        f->hidden_dependencies || f->count != 1 || !f->parameters ||
+        f->parameters[0] != nl_semantic_core_type(c, NL_TYPE_USIZE) ||
+        f->result != nl_semantic_core_type(c, NL_TYPE_U8))
+        return false;
+    if (local_scalar_function(check))
+        return true;
+
+    size_t entry;
+    NLSourceSpan site;
+    if (!nl_guarded_byte_descriptor_source(c, check->body_function, &entry,
+                                           &site))
+        return false;
+    /* Symbolic checking borrows the retained source. Replay must be at that
+     * exact call in the active original main body. */
+    const Check *caller = check->caller;
+    if (!caller)
+        return check->definition;
+    const NLCheckedNodeView *call =
+        nl_checked_node_view(caller->artifact, check->body_call);
+    return caller->body_function == entry && !caller->in_source_loan &&
+           caller->source == c->functions[entry - 1].body->source && call &&
+           call->function == check->body_function &&
+           call->span.start_byte == site.start_byte &&
+           call->span.end_byte == site.end_byte;
 }
 
 static bool guarded_u8_copy_name(const Check *check, const NLSyntaxView *use,
@@ -2127,7 +2157,7 @@ static NLCheckedNodeId local_conversion(Check *check,
         !guarded_u8_site(check, syntax)) {
         const NLFunctionEntry *fn =
             check->definition && check->status == NL_CHECK_OK
-                ? local_scalar_function(check)
+                ? local_body_function(check)
                 : NULL;
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "NUMERIC-CONVERSION-PRECISION",
