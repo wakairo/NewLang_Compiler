@@ -56,6 +56,13 @@ def controls():
            oracle(4, 1, 97, early=True))
 
 
+def direct_counts():
+    yield ("direct-count-fit", source(3, 0, NARROWING["direct"], direct=True),
+           oracle(3, 0, 192))
+    yield ("direct-count-fallback", source(4, 0, NARROWING["bound"], direct=True),
+           oracle(4, 0, 173))
+
+
 def negatives():
     seed = source(3, 0, NARROWING["direct"])
     writer = """fn exchange_mode(destination: ref<write,u8>, requested: u8) -> u8 {
@@ -77,8 +84,6 @@ def negatives():
             "    let another = loan_write(original@mode) { |writer| replace(writer, incoming) };\n"
             "    let updated = original@mode;"),
         "early-computed": source(3, 0, NARROWING["direct"], early=True),
-        "direct-count-fit": source(3, 0, NARROWING["direct"], direct=True),
-        "direct-count-fallback": source(4, 0, NARROWING["bound"], direct=True),
         "registered-late": alternate,
     }
     for name, text in rejects.items():

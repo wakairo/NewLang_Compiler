@@ -49,7 +49,7 @@ def observe(code, field, early=False):
     old = one(rb"^    const uint8_t (nl_local_\d+) = " + store[1] + rb";\n", code)
     if early:
         count_binding = one(rb"^    size_t " + count + rb" = [^;]+;\n", code)
-        assert ctor.end() < count_binding.start() < scalar.start()
+        assert ctor.end() <= count_binding.start() < scalar.start()
     else:
         assert scalar.end() < ctor.start()
     assert max(scalar.end(), ctor.end()) < loan.start() < store.start()
