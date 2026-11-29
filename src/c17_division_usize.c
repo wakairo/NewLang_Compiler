@@ -559,14 +559,12 @@ static bool division_emit_byte_threshold(DivisionText *t,
 
 static bool division_emit_byte_selector(DivisionText *t,
                                         const NLCheckedFragment *caller,
-                                        NLCheckedNodeId id,
-                                        bool guarded_narrowing)
+                                        NLCheckedNodeId id)
 {
     NLPureU8Call pure;
     if (nl_pure_u8_call(caller, id, &pure))
         return division_emit_byte_threshold(t, &pure);
-    if (!guarded_narrowing ||
-        !nl_pure_u8_threshold_at(caller, nl_checked_context(caller), id, true,
+    if (!nl_pure_u8_threshold_at(caller, nl_checked_context(caller), id, true,
                                  &pure))
         return false;
     return division_emit_byte_selector_header(t, &pure) &&
@@ -784,8 +782,8 @@ static NLCheckStatus literal_divisor_c17(const NLDivisionUsizePlan *main,
     for (size_t i = 0; emitted && i < program.count; ++i)
         emitted = division_emit_helper(&text, &program.definitions[i]);
     if (emitted && main->byte_selector)
-        emitted = division_emit_byte_selector(
-            &text, main->body, main->byte_selector, !main->byte_descriptor);
+        emitted =
+            division_emit_byte_selector(&text, main->body, main->byte_selector);
     if (emitted && main->byte_readonly)
         emitted = division_emit_byte_readonly(&text, main);
     if (emitted && main->byte_update_call)

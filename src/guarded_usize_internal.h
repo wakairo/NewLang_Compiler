@@ -16,6 +16,8 @@ bool nl_guarded_usize_same_current(const NLSemanticContext *,
 /* The u8 consumers separately validate the exact normal true-arm use. */
 bool nl_guarded_u8_operand(const NLCheckedFragment *, const NLSemanticContext *,
                            NLSymbolId, NLCheckedNodeId);
+bool nl_guarded_byte_descriptor_source(const NLSemanticContext *, size_t,
+                                       size_t *, NLSourceSpan *);
 bool nl_guarded_usize_permitted(const NLCheckedFragment *,
                                 const NLSemanticContext *,
                                 const NLSemanticContext *, size_t, NLSymbolId,
