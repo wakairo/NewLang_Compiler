@@ -202,7 +202,7 @@ refused["scope-exit"] = (3, 3, b"P8-EXIT-DEPENDENCY")
 
 
 def observe(code, field, local_policy=False, named_policy=False,
-            delegated_policy=False, sibling_first=False):
+            delegated_policy=False, sibling_first=False, late_descriptor=False):
     constructor = one(code, rb"^    struct \{ uint8_t f0; uint8_t f1; \} (nl_local_\d+) = [^\n]+;\n")
     root = constructor[1]
     target = root + rb"\.f" + field
@@ -253,7 +253,12 @@ def observe(code, field, local_policy=False, named_policy=False,
     unchanged = one(code, rb"^    const uint8_t (nl_local_\d+) = " + sibling + rb";\n")
     copied = one(code, rb"^    const uint8_t (nl_local_\d+) = " + call[1] + rb";\n")
     assert helper.end() <= load.start() < store.start() < returned.start()
-    assert constructor.end() < count.start() < product.start() < loan.start() < call.start()
+    if late_descriptor:
+        assert selector is not None and code.count(call[2] + b"(") == 2
+        assert count.start() < product.start() < selector.start()
+        assert selector.end() <= constructor.start() < loan.start() < call.start()
+    else:
+        assert constructor.end() < count.start() < product.start() < loan.start() < call.start()
     if selector is not None:
         assert product.start() < selector.start() < loan.start()
     first, second = (unchanged, updated) if sibling_first else (updated, unchanged)
