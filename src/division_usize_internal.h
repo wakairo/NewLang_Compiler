@@ -17,6 +17,8 @@ typedef struct {
         joined_result, /* optional function-exit join; result is normal path */
         call; /* division identifies the specialized single operation */
     NLCheckedNodeId byte_selector; /* guarded product to pure u8, entry only */
+    NLCheckedNodeId byte_readonly; /* optional checked consumer of that byte */
+    NLSymbolId byte_readonly_formal;
     NLCheckedNodeId byte_descriptor,
         byte_update;                        /* original and continuation */
     NLCheckedNodeId byte_update_call;       /* optional scoped writer */

@@ -32,7 +32,7 @@ fn main() -> unit {{
 """
 
 
-def observe(raw, count, copies, from_if=False):
+def observe(raw, count, copies, from_if=False, readonly=False):
     code = raw.decode("ascii")
     entry = only(rf"^int main\(void\)\n\{{\n    ({FUNCTION})\(\);\n    return 0;\n\}}$", code)
     caller = function(code, entry[1], "void", "void")
@@ -88,19 +88,33 @@ def observe(raw, count, copies, from_if=False):
     )
     emitted.append((caller.start("body") + caller["body"].rindex("    return;"),
                     trace("caller", (initial[0], total[0], field[0], copied[0]), "    ")))
+    if readonly:
+        head = caller["body"]
+        call = only(rf"^    \(void\)\(({FUNCTION})\({field[0]}\)\);$", head)
+        assert head.index(f"{field[0]} =") < call.start() < head.index(f"{copied[0]} =")
+        assert head.count(f"{call[1]}(") == 1
+        read = function(code, call[1], "void", rf"uint8_t (?P<formal>{LOCAL})")
+        actual = read["formal"]
+        if f"    (void)({actual});" not in read["body"]:
+            saved = only(rf"^    uint8_t ({LOCAL}) = {actual};$", read["body"])
+            assert f"    (void)({saved[1]});" in read["body"]
+        emitted.append((read.start("body") + read["body"].index("    return;"),
+                        trace("readonly", (actual,), "    ")))
     for position, line in sorted(emitted, reverse=True):
         code = code[:position] + line + code[position:]
     total = count * 8 if count < 33 else 0
     value = total if total < 256 else 93
+    reader = f"readonly,{value}\n" if readonly else ""
     expected = (
         f"product,{'multiply' if count < 33 else 'fallback'},{count},{total}\n"
         f"field,{'cast' if total < 256 else 'fallback'},{total},{value}\n"
+        f"{reader}"
         f"caller,{count},{total},{value},{value}\n"
     ).encode()
     return b"#include <stdio.h>\n" + code.encode("ascii"), expected
 
 
-def positive(work, text, count, copies, cli, cc, sanitizer, from_if=False):
+def positive(work, text, count, copies, cli, cc, sanitizer, from_if=False, readonly=False):
     fixture = work / "input.nl"
     fixture.write_text(text)
     raw, watched = work / "raw.c", work / "observed.c"
@@ -108,7 +122,7 @@ def positive(work, text, count, copies, cli, cc, sanitizer, from_if=False):
     emitted = run(work, "emit", [cli, "--emit-c17-to", raw, fixture], 0)
     assert not (checked.stdout or checked.stderr or emitted.stdout or emitted.stderr)
     native(work, cc, sanitizer, raw, b"")
-    data, expected = observe(raw.read_bytes(), count, copies, from_if)
+    data, expected = observe(raw.read_bytes(), count, copies, from_if, readonly)
     watched.write_bytes(data)
     native(work, cc, sanitizer, watched, expected)
     print(work.name, expected.decode().strip().replace("\n", " -> "), flush=True)
@@ -149,12 +163,18 @@ def main():
                 work.mkdir()
                 positive(work, source(count, arm), count, copies, args.compiler, args.cc, args.sanitizer)
         full = source(31, ARMS[0])
+        reader = "fn observe(field: u8) -> unit { field; return unit; }\n\n"
+        with_reader = reader + full.replace("    let copy", "    observe(field);\n    let copy")
+        work = root / "third-readonly-call"
+        work.mkdir()
+        positive(work, with_reader, 31, 0, args.compiler, args.cc, args.sanitizer,
+                 readonly=True)
         choices = {
             "equal-literal-product-actual": full.replace("budget_items(selected)", "budget_items(usize(31))"),
             "equal-literal-byte-actual": full.replace("payload_byte(budget)", "payload_byte(usize(248))"),
             "literal-selector": full.replace("{ u8(total) }", "{ u8(248) }"),
-            "third-call": "fn observe(field: u8) -> unit { field; return unit; }\n\n" +
-                          full.replace("    let copy", "    observe(field);\n    let copy"),
+            "third-call-without-formal-read": with_reader.replace(
+                "{ field; return unit; }", "{ u8(248); return unit; }"),
             "weak-guard": source(32, ARMS[0]).replace("usize(256)", "usize(257)"),
             "false-arm": full.replace("else { u8(93) }", "else { u8(total) }"),
         }
