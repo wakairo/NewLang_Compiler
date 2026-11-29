@@ -5,7 +5,6 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
-from fixtures import controls, more_boundaries, negatives, positives
 
 here = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(here / "p1957/run.py"))
@@ -47,8 +46,10 @@ def verify(work, text, compiler, cc, sanitizer, prediction, verdict=None):
 
 
 if __name__ == "__main__":
+    from fixtures import controls, direct_counts, more_boundaries, negatives, positives
+
     cli, host, sanitizer = sys.argv[1:]
-    for cases, positive in ((positives(), True), (controls(), True),
+    for cases, positive in ((positives(), True), (controls(), True), (direct_counts(), True),
                             (negatives(), False), (more_boundaries(), False)):
         for name, text, output in cases:
             with TemporaryDirectory(prefix="p1965-") as tmp:
