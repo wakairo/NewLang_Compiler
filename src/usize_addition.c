@@ -2217,6 +2217,15 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
     if (!root || root->kind != NL_SYNTAX_BLOCK)
         return false;
     const NLSyntaxNode *item = root->data.block.items;
+    const NLSyntaxView *leading = nl_syntax_node_view(item);
+    const NLSyntaxView *leading_value =
+        leading && leading->kind == NL_SYNTAX_BINDING
+            ? nl_syntax_node_view(leading->data.binding.initializer)
+            : NULL;
+    const bool early =
+        leading_value && leading_value->kind == NL_SYNTAX_AGGREGATE;
+    if (early)
+        item = nl_syntax_next_argument(item);
     const NLSyntaxView *second =
         nl_syntax_node_view(nl_syntax_next_argument(item));
     const NLSyntaxView *second_value =
@@ -2225,6 +2234,8 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
             : NULL;
     const bool direct =
         second_value && second_value->kind == NL_SYNTAX_EXPR_CALL;
+    if (early && !direct)
+        return false;
     const NLSyntaxKind shape[] = {
         NL_SYNTAX_USIZE_LITERAL,
         direct ? NL_SYNTAX_USIZE_LITERAL : NL_SYNTAX_IF,
@@ -2237,7 +2248,13 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
         NL_SYNTAX_EXPR_NAME};
     const NLSyntaxView *binding[sizeof(shape) / sizeof(shape[0])];
     const NLSyntaxView *init[sizeof(shape) / sizeof(shape[0])];
+    if (early) {
+        binding[4] = leading;
+        init[4] = leading_value;
+    }
     for (size_t i = direct ? 1 : 0; i < sizeof(shape) / sizeof(shape[0]); ++i) {
+        if (early && i == 4)
+            continue;
         binding[i] = nl_syntax_node_view(item);
         if (!binding[i] || binding[i]->kind != NL_SYNTAX_BINDING)
             return false;
@@ -4380,8 +4397,8 @@ static bool guarded_byte_distinct_descriptors(
                                         copied ? bindings : NULL);
 }
 
-/* The unchanged scalar validators identify these three choices. Read the
- * original and its unchanged pre-Change fields in both arms of each. */
+/* Read the original and its unchanged pre-Change fields in both arms of
+ * each scalar choice. A checked literal count has no caller IF. */
 static bool guarded_byte_live_original(const NLCheckedFragment *f,
                                        NLCheckedNodeId count,
                                        NLCheckedNodeId product,
@@ -4397,7 +4414,7 @@ static bool guarded_byte_live_original(const NLCheckedFragment *f,
         return false;
     const NLCheckedFragment *owners[] = {f, product_body, policy_body};
     const NLCheckedNodeId choices[] = {count, product_root->tail, selection};
-    for (size_t choice = 0; choice < 3; ++choice)
+    for (size_t choice = count ? 0 : 1; choice < 3; ++choice)
         for (size_t arm = 0; arm < 2; ++arm) {
             const NLCheckedFragment *branch =
                 nl_checked_if_arm(owners[choice], choices[choice], arm);
@@ -4671,8 +4688,7 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
     const NLSyntaxView *standby_source = NULL;
     const bool early = descriptor_entry && first_value &&
                        first_value->kind == NL_CHECKED_AGGREGATE;
-    if ((direct_descriptor && early) ||
-        (local_policy && (!early || f->body_count != 2)) ||
+    if ((local_policy && (!early || f->body_count != 2)) ||
         ((sequential || distinct) && !early))
         return false;
     if (early) {
@@ -4733,10 +4749,11 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
                              bindings[1]->symbol, direct) ||
         !guarded_byte_product(&b, product, initializers[2]))
         return false;
-    /* The checked narrowing can feed the plain entry or the selected
-     * late original with one inline replacement. */
-    const bool guarded_narrowing = entry && ((f->body_count == 2 && !early) ||
-                                             (!descriptor_entry && readonly));
+    /* The computed byte feeds the one inline replacement. An early direct
+     * original must also pass the existing frame checks below. */
+    const bool guarded_narrowing =
+        entry && ((f->body_count == 2 && (!early || direct_descriptor)) ||
+                  (!descriptor_entry && readonly));
     if (!local_policy &&
         (f->body_calls[1] != selector ||
          !guarded_byte_actual(f, c, selector, initializers[3],
@@ -4817,7 +4834,7 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
         }
         if (early &&
             !guarded_byte_live_original(
-                f, bindings[1]->initializer, product,
+                f, direct_descriptor ? 0 : bindings[1]->initializer, product,
                 local_policy ? fields.policy.selection_body : pure.body,
                 local_policy ? fields.policy.selection : pure.selection,
                 &fields))
