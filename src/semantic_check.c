@@ -2157,7 +2157,7 @@ static NLCheckedNodeId local_conversion(Check *check,
         !guarded_u8_site(check, syntax)) {
         const NLFunctionEntry *fn =
             check->definition && check->status == NL_CHECK_OK
-                ? local_scalar_function(check)
+                ? local_body_function(check)
                 : NULL;
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "NUMERIC-CONVERSION-PRECISION",
