@@ -20,12 +20,18 @@ static inline uintmax_t nl_conversion_limit(NLSemanticTypeKind kind)
     }
 }
 
+static inline bool nl_byte_u8_conversion_pair(NLSemanticTypeKind source,
+                                              NLSemanticTypeKind target)
+{
+    return (source == NL_TYPE_BYTE && target == NL_TYPE_U8) ||
+           (source == NL_TYPE_U8 && target == NL_TYPE_BYTE);
+}
+
 static inline bool nl_scalar_conversion_pair(NLSemanticTypeKind source,
                                              NLSemanticTypeKind target)
 {
     if (source == NL_TYPE_BYTE || target == NL_TYPE_BYTE)
-        return (source == NL_TYPE_BYTE && target == NL_TYPE_U8) ||
-               (source == NL_TYPE_U8 && target == NL_TYPE_BYTE);
+        return nl_byte_u8_conversion_pair(source, target);
     return source != target && nl_conversion_limit(source) != 0 &&
            nl_conversion_limit(target) != 0;
 }
