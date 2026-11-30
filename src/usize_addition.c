@@ -2264,21 +2264,25 @@ static bool guarded_direct_count_call(const NLCheckedFragment *caller,
     return false;
 }
 
-/* Before the complete entry exists, the first call sees its retained source
- * and the checked literal declaration preceding that call. */
+/* Match the retained source and the checked literal preceding the first
+ * call. In the complete entry, a downstream choice contributes two arms. */
 static bool guarded_direct_count_source(const NLCheckedFragment *caller,
                                         const NLSemanticContext *c,
                                         NLCheckedNodeId id)
 {
     const NLCheckedNodeView *actual = guarded_named_actual(caller, c, id, true);
-    if (!actual || !caller->body_owner->syntax || caller->arm_count)
+    if (!actual || !caller->body_owner->syntax)
         return false;
     GuardedByteWriterSource writer;
     if (guarded_byte_writer_source(c, &writer) &&
         c->functions[writer.entry - 1].body == caller->body_owner &&
         caller->source == caller->body_owner->source)
-        return guarded_direct_count_call(caller, c, id, actual->symbol,
+        return (!caller->arm_count ||
+                (caller->arm_count == 2 && writer.widening)) &&
+               guarded_direct_count_call(caller, c, id, actual->symbol,
                                          writer.count_binding, writer.product);
+    if (caller->arm_count)
+        return false;
 
     const NLSyntaxView *source =
         nl_syntax_node_view(nl_syntax_tree_root(caller->body_owner->syntax));
@@ -2469,8 +2473,6 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
             if (!end)
                 continue;
             if (!guarded_byte_source_return(source, end, tail)) {
-                if (direct || !inline_update)
-                    continue;
                 widening =
                     guarded_byte_result_use_source(source, end, tail, copied);
                 if (!widening)
@@ -4320,14 +4322,13 @@ static bool guarded_byte_descriptor(
     NLSymbolId reader_formal = 0;
     if (reader) {
         GuardedByteTail tail = {id, item, 0};
-        const size_t writer_items = f->arm_count ? 10 : 9;
+        const size_t writer_items = body->arms ? 10 : 9;
         NLSymbolId copied = 0;
         reader_formal = guarded_byte_observation_reader(
             f, c, reader, loan, bindings + observation, &tail, &copied);
         const NLSyntaxView *rest = nl_syntax_node_view(tail.syntax);
         if (reader_formal && rest && rest->kind == NL_SYNTAX_BINDING &&
-            (writer || sequential || !f->arm_count ||
-             !guarded_byte_result_use(body, &tail, copied)))
+            (sequential || !guarded_byte_result_use(body, &tail, copied)))
             return false;
         if (!reader_formal || root->item_count != writer_items + tail.count ||
             !guarded_byte_completion(f, root, source, tail.id, tail.syntax,
@@ -4901,6 +4902,24 @@ static bool guarded_byte_result_use(QuantityBody *body, GuardedByteTail *tail,
     return guarded_byte_use_copy(f, c, tail, choice->symbol, u8);
 }
 
+/* Distinguish the literal-count prefix even when the continuation has
+ * an IF. The entry walk verifies the original, count and calls below. */
+static bool guarded_byte_direct_count_entry(const NLCheckedFragment *f,
+                                            const NLCheckedNodeView *root)
+{
+    const NLCheckedNodeView *count = nl_checked_node_view(f, root->first_item);
+    const NLCheckedNodeView *value =
+        count ? nl_checked_node_view(f, count->initializer) : NULL;
+    if (value && value->kind == NL_CHECKED_AGGREGATE) {
+        count = nl_checked_node_view(f, count->next_item);
+        value = count ? nl_checked_node_view(f, count->initializer) : NULL;
+    }
+    const NLCheckedNodeView *bytes =
+        count ? nl_checked_node_view(f, count->next_item) : NULL;
+    return value && value->kind == NL_CHECKED_USIZE_LITERAL && bytes &&
+           bytes->initializer == f->body_calls[0];
+}
+
 /* This whole entry is also walked before CHECK seals its result. The normal
  * published call validator still requires the original complete entry world. */
 static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
@@ -4926,35 +4945,36 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     const bool third_readonly = third_call && third_call->argument_count == 1;
     const bool third_scalar = third_readonly && third_call->type == u8;
-    const bool caller_if_reader =
-        f->arm_count == 2 && root->terminates &&
-        (root->item_count == 12 || root->item_count == 13);
-    const bool direct_reader =
-        !f->arm_count && root->terminates && third_scalar &&
-        (root->item_count == 11 || root->item_count == 12);
-    /* An inline Change leaves the reader as the third call. The named
-     * writer occupies that slot only for a caller-IF count. */
-    const bool named_reader = caller_if_reader && fourth_call &&
+    const bool direct_count =
+        third_scalar && guarded_byte_direct_count_entry(f, root);
+    const size_t count_arms = direct_count ? 0 : 2;
+    const size_t reader_items = direct_count ? 11 : 12;
+    const bool post_loan_branch = f->arm_count == count_arms + 2 &&
+                                  (root->item_count == reader_items + 4 ||
+                                   root->item_count == reader_items + 5);
+    const bool reader_shape =
+        root->terminates &&
+        (post_loan_branch ||
+         (f->arm_count == count_arms && root->item_count >= reader_items &&
+          root->item_count <= reader_items + 4));
+    /* A named writer has a late original and occupies the third call. */
+    const NLSyntaxView *leading = guarded_byte_binding_initializer(
+        nl_syntax_node_view(source->data.block.items));
+    const bool named_reader = reader_shape && fourth_call &&
                               fourth_call->argument_count == 1 &&
-                              fourth_call->type == u8;
-    const bool post_loan_branch =
-        f->arm_count == 4 && (root->item_count == 16 || root->item_count == 17);
-    const bool continued_reader =
-        third_scalar && root->terminates &&
-        (post_loan_branch || (f->arm_count == 2 && root->item_count >= 14 &&
-                              root->item_count <= 16));
-    const bool post_loan_read = direct_reader ||
-                                (caller_if_reader && third_scalar) ||
-                                named_reader || continued_reader;
+                              fourth_call->type == u8 && leading &&
+                              leading->kind == NL_SYNTAX_USIZE_LITERAL;
+    const bool post_loan_read = reader_shape && (third_scalar || named_reader);
     const NLCheckedNodeId read = named_reader ? fourth : third;
     const bool readonly = !post_loan_read && third_readonly;
     const bool direct_descriptor =
-        direct_reader || (entry && !f->arm_count && f->body_count == 2 &&
-                          root->terminates && root->item_count == 9);
-    const bool direct =
-        entry && !f->arm_count &&
-        (direct_descriptor || readonly ||
-         (f->body_count == 2 && root->terminates && root->item_count == 5));
+        (post_loan_read && direct_count) ||
+        (entry && !f->arm_count && f->body_count == 2 && root->terminates &&
+         root->item_count == 9);
+    const bool direct = direct_descriptor ||
+                        (entry && !f->arm_count &&
+                         (readonly || (f->body_count == 2 && root->terminates &&
+                                       root->item_count == 5)));
     /* The in-writer route has eight bindings and an optional Return item. */
     const bool local_policy = !readonly && !direct_descriptor &&
                               root->item_count == (root->terminates ? 9u : 8u);
@@ -5025,18 +5045,17 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
     const bool handoff = one_original && (binding_count == 19 || delivery);
     const bool payload = one_original && (binding_count == 18 || handoff);
     const bool route = one_original && (binding_count == 17 || payload);
-    const size_t expected_arms =
-        direct ? 0
-               : 2 + (payload ? 2u : 0u) + (delivery ? 2u : 0u) +
-                     (post_loan_read && post_loan_branch ? 2u : 0u);
+    const size_t expected_arms = (direct ? 0u : 2u) + (payload ? 2u : 0u) +
+                                 (delivery ? 2u : 0u) +
+                                 (post_loan_read && post_loan_branch ? 2u : 0u);
     if (f->arm_count != expected_arms)
         return false;
     const bool report = one_original && (binding_count == 16 || route);
     const bool midpoint = one_original && (binding_count == 14 || report);
     const bool snapshot_first =
         f->body_count == 4 && binding_count == 14 && !midpoint;
-    const bool distinct =
-        f->body_count == 4 && (binding_count == 15 || snapshot_first);
+    const bool distinct = f->body_count == 4 && !named_reader &&
+                          (binding_count == 15 || snapshot_first);
     const bool sequential = f->body_count >= 4 && !distinct && !named_reader;
     if (sequential &&
         (!root->terminates ||
