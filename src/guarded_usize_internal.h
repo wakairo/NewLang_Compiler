@@ -18,6 +18,9 @@ bool nl_guarded_u8_operand(const NLCheckedFragment *, const NLSemanticContext *,
                            NLSymbolId, NLCheckedNodeId);
 bool nl_guarded_byte_descriptor_source(const NLSemanticContext *, size_t,
                                        size_t *, NLSourceSpan *);
+bool nl_guarded_byte_result_widening_source(const NLSemanticContext *, size_t,
+                                            const NLSource *,
+                                            const NLSyntaxView *);
 bool nl_guarded_usize_permitted(const NLCheckedFragment *,
                                 const NLSemanticContext *,
                                 const NLSemanticContext *, size_t, NLSymbolId,

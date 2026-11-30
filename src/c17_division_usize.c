@@ -79,6 +79,13 @@ static bool division_emit_expression(DivisionText *t,
     case NL_CHECKED_NUMERIC_CONVERSION: {
         const NLCheckedNodeView *arg =
             nl_checked_node_view(f, n->first_argument);
+        if (arg &&
+            n->type == nl_semantic_core_type(f->context, NL_TYPE_USIZE) &&
+            arg->type == nl_semantic_core_type(f->context, NL_TYPE_U8) &&
+            arg->kind == NL_CHECKED_IDENTIFIER)
+            return division_text_append(t, "((size_t)") &&
+                   division_emit_atom(t, f, n->first_argument) &&
+                   division_text_append(t, ")");
         return arg &&
                n->type == nl_semantic_core_type(f->context, NL_TYPE_U8) &&
                nl_guarded_u8_operand(f, f->context, arg->symbol,

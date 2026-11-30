@@ -2414,6 +2414,11 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             nl_pure_widening_function(c, local_scalar_function(check)))
             return local_conversion(check, syntax, NL_TYPE_USIZE,
                                     LOCAL_CONVERSION_WIDEN_FORMAL);
+        if (to_usize && !check->loop && local_body_function(check) &&
+            nl_guarded_byte_result_widening_source(c, check->body_function,
+                                                   check->source, syntax))
+            return local_conversion(check, syntax, NL_TYPE_USIZE,
+                                    LOCAL_CONVERSION_NAMED);
         const bool to_address =
             equal_name(check, syntax->data.call.callee, "addr");
         if ((to_address ||
