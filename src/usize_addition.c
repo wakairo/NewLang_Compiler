@@ -2102,7 +2102,7 @@ static const NLSyntaxNode *guarded_byte_readonly_end(const NLSource *source,
                                                      const NLSemanticContext *c,
                                                      const NLSyntaxNode *item,
                                                      NLSourceSpan field,
-                                                     bool allow_unit)
+                                                     NLSourceSpan *result_copy)
 {
     const NLSyntaxView *copy = guarded_byte_source_copy(source, item, field);
     const NLSourceSpan supplied = copy ? copy->data.binding.name : field;
@@ -2110,7 +2110,7 @@ static const NLSyntaxNode *guarded_byte_readonly_end(const NLSource *source,
         item = nl_syntax_next_argument(item);
     const NLSyntaxView *use = nl_syntax_node_view(item);
     if (!use || (use->kind != NL_SYNTAX_BINDING &&
-                 (!allow_unit || use->kind != NL_SYNTAX_STATEMENT)))
+                 (result_copy || use->kind != NL_SYNTAX_STATEMENT)))
         return NULL;
     const bool scalar = use->kind == NL_SYNTAX_BINDING;
     const NLSyntaxView *call =
@@ -2126,8 +2126,12 @@ static const NLSyntaxNode *guarded_byte_readonly_end(const NLSource *source,
         return NULL;
     item = nl_syntax_next_argument(item);
     if (scalar) {
-        if (!guarded_byte_source_copy(source, item, use->data.binding.name))
+        const NLSyntaxView *result =
+            guarded_byte_source_copy(source, item, use->data.binding.name);
+        if (!result)
             return NULL;
+        if (result_copy)
+            *result_copy = result->data.binding.name;
         item = nl_syntax_next_argument(item);
     }
     return item;
@@ -2140,12 +2144,86 @@ static bool guarded_direct_readonly_source(const NLCheckedFragment *caller,
                                            NLSourceSpan field)
 {
     const NLSource *source = caller->source;
-    item = guarded_byte_readonly_end(source, c, item, field, true);
+    item = guarded_byte_readonly_end(source, c, item, field, NULL);
     if (!guarded_byte_source_copy(source, item, field))
         return false;
     item = nl_syntax_next_argument(item);
     return item ? guarded_byte_source_return(source, item, tail)
                 : !tail || guarded_byte_source_unit(source, tail);
+}
+
+static bool guarded_byte_source_final_copy(const NLSource *source,
+                                           const NLSyntaxNode *item,
+                                           const NLSyntaxNode *tail,
+                                           NLSourceSpan from)
+{
+    return guarded_byte_source_copy(source, item, from) &&
+           guarded_byte_source_return(source, nl_syntax_next_argument(item),
+                                      tail);
+}
+
+static const NLSyntaxView *
+guarded_byte_binding_initializer(const NLSyntaxView *binding)
+{
+    return binding && binding->kind == NL_SYNTAX_BINDING
+               ? nl_syntax_node_view(binding->data.binding.initializer)
+               : NULL;
+}
+
+/* Qualify the existing numeric conversion in the actual caller. All of the
+ * resulting Copy, comparison and arm evidence is checked again in the plan. */
+static const NLSyntaxView *
+guarded_byte_result_use_source(const NLSource *source, const NLSyntaxNode *item,
+                               const NLSyntaxNode *tail, NLSourceSpan copied)
+{
+    const NLSyntaxView *binding = nl_syntax_node_view(item);
+    const NLSyntaxView *widen = guarded_byte_binding_initializer(binding);
+    if (!widen || widen->kind != NL_SYNTAX_EXPR_CALL ||
+        widen->data.call.argument_count != 1 ||
+        !token(source, widen->data.call.callee, "usize") ||
+        !guarded_byte_source_name(source, widen->data.call.arguments, copied))
+        return NULL;
+    item = nl_syntax_next_argument(item);
+    const NLSourceSpan amount = binding->data.binding.name;
+    if (guarded_byte_source_final_copy(source, item, tail, amount))
+        return widen;
+
+    const NLSyntaxView *verdict = nl_syntax_node_view(item);
+    const NLSyntaxView *test = guarded_byte_binding_initializer(verdict);
+    if (!test ||
+        (test->kind != NL_SYNTAX_USIZE_LESS_THAN &&
+         test->kind != NL_SYNTAX_USIZE_EQUALITY) ||
+        !guarded_byte_source_name(source, test->data.equality.left, amount))
+        return NULL;
+    const NLSyntaxView *limit = nl_syntax_node_view(test->data.equality.right);
+    if (!limit || limit->kind != NL_SYNTAX_USIZE_LITERAL)
+        return NULL;
+    item = nl_syntax_next_argument(item);
+    const NLSourceSpan condition = verdict->data.binding.name;
+    if (guarded_byte_source_final_copy(source, item, tail, condition))
+        return widen;
+
+    const NLSyntaxView *picked = nl_syntax_node_view(item);
+    const NLSyntaxView *choice = guarded_byte_binding_initializer(picked);
+    if (!choice || choice->kind != NL_SYNTAX_IF ||
+        !guarded_byte_source_name(source, choice->data.conditional.condition,
+                                  condition))
+        return NULL;
+    const NLSyntaxView *yes =
+        nl_syntax_node_view(choice->data.conditional.then_block);
+    const NLSyntaxView *no =
+        nl_syntax_node_view(choice->data.conditional.else_block);
+    if (!yes || yes->kind != NL_SYNTAX_BLOCK || yes->data.block.items || !no ||
+        no->kind != NL_SYNTAX_BLOCK || no->data.block.items ||
+        !guarded_byte_source_name(source, yes->data.block.tail, copied))
+        return NULL;
+    const NLSyntaxView *fallback = nl_syntax_node_view(no->data.block.tail);
+    return fallback && fallback->kind == NL_SYNTAX_U8_LITERAL &&
+                   guarded_byte_source_final_copy(
+                       source, nl_syntax_next_argument(item), tail,
+                       picked->data.binding.name)
+               ? widen
+               : NULL;
 }
 
 typedef struct {
@@ -2154,6 +2232,7 @@ typedef struct {
     const NLSyntaxView *product;
     const NLSyntaxView *selector;
     const NLFunctionEntry *selector_function;
+    const NLSyntaxView *widening;
 } GuardedByteWriterSource;
 
 static bool guarded_byte_writer_source(const NLSemanticContext *,
@@ -2380,12 +2459,25 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
                                   binding[5]->data.binding.name))
         return false;
     const NLSyntaxNode *tail = root->data.block.tail;
+    const NLSyntaxView *widening = NULL;
     if (!guarded_byte_source_return(source, item, tail)) {
         bool observed = false;
-        for (size_t i = 6; i <= 8 && !observed; ++i) {
+        for (size_t i = 6; i <= 8; ++i) {
+            NLSourceSpan copied;
             const NLSyntaxNode *end = guarded_byte_readonly_end(
-                source, c, item, binding[i]->data.binding.name, false);
-            observed = guarded_byte_source_return(source, end, tail);
+                source, c, item, binding[i]->data.binding.name, &copied);
+            if (!end)
+                continue;
+            if (!guarded_byte_source_return(source, end, tail)) {
+                if (direct || !inline_update)
+                    continue;
+                widening =
+                    guarded_byte_result_use_source(source, end, tail, copied);
+                if (!widening)
+                    continue;
+            }
+            observed = true;
+            break;
         }
         if (!observed)
             return false;
@@ -2394,7 +2486,8 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
                                      .count_binding = binding[1],
                                      .product = init[2],
                                      .selector = init[3],
-                                     .selector_function = selector};
+                                     .selector_function = selector,
+                                     .widening = widening};
     return true;
 }
 
@@ -2410,6 +2503,21 @@ bool nl_guarded_byte_descriptor_source(const NLSemanticContext *c,
     *entry = writer.entry;
     *site = writer.selector->span;
     return true;
+}
+
+bool nl_guarded_byte_result_widening_source(const NLSemanticContext *c,
+                                            size_t entry,
+                                            const NLSource *source,
+                                            const NLSyntaxView *syntax)
+{
+    if (!entry || entry > c->function_count)
+        return false;
+    const NLFunctionEntry *fn = &c->functions[entry - 1];
+    GuardedByteWriterSource writer;
+    return fn->body && fn->body->source == source && !fn->count &&
+           !strcmp(fn->name, "main") &&
+           guarded_byte_writer_source(c, &writer) && writer.entry == entry &&
+           writer.widening && span_equal(writer.widening->span, syntax->span);
 }
 
 /* The unit composition planner borrows the authenticated guarded result.
@@ -4049,14 +4157,17 @@ typedef struct {
 static NLSymbolId guarded_byte_readonly_suffix(const NLCheckedFragment *,
                                                const NLSemanticContext *,
                                                NLCheckedNodeId, NLSymbolId,
-                                               GuardedByteTail *);
+                                               GuardedByteTail *, NLSymbolId *);
+static bool guarded_byte_result_use(QuantityBody *, GuardedByteTail *,
+                                    NLSymbolId);
 
 /* Start from the actual or its sole alias. Reuse the readonly validator
  * only for a real observation already matched to this closed Change. */
 static NLSymbolId guarded_byte_observation_reader(
     const NLCheckedFragment *f, const NLSemanticContext *c,
     NLCheckedNodeId read, const NLCheckedNodeView *loan,
-    const NLCheckedNodeView *const observations[3], GuardedByteTail *tail)
+    const NLCheckedNodeView *const observations[3], GuardedByteTail *tail,
+    NLSymbolId *copied)
 {
     const NLCheckedNodeView *call = nl_checked_node_view(f, read);
     const NLCheckedNodeView *first = nl_checked_node_view(f, tail->id);
@@ -4072,8 +4183,8 @@ static NLSymbolId guarded_byte_observation_reader(
         return 0;
     for (size_t i = 0; i < 3; ++i)
         if (observations[i]->symbol == input->symbol)
-            return guarded_byte_readonly_suffix(f, c, read, input->symbol,
-                                                tail);
+            return guarded_byte_readonly_suffix(f, c, read, input->symbol, tail,
+                                                copied);
     return 0;
 }
 
@@ -4210,8 +4321,14 @@ static bool guarded_byte_descriptor(
     if (reader) {
         GuardedByteTail tail = {id, item, 0};
         const size_t writer_items = f->arm_count ? 10 : 9;
+        NLSymbolId copied = 0;
         reader_formal = guarded_byte_observation_reader(
-            f, c, reader, loan, bindings + observation, &tail);
+            f, c, reader, loan, bindings + observation, &tail, &copied);
+        const NLSyntaxView *rest = nl_syntax_node_view(tail.syntax);
+        if (reader_formal && rest && rest->kind == NL_SYNTAX_BINDING &&
+            (writer || sequential || !f->arm_count ||
+             !guarded_byte_result_use(body, &tail, copied)))
+            return false;
         if (!reader_formal || root->item_count != writer_items + tail.count ||
             !guarded_byte_completion(f, root, source, tail.id, tail.syntax,
                                      unit))
@@ -4566,16 +4683,28 @@ static void guarded_byte_advance(GuardedByteTail *tail,
 }
 
 static const NLCheckedNodeView *
-guarded_byte_tail_copy(const NLCheckedFragment *f, const NLSemanticContext *c,
-                       const GuardedByteTail *tail, NLSymbolId from)
+guarded_byte_tail_binding(const NLCheckedFragment *f,
+                          const NLSemanticContext *c,
+                          const GuardedByteTail *tail)
 {
     const NLCheckedNodeView *item = nl_checked_node_view(f, tail->id);
     const NLSyntaxView *source = nl_syntax_node_view(tail->syntax);
     return binding_source(f, c, item, source) &&
-                   (!item->next_item || item->next_item > tail->id) &&
-                   scalar_name_copy(f, c, item->initializer,
+                   (!item->next_item || item->next_item > tail->id)
+               ? item
+               : NULL;
+}
+
+static const NLCheckedNodeView *
+guarded_byte_tail_copy(const NLCheckedFragment *f, const NLSemanticContext *c,
+                       const GuardedByteTail *tail, NLSymbolId from,
+                       NLTypeId type)
+{
+    const NLCheckedNodeView *item = guarded_byte_tail_binding(f, c, tail);
+    const NLSyntaxView *source = nl_syntax_node_view(tail->syntax);
+    return item && scalar_name_copy(f, c, item->initializer,
                                     source->data.binding.initializer, from,
-                                    nl_semantic_core_type(c, NL_TYPE_U8))
+                                    type)
                ? item
                : NULL;
 }
@@ -4632,14 +4761,16 @@ static NLSymbolId guarded_byte_readonly_suffix(const NLCheckedFragment *f,
                                                const NLSemanticContext *c,
                                                NLCheckedNodeId read,
                                                NLSymbolId selected,
-                                               GuardedByteTail *tail)
+                                               GuardedByteTail *tail,
+                                               NLSymbolId *copied)
 {
     const NLSymbolId formal = guarded_byte_readonly_formal(f, c, read);
     if (!formal)
         return 0;
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     NLSymbolId from = selected;
     const NLCheckedNodeView *alias =
-        guarded_byte_tail_copy(f, c, tail, selected);
+        guarded_byte_tail_copy(f, c, tail, selected, u8);
     if (alias) {
         from = alias->symbol;
         guarded_byte_advance(tail, alias);
@@ -4648,7 +4779,6 @@ static NLSymbolId guarded_byte_readonly_suffix(const NLCheckedFragment *f,
     const NLSyntaxView *source = nl_syntax_node_view(tail->syntax);
     const NLCheckedNodeView *call = nl_checked_node_view(f, read);
     const NLTypeId unit = nl_semantic_unit_type(c);
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     const bool scalar = call->type == u8;
     if (!item || !source || item->initializer != read || read >= tail->id ||
         item->next_item <= tail->id)
@@ -4673,12 +4803,102 @@ static NLSymbolId guarded_byte_readonly_suffix(const NLCheckedFragment *f,
     guarded_byte_advance(tail, item);
     if (scalar) {
         const NLCheckedNodeView *copy =
-            guarded_byte_tail_copy(f, c, tail, item->symbol);
+            guarded_byte_tail_copy(f, c, tail, item->symbol, u8);
         if (!copy)
             return 0;
+        if (copied)
+            *copied = copy->symbol;
         guarded_byte_advance(tail, copy);
     }
     return formal;
+}
+
+static bool guarded_byte_use_copy(const NLCheckedFragment *f,
+                                  const NLSemanticContext *c,
+                                  GuardedByteTail *tail, NLSymbolId from,
+                                  NLTypeId type)
+{
+    const NLCheckedNodeView *copy =
+        guarded_byte_tail_copy(f, c, tail, from, type);
+    if (!copy)
+        return false;
+    guarded_byte_advance(tail, copy);
+    return true;
+}
+
+/* The already matched reader result is the only allowed widening operand.
+ * The existing quantity condition and owned two-arm choice prove its uses. */
+static bool guarded_byte_result_use(QuantityBody *body, GuardedByteTail *tail,
+                                    NLSymbolId copied)
+{
+    const NLCheckedFragment *f = body->body;
+    const NLSemanticContext *c = body->context;
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
+    const NLCheckedNodeView *amount = guarded_byte_tail_binding(f, c, tail);
+    const NLSyntaxView *widen =
+        guarded_byte_binding_initializer(nl_syntax_node_view(tail->syntax));
+    const NLCheckedNodeView *cast =
+        amount ? nl_checked_node_view(f, amount->initializer) : NULL;
+    NLValueId converted, input;
+    if (!amount || amount->symbol > NL_SEMANTIC_MAX_ENTRIES || !cast ||
+        cast->kind != NL_CHECKED_NUMERIC_CONVERSION ||
+        cast->argument_count != 1 || !cast->has_scalar_result || !widen ||
+        widen->kind != NL_SYNTAX_EXPR_CALL ||
+        widen->data.call.argument_count != 1 ||
+        !token(f->source, widen->data.call.callee, "usize") ||
+        !scalar_name_copy(f, c, cast->first_argument,
+                          widen->data.call.arguments, copied, u8) ||
+        !scalar_node_value(f, c, cast->first_argument, u8, &input) ||
+        !scalar_node_value(f, c, amount->initializer, usize, &converted))
+        return false;
+    const NLCheckedNodeView *argument =
+        nl_checked_node_view(f, cast->first_argument);
+    if (argument->next_argument ||
+        cast->first_argument >= amount->initializer ||
+        c->values[input - 1].scalar_known !=
+            c->values[converted - 1].scalar_known ||
+        c->values[input - 1].scalar_value !=
+            c->values[converted - 1].scalar_value)
+        return false;
+    guarded_byte_advance(tail, amount);
+    if (guarded_byte_use_copy(f, c, tail, amount->symbol, usize))
+        return true;
+
+    const NLCheckedNodeView *verdict = guarded_byte_tail_binding(f, c, tail);
+    const NLSyntaxView *verdict_source = nl_syntax_node_view(tail->syntax);
+    const NLSyntaxView *test = guarded_byte_binding_initializer(verdict_source);
+    if (!verdict || !test ||
+        (test->kind != NL_SYNTAX_USIZE_LESS_THAN &&
+         test->kind != NL_SYNTAX_USIZE_EQUALITY))
+        return false;
+    const NLSyntaxView *bound = nl_syntax_node_view(test->data.equality.right);
+    const NLCheckedNodeView *compare =
+        nl_checked_node_view(f, verdict->initializer);
+    if (!bound || bound->kind != NL_SYNTAX_USIZE_LITERAL || !compare ||
+        !name_copy(f, c, compare->first_argument, test->data.equality.left,
+                   amount->symbol))
+        return false;
+    body->origins[amount->symbol - 1] = QUANTITY_FROM_RESULT;
+    if (quantity_condition_at(body, verdict->initializer,
+                              verdict_source->data.binding.initializer) !=
+        QUANTITY_FROM_RESULT)
+        return false;
+    guarded_byte_advance(tail, verdict);
+    if (guarded_byte_use_copy(f, c, tail, verdict->symbol, boolean))
+        return true;
+
+    const NLCheckedNodeView *choice = guarded_byte_tail_binding(f, c, tail);
+    const NLSyntaxView *selection =
+        guarded_byte_binding_initializer(nl_syntax_node_view(tail->syntax));
+    const NLSymbolId samples[] = {copied, 0};
+    if (!choice ||
+        !guarded_byte_report_choice(f, c, choice->initializer, selection,
+                                    verdict->symbol, samples, u8))
+        return false;
+    guarded_byte_advance(tail, choice);
+    return guarded_byte_use_copy(f, c, tail, choice->symbol, u8);
 }
 
 /* This whole entry is also walked before CHECK seals its result. The normal
@@ -4717,8 +4937,15 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
     const bool named_reader = caller_if_reader && fourth_call &&
                               fourth_call->argument_count == 1 &&
                               fourth_call->type == u8;
-    const bool post_loan_read =
-        direct_reader || (caller_if_reader && third_scalar) || named_reader;
+    const bool post_loan_branch =
+        f->arm_count == 4 && (root->item_count == 16 || root->item_count == 17);
+    const bool continued_reader =
+        third_scalar && root->terminates &&
+        (post_loan_branch || (f->arm_count == 2 && root->item_count >= 14 &&
+                              root->item_count <= 16));
+    const bool post_loan_read = direct_reader ||
+                                (caller_if_reader && third_scalar) ||
+                                named_reader || continued_reader;
     const NLCheckedNodeId read = named_reader ? fourth : third;
     const bool readonly = !post_loan_read && third_readonly;
     const bool direct_descriptor =
@@ -4799,7 +5026,9 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
     const bool payload = one_original && (binding_count == 18 || handoff);
     const bool route = one_original && (binding_count == 17 || payload);
     const size_t expected_arms =
-        direct ? 0 : 2 + (payload ? 2u : 0u) + (delivery ? 2u : 0u);
+        direct ? 0
+               : 2 + (payload ? 2u : 0u) + (delivery ? 2u : 0u) +
+                     (post_loan_read && post_loan_branch ? 2u : 0u);
     if (f->arm_count != expected_arms)
         return false;
     const bool report = one_original && (binding_count == 16 || route);
@@ -5016,7 +5245,7 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
         /* Require the narrowing arm, then its actual byte and separate
          * original/result Copies in source order. */
         formal = guarded_byte_readonly_suffix(f, c, read, bindings[3]->symbol,
-                                              &tail);
+                                              &tail, NULL);
         if (!formal)
             return false;
     }
@@ -5026,7 +5255,8 @@ static bool guarded_byte_mode_entry(const NLCheckedFragment *f,
         return false;
     if (end && end->kind == NL_SYNTAX_BINDING) {
         const NLCheckedNodeView *copy =
-            guarded_byte_tail_copy(f, c, &tail, bindings[3]->symbol);
+            guarded_byte_tail_copy(f, c, &tail, bindings[3]->symbol,
+                                   nl_semantic_core_type(c, NL_TYPE_U8));
         if (!copy)
             return false;
         guarded_byte_advance(&tail, copy);
