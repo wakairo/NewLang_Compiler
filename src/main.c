@@ -2601,16 +2601,77 @@ static NLCheckedNodeId widening_comparison_origin(const NLCheckedFragment *f,
     return 0;
 }
 
-/* Finite scalar callee: Copy locals and a scalar tail/return. Only the tail
- * may additionally be one authenticated u8 call, within two scalar frames.
- * No call arguments containing calls, refs, writes, branches or general ABI. */
+/* Each hop uses an earlier source binding and the matching Copy package. */
+static NLCheckedNodeId v1_named_copy_source(const NLCheckedFragment *f,
+                                            NLCheckedNodeId id, NLTypeId type)
+{
+    NLCheckedNodeId source;
+    while ((source = widening_copy_initializer(f, id, type)) != 0)
+        id = source;
+    return id;
+}
+
+/* Forward one actual entry field through a named local result. The outer
+ * ordinary invocation supplies its own BODY and formal. The inner leaf already
+ * carries a finished readonly result seal. */
+static bool v1_bound_field_call(const NLCheckedFragment *caller,
+                                NLCheckedNodeId invocation,
+                                const NLCheckedFragment *body,
+                                NLCheckedNodeId bound_call, V0Program *p)
+{
+    const NLSemanticContext *c = nl_checked_context(caller);
+    if (p->u8_export || p->scalar_depth != 1 || !p->formal || !p->aggregate ||
+        !p->entry_function || p->entry_function > c->function_count ||
+        caller->body_owner != c->functions[p->entry_function - 1].body ||
+        caller->arm_count || body->arm_count || body->body_count != 1 ||
+        nl_scalar_invocation_formal_at(caller, invocation, c, p->u8, p->u8) !=
+            p->formal)
+        return false;
+    const NLCheckedNodeView *outer = nl_checked_node_view(caller, invocation);
+    const NLCheckedNodeId field =
+        v1_named_copy_source(caller, outer->first_argument, p->u8);
+    if (field == outer->first_argument ||
+        nl_checked_node_view(caller, field)->kind != NL_CHECKED_FIELD_READ ||
+        !v1_scalar(caller, field, p))
+        return false;
+    size_t records = 0;
+    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(caller); ++id) {
+        const NLCheckedKind kind = nl_checked_node_view(caller, id)->kind;
+        if (kind == NL_CHECKED_LOAN_HEADER || kind == NL_CHECKED_REPLACE ||
+            (kind == NL_CHECKED_AGGREGATE && ++records > 1))
+            return false;
+    }
+    if (!records)
+        return false;
+    const NLCheckedNodeView *inner = nl_checked_node_view(body, bound_call);
+    const NLCheckedNodeId source =
+        v1_named_copy_source(body, inner->first_argument, p->u8);
+    const NLCheckedNodeView *formal = nl_checked_node_view(body, source);
+    NLPureU8Call leaf;
+    if (!address_name(formal, p->u8) || formal->symbol != p->formal ||
+        !nl_h_custody_result_valid(body, bound_call) ||
+        !nl_readonly_u8_contents(body, bound_call, &leaf))
+        return false;
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(leaf.body, nl_checked_root(leaf.body));
+    const NLCheckedNodeView *returned = nl_checked_node_view(
+        leaf.body, v1_named_copy_source(leaf.body, root->tail, p->u8));
+    return address_name(returned, p->u8) && returned->symbol == leaf.formal &&
+           v0_validate_call(body, bound_call, p);
+}
+
+/* Finite scalar callee: Copy locals and a scalar tail/return. One authenticated
+ * leaf call can supply a tail directly or a returned field Copy through a local
+ * binding. The existing dispatch limits the depth to two scalar frames. */
 static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
-                         NLCheckedNodeId *result)
+                         NLCheckedNodeId *result,
+                         const NLCheckedFragment *caller,
+                         NLCheckedNodeId invocation)
 {
     const NLCheckedNodeView *root = nl_checked_node_view(f, nl_checked_root(f));
     if (root == NULL || root->kind != NL_CHECKED_BLOCK)
         return false;
-    NLCheckedNodeId last = 0;
+    NLCheckedNodeId last = 0, bound_call = 0;
     size_t count = 0;
     for (NLCheckedNodeId i = root->first_item; i != 0;) {
         const NLCheckedNodeView *v = nl_checked_node_view(f, i);
@@ -2621,9 +2682,16 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
                 nl_checked_node_view(f, v->first_argument);
             if (v->argument_count != 1 || r == NULL ||
                 r->kind != NL_CHECKED_RECEIVER || r->next_argument != 0 ||
-                r->type != p->u8 || r->symbol != v->symbol ||
-                !v1_scalar(f, v->initializer, p))
+                r->type != p->u8 || r->symbol != v->symbol)
                 return false;
+            if (!v1_scalar(f, v->initializer, p)) {
+                const NLCheckedNodeView *init =
+                    nl_checked_node_view(f, v->initializer);
+                if (bound_call || !init ||
+                    init->kind != NL_CHECKED_REGISTERED_CALL)
+                    return false;
+                bound_call = v->initializer;
+            }
         } else if (v->kind == NL_CHECKED_STATEMENT) {
             if (!v1_scalar(f, v->initializer, p))
                 return false;
@@ -2648,17 +2716,24 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
             return false;
         *result = v->initializer;
         const NLCheckedNodeView *r = nl_checked_node_view(f, *result);
-        return v->returned.value == r->results[0].value;
+        if (v->returned.value != r->results[0].value)
+            return false;
+    } else {
+        *result = root->tail;
+        const NLCheckedNodeView *tail = nl_checked_node_view(f, *result);
+        if (nl_control_exits_count(exits) || root->type != p->u8 ||
+            root->result_count != 1 || root->results[0].type != p->u8 ||
+            !tail ||
+            (!v1_scalar(f, *result, p) &&
+             (bound_call || p->scalar_depth != 1 ||
+              tail->kind != NL_CHECKED_REGISTERED_CALL ||
+              !v0_validate_call(f, *result, p))) ||
+            root->results[0].value != tail->results[0].value)
+            return false;
     }
-    *result = root->tail;
-    const NLCheckedNodeView *tail = nl_checked_node_view(f, *result);
-    return nl_control_exits_count(exits) == 0 && root->type == p->u8 &&
-           root->result_count == 1 && root->results[0].type == p->u8 &&
-           tail != NULL &&
-           (v1_scalar(f, *result, p) ||
-            (p->scalar_depth == 1 && tail->kind == NL_CHECKED_REGISTERED_CALL &&
-             v0_validate_call(f, *result, p))) &&
-           root->results[0].value == tail->results[0].value;
+    return !bound_call ||
+           (v1_named_copy_source(f, *result, p->u8) == bound_call &&
+            v1_bound_field_call(caller, invocation, f, bound_call, p));
 }
 
 /* A nested write-u8 call already retains the complete CHECK-issued caller
@@ -2825,7 +2900,8 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
                     call->results[0].value ==
                         nl_checked_node_view(body, returned)->results[0].value;
         } else {
-            valid = !temporal && v1_copy_body(body, program, &returned) &&
+            valid = !temporal &&
+                    v1_copy_body(body, program, &returned, fragment, id) &&
                     call->results[0].value ==
                         nl_checked_node_view(body, returned)->results[0].value;
         }
