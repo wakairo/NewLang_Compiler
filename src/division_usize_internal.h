@@ -19,6 +19,8 @@ typedef struct {
     NLCheckedNodeId byte_selector; /* guarded product to pure u8, entry only */
     NLCheckedNodeId byte_readonly; /* optional checked scalar consumer */
     NLSymbolId byte_readonly_formal;
+    NLCheckedNodeId byte_second_readonly; /* optional selected-byte consumer */
+    NLSymbolId byte_second_readonly_formal;
     NLCheckedNodeId byte_descriptor,
         byte_update;                        /* original and continuation */
     NLCheckedNodeId byte_update_call;       /* optional scoped writer */
