@@ -3995,9 +3995,50 @@ static bool v0_emit_unit_body(FILE *stream, const V0Function *fn,
            fputs("}\n", stream) >= 0;
 }
 
+static bool emit_numeric_conversion(FILE *, const NLCheckedFragment *,
+                                    const NLCheckedNodeView *, const char *);
+
+static bool avs_has_inline_conversion(const NLCheckedFragment *fragment,
+                                      const NLCheckedNodeView *aggregate)
+{
+    for (NLCheckedNodeId id = aggregate->first_argument; id;) {
+        const NLCheckedNodeView *field = nl_checked_node_view(fragment, id);
+        const NLCheckedNodeView *value =
+            nl_checked_node_view(fragment, field->initializer);
+        if (value->kind == NL_CHECKED_NUMERIC_CONVERSION)
+            return true;
+        id = field->next_argument;
+    }
+    return false;
+}
+
+/* C initializer evaluation order is unspecified. Compute the checked
+ * inline values as full expressions in the source's field order. */
+static bool avs_emit_field_values(FILE *stream,
+                                  const NLCheckedFragment *fragment,
+                                  const NLCheckedNodeView *aggregate,
+                                  size_t depth)
+{
+    for (NLCheckedNodeId id = aggregate->first_argument; id;) {
+        const NLCheckedNodeView *field = nl_checked_node_view(fragment, id);
+        const NLCheckedNodeView *value =
+            nl_checked_node_view(fragment, field->initializer);
+        if (!v0_indent(stream, depth) ||
+            fprintf(stream, "const uint8_t nl_field_value_%zu = ", id) < 0 ||
+            !(value->kind == NL_CHECKED_NUMERIC_CONVERSION
+                  ? emit_numeric_conversion(stream, fragment, value, "uint8_t")
+                  : v1_emit_scalar(stream, value)) ||
+            fputs(";\n", stream) < 0)
+            return false;
+        id = field->next_argument;
+    }
+    return true;
+}
+
 static bool avs_emit_initializer(FILE *stream,
                                  const NLCheckedFragment *fragment,
-                                 const NLCheckedNodeView *aggregate)
+                                 const NLCheckedNodeView *aggregate,
+                                 bool staged)
 {
     if (fputs("{ ", stream) < 0)
         return false;
@@ -4006,7 +4047,9 @@ static bool avs_emit_initializer(FILE *stream,
         const NLCheckedNodeView *value =
             nl_checked_node_view(fragment, field->initializer);
         if (fprintf(stream, ".f%zu = ", field->field_index) < 0 ||
-            !v1_emit_scalar(stream, value) || fputs(", ", stream) < 0)
+            (staged ? fprintf(stream, "nl_field_value_%zu", id) < 0
+                    : !v1_emit_scalar(stream, value)) ||
+            fputs(", ", stream) < 0)
             return false;
         id = field->next_argument;
     }
@@ -4921,14 +4964,20 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
             initializer->kind == NL_CHECKED_IF
                 ? nl_checked_node_view(fragment, initializer->initializer)
                 : initializer;
+        const bool staged_fields =
+            initializer->kind == NL_CHECKED_AGGREGATE &&
+            avs_has_inline_conversion(fragment, initializer);
         if (!emit_quantity_operands(stream, fragment, operands, depth) ||
+            (staged_fields &&
+             !avs_emit_field_values(stream, fragment, initializer, depth)) ||
             !v0_indent(stream, depth))
             return false;
         if (initializer->kind == NL_CHECKED_AGGREGATE) {
             if (fprintf(stream,
                         "%snl_type_%zu nl_local_%zu = ", scalar_qualifier,
                         initializer->type, view->symbol) < 0 ||
-                !avs_emit_initializer(stream, fragment, initializer))
+                !avs_emit_initializer(stream, fragment, initializer,
+                                      staged_fields))
                 return false;
         } else if (initializer->kind == NL_CHECKED_IF) {
             const NLCheckedNodeView *condition =
