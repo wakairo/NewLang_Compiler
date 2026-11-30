@@ -197,6 +197,14 @@ C17/nativeのPASSやCHECK0／CI greenは、soundness theoremでもProduct GOで�
 
 この§1.4は**価値の届け方と異なる証拠の長期運用に関する単一の製品正本**である。[§1.1](#11-ub-prevention-audit-locality-value-hypothesis)の二段階Product GO、[§1.2](#12-newlang-native-library-design-as-the-primary-value-validation-path)の実用ライブラリ、[§1.3](#13-再利用可能なcompiler能力と製品価値検証への並行投資)の探索投資、Process §4.2/§4.3.1、独立Red Team §7の基準は変更しない。**公開の文面・時機はCoordinationがレビューし、実際の対外投稿・連絡はユーザーの選択による。** 製品価値やH1の未実証状態は本書の改訂だけでは変わらない。
 
+### 1.4.7 価値の積み上げと継続的な発信
+
+製品価値は利用者・用途・適用範囲に応じて異なる。全体のProduct GOの判定を待たず、確認できた個々の価値を認識する。
+
+**利用者が得られる利益を起点に、確認できた価値を積み上げ、根拠・適用範囲・限界とともに届ける。** 新たな証拠や反例に応じて、その評価を更新する。
+
+[Pank Value Ledger](Pank_Value_Ledger.md)は、価値を認識し、広げ、届けるための改善可能な手段である。台帳の運用は、利用者に価値を正確に伝え、根拠を更新することにどれだけ役立つかに照らして見直す。
+
 ## 2. 多段階ターゲティング
 
 NewLangはcurrent North Starと最終市場を同一視しない。
