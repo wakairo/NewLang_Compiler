@@ -2174,7 +2174,8 @@ guarded_byte_binding_initializer(const NLSyntaxView *binding)
  * resulting Copy, comparison and arm evidence is checked again in the plan. */
 static const NLSyntaxView *guarded_byte_result_use_source(
     const NLSource *source, const NLSemanticContext *c,
-    const NLSyntaxNode *item, const NLSyntaxNode *tail, NLSourceSpan copied)
+    const NLSyntaxNode *item, const NLSyntaxNode *tail, NLSourceSpan copied,
+    NLSourceSpan displaced)
 {
     const NLSyntaxView *binding = nl_syntax_node_view(item);
     const NLSyntaxView *widen = guarded_byte_binding_initializer(binding);
@@ -2218,7 +2219,9 @@ static const NLSyntaxView *guarded_byte_result_use_source(
         !guarded_byte_source_name(source, yes->data.block.tail, copied))
         return NULL;
     const NLSyntaxView *fallback = nl_syntax_node_view(no->data.block.tail);
-    if (!fallback || fallback->kind != NL_SYNTAX_U8_LITERAL)
+    if (!fallback ||
+        (fallback->kind != NL_SYNTAX_U8_LITERAL &&
+         !guarded_byte_source_name(source, no->data.block.tail, displaced)))
         return NULL;
     item = nl_syntax_next_argument(item);
     const NLSyntaxView *selected =
@@ -2481,8 +2484,9 @@ static bool guarded_byte_writer_source(const NLSemanticContext *c,
             if (!end)
                 continue;
             if (!guarded_byte_source_return(source, end, tail)) {
-                widening = guarded_byte_result_use_source(source, c, end, tail,
-                                                          copied);
+                widening = guarded_byte_result_use_source(
+                    source, c, end, tail, copied,
+                    binding[8]->data.binding.name);
                 if (!widening)
                     continue;
             }
@@ -4169,7 +4173,8 @@ static NLSymbolId guarded_byte_readonly_suffix(const NLCheckedFragment *,
                                                NLCheckedNodeId, NLSymbolId,
                                                GuardedByteTail *, NLSymbolId *);
 static bool guarded_byte_result_use(QuantityBody *, GuardedByteTail *,
-                                    NLSymbolId, NLCheckedNodeId, NLSymbolId *);
+                                    NLSymbolId, NLSymbolId, NLCheckedNodeId,
+                                    NLSymbolId *);
 
 /* Start from the actual or its sole alias. Reuse the readonly validator
  * only for a real observation already matched to this closed Change. */
@@ -4337,8 +4342,9 @@ static bool guarded_byte_descriptor(
         const NLSyntaxView *rest = nl_syntax_node_view(tail.syntax);
         if (reader_formal && rest && rest->kind == NL_SYNTAX_BINDING &&
             (sequential ||
-             !guarded_byte_result_use(body, &tail, copied, second_reader,
-                                      &second_reader_formal)))
+             !guarded_byte_result_use(body, &tail, copied,
+                                      bindings[observation + 2]->symbol,
+                                      second_reader, &second_reader_formal)))
             return false;
         if (!reader_formal || (second_reader && !second_reader_formal) ||
             root->item_count != writer_items + tail.count ||
@@ -4839,10 +4845,10 @@ static bool guarded_byte_use_copy(const NLCheckedFragment *f,
     return true;
 }
 
-/* The already matched reader result is the only allowed widening operand.
- * The existing quantity condition and owned two-arm choice prove its uses. */
+/* The reader result supplies the widening operand. The caller may select
+ * the previously checked Copy of this same Change's displaced value. */
 static bool guarded_byte_result_use(QuantityBody *body, GuardedByteTail *tail,
-                                    NLSymbolId copied,
+                                    NLSymbolId copied, NLSymbolId displaced,
                                     NLCheckedNodeId second_reader,
                                     NLSymbolId *second_formal)
 {
@@ -4907,9 +4913,18 @@ static bool guarded_byte_result_use(QuantityBody *body, GuardedByteTail *tail,
     const NLCheckedNodeView *choice = guarded_byte_tail_binding(f, c, tail);
     const NLSyntaxView *selection =
         guarded_byte_binding_initializer(nl_syntax_node_view(tail->syntax));
-    const NLSymbolId samples[] = {copied, 0};
-    if (!choice ||
-        !guarded_byte_report_choice(f, c, choice->initializer, selection,
+    if (!choice || !selection || selection->kind != NL_SYNTAX_IF)
+        return false;
+    const NLSyntaxView *otherwise =
+        nl_syntax_node_view(selection->data.conditional.else_block);
+    if (!otherwise || otherwise->kind != NL_SYNTAX_BLOCK)
+        return false;
+    const NLSyntaxView *fallback =
+        nl_syntax_node_view(otherwise->data.block.tail);
+    const NLSymbolId samples[] = {
+        copied,
+        fallback && fallback->kind == NL_SYNTAX_EXPR_NAME ? displaced : 0};
+    if (!guarded_byte_report_choice(f, c, choice->initializer, selection,
                                     verdict->symbol, samples, u8))
         return false;
     guarded_byte_advance(tail, choice);
