@@ -1,5 +1,6 @@
 #include "address_body_internal.h"
 #include "address_data_internal.h"
+#include "c17_local_field_internal.h"
 #include "captured_read_internal.h"
 #include "copy_body_internal.h"
 #include "copy_old_result_internal.h"
@@ -1933,6 +1934,96 @@ static bool local_address_context(const Check *check)
            strcmp(f->name, "main") == 0;
 }
 
+static bool local_octet_atom(const NLSyntaxNode *node)
+{
+    const NLSyntaxView *v = nl_syntax_node_view(node);
+    return v &&
+           (v->kind == NL_SYNTAX_EXPR_NAME || v->kind == NL_SYNTAX_U8_LITERAL ||
+            v->kind == NL_SYNTAX_USIZE_LITERAL ||
+            v->kind == NL_SYNTAX_FIELD_DESIGNATOR);
+}
+
+static bool local_octet_initializer(const NLSyntaxNode *node)
+{
+    const NLSyntaxView *v = nl_syntax_node_view(node);
+    if (!v)
+        return false;
+    if (v->kind == NL_SYNTAX_EXPR_CALL)
+        return v->data.call.argument_count == 0 ||
+               (v->data.call.argument_count == 1 &&
+                local_octet_atom(v->data.call.arguments));
+    if (v->kind != NL_SYNTAX_AGGREGATE)
+        return local_octet_atom(node);
+    for (const NLSyntaxNode *field = v->data.aggregate.fields; field;
+         field = nl_syntax_next_argument(field))
+        if (!local_octet_atom(
+                nl_syntax_node_view(field)->data.binding.initializer))
+            return false;
+    return true;
+}
+
+/* Source eligibility for the adopted straight-line read-only record shape.
+ * Named calls keep their ordinary definitions and body checks. Excluding
+ * other body forms here keeps the new conversion path out of loan units. */
+static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
+                                      NLTypeId u8, NLTypeId byte)
+{
+    if (!fn->body->syntax || fn->kind != NL_CHECKED_REGISTERED_CALL ||
+        fn->count > 1 || fn->caller_effects || fn->hidden_dependencies ||
+        fn->owner_receiver || fn->owner_producer || fn->custody_recipient ||
+        (fn->result != unit && fn->result != u8) ||
+        (fn->count && (!fn->parameters ||
+                       (fn->parameters[0] != u8 && fn->parameters[0] != byte))))
+        return false;
+    const NLSyntaxView *body =
+        nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
+    if (!body || body->kind != NL_SYNTAX_BLOCK)
+        return false;
+    for (const NLSyntaxNode *item = body->data.block.items; item;
+         item = nl_syntax_next_argument(item)) {
+        const NLSyntaxView *v = nl_syntax_node_view(item);
+        if (v->kind == NL_SYNTAX_RETURN)
+            return !nl_syntax_next_argument(item) && !body->data.block.tail &&
+                   local_octet_atom(v->data.statement.expression);
+        if (v->kind != NL_SYNTAX_BINDING ||
+            !local_octet_initializer(v->data.binding.initializer))
+            return false;
+    }
+    return !body->data.block.tail || local_octet_atom(body->data.block.tail);
+}
+
+static bool local_octet_context(const Check *check)
+{
+    const NLFunctionEntry *fn = local_body_function(check);
+    const NLSemanticContext *c = check->context;
+    const NLTypeId unit = nl_semantic_unit_type(c);
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
+    if (!fn || !fn->body || fn->body->source != check->source ||
+        !((fn->count == 0 && fn->result == unit &&
+           strcmp(fn->name, "main") == 0) ||
+          (fn->count == 1 && fn->parameters && fn->parameters[0] == byte &&
+           fn->result == u8)))
+        return false;
+    bool record = false;
+    for (size_t i = 0; i < c->type_count; ++i) {
+        if (c->types[i].recursive_header)
+            return false;
+        if (!c->types[i].view.field_count)
+            continue;
+        if (record || !nl_c17_pair_type(c, i + 1, u8))
+            return false;
+        record = true;
+    }
+    if (!record)
+        return false;
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (c->functions[i].body &&
+            !local_octet_readonly_body(&c->functions[i], unit, u8, byte))
+            return false;
+    return true;
+}
+
 static bool guarded_u8_context(const Check *check)
 {
     const NLFunctionEntry *f = local_body_function(check);
@@ -2071,7 +2162,8 @@ static NLCheckedNodeId local_scalar_result(Check *check, NLSourceSpan span,
 
 static NLCheckedNodeId local_conversion_result(Check *check, NLSourceSpan span,
                                                NLCheckedNodeId arg,
-                                               NLSemanticTypeKind target)
+                                               NLSemanticTypeKind target,
+                                               bool octet)
 {
     const NLValueId operand = arg ? one_result(check, arg) : 0;
     if (operand == 0)
@@ -2079,9 +2171,13 @@ static NLCheckedNodeId local_conversion_result(Check *check, NLSourceSpan span,
     NLSemanticContext *c = check->context;
     const NLSemanticValueView input = c->values[operand - 1];
     const NLSemanticTypeKind source = c->types[input.type - 1].view.kind;
-    if (!nl_scalar_conversion_pair(source, target)) {
+    if (octet ? !nl_byte_u8_conversion_pair(source, target)
+              : !nl_scalar_conversion_pair(source, target)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, span, "NUMERIC-CONVERSION-TYPE",
-             target == NL_TYPE_BYTE
+             octet && target == NL_TYPE_U8
+                 ? "u8 conversion in this record profile requires a nominal "
+                   "byte operand"
+             : target == NL_TYPE_BYTE
                  ? "byte conversion requires a nominal u8 operand"
              : target == NL_TYPE_U8
                  ? "u8 conversion requires a nominal byte, usize or uintptr "
@@ -2091,7 +2187,7 @@ static NLCheckedNodeId local_conversion_result(Check *check, NLSourceSpan span,
     }
     if ((!input.scalar_known &&
          (input.scalar_value ||
-          !nl_numeric_runtime_widening(source, target))) ||
+          (!octet && !nl_numeric_runtime_widening(source, target)))) ||
         input.dependencies != NL_DEPENDENCY_FREE ||
         input.value_dependency_count || input.reference.place ||
         input.reference_count) {
@@ -2119,6 +2215,7 @@ static NLCheckedNodeId local_conversion_result(Check *check, NLSourceSpan span,
 
 typedef enum {
     LOCAL_CONVERSION_NAMED,
+    LOCAL_CONVERSION_RECORD_OCTET,
     LOCAL_CONVERSION_GUARDED_U8,
     LOCAL_CONVERSION_WIDEN_FORMAL
 } LocalConversionMode;
@@ -2150,7 +2247,8 @@ static NLCheckedNodeId local_conversion(Check *check,
         return 0;
     }
     if (mode != LOCAL_CONVERSION_GUARDED_U8)
-        return local_conversion_result(check, syntax->span, arg, target);
+        return local_conversion_result(check, syntax->span, arg, target,
+                                       mode == LOCAL_CONVERSION_RECORD_OCTET);
     if (!nl_guarded_u8_operand(check->artifact, check->context, formal, arg) ||
         !nl_guarded_usize_same_current(check->guard_entry, check->context,
                                        formal) ||
@@ -2196,7 +2294,7 @@ static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
     const NLSemanticTypeView type = c->types[ptr.type - 1].view;
     if (!to_address && type.kind == NL_TYPE_U8)
         return local_conversion_result(check, syntax->span, arg,
-                                       NL_TYPE_UINTPTR);
+                                       NL_TYPE_UINTPTR, false);
     const NLTypeId address = nl_semantic_core_type(c, NL_TYPE_ADDR);
     if ((!to_address &&
          (type.kind == NL_TYPE_ADDR || type.kind == NL_TYPE_USIZE)) ||
@@ -2308,6 +2406,10 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         if (to_u8 && guarded_u8_context(check))
             return local_conversion(check, syntax, NL_TYPE_U8,
                                     LOCAL_CONVERSION_GUARDED_U8);
+        if ((to_u8 || to_byte) && local_octet_context(check))
+            return local_conversion(check, syntax,
+                                    to_byte ? NL_TYPE_BYTE : NL_TYPE_U8,
+                                    LOCAL_CONVERSION_RECORD_OCTET);
         if (to_usize && !check->loop &&
             nl_pure_widening_function(c, local_scalar_function(check)))
             return local_conversion(check, syntax, NL_TYPE_USIZE,
