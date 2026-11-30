@@ -379,6 +379,18 @@ static bool division_emit_byte_copy(DivisionText *text,
         copy->symbol, source->symbol, copy->symbol);
 }
 
+static bool division_emit_byte_tail(DivisionText *text,
+                                    const NLCheckedFragment *f,
+                                    NLCheckedNodeId id)
+{
+    for (const NLCheckedNodeView *binding = nl_checked_node_view(f, id);
+         binding && binding->kind == NL_CHECKED_BINDING;
+         binding = nl_checked_node_view(f, binding->next_item))
+        if (!division_emit_binding(text, f, binding, 4))
+            return false;
+    return true;
+}
+
 static bool division_emit_byte_update(DivisionText *text,
                                       const NLDivisionUsizePlan *plan)
 {
@@ -441,7 +453,8 @@ static bool division_emit_byte_update(DivisionText *text,
     if (!division_emit_byte_copy(text, item, first))
         return false;
     if (!second)
-        return true;
+        return !plan->byte_readonly ||
+               division_emit_byte_tail(text, f, item->next_item);
     const NLCheckedNodeView *second_old =
         nl_checked_node_view(f, item->next_item);
     if (!division_emit_byte_copy(text, second_old, second))
@@ -459,13 +472,7 @@ static bool division_emit_byte_update(DivisionText *text,
     if (!division_emit_byte_copy(text, report, mode) ||
         !division_emit_byte_copy(text, tag, peer))
         return false;
-    for (const NLCheckedNodeView *binding =
-             nl_checked_node_view(f, tag->next_item);
-         binding && binding->kind == NL_CHECKED_BINDING;
-         binding = nl_checked_node_view(f, binding->next_item))
-        if (!division_emit_binding(text, f, binding, 4))
-            return false;
-    return true;
+    return division_emit_byte_tail(text, f, tag->next_item);
 }
 
 static bool division_emit_helper(DivisionText *text,
