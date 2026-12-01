@@ -315,6 +315,13 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:p791_one_probe>" "$<TARGET_FILE:p791_two_probe>"
         "$<TARGET_FILE:p694_fault_test>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p791")
+    add_executable(p2045_read_probe tests/p2045/probe.c)
+    target_include_directories(p2045_read_probe PRIVATE src tests/support)
+    target_link_libraries(p2045_read_probe PRIVATE newlang_parser newlang_checked_c_node)
+    add_test(NAME p2045_array4_read.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2045/run.py" "$<TARGET_FILE:newlangc>"
+        "$<TARGET_FILE:p2045_read_probe>" "$<TARGET_FILE:p694_fault_test>"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p534_public_probe tests/p534/public_probe.c)
     target_link_libraries(p534_public_probe PRIVATE newlang_parser_p534 newlang_semantic)
     add_test(NAME p534_source_owned.unit COMMAND p534_public_probe "${CMAKE_CURRENT_SOURCE_DIR}/tests/p534/original.nl")

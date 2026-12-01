@@ -1,5 +1,6 @@
 /* SPECULATIVE PR533: concrete structural builtins, no user nominal/generic
  * machinery and no value/place/owner issuance in the type registry. */
+#include "array4_source_internal.h"
 #include "checked_c_target.h"
 #include "semantic_internal.h"
 #include <stdlib.h>
@@ -319,23 +320,34 @@ static bool same_span(NLSourceSpan a, NLSourceSpan b)
     return a.start_byte == b.start_byte && a.end_byte == b.end_byte;
 }
 
+typedef struct {
+    NLSymbolId original;
+    size_t index;
+} Array4Operand;
+
+static bool discard_graph(const NLCheckedFragment *, size_t, NLCheckedNodeId,
+                          const NLSyntaxNode *, Array4Operand *);
+
 /* Authenticate the COMPLETE closed source/checked body, not a selected subset
  * or coincident numeric IDs. Retained immutable AST belongs to the registered
  * body, independently of the destroyed input unit AST/source. */
-static bool body_graph(const NLCheckedFragment *f, size_t count)
+static bool body_graph(const NLCheckedFragment *f, size_t count,
+                       Array4Operand *operand)
 {
     const NLCheckedNodeView *root = nl_checked_node_view(f, nl_checked_root(f));
     const NLSyntaxView *syntax =
         f->body_owner && f->body_owner->syntax
             ? nl_syntax_node_view(nl_syntax_tree_root(f->body_owner->syntax))
             : NULL;
-    if (!count || count > (NL_SEMANTIC_MAX_ENTRIES - 2) / 7 || !root ||
+    const bool read = f->array4_read != 0;
+    if (read != (f->array4_read_world != NULL) || (read && count > 2) ||
+        !count || count > (NL_SEMANTIC_MAX_ENTRIES - 2) / 7 || !root ||
         !syntax || syntax->kind != NL_SYNTAX_BLOCK ||
         root->kind != NL_CHECKED_BLOCK || root->terminates || root->type != 1 ||
-        root->result_count || root->item_count != count ||
-        syntax->data.block.item_count != count ||
+        root->result_count || root->item_count != count + read ||
+        syntax->data.block.item_count != count + read ||
         !same_span(root->span, syntax->span) ||
-        nl_checked_node_count(f) != 7 * count + 2 ||
+        nl_checked_node_count(f) != 7 * count + 2 + (read ? 9 : 0) ||
         nl_control_exits_count(nl_checked_control_exits(f)))
         return false;
     const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
@@ -382,7 +394,8 @@ static bool body_graph(const NLCheckedFragment *f, size_t count)
         next = b->next_item;
         item = nl_syntax_next_argument(item);
     }
-    return next == 0 && item == NULL;
+    return read ? discard_graph(f, count, next, item, operand)
+                : next == 0 && item == NULL;
 }
 
 static bool same_record(const NLArray4Construction *v,
@@ -419,7 +432,7 @@ static bool plain_package(NLSemanticValueView v)
 }
 static bool event_valid(const NLCheckedFragment *f,
                         const NLArray4Construction *v,
-                        const NLSemanticContext *c)
+                        const NLSemanticContext *c, bool in_loan)
 {
     const NLSemanticContext *final = nl_checked_context(f);
     if (v->origin != f || !v->incarnation || !v->fact || !final || !c ||
@@ -478,7 +491,7 @@ static bool event_valid(const NLCheckedFragment *f,
         value.allocation_region || value.dependencies != NL_DEPENDENCY_FREE ||
         value.value_dependency_count || !plain_package(value) ||
         value.variant || value.sum_payload || root.payload_occurrence ||
-        c->region_count || c->domain_count || c->scope_count ||
+        c->region_count || c->domain_count || (!in_loan && c->scope_count) ||
         c->occurrence_count || final->place_count < c->place_count ||
         final->places[v->root - 1].incarnation != root.incarnation ||
         final->places[v->root - 1].live ||
@@ -533,6 +546,233 @@ static bool event_valid(const NLCheckedFragment *f,
     return next == 0 && source_vector(f, a, elements);
 }
 
+static bool matches(const NLCheckedNodeView *node, NLCheckedKind kind,
+                    const NLSyntaxView *syntax)
+{
+    return node && syntax && node->kind == kind &&
+           same_span(node->span, syntax->span);
+}
+
+static bool normal_unit(const NLCheckedNodeView *node)
+{
+    return node->type == 1 && !node->terminates && !node->result_count;
+}
+
+static const NLSemanticValueView *result_value(const NLSemanticContext *world,
+                                               const NLCheckedNodeView *node)
+{
+    const NLValueId id = node->results[0].value;
+    if (node->result_count != 1 || !id || id > world->value_count ||
+        node->results[0].type != node->type ||
+        world->values[id - 1].type != node->type)
+        return NULL;
+    return &world->values[id - 1];
+}
+
+static bool index_literal(const NLSource *source, const NLSyntaxView *syntax,
+                          size_t k)
+{
+    NLSourceView digits;
+    if (syntax->kind != NL_SYNTAX_USIZE_LITERAL ||
+        !nl_source_view(source, syntax->data.usize_digits, &digits) ||
+        !digits.length || k >= 4)
+        return false;
+    size_t value = 0;
+    for (size_t i = 0; i < digits.length; ++i) {
+        const unsigned char digit = digits.bytes[i];
+        if (digit < '0' || digit > '9' || value >= 4)
+            return false;
+        value = value * 10 + (size_t)(digit - '0');
+    }
+    return value == k;
+}
+
+static bool read_ref_facts(NLReferenceFacts ref, NLPlaceId place,
+                           NLIncarnationId incarnation, NLScopeId scope)
+{
+    return ref.place == place && ref.incarnation == incarnation &&
+           ref.scope == scope && ref.provenance == NL_PROVENANCE_VALID &&
+           ref.readable && !ref.writable && !ref.occurrence_dependency;
+}
+
+static bool read_ref(const NLSemanticContext *world,
+                     const NLSemanticValueView *value, NLTypeId target,
+                     NLPlaceId place, NLIncarnationId incarnation,
+                     NLScopeId scope)
+{
+    if (!value || !value->type || value->type > world->type_count ||
+        value->reference_count || value->dependencies != NL_DEPENDENCY_FREE ||
+        value->value_dependency_count)
+        return false;
+    const NLSemanticTypeView type = world->types[value->type - 1].view;
+    return type.kind == NL_TYPE_REF && type.target == target &&
+           type.access == NL_ACCESS_READ && !type.is_exclusive &&
+           read_ref_facts(value->reference, place, incarnation, scope);
+}
+
+static bool selected_child(NLCheckedField field, const NLArray4Construction *p,
+                           const NLArray4Element *child, NLSymbolId ref)
+{
+    return field.present && field.dependency_compatible && field.base == ref &&
+           field.nominal == p->array_type && field.type == p->element_type &&
+           field.index == child->index && field.parent == p->root &&
+           field.child == child->place &&
+           field.parent_incarnation == p->incarnation &&
+           field.child_incarnation == child->incarnation &&
+           field.parent_fact == p->fact && field.child_fact == child->fact &&
+           field.access == NL_ACCESS_READ && field.old_value == child->value &&
+           !field.new_value && !field.parent_post_fact &&
+           !field.child_post_fact && !field.payload_occurrence &&
+           !field.post_payload_occurrence;
+}
+
+static bool discard_graph(const NLCheckedFragment *f, size_t count,
+                          NLCheckedNodeId next, const NLSyntaxNode *item,
+                          Array4Operand *out)
+{
+    const NLSyntaxView *source_item = nl_syntax_node_view(item);
+    const NLCheckedNodeView *statement = nl_checked_node_view(f, next);
+    if (!matches(statement, NL_CHECKED_STATEMENT, source_item) ||
+        source_item->kind != NL_SYNTAX_STATEMENT || statement->next_item ||
+        nl_syntax_next_argument(item) || !normal_unit(statement))
+        return false;
+    const NLSyntaxView *source_loan =
+        nl_syntax_node_view(source_item->data.statement.expression);
+    NLArray4ReadSource shape;
+    const NLCheckedNodeView *header =
+        nl_checked_node_view(f, statement->initializer);
+    if (!nl_array4_discard_source(f->source, source_loan, &shape) ||
+        !matches(header, NL_CHECKED_LOAN_HEADER, source_loan) ||
+        !normal_unit(header))
+        return false;
+
+    const NLSyntaxView *source_body =
+        nl_syntax_node_view(source_loan->data.loan.body);
+    const NLCheckedNodeView *body =
+        nl_checked_node_view(f, header->initializer);
+    if (!matches(body, NL_CHECKED_BLOCK, source_body) ||
+        body->item_count != 1 || !normal_unit(body))
+        return false;
+    const NLCheckedNodeView *tail = nl_checked_node_view(f, body->tail);
+    const NLCheckedNodeView *discard =
+        nl_checked_node_view(f, body->first_item);
+    if (!matches(tail, NL_CHECKED_UNIT,
+                 nl_syntax_node_view(source_body->data.block.tail)) ||
+        !normal_unit(tail) ||
+        !matches(discard, NL_CHECKED_STATEMENT,
+                 nl_syntax_node_view(source_body->data.block.items)) ||
+        discard->next_item || !normal_unit(discard) ||
+        discard->initializer != f->array4_read)
+        return false;
+
+    const NLCheckedNodeView *read = nl_checked_node_view(f, f->array4_read);
+    if (!matches(read, NL_CHECKED_LINK_READ, nl_syntax_node_view(shape.read)) ||
+        read->terminates || read->argument_count != 1 ||
+        read->value_use != NL_VALUE_COPIED)
+        return false;
+    const NLCheckedNodeView *projection =
+        nl_checked_node_view(f, read->first_argument);
+    if (!matches(projection, NL_CHECKED_FIELD_REF,
+                 nl_syntax_node_view(shape.projection)) ||
+        projection->terminates || projection->argument_count != 2 ||
+        projection->next_argument || !projection->has_reference_result)
+        return false;
+    const NLSyntaxView *source_base = nl_syntax_node_view(shape.base);
+    const NLSyntaxView *source_index = nl_syntax_node_view(shape.index);
+    const NLCheckedNodeView *base =
+        nl_checked_node_view(f, projection->first_argument);
+    if (!matches(base, NL_CHECKED_IDENTIFIER, source_base) ||
+        source_base->kind != NL_SYNTAX_EXPR_NAME || base->terminates ||
+        base->value_use != NL_VALUE_COPIED)
+        return false;
+    const NLCheckedNodeView *index =
+        nl_checked_node_view(f, base->next_argument);
+    if (!matches(index, NL_CHECKED_USIZE_LITERAL, source_index) ||
+        index->terminates || index->next_argument || !index->has_scalar_result)
+        return false;
+
+    const NLSemanticContext *world = f->array4_read_world;
+    const NLSemanticContext *final = nl_checked_context(f);
+    const NLCheckedLoanPlan plan = header->loan;
+    if (!final || plan.scope != 1 || world->scope_count != 1 ||
+        final->scope_count != 1 || !world->scopes[0].active ||
+        world->scopes[0].parent || world->scopes[0].parent_authority ||
+        final->scopes[0].active || !plan.implicit_local ||
+        !plan.prevent_lifetime_end || !plan.body_nonescape_proved ||
+        !plan.normal_result_forwarded || plan.from_ptr || plan.is_exclusive ||
+        plan.access != NL_ACCESS_READ || !plan.ref_symbol ||
+        plan.ref_symbol > world->binding_count ||
+        base->symbol != plan.ref_symbol ||
+        projection->symbol != plan.ref_symbol)
+        return false;
+    const NLArray4Construction *original = NULL;
+    for (size_t i = 0; i < count; ++i) {
+        const NLSemanticContext *captured;
+        const NLArray4Construction *p = record_at(f, i, &captured);
+        if (!p || !event_valid(f, p, world, true))
+            return false;
+        if (p->symbol == plan.source)
+            original = p;
+    }
+    const NLSyntaxView *source_root =
+        nl_syntax_node_view(source_loan->data.loan.source);
+    if (!original || plan.place != original->root ||
+        plan.incarnation != original->incarnation || !source_root ||
+        source_root->kind != NL_SYNTAX_EXPR_NAME ||
+        !nl_array4_word(f->source, source_root->data.name,
+                        world->bindings[original->symbol - 1].name))
+        return false;
+
+    const NLTypeId usize = nl_semantic_core_type(world, NL_TYPE_USIZE);
+    const NLSemanticValueView *number = result_value(world, index);
+    if (!number || index->type != usize || !number->scalar_known ||
+        !index->scalar_result.known || index->scalar_result.type != usize ||
+        index->scalar_result.value != number->scalar_value ||
+        !index_literal(f->source, source_index, number->scalar_value))
+        return false;
+    const NLArray4Element *child = &original->elements[number->scalar_value];
+    if (!selected_child(projection->field, original, child, plan.ref_symbol) ||
+        !selected_child(read->field, original, child, plan.ref_symbol) ||
+        projection->lifetime_place != original->root ||
+        projection->lifetime_incarnation != original->incarnation ||
+        projection->lifetime_domain || projection->lifetime_range.region ||
+        projection->lifetime_range.start || projection->lifetime_range.length)
+        return false;
+    const NLBindingEntry *binder = &world->bindings[plan.ref_symbol - 1];
+    const NLValueId binding_value = binder->view.value;
+    if (binder->view.availability != NL_AVAILABLE ||
+        binder->view.type != base->type || !binding_value ||
+        binding_value > world->value_count ||
+        !nl_array4_word(f->source, source_loan->data.loan.binding,
+                        binder->name) ||
+        !nl_array4_word(f->source, source_base->data.name, binder->name) ||
+        !read_ref(world, &world->values[binding_value - 1],
+                  original->array_type, original->root, original->incarnation,
+                  plan.scope) ||
+        !read_ref(world, result_value(world, base), original->array_type,
+                  original->root, original->incarnation, plan.scope) ||
+        !read_ref(world, result_value(world, projection),
+                  original->element_type, child->place, child->incarnation,
+                  plan.scope) ||
+        !read_ref_facts(projection->reference_result, child->place,
+                        child->incarnation, plan.scope))
+        return false;
+
+    const NLSemanticValueView *copy = result_value(world, read);
+    const NLValueId result = read->results[0].value;
+    if (!copy || copy->type != original->element_type ||
+        result == child->value || copy->carrier != NL_CARRIER_LOOSE ||
+        copy->owner_place || copy->aggregate_owner || copy->field_count ||
+        copy->variant != 1 || copy->sum_payload || !plain_package(*copy) ||
+        result > final->value_count ||
+        final->values[result - 1].carrier != NL_CARRIER_ENDED ||
+        nl_sem_validate(world) != NL_CHECK_OK)
+        return false;
+    if (out)
+        *out = (Array4Operand){original->symbol, child->index};
+    return true;
+}
+
 bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
                                 const NLArray4Construction *v)
 {
@@ -542,8 +782,8 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
         return false;
     const NLSemanticContext *c;
     const NLArray4Construction *issued = record_at(f, index, &c);
-    if (!issued || !c || !same_record(v, issued) || !body_graph(f, count) ||
-        c->place_count != 5 * (index + 1) ||
+    if (!issued || !c || !same_record(v, issued) ||
+        !body_graph(f, count, NULL) || c->place_count != 5 * (index + 1) ||
         c->value_count != 5 * (index + 1) || c->binding_count != index + 1 ||
         c->place_count > NL_SEMANTIC_MAX_ENTRIES || c->region_count ||
         c->domain_count || c->scope_count || c->occurrence_count ||
@@ -558,7 +798,7 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
     for (size_t i = 0; i <= index; ++i) {
         const NLSemanticContext *origin;
         const NLArray4Construction *p = record_at(f, i, &origin);
-        if (!p || !event_valid(f, p, c) || bindings[p->symbol] ||
+        if (!p || !event_valid(f, p, c, false) || bindings[p->symbol] ||
             places[p->root] || values[p->value])
             return false;
         bindings[p->symbol] = places[p->root] = values[p->value] = true;
@@ -582,7 +822,8 @@ bool nl_checked_array4_valid(const NLCheckedFragment *f,
  * allocation. No guest array or authority is constructed by this host helper.
  */
 static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
-                   char *text, size_t capacity, size_t *written)
+                   Array4Operand operand, char *text, size_t capacity,
+                   size_t *written)
 {
     const NLSemanticContext *world;
     const NLArray4Construction *first = record_at(f, 0, &world);
@@ -615,6 +856,16 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
               "    (void)nl_local_%zu;\n",
               p->array_type, p->symbol, p->symbol);
     }
+    if (operand.original)
+        WRITE("    {\n"
+              "        const nl_option_%zu *const nl_array4_loan = "
+              "nl_local_%zu;\n"
+              "        const nl_option_%zu nl_array4_copy = "
+              "nl_array4_loan[%zu];\n"
+              "        (void)nl_array4_copy;\n"
+              "    }\n",
+              first->element_type, operand.original, first->element_type,
+              operand.index);
     WRITE("}\nint main(void) { nl_fn_%zu(); return 0; }\n", function);
 #undef WRITE
     *written = used;
@@ -657,13 +908,17 @@ NLCheckStatus nl_checked_array4_c17(const NLCheckedFragment *entry, char **out,
             p.element_type != first.element_type ||
             !nl_checked_array4_valid_at(f, i, &p))
             return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    Array4Operand operand = {0};
+    if (f->array4_read && !body_graph(f, count, &operand))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     size_t n = 0, actual = 0;
-    if (!c_text(f, count, call->function, NULL, 0, &n) || n == SIZE_MAX)
+    if (!c_text(f, count, call->function, operand, NULL, 0, &n) ||
+        n == SIZE_MAX)
         return NL_CHECK_RESOURCE_LIMIT;
     char *text = malloc(n + 1);
     if (!text)
         return NL_CHECK_OUT_OF_MEMORY;
-    if (!c_text(f, count, call->function, text, n + 1, &actual) ||
+    if (!c_text(f, count, call->function, operand, text, n + 1, &actual) ||
         actual != n) {
         free(text);
         return NL_CHECK_INTERNAL_ERROR;
