@@ -1934,6 +1934,44 @@ static bool local_address_context(const Check *check)
            strcmp(f->name, "main") == 0;
 }
 
+/* Shared source shape for a direct write to one local field. The checker
+ * still constructs the loan, checks the actual call and proves its exit. */
+static const NLSyntaxView *local_field_write_tail(const NLSyntaxView *loan)
+{
+    if (!loan || loan->kind != NL_SYNTAX_LOCAL_WRITE_LOAN ||
+        loan->data.loan.from_ptr || loan->data.loan.is_exclusive ||
+        loan->data.loan.access != NL_ACCESS_WRITE)
+        return NULL;
+    const NLSyntaxView *field = nl_syntax_node_view(loan->data.loan.source);
+    const NLSyntaxView *inner = nl_syntax_node_view(loan->data.loan.body);
+    if (!field || field->kind != NL_SYNTAX_FIELD_DESIGNATOR || !inner ||
+        inner->kind != NL_SYNTAX_BLOCK || inner->data.block.items)
+        return NULL;
+    const NLSyntaxView *call = nl_syntax_node_view(inner->data.block.tail);
+    if (!call || call->kind != NL_SYNTAX_EXPR_CALL ||
+        call->data.call.argument_count != 2)
+        return NULL;
+    const NLSyntaxNode *arg = call->data.call.arguments;
+    const NLSyntaxView *ref = nl_syntax_node_view(arg);
+    const NLSyntaxView *value =
+        nl_syntax_node_view(nl_syntax_next_argument(arg));
+    return ref && ref->kind == NL_SYNTAX_EXPR_NAME && value &&
+                   (value->kind == NL_SYNTAX_U8_LITERAL ||
+                    value->kind == NL_SYNTAX_EXPR_NAME)
+               ? call
+               : NULL;
+}
+
+static bool local_octet_named_call(const NLSource *source,
+                                   const NLSyntaxView *call, const char *name)
+{
+    NLSourceView spelling;
+    return call && call->kind == NL_SYNTAX_EXPR_CALL &&
+           nl_source_view(source, call->data.call.callee, &spelling) &&
+           spelling.length == strlen(name) &&
+           !memcmp(spelling.bytes, name, spelling.length);
+}
+
 static bool local_octet_atom(const NLSyntaxNode *node)
 {
     const NLSyntaxView *v = nl_syntax_node_view(node);
@@ -1996,11 +2034,10 @@ static bool local_octet_initializer(const NLSyntaxNode *node,
     return true;
 }
 
-/* Source eligibility for the adopted straight-line read-only record shape.
- * Named calls keep their ordinary definitions and body checks. Excluding
- * other body forms here keeps the new conversion path out of loan units. */
-static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
-                                      NLTypeId u8, NLTypeId byte)
+/* Keep the existing straight-line record profile. The actual unit entry
+ * may also bind one closed direct replace before its byte conversions. */
+static bool local_octet_body(const NLFunctionEntry *fn, NLTypeId unit,
+                             NLTypeId u8, NLTypeId byte, bool allow_entry_write)
 {
     if (!fn->body->syntax || fn->kind != NL_CHECKED_REGISTERED_CALL ||
         fn->count > 1 || fn->caller_effects || fn->hidden_dependencies ||
@@ -2019,18 +2056,32 @@ static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
         !fn->count && fn->result == unit && strcmp(fn->name, "main") == 0
             ? fn->body->source
             : NULL;
+    const NLSource *write_source = allow_entry_write ? entry_source : NULL;
+    bool wrote = false, encodes = false;
     for (const NLSyntaxNode *item = body->data.block.items; item;
          item = nl_syntax_next_argument(item)) {
         const NLSyntaxView *v = nl_syntax_node_view(item);
         if (v->kind == NL_SYNTAX_RETURN)
             return !nl_syntax_next_argument(item) && !body->data.block.tail &&
+                   (!wrote || encodes) &&
                    local_octet_atom(v->data.statement.expression);
-        if (v->kind != NL_SYNTAX_BINDING ||
-            !local_octet_initializer(v->data.binding.initializer, decode_source,
-                                     entry_source))
+        if (v->kind != NL_SYNTAX_BINDING)
             return false;
+        const NLSyntaxNode *init = v->data.binding.initializer;
+        const NLSyntaxView *value = nl_syntax_node_view(init);
+        if (write_source && local_octet_named_call(write_source, value, "byte"))
+            encodes = true;
+        if (local_octet_initializer(init, decode_source,
+                                    wrote ? NULL : entry_source))
+            continue;
+        if (!write_source || wrote || encodes ||
+            !local_octet_named_call(write_source, local_field_write_tail(value),
+                                    "replace"))
+            return false;
+        wrote = true;
     }
-    return !body->data.block.tail || local_octet_atom(body->data.block.tail);
+    return (!wrote || encodes) &&
+           (!body->data.block.tail || local_octet_atom(body->data.block.tail));
 }
 
 /* The definition uses the ordinary entry's retained source. Actual replay
@@ -2114,9 +2165,11 @@ static bool local_octet_context(const Check *check)
     }
     if (!record)
         return false;
+    const bool allow_entry_write = fn->result == unit || fn->count == 1;
     for (size_t i = 0; i < c->function_count; ++i)
         if (c->functions[i].body &&
-            !local_octet_readonly_body(&c->functions[i], unit, u8, byte))
+            !local_octet_body(&c->functions[i], unit, u8, byte,
+                              allow_entry_write))
             return false;
     return true;
 }
@@ -6834,26 +6887,7 @@ static bool linear_break_source(Check *check, const NLSyntaxView *s)
     }
     /* Items after this direct terminator are unreachable, including Continue.
      * The actual graph below must contain exactly this one normal exit. */
-    if (!loan || loan->kind != NL_SYNTAX_LOCAL_WRITE_LOAN ||
-        loan->data.loan.from_ptr || loan->data.loan.is_exclusive ||
-        loan->data.loan.access != NL_ACCESS_WRITE)
-        return false;
-    const NLSyntaxView *field = nl_syntax_node_view(loan->data.loan.source);
-    const NLSyntaxView *inner = nl_syntax_node_view(loan->data.loan.body);
-    if (!field || field->kind != NL_SYNTAX_FIELD_DESIGNATOR || !inner ||
-        inner->kind != NL_SYNTAX_BLOCK || inner->data.block.items)
-        return false;
-    const NLSyntaxView *call = nl_syntax_node_view(inner->data.block.tail);
-    if (!call || call->kind != NL_SYNTAX_EXPR_CALL ||
-        call->data.call.argument_count != 2)
-        return false;
-    const NLSyntaxNode *arg = call->data.call.arguments;
-    const NLSyntaxView *ref = nl_syntax_node_view(arg);
-    const NLSyntaxView *value =
-        nl_syntax_node_view(nl_syntax_next_argument(arg));
-    return ref && ref->kind == NL_SYNTAX_EXPR_NAME && value &&
-           (value->kind == NL_SYNTAX_U8_LITERAL ||
-            value->kind == NL_SYNTAX_EXPR_NAME);
+    return local_field_write_tail(loan) != NULL;
 }
 
 /* The same frame predicate consumes either one actual Change or the ordered
