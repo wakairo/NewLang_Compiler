@@ -1336,14 +1336,18 @@ static bool address_scalar_view(const NLSemanticContext *c,
            !value->reference_count;
 }
 
-static bool octet_record_entry(const NLCheckedFragment *f, const V0Program *p)
+static bool octet_owned_entry(const NLCheckedFragment *f, const V0Program *p)
 {
     const NLSemanticContext *c = nl_checked_context(f);
-    return c && c->functions && !p->u8_export && p->aggregate &&
-           p->entry_function && p->entry_function <= c->function_count &&
-           f->body_owner &&
+    return c && c->functions && !p->u8_export && p->entry_function &&
+           p->entry_function <= c->function_count && f->body_owner &&
            f->body_owner == c->functions[p->entry_function - 1].body &&
            f->h_origin && nl_h_custody_borrow_valid(f);
+}
+
+static bool octet_record_entry(const NLCheckedFragment *f, const V0Program *p)
+{
+    return p->aggregate && octet_owned_entry(f, p);
 }
 
 /* The root binding walk has already admitted the earlier declaration. In a
@@ -1384,8 +1388,8 @@ static bool gate_numeric_conversion_in(const NLCheckedFragment *f,
     const NLSemanticContext *c = nl_checked_context(f);
     NLSemanticValueView input, result;
     NLSemanticTypeView source, target;
-    if (!operand || !address_name(operand, operand->type) ||
-        operand->next_argument || !address_scalar_view(c, operand, &input) ||
+    if (!operand || operand->next_argument ||
+        !address_scalar_view(c, operand, &input) ||
         !address_scalar_view(c, v, &result) ||
         input.scalar_known != result.scalar_known ||
         input.scalar_value != result.scalar_value || !v->has_scalar_result ||
@@ -1396,12 +1400,31 @@ static bool gate_numeric_conversion_in(const NLCheckedFragment *f,
         !nl_semantic_type_view(c, v->type, &target))
         return false;
     const bool octet = nl_byte_u8_conversion_pair(source.kind, target.kind);
-    const bool record = octet && octet_record_entry(f, p);
+    bool record = octet && octet_record_entry(f, p);
     if (byte_formal) {
         if (!octet || source.kind != NL_TYPE_BYTE ||
             !octet_byte_copy(f, v->first_argument, byte_formal))
             return false;
-    } else if (!(record ? widening_copy_initializer(f, v->first_argument,
+    } else if (record && source.kind == NL_TYPE_U8 &&
+               operand->kind == NL_CHECKED_FIELD_READ) {
+        if (!v1_scalar(f, v->first_argument, p))
+            return false;
+    } else if (octet && source.kind == NL_TYPE_U8 &&
+               operand->kind == NL_CHECKED_REGISTERED_CALL &&
+               !operand->argument_count) {
+        /* The retained leaf uses the same Copy-body replay as a named
+         * reader call, with the actual result delivered to this operand. */
+        NLCopyBodyView proof;
+        if (!octet_owned_entry(f, p) ||
+            !nl_checked_copy_body_view(f, v->first_argument, &proof) ||
+            !proof.body || proof.body->body_count || proof.body->arm_count ||
+            proof.result.type != p->u8 ||
+            proof.result.value != operand->results[0].value ||
+            !v0_validate_call(f, v->first_argument, p) || !p->aggregate)
+            return false;
+        record = true;
+    } else if (!address_name(operand, operand->type) ||
+               !(record ? widening_copy_initializer(f, v->first_argument,
                                                     operand->type)
                         : bool_source_origin(f, v->first_argument))) {
         return false;
@@ -4277,13 +4300,26 @@ static bool v1_emit_call(FILE *stream, const NLCheckedFragment *f,
                        fprintf(stream, "(void)nl_call_%zu;\n", id) >= 0);
 }
 
+static NLCheckedNodeId numeric_conversion_call(const NLCheckedFragment *f,
+                                               const NLCheckedNodeView *value)
+{
+    if (value->kind != NL_CHECKED_NUMERIC_CONVERSION)
+        return 0;
+    const NLCheckedNodeView *operand =
+        nl_checked_node_view(f, value->first_argument);
+    return operand->kind == NL_CHECKED_REGISTERED_CALL ? value->first_argument
+                                                       : 0;
+}
+
 static bool emit_numeric_conversion(FILE *stream, const NLCheckedFragment *f,
                                     const NLCheckedNodeView *value,
                                     const char *type)
 {
+    const NLCheckedNodeId call = numeric_conversion_call(f, value);
     return fprintf(stream, "(%s)", type) >= 0 &&
-           v1_emit_scalar(stream,
-                          nl_checked_node_view(f, value->first_argument));
+           (call ? fprintf(stream, "nl_call_%zu", call) >= 0
+                 : v1_emit_scalar(
+                       stream, nl_checked_node_view(f, value->first_argument)));
 }
 
 /* Stage the actual left and right operands in source order. Less-than also
@@ -4952,8 +4988,11 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
             !gate_emit_replace(stream, fragment, view->initializer, depth,
                                false))
             return false;
-        if (initializer->kind == NL_CHECKED_REGISTERED_CALL &&
-            !v1_emit_call(stream, fragment, view->initializer, depth))
+        const NLCheckedNodeId call =
+            initializer->kind == NL_CHECKED_REGISTERED_CALL
+                ? view->initializer
+                : numeric_conversion_call(fragment, initializer);
+        if (call && !v1_emit_call(stream, fragment, call, depth))
             return false;
         if (initializer->kind == NL_CHECKED_LOAN_HEADER &&
             !gate_emit_loan(stream, fragment, initializer, depth))
