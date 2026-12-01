@@ -16,6 +16,11 @@ def changed(text, old, new):
     return text.replace(old, new)
 
 
+def discarded_match(text):
+    text = changed(text, "        let selected = match ", "        match ")
+    return changed(text, "        selected;\n", "")
+
+
 def passive(code, symbol, index, other, selected=None):
     pattern = rb"^        const (nl_option_\d+) nl_array4_copy = ([^;]+);$"
     matches = list(re.finditer(pattern, code, re.M))
@@ -73,10 +78,11 @@ def main(compiler, probe, faults, host, sanitizer):
     )
     none = "            None => { u8(23) },\n"
     some = "            Some(payload) => { payload },\n"
-    match = changed(source, "        read(array_element(window, usize(1)));",
-                    f"""        let selected = match read(array_element(window, usize(1))) {{
+    read = "        read(array_element(window, usize(1)));"
+    named = f"""        let selected = match read(array_element(window, usize(1))) {{
 {none}{some}        }};
-        selected;""")
+        selected;"""
+    match = changed(source, read, named)
     cases += (
         ("match-rx1", match, 0, 1, 2, 23),
         ("match-rx3", match.replace("usize(1)", "usize(3)").replace("u8(23)", "u8(255)"),
@@ -85,7 +91,20 @@ def main(compiler, probe, faults, host, sanitizer):
          1, 1, 1, 7),
         ("match-reverse", changed(match, none + some, some + none).replace("u8(23)", "u8(0)"),
          0, 1, 2, 0),
+        ("match-single", changed(one_original, read, named), 0, 1, 0, 23),
+        ("match-swapped", changed(match, none + some, some + none), 0, 1, 2, 23),
     )
+    twins = [("match-rx1", "match-swapped")]
+    inner_unit = "        unit\n"
+    variants = []
+    for name, text, *expected in cases:
+        implicit = changed(text, inner_unit, "")
+        variants.append((name + "-implicit", implicit, *expected))
+        twins.append((name, name + "-implicit"))
+        if expected[-1] is not None:
+            for suffix, source_form in (("-discard", text), ("-discard-implicit", implicit)):
+                variants.append((name + suffix, discarded_match(source_form), *expected))
+                twins.append((name, name + suffix))
     rejects = (
         ("bounds", "usize(1)", "usize(4)", "ARRAY4-INDEX-BOUNDS"),
         ("index-type", "usize(1)", "u8(1)", "ARRAY4-INDEX-TYPE"),
@@ -100,7 +119,8 @@ def main(compiler, probe, faults, host, sanitizer):
     with TemporaryDirectory(prefix="p2045-array4-") as temp:
         temp = Path(temp)
         roots = {}
-        for name, text, original, index, other, selected in cases:
+        programs = {}
+        for name, text, original, index, other, selected in (*cases, *variants):
             folder = temp / name
             folder.mkdir()
             code = emit(compiler, folder, text, True)
@@ -109,6 +129,7 @@ def main(compiler, probe, faults, host, sanitizer):
             symbol, actual, parent, child, incarnation = map(int, observed.stdout.split(b","))
             assert symbol == original + 1 and actual == index
             roots[name] = parent, child, incarnation
+            programs[name] = code
             native(folder, host, sanitizer, code, b"")
             # Verify the typed lvalue using the host's full Option stride.
             derivative = passive(code, symbol, index, other, selected)
@@ -121,6 +142,9 @@ def main(compiler, probe, faults, host, sanitizer):
         assert len({roots[name][1:] for name in ("rx1", "rx3", "tx1")}) == 3
         for name in ("rx1", "rx3", "tx1"):
             assert roots[f"match-{name}"] == roots[name]
+        for original, twin in twins:
+            assert roots[twin] == roots[original] and programs[twin] == programs[original], twin
+        print(len(twins), "canonical twins emitted identical C17 and read the same place")
         for name, old, new, diagnostic in rejects:
             folder = temp / name
             folder.mkdir()
@@ -138,7 +162,21 @@ def main(compiler, probe, faults, host, sanitizer):
             folder = temp / name
             folder.mkdir()
             refused(compiler, folder, changed(match, old, new), diagnostic)
-        for name in ("rx1", "match-rx1"):
+        discarded = discarded_match(changed(match, inner_unit, ""))
+        additional_rejects = (
+            ("discard-missing-some", discarded, some, "", "P6-EXHAUSTIVENESS"),
+            ("discard-wrong-payload", discarded, "{ payload }", "{ unavailable }", "P3-UNKNOWN-BINDING"),
+            ("discard-wrong-type", discarded, "u8(23)", "usize(23)", "ARRAY4-MATCH-PROFILE"),
+            ("discard-extra-item", discarded, "        };\n", "        };\n" + read + "\n", "ARRAY4-FORM-UNSUPPORTED"),
+            ("match-loan-tail", discarded, "        };\n", "        }\n", "ARRAY4-FORM-UNSUPPORTED"),
+            ("outer-no-tail", source, "\n    unit\n}\n", "\n}\n", "ARRAY4-FORM-UNSUPPORTED"),
+        )
+        for name, candidate, old, new, diagnostic in additional_rejects:
+            folder = temp / name
+            folder.mkdir()
+            refused(compiler, folder, changed(candidate, old, new), diagnostic)
+        for name in ("rx1", "match-rx1", "rx1-implicit", "match-rx1-implicit",
+                     "match-rx1-discard", "match-rx1-discard-implicit"):
             target = temp / f"fault-{name}.c"
             fault = invoke(faults, temp / name / "input.nl", target)
             assert fault.returncode == 0, fault

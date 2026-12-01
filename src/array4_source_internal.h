@@ -31,12 +31,17 @@ static inline bool nl_array4_read_source(const NLSource *source,
         return false;
     const NLSyntaxView *tail = nl_syntax_node_view(body->data.block.tail);
     const NLSyntaxView *item = nl_syntax_node_view(body->data.block.items);
-    if (!tail || tail->kind != NL_SYNTAX_EXPR_NAME ||
-        !nl_array4_word(source, tail->data.name, "unit") || !item)
+    if (!item || (tail && (tail->kind != NL_SYNTAX_EXPR_NAME ||
+                           !nl_array4_word(source, tail->data.name, "unit"))))
         return false;
     const NLSyntaxNode *read, *match = NULL;
     if (body->data.block.item_count == 1 && item->kind == NL_SYNTAX_STATEMENT) {
         read = item->data.statement.expression;
+        const NLSyntaxView *m = nl_syntax_node_view(read);
+        if (m && m->kind == NL_SYNTAX_MATCH) {
+            match = read;
+            read = m->data.match.scrutinee;
+        }
     } else if (body->data.block.item_count == 2 &&
                item->kind == NL_SYNTAX_BINDING) {
         match = item->data.binding.initializer;
