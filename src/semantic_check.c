@@ -1962,14 +1962,97 @@ static const NLSyntaxView *local_field_write_tail(const NLSyntaxView *loan)
                : NULL;
 }
 
+static bool local_octet_name(const NLSource *source, NLSourceSpan span,
+                             const char *name)
+{
+    NLSourceView spelling;
+    return name && nl_source_view(source, span, &spelling) &&
+           spelling.length == strlen(name) &&
+           !memcmp(spelling.bytes, name, spelling.length);
+}
+
 static bool local_octet_named_call(const NLSource *source,
                                    const NLSyntaxView *call, const char *name)
 {
-    NLSourceView spelling;
     return call && call->kind == NL_SYNTAX_EXPR_CALL &&
-           nl_source_view(source, call->data.call.callee, &spelling) &&
-           spelling.length == strlen(name) &&
-           !memcmp(spelling.bytes, name, spelling.length);
+           local_octet_name(source, call->data.call.callee, name);
+}
+
+static bool local_octet_same_name(const NLSource *source, NLSourceSpan a,
+                                  NLSourceSpan b)
+{
+    NLSourceView left, right;
+    return nl_source_view(source, a, &left) &&
+           nl_source_view(source, b, &right) && left.length == right.length &&
+           !memcmp(left.bytes, right.bytes, left.length);
+}
+
+/* Classify the existing one-replace writer forms. CHECK and Copy-body
+ * replay still establish the actual borrowed child, Change, and old result. */
+static bool local_octet_writer(const NLSemanticContext *c,
+                               const NLFunctionEntry *fn, NLTypeId u8)
+{
+    if (!fn->body || !fn->body->syntax || fn->body->count != 2 ||
+        fn->kind != NL_CHECKED_REGISTERED_CALL || fn->count != 2 ||
+        fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
+        fn->owner_producer || fn->custody_recipient || fn->result != u8 ||
+        !fn->parameters || fn->parameters[1] != u8 ||
+        !nl_c17_scalar_ref(c, fn->parameters[0], u8, NL_ACCESS_WRITE))
+        return false;
+    const NLSource *source = fn->body->source;
+    const NLSyntaxView *block =
+        nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
+    if (!block || block->kind != NL_SYNTAX_BLOCK)
+        return false;
+    const NLSyntaxView *tail = nl_syntax_node_view(block->data.block.tail);
+    const NLSyntaxNode *item = block->data.block.items;
+    const NLSyntaxView *replace = tail;
+    if (item) {
+        const NLSyntaxView *binding = nl_syntax_node_view(item);
+        if (!binding || nl_syntax_next_argument(item) ||
+            binding->kind != NL_SYNTAX_BINDING || !tail ||
+            tail->kind != NL_SYNTAX_EXPR_NAME ||
+            !local_octet_same_name(source, binding->data.binding.name,
+                                   tail->data.name))
+            return false;
+        replace = nl_syntax_node_view(binding->data.binding.initializer);
+    }
+    if (!local_octet_named_call(source, replace, "replace") ||
+        replace->data.call.argument_count != 2)
+        return false;
+    const NLSyntaxNode *argument = replace->data.call.arguments;
+    const NLSyntaxView *slot = nl_syntax_node_view(argument);
+    const NLSyntaxView *value =
+        nl_syntax_node_view(nl_syntax_next_argument(argument));
+    return slot && slot->kind == NL_SYNTAX_EXPR_NAME &&
+           local_octet_name(source, slot->data.name,
+                            fn->body->parameter_names[0]) &&
+           value && value->kind == NL_SYNTAX_EXPR_NAME &&
+           local_octet_name(source, value->data.name,
+                            fn->body->parameter_names[1]);
+}
+
+static const NLFunctionEntry *
+local_octet_scoped_writer(const NLSemanticContext *c, const NLSource *source,
+                          const NLSyntaxView *loan, const NLSyntaxView *call,
+                          NLTypeId u8)
+{
+    if (!call)
+        return NULL;
+    const NLSyntaxNode *argument = call->data.call.arguments;
+    const NLSyntaxView *ref = nl_syntax_node_view(argument);
+    const NLSyntaxView *value =
+        nl_syntax_node_view(nl_syntax_next_argument(argument));
+    if (!ref || ref->kind != NL_SYNTAX_EXPR_NAME || !value ||
+        value->kind != NL_SYNTAX_EXPR_NAME ||
+        !local_octet_same_name(source, ref->data.name, loan->data.loan.binding))
+        return NULL;
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (local_octet_named_call(source, call, c->functions[i].name))
+            return local_octet_writer(c, &c->functions[i], u8)
+                       ? &c->functions[i]
+                       : NULL;
+    return NULL;
 }
 
 static bool local_octet_atom(const NLSyntaxNode *node)
@@ -2035,9 +2118,11 @@ static bool local_octet_initializer(const NLSyntaxNode *node,
 }
 
 /* Keep the existing straight-line record profile. The actual unit entry
- * may also bind one closed direct replace before its byte conversions. */
-static bool local_octet_body(const NLFunctionEntry *fn, NLTypeId unit,
-                             NLTypeId u8, NLTypeId byte, bool allow_entry_write)
+ * may bind one closed write before its byte conversions. */
+static bool local_octet_body(const NLSemanticContext *c,
+                             const NLFunctionEntry *fn, NLTypeId unit,
+                             NLTypeId u8, NLTypeId byte,
+                             const NLFunctionEntry **writer)
 {
     if (!fn->body->syntax || fn->kind != NL_CHECKED_REGISTERED_CALL ||
         fn->count > 1 || fn->caller_effects || fn->hidden_dependencies ||
@@ -2056,7 +2141,7 @@ static bool local_octet_body(const NLFunctionEntry *fn, NLTypeId unit,
         !fn->count && fn->result == unit && strcmp(fn->name, "main") == 0
             ? fn->body->source
             : NULL;
-    const NLSource *write_source = allow_entry_write ? entry_source : NULL;
+    const NLSource *write_source = writer ? entry_source : NULL;
     bool wrote = false, encodes = false;
     for (const NLSyntaxNode *item = body->data.block.items; item;
          item = nl_syntax_next_argument(item)) {
@@ -2074,10 +2159,15 @@ static bool local_octet_body(const NLFunctionEntry *fn, NLTypeId unit,
         if (local_octet_initializer(init, decode_source,
                                     wrote ? NULL : entry_source))
             continue;
-        if (!write_source || wrote || encodes ||
-            !local_octet_named_call(write_source, local_field_write_tail(value),
-                                    "replace"))
+        if (!write_source || wrote || encodes)
             return false;
+        const NLSyntaxView *call = local_field_write_tail(value);
+        if (!local_octet_named_call(write_source, call, "replace")) {
+            *writer =
+                local_octet_scoped_writer(c, write_source, value, call, u8);
+            if (!*writer)
+                return false;
+        }
         wrote = true;
     }
     return (!wrote || encodes) &&
@@ -2166,10 +2256,23 @@ static bool local_octet_context(const Check *check)
     if (!record)
         return false;
     const bool allow_entry_write = fn->result == unit || fn->count == 1;
+    const NLFunctionEntry *entry = NULL, *writer = NULL;
+    if (allow_entry_write)
+        for (size_t i = 0; i < c->function_count; ++i) {
+            const NLFunctionEntry *candidate = &c->functions[i];
+            if (candidate->body && !candidate->count &&
+                candidate->result == unit &&
+                strcmp(candidate->name, "main") == 0) {
+                entry = candidate;
+                break;
+            }
+        }
+    if (entry && !local_octet_body(c, entry, unit, u8, byte, &writer))
+        return false;
     for (size_t i = 0; i < c->function_count; ++i)
-        if (c->functions[i].body &&
-            !local_octet_body(&c->functions[i], unit, u8, byte,
-                              allow_entry_write))
+        if (c->functions[i].body && &c->functions[i] != entry &&
+            &c->functions[i] != writer &&
+            !local_octet_body(c, &c->functions[i], unit, u8, byte, NULL))
             return false;
     return true;
 }
