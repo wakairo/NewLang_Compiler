@@ -2039,12 +2039,11 @@ local_octet_scoped_writer(const NLSemanticContext *c, const NLSource *source,
 {
     if (!call)
         return NULL;
+    /* local_field_write_tail already permits a name or u8 literal for the
+     * value actual. The registered call still has to use this loan binder. */
     const NLSyntaxNode *argument = call->data.call.arguments;
     const NLSyntaxView *ref = nl_syntax_node_view(argument);
-    const NLSyntaxView *value =
-        nl_syntax_node_view(nl_syntax_next_argument(argument));
-    if (!ref || ref->kind != NL_SYNTAX_EXPR_NAME || !value ||
-        value->kind != NL_SYNTAX_EXPR_NAME ||
+    if (!ref || ref->kind != NL_SYNTAX_EXPR_NAME ||
         !local_octet_same_name(source, ref->data.name, loan->data.loan.binding))
         return NULL;
     for (size_t i = 0; i < c->function_count; ++i)

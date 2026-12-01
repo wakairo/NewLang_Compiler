@@ -94,3 +94,15 @@ def cases():
     ):
         assert specimen.count(old) == 1
         yield name, specimen.replace(old, replacement), None, (early, early)
+
+    for index, form in product((0, 1), ("tail", "bound")):
+        specimen, trace = source(index, form, "octet", ORIGINS)
+        literal = f"u8({VALUES[index][1]})"
+        declaration = f"    let requested = {literal};\n"
+        call = "program_limit(permit, requested)"
+        assert specimen.count(declaration) == specimen.count(call) == 1
+        specimen = specimen.replace(declaration, "").replace(
+            call, f"program_limit(permit, {literal})",
+        )
+        literal_trace = [*trace[:-1], trace[-1][1:]]
+        yield f"helper-literal-{form}-{index}", specimen, literal_trace, (early, early)
