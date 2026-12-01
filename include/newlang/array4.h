@@ -58,11 +58,11 @@ const NLSemanticContext *nl_checked_array4_world(const NLCheckedFragment *);
  * Validity describes the captured event, NOT current lifetime/owner rights. */
 bool nl_checked_array4_valid(const NLCheckedFragment *,
                              const NLArray4Construction *);
-/* Emit only an authenticated direct-constructor/normal-unit body, validating
- * EVERY original before staging distinct source-symbol Array carriers.
- * Success writes an allocated C17 buffer; failure leaves both output slots
- * untouched. No guest
- * observation/injection and no general Array ABI or element source operation.
+/* Emit an authenticated direct-constructor/normal-unit body, with its
+ * selected same-scope element read/discard when present. Validate every
+ * original before staging distinct source-symbol Array carriers. Success
+ * writes an allocated C17 buffer; failure leaves both output slots untouched.
+ * No guest observation or general Array ABI.
  */
 NLCheckStatus nl_checked_array4_c17(const NLCheckedFragment *, char **out,
                                     size_t *length);

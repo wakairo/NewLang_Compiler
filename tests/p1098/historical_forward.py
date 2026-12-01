@@ -37,6 +37,25 @@ RETURN_RECEIPT_FOLLOWING = b'    const NLSource *source;\n'
 RETURN_RECEIPT_PLACEMENT = (
     RETURN_RECEIPT_PRECEDING + RETURN_RECEIPT_FIELD + RETURN_RECEIPT_FOLLOWING
 )
+ARRAY4_READ_CHECKPOINT = (
+    b'    /* Owned checkpoint of the exact read before its temporary results end. */\n'
+    b'    NLSemanticContext *array4_read_world;\n'
+    b'    NLCheckedNodeId array4_read;\n'
+)
+ARRAY4_READ_CHECKPOINT_PLACEMENT = (
+    b'    NLArray4Capture *array4_more; /* owned source-order event chain */\n'
+    + ARRAY4_READ_CHECKPOINT
+    + b'    /* Borrowed finite IF fork lineage. Never authority, ownership, or a\n'
+)
+SCALAR_COPY_ARM_DECL = (
+    b'bool nl_scalar_copy_arm_frame(const NLSemanticContext *,\n'
+    b'                              const NLSemanticContext *, NLValueId,\n'
+    b'                              const NLCheckedNodeView *);\n'
+)
+SCALAR_COPY_ARM_DECL_PLACEMENT = (
+    READ_DECLS + SCALAR_COPY_ARM_DECL
+    + b'NLCheckStatus nl_captured_closure_create(const NLSemanticContext *,\n'
+)
 
 # The adopted arithmetic file was byte-identical from P605 through this base.
 # Keep its real Git blob in the test tree for offline/shallow CI. It is used only
@@ -65,6 +84,11 @@ def historical_addition(repo, frozen):
     return historical
 
 def project(data):
+    # P2045 added two private blocks to the live header. Remove each exact
+    # block at its original location for the historical checksum fixture.
+    assert data.count(ARRAY4_READ_CHECKPOINT) == data.count(ARRAY4_READ_CHECKPOINT_PLACEMENT) == 1
+    assert data.count(SCALAR_COPY_ARM_DECL) == data.count(SCALAR_COPY_ARM_DECL_PLACEMENT) == 1
+    data = data.replace(ARRAY4_READ_CHECKPOINT, b'', 1).replace(SCALAR_COPY_ARM_DECL, b'', 1)
     # P1643 adds one private attachment to NLCheckedFragment. Admit it only
     # between the original function target and source, for this checksum view.
     assert data.count(RETURN_RECEIPT_FIELD) == data.count(RETURN_RECEIPT_PLACEMENT) == 1
@@ -119,6 +143,20 @@ def main():
         'wrong_return_receipt_type': header.replace(
             RETURN_RECEIPT_FIELD,
             RETURN_RECEIPT_FIELD.replace(b'NLQuantityReturnReceipt', b'NLForeignReturnReceipt'), 1),
+        'missing_array4_read_checkpoint': header.replace(ARRAY4_READ_CHECKPOINT, b'', 1),
+        'duplicate_array4_read_checkpoint': header + ARRAY4_READ_CHECKPOINT,
+        'misplaced_array4_read_checkpoint': header.replace(
+            ARRAY4_READ_CHECKPOINT, b'', 1) + ARRAY4_READ_CHECKPOINT,
+        'wrong_array4_read_checkpoint_type': header.replace(
+            ARRAY4_READ_CHECKPOINT,
+            ARRAY4_READ_CHECKPOINT.replace(b'NLCheckedNodeId', b'NLValueId'), 1),
+        'missing_scalar_copy_arm_declaration': header.replace(SCALAR_COPY_ARM_DECL, b'', 1),
+        'duplicate_scalar_copy_arm_declaration': header + SCALAR_COPY_ARM_DECL,
+        'misplaced_scalar_copy_arm_declaration': header.replace(
+            SCALAR_COPY_ARM_DECL, b'', 1) + SCALAR_COPY_ARM_DECL,
+        'wrong_scalar_copy_arm_declaration': header.replace(
+            SCALAR_COPY_ARM_DECL,
+            SCALAR_COPY_ARM_DECL.replace(b'NLValueId', b'NLCheckedNodeId'), 1),
     }.items():
         try:
             project(bad)

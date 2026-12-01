@@ -1,4 +1,5 @@
 #include "newlang/parser.h"
+#include "array4_source_internal.h"
 #include "newlang/lexer.h"
 #include "ordinary_name.h"
 #include "syntax_internal.h"
@@ -1962,14 +1963,6 @@ static NLSyntaxNode *function_unit(NLParser *parser)
 /* An implementation-support fence, not a prohibition of Array Copy or
  * standalone Option in the language. Keep the broader historical test parser
  * unchanged. Both unit parsing and retained-body reparsing use this fence. */
-static bool array4_word(const NLParser *parser, NLSourceSpan span,
-                        const char *word)
-{
-    NLSourceView text;
-    return nl_source_view(parser->source, span, &text) &&
-           text.length == strlen(word) &&
-           !memcmp(text.bytes, word, text.length);
-}
 static void array4_support(NLParser *parser)
 {
     if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE)
@@ -1986,12 +1979,12 @@ static void array4_support(NLParser *parser)
         if (root->data.function_unit.count != 1 || !fn ||
             fn->view.kind != NL_SYNTAX_FUNCTION ||
             fn->view.data.function.count ||
-            !array4_word(parser, fn->view.data.function.name, "main"))
+            !nl_array4_word(parser->source, fn->view.data.function.name,
+                            "main"))
             goto unsupported;
         body = fn->view.data.function.body;
     }
-    if (!body || body->view.kind != NL_SYNTAX_BLOCK || constructors > 2 ||
-        body->view.data.block.item_count != constructors)
+    if (!body || body->view.kind != NL_SYNTAX_BLOCK || constructors > 2)
         goto unsupported;
     const NLSyntaxNode *item = body->view.data.block.items;
     for (size_t i = 0; i < constructors; ++i) {
@@ -2003,8 +1996,14 @@ static void array4_support(NLParser *parser)
         item = item->argument_next;
     }
     const NLSyntaxNode *tail = body->view.data.block.tail;
-    if (!item && tail && tail->view.kind == NL_SYNTAX_EXPR_NAME &&
-        array4_word(parser, tail->view.data.name, "unit"))
+    if (!tail || tail->view.kind != NL_SYNTAX_EXPR_NAME ||
+        !nl_array4_word(parser->source, tail->view.data.name, "unit"))
+        goto unsupported;
+    if (!item ||
+        (!item->argument_next && item->view.kind == NL_SYNTAX_STATEMENT &&
+         nl_array4_read_source(
+             parser->source,
+             nl_syntax_node_view(item->view.data.statement.expression), NULL)))
         return;
 unsupported:
     fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, root->span,

@@ -150,6 +150,9 @@ struct NLCheckedFragment {
     struct NLArray4Construction
         *array4_issued;           /* immutable source event record */
     NLArray4Capture *array4_more; /* owned source-order event chain */
+    /* Owned checkpoint of the exact read before its temporary results end. */
+    NLSemanticContext *array4_read_world;
+    NLCheckedNodeId array4_read;
     /* Borrowed finite IF fork lineage. Never authority, ownership, or a
      * general CFG edge; parent owns this arm and outlives its borrowed view. */
     const struct NLCheckedFragment *if_parent;
@@ -236,6 +239,9 @@ NLCheckStatus nl_captured_read_end(NLCheckedFragment *, NLCheckedNodeId,
 bool nl_node_unit_arm_frame(const NLSemanticContext *,
                             const NLSemanticContext *, NLValueId,
                             const NLCheckedNodeView *);
+bool nl_scalar_copy_arm_frame(const NLSemanticContext *,
+                              const NLSemanticContext *, NLValueId,
+                              const NLCheckedNodeView *);
 NLCheckStatus nl_captured_closure_create(const NLSemanticContext *,
                                          NLCapturedClosure **);
 void nl_captured_closure_destroy(NLCapturedClosure *);
