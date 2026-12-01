@@ -2687,13 +2687,16 @@ static NLCheckedNodeId v1_named_copy_source(const NLCheckedFragment *f,
     return id;
 }
 
-/* Forward one actual entry field through a named local result. The outer
- * ordinary invocation supplies its own BODY and formal. The inner leaf already
- * carries a finished readonly result seal. */
-static bool v1_bound_field_call(const NLCheckedFragment *caller,
-                                NLCheckedNodeId invocation,
-                                const NLCheckedFragment *body,
-                                NLCheckedNodeId bound_call, V0Program *p)
+static bool octet_decoder_call(const NLCheckedFragment *, NLCheckedNodeId,
+                               const NLCheckedFragment *, V0Program *);
+
+/* Forward an actual entry field or a checked octet decoder's named result.
+ * The outer invocation supplies its own BODY and formal. The inner leaf
+ * already carries a finished readonly result seal. */
+static bool v1_bound_readonly_call(const NLCheckedFragment *caller,
+                                   NLCheckedNodeId invocation,
+                                   const NLCheckedFragment *body,
+                                   NLCheckedNodeId bound_call, V0Program *p)
 {
     const NLSemanticContext *c = nl_checked_context(caller);
     if (p->u8_export || p->scalar_depth != 1 || !p->formal || !p->aggregate ||
@@ -2704,25 +2707,53 @@ static bool v1_bound_field_call(const NLCheckedFragment *caller,
             p->formal)
         return false;
     const NLCheckedNodeView *outer = nl_checked_node_view(caller, invocation);
-    const NLCheckedNodeId field =
+    const NLCheckedNodeId origin =
         v1_named_copy_source(caller, outer->first_argument, p->u8);
-    if (field == outer->first_argument ||
-        nl_checked_node_view(caller, field)->kind != NL_CHECKED_FIELD_READ ||
-        !v1_scalar(caller, field, p))
+    const NLCheckedNodeView *source = nl_checked_node_view(caller, origin);
+    if (origin == outer->first_argument || !source)
         return false;
+    const bool decoded = source->kind == NL_CHECKED_REGISTERED_CALL;
+    if (!decoded && (source->kind != NL_CHECKED_FIELD_READ ||
+                     !v1_scalar(caller, origin, p)))
+        return false;
+
     size_t records = 0;
+    NLCheckedNodeId write_tail = 0, replace = 0;
     for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(caller); ++id) {
-        const NLCheckedKind kind = nl_checked_node_view(caller, id)->kind;
-        if (kind == NL_CHECKED_LOAN_HEADER || kind == NL_CHECKED_REPLACE ||
-            (kind == NL_CHECKED_AGGREGATE && ++records > 1))
+        const NLCheckedNodeView *node = nl_checked_node_view(caller, id);
+        if (node->kind == NL_CHECKED_AGGREGATE && ++records > 1)
             return false;
+        if (node->kind == NL_CHECKED_LOAN_HEADER) {
+            const NLCheckedNodeView *scope_body =
+                nl_checked_node_view(caller, node->initializer);
+            NLSemanticScopeView scope;
+            /* The entry walk validates the original field Change. Only its
+             * completed root-level loan can precede this decoder. */
+            if (!decoded || write_tail || id >= origin ||
+                node->loan.access != NL_ACCESS_WRITE ||
+                !bool_root_value(caller, id) ||
+                !nl_c17_completed_loan(node, scope_body) ||
+                scope_body->item_count || !scope_body->tail ||
+                !nl_semantic_scope_view(c, node->loan.scope, &scope) ||
+                scope.active)
+                return false;
+            write_tail = scope_body->tail;
+        } else if (node->kind == NL_CHECKED_REPLACE) {
+            if (!decoded || replace)
+                return false;
+            replace = id;
+        }
     }
-    if (!records)
+    if (!records || (replace && replace != write_tail) ||
+        (decoded &&
+         (!bool_root_value(caller, invocation) ||
+          !octet_decoder_call(caller, origin,
+                              nl_checked_call_body(caller, origin), p))))
         return false;
     const NLCheckedNodeView *inner = nl_checked_node_view(body, bound_call);
-    const NLCheckedNodeId source =
+    const NLCheckedNodeId actual =
         v1_named_copy_source(body, inner->first_argument, p->u8);
-    const NLCheckedNodeView *formal = nl_checked_node_view(body, source);
+    const NLCheckedNodeView *formal = nl_checked_node_view(body, actual);
     NLPureU8Call leaf;
     if (!address_name(formal, p->u8) || formal->symbol != p->formal ||
         !nl_h_custody_result_valid(body, bound_call) ||
@@ -2809,7 +2840,7 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
     }
     return !bound_call ||
            (v1_named_copy_source(f, *result, p->u8) == bound_call &&
-            v1_bound_field_call(caller, invocation, f, bound_call, p));
+            v1_bound_readonly_call(caller, invocation, f, bound_call, p));
 }
 
 /* A nested write-u8 call already retains the complete CHECK-issued caller
