@@ -1957,8 +1957,23 @@ static bool local_octet_field_decode(const NLSource *source,
     return operand && operand->kind == NL_SYNTAX_EXPR_NAME;
 }
 
+static bool local_octet_reader_operand(const NLSource *source,
+                                       const NLSyntaxView *conversion)
+{
+    if (!source || conversion->data.call.argument_count != 1)
+        return false;
+    const NLSyntaxView *operand =
+        nl_syntax_node_view(conversion->data.call.arguments);
+    NLSourceView name;
+    return operand && operand->kind == NL_SYNTAX_EXPR_CALL &&
+           !operand->data.call.argument_count &&
+           nl_source_view(source, conversion->data.call.callee, &name) &&
+           name.length == 4 && memcmp(name.bytes, "byte", 4) == 0;
+}
+
 static bool local_octet_initializer(const NLSyntaxNode *node,
-                                    const NLSource *decode_source)
+                                    const NLSource *decode_source,
+                                    const NLSource *entry_source)
 {
     const NLSyntaxView *v = nl_syntax_node_view(node);
     if (!v)
@@ -1966,7 +1981,8 @@ static bool local_octet_initializer(const NLSyntaxNode *node,
     if (v->kind == NL_SYNTAX_EXPR_CALL)
         return v->data.call.argument_count == 0 ||
                (v->data.call.argument_count == 1 &&
-                local_octet_atom(v->data.call.arguments));
+                local_octet_atom(v->data.call.arguments)) ||
+               local_octet_reader_operand(entry_source, v);
     if (v->kind != NL_SYNTAX_AGGREGATE)
         return local_octet_atom(node);
     for (const NLSyntaxNode *field = v->data.aggregate.fields; field;
@@ -1999,6 +2015,10 @@ static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
         return false;
     const NLSource *decode_source =
         !fn->count && fn->result == u8 ? fn->body->source : NULL;
+    const NLSource *entry_source =
+        !fn->count && fn->result == unit && strcmp(fn->name, "main") == 0
+            ? fn->body->source
+            : NULL;
     for (const NLSyntaxNode *item = body->data.block.items; item;
          item = nl_syntax_next_argument(item)) {
         const NLSyntaxView *v = nl_syntax_node_view(item);
@@ -2006,8 +2026,8 @@ static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
             return !nl_syntax_next_argument(item) && !body->data.block.tail &&
                    local_octet_atom(v->data.statement.expression);
         if (v->kind != NL_SYNTAX_BINDING ||
-            !local_octet_initializer(v->data.binding.initializer,
-                                     decode_source))
+            !local_octet_initializer(v->data.binding.initializer, decode_source,
+                                     entry_source))
             return false;
     }
     return !body->data.block.tail || local_octet_atom(body->data.block.tail);
@@ -2304,14 +2324,26 @@ static NLCheckedNodeId local_conversion(Check *check,
 {
     const NLSyntaxView *operand =
         nl_syntax_node_view(syntax->data.call.arguments);
+    const NLFunctionEntry *octet_entry = mode == LOCAL_CONVERSION_RECORD_OCTET
+                                             ? local_body_function(check)
+                                             : NULL;
+    const bool direct_octet =
+        octet_entry && octet_entry->count == 0 &&
+        octet_entry->result == nl_semantic_unit_type(check->context) &&
+        strcmp(octet_entry->name, "main") == 0 && target == NL_TYPE_BYTE &&
+        operand &&
+        (operand->kind == NL_SYNTAX_FIELD_DESIGNATOR ||
+         local_octet_reader_operand(check->source, syntax));
     if (syntax->data.call.argument_count != 1 || operand == NULL ||
-        operand->kind != NL_SYNTAX_EXPR_NAME) {
+        (operand->kind != NL_SYNTAX_EXPR_NAME && !direct_octet)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "NUMERIC-CONVERSION-PROFILE",
              "explicit numeric conversion requires one named operand");
         return 0;
     }
-    const NLCheckedNodeId arg = identifier(check, operand);
+    const NLCheckedNodeId arg =
+        direct_octet ? expression(check, syntax->data.call.arguments)
+                     : identifier(check, operand);
     if (!arg)
         return 0;
     const NLSymbolId formal = check->function_binding_floor + 1;
