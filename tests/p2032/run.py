@@ -29,7 +29,7 @@ def main(compiler, host, sanitizer):
             expected = "".join(",".join(map(str, row)) + "\n" for row in trace)
             native(folder, host, sanitizer, annotated(code), expected.encode())
             successes += 1
-    assert (successes, refusals) == (24, 5)
+    assert (successes, refusals) == (32, 7)
     print(f"{successes} scoped helper and typed control flows; {refusals} refusals preserved output")
 
 

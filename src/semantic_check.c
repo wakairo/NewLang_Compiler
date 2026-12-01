@@ -2004,16 +2004,26 @@ static bool local_octet_writer(const NLSemanticContext *c,
         nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
     if (!block || block->kind != NL_SYNTAX_BLOCK)
         return false;
-    const NLSyntaxView *tail = nl_syntax_node_view(block->data.block.tail);
     const NLSyntaxNode *item = block->data.block.items;
-    const NLSyntaxView *replace = tail;
+    const NLSyntaxView *binding = nl_syntax_node_view(item);
+    if (binding && binding->kind == NL_SYNTAX_BINDING)
+        item = nl_syntax_next_argument(item);
+    else
+        binding = NULL;
+
+    const NLSyntaxNode *result = block->data.block.tail;
     if (item) {
-        const NLSyntaxView *binding = nl_syntax_node_view(item);
-        if (!binding || nl_syntax_next_argument(item) ||
-            binding->kind != NL_SYNTAX_BINDING || !tail ||
-            tail->kind != NL_SYNTAX_EXPR_NAME ||
+        const NLSyntaxView *returned = nl_syntax_node_view(item);
+        if (!returned || returned->kind != NL_SYNTAX_RETURN || result ||
+            nl_syntax_next_argument(item))
+            return false;
+        result = returned->data.statement.expression;
+    }
+    const NLSyntaxView *replace = nl_syntax_node_view(result);
+    if (binding) {
+        if (!replace || replace->kind != NL_SYNTAX_EXPR_NAME ||
             !local_octet_same_name(source, binding->data.binding.name,
-                                   tail->data.name))
+                                   replace->data.name))
             return false;
         replace = nl_syntax_node_view(binding->data.binding.initializer);
     }

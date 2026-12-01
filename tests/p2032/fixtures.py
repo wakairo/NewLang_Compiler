@@ -1,6 +1,6 @@
 """Frozen helper/direct sampling configurations with source-local value oracles."""
 
-from itertools import product
+from itertools import chain, product
 
 ORIGINS = ("current", "previous", "neighbor")
 VALUES = ((41, 167, 233), (58, 0, 211))
@@ -11,14 +11,16 @@ def source(index, writer, use, origins):
     old, incoming, neighbor = VALUES[index]
     trace = []
     text = [f"struct SampleSettings {{ {fields} }}", ""]
-    if writer in ("tail", "bound"):
+    if writer in ("tail", "bound", "return", "bound-return"):
         text.append("fn program_limit(slot: ref<write,u8>, desired: u8) -> u8 {")
-        if writer == "tail":
-            text.append("    replace(slot, desired)")
-            trace.append([incoming])
-        else:
-            text += ["    let saved = replace(slot, desired);", "    saved"]
+        result = "replace(slot, desired)"
+        if writer in ("bound", "bound-return"):
+            text.append(f"    let saved = {result};")
+            result = "saved"
             trace.append([incoming, old])
+        else:
+            trace.append([incoming])
+        text.append(f"    return {result};" if writer.endswith("return") else f"    {result}")
         text += ["}", ""]
     if use == "u8":
         text += ["fn inspect(value: u8) -> u8 {",
@@ -95,7 +97,9 @@ def cases():
         assert specimen.count(old) == 1
         yield name, specimen.replace(old, replacement), None, (early, early)
 
-    for index, form in product((0, 1), ("tail", "bound")):
+    explicit = ("return", "bound-return")
+    literal_cases = chain(product((0, 1), ("tail", "bound")), product((0, 1), explicit))
+    for index, form in literal_cases:
         specimen, trace = source(index, form, "octet", ORIGINS)
         literal = f"u8({VALUES[index][1]})"
         declaration = f"    let requested = {literal};\n"
@@ -106,3 +110,15 @@ def cases():
         )
         literal_trace = [*trace[:-1], trace[-1][1:]]
         yield f"helper-literal-{form}-{index}", specimen, literal_trace, (early, early)
+
+    for index, form in product((0, 1), explicit):
+        specimen, trace = source(index, form, "octet", ORIGINS)
+        yield f"helper-named-{form}-{index}", specimen, trace, (early, early)
+
+    specimen, _ = source(0, "bound-return", "octet", ("current",))
+    for name, old, replacement in (
+        ("reject-explicit-unrelated-result", "return saved;", "return u8(41);"),
+        ("reject-explicit-nonformal-store", "replace(slot, desired)", "replace(slot, u8(167))"),
+    ):
+        assert specimen.count(old) == 1
+        yield name, specimen.replace(old, replacement), None, (early, early)
