@@ -239,6 +239,9 @@ NLCheckStatus nl_captured_read_end(NLCheckedFragment *, NLCheckedNodeId,
 bool nl_node_unit_arm_frame(const NLSemanticContext *,
                             const NLSemanticContext *, NLValueId,
                             const NLCheckedNodeView *);
+bool nl_scalar_copy_arm_frame(const NLSemanticContext *,
+                              const NLSemanticContext *, NLValueId,
+                              const NLCheckedNodeView *);
 NLCheckStatus nl_captured_closure_create(const NLSemanticContext *,
                                          NLCapturedClosure **);
 void nl_captured_closure_destroy(NLCapturedClosure *);

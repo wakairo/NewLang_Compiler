@@ -2001,7 +2001,7 @@ static void array4_support(NLParser *parser)
         goto unsupported;
     if (!item ||
         (!item->argument_next && item->view.kind == NL_SYNTAX_STATEMENT &&
-         nl_array4_discard_source(
+         nl_array4_read_source(
              parser->source,
              nl_syntax_node_view(item->view.data.statement.expression), NULL)))
         return;

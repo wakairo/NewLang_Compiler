@@ -4043,13 +4043,17 @@ static NLCheckedNodeId array4_read(Check *check, const Array4ReadCheck *active)
                                        .value_use = NL_VALUE_COPIED,
                                        .result_count = 1,
                                        .results = {{current.type, copy}}});
-    if (!read || (!check->definition &&
-                  !host(check, nl_sem_clone(c, &f->array4_read_world), span)))
+    if (!read)
         return 0;
-    f->array4_read = read;
     end_temporary(check, reference);
     end_temporary(check, index_value);
     end_temporary(check, parent_value);
+    /* The read result stays loose. Capture the exact prefix inherited by a
+     * consumer after the three operands' last use, while the loan is active. */
+    if (!check->definition &&
+        !host(check, nl_sem_clone(c, &f->array4_read_world), span))
+        return 0;
+    f->array4_read = read;
     return read;
 }
 
@@ -9084,12 +9088,12 @@ static bool normal_control_result(const NLSemanticContext *c,
            normal_scalar_result(c, result, NL_TYPE_BOOL);
 }
 
-static bool node_u8_arm_frame(const NLSemanticContext *before,
+bool nl_scalar_copy_arm_frame(const NLSemanticContext *before,
                               const NLSemanticContext *after, NLValueId input,
                               const NLCheckedNodeView *result)
 {
-    /* A Bool carries no original or hidden authority. Keep the same complete
-     * inherited frame and closed suffix; the parent gets a fresh Unknown. */
+    /* The scalar carries no original or hidden authority. Keep the same
+     * complete inherited frame and closed suffix. */
     if (!normal_control_result(after, result) ||
         after->place_count < before->place_count ||
         after->scope_count < before->scope_count ||
@@ -9978,6 +9982,22 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "every variant requires exactly one arm");
         return 0;
     }
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    const bool array_copy =
+        check->array4_read && check->in_source_loan &&
+        nl_syntax_node_view(check->array4_read->syntax.match) == syntax &&
+        init == check->artifact->array4_read && count == 2 &&
+        c->types[type - 1].option_target == u8;
+    if (array_copy)
+        for (size_t i = 0; i < count; ++i)
+            if (!nl_array4_match_tail(
+                    check->source, nl_syntax_node_view(arms[i]), variants[i])) {
+                fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
+                     "ARRAY4-MATCH-PROFILE",
+                     "Array4 match requires a u8 literal and a Some payload "
+                     "use");
+                return 0;
+            }
     NLCheckedNodeId id =
         add(check, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH,
                                        .span = syntax->span,
@@ -10042,9 +10062,10 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     const NLTypeId ptr = c->types[type - 1].option_target;
     bool node_unit_join =
         ptr != 0 && nl_recursive_local_type(c, c->types[ptr - 1].view.target);
-    bool node_copy_join =
-        node_unit_join && check->allocated_slice && !check->closure_probe &&
-        c->types[c->types[ptr - 1].view.target - 1].view.field_count == 2;
+    bool scalar_copy_join =
+        array_copy ||
+        (node_unit_join && check->allocated_slice && !check->closure_probe &&
+         c->types[c->types[ptr - 1].view.target - 1].view.field_count == 2);
     NLTypeId normal_type = 0;
     bool captured_packet = false;
     if (check->artifact->producer_call != 0) {
@@ -10174,12 +10195,13 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             nl_control_exits_count(branch.artifact->exits) == 0 &&
             nl_control_exits_count(branch.artifact->loop_returns) == 0 &&
             nl_node_unit_arm_frame(c, branch.context, input, &result);
-        node_copy_join =
-            node_copy_join && !branch.terminated &&
+        scalar_copy_join =
+            scalar_copy_join && !branch.terminated &&
+            (!array_copy || result.type == u8) &&
             (!normal_type || normal_type == result.type) &&
             nl_control_exits_count(branch.artifact->exits) == 0 &&
             nl_control_exits_count(branch.artifact->loop_returns) == 0 &&
-            node_u8_arm_frame(c, branch.context, input, &result);
+            nl_scalar_copy_arm_frame(c, branch.context, input, &result);
         if (!branch.terminated)
             normal_type = result.type;
         branch.artifact->root = add(
@@ -10281,7 +10303,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                 return 0;
             return id;
         }
-        if (node_copy_join) {
+        if (scalar_copy_join) {
             const NLValueId value =
                 new_value(check, (NLSemanticValueView){.type = normal_type},
                           syntax->span);
@@ -11699,7 +11721,7 @@ static bool array4_loan_source(Check *check, const NLSyntaxView *loan,
     const NLSyntaxView *statement = nl_syntax_node_view(item);
     return selected && statement && statement->kind == NL_SYNTAX_STATEMENT &&
            nl_syntax_node_view(statement->data.statement.expression) == loan &&
-           nl_array4_discard_source(check->source, loan, out);
+           nl_array4_read_source(check->source, loan, out);
 }
 
 static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)

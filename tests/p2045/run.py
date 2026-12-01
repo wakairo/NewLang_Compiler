@@ -16,7 +16,7 @@ def changed(text, old, new):
     return text.replace(old, new)
 
 
-def passive(code, symbol, index, other):
+def passive(code, symbol, index, other, selected=None):
     pattern = rb"^        const (nl_option_\d+) nl_array4_copy = ([^;]+);$"
     matches = list(re.finditer(pattern, code, re.M))
     assert len(matches) == 1
@@ -35,6 +35,11 @@ def passive(code, symbol, index, other):
         if (nl_array4_copy.tag != NL_ARRAY4_NONE) abort();
         puts("actual operand verified");"""
     derivative = code[:operation.start()] + replacement.encode() + code[operation.end():]
+    if selected is not None:
+        marker = b"        (void)nl_array4_match;"
+        assert derivative.count(marker) == 1
+        derivative = derivative.replace(marker, f"""        if (nl_array4_match != {selected}) abort();
+        printf("matched %u\\n", (unsigned)nl_array4_match);""".encode())
     return b"#include <stdio.h>\n#include <stdlib.h>\n" + derivative
 
 
@@ -61,10 +66,25 @@ def main(compiler, probe, faults, host, sanitizer):
     source = (root / "two.nl").read_text()
     one_original = re.sub(r"    let tx_slots = .*?    };\n", "", source, flags=re.S)
     cases = (
-        ("rx1", source, 0, 1, 2),
-        ("rx3", changed(source, "usize(1)", "usize(3)"), 0, 3, 2),
-        ("tx1", changed(source, "loan_read(rx_slots)", "loan_read(tx_slots)"), 1, 1, 1),
-        ("single", one_original.replace("rx_slots", "queue").replace("window", "borrowed"), 0, 1, 0),
+        ("rx1", source, 0, 1, 2, None),
+        ("rx3", changed(source, "usize(1)", "usize(3)"), 0, 3, 2, None),
+        ("tx1", changed(source, "loan_read(rx_slots)", "loan_read(tx_slots)"), 1, 1, 1, None),
+        ("single", one_original.replace("rx_slots", "queue").replace("window", "borrowed"), 0, 1, 0, None),
+    )
+    none = "            None => { u8(23) },\n"
+    some = "            Some(payload) => { payload },\n"
+    match = changed(source, "        read(array_element(window, usize(1)));",
+                    f"""        let selected = match read(array_element(window, usize(1))) {{
+{none}{some}        }};
+        selected;""")
+    cases += (
+        ("match-rx1", match, 0, 1, 2, 23),
+        ("match-rx3", match.replace("usize(1)", "usize(3)").replace("u8(23)", "u8(255)"),
+         0, 3, 2, 255),
+        ("match-tx1", match.replace("loan_read(rx_slots)", "loan_read(tx_slots)").replace("u8(23)", "u8(7)"),
+         1, 1, 1, 7),
+        ("match-reverse", changed(match, none + some, some + none).replace("u8(23)", "u8(0)"),
+         0, 1, 2, 0),
     )
     rejects = (
         ("bounds", "usize(1)", "usize(4)", "ARRAY4-INDEX-BOUNDS"),
@@ -80,7 +100,7 @@ def main(compiler, probe, faults, host, sanitizer):
     with TemporaryDirectory(prefix="p2045-array4-") as temp:
         temp = Path(temp)
         roots = {}
-        for name, text, original, index, other in cases:
+        for name, text, original, index, other, selected in cases:
             folder = temp / name
             folder.mkdir()
             code = emit(compiler, folder, text, True)
@@ -91,21 +111,40 @@ def main(compiler, probe, faults, host, sanitizer):
             roots[name] = parent, child, incarnation
             native(folder, host, sanitizer, code, b"")
             # Verify the typed lvalue using the host's full Option stride.
-            derivative = passive(code, symbol, index, other)
-            native(folder, host, sanitizer, derivative, b"actual operand verified\n")
-            print(name, "original/index/child", symbol, index, child)
+            derivative = passive(code, symbol, index, other, selected)
+            trace = b"actual operand verified\n"
+            if selected is not None:
+                trace += f"matched {selected}\n".encode()
+            native(folder, host, sanitizer, derivative, trace)
+            print(name, "original/index/child", symbol, index, child, "match", selected)
         assert roots["rx1"][0] == roots["rx3"][0] != roots["tx1"][0]
         assert len({roots[name][1:] for name in ("rx1", "rx3", "tx1")}) == 3
+        for name in ("rx1", "rx3", "tx1"):
+            assert roots[f"match-{name}"] == roots[name]
         for name, old, new, diagnostic in rejects:
             folder = temp / name
             folder.mkdir()
             refused(compiler, folder, changed(source, old, new), diagnostic)
-        target = temp / "fault.c"
-        fault = invoke(faults, temp / "rx1" / "input.nl", target)
-        assert fault.returncode == 0, fault
-        assert b"preserved/cleanup; recovery=PASS" in fault.stdout
-        assert target.read_bytes() == (temp / "rx1" / "existing.c").read_bytes()
-        print(fault.stdout.decode().strip())
+        for name, old, new, diagnostic in (
+            ("missing-some", some, "", "P6-EXHAUSTIVENESS"),
+            ("duplicate-none", some, none, "P6-EXHAUSTIVENESS"),
+            ("no-payload", "Some(payload)", "Some", "P6-PATTERN-SHAPE"),
+            ("wrong-payload", "{ payload }", "{ unavailable }", "P3-UNKNOWN-BINDING"),
+            ("wrong-none-type", "u8(23)", "usize(23)", "ARRAY4-MATCH-PROFILE"),
+            ("none-range", "u8(23)", "u8(256)", "V1-U8-LITERAL-RANGE"),
+            ("match-bounds", "usize(1)", "usize(4)", "ARRAY4-INDEX-BOUNDS"),
+            ("unrelated-use", "        selected;", "        tx_slots;", "ARRAY4-FORM-UNSUPPORTED"),
+        ):
+            folder = temp / name
+            folder.mkdir()
+            refused(compiler, folder, changed(match, old, new), diagnostic)
+        for name in ("rx1", "match-rx1"):
+            target = temp / f"fault-{name}.c"
+            fault = invoke(faults, temp / name / "input.nl", target)
+            assert fault.returncode == 0, fault
+            assert b"preserved/cleanup; recovery=PASS" in fault.stdout
+            assert target.read_bytes() == (temp / name / "existing.c").read_bytes()
+            print(name, fault.stdout.decode().strip())
 
 
 if __name__ == "__main__":
