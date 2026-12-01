@@ -1,0 +1,113 @@
+"""Ordinary closed-write and decoder-to-readonly controls."""
+
+from itertools import product
+
+WRITER = """fn install_limit(destination: ref<write,u8>, planned: u8) -> u8 {
+    let displaced = replace(destination, planned);
+    displaced
+}
+"""
+DECODER = """fn decode_setting(wire: byte) -> u8 {
+    let value = u8(wire);
+    let decoded = value;
+    decoded
+}
+"""
+PLAIN_REPORT = """fn report_limit(received: u8) -> u8 {
+    let payload = received;
+    payload
+}
+"""
+FORWARD_REPORT = """fn retain_payload(candidate: u8) -> u8 {
+    let payload = candidate;
+    payload
+}
+
+fn report_limit(received: u8) -> u8 {
+    let forwarded = retain_payload(received);
+    let payload = forwarded;
+    return payload;
+}
+"""
+
+
+def source(index, writer, report, wrong_type=False):
+    old, active, reserve = [(61, 179, 179), (27, 201, 154)][index]
+    shape = ("limit: u8, reserve: u8", "reserve: u8, limit: u8")[index]
+    parts = [f"struct CoolingProfile {{ {shape} }}\n"]
+    trace = []
+    local = []
+    if writer == "registered":
+        parts.append(WRITER)
+        trace.append([active, old])
+    parts.append(DECODER)
+    if report != "decoder-only":
+        parts.append(PLAIN_REPORT if report == "plain" else FORWARD_REPORT)
+    caller = ["fn main() -> unit {",
+              f"    let profile = CoolingProfile{{reserve: u8({reserve}), limit: u8({old})}};"]
+    if writer != "readonly":
+        request = "profile@reserve" if index == 0 else f"u8({active})"
+        writer_fn = "replace" if writer == "direct" else "install_limit"
+        caller += [
+            f"    let requested = {request};",
+            f"    let displaced = loan_write(profile@limit) {{ |child| {writer_fn}(child, requested) }};",
+        ]
+        local.extend([active, old])
+        sources = (("old", "displaced", old),
+                   ("current", "profile@limit", active),
+                   ("reserve", "reserve_copy", reserve))
+    else:
+        sources = (("current", "profile@limit", old),
+                   ("reserve", "reserve_copy", reserve))
+    for role, operand, value in sources:
+        if role == "reserve":
+            caller.append("    let reserve_copy = profile@reserve;")
+            local.append(value)
+        caller += [f"    let wire_{role} = byte({operand});",
+                   f"    let decoded_{role} = decode_setting(wire_{role});"]
+        trace.append([value, value, value])
+        local.extend([value, value])
+        if report == "decoder-only":
+            caller.append(f"    let retained_{role} = decoded_{role};")
+            local.append(value)
+        else:
+            actual = f"wire_{role}" if wrong_type and role == "old" else f"decoded_{role}"
+            caller += [f"    let report_{role} = report_limit({actual});",
+                       f"    let retained_{role} = report_{role};"]
+            trace.append([value, value])
+            if report == "forward":
+                trace.append([value, value, value])
+            local.extend([value, value])
+    caller += ["    return unit;", "}", ""]
+    parts.append("\n".join(caller))
+    trace.append(local)
+    return "\n".join(parts).encode(), trace
+
+
+def specimens():
+    for index, writer, report in product((0, 1), ("direct", "registered"), ("plain", "forward")):
+        yield f"{writer}-{report}-{index}", index, writer, report, False
+    yield "readonly-forward", 0, "readonly", "forward", False
+    for kind in ("direct", "registered"):
+        yield f"{kind}-decoder-only", 0, kind, "decoder-only", False
+        yield f"{kind}-reject-byte-actual", 0, kind, "plain", True
+
+
+def cases():
+    for name, index, writer, report, wrong_type in specimens():
+        payload, trace = source(index, writer, report, wrong_type)
+        yield name, payload.decode(), None if wrong_type else trace
+
+
+def backend_refusals():
+    text, _ = source(0, "registered", "forward")
+    text = text.decode()
+    for name, actual, replacement in (
+        ("literal-actual", "report_limit(decoded_old)", "report_limit(u8(61))"),
+        ("literal-forward", "retain_payload(received)", "retain_payload(u8(61))"),
+        ("unrelated-return", "return payload;", "return received;"),
+        ("raw-field-origin", "let report_current = report_limit(decoded_current);",
+         "let raw_current = profile@limit;\n    let report_current = report_limit(raw_current);"),
+    ):
+        assert text.count(actual) == 1
+        yield name, text.replace(actual, replacement)
