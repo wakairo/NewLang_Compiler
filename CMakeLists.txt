@@ -941,6 +941,10 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1997/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2021_live_octet_field_copy.integration
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2021/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2003_post_loan_writer_profiles.integration
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2003/run.py"
@@ -2464,6 +2468,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p1951_selected_byte_helper.integration PROPERTIES TIMEOUT 180)
     # Original and observed C for both report forms at O0 and O2.
     set_tests_properties(p2019_retained_report.integration PROPERTIES TIMEOUT 180)
+    # Compile both source-order matrices as original and observed C at O0/O2.
+    set_tests_properties(p2021_live_octet_field_copy.integration PROPERTIES TIMEOUT 180)
     # Give the exhaustive rollback sweeps room for ASan shard scheduling.
     set_tests_properties(p1773_sequential_writer_rollback.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p1778_independent_writer_rollback.unit PROPERTIES TIMEOUT 180)

@@ -13,6 +13,7 @@
 #include "copy_body_internal.h"
 #include "if_field_internal.h"
 #include "linear_break_internal.h"
+#include "numeric_conversion_internal.h"
 #include "pure_u8_internal.h"
 static void destroy(NLCheckedFragment *);
 
@@ -998,9 +999,9 @@ typedef struct {
     NLSymbolId *bound;
     size_t events, depth;
     NLCheckedNodeId policy_selection, policy_call, return_operand;
-    NLTypeId u8;
+    NLTypeId u8, byte;
     NLCheckStatus status;
-    bool current_seen;
+    bool current_seen, octet_used;
 } Replay;
 static const NLCheckedNodeView *take(Replay *r, NLCheckedNodeId id)
 {
@@ -1218,12 +1219,52 @@ static bool field_at(const NLSemanticContext *c, const NLCheckedField *e)
            !e->post_payload_occurrence;
 }
 static bool expression(Replay *, NLCheckedNodeId, const NLCheckedNodeView *);
-static bool scalar(Replay *r, NLCheckedNodeId id)
+static bool scalar_as(const Replay *r, NLCheckedNodeId id, NLTypeId type)
 {
     const NLCheckedNodeView *n = &r->f->nodes[id - 1];
-    return n->type == r->u8 && n->result_count == 1 &&
-           n->results[0].type == r->u8 &&
-           nl_copy_plain(r->proof->exit, n->results[0].value, r->u8);
+    return n->type == type && n->result_count == 1 &&
+           n->results[0].type == type &&
+           nl_copy_plain(r->proof->exit, n->results[0].value, type);
+}
+static bool scalar(const Replay *r, NLCheckedNodeId id)
+{
+    return scalar_as(r, id, r->u8);
+}
+static bool local_octet(const Replay *r, NLTypeId type)
+{
+    return type == r->u8 || (r->byte && type == r->byte);
+}
+
+/* Replay the actual named operand before checking its fresh nominal
+ * conversion result. This adds no replacement or field proof. */
+static bool replay_octet_conversion(Replay *r, NLCheckedNodeId id,
+                                    const NLCheckedNodeView *n)
+{
+    if (!r->byte || !local_octet(r, n->type) || n->argument_count != 1 ||
+        !n->first_argument || n->first_argument >= id ||
+        !scalar_as(r, id, n->type) || !n->has_scalar_result ||
+        n->scalar_result.type != n->type)
+        return false;
+    const NLCheckedNodeView *operand =
+        nl_checked_node_view(r->f, n->first_argument);
+    if (!operand || operand->kind != NL_CHECKED_IDENTIFIER ||
+        operand->next_argument || !local_octet(r, operand->type) ||
+        operand->type == n->type || !expression(r, n->first_argument, NULL) ||
+        operand->results[0].value == n->results[0].value)
+        return false;
+    const NLSemanticContext *exit = r->proof->exit;
+    const NLSemanticValueView input =
+        exit->values[operand->results[0].value - 1];
+    const NLSemanticValueView output = exit->values[n->results[0].value - 1];
+    const NLSemanticTypeKind source =
+        operand->type == r->byte ? NL_TYPE_BYTE : NL_TYPE_U8;
+    const NLSemanticTypeKind target =
+        n->type == r->byte ? NL_TYPE_BYTE : NL_TYPE_U8;
+    return input.scalar_known && output.scalar_known &&
+           n->scalar_result.known &&
+           input.scalar_value == output.scalar_value &&
+           output.scalar_value == n->scalar_result.value &&
+           nl_scalar_conversion_fits(source, target, input.scalar_value);
 }
 static bool expression(Replay *r, NLCheckedNodeId id,
                        const NLCheckedNodeView *loan)
@@ -1328,6 +1369,10 @@ static bool expression(Replay *r, NLCheckedNodeId id,
              n->scalar_result.value ==
                  r->proof->exit->values[n->results[0].value - 1].scalar_value;
         break;
+    case NL_CHECKED_NUMERIC_CONVERSION:
+        ok = !loan && replay_octet_conversion(r, id, n);
+        r->octet_used |= ok;
+        break;
     case NL_CHECKED_IDENTIFIER:
         if (r->proof->readonly_parameter &&
             n->symbol == r->proof->readonly_parameter) {
@@ -1347,7 +1392,8 @@ static bool expression(Replay *r, NLCheckedNodeId id,
                            &r->proof->entry->values[v - 1]);
             break;
         }
-        ok = scalar(r, id) && n->value_use == NL_VALUE_COPIED && n->symbol &&
+        ok = local_octet(r, n->type) && scalar_as(r, id, n->type) &&
+             n->value_use == NL_VALUE_COPIED && n->symbol &&
              n->symbol <= r->proof->exit->binding_count && r->bound[n->symbol];
         if (ok) {
             const NLCheckedNodeView *b = &r->f->nodes[r->bound[n->symbol] - 1];
@@ -1397,7 +1443,8 @@ static bool expression(Replay *r, NLCheckedNodeId id,
                 a = member->next_argument;
             }
             install(r, e->view.field.parent, e->post);
-        } else if (!scalar(r, n->initializer)) {
+        } else if (!local_octet(r, v->type) ||
+                   !scalar_as(r, n->initializer, v->type)) {
             break;
         }
         ok = true;
@@ -2065,7 +2112,12 @@ static NLCheckStatus copy_body_validate(const NLCheckedFragment *caller,
                 .policy_selection =
                     scalar_policy.selector_call ? 0 : scalar_policy.selection,
                 .policy_call = scalar_policy.selector_call,
-                .u8 = nl_semantic_core_type(c, NL_TYPE_U8)};
+                .u8 = nl_semantic_core_type(c, NL_TYPE_U8),
+                .byte = replay == COPY_REPLAY_C17 && !p->formal_write &&
+                                !p->readonly_parameter && !p->readonly_local &&
+                                !p->current_loop && !p->current_call
+                            ? nl_semantic_core_type(c, NL_TYPE_BYTE)
+                            : 0};
     r.seen = calloc(f->count + 1, sizeof(*r.seen));
     r.model = calloc(p->exit->place_count + 1, sizeof(*r.model));
     r.bound = calloc(p->exit->binding_count + 1, sizeof(*r.bound));
@@ -2112,8 +2164,9 @@ static NLCheckStatus copy_body_validate(const NLCheckedFragment *caller,
             !modeled(&r, exit, e->view.field.parent))
             goto done;
     }
-    if (!changed &&
-        (replay != COPY_REPLAY_C17 || !read_field_result(&r, root, c)))
+    if (changed
+            ? r.octet_used
+            : (replay != COPY_REPLAY_C17 || !read_field_result(&r, root, c)))
         goto done;
     for (size_t i = 0; i < p->exit->scope_count; ++i)
         if (p->exit->scopes[i].active &&

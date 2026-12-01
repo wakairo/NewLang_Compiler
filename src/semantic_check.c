@@ -1943,7 +1943,22 @@ static bool local_octet_atom(const NLSyntaxNode *node)
             v->kind == NL_SYNTAX_FIELD_DESIGNATOR);
 }
 
-static bool local_octet_initializer(const NLSyntaxNode *node)
+static bool local_octet_field_decode(const NLSource *source,
+                                     const NLSyntaxNode *node)
+{
+    const NLSyntaxView *v = nl_syntax_node_view(node);
+    NLSourceView callee;
+    if (!source || !v || v->kind != NL_SYNTAX_EXPR_CALL ||
+        v->data.call.argument_count != 1 ||
+        !nl_source_view(source, v->data.call.callee, &callee) ||
+        callee.length != 2 || memcmp(callee.bytes, "u8", 2))
+        return false;
+    const NLSyntaxView *operand = nl_syntax_node_view(v->data.call.arguments);
+    return operand && operand->kind == NL_SYNTAX_EXPR_NAME;
+}
+
+static bool local_octet_initializer(const NLSyntaxNode *node,
+                                    const NLSource *decode_source)
 {
     const NLSyntaxView *v = nl_syntax_node_view(node);
     if (!v)
@@ -1955,10 +1970,13 @@ static bool local_octet_initializer(const NLSyntaxNode *node)
     if (v->kind != NL_SYNTAX_AGGREGATE)
         return local_octet_atom(node);
     for (const NLSyntaxNode *field = v->data.aggregate.fields; field;
-         field = nl_syntax_next_argument(field))
-        if (!local_octet_atom(
-                nl_syntax_node_view(field)->data.binding.initializer))
+         field = nl_syntax_next_argument(field)) {
+        const NLSyntaxNode *value =
+            nl_syntax_node_view(field)->data.binding.initializer;
+        if (!local_octet_atom(value) &&
+            !local_octet_field_decode(decode_source, value))
             return false;
+    }
     return true;
 }
 
@@ -1979,6 +1997,8 @@ static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
         nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
     if (!body || body->kind != NL_SYNTAX_BLOCK)
         return false;
+    const NLSource *decode_source =
+        !fn->count && fn->result == u8 ? fn->body->source : NULL;
     for (const NLSyntaxNode *item = body->data.block.items; item;
          item = nl_syntax_next_argument(item)) {
         const NLSyntaxView *v = nl_syntax_node_view(item);
@@ -1986,10 +2006,65 @@ static bool local_octet_readonly_body(const NLFunctionEntry *fn, NLTypeId unit,
             return !nl_syntax_next_argument(item) && !body->data.block.tail &&
                    local_octet_atom(v->data.statement.expression);
         if (v->kind != NL_SYNTAX_BINDING ||
-            !local_octet_initializer(v->data.binding.initializer))
+            !local_octet_initializer(v->data.binding.initializer,
+                                     decode_source))
             return false;
     }
     return !body->data.block.tail || local_octet_atom(body->data.block.tail);
+}
+
+/* The definition uses the ordinary entry's retained source. Actual replay
+ * must come from that entry body. The Copy replay still proves the result. */
+static bool local_octet_record_callee(const Check *check,
+                                      const NLFunctionEntry *fn, NLTypeId unit)
+{
+    const NLSyntaxView *body =
+        nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
+    if (!body || body->kind != NL_SYNTAX_BLOCK)
+        return false;
+    bool constructs = false;
+    for (const NLSyntaxNode *item = body->data.block.items; item;
+         item = nl_syntax_next_argument(item)) {
+        const NLSyntaxView *binding = nl_syntax_node_view(item);
+        const NLSyntaxView *value =
+            binding->kind == NL_SYNTAX_BINDING
+                ? nl_syntax_node_view(binding->data.binding.initializer)
+                : NULL;
+        constructs |= value && value->kind == NL_SYNTAX_AGGREGATE;
+    }
+    if (!constructs || (!check->caller && !check->definition))
+        return false;
+
+    const NLSemanticContext *c = check->context;
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *entry = &c->functions[i];
+        if (entry->count || entry->result != unit ||
+            strcmp(entry->name, "main") || !entry->body ||
+            (check->caller && local_body_function(check->caller) != entry))
+            continue;
+        const NLSyntaxView *root =
+            nl_syntax_node_view(nl_syntax_tree_root(entry->body->syntax));
+        if (!root || root->kind != NL_SYNTAX_BLOCK)
+            return false;
+        const size_t length = strlen(fn->name);
+        for (const NLSyntaxNode *item = root->data.block.items; item;
+             item = nl_syntax_next_argument(item)) {
+            const NLSyntaxView *binding = nl_syntax_node_view(item);
+            const NLSyntaxView *call =
+                binding->kind == NL_SYNTAX_BINDING
+                    ? nl_syntax_node_view(binding->data.binding.initializer)
+                    : NULL;
+            NLSourceView name;
+            if (call && call->kind == NL_SYNTAX_EXPR_CALL &&
+                !call->data.call.argument_count &&
+                nl_source_view(entry->body->source, call->data.call.callee,
+                               &name) &&
+                name.length == length && !memcmp(name.bytes, fn->name, length))
+                return true;
+        }
+        return false;
+    }
+    return false;
 }
 
 static bool local_octet_context(const Check *check)
@@ -2003,7 +2078,9 @@ static bool local_octet_context(const Check *check)
         !((fn->count == 0 && fn->result == unit &&
            strcmp(fn->name, "main") == 0) ||
           (fn->count == 1 && fn->parameters && fn->parameters[0] == byte &&
-           fn->result == u8)))
+           fn->result == u8) ||
+          (!fn->count && fn->result == u8 &&
+           local_octet_record_callee(check, fn, unit))))
         return false;
     bool record = false;
     for (size_t i = 0; i < c->type_count; ++i) {
