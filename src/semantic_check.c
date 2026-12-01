@@ -11835,6 +11835,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     if (name == NULL)
         return 0;
     const size_t bindings = c->binding_count, scopes = c->scope_count;
+    const size_t places = c->place_count, values = c->value_count;
     const NLTypeId ref_type = compound(check, NL_TYPE_REF, root.type,
                                        s->data.loan.access, false, s->span);
     NLScopeId scope = 0;
@@ -11921,6 +11922,30 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     for (size_t i = scopes; i < c->scope_count; ++i)
         c->scopes[i].active = false;
     const NLCheckedNodeView result = *view(check, body);
+    if (array_loan && !check->definition) {
+        const NLSemanticContext *read_world =
+            check->artifact->array4_read_world;
+        if (!read_world) {
+            (void)host(check, NL_CHECK_INTERNAL_ERROR, s->span);
+            id = 0;
+            goto cleanup;
+        }
+        /* Compare the constructed originals and their occurrences after
+         * closing the loan, before the enclosing block ends them. The view
+         * excludes only the loan's new scope and temporaries. */
+        NLSemanticContext original = *read_world;
+        original.binding_count = bindings;
+        original.scope_count = scopes;
+        original.place_count = places;
+        original.value_count = values;
+        if (!nl_node_unit_arm_frame(&original, c, 0, &result)) {
+            fail(check, NL_CHECK_INTERNAL_ERROR, s->span, "ARRAY4-LOAN-FRAME",
+                 "Array4 read must preserve the original and each current "
+                 "child");
+            id = 0;
+            goto cleanup;
+        }
+    }
     view(check, id)->initializer = body;
     view(check, id)->type = result.type;
     view(check, id)->result_count = result.result_count;

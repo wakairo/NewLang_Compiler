@@ -739,7 +739,8 @@ static bool closed_scalar_copy(const NLSource *source,
                                const NLSemanticContext *world,
                                const NLCheckedNodeView *use,
                                const NLSyntaxView *syntax, NLSymbolId symbol,
-                               NLSourceSpan name, NLTypeId type, NLValueId id)
+                               NLSourceSpan name, NLTypeId type, NLValueId id,
+                               const NLSemanticValueView *expected)
 {
     if (!matches(use, NL_CHECKED_IDENTIFIER, syntax) ||
         syntax->kind != NL_SYNTAX_EXPR_NAME || use->terminates ||
@@ -759,11 +760,20 @@ static bool closed_scalar_copy(const NLSource *source,
         use->results[0].value == id)
         return false;
     NLSemanticValueView original = world->values[id - 1];
-    if (original.carrier != NL_CARRIER_ENDED || !plain_package(original) ||
-        original.type != type || original.owner_place ||
-        original.aggregate_owner || original.field_count || original.variant ||
-        original.sum_payload)
+    if (original.carrier != NL_CARRIER_ENDED || original.type != type ||
+        original.owner_place || original.aggregate_owner ||
+        original.field_count || original.variant || original.sum_payload)
         return false;
+    if (expected) {
+        NLSemanticValueView ended = *expected;
+        ended.carrier = NL_CARRIER_ENDED;
+        ended.sum_owner = 0;
+        if (!scalar_payload(original, type, 0) ||
+            !nl_node_value_same(original, ended))
+            return false;
+    } else if (!plain_package(original)) {
+        return false;
+    }
     original.carrier = copy->carrier;
     return nl_node_value_same(original, *copy);
 }
@@ -801,11 +811,16 @@ static bool match_arm_value(const NLCheckedFragment *arm,
         !nl_scalar_copy_arm_frame(entry, world, input, root) ||
         world->values[input - 1].carrier != NL_CARRIER_ENDED)
         return false;
-    if (root->variant == 2)
+    if (root->variant == 2) {
+        const NLValueId actual = entry->values[input - 1].sum_payload;
+        const NLSemanticValueView *payload =
+            actual ? &entry->values[actual - 1] : NULL;
         return root->symbol == entry->binding_count + 1 &&
                closed_scalar_copy(arm->source, world, tail, tail_syntax,
                                   root->symbol, syntax->data.arm.binding, u8,
-                                  entry->value_count + 1);
+                                  actual ? actual : entry->value_count + 1,
+                                  payload);
+    }
     const NLSemanticValueView *value = result_value(world, tail);
     if (root->symbol || !matches(tail, NL_CHECKED_U8_LITERAL, tail_syntax) ||
         !value || !value->scalar_known || !tail->has_scalar_result ||
@@ -872,7 +887,7 @@ static bool match_graph(const NLCheckedFragment *f,
         if (!closed_scalar_copy(
                 f->source, final, use,
                 nl_syntax_node_view(statement->data.statement.expression),
-                first->symbol, first->name, u8, result) ||
+                first->symbol, first->name, u8, result, NULL) ||
             use->results[0].value != result + 1 ||
             final->values[result].carrier != NL_CARRIER_ENDED)
             return false;
@@ -901,6 +916,32 @@ static bool match_graph(const NLCheckedFragment *f,
     }
     return none_arms == 1 && !source_arm &&
            nl_sem_validate(final) == NL_CHECK_OK;
+}
+
+static bool same_occurrence(const NLSemanticContext *captured,
+                            const NLSemanticContext *world, NLPlaceId child)
+{
+    if (child > captured->place_count)
+        return false;
+    const NLOccurrenceId id = world->places[child - 1].payload_occurrence;
+    if (id != captured->places[child - 1].payload_occurrence)
+        return false;
+    if (!id)
+        return true;
+    if (id > captured->occurrence_count)
+        return false;
+    const NLSemanticOccurrenceView a = captured->occurrences[id - 1];
+    const NLSemanticOccurrenceView b = world->occurrences[id - 1];
+    if (!a.live || a.root != child || a.variant != b.variant ||
+        a.payload_place != b.payload_place ||
+        a.payload_place > captured->place_count)
+        return false;
+    const NLSemanticPlaceView old = captured->places[a.payload_place - 1];
+    const NLSemanticPlaceView live = world->places[b.payload_place - 1];
+    return old.live && old.parent_sum == child &&
+           old.incarnation == live.incarnation &&
+           old.current_value == live.current_value &&
+           old.current_fact == live.current_fact;
 }
 
 static bool read_graph(const NLCheckedFragment *f, size_t count,
@@ -1000,8 +1041,11 @@ static bool read_graph(const NLCheckedFragment *f, size_t count,
     for (size_t i = 0; i < count; ++i) {
         const NLSemanticContext *captured;
         const NLArray4Construction *p = record_at(f, i, &captured);
-        if (!p || !event_valid(f, p, world, true))
+        if (!p || !captured || !event_valid(f, p, world, true))
             return false;
+        for (size_t e = 0; e < 4; ++e)
+            if (!same_occurrence(captured, world, p->elements[e].place))
+                return false;
         if (p->symbol == plan.source)
             original = p;
     }
@@ -1053,13 +1097,30 @@ static bool read_graph(const NLCheckedFragment *f, size_t count,
 
     const NLSemanticValueView *copy = result_value(world, read);
     const NLValueId result = read->results[0].value;
+    const NLSemanticValueView current = world->values[child->value - 1];
     if (!copy || copy->type != original->element_type ||
         result == child->value || copy->carrier != NL_CARRIER_LOOSE ||
         copy->owner_place || copy->aggregate_owner || copy->field_count ||
-        copy->variant != 1 || copy->sum_payload || !plain_package(*copy) ||
+        copy->variant != current.variant || !plain_package(*copy) ||
         result > final->value_count ||
-        final->values[result - 1].carrier != NL_CARRIER_ENDED ||
-        nl_sem_validate(world) != NL_CHECK_OK)
+        final->values[result - 1].carrier != NL_CARRIER_ENDED)
+        return false;
+    if (current.variant == 2) {
+        const NLValueId id = copy->sum_payload;
+        if (!id || id == current.sum_payload || id > world->value_count ||
+            id > final->value_count ||
+            final->values[id - 1].carrier != NL_CARRIER_ENDED)
+            return false;
+        NLSemanticValueView expected = world->values[current.sum_payload - 1];
+        expected.carrier = NL_CARRIER_SUM;
+        expected.owner_place = 0;
+        expected.sum_owner = result;
+        if (!nl_node_value_same(world->values[id - 1], expected))
+            return false;
+    } else if (copy->sum_payload) {
+        return false;
+    }
+    if (nl_sem_validate(world) != NL_CHECK_OK)
         return false;
     Array4Operand operand = {
         .original = original->symbol, .index = child->index, .match = match};
