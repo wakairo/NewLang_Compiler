@@ -109,6 +109,11 @@ def discard_cases():
         text = text.replace(before_report, "    decoded_current;\n" + before_report)
         text = text.replace(after_report, "    report_current;\n" + after_report)
         yield f"{writer}-discard-{index}", text, trace
+        if index == 0 and writer == "direct":
+            finish = "    return unit;\n"
+            assert text.count(finish) == 1
+            late = text.replace(finish, "    let report_limit = u8(7);\n" + finish)
+            yield "discard-name-bound-after-calls", late, trace[:-1] + [trace[-1] + [7]]
 
 
 def discard_refusals():
@@ -122,6 +127,15 @@ def discard_refusals():
     yield ("discard-then-wrong-type",
            text.replace("report_limit(decoded_current)", "report_limit(wire_current)"),
            "P3-TYPE-MISMATCH")
+    report = "    let report_current = report_limit(decoded_current);"
+    assert text.count(report) == 1
+    yield ("discard-shadowed-call",
+           text.replace(report, "    let report_limit = u8(7);\n" + report),
+           "P3-NOT-CALLABLE")
+    yield ("discard-shadowed-formal",
+           text.replace("fn report_limit(received: u8)", "fn report_limit(retain_payload: u8)")
+               .replace("retain_payload(received)", "retain_payload(retain_payload)"),
+           "P3-NOT-CALLABLE")
 
 
 def backend_refusals():

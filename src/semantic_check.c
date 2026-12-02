@@ -72,6 +72,7 @@ typedef struct Check {
     size_t *branch_budget; /* synchronous finite checking/replay work */
     size_t *body_budget;   /* borrowed counter for this synchronous body walk */
     bool in_function_body, definition, terminated, in_source_loan;
+    bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
     bool capture_copy_body; /* actual or unpublished local-Copy contents */
     NLSymbolId readonly_u8_parameter;
@@ -197,7 +198,7 @@ static bool lexical_source_name(Check *check, NLSourceSpan span)
     return lexical_name(check, bytes.bytes, bytes.length, span);
 }
 
-static NLSymbolId resolve_binding(Check *check, NLSourceSpan span)
+static NLSymbolId lexical_binding(Check *check, NLSourceSpan span)
 {
     for (size_t i = check->context->binding_count; i > check->namespace_floor;
          --i) {
@@ -206,9 +207,16 @@ static NLSymbolId resolve_binding(Check *check, NLSourceSpan span)
             return i;
         }
     }
-    fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P3-UNKNOWN-BINDING",
-         "unknown semantic binding");
     return 0;
+}
+
+static NLSymbolId resolve_binding(Check *check, NLSourceSpan span)
+{
+    const NLSymbolId symbol = lexical_binding(check, span);
+    if (!symbol)
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P3-UNKNOWN-BINDING",
+             "unknown semantic binding");
+    return symbol;
 }
 
 static NLCheckedNodeView *view(Check *check, NLCheckedNodeId id)
@@ -2175,7 +2183,7 @@ static bool local_octet_result_discard(const NLSemanticContext *c,
 static bool local_octet_body(const NLSemanticContext *c,
                              const NLFunctionEntry *fn, NLTypeId unit,
                              NLTypeId u8, NLTypeId byte,
-                             const NLFunctionEntry **writer)
+                             const NLFunctionEntry **writer, bool *discards)
 {
     if (!fn->body->syntax || fn->kind != NL_CHECKED_REGISTERED_CALL ||
         fn->count > 1 || fn->caller_effects || fn->hidden_dependencies ||
@@ -2205,8 +2213,11 @@ static bool local_octet_body(const NLSemanticContext *c,
                    local_octet_atom(v->data.statement.expression);
         if (v->kind == NL_SYNTAX_STATEMENT && wrote && encodes &&
             local_octet_result_discard(c, write_source, body->data.block.items,
-                                       item, u8))
+                                       item, u8)) {
+            if (discards)
+                *discards = true;
             continue;
+        }
         if (v->kind != NL_SYNTAX_BINDING)
             return false;
         const NLSyntaxNode *init = v->data.binding.initializer;
@@ -2285,6 +2296,47 @@ static bool local_octet_record_callee(const Check *check,
     return false;
 }
 
+static bool local_octet_unit(const NLSemanticContext *c,
+                             const NLFunctionEntry *entry, bool *discards)
+{
+    const NLTypeId unit = nl_semantic_unit_type(c);
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
+    bool record = false;
+    for (size_t i = 0; i < c->type_count; ++i) {
+        if (c->types[i].recursive_header)
+            return false;
+        if (!c->types[i].view.field_count)
+            continue;
+        if (record || !nl_c17_pair_type(c, i + 1, u8))
+            return false;
+        record = true;
+    }
+    if (!record)
+        return false;
+    const NLFunctionEntry *writer = NULL;
+    if (entry && !local_octet_body(c, entry, unit, u8, byte, &writer, discards))
+        return false;
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (c->functions[i].body && &c->functions[i] != entry &&
+            &c->functions[i] != writer &&
+            !local_octet_body(c, &c->functions[i], unit, u8, byte, NULL, NULL))
+            return false;
+    return true;
+}
+
+static const NLFunctionEntry *local_octet_entry(const NLSemanticContext *c,
+                                                NLTypeId unit)
+{
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *fn = &c->functions[i];
+        if (fn->body && !fn->count && fn->result == unit &&
+            strcmp(fn->name, "main") == 0)
+            return fn;
+    }
+    return NULL;
+}
+
 static bool local_octet_context(const Check *check)
 {
     const NLFunctionEntry *fn = local_body_function(check);
@@ -2300,38 +2352,18 @@ static bool local_octet_context(const Check *check)
           (!fn->count && fn->result == u8 &&
            local_octet_record_callee(check, fn, unit))))
         return false;
-    bool record = false;
-    for (size_t i = 0; i < c->type_count; ++i) {
-        if (c->types[i].recursive_header)
-            return false;
-        if (!c->types[i].view.field_count)
-            continue;
-        if (record || !nl_c17_pair_type(c, i + 1, u8))
-            return false;
-        record = true;
-    }
-    if (!record)
-        return false;
-    const bool allow_entry_write = fn->result == unit || fn->count == 1;
-    const NLFunctionEntry *entry = NULL, *writer = NULL;
-    if (allow_entry_write)
-        for (size_t i = 0; i < c->function_count; ++i) {
-            const NLFunctionEntry *candidate = &c->functions[i];
-            if (candidate->body && !candidate->count &&
-                candidate->result == unit &&
-                strcmp(candidate->name, "main") == 0) {
-                entry = candidate;
-                break;
-            }
-        }
-    if (entry && !local_octet_body(c, entry, unit, u8, byte, &writer))
-        return false;
-    for (size_t i = 0; i < c->function_count; ++i)
-        if (c->functions[i].body && &c->functions[i] != entry &&
-            &c->functions[i] != writer &&
-            !local_octet_body(c, &c->functions[i], unit, u8, byte, NULL))
-            return false;
-    return true;
+    const NLFunctionEntry *entry = fn->result == unit || fn->count == 1
+                                       ? local_octet_entry(c, unit)
+                                       : NULL;
+    return local_octet_unit(c, entry, NULL);
+}
+
+static bool local_octet_discard_unit(const NLSemanticContext *c)
+{
+    const NLFunctionEntry *entry =
+        local_octet_entry(c, nl_semantic_unit_type(c));
+    bool discards = false;
+    return entry && local_octet_unit(c, entry, &discards) && discards;
 }
 
 static bool guarded_u8_context(const Check *check)
@@ -2681,6 +2713,12 @@ static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                             NLTypeId expected_parameter)
 {
+    if (check->lexical_octet_calls &&
+        lexical_binding(check, syntax->data.call.callee)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
+             "P3-NOT-CALLABLE", "ordinary call resolves to a local binding");
+        return 0;
+    }
     if (qualified_active(check) &&
         !equal_name(check, syntax->data.call.callee, "read")) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
@@ -3051,22 +3089,12 @@ static NLCheckedNodeId loan(Check *, const NLSyntaxView *);
 static NLCheckedNodeId allocated_domain_loan(Check *, const NLSyntaxView *);
 static NLCheckedNodeId source_control(Check *, const NLSyntaxView *);
 
-static NLSymbolId field_binding(Check *check, NLSourceSpan name)
-{
-    for (size_t i = check->context->binding_count; i > check->namespace_floor;
-         --i)
-        if (!check->context->bindings[i - 1].hidden &&
-            equal_name(check, name, check->context->bindings[i - 1].name))
-            return i;
-    return 0;
-}
-
 static bool fixed_selection(Check *check, const NLSyntaxView *s,
                             NLAccessSyntax access, NLCheckedField *out)
 {
     NLSemanticContext *c = check->context;
     const NLSymbolId symbol =
-        field_binding(check, s->data.field_designator.base);
+        lexical_binding(check, s->data.field_designator.base);
     if (symbol == 0 || !nl_fixed_type(c, c->bindings[symbol - 1].view.type) ||
         nl_array4_type(c, c->bindings[symbol - 1].view.type)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, s->span, "FIELD-PROFILE",
@@ -3442,7 +3470,8 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s)
 static NLCheckedNodeId field_read(Check *check, const NLSyntaxView *s)
 {
     NLSemanticContext *c = check->context;
-    const NLSymbolId base = field_binding(check, s->data.field_designator.base);
+    const NLSymbolId base =
+        lexical_binding(check, s->data.field_designator.base);
     if (check->allocated_slice && base != 0 &&
         c->types[c->bindings[base - 1].view.type - 1].view.kind == NL_TYPE_REF)
         return field_ref(check, s, false);
@@ -3927,7 +3956,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
 static bool array4_ordinary_name(Check *check, const NLSyntaxNode *call_node)
 {
     const NLSourceSpan name = nl_syntax_node_view(call_node)->data.call.callee;
-    if (field_binding(check, name))
+    if (lexical_binding(check, name))
         return true;
     const NLSemanticContext *c = check->context;
     for (size_t i = 0; i < c->function_count; ++i)
@@ -5443,6 +5472,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .arm_floor = binding_floor,
                   .has_arm_floor = true,
                   .in_function_body = true,
+                  .lexical_octet_calls =
+                      caller->lexical_octet_calls ||
+                      (!caller->body_function && local_octet_discard_unit(c)),
                   .function_result = function->result,
                   .function_binding_floor = binding_floor,
                   .function_scope_floor = scope_floor,
@@ -13422,6 +13454,7 @@ static bool check_definition(Check *registration, size_t function_id)
             registration->context->functions[function_id - 1].body->source,
         .in_function_body = true,
         .definition = true,
+        .lexical_octet_calls = registration->lexical_octet_calls,
         .closure_probe = registration->closure_probe,
         .body_function = function_id,
         .has_arm_floor = true};
@@ -13589,6 +13622,7 @@ NLCheckStatus nl_semantic_register_function_body(
                              &check.context->functions[function_id - 1].body),
               root->span))
         goto failure;
+    check.lexical_octet_calls = local_octet_discard_unit(check.context);
     if (!check_definition(&check, function_id))
         goto failure;
     if (!host(&check, nl_sem_validate(check.context), root->span) ||
@@ -14114,6 +14148,7 @@ register_function_unit(NLSemanticContext *context,
     /* Symbolic obligations are checked before any ordinary definition walks a
      * known call, independent of declaration/name order or favorable callers.
      */
+    check.lexical_octet_calls = local_octet_discard_unit(check.context);
     for (size_t pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < total; ++i) {
             const FunctionDeclaration *d = &declarations[i];
