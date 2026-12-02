@@ -2136,6 +2136,40 @@ static bool local_octet_initializer(const NLSyntaxNode *node,
     return true;
 }
 
+/* The entry can discard a named u8 call result after the closed write. This
+ * only selects the octet context. Ordinary CHECK still resolves the binding,
+ * checks the call and copies and discards the actual result. */
+static bool local_octet_result_discard(const NLSemanticContext *c,
+                                       const NLSource *source,
+                                       const NLSyntaxNode *first,
+                                       const NLSyntaxNode *item, NLTypeId u8)
+{
+    const NLSyntaxView *statement = nl_syntax_node_view(item);
+    const NLSyntaxView *operand =
+        nl_syntax_node_view(statement->data.statement.expression);
+    if (!operand || operand->kind != NL_SYNTAX_EXPR_NAME)
+        return false;
+    const NLSyntaxView *call = NULL;
+    for (const NLSyntaxNode *n = first; n != item;
+         n = nl_syntax_next_argument(n)) {
+        const NLSyntaxView *binding = nl_syntax_node_view(n);
+        if (binding->kind == NL_SYNTAX_BINDING &&
+            local_octet_same_name(source, binding->data.binding.name,
+                                  operand->data.name))
+            call = nl_syntax_node_view(binding->data.binding.initializer);
+    }
+    if (!call || call->kind != NL_SYNTAX_EXPR_CALL ||
+        call->data.call.argument_count != 1)
+        return false;
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *callee = &c->functions[i];
+        if (callee->body && callee->count == 1 && callee->result == u8 &&
+            local_octet_named_call(source, call, callee->name))
+            return true;
+    }
+    return false;
+}
+
 /* Keep the existing straight-line record profile. The actual unit entry
  * may bind one closed write before its byte conversions. */
 static bool local_octet_body(const NLSemanticContext *c,
@@ -2169,6 +2203,10 @@ static bool local_octet_body(const NLSemanticContext *c,
             return !nl_syntax_next_argument(item) && !body->data.block.tail &&
                    (!wrote || encodes) &&
                    local_octet_atom(v->data.statement.expression);
+        if (v->kind == NL_SYNTAX_STATEMENT && wrote && encodes &&
+            local_octet_result_discard(c, write_source, body->data.block.items,
+                                       item, u8))
+            continue;
         if (v->kind != NL_SYNTAX_BINDING)
             return false;
         const NLSyntaxNode *init = v->data.binding.initializer;

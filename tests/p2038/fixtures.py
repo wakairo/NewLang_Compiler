@@ -99,6 +99,31 @@ def cases():
         yield name, payload.decode(), None if wrong_type else trace
 
 
+def discard_cases():
+    before_report = "    let report_current = report_limit(decoded_current);\n"
+    after_report = "    let retained_current = report_current;\n"
+    for index, writer in product((0, 1), ("direct", "registered")):
+        payload, trace = source(index, writer, "forward")
+        text = payload.decode()
+        assert text.count(before_report) == text.count(after_report) == 1
+        text = text.replace(before_report, "    decoded_current;\n" + before_report)
+        text = text.replace(after_report, "    report_current;\n" + after_report)
+        yield f"{writer}-discard-{index}", text, trace
+
+
+def discard_refusals():
+    _, text, _ = next(discard_cases())
+    for name, expression in (
+        ("discard-byte", "wire_current;"),
+        ("discard-later-binding", "report_current;"),
+        ("discard-direct-call", "report_limit(decoded_current);"),
+    ):
+        yield name, text.replace("    decoded_current;", f"    {expression}"), "P3-UNKNOWN-CALLEE"
+    yield ("discard-then-wrong-type",
+           text.replace("report_limit(decoded_current)", "report_limit(wire_current)"),
+           "P3-TYPE-MISMATCH")
+
+
 def backend_refusals():
     text, _ = source(0, "registered", "forward")
     text = text.decode()

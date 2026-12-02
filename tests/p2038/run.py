@@ -1,11 +1,12 @@
 """Check a real decoder result through the existing named readonly forwarding body."""
 
+from itertools import chain
 from pathlib import Path
 import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from fixtures import backend_refusals, cases
+from fixtures import backend_refusals, cases, discard_cases, discard_refusals
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1997" / "run.py"))
@@ -18,7 +19,7 @@ annotated = runpy.run_path(str(tests / "p2032" / "observer.py"))["annotated"]
 def main(compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2038-readonly-chain-") as directory:
         root = Path(directory)
-        for name, source, trace in cases():
+        for name, source, trace in chain(cases(), discard_cases()):
             folder = root / name
             folder.mkdir()
             if trace is None:
@@ -28,6 +29,10 @@ def main(compiler, host, sanitizer):
             native(folder, host, sanitizer, code, b"")
             expected = "".join(",".join(map(str, row)) + "\n" for row in trace)
             native(folder, host, sanitizer, annotated(code), expected.encode())
+        for name, source, diagnostic in discard_refusals():
+            folder = root / name
+            folder.mkdir()
+            check_refusal(folder, compiler, source, diagnostic)
         for name, source in backend_refusals():
             folder = root / name
             folder.mkdir()
