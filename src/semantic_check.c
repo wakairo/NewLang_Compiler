@@ -2710,15 +2710,21 @@ static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
                                (NLScalarValue){address, false, 0});
 }
 
+static bool unshadowed_call_name(Check *check, NLSourceSpan name)
+{
+    if (!lexical_binding(check, name))
+        return true;
+    fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-NOT-CALLABLE",
+         "ordinary call resolves to a local binding");
+    return false;
+}
+
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                             NLTypeId expected_parameter)
 {
     if (check->lexical_octet_calls &&
-        lexical_binding(check, syntax->data.call.callee)) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
-             "P3-NOT-CALLABLE", "ordinary call resolves to a local binding");
+        !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
-    }
     if (qualified_active(check) &&
         !equal_name(check, syntax->data.call.callee, "read")) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
@@ -2790,6 +2796,12 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         return 0;
     }
     const NLFunctionEntry function = c->functions[function_id - 1];
+    /* Contextual operations above keep their own selection rules. An
+     * ordinary registered function is hidden by a visible local binding. */
+    if (function.kind == NL_CHECKED_REGISTERED_CALL &&
+        !check->lexical_octet_calls &&
+        !unshadowed_call_name(check, syntax->data.call.callee))
+        return 0;
     if (function.body != NULL) {
         for (const Check *active = check; active != NULL;
              active = active->caller) {

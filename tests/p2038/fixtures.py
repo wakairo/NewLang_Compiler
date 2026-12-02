@@ -97,6 +97,15 @@ def cases():
     for name, index, writer, report, wrong_type in specimens():
         payload, trace = source(index, writer, report, wrong_type)
         yield name, payload.decode(), None if wrong_type else trace
+    payload, trace = source(0, "direct", "forward")
+    yield "binding-name-bound-after-calls", *late_report_binding(payload.decode(), trace)
+
+
+def late_report_binding(text, trace):
+    finish = "    return unit;\n"
+    assert text.count(finish) == 1
+    late = text.replace(finish, "    let report_limit = u8(7);\n" + finish)
+    return late, trace[:-1] + [trace[-1] + [7]]
 
 
 def discard_cases():
@@ -110,10 +119,29 @@ def discard_cases():
         text = text.replace(after_report, "    report_current;\n" + after_report)
         yield f"{writer}-discard-{index}", text, trace
         if index == 0 and writer == "direct":
-            finish = "    return unit;\n"
-            assert text.count(finish) == 1
-            late = text.replace(finish, "    let report_limit = u8(7);\n" + finish)
-            yield "discard-name-bound-after-calls", late, trace[:-1] + [trace[-1] + [7]]
+            yield "discard-name-bound-after-calls", *late_report_binding(text, trace)
+
+
+def shadowed_calls(text):
+    report = "    let report_current = report_limit(decoded_current);"
+    assert text.count(report) == 1
+    yield "call", text.replace(report, "    let report_limit = u8(7);\n" + report)
+    yield "formal", (text.replace("fn report_limit(received: u8)",
+                                  "fn report_limit(retain_payload: u8)")
+                     .replace("retain_payload(received)", "retain_payload(retain_payload)"))
+
+
+def binding_refusals():
+    ordinary, _ = source(0, "direct", "forward")
+    for name, text in shadowed_calls(ordinary.decode()):
+        yield f"binding-shadowed-{name}", text, "P3-NOT-CALLABLE"
+    registered, _ = source(0, "registered", "forward")
+    text = registered.decode()
+    loan = "    let displaced = loan_write"
+    assert text.count(loan) == 1
+    yield ("binding-shadowed-writer",
+           text.replace(loan, "    let install_limit = u8(7);\n" + loan),
+           "P3-NOT-CALLABLE")
 
 
 def discard_refusals():
@@ -127,15 +155,8 @@ def discard_refusals():
     yield ("discard-then-wrong-type",
            text.replace("report_limit(decoded_current)", "report_limit(wire_current)"),
            "P3-TYPE-MISMATCH")
-    report = "    let report_current = report_limit(decoded_current);"
-    assert text.count(report) == 1
-    yield ("discard-shadowed-call",
-           text.replace(report, "    let report_limit = u8(7);\n" + report),
-           "P3-NOT-CALLABLE")
-    yield ("discard-shadowed-formal",
-           text.replace("fn report_limit(received: u8)", "fn report_limit(retain_payload: u8)")
-               .replace("retain_payload(received)", "retain_payload(retain_payload)"),
-           "P3-NOT-CALLABLE")
+    for name, shadowed in shadowed_calls(text):
+        yield f"discard-shadowed-{name}", shadowed, "P3-NOT-CALLABLE"
 
 
 def backend_refusals():
