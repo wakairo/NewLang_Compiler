@@ -22,6 +22,7 @@
 #include "newlang/usize_subtraction.h"
 #include "numeric_conversion_internal.h"
 #include "pure_u8_internal.h"
+#include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
 
 #include <errno.h>
@@ -437,8 +438,7 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
             conditional != NULL && conditional->kind == NL_CHECKED_IF &&
             bool_root_value(f, condition_of) &&
             conditional->initializer == id && v != NULL &&
-            (v->kind == NL_CHECKED_USIZE_EQUALITY ||
-             v->kind == NL_CHECKED_USIZE_LESS_THAN ||
+            (nl_checked_usize_comparison_kind(v->kind) ||
              v->kind == NL_CHECKED_IDENTIFIER ||
              v->kind == NL_CHECKED_REGISTERED_CALL);
         if (v == NULL || (!bool_root_value(f, id) && !direct_condition) ||
@@ -458,26 +458,22 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
         known = value.scalar_known;
         expected = known ? value.scalar_value : 0;
         first = false;
-        if (v->kind == NL_CHECKED_USIZE_EQUALITY ||
-            v->kind == NL_CHECKED_USIZE_LESS_THAN) {
-            const bool less = v->kind == NL_CHECKED_USIZE_LESS_THAN;
-            NLSourceView op;
+        if (nl_checked_usize_comparison_kind(v->kind)) {
+            const NLScalarComparison op =
+                nl_checked_usize_comparison(nl_checked_source(f), v);
+            const bool extended = v->kind == NL_CHECKED_USIZE_COMPARISON;
             const NLCheckedNodeView *left =
                 nl_checked_node_view(f, v->first_argument);
             const NLCheckedNodeView *right =
                 left == NULL ? NULL
                              : nl_checked_node_view(f, left->next_argument);
             NLSemanticValueView a, b;
-            if (v->argument_count != 2 || left == NULL || right == NULL ||
+            if (op == NL_COMPARE_INVALID || (extended && !known) ||
+                v->argument_count != 2 || left == NULL || right == NULL ||
                 v->first_argument >= left->next_argument ||
                 left->next_argument >= id || right->next_argument != 0 ||
                 v->span.start_byte != left->span.start_byte ||
                 v->span.end_byte != right->span.end_byte ||
-                v->name.end_byte < v->name.start_byte ||
-                v->name.end_byte - v->name.start_byte != (less ? 1U : 2U) ||
-                !nl_source_view(nl_checked_source(f), v->name, &op) ||
-                op.length != (less ? 1U : 2U) ||
-                memcmp(op.bytes, less ? "<" : "==", op.length) != 0 ||
                 left->span.end_byte > v->name.start_byte ||
                 v->name.end_byte > right->span.start_byte ||
                 !nl_semantic_value_view(c, left->results[0].value, &a) ||
@@ -497,11 +493,11 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
                   bool_loop_quantity_origin(f, v->first_argument, p))))
                 return true;
             const bool left_widened =
-                allow_runtime &&
+                !extended && allow_runtime &&
                 widening_comparison_origin(f, v->first_argument,
                                            allow_local_widening, p);
             const bool right_widened =
-                allow_runtime &&
+                !extended && allow_runtime &&
                 widening_comparison_origin(f, left->next_argument,
                                            allow_local_widening, p);
             if ((!known && !left_widened && !right_widened) ||
@@ -514,8 +510,8 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
             if (!known)
                 return true;
             /* Consistency only; emit the original guest operands below. */
-            const bool truth = less ? a.scalar_value < b.scalar_value
-                                    : a.scalar_value == b.scalar_value;
+            const bool truth =
+                nl_comparison_truth(op, a.scalar_value, b.scalar_value);
             return expected == (size_t)truth;
         }
         if (v->kind == NL_CHECKED_REGISTERED_CALL)
@@ -904,6 +900,7 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         producers[0] = bool_call;
     NLSemanticValueView cv, origin_value, result;
     const bool direct = cond && (cond->kind == NL_CHECKED_USIZE_EQUALITY ||
+                                 cond->kind == NL_CHECKED_USIZE_COMPARISON ||
                                  bool_call == v->initializer);
     const NLCheckedNodeId origin = widened     ? widened
                                    : bool_call ? bool_call
@@ -1019,6 +1016,7 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         case NL_CHECKED_U8_LITERAL:
         case NL_CHECKED_USIZE_LITERAL:
         case NL_CHECKED_USIZE_EQUALITY:
+        case NL_CHECKED_USIZE_COMPARISON:
         /* The existing bool-origin and operand checks also authenticate <. */
         case NL_CHECKED_USIZE_LESS_THAN:
         case NL_CHECKED_IDENTIFIER:
@@ -1259,6 +1257,13 @@ static bool v1_emit_scalar(FILE *stream, const NLCheckedNodeView *value)
 static bool emit_quantity_bool(FILE *stream, const NLCheckedFragment *f,
                                const NLCheckedNodeView *value)
 {
+    if (value->kind == NL_CHECKED_USIZE_COMPARISON) {
+        const char *op = nl_comparison_spelling(
+            nl_checked_usize_comparison(nl_checked_source(f), value));
+        return op &&
+               fprintf(stream, "(nl_cmp_left_%zu %s nl_cmp_right_%zu)",
+                       value->first_argument, op, value->first_argument) >= 0;
+    }
     if (value->kind != NL_CHECKED_USIZE_EQUALITY &&
         value->kind != NL_CHECKED_USIZE_LESS_THAN &&
         value->kind != NL_CHECKED_USIZE_ADDITION &&
@@ -3987,6 +3992,7 @@ static bool v0_validate_node(const NLCheckedFragment *fragment,
     case NL_CHECKED_USIZE_MULTIPLICATION:
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
+    case NL_CHECKED_USIZE_COMPARISON:
     case NL_CHECKED_IDENTIFIER:
         return v1_scalar(fragment, id, program) ||
                loop_quantity_scalar(fragment, id, program) ||
@@ -4517,12 +4523,13 @@ static bool emit_numeric_conversion(FILE *stream, const NLCheckedFragment *f,
                        stream, nl_checked_node_view(f, value->first_argument)));
 }
 
-/* Stage the actual left and right operands in source order. Less-than also
- * needs locals for the existing unsigned constant diagnostics on GCC. */
+/* Stage actual operands in source order. The locals also avoid diagnostics
+ * for unsigned zero-constant comparisons on GCC. */
 static bool emit_quantity_operands(FILE *stream, const NLCheckedFragment *f,
                                    const NLCheckedNodeView *value, size_t depth)
 {
-    const char *prefix = value->kind == NL_CHECKED_USIZE_LESS_THAN ? "less"
+    const char *prefix = value->kind == NL_CHECKED_USIZE_COMPARISON  ? "cmp"
+                         : value->kind == NL_CHECKED_USIZE_LESS_THAN ? "less"
                          : value->kind == NL_CHECKED_USIZE_MULTIPLICATION
                              ? "mul"
                              : NULL;
@@ -5060,6 +5067,7 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
     case NL_CHECKED_USIZE_MULTIPLICATION:
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
+    case NL_CHECKED_USIZE_COMPARISON:
     case NL_CHECKED_IDENTIFIER:
     case NL_CHECKED_PTR_FROM_REF:
         return emit_quantity_operands(stream, fragment, view, depth) &&

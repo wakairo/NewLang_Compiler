@@ -75,7 +75,10 @@ typedef enum {
     NL_CHECKED_UINTPTR_REMAINDER,
     NL_CHECKED_UINTPTR_ADDITION,
     NL_CHECKED_UINTPTR_SUBTRACTION,
-    NL_CHECKED_NUMERIC_CONVERSION
+    NL_CHECKED_NUMERIC_CONVERSION,
+    /* Other flat usize comparisons: !=, <=, >, >=. The same Bool result,
+     * LTR operand links and operator span as USIZE_EQUALITY apply. */
+    NL_CHECKED_USIZE_COMPARISON
 } NLCheckedKind;
 typedef enum {
     NL_VALUE_USE_NONE,

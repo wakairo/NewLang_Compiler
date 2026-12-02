@@ -15,6 +15,7 @@
 #include "numeric_conversion_internal.h"
 #include "producer_local_internal.h"
 #include "pure_u8_internal.h"
+#include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
 #include "stutter_control_internal.h"
 #include "syntax_internal.h"
@@ -3578,8 +3579,23 @@ static NLCheckedNodeId typed_literal(Check *check, const NLSyntaxView *syntax)
 static NLCheckedNodeId scalar_comparison(Check *check,
                                          const NLSyntaxView *syntax)
 {
-    const bool less = syntax->kind == NL_SYNTAX_USIZE_LESS_THAN;
-    const bool unequal = syntax->kind == NL_SYNTAX_ADDR_INEQUALITY;
+    const NLSourceSpan operator_span = syntax->data.equality.operator_span;
+    const NLScalarComparison op =
+        nl_comparison_read(check->source, operator_span);
+    const bool less = op == NL_COMPARE_LESS;
+    const bool equal = op == NL_COMPARE_EQUAL;
+    const bool unequal = op == NL_COMPARE_UNEQUAL;
+    const bool ordering = op == NL_COMPARE_LESS_EQUAL ||
+                          op == NL_COMPARE_GREATER ||
+                          op == NL_COMPARE_GREATER_EQUAL;
+    if (!((syntax->kind == NL_SYNTAX_USIZE_LESS_THAN && less) ||
+          (syntax->kind == NL_SYNTAX_USIZE_EQUALITY && equal) ||
+          (syntax->kind == NL_SYNTAX_ADDR_INEQUALITY && unequal) ||
+          (syntax->kind == NL_SYNTAX_USIZE_ORDERING && ordering))) {
+        fail(check, NL_CHECK_INTERNAL_ERROR, operator_span, "P3-INTERNAL",
+             "comparison kind and operator do not match");
+        return 0;
+    }
     const NLCheckedNodeId left = expression(check, syntax->data.equality.left);
     if (left == 0)
         return 0;
@@ -3592,11 +3608,12 @@ static NLCheckedNodeId scalar_comparison(Check *check,
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLTypeId addr = nl_semantic_core_type(c, NL_TYPE_ADDR);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
-    const bool point = coordinate != 0 && !less &&
+    const bool point = coordinate != 0 && (equal || unequal) &&
                        (lhs.type == coordinate || rhs.type == coordinate);
+    const bool quantities = lhs.type == quantity && rhs.type == quantity;
     const bool address =
-        !point &&
-        (unequal || (!less && (lhs.type == addr || rhs.type == addr)));
+        !point && ((unequal && !quantities) ||
+                   (equal && (lhs.type == addr || rhs.type == addr)));
     const NLTypeId operand_type = point     ? coordinate
                                   : address ? addr
                                             : quantity;
@@ -3609,12 +3626,14 @@ static NLCheckedNodeId scalar_comparison(Check *check,
              point     ? "UINTPTR-COMPARISON-TYPE"
              : address ? "ADDR-COMPARISON-TYPE"
              : less    ? "USIZE-LESS-THAN-TYPE"
-                       : "USIZE-EQUALITY-TYPE",
+             : equal   ? "USIZE-EQUALITY-TYPE"
+                       : "USIZE-COMPARISON-TYPE",
              point ? "coordinate comparison requires two exact uintptr operands"
              : address
                  ? "address comparison requires two exact core addr operands"
-             : less ? "< requires two exact core usize operands"
-                    : "== requires two exact core usize operands");
+             : less  ? "< requires two exact core usize operands"
+             : equal ? "== requires two exact core usize operands"
+                     : "comparison requires two exact core usize operands");
         return 0;
     }
     if ((address || point) && !local_address_context(check)) {
@@ -3632,21 +3651,21 @@ static NLCheckedNodeId scalar_comparison(Check *check,
              point     ? "UINTPTR-COMPARISON-PRECISION"
              : address ? "ADDR-COMPARISON-PRECISION"
              : less    ? "USIZE-LESS-THAN-PRECISION"
-                       : "USIZE-EQUALITY-PRECISION",
+             : equal   ? "USIZE-EQUALITY-PRECISION"
+                       : "USIZE-COMPARISON-PRECISION",
              (address || point)
                  ? "address comparison requires dependency-free operands"
-             : less ? "less-than needs dependency-free quantity operands in "
-                      "this profile"
-                    : "equality needs dependency-free quantity operands in "
-                      "this profile");
+             : less  ? "less-than needs dependency-free quantity operands in "
+                       "this profile"
+             : equal ? "equality needs dependency-free quantity operands in "
+                       "this profile"
+                     : "comparison needs dependency-free quantity operands");
         return 0;
     }
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_BOOL);
     const bool known = a.scalar_known && b.scalar_known;
-    const size_t truth = known ? (less      ? a.scalar_value < b.scalar_value
-                                  : unequal ? a.scalar_value != b.scalar_value
-                                            : a.scalar_value == b.scalar_value)
-                               : 0;
+    const size_t truth =
+        known && nl_comparison_truth(op, a.scalar_value, b.scalar_value);
     const NLValueId value = new_value(
         check,
         (NLSemanticValueView){
@@ -3659,10 +3678,11 @@ static NLCheckedNodeId scalar_comparison(Check *check,
     view(check, left)->next_argument = right;
     const NLCheckedKind kind = point ? (unequal ? NL_CHECKED_UINTPTR_INEQUALITY
                                                 : NL_CHECKED_UINTPTR_EQUALITY)
-                               : unequal ? NL_CHECKED_ADDR_INEQUALITY
-                               : address ? NL_CHECKED_ADDR_EQUALITY
+                               : address ? (unequal ? NL_CHECKED_ADDR_INEQUALITY
+                                                    : NL_CHECKED_ADDR_EQUALITY)
                                : less    ? NL_CHECKED_USIZE_LESS_THAN
-                                         : NL_CHECKED_USIZE_EQUALITY;
+                               : equal   ? NL_CHECKED_USIZE_EQUALITY
+                                         : NL_CHECKED_USIZE_COMPARISON;
     return add(check,
                (NLCheckedNodeView){.kind = kind,
                                    .span = syntax->span,
@@ -4167,6 +4187,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         node->kind != NL_SYNTAX_USIZE_EQUALITY &&
         node->kind != NL_SYNTAX_ADDR_INEQUALITY &&
         node->kind != NL_SYNTAX_USIZE_LESS_THAN &&
+        node->kind != NL_SYNTAX_USIZE_ORDERING &&
         node->kind != NL_SYNTAX_USIZE_ADDITION &&
         node->kind != NL_SYNTAX_USIZE_SUBTRACTION &&
         node->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
@@ -4208,7 +4229,8 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
                      : identifier(check, node);
     } else if (node->kind == NL_SYNTAX_USIZE_EQUALITY ||
                node->kind == NL_SYNTAX_ADDR_INEQUALITY ||
-               node->kind == NL_SYNTAX_USIZE_LESS_THAN) {
+               node->kind == NL_SYNTAX_USIZE_LESS_THAN ||
+               node->kind == NL_SYNTAX_USIZE_ORDERING) {
         result = scalar_comparison(check, node);
     } else if (node->kind == NL_SYNTAX_USIZE_DIVISION) {
         result = usize_division(check, syntax);
@@ -12917,6 +12939,7 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
          root->kind != NL_SYNTAX_USIZE_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_EQUALITY &&
          root->kind != NL_SYNTAX_USIZE_LESS_THAN &&
+         root->kind != NL_SYNTAX_USIZE_ORDERING &&
          root->kind != NL_SYNTAX_USIZE_ADDITION &&
          root->kind != NL_SYNTAX_USIZE_SUBTRACTION &&
          root->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&

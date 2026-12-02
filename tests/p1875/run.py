@@ -57,8 +57,8 @@ def refusals(root, compiler, source):
             addresses + "    let size = usize(7);\n    let bad = x_addr == size;\n" + end,
             "ADDR-COMPARISON-TYPE",
         ),
-        "quantity-inequality": (
-            "fn main() -> unit { let x = usize(7); let y = usize(9); "
+        "mixed-inequality": (
+            "fn main() -> unit { let x = usize(7); let y = u8(9); "
             "let bad = x != y; unit }\n", "ADDR-COMPARISON-TYPE",
         ),
         "pointer-equality": (ptrs + "    let bad = p == p;\n" + end, "USIZE-EQUALITY-TYPE"),
