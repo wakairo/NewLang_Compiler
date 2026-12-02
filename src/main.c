@@ -110,6 +110,8 @@ static bool current_copy_selection(const NLCheckedFragment *, NLCheckedNodeId,
                                    V0Program *);
 static bool v0_validate_call(const NLCheckedFragment *, NLCheckedNodeId,
                              V0Program *);
+static bool v1_bool_call(const NLCheckedFragment *, NLCheckedNodeId,
+                         NLCheckedNodeId, V0Program *);
 
 /* Follow actual source Copy bindings in one owner. No value bits or spelling
  * identify an origin, and no caller/callee node-ID namespaces are merged. */
@@ -437,7 +439,8 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
             conditional->initializer == id && v != NULL &&
             (v->kind == NL_CHECKED_USIZE_EQUALITY ||
              v->kind == NL_CHECKED_USIZE_LESS_THAN ||
-             v->kind == NL_CHECKED_IDENTIFIER);
+             v->kind == NL_CHECKED_IDENTIFIER ||
+             v->kind == NL_CHECKED_REGISTERED_CALL);
         if (v == NULL || (!bool_root_value(f, id) && !direct_condition) ||
             v->type != boolean || v->terminates || v->result_count != 1 ||
             v->results[0].type != boolean ||
@@ -516,7 +519,7 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
             return expected == (size_t)truth;
         }
         if (v->kind == NL_CHECKED_REGISTERED_CALL)
-            return v0_validate_call(f, id, p);
+            return v1_bool_call(f, id, direct_condition ? condition_of : 0, p);
         if (v->kind != NL_CHECKED_IDENTIFIER || v->symbol == 0 ||
             v->value_use != NL_VALUE_COPIED)
             return false;
@@ -764,7 +767,7 @@ static bool copy_if_prefix(const NLCheckedFragment *f,
         if (!copy_if_arm_local(f, arms[a]->if_parent_node, arms[a], bindings, p,
                                &locals))
             return false;
-        if ((ended && locals) || arms[a]->branch_value_prefix != prefix ||
+        if (arms[a]->branch_value_prefix != prefix ||
             c->value_count != prefix + 1 + locals ||
             c->binding_count != bindings + locals ||
             c->place_count != bindings + locals || c->scope_count != 0 ||
@@ -831,23 +834,25 @@ typedef struct {
     size_t bindings;
     NLCheckedNodeId seed;
     bool ended[NL_SEMANTIC_MAX_ENTRIES];
-} WideningIfPrefix;
+} ScalarIfPrefix;
 
 static NLCheckedNodeId widening_copy_initializer(const NLCheckedFragment *,
                                                  NLCheckedNodeId, NLTypeId);
+static NLCheckedNodeId v1_named_copy_source(const NLCheckedFragment *,
+                                            NLCheckedNodeId, NLTypeId);
 static NLCheckedNodeId widening_if_condition(const NLCheckedFragment *,
                                              NLCheckedNodeId, NLCheckedNodeId,
                                              V0Program *, NLCheckedNodeId[2]);
-static bool widening_if_prefix(const NLCheckedFragment *, NLCheckedNodeId,
-                               const NLCheckedNodeId[2], const V0Program *,
-                               WideningIfPrefix *, bool *);
+static bool scalar_if_prefix(const NLCheckedFragment *, NLCheckedNodeId,
+                             const NLCheckedNodeId[2], NLCheckedNodeId,
+                             const V0Program *, ScalarIfPrefix *, bool *);
 static bool widening_if_unit_use(const NLCheckedFragment *, NLCheckedNodeId,
                                  NLCheckedNodeId, const V0Program *, bool *);
 static bool widening_if_copy_of(const NLCheckedFragment *, NLCheckedNodeId,
                                 NLCheckedNodeId, NLTypeId);
 static bool widening_if_scalar_use(const NLCheckedFragment *, NLCheckedNodeId,
                                    NLCheckedNodeId, const V0Program *,
-                                   WideningIfPrefix *, bool *);
+                                   ScalarIfPrefix *, bool *);
 
 static bool copy_if_unit_return(const NLCheckedFragment *f,
                                 const NLCheckedNodeView *v, const V0Program *p)
@@ -881,20 +886,33 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         c->occurrence_count != 0 || p->scalar_depth != 0)
         return false;
     const bool paired = p->aggregate != 0;
+    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
     const NLCheckedNodeView *cond = nl_checked_node_view(f, v->initializer);
     NLCheckedNodeId producers[2] = {0};
     const NLCheckedNodeId widened =
         paired ? 0 : widening_if_condition(f, v->initializer, id, p, producers);
+    const NLCheckedNodeId source =
+        paired || widened ? 0
+                          : v1_named_copy_source(f, v->initializer, boolean);
+    const NLCheckedNodeView *candidate = nl_checked_node_view(f, source);
+    const NLCheckedNodeId bool_call =
+        candidate && candidate->kind == NL_CHECKED_REGISTERED_CALL &&
+                candidate->type == boolean
+            ? source
+            : 0;
+    if (bool_call)
+        producers[0] = bool_call;
     NLSemanticValueView cv, origin_value, result;
-    const bool direct = cond != NULL && cond->kind == NL_CHECKED_USIZE_EQUALITY;
-    const NLCheckedNodeId origin = widened ? widened
+    const bool direct = cond && (cond->kind == NL_CHECKED_USIZE_EQUALITY ||
+                                 bool_call == v->initializer);
+    const NLCheckedNodeId origin = widened     ? widened
+                                   : bool_call ? bool_call
                                    : direct
                                        ? v->initializer
                                        : bool_source_origin(f, v->initializer);
     const NLCheckedNodeView *from = nl_checked_node_view(f, origin);
     if (cond == NULL || from == NULL || v->initializer >= id ||
-        cond->result_count != 1 ||
-        cond->type != nl_semantic_core_type(c, NL_TYPE_BOOL) ||
+        cond->result_count != 1 || cond->type != boolean ||
         (!widened && !boolean_scalar_at(f, origin, p, direct ? id : 0)) ||
         !nl_semantic_value_view(c, cond->results[0].value, &cv) ||
         !nl_semantic_value_view(c, from->results[0].value, &origin_value) ||
@@ -911,13 +929,14 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         return false;
     size_t scalars = 0, bindings = 0;
     bool body_values[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    WideningIfPrefix prefix = {0};
+    ScalarIfPrefix prefix = {0};
     NLCheckedNodeId scalar_call = 0;
     size_t calls = 0;
     if (c->value_count >= NL_SEMANTIC_MAX_ENTRIES)
         return false;
-    if (widened) {
-        if (!widening_if_prefix(f, id, producers, p, &prefix, body_values))
+    if (widened || bool_call) {
+        if (!scalar_if_prefix(f, id, producers, bool_call, p, &prefix,
+                              body_values))
             return false;
         bindings = prefix.bindings;
     } else {
@@ -949,6 +968,11 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                 return false;
             break;
         case NL_CHECKED_REGISTERED_CALL: {
+            if (bool_call) {
+                if (i + 1 != bool_call)
+                    return false;
+                break;
+            }
             if (widened) {
                 if (i + 1 == prefix.seed || i + 1 == producers[0] ||
                     i + 1 == producers[1])
@@ -1042,7 +1066,7 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     if (arms[0] == NULL || arms[1] == NULL || arms[0] == arms[1] ||
         (!paired &&
          !copy_if_prefix(f, arms, v, cond->results[0].value, bindings, p,
-                         widened ? prefix.ended : NULL)))
+                         widened || bool_call ? prefix.ended : NULL)))
         return false;
     NLSourceSpan spans[2];
     for (size_t a = 0; a < 2; ++a) {
@@ -3097,17 +3121,26 @@ static bool octet_decoder_call(const NLCheckedFragment *f, NLCheckedNodeId id,
 }
 
 static bool v1_bool_call(const NLCheckedFragment *f, NLCheckedNodeId id,
-                         const NLCheckedFragment *body, V0Program *p)
+                         NLCheckedNodeId condition_of, V0Program *p)
 {
     const NLSemanticContext *c = nl_checked_context(f);
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_BOOL);
-    if (!body || p->scalar_depth >= 2 || !bool_root_value(f, id))
+    const NLCheckedFragment *body = nl_checked_call_body(f, id);
+    if (!body || body->linear_breaks || p->scalar_depth >= 2)
+        return false;
+    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *selection = nl_checked_node_view(f, condition_of);
+    if (!call || call->kind != NL_CHECKED_REGISTERED_CALL ||
+        !call->body_backed || call->owner_call.definition.definition_checked ||
+        call->terminates ||
+        (!bool_root_value(f, id) &&
+         (p->scalar_depth || !selection || selection->kind != NL_CHECKED_IF ||
+          selection->initializer != id || !bool_root_value(f, condition_of))))
         return false;
     const NLSymbolId formal =
         nl_scalar_invocation_formal_at(f, id, c, type, type);
     if (!formal)
         return false;
-    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
     const NLCheckedNodeId actual = call->first_argument;
     if (p->scalar_depth) {
         if (p->formal_body != f || !v1_copy_body_value(f, actual, p, type))
@@ -3163,7 +3196,7 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
         return false;
     if (call->type ==
         nl_semantic_core_type(nl_checked_context(fragment), NL_TYPE_BOOL))
-        return v1_bool_call(fragment, id, retained, program);
+        return v1_bool_call(fragment, id, 0, program);
     if (predicate_call(fragment, id, program))
         return true;
     const NLCheckedNodeView *actual =
@@ -3420,9 +3453,9 @@ static NLCheckedNodeId widening_if_condition(const NLCheckedFragment *f,
     return producers[0] ? id : 0;
 }
 
-static bool widening_if_binding(const NLSemanticContext *c, NLSymbolId symbol,
-                                NLCheckedResult value, bool ended,
-                                WideningIfPrefix *prefix)
+static bool scalar_if_binding(const NLSemanticContext *c, NLSymbolId symbol,
+                              NLCheckedResult value, bool ended,
+                              ScalarIfPrefix *prefix)
 {
     if (!symbol || symbol != prefix->bindings + 1 ||
         symbol > c->binding_count || symbol > NL_SEMANTIC_MAX_ENTRIES)
@@ -3436,9 +3469,9 @@ static bool widening_if_binding(const NLSemanticContext *c, NLSymbolId symbol,
     return true;
 }
 
-static bool widening_if_declaration(const NLCheckedFragment *f,
-                                    const NLCheckedNodeView *decl, bool ended,
-                                    WideningIfPrefix *prefix)
+static bool scalar_if_declaration(const NLCheckedFragment *f,
+                                  const NLCheckedNodeView *decl, bool ended,
+                                  ScalarIfPrefix *prefix)
 {
     const NLSemanticContext *c = nl_checked_context(f);
     const NLCheckedNodeView *receiver =
@@ -3453,15 +3486,14 @@ static bool widening_if_declaration(const NLCheckedFragment *f,
            predicate_value(f, init, &value) && receiver->type == value.type &&
            predicate_name(f, receiver->name,
                           c->bindings[decl->symbol - 1].name) &&
-           widening_if_binding(c, decl->symbol, init->results[0], ended,
-                               prefix);
+           scalar_if_binding(c, decl->symbol, init->results[0], ended, prefix);
 }
 
-/* A sealed call contributes its exact formal and locals. The root and its
- * tail can describe the same result slot. Count that slot only once. */
-static bool widening_if_call_frame(const NLCheckedFragment *f,
-                                   NLCheckedNodeId id, NLSymbolId formal,
-                                   WideningIfPrefix *prefix, bool *body_values)
+/* After call validation, count its ended formal, locals and value slots in
+ * the checked caller context. The root and tail can share a result slot. */
+static bool scalar_if_call_frame(const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 NLSymbolId formal, ScalarIfPrefix *prefix,
+                                 bool *body_values, bool bool_relay)
 {
     const NLSemanticContext *c = nl_checked_context(f);
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
@@ -3469,7 +3501,7 @@ static bool widening_if_call_frame(const NLCheckedFragment *f,
         nl_checked_node_view(f, call->first_argument);
     const NLCheckedFragment *body = nl_checked_call_body(f, id);
     if (!formal || !arg || !body ||
-        !widening_if_binding(c, formal, arg->results[0], true, prefix))
+        !scalar_if_binding(c, formal, arg->results[0], true, prefix))
         return false;
     const NLValueId first = arg->results[0].value;
     const NLValueId last = call->results[0].value;
@@ -3478,10 +3510,19 @@ static bool widening_if_call_frame(const NLCheckedFragment *f,
     for (NLCheckedNodeId j = 1; j <= nl_checked_node_count(body); ++j) {
         const NLCheckedNodeView *n = nl_checked_node_view(body, j);
         NLSemanticValueView value;
-        if (!n || n->kind == NL_CHECKED_REGISTERED_CALL ||
-            (n->kind == NL_CHECKED_BINDING &&
-             !widening_if_declaration(body, n, true, prefix)))
+        if (!n || (n->kind == NL_CHECKED_BINDING &&
+                   !scalar_if_declaration(body, n, true, prefix)))
             return false;
+        if (n->kind == NL_CHECKED_REGISTERED_CALL) {
+            if (!bool_relay)
+                return false;
+            const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
+            const NLSymbolId inner =
+                nl_scalar_invocation_formal_at(body, j, c, boolean, boolean);
+            if (!scalar_if_call_frame(body, j, inner, prefix, body_values,
+                                      false))
+                return false;
+        }
         if (n->result_count) {
             const NLValueId own = n->results[0].value;
             if (own <= first || own > last ||
@@ -3497,9 +3538,19 @@ static bool widening_if_call_frame(const NLCheckedFragment *f,
     return true;
 }
 
+static bool scalar_if_bool_frame(const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 ScalarIfPrefix *prefix, bool *body_values)
+{
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
+    const NLSymbolId formal =
+        nl_scalar_invocation_formal_at(f, id, c, boolean, boolean);
+    return scalar_if_call_frame(f, id, formal, prefix, body_values, true);
+}
+
 static bool widening_if_call(const NLCheckedFragment *f, NLCheckedNodeId id,
                              bool producer, bool before_widening,
-                             const V0Program *p, WideningIfPrefix *prefix,
+                             const V0Program *p, ScalarIfPrefix *prefix,
                              bool *body_values)
 {
     const NLSemanticContext *c = nl_checked_context(f);
@@ -3518,14 +3569,13 @@ static bool widening_if_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     }
     const NLSymbolId formal =
         nl_scalar_invocation_formal_at(f, id, c, parameter, call->type);
-    return widening_if_call_frame(f, id, formal, prefix, body_values);
+    return scalar_if_call_frame(f, id, formal, prefix, body_values, false);
 }
 
-static bool widening_if_prefix(const NLCheckedFragment *f,
-                               NLCheckedNodeId choice,
-                               const NLCheckedNodeId producers[2],
-                               const V0Program *p, WideningIfPrefix *prefix,
-                               bool *body_values)
+static bool scalar_if_prefix(const NLCheckedFragment *f, NLCheckedNodeId choice,
+                             const NLCheckedNodeId producers[2],
+                             NLCheckedNodeId bool_call, const V0Program *p,
+                             ScalarIfPrefix *prefix, bool *body_values)
 {
     const NLCheckedNodeView *root = nl_checked_node_view(f, nl_checked_root(f));
     if (!root || root->kind != NL_CHECKED_BLOCK)
@@ -3540,8 +3590,13 @@ static bool widening_if_prefix(const NLCheckedFragment *f,
             decl->initializer >= id ||
             (decl->next_item && decl->next_item <= id))
             return false;
-        if (decl->initializer == choice)
+        if (decl->initializer == choice) {
+            if (bool_call &&
+                nl_checked_node_view(f, choice)->initializer == bool_call)
+                return seen == 0 &&
+                       scalar_if_bool_frame(f, bool_call, prefix, body_values);
             return seen == expected;
+        }
         const NLCheckedNodeView *init =
             nl_checked_node_view(f, decl->initializer);
         const unsigned bit = decl->initializer == producers[0]   ? 1u
@@ -3550,14 +3605,18 @@ static bool widening_if_prefix(const NLCheckedFragment *f,
         if (!init || (seen & bit))
             return false;
         if (init->kind == NL_CHECKED_REGISTERED_CALL) {
-            if (!widening_if_call(f, decl->initializer, bit != 0, seen == 0, p,
-                                  prefix, body_values))
+            const bool valid =
+                bool_call ? bit && scalar_if_bool_frame(f, bool_call, prefix,
+                                                        body_values)
+                          : widening_if_call(f, decl->initializer, bit != 0,
+                                             seen == 0, p, prefix, body_values);
+            if (!valid)
                 return false;
         } else if ((init->kind == NL_CHECKED_NUMERIC_CONVERSION) !=
                    (bit != 0)) {
             return false;
         }
-        if (!widening_if_declaration(f, decl, false, prefix))
+        if (!scalar_if_declaration(f, decl, false, prefix))
             return false;
         seen |= bit;
         id = decl->next_item;
@@ -3569,7 +3628,7 @@ static bool widening_if_prefix(const NLCheckedFragment *f,
  * Follow the two caller Copies to their separate checked initializers. */
 static bool widening_if_scalar_use(const NLCheckedFragment *f,
                                    NLCheckedNodeId choice, NLCheckedNodeId id,
-                                   const V0Program *p, WideningIfPrefix *prefix,
+                                   const V0Program *p, ScalarIfPrefix *prefix,
                                    bool *body_values)
 {
     NLPureU8Call pure;
@@ -3595,8 +3654,8 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
             if (!init || init >= i)
                 return false;
             if (init == id) {
-                if (bound || !widening_if_call_frame(f, id, pure.formal, prefix,
-                                                     body_values))
+                if (bound || !scalar_if_call_frame(f, id, pure.formal, prefix,
+                                                   body_values, false))
                     return false;
                 bound = true;
             } else if (init != choice) {
@@ -3608,7 +3667,7 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
                     original |= bound;
                 }
             }
-            if (!widening_if_declaration(f, item, false, prefix))
+            if (!scalar_if_declaration(f, item, false, prefix))
                 return false;
         }
         i = item->next_item;
@@ -4495,6 +4554,15 @@ static bool emit_quantity_operands(FILE *stream, const NLCheckedFragment *f,
            v1_emit_scalar(stream, right) && fputs(";\n", stream) >= 0;
 }
 
+static bool emit_scalar_if_condition(FILE *stream, const NLCheckedFragment *f,
+                                     NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *condition = nl_checked_node_view(f, id);
+    return condition->kind == NL_CHECKED_REGISTERED_CALL
+               ? fprintf(stream, "nl_call_%zu", id) >= 0
+               : emit_quantity_bool(stream, f, condition);
+}
+
 /* Called only after public IF validation plus exact caller carrier mapping.
  * Never lower the checker's unknown/known scalar as a chosen arm constant. */
 static bool emit_if_field(FILE *stream, const NLCheckedFragment *f,
@@ -5154,7 +5222,13 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
         const bool staged_fields =
             initializer->kind == NL_CHECKED_AGGREGATE &&
             avs_has_inline_conversion(fragment, initializer);
+        const bool condition_call =
+            initializer->kind == NL_CHECKED_IF &&
+            operands->kind == NL_CHECKED_REGISTERED_CALL;
         if (!emit_quantity_operands(stream, fragment, operands, depth) ||
+            (condition_call &&
+             !v1_emit_call(stream, fragment, initializer->initializer,
+                           depth)) ||
             (staged_fields &&
              !avs_emit_field_values(stream, fragment, initializer, depth)) ||
             !v0_indent(stream, depth))
@@ -5167,8 +5241,6 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
                                       staged_fields))
                 return false;
         } else if (initializer->kind == NL_CHECKED_IF) {
-            const NLCheckedNodeView *condition =
-                nl_checked_node_view(fragment, initializer->initializer);
             bool local = false;
             for (size_t a = 0; a < 2; ++a) {
                 const NLCheckedFragment *arm =
@@ -5182,7 +5254,8 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
                 if (fprintf(stream, "uint8_t nl_if_result_%zu;\n",
                             view->initializer) < 0 ||
                     !v0_indent(stream, depth) || fputs("if (", stream) < 0 ||
-                    !emit_quantity_bool(stream, fragment, condition) ||
+                    !emit_scalar_if_condition(stream, fragment,
+                                              initializer->initializer) ||
                     fputs(") {\n", stream) < 0)
                     return false;
                 for (size_t a = 0; a < 2; ++a) {
@@ -5215,7 +5288,8 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
             }
             if (fprintf(stream, "const uint8_t nl_local_%zu = (",
                         view->symbol) < 0 ||
-                !emit_quantity_bool(stream, fragment, condition) ||
+                !emit_scalar_if_condition(stream, fragment,
+                                          initializer->initializer) ||
                 fputs(" ? ", stream) < 0)
                 return false;
             for (size_t a = 0; a < 2; ++a) {
