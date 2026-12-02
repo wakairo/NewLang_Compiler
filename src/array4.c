@@ -378,7 +378,9 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
             : NULL;
     const bool read = f->array4_read != 0;
     NLArray4UpdateSource update;
-    if (read && nl_array4_update_body(f->source, syntax, &update))
+    if (read &&
+        nl_array4_update_body(f->source, syntax,
+                              NL_ARRAY4_UPDATE_REQUIRE_COVERAGE, &update))
         return count == 1 && update_graph(f, root, &update, operand);
     if (read != (f->array4_read_world != NULL) || (read && count > 2) ||
         !count || count > (NL_SEMANTIC_MAX_ENTRIES - 2) / 7 || !root ||

@@ -116,6 +116,11 @@ typedef struct {
     const NLSyntaxNode *copies[2];
 } NLArray4UpdateSource;
 
+typedef enum {
+    NL_ARRAY4_UPDATE_DEFER_COVERAGE,
+    NL_ARRAY4_UPDATE_REQUIRE_COVERAGE,
+} NLArray4UpdateCoverage;
+
 static inline bool nl_array4_source_site(NLSourceSpan span,
                                          const NLSyntaxNode *node)
 {
@@ -205,9 +210,12 @@ static inline bool nl_array4_write_source(const NLSource *source,
 }
 
 /* A deliberately closed source slice of §17.32.7. This locates the
- * operands only. The ordinary checker must still resolve every use. */
+ * operands only. The ordinary checker resolves every use and diagnoses
+ * missing and duplicate arms before checking their bodies. Consumers of
+ * checked evidence require the complete source form as well. */
 static inline bool nl_array4_update_body(const NLSource *source,
                                          const NLSyntaxView *body,
+                                         NLArray4UpdateCoverage coverage,
                                          NLArray4UpdateSource *out)
 {
     if (!body || body->kind != NL_SYNTAX_BLOCK ||
@@ -250,23 +258,24 @@ static inline bool nl_array4_update_body(const NLSource *source,
                                          operand->data.name))
         return false;
     const NLSyntaxView *match = nl_syntax_node_view(shape.read.match);
-    if (match->data.match.arm_count != 2)
-        return false;
+    size_t some_count = 0;
     for (const NLSyntaxNode *n = match->data.match.arms; n;
          n = nl_syntax_next_argument(n)) {
         const NLSyntaxView *arm = nl_array4_syntax(n, NL_SYNTAX_MATCH_ARM);
         if (!arm)
             return false;
         if (nl_array4_word(source, arm->data.arm.variant, "Some")) {
-            if (shape.some || !nl_array4_write_source(
-                                  source, arm, dst->data.binding.name, &shape))
+            if (!nl_array4_write_source(source, arm, dst->data.binding.name,
+                                        &shape))
                 return false;
             shape.some = n;
+            ++some_count;
         } else if (!nl_array4_match_tail(source, arm, 1)) {
             return false;
         }
     }
-    if (!shape.some)
+    if (coverage == NL_ARRAY4_UPDATE_REQUIRE_COVERAGE &&
+        (match->data.match.arm_count != 2 || some_count != 1))
         return false;
     const NLSyntaxNode *n = nl_syntax_next_argument(statement);
     const NLSyntaxView *fields[2];
@@ -319,7 +328,8 @@ static inline bool nl_array4_update_unit(const NLSource *source,
     return decl && decl->data.avs_struct.count == 2 && fn &&
            !fn->data.function.count && result &&
            nl_array4_word(source, result->data.name, "unit") &&
-           nl_array4_update_body(
-               source, nl_syntax_node_view(fn->data.function.body), NULL);
+           nl_array4_update_body(source,
+                                 nl_syntax_node_view(fn->data.function.body),
+                                 NL_ARRAY4_UPDATE_DEFER_COVERAGE, NULL);
 }
 #endif

@@ -5776,7 +5776,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         nl_array4_update_body(body.source,
                               nl_syntax_node_view(nl_syntax_tree_root(
                                   body.artifact->body_owner->syntax)),
-                              NULL);
+                              NL_ARRAY4_UPDATE_REQUIRE_COVERAGE, NULL);
     if ((predicate_result || widening_result || scalar_unit_result ||
          scalar_h_read || current_result || result_world || quantity_result ||
          five_tail_writer || array_update_result) &&
@@ -11949,7 +11949,9 @@ static bool array4_loan_source(Check *check, const NLSyntaxView *loan,
         nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
     const size_t count = nl_checked_array4_count(f);
     NLArray4UpdateSource update;
-    if (count == 1 && nl_array4_update_body(check->source, root, &update) &&
+    if (count == 1 &&
+        nl_array4_update_body(check->source, root,
+                              NL_ARRAY4_UPDATE_DEFER_COVERAGE, &update) &&
         nl_syntax_node_view(update.loan) == loan) {
         NLArray4Construction original;
         if (!nl_checked_array4_view_at(f, 0, &original) ||
@@ -14046,7 +14048,8 @@ register_function_unit(NLSemanticContext *context,
         NLFunctionEntry *f = &check.context->functions[d->function - 1];
         if (nl_array4_update_body(
                 check.source,
-                nl_syntax_node_view(d->syntax->data.function.body), NULL) &&
+                nl_syntax_node_view(d->syntax->data.function.body),
+                NL_ARRAY4_UPDATE_DEFER_COVERAGE, NULL) &&
             (count != 1 || total != 1 ||
              !nl_array4_update_unit(
                  check.source,

@@ -70,11 +70,17 @@ def observed(code, index, field):
 
 def main(compiler, probe, faults, host, sanitizer):
     source = (root / "update.nl").read_text()
+    none_arm = "            None => { u8(43) },\n"
+    some_start = source.index("            Some(incoming) => {\n")
+    some_end = source.index("        };\n        display;", some_start)
+    some_arm = source[some_start:some_end]
     some = "Option<u8>::Some(u8(43))"
     none = changed(source, some, "Option<u8>::None")
     cases = (
         ("some", source, 2, 0, 17, (43, 109), 1),
         ("none", none, 1, 0, 17, (17, 109), 1),
+        ("reversed-arms", changed(source, none_arm + some_arm, some_arm + none_arm),
+         2, 0, 17, (43, 109), 1),
         ("other-field", changed(source, "loan_write(queue@mode)", "loan_write(queue@reserve)"),
          2, 1, 109, (17, 43), 1),
         ("some-equal", changed(source, "mode: u8(17)", "mode: u8(43)"),
@@ -86,7 +92,16 @@ def main(compiler, probe, faults, host, sanitizer):
              "Option<u8>::Some(u8(43)), Option<u8>::None"
          ), "usize(1)", "usize(0)"), 2, 0, 17, (43, 109), 0),
     )
+    missing = "[P6-EXHAUSTIVENESS]: every variant requires exactly one arm"
+    duplicate = "[P6-EXHAUSTIVENESS]: duplicate variant arm"
     rejects = (
+        ("missing-none", changed(source, none_arm, ""), missing),
+        ("duplicate-none", changed(source, none_arm, none_arm * 2), duplicate),
+        ("missing-some", changed(source, some_arm, ""), missing),
+        ("duplicate-some", changed(source, some_arm, some_arm * 2), duplicate),
+        ("empty-match", changed(source, none_arm + some_arm, ""), missing),
+        ("none-with-payload-pattern", changed(source, "None =>", "None(extra) =>"),
+         "ARRAY4-FORM-UNSUPPORTED"),
         ("escaped-writer", changed(source,
             "                    replace(writer, incoming);\n                    unit\n                };",
             "                    unit\n                };\n                replace(writer, incoming);"),

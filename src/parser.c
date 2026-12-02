@@ -1975,7 +1975,8 @@ static void array4_support(NLParser *parser)
     const NLSyntaxView *root = &parser->tree->root->view;
     if (constructors == 1 &&
         (nl_array4_update_unit(parser->source, root) ||
-         nl_array4_update_body(parser->source, root, NULL)))
+         nl_array4_update_body(parser->source, root,
+                               NL_ARRAY4_UPDATE_DEFER_COVERAGE, NULL)))
         return;
     const NLSyntaxNode *body = parser->tree->root;
     if (root->kind == NL_SYNTAX_FUNCTION_UNIT) {
