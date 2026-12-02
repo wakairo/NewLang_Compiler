@@ -29,12 +29,12 @@ typedef struct NLArray4Construction {
  * resources. This index selects an EVIDENCE RECORD, not an Array element or
  * a new source projection. Every world/record borrows fragment ownership.
  * count/view_at/world_at may expose provisional construction observations in
- * an unregistered source fragment. Such views are NOT certified evidence:
- * valid_at, legacy valid and C17 emission intentionally require the checked
- * body of a registered source function, obtained through a real checked call
- * (parse_function_unit -> register_function_unit -> checked_call_body).
- * Standalone parse/check_source_fragment does not satisfy that precondition;
- * validation must fail closed even for an unmodified provisional view.
+ * an unregistered source fragment. Such views are provisional evidence.
+ * valid_at and legacy valid require the checked BODY of a registered source
+ * function, borrowed from a genuine checked invocation via
+ * nl_checked_call_body. Standalone parse/check_source_fragment does not satisfy
+ * that precondition. Validation fails closed even for an unmodified
+ * provisional view.
  * Historical issued evidence never grants currently live access authority. */
 size_t nl_checked_array4_count(const NLCheckedFragment *);
 bool nl_checked_array4_view_at(const NLCheckedFragment *, size_t,
@@ -58,11 +58,14 @@ const NLSemanticContext *nl_checked_array4_world(const NLCheckedFragment *);
  * Validity describes the captured event, NOT current lifetime/owner rights. */
 bool nl_checked_array4_valid(const NLCheckedFragment *,
                              const NLArray4Construction *);
-/* Emit an authenticated direct-constructor/normal-unit body, with its
- * selected same-scope element read/discard when present. Validate every
- * original before staging distinct source-symbol Array carriers. Success
- * writes an allocated C17 buffer; failure leaves both output slots untouched.
- * No guest observation or general Array ABI.
+/* Emit C17 for the selected direct-constructor/normal-unit body. Pass the
+ * genuine checked registered invocation ENTRY. The emitter derives its BODY
+ * and validates every original before staging distinct source-symbol Array
+ * carriers. Use the borrowed BODY for construction observation and validation.
+ * A selected same-scope element read may be discarded or used as the scrutinee
+ * of an exhaustive match. Success writes an allocated C17 buffer and its
+ * length. Failure leaves both output slots untouched. No guest observation or
+ * general Array ABI.
  */
 NLCheckStatus nl_checked_array4_c17(const NLCheckedFragment *, char **out,
                                     size_t *length);

@@ -282,10 +282,17 @@ typedef struct {
 bool nl_checked_local_assumption_view(const NLCheckedFragment *,
                                       NLCheckedNodeId,
                                       NLCheckedLocalAssumptionView *out);
-/* Current source/call/record integrity only. NL_CHECK_OK does not prove the
- * author premise. The class is INVALID on an unauthenticated result graph. */
+/* NL_CHECK_OK verifies current source/call/record integrity only. The author
+ * premise remains an assumption. */
 NLCheckStatus nl_checked_local_assumption_origin(const NLCheckedFragment *,
                                                  NLCheckedNodeId);
+/* Classifies the custody owner's whole root. Requires canonical membership,
+ * authenticated whole custody, and a current result seal at the owner's
+ * root node. NL_CHECKED_PROOF_INVALID covers failed authentication and a
+ * missing or failed root seal. A genuine ordinary readonly entry can have
+ * committed BODY evidence and valid nested results without a root seal.
+ * For a qualified root, the class records whether any recorded read relies
+ * on an author premise. */
 NLCheckedProofClass nl_checked_proof_class(const NLCheckedFragment *);
 
 /* Owned artifact, immutable after success. Nodes borrow artifact until destroy.
@@ -380,9 +387,12 @@ const NLCheckedFragment *nl_checked_loop_body(const NLCheckedFragment *,
 bool nl_checked_loop_break_provenance_valid(const NLCheckedFragment *,
                                             NLCheckedNodeId loop);
 
-/* Owned body evidence retains its plan source. Semantic IDs use the SAME
- * public context as the call, never a hypothetical formal context. Namespace
- * locals are hidden/ended after completion; stable historical IDs remain. */
+/* Borrows owned BODY evidence for historical inspection. The body retains
+ * its plan source and uses the same public context as the call.
+ * Namespace locals are hidden or ended after completion. Stable historical
+ * IDs remain. For a current claim, use the applicable role-specific validation
+ * where provided. A non-null BODY view does not itself validate a current
+ * result or whole root. */
 const NLCheckedFragment *nl_checked_call_body(const NLCheckedFragment *,
                                               NLCheckedNodeId call);
 
