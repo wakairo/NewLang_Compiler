@@ -64,6 +64,8 @@ def reject_check(compiler, folder, source, diagnostic):
 def main(compiler, host, sanitizer):
     direct = (here / "direct.nl").read_text()
     explicit = direct.replace("    retained\n", "    return retained;\n")
+    commented = explicit.replace("return retained;",
+                                 "return // the checked Copy follows\n    retained;")
     bound = relay(direct, "    let forwarded = retain_signal(input);\n"
                          "    let retained = forwarded;\n    return retained;")
     tail = relay(direct, "    retain_signal(input)")
@@ -72,11 +74,14 @@ def main(compiler, host, sanitizer):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name, text, depth in (("direct", direct, 1), ("explicit", explicit, 1),
+                                  ("explicit-commented", commented, 1),
                                   ("bound", bound, 2), ("tail", tail, 2),
                                   ("equality", equality, 2)):
             folder = root / name
             folder.mkdir()
             code = emit(compiler, folder, text, True)
+            if name == "explicit-commented":
+                assert code == (root / "explicit" / "existing.c").read_bytes()
             native(folder, host, sanitizer, code, b"")
             expected = (b"actual 1\n" * depth + b"return 1\n" * depth +
                         b"actual 0\n" * depth + b"return 0\n" * depth +
