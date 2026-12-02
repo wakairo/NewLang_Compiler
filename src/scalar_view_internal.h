@@ -36,26 +36,27 @@ static bool copy_if_gap(const NLSource *source, size_t start, size_t end,
     }
     return *expected == 0;
 }
-static bool copy_if_literal_at(const NLCheckedFragment *f,
-                               const NLSemanticContext *context,
-                               const NLCheckedNodeView *v)
+static bool copy_if_decimal_literal_at(const NLCheckedFragment *f,
+                                       const NLSemanticContext *context,
+                                       const NLCheckedNodeView *v,
+                                       NLCheckedKind kind, const char *prefix,
+                                       size_t limit)
 {
     NLSemanticValueView value;
     NLSourceView text;
-    if (v == NULL || v->kind != NL_CHECKED_U8_LITERAL || v->result_count != 1 ||
+    if (v == NULL || v->kind != kind || v->result_count != 1 ||
         !v->has_scalar_result || !v->scalar_result.known ||
-        v->scalar_result.type != v->type || v->scalar_result.value > 255 ||
+        v->scalar_result.type != v->type || v->scalar_result.value > limit ||
         !nl_semantic_value_view(context, v->results[0].value, &value) ||
         !copy_if_plain(value, v->type) || !value.scalar_known ||
         value.scalar_value != v->scalar_result.value ||
         !nl_source_view(nl_checked_source(f), v->span, &text) ||
-        text.length < 5 || text.bytes[0] != 'u' ||
+        text.length < strlen(prefix) + 2 || text.bytes[0] != 'u' ||
         text.bytes[text.length - 1] != ')')
         return false;
     /* Read-only consistency with the already parsed source; no source
      * spelling is emitted as C and no new syntax is admitted. */
     size_t i = 0, number = 0, digits = 0;
-    const char *prefix = "u8(";
     while (i < text.length && *prefix != 0) {
         unsigned char ch = text.bytes[i++];
         if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r')
@@ -69,7 +70,7 @@ static bool copy_if_literal_at(const NLCheckedFragment *f,
         unsigned char ch = text.bytes[i];
         if (ch < '0' || ch > '9')
             break;
-        if (number > (255U - (ch - '0')) / 10)
+        if (number > (limit - (ch - '0')) / 10)
             return false;
         number = number * 10 + ch - '0';
         ++i;
@@ -78,6 +79,13 @@ static bool copy_if_literal_at(const NLCheckedFragment *f,
     return digits != 0 && number == value.scalar_value &&
            copy_if_gap(nl_checked_source(f), v->span.start_byte + i,
                        v->span.end_byte, ")");
+}
+static bool copy_if_literal_at(const NLCheckedFragment *f,
+                               const NLSemanticContext *context,
+                               const NLCheckedNodeView *v)
+{
+    return copy_if_decimal_literal_at(f, context, v, NL_CHECKED_U8_LITERAL,
+                                      "u8(", 255);
 }
 static bool copy_if_literal(const NLCheckedFragment *f,
                             const NLCheckedNodeView *v)

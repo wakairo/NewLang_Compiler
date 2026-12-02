@@ -64,6 +64,10 @@ def source(form, operation, left, right):
     return entry + "    unit\n}\n"
 
 
+def quantity_join(text):
+    return text.replace("u8(173)", "usize(4097)").replace("u8(48)", "usize(73)")
+
+
 def values_trace(label, values):
     pattern = b",".join(b"%zu" for _ in values)
     arguments = b", ".join(b"(size_t)" + value for value in values)
@@ -155,12 +159,32 @@ def main(compiler, host, sanitizer):
                     native(folder, host, sanitizer, observe(code, form, op),
                            expected(form, left, right, predicate, 173 if predicate else 48))
 
+        arms = b"((size_t)UINTMAX_C(4097)) : ((size_t)UINTMAX_C(73))"
+        for form, op, rows in (
+            ("named-call", ">=", ((12, 38, 0), (38, 38, 1))),
+            ("direct-call", "!=", ((12, 38, 1), (38, 38, 0))),
+            ("copy-if", ">", ((12, 38, 0), (38, 12, 1))),
+        ):
+            for left, right, predicate in rows:
+                folder = root / f"quantity-{form}-{left}-{right}"
+                folder.mkdir()
+                text = quantity_join(source(form, op, left, right))
+                code = emit(compiler, folder, text, True)
+                native(folder, host, sanitizer, code, b"")
+                native(folder, host, sanitizer, observe(code, form, op, b"size_t", arms),
+                       expected(form, left, right, predicate, 4097 if predicate else 73))
+
         valid = source("named-call", ">=", 38, 38)
+        quantity = quantity_join(valid)
         second_if = "    let extra = if (decision) { u8(3) } else { u8(4) };\n"
         for name, text in (
             ("inline-actual", valid.replace("carry_verdict(verdict)", "carry_verdict(request >= limit)")),
             ("second-if", valid.replace("    unit\n", second_if + "    unit\n")),
             ("runtime-extended", UNKNOWN),
+            ("quantity-local-arm", quantity.replace("{ usize(4097) }",
+                                                    "{ let local = usize(4097); local }")),
+            ("quantity-nonliteral-arm", quantity.replace("{ usize(4097) }", "{ request }")),
+            ("quantity-runtime-extended", quantity_join(UNKNOWN)),
         ):
             folder = root / name
             folder.mkdir()
