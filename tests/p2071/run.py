@@ -82,6 +82,26 @@ def positives(named):
             text = source.replace("usize(7)", f"usize({left})")
             yield f"{shape}-{value}", text, value, value, selected, calls
 
+    comparison = named[named.index("fn main()"):]
+    comparison = comparison.replace(
+        "    let ready = usize(7) < usize(19);\n"
+        "    let answer = retain_ready(ready);\n    let decision = answer;\n",
+        "    let pending = usize(7);\n    let decision = quota_ready(pending);\n",
+    ).replace("let retained = ready;", "let retained = pending;")
+    for shape, body in (
+        ("compare-bound", "    let allowed = pending < usize(19);\n"
+                          "    let retained = allowed;\n    retained"),
+        ("compare-tail", "    pending < usize(19)"),
+        ("compare-return", "    return pending == usize(7);"),
+    ):
+        text = comparison
+        if shape != "compare-bound":
+            text = text.replace("    let decision = quota_ready(pending);\n", "")
+            text = text.replace("if (decision)", "if (quota_ready(pending))")
+        for value, left, selected in ((1, 7, 164), (0, 22, 53)):
+            fn = f"fn quota_ready(pending: usize) -> bool {{\n{body}\n}}\n\n"
+            yield f"{shape}-{value}", fn + text.replace("usize(7)", f"usize({left})"), value, left, selected, 1
+
 
 def main(compiler, host, sanitizer):
     source = (here / "named.nl").read_text()
@@ -96,11 +116,16 @@ def main(compiler, host, sanitizer):
             native(folder, host, sanitizer, code, b"")
             native(folder, host, sanitizer, observe(code), expected)
 
+        computed = next(text for name, text, *_ in positives(source)
+                        if name == "compare-bound-1")
         for name, text in (
             ("independent-condition", source.replace("if (decision)", "if (ready)")),
             ("second-if", source.replace("    let observed = selected;",
                                          "    let extra = if (decision) { u8(152) } else { u8(87) };\n"
                                          "    let observed = selected;")),
+            ("inline-usize-actual", computed.replace("quota_ready(pending);", "quota_ready(usize(7));")),
+            ("conditional-comparator", computed.replace("    retained\n",
+              "    if (retained) { retained } else { retained }\n")),
         ):
             folder = root / name
             folder.mkdir()
