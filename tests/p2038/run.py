@@ -6,7 +6,8 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from fixtures import backend_refusals, cases, discard_cases, discard_refusals
+from fixtures import (backend_refusals, binding_refusals, cases, discard_cases,
+                      discard_refusals)
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1997" / "run.py"))
@@ -29,7 +30,7 @@ def main(compiler, host, sanitizer):
             native(folder, host, sanitizer, code, b"")
             expected = "".join(",".join(map(str, row)) + "\n" for row in trace)
             native(folder, host, sanitizer, annotated(code), expected.encode())
-        for name, source, diagnostic in discard_refusals():
+        for name, source, diagnostic in chain(binding_refusals(), discard_refusals()):
             folder = root / name
             folder.mkdir()
             check_refusal(folder, compiler, source, diagnostic)
