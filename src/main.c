@@ -850,6 +850,15 @@ static bool widening_if_scalar_use(const NLCheckedFragment *, NLCheckedNodeId,
                                    NLCheckedNodeId, const V0Program *,
                                    ScalarIfPrefix *, bool *);
 
+static bool ordinary_scalar_entry(const NLCheckedFragment *f,
+                                  const V0Program *p)
+{
+    const NLSemanticContext *c = nl_checked_context(f);
+    return !p->u8_export && !p->aggregate && c && c->functions &&
+           p->entry_function && p->entry_function <= c->function_count &&
+           f->body_owner == c->functions[p->entry_function - 1].body;
+}
+
 static bool copy_if_unit_return(const NLCheckedFragment *f,
                                 const NLCheckedNodeView *v, const V0Program *p)
 {
@@ -899,9 +908,12 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     if (bool_call)
         producers[0] = bool_call;
     NLSemanticValueView cv, origin_value, result;
-    const bool direct = cond && (cond->kind == NL_CHECKED_USIZE_EQUALITY ||
-                                 cond->kind == NL_CHECKED_USIZE_COMPARISON ||
-                                 bool_call == v->initializer);
+    const bool direct_comparison =
+        cond && nl_checked_usize_comparison_kind(cond->kind) &&
+        (cond->kind != NL_CHECKED_USIZE_LESS_THAN ||
+         ordinary_scalar_entry(f, p));
+    const bool direct =
+        direct_comparison || (cond && bool_call == v->initializer);
     const NLCheckedNodeId origin = widened     ? widened
                                    : bool_call ? bool_call
                                    : direct
@@ -2523,21 +2535,13 @@ static NLCheckedNodeId widening_copy_initializer(const NLCheckedFragment *f,
     return origin;
 }
 
-static bool widening_unit_entry(const NLCheckedFragment *f, const V0Program *p)
-{
-    const NLSemanticContext *c = nl_checked_context(f);
-    return !p->u8_export && !p->aggregate && c && c->functions &&
-           p->entry_function && p->entry_function <= c->function_count &&
-           f->body_owner == c->functions[p->entry_function - 1].body;
-}
-
 /* The only new quantity-result call in this dispatcher is an ordinary
  * widening in the actual unit entry. Borrow its existing BODY/result seal
  * and revalidate the Copy actual and typed body before allocating a C name. */
 static bool widening_call(const NLCheckedFragment *f, NLCheckedNodeId id,
                           V0Program *p)
 {
-    if (!widening_unit_entry(f, p) || !nl_h_custody_result_valid(f, id) ||
+    if (!ordinary_scalar_entry(f, p) || !nl_h_custody_result_valid(f, id) ||
         !bool_root_value(f, id))
         return false;
     const NLSemanticContext *c = nl_checked_context(f);
@@ -2695,7 +2699,7 @@ static NLCheckedNodeId widening_comparison_origin(const NLCheckedFragment *f,
                        ? id
                        : 0;
         if (source->kind == NL_CHECKED_NUMERIC_CONVERSION)
-            return allow_local_widening && widening_unit_entry(f, p) &&
+            return allow_local_widening && ordinary_scalar_entry(f, p) &&
                            widening_copy_initializer(f, source->first_argument,
                                                      p->u8) &&
                            gate_numeric_conversion(f, id, p)
@@ -3127,14 +3131,13 @@ static bool v1_bool_call(const NLCheckedFragment *f, NLCheckedNodeId id,
         const NLCheckedNodeId origin =
             v1_named_copy_source(f, actual, parameter);
         const NLCheckedNodeView *source = nl_checked_node_view(f, origin);
-        if (!widening_unit_entry(f, p) || origin == actual || !source)
+        if (!ordinary_scalar_entry(f, p) || origin == actual || !source)
             return false;
-        const bool valid = comparison
-                               ? source->kind == NL_CHECKED_USIZE_LITERAL &&
-                                     quantity_scalar(f, origin, p)
-                               : (source->kind == NL_CHECKED_USIZE_EQUALITY ||
-                                  source->kind == NL_CHECKED_USIZE_LESS_THAN) &&
-                                     boolean_scalar(f, origin, p);
+        const bool valid =
+            comparison ? source->kind == NL_CHECKED_USIZE_LITERAL &&
+                             quantity_scalar(f, origin, p)
+                       : nl_checked_usize_comparison_kind(source->kind) &&
+                             boolean_scalar(f, origin, p);
         if (!valid)
             return false;
     }
@@ -3625,7 +3628,7 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
                                    bool *body_values)
 {
     NLPureU8Call pure;
-    if (id <= choice || !widening_unit_entry(f, p) ||
+    if (id <= choice || !ordinary_scalar_entry(f, p) ||
         !nl_h_custody_result_valid(f, id) ||
         !nl_readonly_u8_contents(f, id, &pure))
         return false;
