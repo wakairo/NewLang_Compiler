@@ -191,6 +191,16 @@ static bool token_is(const NLSource *s, NLToken t, const char *word)
     return nl_source_view(s, t.span, &bytes) && bytes.length == strlen(word) &&
            memcmp(bytes.bytes, word, bytes.length) == 0;
 }
+
+static bool take_token(const NLSource *s, NLLexer *lexer, NLToken *token,
+                       const char *word)
+{
+    return token_is(s, *token, word) &&
+           nl_lexer_next(lexer, token) == NL_LEX_TOKEN;
+}
+
+static bool decimal_literal(const NLSource *, NLSourceSpan, size_t, size_t);
+
 /* Read actual source tokens, including source-order positions for each
  * constructor. Comments are handled by the existing source lexer, not by
  * deleting arbitrary source bytes. This never grants semantic rights. */
@@ -200,7 +210,7 @@ static bool source_vector(const NLCheckedFragment *f,
 {
     static const char *prefix[] = {"Array", "<", "Option", "<", "u8",
                                    ">",     ",", "4",      ">", "{"};
-    static const char *none[] = {"Option", "<", "u8", ">", ":", ":", "None"};
+    static const char *option[] = {"Option", "<", "u8", ">", ":", ":"};
     NLLexer lexer;
     if (!nl_lexer_init_source(&lexer, nl_checked_source(f)))
         return false;
@@ -211,28 +221,39 @@ static bool source_vector(const NLCheckedFragment *f,
     } while (status == NL_LEX_TOKEN && t.span.start_byte < a->span.start_byte);
     if (status != NL_LEX_TOKEN || t.span.start_byte != a->span.start_byte)
         return false;
-    for (size_t i = 0; i < sizeof(prefix) / sizeof(prefix[0]); ++i) {
-        if (!token_is(f->source, t, prefix[i]))
+    for (size_t i = 0; i < sizeof(prefix) / sizeof(prefix[0]); ++i)
+        if (!take_token(f->source, &lexer, &t, prefix[i]))
             return false;
-        if (nl_lexer_next(&lexer, &t) != NL_LEX_TOKEN)
-            return false;
-    }
     for (size_t i = 0; i < 4; ++i) {
         if (t.span.start_byte != elements[i]->span.start_byte)
             return false;
-        for (size_t j = 0; j < sizeof(none) / sizeof(none[0]); ++j) {
-            if (!token_is(f->source, t, none[j]))
+        for (size_t j = 0; j < sizeof(option) / sizeof(option[0]); ++j)
+            if (!take_token(f->source, &lexer, &t, option[j]))
                 return false;
-            if (j == 6 && t.span.end_byte != elements[i]->span.end_byte)
+        const char *end = "None";
+        if (elements[i]->variant == 2) {
+            const NLCheckedNodeView *payload =
+                nl_checked_node_view(f, elements[i]->initializer);
+            if (!payload || !take_token(f->source, &lexer, &t, "Some") ||
+                !take_token(f->source, &lexer, &t, "(") ||
+                t.span.start_byte != payload->span.start_byte ||
+                !take_token(f->source, &lexer, &t, "u8") ||
+                !take_token(f->source, &lexer, &t, "(") ||
+                t.kind != NL_TOKEN_DIGITS ||
+                !decimal_literal(f->source, t.span, UINT8_MAX,
+                                 payload->scalar_result.value) ||
+                nl_lexer_next(&lexer, &t) != NL_LEX_TOKEN ||
+                t.span.end_byte != payload->span.end_byte ||
+                !take_token(f->source, &lexer, &t, ")"))
                 return false;
-            if (nl_lexer_next(&lexer, &t) != NL_LEX_TOKEN)
-                return false;
+            end = ")";
         }
-        if (i < 3 || token_is(f->source, t, ",")) {
-            if (!token_is(f->source, t, ",") ||
-                nl_lexer_next(&lexer, &t) != NL_LEX_TOKEN)
-                return false;
-        }
+        if (t.span.end_byte != elements[i]->span.end_byte ||
+            !take_token(f->source, &lexer, &t, end))
+            return false;
+        if ((i < 3 || token_is(f->source, t, ",")) &&
+            !take_token(f->source, &lexer, &t, ","))
+            return false;
     }
     return token_is(f->source, t, "}") && t.span.end_byte == a->span.end_byte;
 }
@@ -328,8 +349,8 @@ typedef struct {
     size_t none_value;
 } Array4Operand;
 
-static bool read_graph(const NLCheckedFragment *, size_t, NLCheckedNodeId,
-                       const NLSyntaxNode *, Array4Operand *);
+static bool read_graph(const NLCheckedFragment *, size_t, size_t,
+                       NLCheckedNodeId, const NLSyntaxNode *, Array4Operand *);
 
 /* Authenticate the COMPLETE closed source/checked body, not a selected subset
  * or coincident numeric IDs. Retained immutable AST belongs to the registered
@@ -362,6 +383,7 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
         return false;
     NLCheckedNodeId next = root->first_item;
     const NLSyntaxNode *item = syntax->data.block.items;
+    size_t payload_nodes = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLSemanticContext *world;
         const NLArray4Construction *p = record_at(f, i, &world);
@@ -389,6 +411,16 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
             if (!se || !ce || se->kind != NL_SYNTAX_SUM_CONSTRUCTOR ||
                 !same_span(ce->span, se->span))
                 return false;
+            if (ce->variant == 2) {
+                const NLSyntaxView *payload =
+                    nl_syntax_node_view(se->data.constructor.arguments);
+                const NLCheckedNodeView *literal =
+                    nl_checked_node_view(f, ce->initializer);
+                if (!payload || payload->kind != NL_SYNTAX_U8_LITERAL ||
+                    !literal || !same_span(payload->span, literal->span))
+                    return false;
+                ++payload_nodes;
+            }
             element = nl_syntax_next_argument(element);
         }
         if (element)
@@ -396,9 +428,10 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
         next = b->next_item;
         item = nl_syntax_next_argument(item);
     }
-    return read ? read_graph(f, count, next, item, operand)
+    const size_t construction_nodes = 7 * count + 2 + payload_nodes;
+    return read ? read_graph(f, count, construction_nodes, next, item, operand)
                 : next == 0 && item == NULL && !f->arm_count &&
-                      nl_checked_node_count(f) == 7 * count + 2;
+                      nl_checked_node_count(f) == construction_nodes;
 }
 
 static bool same_record(const NLArray4Construction *v,
@@ -433,6 +466,70 @@ static bool plain_package(NLSemanticValueView v)
            !v.reference.occurrence_dependency && !v.scalar_known &&
            !v.scalar_value && !v.sum_owner;
 }
+
+static bool scalar_payload(NLSemanticValueView value, NLTypeId u8,
+                           NLValueId sum)
+{
+    if (value.type != u8 || !value.scalar_known ||
+        value.scalar_value > UINT8_MAX || value.aggregate_owner ||
+        value.field_count || value.variant || value.sum_payload ||
+        value.sum_owner != sum)
+        return false;
+    value.scalar_known = false;
+    value.scalar_value = 0;
+    value.sum_owner = 0;
+    return plain_package(value);
+}
+
+static bool placed_payload(const NLCheckedFragment *f,
+                           const NLSemanticContext *world,
+                           const NLCheckedNodeView *constructor,
+                           NLArray4Element element)
+{
+    const NLSemanticContext *final = nl_checked_context(f);
+    const NLOccurrenceId id =
+        world->places[element.place - 1].payload_occurrence;
+    if (!id || id > world->occurrence_count || id > final->occurrence_count)
+        return false;
+    const NLSemanticOccurrenceView occurrence = world->occurrences[id - 1];
+    const NLSemanticOccurrenceView later = final->occurrences[id - 1];
+    if (!occurrence.live || occurrence.root != element.place ||
+        occurrence.variant != 2 || !occurrence.payload_place ||
+        occurrence.payload_place > world->place_count || later.live ||
+        later.root != occurrence.root ||
+        later.payload_place != occurrence.payload_place ||
+        later.variant != occurrence.variant)
+        return false;
+    const NLPlaceId place = occurrence.payload_place;
+    const NLSemanticPlaceView child = world->places[place - 1];
+    const NLSemanticPlaceView ended = final->places[place - 1];
+    const NLTypeId u8 = nl_semantic_core_type(world, NL_TYPE_U8);
+    const NLValueId payload = world->values[element.value - 1].sum_payload;
+    if (!u8 || !payload || payload > world->value_count || !child.live ||
+        child.type != u8 || child.independent_root || child.implicit_local ||
+        child.parent_sum != element.place || child.parent_aggregate ||
+        child.governing_domain || child.placement.region ||
+        child.placement.start || child.placement.length ||
+        child.fixed_field_count || child.payload_occurrence ||
+        !child.incarnation || !child.current_fact ||
+        child.current_value != payload || ended.live || ended.type != u8 ||
+        ended.parent_sum != element.place ||
+        ended.incarnation != child.incarnation ||
+        final->values[payload - 1].carrier != NL_CARRIER_ENDED)
+        return false;
+    const NLSemanticValueView value = world->values[payload - 1];
+    const NLCheckedNodeView *literal =
+        nl_checked_node_view(f, constructor->initializer);
+    return value.carrier == NL_CARRIER_PLACE && value.owner_place == place &&
+           scalar_payload(value, u8, element.value) && literal &&
+           literal->kind == NL_CHECKED_U8_LITERAL && !literal->terminates &&
+           literal->type == u8 && literal->result_count == 1 &&
+           literal->results[0].type == u8 &&
+           literal->results[0].value == payload && literal->has_scalar_result &&
+           literal->scalar_result.known && literal->scalar_result.type == u8 &&
+           literal->scalar_result.value == value.scalar_value;
+}
+
 static bool event_valid(const NLCheckedFragment *f,
                         const NLArray4Construction *v,
                         const NLSemanticContext *c, bool in_loan)
@@ -495,7 +592,7 @@ static bool event_valid(const NLCheckedFragment *f,
         value.value_dependency_count || !plain_package(value) ||
         value.variant || value.sum_payload || root.payload_occurrence ||
         c->region_count || c->domain_count || (!in_loan && c->scope_count) ||
-        c->occurrence_count || final->place_count < c->place_count ||
+        final->place_count < c->place_count ||
         final->places[v->root - 1].incarnation != root.incarnation ||
         final->places[v->root - 1].live ||
         final->places[v->root - 1].type != v->array_type ||
@@ -504,6 +601,7 @@ static bool event_valid(const NLCheckedFragment *f,
         return false;
     const NLCheckedNodeView *elements[4];
     NLCheckedNodeId next = a->first_argument;
+    bool has_some = false;
     for (size_t i = 0; i < 4; ++i) {
         const NLArray4Element e = v->elements[i];
         const NLCheckedNodeView *n = nl_checked_node_view(f, e.initializer);
@@ -511,9 +609,9 @@ static bool event_valid(const NLCheckedFragment *f,
             e.place != root.fixed_fields[i] || !e.place ||
             e.place > c->place_count || !e.value || e.value > c->value_count ||
             n->kind != NL_CHECKED_SUM_CONSTRUCTOR ||
-            n->type != v->element_type || n->variant != 1 || n->initializer ||
-            n->argument_count || n->result_count != 1 ||
-            n->results[0].type != v->element_type ||
+            n->type != v->element_type ||
+            (n->variant != 1 && n->variant != 2) || n->argument_count ||
+            n->result_count != 1 || n->results[0].type != v->element_type ||
             n->results[0].value != e.value || n->terminates)
             return false;
         const NLSemanticPlaceView p = c->places[e.place - 1];
@@ -523,9 +621,8 @@ static bool event_valid(const NLCheckedFragment *f,
             p.parent_incarnation != v->incarnation ||
             p.parent_field_index != i || p.incarnation != e.incarnation ||
             p.current_fact != e.fact || p.current_value != e.value ||
-            p.payload_occurrence || p.parent_sum || p.governing_domain ||
-            x.type != v->element_type || x.variant != 1 || x.sum_payload ||
-            x.carrier != NL_CARRIER_AGGREGATE ||
+            p.parent_sum || p.governing_domain || x.type != v->element_type ||
+            x.variant != n->variant || x.carrier != NL_CARRIER_AGGREGATE ||
             x.aggregate_owner != v->value || x.owner_place ||
             value.fields[i] != e.value || x.domain || x.allocation_region ||
             x.dependencies != NL_DEPENDENCY_FREE || x.value_dependency_count ||
@@ -538,6 +635,13 @@ static bool event_valid(const NLCheckedFragment *f,
             final->places[e.place - 1].parent_incarnation != v->incarnation ||
             final->places[e.place - 1].incarnation != e.incarnation)
             return false;
+        if (x.variant == 2) {
+            if (has_some || !placed_payload(f, c, n, e))
+                return false;
+            has_some = true;
+        } else if (n->initializer || p.payload_occurrence || x.sum_payload) {
+            return false;
+        }
         for (size_t j = 0; j < i; ++j)
             if (v->elements[j].place == e.place ||
                 v->elements[j].value == e.value ||
@@ -635,7 +739,8 @@ static bool closed_scalar_copy(const NLSource *source,
                                const NLSemanticContext *world,
                                const NLCheckedNodeView *use,
                                const NLSyntaxView *syntax, NLSymbolId symbol,
-                               NLSourceSpan name, NLTypeId type, NLValueId id)
+                               NLSourceSpan name, NLTypeId type, NLValueId id,
+                               const NLSemanticValueView *expected)
 {
     if (!matches(use, NL_CHECKED_IDENTIFIER, syntax) ||
         syntax->kind != NL_SYNTAX_EXPR_NAME || use->terminates ||
@@ -655,11 +760,20 @@ static bool closed_scalar_copy(const NLSource *source,
         use->results[0].value == id)
         return false;
     NLSemanticValueView original = world->values[id - 1];
-    if (original.carrier != NL_CARRIER_ENDED || !plain_package(original) ||
-        original.type != type || original.owner_place ||
-        original.aggregate_owner || original.field_count || original.variant ||
-        original.sum_payload)
+    if (original.carrier != NL_CARRIER_ENDED || original.type != type ||
+        original.owner_place || original.aggregate_owner ||
+        original.field_count || original.variant || original.sum_payload)
         return false;
+    if (expected) {
+        NLSemanticValueView ended = *expected;
+        ended.carrier = NL_CARRIER_ENDED;
+        ended.sum_owner = 0;
+        if (!scalar_payload(original, type, 0) ||
+            !nl_node_value_same(original, ended))
+            return false;
+    } else if (!plain_package(original)) {
+        return false;
+    }
     original.carrier = copy->carrier;
     return nl_node_value_same(original, *copy);
 }
@@ -697,11 +811,16 @@ static bool match_arm_value(const NLCheckedFragment *arm,
         !nl_scalar_copy_arm_frame(entry, world, input, root) ||
         world->values[input - 1].carrier != NL_CARRIER_ENDED)
         return false;
-    if (root->variant == 2)
+    if (root->variant == 2) {
+        const NLValueId actual = entry->values[input - 1].sum_payload;
+        const NLSemanticValueView *payload =
+            actual ? &entry->values[actual - 1] : NULL;
         return root->symbol == entry->binding_count + 1 &&
                closed_scalar_copy(arm->source, world, tail, tail_syntax,
                                   root->symbol, syntax->data.arm.binding, u8,
-                                  entry->value_count + 1);
+                                  actual ? actual : entry->value_count + 1,
+                                  payload);
+    }
     const NLSemanticValueView *value = result_value(world, tail);
     if (root->symbol || !matches(tail, NL_CHECKED_U8_LITERAL, tail_syntax) ||
         !value || !value->scalar_known || !tail->has_scalar_result ||
@@ -768,7 +887,7 @@ static bool match_graph(const NLCheckedFragment *f,
         if (!closed_scalar_copy(
                 f->source, final, use,
                 nl_syntax_node_view(statement->data.statement.expression),
-                first->symbol, first->name, u8, result) ||
+                first->symbol, first->name, u8, result, NULL) ||
             use->results[0].value != result + 1 ||
             final->values[result].carrier != NL_CARRIER_ENDED)
             return false;
@@ -799,9 +918,35 @@ static bool match_graph(const NLCheckedFragment *f,
            nl_sem_validate(final) == NL_CHECK_OK;
 }
 
+static bool same_occurrence(const NLSemanticContext *captured,
+                            const NLSemanticContext *world, NLPlaceId child)
+{
+    if (child > captured->place_count)
+        return false;
+    const NLOccurrenceId id = world->places[child - 1].payload_occurrence;
+    if (id != captured->places[child - 1].payload_occurrence)
+        return false;
+    if (!id)
+        return true;
+    if (id > captured->occurrence_count)
+        return false;
+    const NLSemanticOccurrenceView a = captured->occurrences[id - 1];
+    const NLSemanticOccurrenceView b = world->occurrences[id - 1];
+    if (!a.live || a.root != child || a.variant != b.variant ||
+        a.payload_place != b.payload_place ||
+        a.payload_place > captured->place_count)
+        return false;
+    const NLSemanticPlaceView old = captured->places[a.payload_place - 1];
+    const NLSemanticPlaceView live = world->places[b.payload_place - 1];
+    return old.live && old.parent_sum == child &&
+           old.incarnation == live.incarnation &&
+           old.current_value == live.current_value &&
+           old.current_fact == live.current_fact;
+}
+
 static bool read_graph(const NLCheckedFragment *f, size_t count,
-                       NLCheckedNodeId next, const NLSyntaxNode *item,
-                       Array4Operand *out)
+                       size_t construction_nodes, NLCheckedNodeId next,
+                       const NLSyntaxNode *item, Array4Operand *out)
 {
     const NLSyntaxView *source_item = nl_syntax_node_view(item);
     const NLCheckedNodeView *statement = nl_checked_node_view(f, next);
@@ -833,7 +978,7 @@ static bool read_graph(const NLCheckedFragment *f, size_t count,
     if (!matches(body, NL_CHECKED_BLOCK, source_body) ||
         body->item_count != source_body->data.block.item_count ||
         f->arm_count != (match ? 2 : 0) ||
-        nl_checked_node_count(f) != 7 * count + 2 + loan_nodes ||
+        nl_checked_node_count(f) != construction_nodes + loan_nodes ||
         !normal_unit(body))
         return false;
     if (source_tail) {
@@ -896,8 +1041,11 @@ static bool read_graph(const NLCheckedFragment *f, size_t count,
     for (size_t i = 0; i < count; ++i) {
         const NLSemanticContext *captured;
         const NLArray4Construction *p = record_at(f, i, &captured);
-        if (!p || !event_valid(f, p, world, true))
+        if (!p || !captured || !event_valid(f, p, world, true))
             return false;
+        for (size_t e = 0; e < 4; ++e)
+            if (!same_occurrence(captured, world, p->elements[e].place))
+                return false;
         if (p->symbol == plan.source)
             original = p;
     }
@@ -949,13 +1097,30 @@ static bool read_graph(const NLCheckedFragment *f, size_t count,
 
     const NLSemanticValueView *copy = result_value(world, read);
     const NLValueId result = read->results[0].value;
+    const NLSemanticValueView current = world->values[child->value - 1];
     if (!copy || copy->type != original->element_type ||
         result == child->value || copy->carrier != NL_CARRIER_LOOSE ||
         copy->owner_place || copy->aggregate_owner || copy->field_count ||
-        copy->variant != 1 || copy->sum_payload || !plain_package(*copy) ||
+        copy->variant != current.variant || !plain_package(*copy) ||
         result > final->value_count ||
-        final->values[result - 1].carrier != NL_CARRIER_ENDED ||
-        nl_sem_validate(world) != NL_CHECK_OK)
+        final->values[result - 1].carrier != NL_CARRIER_ENDED)
+        return false;
+    if (current.variant == 2) {
+        const NLValueId id = copy->sum_payload;
+        if (!id || id == current.sum_payload || id > world->value_count ||
+            id > final->value_count ||
+            final->values[id - 1].carrier != NL_CARRIER_ENDED)
+            return false;
+        NLSemanticValueView expected = world->values[current.sum_payload - 1];
+        expected.carrier = NL_CARRIER_SUM;
+        expected.owner_place = 0;
+        expected.sum_owner = result;
+        if (!nl_node_value_same(world->values[id - 1], expected))
+            return false;
+    } else if (copy->sum_payload) {
+        return false;
+    }
+    if (nl_sem_validate(world) != NL_CHECK_OK)
         return false;
     Array4Operand operand = {
         .original = original->symbol, .index = child->index, .match = match};
@@ -977,15 +1142,17 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
     const NLSemanticContext *c;
     const NLArray4Construction *issued = record_at(f, index, &c);
     if (!issued || !c || !same_record(v, issued) ||
-        !body_graph(f, count, NULL) || c->place_count != 5 * (index + 1) ||
-        c->value_count != 5 * (index + 1) || c->binding_count != index + 1 ||
-        c->place_count > NL_SEMANTIC_MAX_ENTRIES || c->region_count ||
-        c->domain_count || c->scope_count || c->occurrence_count ||
-        c->raw_interval_count)
+        !body_graph(f, count, NULL) || c->binding_count != index + 1 ||
+        c->place_count > NL_SEMANTIC_MAX_ENTRIES ||
+        c->value_count > NL_SEMANTIC_MAX_ENTRIES ||
+        c->occurrence_count > NL_SEMANTIC_MAX_ENTRIES || c->region_count ||
+        c->domain_count || c->scope_count || c->raw_interval_count)
         return false;
     bool places[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
     bool values[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
     bool bindings[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
+    bool occurrences[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
+    size_t payloads = 0;
     /* Revalidate EVERY earlier source-issued original in the selected actual
      * checkpoint. Unique coverage + exact counts closes its whole frame
      * before the invariant kernel can index any other place/package. */
@@ -1001,9 +1168,22 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
             if (places[child.place] || values[child.value])
                 return false;
             places[child.place] = values[child.value] = true;
+            const NLOccurrenceId id =
+                c->places[child.place - 1].payload_occurrence;
+            if (id) {
+                /* event_valid already tied these exact IDs to the child. */
+                const NLPlaceId place = c->occurrences[id - 1].payload_place;
+                const NLValueId value = c->places[place - 1].current_value;
+                if (occurrences[id] || places[place] || values[value])
+                    return false;
+                occurrences[id] = places[place] = values[value] = true;
+                ++payloads;
+            }
         }
     }
-    return nl_sem_validate(c) == NL_CHECK_OK;
+    const size_t entries = 5 * (index + 1) + payloads;
+    return c->place_count == entries && c->value_count == entries &&
+           c->occurrence_count == payloads && nl_sem_validate(c) == NL_CHECK_OK;
 }
 bool nl_checked_array4_valid(const NLCheckedFragment *f,
                              const NLArray4Construction *v)
@@ -1041,14 +1221,21 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
           function);
     for (size_t i = 0; i < count; ++i) {
         const NLArray4Construction *p = record_at(f, i, &world);
-        WRITE("    nl_array_%zu nl_local_%zu = {\n"
-              "        { .tag = NL_ARRAY4_NONE },\n"
-              "        { .tag = NL_ARRAY4_NONE },\n"
-              "        { .tag = NL_ARRAY4_NONE },\n"
-              "        { .tag = NL_ARRAY4_NONE }\n"
-              "    };\n"
+        WRITE("    nl_array_%zu nl_local_%zu = {\n", p->array_type, p->symbol);
+        for (size_t e = 0; e < 4; ++e) {
+            const NLSemanticValueView value =
+                world->values[p->elements[e].value - 1];
+            const char *comma = e < 3 ? "," : "";
+            if (value.variant == 1)
+                WRITE("        { .tag = NL_ARRAY4_NONE }%s\n", comma);
+            else
+                WRITE(
+                    "        { .tag = NL_ARRAY4_NONE + 1, .payload = %zu }%s\n",
+                    world->values[value.sum_payload - 1].scalar_value, comma);
+        }
+        WRITE("    };\n"
               "    (void)nl_local_%zu;\n",
-              p->array_type, p->symbol, p->symbol);
+              p->symbol);
     }
     if (operand.original) {
         WRITE("    {\n"

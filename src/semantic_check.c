@@ -668,7 +668,7 @@ static bool ref_compatible(NLSemanticTypeView actual,
 
 static NLCheckedNodeId expression(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId expression_for_parameter(Check *, const NLSyntaxNode *,
-                                                NLTypeId);
+                                                NLTypeId, bool);
 
 static NLCheckedNodeId binding_argument(Check *check, NLSymbolId symbol,
                                         NLTypeId expected, NLSourceSpan span,
@@ -793,7 +793,7 @@ static NLCheckedNodeId argument(Check *check, const NLSyntaxNode *syntax,
         id = binding_argument(check, symbol, expected, node->span,
                               node->data.name);
     } else {
-        id = expression_for_parameter(check, syntax, expected);
+        id = expression_for_parameter(check, syntax, expected, false);
     }
     if (check->terminated)
         return id;
@@ -3001,7 +3001,7 @@ static bool avs_type(const NLSemanticContext *c, NLTypeId type)
 }
 
 static NLCheckedNodeId aggregate(Check *, const NLSyntaxView *);
-static NLCheckedNodeId sum_constructor(Check *, const NLSyntaxView *);
+static NLCheckedNodeId sum_constructor(Check *, const NLSyntaxView *, bool);
 static NLCheckedNodeId array4_constructor(Check *, const NLSyntaxView *);
 static NLCheckedNodeId sum_match(Check *, const NLSyntaxView *);
 static NLCheckedNodeId source_if(Check *, const NLSyntaxView *);
@@ -4059,12 +4059,13 @@ static NLCheckedNodeId array4_read(Check *check, const Array4ReadCheck *active)
 
 static NLCheckedNodeId expression(Check *check, const NLSyntaxNode *syntax)
 {
-    return expression_for_parameter(check, syntax, 0);
+    return expression_for_parameter(check, syntax, 0, false);
 }
 
 static NLCheckedNodeId expression_for_parameter(Check *check,
                                                 const NLSyntaxNode *syntax,
-                                                NLTypeId expected_parameter)
+                                                NLTypeId expected_parameter,
+                                                bool array_element)
 {
     /* Seed before any branch copies Check, so distinct syntactic trials in
      * sibling worlds share the finite source-profile counter. */
@@ -4163,7 +4164,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
     } else if (node->kind == NL_SYNTAX_BLOCK) {
         result = source_block(check, node);
     } else if (node->kind == NL_SYNTAX_SUM_CONSTRUCTOR) {
-        result = sum_constructor(check, node);
+        result = sum_constructor(check, node, array_element);
     } else if (node->kind == NL_SYNTAX_ARRAY4_CONSTRUCTOR) {
         result = array4_constructor(check, node);
     } else if (node->kind == NL_SYNTAX_FIELD_DESIGNATOR) {
@@ -5815,7 +5816,8 @@ static size_t sum_variant(Check *check, NLTypeId type, NLSourceSpan name)
     return 0;
 }
 
-static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s)
+static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s,
+                                       bool array_element)
 {
     NLSemanticContext *c = check->context;
     NLTypeId type = 0;
@@ -5871,7 +5873,7 @@ static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s)
     }
     if (c->types[type - 1].option_target ==
             nl_semantic_core_type(c, NL_TYPE_U8) &&
-        variant != 1) {
+        variant != 1 && !array_element) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, s->span,
              "ARRAY4-OPTION-VARIANT",
              "speculative Option<u8> construction permits only None");
@@ -5951,8 +5953,20 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
         return 0;
     const NLSyntaxNode *element = s->data.array4.elements;
     NLCheckedNodeId previous = 0;
+    bool has_some = false;
     for (size_t i = 0; i < 4; ++i) {
-        NLCheckedNodeId child = expression(check, element);
+        const NLSyntaxView *syntax = nl_syntax_node_view(element);
+        const NLSyntaxView *qualifier =
+            syntax->kind == NL_SYNTAX_SUM_CONSTRUCTOR
+                ? nl_syntax_node_view(syntax->data.constructor.type)
+                : NULL;
+        /* Only an immediate qualified leaf gets the Array construction
+         * context. The operand itself goes through ordinary expression CHECK.
+         */
+        const bool direct_option =
+            qualifier && qualifier->kind == NL_SYNTAX_OPTION_U8;
+        NLCheckedNodeId child =
+            expression_for_parameter(check, element, 0, direct_option);
         if (!child)
             return 0;
         const NLValueId value = one_result(check, child);
@@ -5962,12 +5976,24 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
                  "initializer must have exact Option<u8> type");
             return 0;
         }
-        if (view(check, child)->kind != NL_CHECKED_SUM_CONSTRUCTOR ||
-            c->values[value - 1].variant != 1) {
+        if (!direct_option ||
+            view(check, child)->kind != NL_CHECKED_SUM_CONSTRUCTOR) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, child)->span,
                  "ARRAY4-ELEMENT-CONSTRUCTOR",
-                 "each initializer must construct typed None");
+                 "each initializer must directly construct Option<u8>");
             return 0;
+        }
+        if (c->values[value - 1].variant == 2) {
+            const NLSyntaxView *payload =
+                nl_syntax_node_view(syntax->data.constructor.arguments);
+            if (has_some || !payload || payload->kind != NL_SYNTAX_U8_LITERAL) {
+                fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
+                     "ARRAY4-SOME-INITIALIZER",
+                     "Array4 permits at most one Some with an immediate u8 "
+                     "literal in each constructor");
+                return 0;
+            }
+            has_some = true;
         }
         package.fields[i] = value;
         if (previous)
@@ -11809,6 +11835,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     if (name == NULL)
         return 0;
     const size_t bindings = c->binding_count, scopes = c->scope_count;
+    const size_t places = c->place_count, values = c->value_count;
     const NLTypeId ref_type = compound(check, NL_TYPE_REF, root.type,
                                        s->data.loan.access, false, s->span);
     NLScopeId scope = 0;
@@ -11895,6 +11922,30 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     for (size_t i = scopes; i < c->scope_count; ++i)
         c->scopes[i].active = false;
     const NLCheckedNodeView result = *view(check, body);
+    if (array_loan && !check->definition) {
+        const NLSemanticContext *read_world =
+            check->artifact->array4_read_world;
+        if (!read_world) {
+            (void)host(check, NL_CHECK_INTERNAL_ERROR, s->span);
+            id = 0;
+            goto cleanup;
+        }
+        /* Compare the constructed originals and their occurrences after
+         * closing the loan, before the enclosing block ends them. The view
+         * excludes only the loan's new scope and temporaries. */
+        NLSemanticContext original = *read_world;
+        original.binding_count = bindings;
+        original.scope_count = scopes;
+        original.place_count = places;
+        original.value_count = values;
+        if (!nl_node_unit_arm_frame(&original, c, 0, &result)) {
+            fail(check, NL_CHECK_INTERNAL_ERROR, s->span, "ARRAY4-LOAN-FRAME",
+                 "Array4 read must preserve the original and each current "
+                 "child");
+            id = 0;
+            goto cleanup;
+        }
+    }
     view(check, id)->initializer = body;
     view(check, id)->type = result.type;
     view(check, id)->result_count = result.result_count;

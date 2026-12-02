@@ -60,12 +60,43 @@ def execute(root, cc, name, text, expect, sanitizer, observation=False):
     return records
 
 
+def check_present_constructor(compilers, file, cc, sanitizer):
+    emitted = []
+    for driver in compilers:
+        check = run([driver, '--check', str(file)])
+        require(check.returncode == 0 and not (check.stdout or check.stderr),
+                f'constructor-only Some CHECK failed: {check}')
+        c = run([driver, str(file)])
+        require(c.returncode == 0 and c.stdout and not c.stderr,
+                f'constructor-only Some C17 failed: {c}')
+        emitted.append(c.stdout)
+    require(emitted[0] == emitted[1], 'ordinary and opt-in Some C17 differ')
+    with tempfile.TemporaryDirectory(prefix='p534-some-') as tmp:
+        native = execute(Path(tmp), cc, 'present', emitted[0], True, sanitizer)
+    print(json.dumps({'case': 'constructor_only_some', 'fixture': file.name,
+                      'check': 0, 'c17': 0, 'plain_native': native}))
+
+
+def check_refusal(compilers, semantic_gate, file, diagnostic, digest):
+    for driver in compilers:
+        for args in (['--check'], []):
+            neg = run([driver, *args, str(file)])
+            require(neg.returncode == 3 and not neg.stdout and diagnostic in neg.stderr,
+                    f'{file.stem} wrong semantic refusal {neg}')
+    rejection = run([semantic_gate, 'reject', str(file)])
+    require(rejection.returncode == 0 and
+            f'phase=registration code={diagnostic} rollback=PASS artifact=NULL' in rejection.stdout,
+            f'{file.stem} not a semantic negative {rejection}')
+    print(json.dumps({'case': file.stem, 'sha256': digest, 'parser': 0,
+                      'check': 3, 'diagnostic': diagnostic, 'rollback': rejection.stdout.strip()}))
+
+
 def main():
     compiler, regular, probe, semantic_gate, cc, directory, sanitizer=sys.argv[1:]
     directory=Path(directory); manifest=json.loads((directory/'frozen.json').read_text())
+    compilers = (regular, compiler)
     expected={'arity3':'ARRAY4-INITIALIZER-ARITY','arity5':'ARRAY4-INITIALIZER-ARITY',
-              'wrong_type':'ARRAY4-ELEMENT-TYPE','payloadless_some':'P6-CONSTRUCTOR-SHAPE',
-              'wrong_variant':'ARRAY4-OPTION-VARIANT'}
+              'wrong_type':'ARRAY4-ELEMENT-TYPE','payloadless_some':'P6-CONSTRUCTOR-SHAPE'}
     source=directory/'original.nl'
     c=run([compiler,str(source)]); check=run([compiler,'--check',str(source)])
     require(c.returncode==0 and not c.stderr and check.returncode==0 and not check.stdout and not check.stderr, 'original source not accepted')
@@ -90,17 +121,22 @@ def main():
     for name,case in manifest['cases'].items():
         file=directory/(name+'.nl')
         require(hashlib.sha256(file.read_bytes()).hexdigest()==case['sha256'],'frozen source changed')
-        default=run([regular,'--check',str(file)])
-        expected_regular = run([compiler,'--check',str(file)])
-        require(default.returncode==expected_regular.returncode and not default.stdout,'P791 ordinary direct-constructor CHECK differs from historical opt-in')
-        if name=='original': continue
-        for args in [['--check'],[]]:
-            neg=run([compiler,*args,str(file)])
-            require(neg.returncode==3 and not neg.stdout and expected[name] in neg.stderr,f'{name} wrong semantic refusal {neg}')
-        rejection=run([semantic_gate,'reject',str(file)])
-        require(rejection.returncode==0 and 'phase=registration' in rejection.stdout and 'rollback=PASS artifact=NULL' in rejection.stdout, f'{name} not a semantic negative {rejection}')
-        print(json.dumps({'case':name,'sha256':case['sha256'],'parser':0,'check':3,'diagnostic':neg.stderr,'rollback':rejection.stdout.strip()}))
-    print('P534 SPECULATIVE SOURCE/OWNED/C17/NATIVE original Option Array4 PASS; no indexing/Ring/product claim')
+        if name == 'original':
+            default = run([regular, '--check', str(file)])
+            require(default.returncode == 0 and not (default.stdout or default.stderr),
+                    f'ordinary all-None CHECK failed: {default}')
+        elif name == 'wrong_variant':
+            # The frozen P534 oracle records the old all-None source restriction.
+            # Draft17.43 §17.32.6 selects this exact constructor-only source.
+            check_present_constructor(compilers, file, cc, sanitizer)
+        else:
+            check_refusal(compilers, semantic_gate, file, expected[name], case['sha256'])
+    for name, diagnostic in [('unknown_variant', 'P6-UNKNOWN-VARIANT'),
+                             ('two_some', 'ARRAY4-SOME-INITIALIZER')]:
+        file = directory / (name + '.nl')
+        check_refusal(compilers, semantic_gate, file, diagnostic,
+                      hashlib.sha256(file.read_bytes()).hexdigest())
+    print('P534 Option Array4 all-None and constructor-only Some PASS')
 
 
 if __name__=='__main__':
