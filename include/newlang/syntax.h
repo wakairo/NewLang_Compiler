@@ -58,7 +58,8 @@ typedef enum {
     NL_SYNTAX_USIZE_DIVISION,       /* C1247: one flat name / usize literal */
     NL_SYNTAX_USIZE_REMAINDER,      /* C1274: one flat name % usize literal */
     NL_SYNTAX_USIZE_MULTIPLICATION, /* one flat * of quantity atoms */
-    NL_SYNTAX_ADDR_INEQUALITY       /* one flat !=, data.equality atoms */
+    NL_SYNTAX_ADDR_INEQUALITY, /* flat !=; operand types select comparison */
+    NL_SYNTAX_USIZE_ORDERING   /* flat <=, >, >=; data.equality atoms */
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */

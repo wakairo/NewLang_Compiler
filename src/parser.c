@@ -106,6 +106,14 @@ static bool address_inequality(NLParser *parser)
     return parser->local_address_body && punct(parser, '!');
 }
 
+static bool flat_operator(NLParser *parser)
+{
+    return punct(parser, '=') || address_inequality(parser) ||
+           punct(parser, '<') || punct(parser, '>') || punct(parser, '+') ||
+           punct(parser, '-') || punct(parser, '*') || punct(parser, '/') ||
+           punct(parser, '%');
+}
+
 static void consume(NLParser *parser)
 {
     parser->have_token = false;
@@ -1485,10 +1493,7 @@ ordinary_name:
     }
     if (peek(parser) && expression_extension(parser) && !punct(parser, ';') &&
         !punct(parser, '=') &&
-        !(flat_atom &&
-          (address_inequality(parser) || punct(parser, '+') ||
-           punct(parser, '-') || punct(parser, '*') || punct(parser, '<') ||
-           punct(parser, '/') || punct(parser, '%')) &&
+        !(flat_atom && flat_operator(parser) &&
           result->view.kind == NL_SYNTAX_EXPR_NAME) &&
         !(parser->match_scrutinee && punct(parser, '{'))) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
@@ -1512,24 +1517,23 @@ static bool equality_operand(const NLSyntaxNode *operand)
 static NLSyntaxNode *source_expression(NLParser *parser)
 {
     NLSyntaxNode *left = source_primary(parser, true);
-    if (left == NULL ||
-        (!punct(parser, '=') && !address_inequality(parser) &&
-         !punct(parser, '+') && !punct(parser, '-') && !punct(parser, '*') &&
-         !punct(parser, '<') && !punct(parser, '/') && !punct(parser, '%')))
+    if (left == NULL || !flat_operator(parser))
         return left;
+    const bool equality = punct(parser, '=');
     const bool inequality = address_inequality(parser);
     const bool addition = punct(parser, '+');
     const bool subtraction = punct(parser, '-');
     const bool multiplication = punct(parser, '*');
     const bool less = punct(parser, '<');
+    const bool greater = punct(parser, '>');
     const bool division = punct(parser, '/');
     const bool remainder = punct(parser, '%');
-    const bool single = addition || subtraction || multiplication || less ||
-                        division || remainder;
     const NLSourceSpan first = parser->token.span;
     consume(parser);
-    if (!single && (!punct(parser, '=') ||
-                    parser->token.span.start_byte != first.end_byte)) {
+    const bool suffix = (equality || inequality || less || greater) &&
+                        punct(parser, '=') &&
+                        parser->token.span.start_byte == first.end_byte;
+    if ((equality || inequality) && !suffix) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, first,
              "P5-EXPRESSION-UNSUPPORTED",
              inequality ? "expected one contiguous != operator"
@@ -1537,10 +1541,11 @@ static NLSyntaxNode *source_expression(NLParser *parser)
         return NULL;
     }
     const NLSourceSpan operator_span = {first.start_byte,
-                                        single ? first.end_byte
-                                               : parser->token.span.end_byte};
-    if (!single)
+                                        suffix ? parser->token.span.end_byte
+                                               : first.end_byte};
+    if (suffix)
         consume(parser);
+    const bool ordering = greater || (less && suffix);
     NLSyntaxNode *right = source_primary(parser, true);
     if (right == NULL)
         return NULL;
@@ -1548,15 +1553,14 @@ static NLSyntaxNode *source_expression(NLParser *parser)
         ((division || remainder) &&
          (left->view.kind != NL_SYNTAX_EXPR_NAME ||
           right->view.kind != NL_SYNTAX_USIZE_LITERAL)) ||
-        (punct(parser, '=') || address_inequality(parser) ||
-         punct(parser, '+') || punct(parser, '-') || punct(parser, '*') ||
-         punct(parser, '<') || punct(parser, '/') || punct(parser, '%'))) {
+        flat_operator(parser)) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, operator_span,
              remainder        ? "USIZE-REMAINDER-SOURCE-PRECISION"
              : division       ? "USIZE-DIVISION-SOURCE-PRECISION"
              : subtraction    ? "USIZE-SUBTRACTION-SOURCE-PRECISION"
              : multiplication ? "USIZE-MULTIPLICATION-SOURCE-PRECISION"
              : addition       ? "USIZE-ADDITION-SOURCE-PRECISION"
+             : ordering       ? "USIZE-COMPARISON-SOURCE-PRECISION"
              : less           ? "USIZE-LESS-THAN-SOURCE-PRECISION"
              : inequality     ? "ADDR-INEQUALITY-SOURCE-PRECISION"
                               : "USIZE-EQUALITY-SOURCE-PRECISION",
@@ -1571,6 +1575,7 @@ static NLSyntaxNode *source_expression(NLParser *parser)
         : subtraction    ? NL_SYNTAX_USIZE_SUBTRACTION
         : multiplication ? NL_SYNTAX_USIZE_MULTIPLICATION
         : addition       ? NL_SYNTAX_USIZE_ADDITION
+        : ordering       ? NL_SYNTAX_USIZE_ORDERING
         : less           ? NL_SYNTAX_USIZE_LESS_THAN
         : inequality     ? NL_SYNTAX_ADDR_INEQUALITY
                          : NL_SYNTAX_USIZE_EQUALITY,
