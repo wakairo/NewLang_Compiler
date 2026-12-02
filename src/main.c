@@ -108,6 +108,8 @@ static V0Function *v0_find_function(V0Program *program, size_t function)
 static bool current_helper_selection(const NLLinearBreakView *, V0Program *);
 static bool current_copy_selection(const NLCheckedFragment *, NLCheckedNodeId,
                                    V0Program *);
+static bool v0_validate_call(const NLCheckedFragment *, NLCheckedNodeId,
+                             V0Program *);
 
 /* Follow actual source Copy bindings in one owner. No value bits or spelling
  * identify an origin, and no caller/callee node-ID namespaces are merged. */
@@ -513,6 +515,8 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
                                     : a.scalar_value == b.scalar_value;
             return expected == (size_t)truth;
         }
+        if (v->kind == NL_CHECKED_REGISTERED_CALL)
+            return v0_validate_call(f, id, p);
         if (v->kind != NL_CHECKED_IDENTIFIER || v->symbol == 0 ||
             v->value_use != NL_VALUE_COPIED)
             return false;
@@ -560,9 +564,6 @@ static bool boolean_scalar(const NLCheckedFragment *f, NLCheckedNodeId id,
 /* One pure, two-normal-u8 IF expression. This is a driver proof consumer,
  * not an effect/CFG join or permission to lower original-object mutation. */
 #include "scalar_view_internal.h"
-
-static bool v0_validate_call(const NLCheckedFragment *, NLCheckedNodeId,
-                             V0Program *);
 
 /* Root-local u8 Copy origins, optionally through an authenticated Copy call.
  * Unknown results must lead back to THIS source IF, not a cached constant. */
@@ -1259,8 +1260,6 @@ static bool emit_quantity_bool(FILE *stream, const NLCheckedFragment *f,
 }
 
 static bool v0_validate_node(const NLCheckedFragment *, NLCheckedNodeId,
-                             V0Program *);
-static bool v0_validate_call(const NLCheckedFragment *, NLCheckedNodeId,
                              V0Program *);
 
 /* Bounded capability lowering is authorized by completed checked loans.
@@ -2767,16 +2766,73 @@ static bool v1_bound_readonly_call(const NLCheckedFragment *caller,
            v0_validate_call(body, bound_call, p);
 }
 
-/* Finite scalar callee: Copy locals and a scalar tail/return. One authenticated
- * leaf call can supply a tail directly or a returned field Copy through a local
- * binding. The existing dispatch limits the depth to two scalar frames. */
+static bool v1_copy_body_value(const NLCheckedFragment *f, NLCheckedNodeId id,
+                               V0Program *p, NLTypeId type)
+{
+    if (type == p->u8)
+        return v1_scalar(f, id, p);
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLCheckedNodeView *use = nl_checked_node_view(f, id);
+    NLSemanticValueView actual, original;
+    if (!address_name(use, type) || !predicate_value(f, use, &actual) ||
+        actual.scalar_value > 1)
+        return false;
+    if (use->symbol != p->formal)
+        return widening_copy_initializer(f, id, type) != 0;
+    const NLBindingEntry *formal = &c->bindings[p->formal - 1];
+    return predicate_name(f, use->name, formal->name) &&
+           nl_semantic_value_view(c, formal->view.value, &original) &&
+           copy_if_plain(original, type) &&
+           actual.scalar_known == original.scalar_known &&
+           actual.scalar_value == original.scalar_value;
+}
+
+/* The registered body already retains parsed Return syntax, including the
+ * Copy operand after any lexer trivia. Match it to this checked exit. */
+static bool v1_bool_return_source(const NLCheckedFragment *f,
+                                  const NLCheckedNodeView *root,
+                                  const NLCheckedNodeView *ret,
+                                  const NLCheckedNodeView *value)
+{
+    const NLSyntaxTree *tree = f->body_owner ? f->body_owner->syntax : NULL;
+    if (!tree || nl_syntax_tree_source(tree) != nl_checked_source(f))
+        return false;
+    const NLSyntaxView *block = nl_syntax_node_view(nl_syntax_tree_root(tree));
+    if (!block || block->kind != NL_SYNTAX_BLOCK ||
+        block->data.block.item_count < root->item_count ||
+        block->span.start_byte != root->span.start_byte ||
+        block->span.end_byte != root->span.end_byte)
+        return false;
+    const NLSyntaxNode *last = block->data.block.items;
+    for (size_t i = 1; last && i < root->item_count; ++i)
+        last = nl_syntax_next_argument(last);
+    const NLSyntaxView *source = nl_syntax_node_view(last);
+    /* The checked edge ends at this Return. Lexical items and the tail after
+     * it are unreachable, so they cannot extend the checked prefix. */
+    if (!source || source->kind != NL_SYNTAX_RETURN ||
+        source->span.start_byte != ret->span.start_byte ||
+        source->span.end_byte != ret->span.end_byte)
+        return false;
+    const NLSyntaxView *operand =
+        nl_syntax_node_view(source->data.statement.expression);
+    return operand && operand->kind == NL_SYNTAX_EXPR_NAME &&
+           operand->span.start_byte == value->span.start_byte &&
+           operand->span.end_byte == value->span.end_byte &&
+           operand->data.name.start_byte == value->name.start_byte &&
+           operand->data.name.end_byte == value->name.end_byte;
+}
+
+/* A straight-line scalar body may forward one authenticated call's result.
+ * The scalar invocation dispatcher bounds the depth to a relay and a leaf. */
 static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
-                         NLCheckedNodeId *result,
+                         NLTypeId type, NLCheckedNodeId *result,
                          const NLCheckedFragment *caller,
                          NLCheckedNodeId invocation)
 {
     const NLCheckedNodeView *root = nl_checked_node_view(f, nl_checked_root(f));
-    if (root == NULL || root->kind != NL_CHECKED_BLOCK)
+    const bool boolean = type != p->u8;
+    if (root == NULL || root->kind != NL_CHECKED_BLOCK ||
+        (boolean && (f->arm_count || f->body_count > 1)))
         return false;
     NLCheckedNodeId last = 0, bound_call = 0;
     size_t count = 0;
@@ -2789,22 +2845,24 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
                 nl_checked_node_view(f, v->first_argument);
             if (v->argument_count != 1 || r == NULL ||
                 r->kind != NL_CHECKED_RECEIVER || r->next_argument != 0 ||
-                r->type != p->u8 || r->symbol != v->symbol)
+                r->type != type || r->symbol != v->symbol)
                 return false;
-            if (!v1_scalar(f, v->initializer, p)) {
+            if (!v1_copy_body_value(f, v->initializer, p, type)) {
                 const NLCheckedNodeView *init =
                     nl_checked_node_view(f, v->initializer);
                 if (bound_call || !init ||
-                    init->kind != NL_CHECKED_REGISTERED_CALL)
+                    init->kind != NL_CHECKED_REGISTERED_CALL ||
+                    (boolean && init->type != type))
                     return false;
                 bound_call = v->initializer;
             }
         } else if (v->kind == NL_CHECKED_STATEMENT) {
-            if (!v1_scalar(f, v->initializer, p))
+            if (!v1_copy_body_value(f, v->initializer, p, type))
                 return false;
         } else if (v->kind == NL_CHECKED_RETURN) {
             if (v->next_item != 0 || !v->terminates ||
-                v->returned.type != p->u8 || !v1_scalar(f, v->initializer, p))
+                v->returned.type != type ||
+                !v1_copy_body_value(f, v->initializer, p, type))
                 return false;
         } else {
             return false;
@@ -2823,15 +2881,18 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
             return false;
         *result = v->initializer;
         const NLCheckedNodeView *r = nl_checked_node_view(f, *result);
-        if (v->returned.value != r->results[0].value)
+        if (v->returned.value != r->results[0].value ||
+            (boolean &&
+             (!predicate_return_exit(f, v, r, 0, f->function_target) ||
+              !v1_bool_return_source(f, root, v, r))))
             return false;
     } else {
         *result = root->tail;
         const NLCheckedNodeView *tail = nl_checked_node_view(f, *result);
-        if (nl_control_exits_count(exits) || root->type != p->u8 ||
-            root->result_count != 1 || root->results[0].type != p->u8 ||
-            !tail ||
-            (!v1_scalar(f, *result, p) &&
+        if (nl_control_exits_count(exits) || root->type != type ||
+            root->result_count != 1 || root->results[0].type != type || !tail ||
+            (boolean && tail->type != type) ||
+            (!v1_copy_body_value(f, *result, p, type) &&
              (bound_call || p->scalar_depth != 1 ||
               tail->kind != NL_CHECKED_REGISTERED_CALL ||
               !v0_validate_call(f, *result, p))) ||
@@ -2839,8 +2900,10 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
             return false;
     }
     return !bound_call ||
-           (v1_named_copy_source(f, *result, p->u8) == bound_call &&
-            v1_bound_readonly_call(caller, invocation, f, bound_call, p));
+           (v1_named_copy_source(f, *result, type) == bound_call &&
+            (boolean ? v0_validate_call(f, bound_call, p)
+                     : v1_bound_readonly_call(caller, invocation, f, bound_call,
+                                              p)));
 }
 
 /* A nested write-u8 call already retains the complete CHECK-issued caller
@@ -3033,6 +3096,51 @@ static bool octet_decoder_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     return v0_record_function(p, &fn);
 }
 
+static bool v1_bool_call(const NLCheckedFragment *f, NLCheckedNodeId id,
+                         const NLCheckedFragment *body, V0Program *p)
+{
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_BOOL);
+    if (!body || p->scalar_depth >= 2 || !bool_root_value(f, id))
+        return false;
+    const NLSymbolId formal =
+        nl_scalar_invocation_formal_at(f, id, c, type, type);
+    if (!formal)
+        return false;
+    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    const NLCheckedNodeId actual = call->first_argument;
+    if (p->scalar_depth) {
+        if (p->formal_body != f || !v1_copy_body_value(f, actual, p, type))
+            return false;
+    } else {
+        const NLCheckedNodeId origin = v1_named_copy_source(f, actual, type);
+        const NLCheckedNodeView *source = nl_checked_node_view(f, origin);
+        if (!widening_unit_entry(f, p) || origin == actual || !source ||
+            (source->kind != NL_CHECKED_USIZE_EQUALITY &&
+             source->kind != NL_CHECKED_USIZE_LESS_THAN) ||
+            !boolean_scalar(f, origin, p))
+            return false;
+    }
+    const NLCheckedFragment *saved_body = p->formal_body;
+    const NLSymbolId saved_formal = p->formal;
+    p->formal_body = body;
+    p->formal = formal;
+    ++p->scalar_depth;
+    NLCheckedNodeId returned = 0;
+    const bool valid =
+        v1_copy_body(body, p, type, &returned, f, id) &&
+        call->results[0].value ==
+            nl_checked_node_view(body, returned)->results[0].value;
+    --p->scalar_depth;
+    p->formal = saved_formal;
+    p->formal_body = saved_body;
+    const V0Function function = {.function = call->function,
+                                 .body = body,
+                                 .result = type,
+                                 .parameter = formal};
+    return valid && v0_record_function(p, &function);
+}
+
 static bool v0_validate_call(const NLCheckedFragment *fragment,
                              NLCheckedNodeId id, V0Program *program)
 {
@@ -3053,6 +3161,9 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
         !call->body_backed || call->owner_call.definition.definition_checked ||
         call->terminates)
         return false;
+    if (call->type ==
+        nl_semantic_core_type(nl_checked_context(fragment), NL_TYPE_BOOL))
+        return v1_bool_call(fragment, id, retained, program);
     if (predicate_call(fragment, id, program))
         return true;
     const NLCheckedNodeView *actual =
@@ -3124,7 +3235,8 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
                         nl_checked_node_view(body, returned)->results[0].value;
         } else {
             valid = !temporal &&
-                    v1_copy_body(body, program, &returned, fragment, id) &&
+                    v1_copy_body(body, program, program->u8, &returned,
+                                 fragment, id) &&
                     call->results[0].value ==
                         nl_checked_node_view(body, returned)->results[0].value;
         }
@@ -4297,15 +4409,20 @@ static NLCheckStatus gate_symbol_written(const NLCheckedFragment *f,
     return NL_CHECK_OK;
 }
 
+static const char *v1_c_scalar_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (type == nl_semantic_core_type(c, NL_TYPE_BOOL))
+        return "_Bool";
+    return type == nl_semantic_core_type(c, NL_TYPE_USIZE) ? "size_t"
+                                                           : "uint8_t";
+}
+
 static bool v1_emit_call(FILE *stream, const NLCheckedFragment *f,
                          NLCheckedNodeId id, size_t depth)
 {
     const NLCheckedNodeView *v = nl_checked_node_view(f, id);
     const bool scalar = v->result_count == 1;
-    const char *type =
-        v->type == nl_semantic_core_type(nl_checked_context(f), NL_TYPE_USIZE)
-            ? "size_t"
-            : "uint8_t";
+    const char *type = v1_c_scalar_type(nl_checked_context(f), v->type);
     if (!v0_indent(stream, depth) ||
         (scalar ? fprintf(stream, "const %s nl_call_%zu = nl_fn_%zu(", type, id,
                           v->function)
@@ -5154,20 +5271,18 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
                 !emit_address_data(stream, fragment, initializer))
                 return false;
         } else if (initializer->type ==
-                   nl_semantic_core_type(nl_checked_context(fragment),
-                                         NL_TYPE_USIZE)) {
-            if (fprintf(stream, "const size_t nl_local_%zu = ", view->symbol) <
-                    0 ||
+                       nl_semantic_core_type(nl_checked_context(fragment),
+                                             NL_TYPE_USIZE) ||
+                   initializer->type ==
+                       nl_semantic_core_type(nl_checked_context(fragment),
+                                             NL_TYPE_BOOL)) {
+            const char *type = v1_c_scalar_type(nl_checked_context(fragment),
+                                                initializer->type);
+            if (fprintf(stream, "const %s nl_local_%zu = ", type,
+                        view->symbol) < 0 ||
                 (initializer->kind == NL_CHECKED_REGISTERED_CALL
                      ? fprintf(stream, "nl_call_%zu", view->initializer) < 0
                      : !emit_quantity_bool(stream, fragment, initializer)))
-                return false;
-        } else if (initializer->type ==
-                   nl_semantic_core_type(nl_checked_context(fragment),
-                                         NL_TYPE_BOOL)) {
-            if (fprintf(stream, "const _Bool nl_local_%zu = ", view->symbol) <
-                    0 ||
-                !emit_quantity_bool(stream, fragment, initializer))
                 return false;
         } else if ((initializer->kind == NL_CHECKED_LOAN_HEADER &&
                     initializer->loan.access == NL_ACCESS_READ) ||
@@ -5456,14 +5571,18 @@ static bool v0_emit_signature(FILE *stream, const V0Function *fn, NLTypeId u8)
                        fn->ref_parameter, fn->parameter) >= 0;
     if (fn->parameter != 0) {
         const NLSemanticContext *c = nl_checked_context(fn->body);
+        const bool boolean =
+            fn->result == nl_semantic_core_type(c, NL_TYPE_BOOL);
         const char *result =
-            fn->result == u8                                        ? "uint8_t"
-            : fn->result == nl_semantic_core_type(c, NL_TYPE_USIZE) ? "size_t"
-                                                                    : "void";
+            boolean || fn->result == u8 ||
+                    fn->result == nl_semantic_core_type(c, NL_TYPE_USIZE)
+                ? v1_c_scalar_type(c, fn->result)
+                : "void";
+        const char *parameter = boolean                  ? "_Bool"
+                                : fn->quantity_parameter ? "size_t"
+                                                         : "uint8_t";
         return fprintf(stream, "static %s nl_fn_%zu(%s nl_local_%zu)", result,
-                       fn->function,
-                       fn->quantity_parameter ? "size_t" : "uint8_t",
-                       fn->parameter) >= 0;
+                       fn->function, parameter, fn->parameter) >= 0;
     }
     return fprintf(stream,
                    fn->result == u8 ? "static uint8_t nl_fn_%zu(void)"

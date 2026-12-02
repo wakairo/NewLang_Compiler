@@ -100,13 +100,12 @@ predicate_arm_value(const NLCheckedFragment *arm)
                  : NULL;
 }
 
-static bool predicate_return(const NLCheckedFragment *owner,
-                             const NLCheckedNodeView *ret, size_t ordinal,
-                             const NLControlTarget *target)
+static bool predicate_return_exit(const NLCheckedFragment *owner,
+                                  const NLCheckedNodeView *ret,
+                                  const NLCheckedNodeView *value,
+                                  size_t ordinal, const NLControlTarget *target)
 {
     const NLControlExitView *x = nl_control_exit_view(owner->exits, ordinal);
-    const NLCheckedNodeView *value =
-        ret ? nl_checked_node_view(owner, ret->initializer) : NULL;
     return ret && value && ret->kind == NL_CHECKED_RETURN && ret->terminates &&
            !ret->result_count && !ret->next_item &&
            ret->returned.type == value->type &&
@@ -114,7 +113,16 @@ static bool predicate_return(const NLCheckedFragment *owner,
            x->kind == NL_EXIT_RETURN && x->target == target && x->count == 1 &&
            !x->source_owner && !x->source_node && !x->source_target &&
            x->values[0].type == ret->returned.type &&
-           x->values[0].value == ret->returned.value &&
+           x->values[0].value == ret->returned.value;
+}
+
+static bool predicate_return(const NLCheckedFragment *owner,
+                             const NLCheckedNodeView *ret, size_t ordinal,
+                             const NLControlTarget *target)
+{
+    const NLCheckedNodeView *value =
+        ret ? nl_checked_node_view(owner, ret->initializer) : NULL;
+    return predicate_return_exit(owner, ret, value, ordinal, target) &&
            copy_if_gap(owner->source, ret->span.start_byte,
                        value->span.start_byte, "return");
 }
