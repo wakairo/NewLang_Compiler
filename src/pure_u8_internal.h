@@ -127,6 +127,50 @@ static bool predicate_return(const NLCheckedFragment *owner,
                        value->span.start_byte, "return");
 }
 
+/* The registered body retains the Return and its operand after lexer trivia.
+ * The checked block covers the reached prefix, which can end before a parsed
+ * item or tail after the Return. */
+static bool bool_return_matches_source(const NLCheckedFragment *f,
+                                       const NLCheckedNodeView *root,
+                                       const NLCheckedNodeView *ret,
+                                       const NLCheckedNodeView *value)
+{
+    const NLSyntaxTree *tree = f->body_owner ? f->body_owner->syntax : NULL;
+    if (!tree || nl_syntax_tree_source(tree) != nl_checked_source(f))
+        return false;
+    const NLSyntaxView *block = nl_syntax_node_view(nl_syntax_tree_root(tree));
+    if (!block || block->kind != NL_SYNTAX_BLOCK || !root->item_count ||
+        block->data.block.item_count < root->item_count ||
+        block->span.start_byte != root->span.start_byte ||
+        block->span.end_byte != root->span.end_byte)
+        return false;
+    const NLSyntaxNode *last = block->data.block.items;
+    for (size_t i = 1; last && i < root->item_count; ++i)
+        last = nl_syntax_next_argument(last);
+    const NLSyntaxView *source = nl_syntax_node_view(last);
+    if (!source || source->kind != NL_SYNTAX_RETURN ||
+        source->span.start_byte != ret->span.start_byte ||
+        source->span.end_byte != ret->span.end_byte)
+        return false;
+    const NLSyntaxView *operand =
+        nl_syntax_node_view(source->data.statement.expression);
+    if (!operand || operand->span.start_byte != value->span.start_byte ||
+        operand->span.end_byte != value->span.end_byte)
+        return false;
+    if (value->kind == NL_CHECKED_IDENTIFIER)
+        return operand->kind == NL_SYNTAX_EXPR_NAME &&
+               operand->data.name.start_byte == value->name.start_byte &&
+               operand->data.name.end_byte == value->name.end_byte;
+    return ((value->kind == NL_CHECKED_USIZE_EQUALITY &&
+             operand->kind == NL_SYNTAX_USIZE_EQUALITY) ||
+            (value->kind == NL_CHECKED_USIZE_LESS_THAN &&
+             operand->kind == NL_SYNTAX_USIZE_LESS_THAN)) &&
+           operand->data.equality.operator_span.start_byte ==
+               value->name.start_byte &&
+           operand->data.equality.operator_span.end_byte ==
+               value->name.end_byte;
+}
+
 /* Same scalar/source walk in a genuine fork. Prefix declarations belong to
  * the original body, while actual copied values belong to this arm world. */
 static bool predicate_selection_arm(PredicateWalk *w,
@@ -688,6 +732,8 @@ static bool nl_scalar_formals_at(const NLCheckedFragment *f, NLSymbolId formal,
     if (!root || root->kind != NL_CHECKED_BLOCK ||
         nl_checked_node_count(f) > NL_PARSER_MAX_NODES)
         return false;
+    const bool computed_bool = !readonly_u8 && !incoming &&
+                               parameter == w.quantity && result == w.boolean;
     size_t items = 0;
     NLCheckedNodeId returned = 0, final_return = 0;
     for (NLCheckedNodeId id = root->first_item; id;) {
@@ -704,11 +750,12 @@ static bool nl_scalar_formals_at(const NLCheckedFragment *f, NLSymbolId formal,
         } else if (n->kind == NL_CHECKED_RETURN && !readonly_u8 && !incoming) {
             const NLCheckedNodeView *value =
                 nl_checked_node_view(f, n->initializer);
-            if (n->next_item || !n->terminates || !value || value->type != u8 ||
-                n->returned.type != u8 ||
+            if (n->next_item || !n->terminates || !value ||
+                value->type != result || n->returned.type != result ||
                 n->returned.value != value->results[0].value ||
-                !copy_if_gap(nl_checked_source(f), n->span.start_byte,
-                             value->span.start_byte, "return") ||
+                (!computed_bool &&
+                 !copy_if_gap(nl_checked_source(f), n->span.start_byte,
+                              value->span.start_byte, "return")) ||
                 !predicate_scalar(&w, n->initializer))
                 return false;
             returned = n->initializer;
@@ -725,13 +772,32 @@ static bool nl_scalar_formals_at(const NLCheckedFragment *f, NLSymbolId formal,
         if (!tail || !predicate_scalar(&w, root->tail))
             return false;
     }
-    if (readonly_u8) {
+    if (readonly_u8 || result == w.boolean) {
         if (w.selections || f->arm_count || f->body_count ||
-            nl_control_exits_count(f->exits) || root->terminates ||
-            w.allow_widening != w.widened || root->type != result ||
-            tail->type != result || root->result_count != 1 ||
-            root->results[0].type != result ||
-            root->results[0].value != tail->results[0].value)
+            w.allow_widening != w.widened)
+            return false;
+        const size_t exits = nl_control_exits_count(f->exits);
+        if (returned) {
+            const NLCheckedNodeView *ret =
+                nl_checked_node_view(f, final_return);
+            if (!root->terminates || root->tail || root->result_count ||
+                root->returned.type != result ||
+                root->returned.value != ret->returned.value || exits != 1)
+                return false;
+            if (computed_bool) {
+                const NLCheckedNodeView *value =
+                    nl_checked_node_view(f, returned);
+                if (!predicate_return_exit(f, ret, value, 0,
+                                           f->function_target) ||
+                    !bool_return_matches_source(f, root, ret, value))
+                    return false;
+            } else if (!predicate_return(f, ret, 0, f->function_target)) {
+                return false;
+            }
+        } else if (exits || root->terminates || root->type != result ||
+                   tail->type != result || root->result_count != 1 ||
+                   root->results[0].type != result ||
+                   root->results[0].value != tail->results[0].value)
             return false;
         for (size_t i = 0; i < nl_checked_node_count(f); ++i)
             if (!w.seen[i])
