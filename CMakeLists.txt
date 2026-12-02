@@ -468,7 +468,11 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_current_v2.py"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1117-current"
         COMMAND_ERROR_IS_FATAL ANY)
-    add_executable(p603_comparison_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p603_current.c")
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_current_v3.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/p1117-current"
+        COMMAND_ERROR_IS_FATAL ANY)
+    add_executable(p603_comparison_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p603_current_v3.c")
     target_include_directories(p603_comparison_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603")
     target_link_libraries(p603_comparison_test PRIVATE newlang_semantic)
     target_link_options(p603_comparison_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
@@ -476,7 +480,7 @@ include(tests/p1455/CMakeLists.txt)
         add_test(NAME p603_comparison_${group}.unit COMMAND p603_comparison_test ${group})
     endforeach()
     add_test(NAME p603_comparison_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_native_current_v2.py" p603
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_native_current_v3.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p603_public_probe>"
         "$<TARGET_FILE:p603_gate_probe>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603" "${NEWLANG_SANITIZER}")

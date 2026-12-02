@@ -1,4 +1,9 @@
-"""Project current parser and precision expectations from the hashed originals."""
+"""Version the one obsolete precision expectation, preserving both originals.
+
+Every other parser/value/type/loan/write/transaction/OOM assertion is compiled
+verbatim. The current oracle requires real successful registration and an
+actual typed Bool result; no checker return value or diagnostic is faked.
+"""
 from pathlib import Path
 import hashlib
 import sys
@@ -7,32 +12,6 @@ PINS = {
     'p504': '6fc73c22f544e4d66d1eaf8d6526868cf7bb15d76ea2ab93f1bae880987e4e79',
     'p603': 'dba648f261a0ae2415c0ccb0e0bc0070399b9ee1dcb52fad5c97fe1b7fa0e040',
 }
-
-
-def p603_parser_current(text):
-    old = '"a<=b",'
-    anchor = '    const char *rejected[] = {'
-    assert text.count(old) == text.count(anchor) == 1
-    positive = '''    source = NULL;
-    syntax = NULL;
-    CHECK(tree("a<=b", false, &source, &syntax));
-    v = nl_syntax_node_view(nl_syntax_tree_root(syntax));
-    CHECK(v && v->kind == NL_SYNTAX_USIZE_ORDERING &&
-          v->span.start_byte == 0 && v->span.end_byte == 4);
-    left = nl_syntax_node_view(v->data.equality.left);
-    right = nl_syntax_node_view(v->data.equality.right);
-    CHECK(left && right && left->kind == NL_SYNTAX_EXPR_NAME &&
-          right->kind == NL_SYNTAX_EXPR_NAME && left->span.start_byte == 0 &&
-          left->span.end_byte == 1 && right->span.start_byte == 3 &&
-          right->span.end_byte == 4);
-    CHECK(nl_source_view(source, v->data.equality.operator_span, &op) &&
-          op.length == 2 && memcmp(op.bytes, "<=", 2) == 0);
-    nl_syntax_tree_destroy(syntax);
-    nl_source_destroy(source);
-'''
-    return text.replace(old, '"a< =b",', 1).replace(anchor, positive + anchor, 1)
-
-
 root, output = map(Path, sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
 for name, digest in PINS.items():
@@ -72,8 +51,5 @@ for name, digest in PINS.items():
     nl_syntax_tree_destroy(call_tree);
     nl_parser_destroy(call_parser);
     nl_source_destroy(call_source);'''
-    current = raw.decode().replace(before, after)
-    if name == 'p603':
-        current = p603_parser_current(current)
-    (output/(name+'_current.c')).write_text(current)
+    (output/(name+'_current.c')).write_text(raw.decode().replace(before,after))
     print('P1117 current oracle preserves original',name,digest)
