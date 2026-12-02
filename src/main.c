@@ -2798,8 +2798,8 @@ static bool v1_bool_return_source(const NLCheckedFragment *f,
     if (!tree || nl_syntax_tree_source(tree) != nl_checked_source(f))
         return false;
     const NLSyntaxView *block = nl_syntax_node_view(nl_syntax_tree_root(tree));
-    if (!block || block->kind != NL_SYNTAX_BLOCK || block->data.block.tail ||
-        block->data.block.item_count != root->item_count ||
+    if (!block || block->kind != NL_SYNTAX_BLOCK ||
+        block->data.block.item_count < root->item_count ||
         block->span.start_byte != root->span.start_byte ||
         block->span.end_byte != root->span.end_byte)
         return false;
@@ -2807,8 +2807,9 @@ static bool v1_bool_return_source(const NLCheckedFragment *f,
     for (size_t i = 1; last && i < root->item_count; ++i)
         last = nl_syntax_next_argument(last);
     const NLSyntaxView *source = nl_syntax_node_view(last);
+    /* The checked edge ends at this Return. Lexical items and the tail after
+     * it are unreachable, so they cannot extend the checked prefix. */
     if (!source || source->kind != NL_SYNTAX_RETURN ||
-        nl_syntax_next_argument(last) ||
         source->span.start_byte != ret->span.start_byte ||
         source->span.end_byte != ret->span.end_byte)
         return false;

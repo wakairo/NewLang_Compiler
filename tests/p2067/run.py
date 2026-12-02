@@ -66,6 +66,14 @@ def main(compiler, host, sanitizer):
     explicit = direct.replace("    retained\n", "    return retained;\n")
     commented = explicit.replace("return retained;",
                                  "return // the checked Copy follows\n    retained;")
+    unreachable_binding = explicit.replace(
+        "    return retained;\n", "    return retained;\n    let unused = input;\n")
+    unreachable_tail = explicit.replace(
+        "    return retained;\n", "    return retained;\n    input\n")
+    commented_binding = commented.replace(
+        "    retained;\n", "    retained;\n    let unused = input;\n")
+    commented_tail = commented.replace(
+        "    retained;\n", "    retained;\n    input\n")
     bound = relay(direct, "    let forwarded = retain_signal(input);\n"
                          "    let retained = forwarded;\n    return retained;")
     tail = relay(direct, "    retain_signal(input)")
@@ -75,12 +83,17 @@ def main(compiler, host, sanitizer):
         root = Path(tmp)
         for name, text, depth in (("direct", direct, 1), ("explicit", explicit, 1),
                                   ("explicit-commented", commented, 1),
+                                  ("unreachable-binding", unreachable_binding, 1),
+                                  ("unreachable-tail", unreachable_tail, 1),
+                                  ("commented-binding", commented_binding, 1),
+                                  ("commented-tail", commented_tail, 1),
                                   ("bound", bound, 2), ("tail", tail, 2),
                                   ("equality", equality, 2)):
             folder = root / name
             folder.mkdir()
             code = emit(compiler, folder, text, True)
-            if name == "explicit-commented":
+            if name in ("explicit-commented", "unreachable-binding",
+                        "unreachable-tail", "commented-binding", "commented-tail"):
                 assert code == (root / "explicit" / "existing.c").read_bytes()
             native(folder, host, sanitizer, code, b"")
             expected = (b"actual 1\n" * depth + b"return 1\n" * depth +
