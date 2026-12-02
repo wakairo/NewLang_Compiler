@@ -2811,41 +2811,6 @@ static bool v1_copy_body_value(const NLCheckedFragment *f, NLCheckedNodeId id,
            actual.scalar_value == original.scalar_value;
 }
 
-/* The registered body already retains parsed Return syntax, including the
- * Copy operand after any lexer trivia. Match it to this checked exit. */
-static bool v1_bool_return_source(const NLCheckedFragment *f,
-                                  const NLCheckedNodeView *root,
-                                  const NLCheckedNodeView *ret,
-                                  const NLCheckedNodeView *value)
-{
-    const NLSyntaxTree *tree = f->body_owner ? f->body_owner->syntax : NULL;
-    if (!tree || nl_syntax_tree_source(tree) != nl_checked_source(f))
-        return false;
-    const NLSyntaxView *block = nl_syntax_node_view(nl_syntax_tree_root(tree));
-    if (!block || block->kind != NL_SYNTAX_BLOCK ||
-        block->data.block.item_count < root->item_count ||
-        block->span.start_byte != root->span.start_byte ||
-        block->span.end_byte != root->span.end_byte)
-        return false;
-    const NLSyntaxNode *last = block->data.block.items;
-    for (size_t i = 1; last && i < root->item_count; ++i)
-        last = nl_syntax_next_argument(last);
-    const NLSyntaxView *source = nl_syntax_node_view(last);
-    /* The checked edge ends at this Return. Lexical items and the tail after
-     * it are unreachable, so they cannot extend the checked prefix. */
-    if (!source || source->kind != NL_SYNTAX_RETURN ||
-        source->span.start_byte != ret->span.start_byte ||
-        source->span.end_byte != ret->span.end_byte)
-        return false;
-    const NLSyntaxView *operand =
-        nl_syntax_node_view(source->data.statement.expression);
-    return operand && operand->kind == NL_SYNTAX_EXPR_NAME &&
-           operand->span.start_byte == value->span.start_byte &&
-           operand->span.end_byte == value->span.end_byte &&
-           operand->data.name.start_byte == value->name.start_byte &&
-           operand->data.name.end_byte == value->name.end_byte;
-}
-
 /* A straight-line scalar body may forward one authenticated call's result.
  * The scalar invocation dispatcher bounds the depth to a relay and a leaf. */
 static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
@@ -2908,7 +2873,7 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
         if (v->returned.value != r->results[0].value ||
             (boolean &&
              (!predicate_return_exit(f, v, r, 0, f->function_target) ||
-              !v1_bool_return_source(f, root, v, r))))
+              !bool_return_matches_source(f, root, v, r))))
             return false;
     } else {
         *result = root->tail;

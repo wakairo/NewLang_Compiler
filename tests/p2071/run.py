@@ -93,6 +93,8 @@ def positives(named):
                           "    let retained = allowed;\n    retained"),
         ("compare-tail", "    pending < usize(19)"),
         ("compare-return", "    return pending == usize(7);"),
+        ("compare-copy-return", "    let allowed = pending < usize(19);\n"
+                                "    return allowed;"),
     ):
         text = comparison
         if shape != "compare-bound":
@@ -100,7 +102,15 @@ def positives(named):
             text = text.replace("if (decision)", "if (quota_ready(pending))")
         for value, left, selected in ((1, 7, 164), (0, 22, 53)):
             fn = f"fn quota_ready(pending: usize) -> bool {{\n{body}\n}}\n\n"
-            yield f"{shape}-{value}", fn + text.replace("usize(7)", f"usize({left})"), value, left, selected, 1
+            caller = text.replace("usize(7)", f"usize({left})")
+            yield f"{shape}-{value}", fn + caller, value, left, selected, 1
+            if shape in ("compare-return", "compare-copy-return"):
+                commented = body.replace("    return ",
+                                         "    return // The checked operand follows.\n        ", 1)
+                if not value:
+                    commented += "\n    let unused = pending == usize(91);\n    unused"
+                yield (f"{shape}-comment-{value}", fn.replace(body, commented, 1) + caller,
+                       value, left, selected, 1)
 
 
 def main(compiler, host, sanitizer):
@@ -111,6 +121,9 @@ def main(compiler, host, sanitizer):
             folder = root / name
             folder.mkdir()
             code = emit(compiler, folder, text, True)
+            if "-comment-" in name:
+                plain = name.replace("-comment-", "-")
+                assert code == (root / plain / "existing.c").read_bytes(), name
             expected = (f"actual {actual}\n" * calls + f"return {value}\n" * calls +
                         f"arm {selected}\ncaller {selected} {selected} {actual}\n").encode()
             native(folder, host, sanitizer, code, b"")
@@ -118,12 +131,15 @@ def main(compiler, host, sanitizer):
 
         computed = next(text for name, text, *_ in positives(source)
                         if name == "compare-bound-1")
+        commented = next(text for name, text, *_ in positives(source)
+                         if name == "compare-return-comment-1")
         for name, text in (
             ("independent-condition", source.replace("if (decision)", "if (ready)")),
             ("second-if", source.replace("    let observed = selected;",
                                          "    let extra = if (decision) { u8(152) } else { u8(87) };\n"
                                          "    let observed = selected;")),
             ("inline-usize-actual", computed.replace("quota_ready(pending);", "quota_ready(usize(7));")),
+            ("commented-inline-usize-actual", commented.replace("quota_ready(pending)", "quota_ready(usize(7))")),
             ("conditional-comparator", computed.replace("    retained\n",
               "    if (retained) { retained } else { retained }\n")),
         ):
@@ -136,6 +152,8 @@ def main(compiler, host, sanitizer):
              b"[P3-TYPE-MISMATCH]"),
             ("wrong-condition", source.replace("if (decision)", "if (u8(7))"),
              b"[P13-IF-CONDITION]"),
+            ("wrong-return-type", commented.replace("pending == usize(7);", "u8(7);"),
+             b"[P9-RETURN-TYPE]"),
             ("shadowed", source.replace("    let answer =", "    let retain_ready = ready;\n    let answer ="),
              b"[P3-NOT-CALLABLE]"),
         ):
