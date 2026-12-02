@@ -1,5 +1,6 @@
 #ifndef NEWLANG_H_RESULT_STATE_INTERNAL_H
 #define NEWLANG_H_RESULT_STATE_INTERNAL_H
+#include "newlang/array4.h"
 #include "source_internal.h"
 #include "syntax_internal.h"
 
@@ -88,21 +89,8 @@ static bool result_syntax(HResultBytes *s, const NLSyntaxTree *tree)
     return n == NULL;
 }
 
-static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
-                         const NLSemanticContext *c)
+static bool result_world(HResultBytes *s, const NLSemanticContext *c)
 {
-#define PART(x)                                                                \
-    do {                                                                       \
-        if (!result_bytes(s, &(x), sizeof(x)))                                 \
-            return false;                                                      \
-    } while (0)
-    PART(f->if_parent);
-    PART(f->if_parent_node);
-    PART(f->if_arm_index);
-    PART(f->branch_value_prefix);
-    PART(f->branch_fact_prefix);
-    if (!result_source(s, f->source))
-        return false;
     if (!c || !result_bytes(s, c, sizeof(*c)))
         return false;
 #define ARRAY(member, count)                                                   \
@@ -160,7 +148,35 @@ static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
                     return false;
         }
     }
-#undef PART
     return true;
+}
+
+static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
+                         const NLSemanticContext *c)
+{
+#define PART(x)                                                                \
+    do {                                                                       \
+        if (!result_bytes(s, &(x), sizeof(x)))                                 \
+            return false;                                                      \
+    } while (0)
+    PART(f->if_parent);
+    PART(f->if_parent_node);
+    PART(f->if_arm_index);
+    PART(f->branch_value_prefix);
+    PART(f->branch_fact_prefix);
+    /* The Array read's retained pre-arm world and original capture belong
+     * to this same body. Authenticate their storage before following it. */
+    PART(f->array4_binding);
+    PART(f->array4_issued);
+    PART(f->array4_world);
+    PART(f->array4_more);
+    PART(f->array4_read);
+    PART(f->array4_read_world);
+#undef PART
+    return result_source(s, f->source) && result_world(s, c) &&
+           (!f->array4_issued ||
+            result_bytes(s, f->array4_issued, sizeof(*f->array4_issued))) &&
+           (!f->array4_world || result_world(s, f->array4_world)) &&
+           (!f->array4_read_world || result_world(s, f->array4_read_world));
 }
 #endif

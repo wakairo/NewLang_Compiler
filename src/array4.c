@@ -6,6 +6,12 @@
 #include "semantic_internal.h"
 #include <stdlib.h>
 #include <string.h>
+
+/* Private view of the ordinary checked direct loan and Replace operands. */
+const NLCheckedField *
+nl_array4_update_change(const NLCheckedFragment *, const NLSemanticContext *,
+                        NLCheckedNodeId, NLSymbolId payload,
+                        NLSymbolId destination, const NLArray4UpdateSource *);
 static char *owned(const char *s)
 {
     char *p = malloc(strlen(s) + 1);
@@ -347,10 +353,17 @@ typedef struct {
     size_t index;
     bool match;
     size_t none_value;
+    struct {
+        NLSymbolId destination, copies[2];
+        NLTypeId nominal;
+        size_t initial[2], field, indices[2];
+    } update;
 } Array4Operand;
 
 static bool read_graph(const NLCheckedFragment *, size_t, size_t,
                        NLCheckedNodeId, const NLSyntaxNode *, Array4Operand *);
+static bool update_graph(const NLCheckedFragment *, const NLCheckedNodeView *,
+                         const NLArray4UpdateSource *, Array4Operand *);
 
 /* Authenticate the COMPLETE closed source/checked body, not a selected subset
  * or coincident numeric IDs. Retained immutable AST belongs to the registered
@@ -364,6 +377,9 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
             ? nl_syntax_node_view(nl_syntax_tree_root(f->body_owner->syntax))
             : NULL;
     const bool read = f->array4_read != 0;
+    NLArray4UpdateSource update;
+    if (read && nl_array4_update_body(f->source, syntax, &update))
+        return count == 1 && update_graph(f, root, &update, operand);
     if (read != (f->array4_read_world != NULL) || (read && count > 2) ||
         !count || count > (NL_SEMANTIC_MAX_ENTRIES - 2) / 7 || !root ||
         !syntax || syntax->kind != NL_SYNTAX_BLOCK ||
@@ -944,6 +960,162 @@ static bool same_occurrence(const NLSemanticContext *captured,
            old.current_fact == live.current_fact;
 }
 
+static bool update_graph(const NLCheckedFragment *f,
+                         const NLCheckedNodeView *root,
+                         const NLArray4UpdateSource *shape, Array4Operand *out)
+{
+    const NLSemanticContext *final = nl_checked_context(f);
+    NLCheckedNodeId call = 0;
+    const NLCheckedFragment *entry = nl_h_custody_body_caller(f, final, &call);
+    /* The existing result seal authenticates the actual registered call,
+     * both arm graphs and worlds, and the original/read checkpoints. */
+    if (!entry || call != nl_checked_root(entry) ||
+        !nl_h_custody_result_world_present(entry, call) || !root ||
+        root->kind != NL_CHECKED_BLOCK || !normal_unit(root))
+        return false;
+    const NLSemanticContext *origin;
+    const NLArray4Construction *array = record_at(f, 0, &origin);
+    const NLSemanticContext *before = f->array4_read_world;
+    if (!array || !origin || !before || root->first_item != array->binding ||
+        !event_valid(f, array, before, true))
+        return false;
+    for (size_t i = 0; i < 4; ++i)
+        if (!same_occurrence(origin, before, array->elements[i].place))
+            return false;
+
+    const NLCheckedNodeView *binding = nl_checked_node_view(f, array->binding);
+    const NLCheckedNodeView *dst = nl_checked_node_view(f, binding->next_item);
+    if (!matches(dst, NL_CHECKED_BINDING,
+                 nl_syntax_node_view(shape->destination)) ||
+        !dst->symbol || dst->symbol > before->binding_count)
+        return false;
+    const NLSemanticBindingView received =
+        before->bindings[dst->symbol - 1].view;
+    const NLCheckedNodeView *init = nl_checked_node_view(f, dst->initializer);
+    const NLSemanticValueView *record =
+        init ? result_value(before, init) : NULL;
+    if (!record || init->kind != NL_CHECKED_AGGREGATE ||
+        record->field_count != 2 || received.availability != NL_AVAILABLE ||
+        init->results[0].value != received.value ||
+        received.type != init->type || !received.place ||
+        received.place > before->place_count || received.place == array->root)
+        return false;
+    const NLSemanticPlaceView target = before->places[received.place - 1];
+    if (!target.live || !target.independent_root || !target.implicit_local ||
+        target.fixed_field_count != 2 || target.current_value != received.value)
+        return false;
+
+    const NLCheckedNodeView *item = nl_checked_node_view(f, dst->next_item);
+    const NLCheckedNodeView *loan =
+        item ? nl_checked_node_view(f, item->initializer) : NULL;
+    if (!matches(loan, NL_CHECKED_LOAN_HEADER,
+                 nl_syntax_node_view(shape->loan)) ||
+        !normal_unit(loan) || loan->loan.source != array->symbol ||
+        loan->loan.place != array->root || loan->loan.scope != 1 ||
+        before->scope_count != 1 || !before->scopes[0].active ||
+        !final->scope_count || final->scopes[0].active)
+        return false;
+    const NLCheckedNodeView *block = nl_checked_node_view(f, loan->initializer);
+    const NLCheckedNodeView *display =
+        block ? nl_checked_node_view(f, block->first_item) : NULL;
+    const NLCheckedNodeId id = display ? display->initializer : 0;
+    const NLCheckedNodeView *match = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *read = nl_checked_node_view(f, f->array4_read);
+    if (!matches(read, NL_CHECKED_LINK_READ,
+                 nl_syntax_node_view(shape->read.read)) ||
+        read->field.index >= 4 || read->value_use != NL_VALUE_COPIED ||
+        !matches(match, NL_CHECKED_MATCH,
+                 nl_syntax_node_view(shape->read.match)) ||
+        match->initializer != f->array4_read || match->normal_arms != 2 ||
+        f->arm_count != 2)
+        return false;
+    const NLArray4Element *child = &array->elements[read->field.index];
+    const NLCheckedNodeView *projection =
+        nl_checked_node_view(f, read->first_argument);
+    const NLSemanticValueView *copy = result_value(before, read);
+    if (!matches(projection, NL_CHECKED_FIELD_REF,
+                 nl_syntax_node_view(shape->read.projection)) ||
+        !selected_child(read->field, array, child, loan->loan.ref_symbol) ||
+        !selected_child(projection->field, array, child,
+                        loan->loan.ref_symbol) ||
+        !copy || copy->variant != match->variant ||
+        copy->type != array->element_type || copy->variant < 1 ||
+        copy->variant > 2)
+        return false;
+
+    Array4Operand operand = {
+        .original = array->symbol, .index = child->index, .match = true};
+    operand.update.destination = dst->symbol;
+    operand.update.nominal = init->type;
+    const NLCheckedField *effect = NULL;
+    bool none = false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_match_arm(f, id, i);
+        const NLCheckedNodeView *arm_root =
+            nl_checked_node_view(arm, nl_checked_root(arm));
+        if (!arm_root)
+            return false;
+        if (arm_root->variant == 2) {
+            effect = nl_array4_update_change(
+                arm, nl_checked_context(arm), arm_root->initializer,
+                arm_root->symbol, dst->symbol, shape);
+        } else if (arm_root->variant == 1) {
+            const NLCheckedNodeView *arm_body =
+                nl_checked_node_view(arm, arm_root->initializer);
+            const NLCheckedNodeView *tail =
+                arm_body ? nl_checked_node_view(arm, arm_body->tail) : NULL;
+            if (!tail || tail->kind != NL_CHECKED_U8_LITERAL ||
+                !tail->has_scalar_result || !tail->scalar_result.known)
+                return false;
+            none = true;
+            operand.none_value = tail->scalar_result.value;
+        }
+    }
+    if (!none || !effect || effect->parent != received.place ||
+        effect->index >= 2 ||
+        target.fixed_fields[effect->index] != effect->child ||
+        (match->variant == 2 &&
+         (!match->field.present || match->field.child != effect->child)) ||
+        (match->variant == 1 && match->field.present))
+        return false;
+    operand.update.field = effect->index;
+    const NLTypeId u8 = nl_semantic_core_type(before, NL_TYPE_U8);
+    NLCheckedNodeId next = item->next_item;
+    for (size_t i = 0; i < 2; ++i) {
+        if (!record->fields[i] || record->fields[i] > before->value_count)
+            return false;
+        NLSemanticValueView initial = before->values[record->fields[i] - 1];
+        if (initial.carrier != NL_CARRIER_AGGREGATE ||
+            initial.aggregate_owner != received.value || initial.owner_place)
+            return false;
+        initial.aggregate_owner = 0;
+        if (!scalar_payload(initial, u8, 0))
+            return false;
+        operand.update.initial[i] = initial.scalar_value;
+
+        const NLCheckedNodeView *post = nl_checked_node_view(f, next);
+        if (!matches(post, NL_CHECKED_BINDING,
+                     nl_syntax_node_view(shape->copies[i])))
+            return false;
+        const NLCheckedNodeView *field =
+            nl_checked_node_view(f, post->initializer);
+        if (!field || field->kind != NL_CHECKED_FIELD_READ ||
+            field->value_use != NL_VALUE_COPIED ||
+            field->field.base != dst->symbol ||
+            field->field.parent != received.place || field->field.index >= 2 ||
+            field->field.child != target.fixed_fields[field->field.index])
+            return false;
+        operand.update.copies[i] = post->symbol;
+        operand.update.indices[i] = field->field.index;
+        next = post->next_item;
+    }
+    if (operand.update.indices[0] == operand.update.indices[1])
+        return false;
+    if (out)
+        *out = operand;
+    return true;
+}
+
 static bool read_graph(const NLCheckedFragment *f, size_t count,
                        size_t construction_nodes, NLCheckedNodeId next,
                        const NLSyntaxNode *item, Array4Operand *out)
@@ -1215,10 +1387,12 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
           "#include <stdint.h>\n" NL_C17_U8_TARGET_GUARD
           "enum { NL_ARRAY4_NONE = 37 };\n"
           "typedef struct { uint8_t tag; uint8_t payload; } nl_option_%zu;\n"
-          "typedef nl_option_%zu nl_array_%zu[4];\n"
-          "static void nl_fn_%zu(void)\n{\n",
-          first->element_type, first->element_type, first->array_type,
-          function);
+          "typedef nl_option_%zu nl_array_%zu[4];\n",
+          first->element_type, first->element_type, first->array_type);
+    if (operand.update.destination)
+        WRITE("typedef struct { uint8_t f0; uint8_t f1; } nl_type_%zu;\n",
+              operand.update.nominal);
+    WRITE("static void nl_fn_%zu(void)\n{\n", function);
     for (size_t i = 0; i < count; ++i) {
         const NLArray4Construction *p = record_at(f, i, &world);
         WRITE("    nl_array_%zu nl_local_%zu = {\n", p->array_type, p->symbol);
@@ -1237,6 +1411,10 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
               "    (void)nl_local_%zu;\n",
               p->symbol);
     }
+    if (operand.update.destination)
+        WRITE("    nl_type_%zu nl_local_%zu = { .f0 = %zu, .f1 = %zu };\n",
+              operand.update.nominal, operand.update.destination,
+              operand.update.initial[0], operand.update.initial[1]);
     if (operand.original) {
         WRITE("    {\n"
               "        const nl_option_%zu *const nl_array4_loan = "
@@ -1245,7 +1423,27 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
               "nl_array4_loan[%zu];\n",
               first->element_type, operand.original, first->element_type,
               operand.index);
-        if (operand.match)
+        if (operand.update.destination)
+            WRITE("        uint8_t nl_array4_match;\n"
+                  "        if (nl_array4_copy.tag == NL_ARRAY4_NONE) {\n"
+                  "            nl_array4_match = (uint8_t)%zu;\n"
+                  "        } else {\n"
+                  "            const uint8_t nl_array4_incoming = "
+                  "nl_array4_copy.payload;\n"
+                  "            {\n"
+                  "                uint8_t *const nl_array4_writer = "
+                  "&nl_local_%zu.f%zu;\n"
+                  "                const uint8_t nl_array4_old = "
+                  "*nl_array4_writer;\n"
+                  "                *nl_array4_writer = nl_array4_incoming;\n"
+                  "                (void)nl_array4_old;\n"
+                  "            }\n"
+                  "            nl_array4_match = nl_array4_incoming;\n"
+                  "        }\n"
+                  "        (void)nl_array4_match;\n",
+                  operand.none_value, operand.update.destination,
+                  operand.update.field);
+        else if (operand.match)
             WRITE("        const uint8_t nl_array4_match =\n"
                   "            nl_array4_copy.tag == NL_ARRAY4_NONE\n"
                   "                ? (uint8_t)%zu : nl_array4_copy.payload;\n"
@@ -1255,6 +1453,12 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
             WRITE("        (void)nl_array4_copy;\n");
         WRITE("    }\n");
     }
+    if (operand.update.destination)
+        for (size_t i = 0; i < 2; ++i)
+            WRITE("    const uint8_t nl_local_%zu = nl_local_%zu.f%zu;\n"
+                  "    (void)nl_local_%zu;\n",
+                  operand.update.copies[i], operand.update.destination,
+                  operand.update.indices[i], operand.update.copies[i]);
     WRITE("}\nint main(void) { nl_fn_%zu(); return 0; }\n", function);
 #undef WRITE
     *written = used;
