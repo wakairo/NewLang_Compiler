@@ -951,6 +951,30 @@ static bool copy_if_literal_source(const NLSource *source,
     return token.span.end_byte == selection.end_byte;
 }
 
+/* The subtraction must supply a named operand of the actual condition's
+ * comparison. Its own validator still checks source and arithmetic proof. */
+static bool copy_if_residual_operand(const NLCheckedFragment *f,
+                                     const NLCheckedNodeView *comparison,
+                                     NLCheckedNodeId subtraction,
+                                     NLTypeId boolean, NLTypeId usize)
+{
+    if (comparison->kind == NL_CHECKED_REGISTERED_CALL)
+        comparison = nl_checked_node_view(
+            f, v1_named_copy_source(f, comparison->first_argument, boolean));
+    if (comparison == NULL ||
+        !nl_checked_usize_comparison_kind(comparison->kind))
+        return false;
+    const NLCheckedNodeId left = comparison->first_argument;
+    const NLCheckedNodeView *operand = nl_checked_node_view(f, left);
+    if (operand == NULL)
+        return false;
+    const NLCheckedNodeId right = operand->next_argument;
+    return (left != subtraction &&
+            v1_named_copy_source(f, left, usize) == subtraction) ||
+           (right != subtraction &&
+            v1_named_copy_source(f, right, usize) == subtraction);
+}
+
 static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                               V0Program *p)
 {
@@ -1019,6 +1043,7 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     bool body_values[NL_SEMANTIC_MAX_ENTRIES] = {false};
     ScalarIfPrefix prefix = {0};
     NLCheckedNodeId scalar_call = 0;
+    bool residual = false;
     size_t calls = 0;
     if (c->value_count >= NL_SEMANTIC_MAX_ENTRIES)
         return false;
@@ -1111,10 +1136,18 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         /* The existing bool-origin and operand checks also authenticate <. */
         case NL_CHECKED_USIZE_LESS_THAN:
         case NL_CHECKED_IDENTIFIER:
+        case NL_CHECKED_USIZE_SUBTRACTION:
         case NL_CHECKED_NUMERIC_CONVERSION: {
             if (n->kind == NL_CHECKED_NUMERIC_CONVERSION &&
                 i + 1 != producers[0] && i + 1 != producers[1])
                 return false;
+            if (n->kind == NL_CHECKED_USIZE_SUBTRACTION) {
+                if (residual || widened || !ordinary_scalar_entry(f, p) ||
+                    !copy_if_residual_operand(f, from, i + 1, boolean, usize) ||
+                    !nl_checked_usize_subtraction_valid(f, i + 1, NULL))
+                    return false;
+                residual = true;
+            }
             NLSemanticValueView value;
             ++scalars;
             while (scalars <= c->value_count && body_values[scalars])
