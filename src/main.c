@@ -3681,22 +3681,92 @@ static bool if_field_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     return status == NL_CHECK_OK && if_original_carrier(f, id, &v, p);
 }
 
-/* The checked arm authenticates the field effects and result. A value-producing
- * write loan still needs a tail that the C17 loan emitter can lower. */
-static bool if_return_arm_loan_tails(const NLCheckedFragment *arm)
+/* The replay has verified the arms, original field, and actual Return. Check
+ * each node in the rendering role used by emit_if_field and gate_emit_loan.
+ * In this profile scalar operands are u8 leaves, even when CHECK can prove
+ * the same value through a block. Statement blocks use v0_emit_block. */
+static bool if_return_scalar_emittable(const NLCheckedNodeView *node)
 {
-    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(arm); ++id) {
-        const NLCheckedNodeView *loan = nl_checked_node_view(arm, id);
-        if (loan->kind != NL_CHECKED_LOAN_HEADER ||
-            loan->loan.access != NL_ACCESS_WRITE || loan->result_count != 1)
-            continue;
-        const NLCheckedNodeView *body =
-            nl_checked_node_view(arm, loan->initializer);
-        if (!body ||
-            !write_loan_tail_supported(nl_checked_node_view(arm, body->tail)))
+    return node && (node->kind == NL_CHECKED_U8_LITERAL ||
+                    node->kind == NL_CHECKED_IDENTIFIER ||
+                    node->kind == NL_CHECKED_FIELD_READ);
+}
+
+static bool if_return_statement_emittable(const NLCheckedFragment *,
+                                          NLCheckedNodeId);
+
+static bool if_return_items_emittable(const NLCheckedFragment *arm,
+                                      const NLCheckedNodeView *block)
+{
+    for (NLCheckedNodeId id = block->first_item; id;) {
+        if (!if_return_statement_emittable(arm, id))
             return false;
+        id = nl_checked_node_view(arm, id)->next_item;
     }
     return true;
+}
+
+static bool if_return_statement_emittable(const NLCheckedFragment *arm,
+                                          NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(arm, id);
+    if (!node)
+        return false;
+    switch (node->kind) {
+    case NL_CHECKED_UNIT:
+        return true;
+    case NL_CHECKED_STATEMENT:
+    case NL_CHECKED_RETURN:
+        return if_return_statement_emittable(arm, node->initializer);
+    case NL_CHECKED_BLOCK:
+        return if_return_items_emittable(arm, node) &&
+               (!node->tail || if_return_statement_emittable(arm, node->tail));
+    case NL_CHECKED_BINDING: {
+        const NLCheckedNodeView *init =
+            nl_checked_node_view(arm, node->initializer);
+        return if_return_scalar_emittable(init) ||
+               (init &&
+                (init->kind == NL_CHECKED_REPLACE ||
+                 init->kind == NL_CHECKED_LOAN_HEADER) &&
+                if_return_statement_emittable(arm, node->initializer));
+    }
+    case NL_CHECKED_LOAN_HEADER: {
+        const NLCheckedNodeView *body =
+            nl_checked_node_view(arm, node->initializer);
+        const NLCheckedNodeView *tail = nl_checked_node_view(arm, body->tail);
+        if (node->result_count && (!tail || tail->kind != NL_CHECKED_REPLACE))
+            return false;
+        return if_return_statement_emittable(arm, node->initializer);
+    }
+    case NL_CHECKED_REPLACE: {
+        const NLCheckedNodeView *ref =
+            nl_checked_node_view(arm, node->first_argument);
+        return ref && if_return_scalar_emittable(
+                          nl_checked_node_view(arm, ref->next_argument));
+    }
+    default:
+        return if_return_scalar_emittable(node);
+    }
+}
+
+static bool if_return_arm_emittable(const NLCheckedFragment *arm, bool value)
+{
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(arm, nl_checked_root(arm));
+    const NLCheckedNodeView *block =
+        nl_checked_node_view(arm, root->initializer);
+    if (!if_return_items_emittable(arm, block))
+        return false;
+    /* The terminal emitter walks items only. The checked Return must be on
+     * that path, or C could fall through to an unset result carrier. */
+    if (root->terminates)
+        return block->tail == 0;
+    if (!value)
+        return !block->tail || if_return_statement_emittable(arm, block->tail);
+    const NLCheckedNodeView *tail = nl_checked_node_view(arm, block->tail);
+    return if_return_scalar_emittable(tail) ||
+           (tail && tail->kind == NL_CHECKED_LOAN_HEADER &&
+            if_return_statement_emittable(arm, block->tail));
 }
 
 static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -3709,8 +3779,10 @@ static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     if (status == NL_CHECK_OUT_OF_MEMORY || status == NL_CHECK_RESOURCE_LIMIT)
         p->copy_body_status = status;
     return status == NL_CHECK_OK &&
-           if_return_arm_loan_tails(v.field.arms[0].artifact) &&
-           if_return_arm_loan_tails(v.field.arms[1].artifact) &&
+           if_return_arm_emittable(v.field.arms[0].artifact,
+                                   v.field.result.value != 0) &&
+           if_return_arm_emittable(v.field.arms[1].artifact,
+                                   v.field.result.value != 0) &&
            if_original_carrier(f, id, &v.field, p);
 }
 

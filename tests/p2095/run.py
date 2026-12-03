@@ -157,12 +157,22 @@ def main():
             ("comparison", fit.replace(named_condition,
                                        "    let displaced = if (remaining < width) {")),
         ):
-            for name, tail in (
-                ("named-displaced", "let old = replace(slot, u8(173)); old"),
-                ("separate-value", "replace(slot, u8(173)); u8(39)"),
+            replace = "replace(slot, u8(173))"
+            loan = "loan_write(destination@mode) { |slot| " + replace + " }"
+            for name, operand, replacement in (
+                ("named-displaced", replace, "let old = " + replace + "; old"),
+                ("separate-value", replace, replace + "; u8(39)"),
+                ("incoming-block", replace, "replace(slot, { u8(173) })"),
+                ("loan-binding-block", replace,
+                 "let next = { u8(173) }; replace(slot, next)"),
+                ("arm-binding-block", loan,
+                 "let next = { u8(173) }; " + loan.replace("u8(173)", "next")),
+                ("arm-result-block", loan, "{ " + loan + " }"),
+                ("terminal-block", "return unit;", "{ return unit; }"),
             ):
                 path = folder / f"{condition}-{name}.nl"
-                path.write_text(source.replace("replace(slot, u8(173))", tail))
+                require(source.count(operand) == 1, name)
+                path.write_text(source.replace(operand, replacement))
                 negative(compiler, path, 0, unsupported)
 
 
