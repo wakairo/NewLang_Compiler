@@ -12,6 +12,7 @@ support = runpy.run_path(str(tests / "p1984" / "run.py"))
 emit, native, one = (support[name] for name in ("emit", "native", "one"))
 reject_check = runpy.run_path(str(tests / "p2067" / "run.py"))["reject_check"]
 LOCAL = rb"(nl_local_\d+)"
+SIZE_LITERAL = rb"\(\(size_t\)UINTMAX_C\(\d+\)\)"
 HELPER = """fn carry_verdict(input: bool) -> bool {
     let saved = input;
     return // The returned Copy follows.
@@ -104,18 +105,24 @@ def entry_body(code):
     return one(rb"^static void nl_fn_\d+\(void\)\n\{\n((?s:.*?))^}\n", code)
 
 
-def observe(code, form, operation, join_type=b"uint8_t", arms=b"173 : 48"):
+def size_literals(body):
+    return list(re.finditer(rb"^    const size_t " + LOCAL + rb" = " + SIZE_LITERAL + rb";$",
+                            body, re.M))
+
+
+def observe(code, form, operation, join_type=b"uint8_t", arms=b"173 : 48", *,
+            operand_decls=None, residual_values=(), retained_residual=None):
     entry = entry_body(code)
     body = entry[1]
-    literals = list(re.finditer(rb"^    const size_t " + LOCAL +
-                                rb" = \(\(size_t\)UINTMAX_C\(\d+\)\);$", body, re.M))
-    assert len(literals) == 2, body
-    operands = [literal[1] for literal in literals]
+    if operand_decls is None:
+        operand_decls = size_literals(body)
+    assert len(operand_decls) == 2, body
+    operands = [decl[1] for decl in operand_decls]
     if operation != "==":
         stages = [one(rb"^    const size_t (nl_(?:cmp|less)_" + side + rb"_\d+) = " +
                       operand + rb";$", body)
                   for side, operand in zip((b"left", b"right"), operands)]
-        assert literals[-1].end() < stages[0].start() < stages[1].start()
+        assert max(decl.end() for decl in operand_decls) < stages[0].start() < stages[1].start()
         operands = [stage[1] for stage in stages]
     comparison = b"(" + operands[0] + b" " + operation.encode() + b" " + operands[1] + b")"
     result_type = rb"^    const " + join_type + b" "
@@ -154,20 +161,134 @@ def observe(code, form, operation, join_type=b"uint8_t", arms=b"173 : 48"):
             assert decision.start() < joined.start()
             condition = decision[1]
     assert joined[2] == condition, body
-    insertions.append((entry.end(1), values_trace(b"caller", values)))
+    if retained_residual is not None:
+        assert copied.end() < retained_residual.start()
+        values.extend((*residual_values, retained_residual[1]))
+    ending = b"    return;\n"
+    trace_at = entry.end(1) - (len(ending) if body.endswith(ending) else 0)
+    insertions.append((trace_at, values_trace(b"caller", values)))
     for position, trace in sorted(insertions, reverse=True):
         code = code[:position] + trace + code[position:]
     return b"#include <stdio.h>\n" + code
 
 
-def expected(form, left, right, predicate, selected):
+def expected(form, left, right, predicate, selected, extra=()):
     output = ""
     if form.endswith("-call"):
         output = f"actual,{predicate}\nreturned,{predicate}\n"
     output += f"caller,{left},{right},{selected},{selected}"
     if form.endswith("-call"):
         output += f",{predicate}"
+    output += "".join(f",{value}" for value in extra)
     return (output + "\n").encode()
+
+
+def observe_residual(code, form, op, join_type=b"uint8_t", arms=b"173 : 48", *,
+                     reverse=False, alias=False, literal_operands=False):
+    body = entry_body(code)[1]
+    subtraction = rb"^    const size_t " + LOCAL + rb" = \("
+    if literal_operands:
+        width, = size_literals(body)
+        difference = one(subtraction + rb"(" + SIZE_LITERAL + rb") - (" +
+                         SIZE_LITERAL + rb")\);$", body)
+        extent, cursor = difference[2], difference[3]
+    else:
+        extent_decl, cursor_decl, width = size_literals(body)
+        extent, cursor = extent_decl[1], cursor_decl[1]
+        difference = one(subtraction + extent + rb" - " + cursor + rb"\);$", body)
+        assert extent_decl.start() < cursor_decl.start() < difference.start()
+    assert difference.start() < width.start()
+    reads = list(re.finditer(rb"^    const size_t " + LOCAL + rb" = " + difference[1] + rb";$",
+                             body, re.M))
+    assert len(reads) == (2 if alias else 1), body
+    available = reads[0] if alias else difference
+    ordered = (width, available) if reverse else (available, width)
+    return observe(code, form, op, join_type, arms, operand_decls=ordered,
+                   residual_values=(extent, cursor, difference[1]), retained_residual=reads[-1])
+
+
+def preflight_source(form, op, extent):
+    return (source(form, op, extent, 16)
+            .replace(f"let request = usize({extent});",
+                     f"let extent = usize({extent});\n"
+                     "    let cursor = usize(21);\n"
+                     "    let request = extent - cursor;")
+            .replace("    let delivered = lane;\n",
+                     "    let delivered = lane;\n    let retained_request = request;\n"))
+
+
+def check_residual_preflight(compiler, host, sanitizer, root):
+    root.mkdir()
+    for name, form, op, extent, predicate in (
+        ("fit", "named-call", ">=", 37, 1),
+        ("short", "named-call", ">=", 36, 0),
+        ("direct", "direct-call", ">=", 36, 0),
+        ("aliased-right", "named-call", "<=", 37, 1),
+        ("quantity", "named-call", ">=", 36, 0),
+        ("return-fit", "named-call", ">=", 37, 1),
+        ("return-short", "direct-call", ">=", 36, 0),
+        ("return-quantity", "direct-if", ">=", 36, 0),
+    ):
+        folder = root / name
+        folder.mkdir()
+        text = preflight_source(form, op, extent)
+        join_type, arms = b"uint8_t", b"173 : 48"
+        selected = 173 if predicate else 48
+        reverse = name == "aliased-right"
+        if reverse:
+            text = text.replace("let limit", "let available = request;\n    let limit")
+            text = text.replace("request <= limit", "limit <= available")
+        if name.endswith("quantity"):
+            text = quantity_join(text)
+            join_type, arms = b"size_t", b"((size_t)UINTMAX_C(4097)) : ((size_t)UINTMAX_C(73))"
+            selected = 4097 if predicate else 73
+        if name.startswith("return-"):
+            text = text.replace("    unit\n", "    return unit;\n")
+        remaining = extent - 21
+        left, right = (16, remaining) if reverse else (remaining, 16)
+        code = emit(compiler, folder, text, True)
+        native(folder, host, sanitizer, code, b"")
+        native(folder, host, sanitizer,
+               observe_residual(code, form, op, join_type, arms, reverse=reverse, alias=reverse),
+               expected(form, left, right, predicate, selected,
+                        extra=(extent, 21, remaining, remaining)))
+        if name == "short":
+            check_literal_trivia(compiler, folder, text, code, "u8", 173, 48)
+        if name == "return-fit":
+            trivia = folder / "return-comment"
+            trivia.mkdir()
+            commented = text.replace("return unit;", "return // final unit\n        unit;")
+            assert emit(compiler, trivia, commented, True) == code
+
+    fit = preflight_source("named-call", ">=", 37)
+    explicit_fit = fit.replace("    unit\n", "    return unit;\n")
+    for name, text in (
+        ("unrelated-subtraction", fit.replace("let verdict = request >= limit;",
+                                             "let other = usize(16);\n"
+                                             "    let verdict = other >= limit;")),
+        ("second-subtraction", fit.replace("let limit = usize(16);",
+                                          "let field_end = usize(23);\n"
+                                          "    let field_start = usize(7);\n"
+                                          "    let limit = field_end - field_start;")),
+        ("return-before-item", explicit_fit.replace("return unit;", "return unit;\n"
+                                                    "    let unreachable = request;")),
+        ("return-before-tail", explicit_fit.replace("return unit;", "return unit;\n    unit")),
+        ("return-without-residual", source("named-call", ">=", 16, 16)
+         .replace("    unit\n", "    return unit;\n")),
+    ):
+        folder = root / name
+        folder.mkdir()
+        emit(compiler, folder, text, False)
+    for name, text, diagnostic in (
+        ("underflow", preflight_source("named-call", ">=", 20), b"[USIZE-SUBTRACTION-UNDERFLOW]"),
+        ("unknown", fit.replace("let extent = usize(37);", "let a = usize(1);\n"
+                                "    let b = usize(2);\n"
+                                "    let extent = if (a < b) { usize(37) } else { usize(20) };"),
+         b"[USIZE-SUBTRACTION-PRECISION]"),
+    ):
+        folder = root / name
+        folder.mkdir()
+        reject_check(compiler, folder, text, diagnostic)
 
 
 def two_quantity_source(available, width, *, residual=False, swapped=False, branch=False):
@@ -378,6 +499,7 @@ def main(compiler, host, sanitizer):
             folder = root / name
             folder.mkdir()
             reject_check(compiler, folder, text, diagnostic)
+        check_residual_preflight(compiler, host, sanitizer, root / "residual")
         check_two_quantity_calls(compiler, host, sanitizer, root / "two-quantity")
         print("P2077 six known comparisons, ordinary Bool calls, direct < and refusal boundaries PASS")
 
