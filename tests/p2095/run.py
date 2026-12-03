@@ -1,0 +1,156 @@
+"""Exercise one real predicate call and the original field across both exits."""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+import runpy
+import sys
+from tempfile import TemporaryDirectory
+
+
+test_dir = Path(__file__).resolve().parent
+support = runpy.run_path(str(test_dir.parent / "p718" / "native.py"))
+passive, require, run = (support[name] for name in ("passive", "require", "run"))
+named_condition = (
+    "    let short = too_short(remaining, width);\n"
+    "    let decision = short;\n"
+    "    let displaced = if (decision) {"
+)
+
+
+def comparison_observer(code, remaining, direct):
+    calls = list(re.finditer(
+        r"const _Bool (nl_call_\d+) = nl_fn_\d+\((nl_local_\d+), (nl_local_\d+)\);",
+        code,
+    ))
+    require(len(calls) == 1, "one real two-argument Bool call")
+    call = calls[0]
+    result, first, second = call.groups()
+    require(re.search(rf"const size_t {first} = \(nl_local_\d+ - nl_local_\d+\);",
+                      code[:call.start()]), "first actual is the evaluated residual")
+    condition = result
+    if not direct:
+        copies = re.search(
+            rf"const _Bool (nl_local_\d+) = {result};\n"
+            rf"    \(void\)\1;\n    const _Bool (nl_local_\d+) = \1;",
+            code,
+        )
+        require(copies is not None, "the actual Bool reaches the caller through Copy")
+        condition = copies[2]
+    observed = (
+        code[:call.end()]
+        + f"\n    if ({first} != {remaining} || {second} != 54 || "
+          f"{result} != {int(remaining < 54)}) exit(91);"
+        + code[call.end():]
+    )
+    return observed, condition
+
+
+def positive(compiler, probe, cc, sanitizer, source, remaining, direct, index):
+    checked = run([compiler, "--check", source])
+    require(checked.returncode == 0 and not checked.stdout and not checked.stderr, checked)
+    emitted = run([compiler, source])
+    require(emitted.returncode == 0 and emitted.stdout and not emitted.stderr, emitted)
+    owned = run([probe, source])
+    require(owned.returncode == 0 and not owned.stderr, owned)
+    evidence = json.loads(owned.stdout)
+    require([stream["changes"] for stream in evidence["streams"]] == [0, 1, 1],
+            "zero terminal Change, one normal Change, one proof replay")
+    initial = [62, 211] if index == 0 else [211, 62]
+    current = initial.copy()
+    current[index] = 173
+    oracle = {"normal_arm": 1, "taken": int(remaining >= 54), "index": index,
+              "initial": initial, "normal_post": current, "old": 62,
+              "terminal_store": None}
+    code = emitted.stdout.decode()
+    traced, condition = comparison_observer(code, remaining, direct)
+    traced = passive(traced, evidence, oracle, condition)
+    for label, text in (("pristine", code), ("observed", traced)):
+        c_source = source.with_suffix(f".{label}.c")
+        c_source.write_text(text)
+        exe = c_source.with_suffix(".out")
+        for opt in ("-O0", "-O2"):
+            flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", opt]
+            if sanitizer != "none":
+                flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
+                          "-fno-omit-frame-pointer", "-fno-pie", "-no-pie"]
+            built = run([cc, *flags, c_source, "-o", exe])
+            require(built.returncode == 0, built)
+            guest = run([exe])
+            require(guest.returncode == 0 and not guest.stdout and not guest.stderr, guest)
+    print(json.dumps({"source": source.name, "remaining": remaining, "width": 54,
+                      "taken": oracle["taken"], "C17": hashlib.sha256(emitted.stdout).hexdigest(),
+                      "owned": evidence, "native": "pristine and observed O0/O2"}))
+
+
+def negative(compiler, source, check, diagnostic):
+    checked = run([compiler, "--check", source])
+    require(checked.returncode == check and not checked.stdout, checked)
+    if check:
+        require(diagnostic in checked.stderr, checked)
+    emitted = run([compiler, source])
+    status = check or 4
+    require(emitted.returncode == status and not emitted.stdout
+            and diagnostic in emitted.stderr, emitted)
+    old = source.with_suffix(".saved.c")
+    absent = source.with_suffix(".absent.c")
+    sentinel = b"previous complete C17 output\n"
+    old.write_bytes(sentinel)
+    before = old.stat()
+    for path in (old, absent):
+        rejected = run([compiler, "--emit-c17-to", path, source])
+        require(rejected.returncode == status and not rejected.stdout
+                and diagnostic in rejected.stderr, rejected)
+    after = old.stat()
+    require(old.read_bytes() == sentinel and not absent.exists()
+            and (before.st_ino, before.st_mtime_ns, before.st_ctime_ns)
+            == (after.st_ino, after.st_mtime_ns, after.st_ctime_ns),
+            "rejection preserves existing output and leaves absent output absent")
+    print(json.dumps({"source": source.name, "CHECK": check, "C17": status,
+                      "diagnostic": diagnostic.decode(), "no_clobber": True}))
+
+
+def main():
+    compiler, probe, cc, sanitizer = sys.argv[1:]
+    original = (test_dir / "decoder.nl").read_text()
+    unsupported = b"[V1-BACKEND-UNSUPPORTED]"
+    with TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for name, remaining, direct, index in (
+            ("short", 53, False, 0), ("equal", 54, False, 0),
+            ("fit", 55, False, 0), ("direct", 55, True, 0),
+            ("second-field", 55, False, 1),
+        ):
+            text = original.replace("usize(203)", f"usize({remaining + 150})")
+            if direct:
+                text = text.replace(named_condition,
+                                    "    let displaced = if (too_short(remaining, width)) {")
+            if index == 1:
+                text = text.replace("mode: u8, marker: u8", "marker: u8, mode: u8")
+            path = folder / f"{name}.nl"
+            path.write_text(text)
+            positive(compiler, probe, cc, sanitizer, path, remaining, direct, index)
+
+        for name, text, check, diagnostic in (
+            ("both-literal", original.replace("extent - cursor", "usize(53)"),
+             0, unsupported),
+            ("reversed", original.replace("too_short(remaining, width)",
+                                          "too_short(width, remaining)"),
+             0, unsupported),
+            ("before-if-write", original.replace("    let short =",
+                "    loan_write(destination@mode) { |slot| replace(slot, u8(77)) };\n"
+                "    let short ="), 0, unsupported),
+            ("terminal-write", original.replace("        return unit;",
+                "        loan_write(destination@mode) { |slot| replace(slot, u8(77)) };\n"
+                "        return unit;"), 0, unsupported),
+            ("underflow", original.replace("usize(203)", "usize(149)"),
+             3, b"[USIZE-SUBTRACTION-UNDERFLOW]"),
+        ):
+            path = folder / f"{name}.nl"
+            path.write_text(text)
+            negative(compiler, path, check, diagnostic)
+
+
+if __name__ == "__main__":
+    main()

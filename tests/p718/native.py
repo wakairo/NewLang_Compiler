@@ -17,7 +17,7 @@ def require(ok, message):
         raise AssertionError(message)
 
 
-def passive(text, evidence, oracle):
+def passive(text, evidence, oracle, condition=r'\(nl_less_left_\d+ < nl_less_right_\d+\)'):
     base,index=evidence['base'],evidence['index']
     normal,terminal=oracle['normal_arm'],1-oracle['normal_arm']
     require(evidence['normal']==normal and evidence['index']==index==oracle['index'], 'exact original/normal edge')
@@ -31,7 +31,7 @@ def passive(text, evidence, oracle):
     ctor=list(re.finditer(rf'(?:const )?nl_type_\d+ nl_local_{base} = \{{[^;]+;',text))
     require(len(ctor)==1,'one original physical carrier')
     after(ctor[0],''.join(f'\n    const volatile uint8_t *const observer_{i} = &nl_local_{base}.f{i};' for i in range(2))+f'\n    if ({state(oracle["initial"])}) exit(91);\n    observer_phase=1;')
-    headers=list(re.finditer(r'if \(\(nl_less_left_\d+ < nl_less_right_\d+\)\) \{',text))
+    headers=list(re.finditer(rf'if \({condition}\) \{{',text))
     require(len(headers)==1,'real operand comparison and both C branches')
     header=headers[0];split=text.index('    } else {',header.end());end=text.index('\n    }\n',split)+len('\n    }')
     bounds=[(header.end(),split),(split+len('    } else {'),end)]
