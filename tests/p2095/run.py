@@ -17,6 +17,12 @@ named_condition = (
     "    let decision = short;\n"
     "    let displaced = if (decision) {"
 )
+short_read_bindings = (
+    "        let seen_mode = destination@mode;\n"
+    "        let seen_marker = destination@marker;\n"
+)
+short_read_items = short_read_bindings + "        seen_mode;\n        seen_marker;\n"
+write = "loan_write(destination@mode) { |slot| replace(slot, u8(173)) }"
 
 
 def comparison_observer(code, remaining, direct):
@@ -47,11 +53,37 @@ def comparison_observer(code, remaining, direct):
     return observed, condition
 
 
-def positive(compiler, probe, cc, sanitizer, source, remaining, direct, index):
+def observe_short_reads(code, field_order, initial, evidence, condition):
+    require([event["change"] for event in evidence["streams"][0]["events"]]
+            == [False, False], "two genuine terminal Reads and no Change")
+    header = re.search(rf"    if \({re.escape(condition)}\) \{{\n", code)
+    require(header is not None, "the actual predicate selects the Read arm")
+    end = code.index("    } else {", header.end())
+    arm = code[header.end():end]
+    reads = list(re.finditer(
+        rf"const uint8_t (nl_local_\d+) = nl_local_{evidence['base']}\.f([01]);",
+        arm,
+    ))
+    require([int(read[2]) for read in reads] == field_order,
+            "one Copy from each actual original field in source order")
+    for read in reversed(reads):
+        arm = (arm[:read.end()]
+               + f"\n        if ({read[1]} != {initial[int(read[2])]}) exit(91);"
+               + arm[read.end():])
+    return code[:header.end()] + arm + code[end:]
+
+
+def positive(compiler, probe, cc, sanitizer, source, remaining, direct, index,
+             short_read_order=None):
     checked = run([compiler, "--check", source])
     require(checked.returncode == 0 and not checked.stdout and not checked.stderr, checked)
     emitted = run([compiler, source])
     require(emitted.returncode == 0 and emitted.stdout and not emitted.stderr, emitted)
+    target = source.with_suffix(".saved.c")
+    target.write_bytes(b"previous complete C17 output\n")
+    named = run([compiler, "--emit-c17-to", target, source])
+    require(named.returncode == 0 and not named.stdout and not named.stderr
+            and target.read_bytes() == emitted.stdout, named)
     owned = run([probe, source])
     require(owned.returncode == 0 and not owned.stderr, owned)
     evidence = json.loads(owned.stdout)
@@ -65,6 +97,8 @@ def positive(compiler, probe, cc, sanitizer, source, remaining, direct, index):
               "terminal_store": None}
     code = emitted.stdout.decode()
     traced, condition = comparison_observer(code, remaining, direct)
+    if short_read_order is not None:
+        traced = observe_short_reads(traced, short_read_order, initial, evidence, condition)
     traced = passive(traced, evidence, oracle, condition)
     for label, text in (("pristine", code), ("observed", traced)):
         c_source = source.with_suffix(f".{label}.c")
@@ -81,6 +115,7 @@ def positive(compiler, probe, cc, sanitizer, source, remaining, direct, index):
             require(guest.returncode == 0 and not guest.stdout and not guest.stderr, guest)
     print(json.dumps({"source": source.name, "remaining": remaining, "width": 54,
                       "taken": oracle["taken"], "C17": hashlib.sha256(emitted.stdout).hexdigest(),
+                      "short_read_order": short_read_order,
                       "owned": evidence, "native": "pristine and observed O0/O2"}))
 
 
@@ -132,6 +167,42 @@ def main():
             path.write_text(text)
             positive(compiler, probe, cc, sanitizer, path, remaining, direct, index)
 
+        for name, remaining, direct, index in (
+            ("reads-short", 53, False, 0),
+            ("reads-equal", 54, False, 0),
+            ("reads-fit", 55, False, 0),
+            ("reads-direct-second-field", 53, True, 1),
+        ):
+            text = original.replace("usize(203)", f"usize({remaining + 150})")
+            reads = short_read_items
+            if direct:
+                text = text.replace(named_condition,
+                                    "    let displaced = if (too_short(remaining, width)) {")
+            if index == 1:
+                text = text.replace("mode: u8, marker: u8", "marker: u8, mode: u8")
+                reads = short_read_bindings
+            path = folder / f"{name}.nl"
+            path.write_text(text.replace("        return unit;",
+                                         reads + "        return unit;"))
+            positive(compiler, probe, cc, sanitizer, path, remaining, direct, index,
+                     [index, 1 - index])
+
+        staged = original.replace("        return unit;",
+                                  short_read_items + "        return unit;")
+        value_if = ("    let displaced = if (decision) {\n"
+                    "        return unit;\n"
+                    f"    }} else {{\n        {write}\n    }};")
+        require(original.count(value_if) == 1, "the value IF changed")
+        unit_guard = original.replace(
+            value_if,
+            ("    if (decision) { return unit; } else { unit };\n"
+             f"    let displaced = {write};"),
+        )
+        inline_unit_guard = unit_guard.replace(
+            "    let short = too_short(remaining, width);\n"
+            "    let decision = short;\n"
+            "    if (decision)", "    if (remaining < width)",
+        )
         for name, text, check, diagnostic in (
             ("both-literal", original.replace("extent - cursor", "usize(53)"),
              0, unsupported),
@@ -144,6 +215,24 @@ def main():
             ("terminal-write", original.replace("        return unit;",
                 "        loan_write(destination@mode) { |slot| replace(slot, u8(77)) };\n"
                 "        return unit;"), 0, unsupported),
+            ("same-field-twice", staged.replace("seen_marker = destination@marker",
+                                                "seen_marker = destination@mode"),
+             0, unsupported),
+            ("second-read-missing", staged.replace("        let seen_marker = destination@marker;\n",
+                                                   "").replace("        seen_marker;\n", ""),
+             0, unsupported),
+            ("reads-before-terminal-write", staged.replace("        return unit;",
+                "        loan_write(destination@mode) { |slot| replace(slot, u8(77)) };\n"
+                "        return unit;"), 0, unsupported),
+            ("reads-before-unsupported-tail", staged.replace("return unit;", "{ return unit; }"),
+             0, unsupported),
+            ("reads-transposed", staged.replace("remaining: usize, requested: usize",
+                                                "requested: usize, remaining: usize")
+                                       .replace("too_short(remaining, width)",
+                                                "too_short(width, remaining)"),
+             0, unsupported),
+            ("unit-guard-registered", unit_guard, 0, unsupported),
+            ("unit-guard-inline", inline_unit_guard, 0, unsupported),
             ("underflow", original.replace("usize(203)", "usize(149)"),
              3, b"[USIZE-SUBTRACTION-UNDERFLOW]"),
         ):
@@ -158,7 +247,7 @@ def main():
                                        "    let displaced = if (remaining < width) {")),
         ):
             replace = "replace(slot, u8(173))"
-            loan = "loan_write(destination@mode) { |slot| " + replace + " }"
+            loan = write
             for name, operand, replacement in (
                 ("named-displaced", replace, "let old = " + replace + "; old"),
                 ("separate-value", replace, replace + "; u8(39)"),

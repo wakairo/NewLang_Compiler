@@ -3286,6 +3286,73 @@ static bool octet_decoder_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     return v0_record_function(p, &fn);
 }
 
+/* Recognize the selected direct Return with either no reads or one bound
+ * Read of each original field. The field-Return validator still validates
+ * the event payloads, worlds, and actual Return before C admission. */
+static bool scoped_return_terminal_items(const NLCheckedFragment *f,
+                                         NLCheckedNodeId id,
+                                         const NLIfReturnView *view,
+                                         NLTypeId u8)
+{
+    const NLIfFieldArm *terminal = &view->field.arms[0];
+    const NLCheckedFragment *arm = terminal->artifact;
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(arm, nl_checked_root(arm));
+    const NLCheckedNodeView *block =
+        root ? nl_checked_node_view(arm, root->initializer) : NULL;
+    if (!block || block->kind != NL_CHECKED_BLOCK || block->tail ||
+        terminal->change_count)
+        return false;
+    if (!terminal->event_count)
+        return block->item_count == 1 && block->first_item == view->return_node;
+    if (terminal->event_count != 2 || block->item_count < 3 ||
+        block->item_count > 5)
+        return false;
+
+    NLSymbolId copies[2] = {0};
+    NLCheckedNodeId item = block->first_item;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedNodeView *binding = nl_checked_node_view(arm, item);
+        const NLCheckedNodeView *read =
+            binding ? nl_checked_node_view(arm, binding->initializer) : NULL;
+        NLIfFieldEvent event;
+        if (!binding || binding->kind != NL_CHECKED_BINDING ||
+            !binding->symbol || !read || read->kind != NL_CHECKED_FIELD_READ ||
+            read->type != u8 ||
+            !nl_checked_if_return_event(f, id, 0, i, &event) || event.change ||
+            event.node != binding->initializer ||
+            event.field.access != NL_ACCESS_READ ||
+            event.field.base != view->field.base ||
+            event.field.parent != view->field.root || event.field.index >= 2 ||
+            event.field.child != (event.field.index == view->field.index
+                                      ? view->field.child
+                                      : view->field.sibling) ||
+            copies[event.field.index])
+            return false;
+        copies[event.field.index] = binding->symbol;
+        item = binding->next_item;
+    }
+    bool discarded[2] = {false, false};
+    for (size_t i = 3; i < block->item_count; ++i) {
+        const NLCheckedNodeView *statement = nl_checked_node_view(arm, item);
+        const NLCheckedNodeView *copy =
+            statement ? nl_checked_node_view(arm, statement->initializer)
+                      : NULL;
+        if (!statement || statement->kind != NL_CHECKED_STATEMENT || !copy ||
+            copy->kind != NL_CHECKED_IDENTIFIER || copy->type != u8 ||
+            copy->value_use != NL_VALUE_COPIED)
+            return false;
+        const size_t index = copy->symbol == copies[0] ? 0 : 1;
+        if (copy->symbol != copies[index] || discarded[index])
+            return false;
+        discarded[index] = true;
+        item = statement->next_item;
+    }
+    const NLCheckedNodeView *ret = nl_checked_node_view(arm, item);
+    return item == view->return_node && ret && ret->kind == NL_CHECKED_RETURN &&
+           !ret->next_item;
+}
+
 /* A predicate used by this selected field IF can use the ordinary call
  * plan. The existing IF validator still checks the original and both exits. */
 static bool scoped_return_predicate(const NLCheckedFragment *f,
@@ -3304,22 +3371,15 @@ static bool scoped_return_predicate(const NLCheckedFragment *f,
         view.normal_arm != 1 || view.field.nominal != p->aggregate ||
         view.field.result.type != p->u8 ||
         v1_named_copy_source(f, view.field.condition, boolean) != call ||
-        view.field.arms[0].event_count || view.field.arms[1].event_count != 1 ||
-        view.replay_events != 1 ||
+        view.field.arms[1].event_count != 1 || view.replay_events != 1 ||
         !nl_checked_if_return_event(f, id, 2, 0, &change) || !change.change)
         return false;
 
-    const NLCheckedFragment *terminal = view.field.arms[0].artifact;
-    const NLCheckedNodeView *arm =
-        nl_checked_node_view(terminal, nl_checked_root(terminal));
-    const NLCheckedNodeView *block =
-        arm ? nl_checked_node_view(terminal, arm->initializer) : NULL;
-    if (!block || block->item_count != 1 || block->tail ||
-        block->first_item != view.return_node)
+    if (!scoped_return_terminal_items(f, id, &view, p->u8))
         return false;
 
     /* Keep the scoped replace as the only write in the caller. The terminal
-     * arm has only its genuine Return. The normal replay owns this change. */
+     * arm contains no Change. The normal replay owns this change. */
     size_t loans = 0;
     for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
         const NLCheckedNodeView *node = nl_checked_node_view(f, i);
