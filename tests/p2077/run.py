@@ -292,10 +292,15 @@ def check_residual_preflight(compiler, host, sanitizer, root):
 
 
 def two_quantity_source(available, width, *, residual=False, swapped=False,
-                        branch=False, terminal_return=False):
+                        branch=False, terminal_return=False, named_result=False):
     operands = "width, available" if swapped else "available, width"
+    expression = "free < width"
+    binding = ""
+    if named_result:
+        binding = f"    let is_short = {expression};\n"
+        expression = "is_short"
     prefix = ("fn field_is_short(free: usize, width: usize) -> bool {\n"
-              f"    {'return ' if terminal_return else ''}free < width"
+              f"{binding}    {'return ' if terminal_return else ''}{expression}"
               f"{';' if terminal_return else ''}\n}}\n\nfn main() -> unit {{\n")
     if residual:
         prefix += (f"    let extent = usize({available + 87});\n"
@@ -312,7 +317,7 @@ def two_quantity_source(available, width, *, residual=False, swapped=False,
     return prefix + "    unit\n}\n"
 
 
-def observe_two_quantity(code, branch, *, direct=False, residual=False,
+def observe_two_quantity(code, branch, *, direct=False, residual=False, named_result=False,
                          join_type=b"uint8_t", arms=b"41 : 183"):
     entry = entry_body(code)
     caller = entry[1]
@@ -323,9 +328,16 @@ def observe_two_quantity(code, branch, *, direct=False, residual=False,
     staged = [one(rb"^    const size_t (nl_less_" + side + rb"_\d+) = " + formal + rb";$",
                   helper[3]) for side, formal in zip((b"left", b"right"), helper.groups()[:2])]
     comparison = b"(" + staged[0][1] + b" < " + staged[1][1] + b")"
-    result = one(rb"^    return (" + re.escape(comparison) + rb");$", helper[3])
+    returned = comparison
+    evaluation = staged[1].end()
+    if named_result:
+        local = one(rb"^    const _Bool " + LOCAL + rb" = " +
+                    re.escape(comparison) + rb";$", helper[3])
+        assert evaluation < local.start()
+        evaluation, returned = local.end(), local[1]
+    result = one(rb"^    return (" + re.escape(returned) + rb");$", helper[3])
     assert code.count(call[2] + b"(") == 3  # prototype, definition, call
-    assert staged[0].start() < staged[1].start() < result.start()
+    assert staged[0].start() < staged[1].start() < evaluation < result.start()
     condition = call[1]
     condition_end = call.end()
     values = []
@@ -456,18 +468,24 @@ def check_two_quantity_calls(compiler, host, sanitizer, root):
 
 def check_residual_predicate_if(compiler, host, sanitizer, root):
     root.mkdir()
-    for name, available, swapped, predicate in (
-        ("short", 14, False, 1),
-        ("equal", 15, False, 0),
-        ("swapped-fit", 16, True, 1),
-        ("direct-fit", 16, False, 0),
+    for name, available, swapped, predicate, named_result in (
+        ("short", 14, False, 1, False),
+        ("equal", 15, False, 0, False),
+        ("swapped-fit", 16, True, 1, False),
+        ("direct-fit", 16, False, 0, False),
+        ("named-short", 14, False, 1, True),
+        ("named-equal", 15, False, 0, True),
+        ("named-swapped-fit", 16, True, 1, True),
+        ("named-direct-fit", 16, False, 0, True),
+        ("named-tail", 14, False, 1, True),
     ):
         folder = root / name
         folder.mkdir()
-        direct = name == "direct-fit"
-        returned = name == "swapped-fit" or direct
+        direct = name.endswith("direct-fit")
+        returned = direct or swapped or (named_result and name != "named-tail")
         text = two_quantity_source(available, 15, residual=True, swapped=swapped,
-                                   branch=True, terminal_return=returned)
+                                   branch=True, terminal_return=returned,
+                                   named_result=named_result)
         text = text.replace("    unit\n", "    let original = available;\n    unit\n")
         end = "    unit\n"
         if returned:
@@ -486,24 +504,34 @@ def check_residual_predicate_if(compiler, host, sanitizer, root):
         native(folder, host, sanitizer, code, b"")
         native(folder, host, sanitizer,
                observe_two_quantity(code, True, direct=direct, residual=True,
-                                    join_type=join_type, arms=arms),
+                                    named_result=named_result, join_type=join_type,
+                                    arms=arms),
                expected_two_quantity(left, right, predicate, True, direct=direct,
                                      branch_values=branch_values,
                                      residual=(available + 87, 87, available, available)))
         if returned and not direct:
             trivia = folder / "return-and-actual-comments"
             trivia.mkdir()
-            commented = text.replace("return free < width;", "return // check width\n        free < width;")
+            operand = "is_short" if named_result else "free < width"
+            commented = text.replace(f"return {operand};", f"return // check width\n        {operand};")
             commented = commented.replace("width, available", "width, // keep order\n        available")
             commented = commented.replace("return unit;", "return // completion\n        unit;")
             assert emit(compiler, trivia, commented, True) == code
 
     short = two_quantity_source(14, 15, residual=True, branch=True)
+    named = two_quantity_source(14, 15, residual=True, branch=True,
+                                terminal_return=True, named_result=True)
     for name, text in (
         ("equal-unrelated-actual", short.replace("    let verdict", "    let decoy = usize(14);\n    let verdict")
          .replace("available, width", "decoy, width")),
         ("second-subtraction", short.replace("usize(15);", "extent - cursor;")),
         ("caller-return-with-suffix", short.replace("    unit\n", "    return unit;\n    unit\n")),
+        ("other-comparison-binding", named.replace("    return is_short;",
+            "    let separate = free < width;\n    return separate;")),
+        ("named-reversed-formals", named.replace("free < width", "width < free")),
+        ("named-other-operator", named.replace("free < width", "free == width")),
+        ("named-return-with-suffix", named.replace("return is_short;",
+                                                  "return is_short;\n    unit;")),
     ):
         folder = root / name
         folder.mkdir()
