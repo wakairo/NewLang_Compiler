@@ -74,6 +74,7 @@ typedef struct {
     /* Set only after this exact helper's current-local replay is consumed;
      * a provisional readonly-local body classification is insufficient. */
     bool current_local_copy;
+    NLSymbolId second_quantity_parameter;
 } V0Function;
 
 typedef struct {
@@ -3109,7 +3110,9 @@ static bool v0_record_function(V0Program *p, const V0Function *function)
     if (prior)
         return prior->result == function->result &&
                (prior->parameter != 0) == (function->parameter != 0) &&
-               (prior->ref_parameter != 0) == (function->ref_parameter != 0);
+               (prior->ref_parameter != 0) == (function->ref_parameter != 0) &&
+               (prior->second_quantity_parameter != 0) ==
+                   (function->second_quantity_parameter != 0);
     if (p->count == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
         return false;
     p->functions[p->count++] = *function;
@@ -3213,6 +3216,38 @@ static bool octet_decoder_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     return v0_record_function(p, &fn);
 }
 
+static bool v1_two_quantity_bool_call(const NLCheckedFragment *f,
+                                      NLCheckedNodeId id, V0Program *p)
+{
+    NLDivisionUsizePlan plan;
+    if (!ordinary_scalar_entry(f, p) || p->scalar_depth ||
+        !nl_quantity_report_predicate_call_plan(f, id, &plan))
+        return false;
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    /* The ordinary caller accepts named Copies of known literals or an
+     * authenticated subtraction. The shared plan ties both values to the
+     * corresponding formals and the real comparison result. */
+    for (NLCheckedNodeId actual = call->first_argument; actual;) {
+        const NLCheckedNodeId origin = v1_named_copy_source(f, actual, usize);
+        const NLCheckedNodeView *source = nl_checked_node_view(f, origin);
+        if (origin == actual || !source ||
+            (source->kind != NL_CHECKED_USIZE_LITERAL &&
+             source->kind != NL_CHECKED_USIZE_SUBTRACTION) ||
+            !quantity_scalar(f, actual, p))
+            return false;
+        actual = nl_checked_node_view(f, actual)->next_argument;
+    }
+    const V0Function fn = {.function = plan.function,
+                           .body = plan.body,
+                           .result = call->type,
+                           .parameter = plan.formal,
+                           .quantity_parameter = true,
+                           .second_quantity_parameter = plan.second_formal};
+    return v0_record_function(p, &fn);
+}
+
 static bool v1_bool_call(const NLCheckedFragment *f, NLCheckedNodeId id,
                          NLCheckedNodeId condition_of, V0Program *p)
 {
@@ -3230,6 +3265,8 @@ static bool v1_bool_call(const NLCheckedFragment *f, NLCheckedNodeId id,
          (p->scalar_depth || !selection || selection->kind != NL_CHECKED_IF ||
           selection->initializer != id || !bool_root_value(f, condition_of))))
         return false;
+    if (call->argument_count == 2)
+        return v1_two_quantity_bool_call(f, id, p);
     const NLCheckedNodeId actual = call->first_argument;
     const NLCheckedNodeView *argument = nl_checked_node_view(f, actual);
     if (!argument)
@@ -3600,11 +3637,12 @@ static bool scalar_if_declaration(const NLCheckedFragment *f,
            scalar_if_binding(c, decl->symbol, init->results[0], ended, prefix);
 }
 
-/* After call validation, count its ended formal, locals and value slots in
+/* After call validation, count its ended formals, locals and value slots in
  * the checked caller context. The root and tail can share a result slot. */
 static bool scalar_if_call_frame(const NLCheckedFragment *f, NLCheckedNodeId id,
-                                 NLSymbolId formal, ScalarIfPrefix *prefix,
-                                 bool *body_values, bool bool_relay)
+                                 NLSymbolId formal, NLSymbolId second_formal,
+                                 ScalarIfPrefix *prefix, bool *body_values,
+                                 bool bool_relay)
 {
     const NLSemanticContext *c = nl_checked_context(f);
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
@@ -3614,6 +3652,13 @@ static bool scalar_if_call_frame(const NLCheckedFragment *f, NLCheckedNodeId id,
     if (!formal || !arg || !body ||
         !scalar_if_binding(c, formal, arg->results[0], true, prefix))
         return false;
+    if (second_formal) {
+        arg = nl_checked_node_view(f, arg->next_argument);
+        if (!arg ||
+            !scalar_if_binding(c, second_formal, arg->results[0], true, prefix))
+            return false;
+    }
+    /* A callee's value slots follow the last evaluated actual. */
     const NLValueId first = arg->results[0].value;
     const NLValueId last = call->results[0].value;
     if (!first || first >= last || last > c->value_count)
@@ -3630,7 +3675,7 @@ static bool scalar_if_call_frame(const NLCheckedFragment *f, NLCheckedNodeId id,
             const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
             const NLSymbolId inner =
                 nl_scalar_invocation_formal_at(body, j, c, boolean, boolean);
-            if (!scalar_if_call_frame(body, j, inner, prefix, body_values,
+            if (!scalar_if_call_frame(body, j, inner, 0, prefix, body_values,
                                       false))
                 return false;
         }
@@ -3655,11 +3700,17 @@ static bool scalar_if_bool_frame(const NLCheckedFragment *f, NLCheckedNodeId id,
     const NLSemanticContext *c = nl_checked_context(f);
     const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    if (call->argument_count == 2) {
+        NLDivisionUsizePlan plan;
+        return nl_quantity_report_predicate_call_plan(f, id, &plan) &&
+               scalar_if_call_frame(f, id, plan.formal, plan.second_formal,
+                                    prefix, body_values, false);
+    }
     const NLCheckedNodeView *arg =
         nl_checked_node_view(f, call->first_argument);
     const NLSymbolId formal =
         nl_scalar_invocation_formal_at(f, id, c, arg->type, boolean);
-    return scalar_if_call_frame(f, id, formal, prefix, body_values,
+    return scalar_if_call_frame(f, id, formal, 0, prefix, body_values,
                                 arg->type == boolean);
 }
 
@@ -3684,7 +3735,7 @@ static bool widening_if_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     }
     const NLSymbolId formal =
         nl_scalar_invocation_formal_at(f, id, c, parameter, call->type);
-    return scalar_if_call_frame(f, id, formal, prefix, body_values, false);
+    return scalar_if_call_frame(f, id, formal, 0, prefix, body_values, false);
 }
 
 static bool scalar_if_prefix(const NLCheckedFragment *f, NLCheckedNodeId choice,
@@ -3769,8 +3820,8 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
             if (!init || init >= i)
                 return false;
             if (init == id) {
-                if (bound || !scalar_if_call_frame(f, id, pure.formal, prefix,
-                                                   body_values, false))
+                if (bound || !scalar_if_call_frame(f, id, pure.formal, 0,
+                                                   prefix, body_values, false))
                     return false;
                 bound = true;
             } else if (init != choice) {
@@ -5789,8 +5840,12 @@ static bool v0_emit_signature(FILE *stream, const V0Function *fn, NLTypeId u8)
         const char *parameter = fn->quantity_parameter ? "size_t"
                                 : boolean              ? "_Bool"
                                                        : "uint8_t";
-        return fprintf(stream, "static %s nl_fn_%zu(%s nl_local_%zu)", result,
-                       fn->function, parameter, fn->parameter) >= 0;
+        return fprintf(stream, "static %s nl_fn_%zu(%s nl_local_%zu", result,
+                       fn->function, parameter, fn->parameter) >= 0 &&
+               (!fn->second_quantity_parameter ||
+                fprintf(stream, ", size_t nl_local_%zu",
+                        fn->second_quantity_parameter) >= 0) &&
+               fputc(')', stream) != EOF;
     }
     return fprintf(stream,
                    fn->result == u8 ? "static uint8_t nl_fn_%zu(void)"

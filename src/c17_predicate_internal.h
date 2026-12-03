@@ -248,8 +248,11 @@ static bool predicate_call(const NLCheckedFragment *f, NLCheckedNodeId id,
         return prior->quantity_parameter && prior->result == p->u8;
     if (p->count == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
         return false;
-    p->functions[p->count++] =
-        (V0Function){call->function, body, p->u8, formal, 0, true, false};
+    p->functions[p->count++] = (V0Function){.function = call->function,
+                                            .body = body,
+                                            .result = p->u8,
+                                            .parameter = formal,
+                                            .quantity_parameter = true};
     p->uses_usize = true;
     return true;
 }

@@ -53,6 +53,10 @@ const NLFunctionEntry *nl_quantity_bool_function(const NLSemanticContext *,
 const NLFunctionEntry *
 nl_quantity_report_predicate_function(const NLSemanticContext *,
                                       size_t function);
+/* Borrow the adopted ordered two-quantity predicate invocation and body. */
+bool nl_quantity_report_predicate_call_plan(const NLCheckedFragment *,
+                                            NLCheckedNodeId,
+                                            NLDivisionUsizePlan *);
 bool nl_quantity_usize_body_at(const NLCheckedFragment *,
                                const NLSemanticContext *, size_t, bool entry,
                                NLDivisionUsizePlan *);
