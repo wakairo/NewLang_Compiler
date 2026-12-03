@@ -291,10 +291,12 @@ def check_residual_preflight(compiler, host, sanitizer, root):
         reject_check(compiler, folder, text, diagnostic)
 
 
-def two_quantity_source(available, width, *, residual=False, swapped=False, branch=False):
+def two_quantity_source(available, width, *, residual=False, swapped=False,
+                        branch=False, terminal_return=False):
     operands = "width, available" if swapped else "available, width"
     prefix = ("fn field_is_short(free: usize, width: usize) -> bool {\n"
-              "    free < width\n}\n\nfn main() -> unit {\n")
+              f"    {'return ' if terminal_return else ''}free < width"
+              f"{';' if terminal_return else ''}\n}}\n\nfn main() -> unit {{\n")
     if residual:
         prefix += (f"    let extent = usize({available + 87});\n"
                    "    let cursor = usize(87);\n"
@@ -383,13 +385,45 @@ def check_two_quantity_calls(compiler, host, sanitizer, root):
             commented = text.replace("available, width", "available, // requested width\n        width")
             assert emit(compiler, trivia, commented, True) == code
 
+    for name, available, width, residual, swapped, branch, predicate in (
+        ("terminal-known", 14, 15, False, False, False, 1),
+        ("terminal-swapped", 14, 15, False, True, False, 0),
+        ("terminal-equal", 15, 15, False, False, False, 0),
+        ("terminal-residual", 14, 15, True, False, False, 1),
+        ("terminal-branch", 15, 15, False, False, True, 0),
+    ):
+        folder = root / name
+        folder.mkdir()
+        text = two_quantity_source(available, width, residual=residual,
+                                   swapped=swapped, branch=branch,
+                                   terminal_return=True)
+        code = emit(compiler, folder, text, True)
+        left, right = (width, available) if swapped else (available, width)
+        native(folder, host, sanitizer, code, b"")
+        native(folder, host, sanitizer, observe_two_quantity(code, branch),
+               expected_two_quantity(left, right, predicate, branch))
+        if name == "terminal-known":
+            trivia = folder / "return-comment"
+            trivia.mkdir()
+            commented = text.replace("return free < width;",
+                                     "return // checked return operand\n        free < width;")
+            assert emit(compiler, trivia, commented, True) == code
+
     plain = two_quantity_source(14, 15)
+    terminal = two_quantity_source(14, 15, terminal_return=True)
     for name, text in (
         ("inline-actual", plain.replace("available, width", "available, usize(15)")),
         ("reversed-formals", plain.replace("free < width", "width < free")),
         ("different-comparison", plain.replace("free < width", "free == width")),
         ("unknown", plain.replace("let available = usize(14);", "let seed = usize(83);\n"
                                   "    let available = if (seed < usize(90)) { usize(14) } else { usize(2) };")),
+        ("terminal-reversed", terminal.replace("free < width", "width < free")),
+        ("terminal-equality", terminal.replace("free < width", "free == width")),
+        ("terminal-inline-actual", terminal.replace("available, width", "available, usize(15)")),
+        ("terminal-local-prefix", terminal.replace("    return free < width;",
+                                                    "    let copied = free;\n    return copied < width;")),
+        ("terminal-unreachable-item", terminal.replace("    return free < width;",
+                                                       "    return free < width;\n    unit;")),
     ):
         folder = root / name
         folder.mkdir()
