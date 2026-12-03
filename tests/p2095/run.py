@@ -151,6 +151,20 @@ def main():
             path.write_text(text)
             negative(compiler, path, check, diagnostic)
 
+        fit = original.replace("usize(203)", "usize(205)")
+        for condition, source in (
+            ("registered", fit),
+            ("comparison", fit.replace(named_condition,
+                                       "    let displaced = if (remaining < width) {")),
+        ):
+            for name, tail in (
+                ("named-displaced", "let old = replace(slot, u8(173)); old"),
+                ("separate-value", "replace(slot, u8(173)); u8(39)"),
+            ):
+                path = folder / f"{condition}-{name}.nl"
+                path.write_text(source.replace("replace(slot, u8(173))", tail))
+                negative(compiler, path, 0, unsupported)
+
 
 if __name__ == "__main__":
     main()

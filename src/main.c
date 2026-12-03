@@ -1775,6 +1775,12 @@ static bool gate_replace(const NLCheckedFragment *f, NLCheckedNodeId id,
            gate_ref_type(f, ref->type, NL_ACCESS_WRITE, p) &&
            gate_identifier(f, ref, p) && v1_scalar(f, ref->next_argument, p);
 }
+static bool write_loan_tail_supported(const NLCheckedNodeView *tail)
+{
+    return tail && (tail->kind == NL_CHECKED_REPLACE ||
+                    tail->kind == NL_CHECKED_REGISTERED_CALL);
+}
+
 static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
                       V0Program *p)
 {
@@ -1804,7 +1810,7 @@ static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
         if (v->results[0].value != body->results[0].value)
             return false;
         if (write) {
-            if (tail == NULL)
+            if (!write_loan_tail_supported(tail))
                 return false;
             if (tail->kind == NL_CHECKED_REGISTERED_CALL) {
                 NLCopyBodyParameters parameters;
@@ -3674,6 +3680,25 @@ static bool if_field_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         p->copy_body_status = status;
     return status == NL_CHECK_OK && if_original_carrier(f, id, &v, p);
 }
+
+/* The checked arm authenticates the field effects and result. A value-producing
+ * write loan still needs a tail that the C17 loan emitter can lower. */
+static bool if_return_arm_loan_tails(const NLCheckedFragment *arm)
+{
+    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(arm); ++id) {
+        const NLCheckedNodeView *loan = nl_checked_node_view(arm, id);
+        if (loan->kind != NL_CHECKED_LOAN_HEADER ||
+            loan->loan.access != NL_ACCESS_WRITE || loan->result_count != 1)
+            continue;
+        const NLCheckedNodeView *body =
+            nl_checked_node_view(arm, loan->initializer);
+        if (!body ||
+            !write_loan_tail_supported(nl_checked_node_view(arm, body->tail)))
+            return false;
+    }
+    return true;
+}
+
 static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                                 V0Program *p)
 {
@@ -3683,7 +3708,10 @@ static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     NLCheckStatus status = nl_checked_if_return_validate(f, id, &v);
     if (status == NL_CHECK_OUT_OF_MEMORY || status == NL_CHECK_RESOURCE_LIMIT)
         p->copy_body_status = status;
-    return status == NL_CHECK_OK && if_original_carrier(f, id, &v.field, p);
+    return status == NL_CHECK_OK &&
+           if_return_arm_loan_tails(v.field.arms[0].artifact) &&
+           if_return_arm_loan_tails(v.field.arms[1].artifact) &&
+           if_original_carrier(f, id, &v.field, p);
 }
 
 static NLCheckedNodeId widening_if_condition(const NLCheckedFragment *f,
@@ -4682,8 +4710,10 @@ static bool gate_emit_loan(FILE *stream, const NLCheckedFragment *f,
     }
     if (v->result_count == 1) {
         if (write) {
-            const bool call = nl_checked_node_view(f, body->tail)->kind ==
-                              NL_CHECKED_REGISTERED_CALL;
+            const NLCheckedNodeView *tail = nl_checked_node_view(f, body->tail);
+            if (!write_loan_tail_supported(tail))
+                return false;
+            const bool call = tail->kind == NL_CHECKED_REGISTERED_CALL;
             if (!(call ? v1_emit_call(stream, f, body->tail, depth + 1)
                        : gate_emit_replace(stream, f, body->tail, depth + 1,
                                            false)) ||
