@@ -68,22 +68,30 @@ def quantity_join(text):
     return text.replace("u8(173)", "usize(4097)").replace("u8(48)", "usize(73)")
 
 
-def quantity_trivia(text):
-    arms = "{ usize(4097) } else { usize(73) }"
+def literal_trivia(text, type_name, first, second):
+    arms = f"{{ {type_name}({first}) }} else {{ {type_name}({second}) }}"
     assert text.count(arms) == 1
     for name, replacement in (
-        ("spaces", "{ usize ( \t4097 ) } else { usize( 73\t) }"),
-        ("lines", "{ usize(\n        4097\n    ) } else { usize(\n        73\n    ) }"),
+        ("spaces", f"{{ {type_name} ( \t{first} ) }} else {{ {type_name}( {second}\t) }}"),
+        ("lines", f"{{ {type_name}(\n        {first}\n    ) }} "
+                  f"else {{ {type_name}(\n        {second}\n    ) }}"),
         ("comments", "// before arm\n    { // first\n"
-                     "        usize // constructor\n        ( // payload\n"
-                     "            4097 // decimal token\n        ) // after literal\n"
+                     f"        {type_name} // constructor\n        ( // payload\n"
+                     f"            {first} // decimal token\n        ) // after literal\n"
                      "    } // before else\n    else // before second arm\n"
-                     "    { usize( // alternative\n        73\n    ) }"),
+                     f"    {{ {type_name}( // alternative\n        {second}\n    ) }}"),
     ):
         variant = text.replace(arms, replacement)
         yield name, variant
         if name != "spaces":
             yield name + "-crlf", variant.replace("\n", "\r\n")
+
+
+def check_literal_trivia(compiler, folder, text, code, type_name, first, second):
+    for name, variant in literal_trivia(text, type_name, first, second):
+        trivia = folder / name
+        trivia.mkdir()
+        assert emit(compiler, trivia, variant, True) == code, (folder, name)
 
 
 def values_trace(label, values):
@@ -172,10 +180,13 @@ def main(compiler, host, sanitizer):
                 for ((left, right), predicate) in zip(((12, 38), (38, 38), (38, 12)), truth):
                     folder = root / f"{tag}-{form}-{left}-{right}"
                     folder.mkdir()
-                    code = emit(compiler, folder, source(form, op, left, right), True)
+                    text = source(form, op, left, right)
+                    code = emit(compiler, folder, text, True)
                     native(folder, host, sanitizer, code, b"")
                     native(folder, host, sanitizer, observe(code, form, op),
                            expected(form, left, right, predicate, 173 if predicate else 48))
+                    if left != right and (tag == "ge" or form == "direct-if"):
+                        check_literal_trivia(compiler, folder, text, code, "u8", 173, 48)
 
         arms = b"((size_t)UINTMAX_C(4097)) : ((size_t)UINTMAX_C(73))"
         for form, op, rows in (
@@ -191,10 +202,7 @@ def main(compiler, host, sanitizer):
                 native(folder, host, sanitizer, code, b"")
                 native(folder, host, sanitizer, observe(code, form, op, b"size_t", arms),
                        expected(form, left, right, predicate, 4097 if predicate else 73))
-                for name, variant in quantity_trivia(text):
-                    trivia = folder / name
-                    trivia.mkdir()
-                    assert emit(compiler, trivia, variant, True) == code, (form, name)
+                check_literal_trivia(compiler, folder, text, code, "usize", 4097, 73)
 
         valid = source("named-call", ">=", 38, 38)
         quantity = quantity_join(valid)
@@ -203,6 +211,15 @@ def main(compiler, host, sanitizer):
             ("inline-actual", valid.replace("carry_verdict(verdict)", "carry_verdict(request >= limit)")),
             ("second-if", valid.replace("    unit\n", second_if + "    unit\n")),
             ("runtime-extended", UNKNOWN),
+            ("u8-local-arm-with-trivia", valid.replace("{ u8(173) }",
+                                                       "{ let local = u8(173); local }")
+                                              .replace("u8(48)", "u8( // alternative\n 48)")),
+            ("u8-nonliteral-arm-with-trivia", valid.replace("    let lane", "    let alt = u8(48);\n    let lane")
+                                                   .replace("u8(173)", "u8( // first\n 173)")
+                                                   .replace("{ u8(48) }", "{ alt }")),
+            ("u8-returning-entry-with-trivia", valid.replace("fn main() -> unit", "fn main() -> u8")
+                                                   .replace("u8(173)", "u8( // first\n 173)")
+                                                   .replace("    unit\n", "    delivered\n")),
             ("quantity-local-arm", quantity.replace("{ usize(4097) }",
                                                     "{ let local = usize(4097); local }")),
             ("quantity-nonliteral-arm", quantity.replace("{ usize(4097) }", "{ request }")),
@@ -220,6 +237,12 @@ def main(compiler, host, sanitizer):
              b"[USIZE-COMPARISON-TYPE]"),
             ("wrong-actual", valid.replace("carry_verdict(verdict)", "carry_verdict(u8(38))"),
              b"[P3-TYPE-MISMATCH]"),
+            ("u8-split-digits", valid.replace("u8(173)", "u8(17 // split\n 3)"),
+             b"[V1-U8-LITERAL-END]"),
+            ("u8-merged-digits-word", valid.replace("u8(173)", "u8(173tail)"),
+             b"[V1-U8-LITERAL-END]"),
+            ("u8-overflow", valid.replace("u8(173)", "u8( // range\n 256)"),
+             b"[V1-U8-LITERAL-RANGE]"),
             ("split-constructor", quantity.replace("usize(4097)", "usi ze(4097)"),
              b"[P5-EXPECTED-ITEM-END]"),
             ("merged-constructor", quantity.replace("usize(4097)", "usizeExtra(4097)"),

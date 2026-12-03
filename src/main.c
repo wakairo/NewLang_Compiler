@@ -897,11 +897,12 @@ static bool copy_if_source_take(const NLSource *source, NLLexer *lexer,
 
 /* Read the source-mode tokens at the checked IF, condition and arm spans.
  * The checked graph supplies all values and origin evidence. */
-static bool copy_if_quantity_source(const NLSource *source,
-                                    NLSourceSpan selection,
-                                    NLSourceSpan condition,
-                                    const NLSourceSpan arms[2],
-                                    const NLCheckedNodeView *const literals[2])
+static bool copy_if_literal_source(const NLSource *source,
+                                   NLSourceSpan selection,
+                                   NLSourceSpan condition,
+                                   const NLSourceSpan arms[2],
+                                   const NLCheckedNodeView *const literals[2],
+                                   const char *type_name, size_t limit)
 {
     NLLexer lexer;
     NLToken token;
@@ -931,11 +932,11 @@ static bool copy_if_quantity_source(const NLSource *source,
         if (token.span.start_byte != arms[a].start_byte ||
             !copy_if_source_take(source, &lexer, &token, "{") ||
             token.span.start_byte != literal->span.start_byte ||
-            !copy_if_source_take(source, &lexer, &token, "usize") ||
+            !copy_if_source_take(source, &lexer, &token, type_name) ||
             !copy_if_source_take(source, &lexer, &token, "(") ||
             token.kind != NL_TOKEN_DIGITS ||
             !nl_source_view(source, token.span, &digits) ||
-            !copy_if_decimal_matches(digits, SIZE_MAX,
+            !copy_if_decimal_matches(digits, limit,
                                      literal->scalar_result.value) ||
             nl_lexer_next(&lexer, &token) != NL_LEX_TOKEN ||
             token.span.end_byte != literal->span.end_byte ||
@@ -1156,16 +1157,31 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
          !copy_if_prefix(f, arms, v, cond->results[0].value, bindings, p,
                          widened || bool_call ? prefix.ended : NULL)))
         return false;
+    /* Select the token route for the pair. An arm-local or named value in
+     * either u8 arm keeps both arms on the existing source checks. */
+    bool direct_u8 = !quantity && !widened && ordinary_scalar_entry(f, p);
+    const NLCheckedNodeView *roots[2], *blocks[2], *tails[2];
+    for (size_t a = 0; a < 2; ++a) {
+        roots[a] = nl_checked_node_view(arms[a], nl_checked_root(arms[a]));
+        blocks[a] = roots[a]
+                        ? nl_checked_node_view(arms[a], roots[a]->initializer)
+                        : NULL;
+        tails[a] =
+            blocks[a] ? nl_checked_node_view(arms[a], blocks[a]->tail) : NULL;
+        if (direct_u8)
+            direct_u8 = blocks[a] && blocks[a]->item_count == 0 && tails[a] &&
+                        tails[a]->kind == NL_CHECKED_U8_LITERAL;
+    }
+    const bool token_literals = quantity || direct_u8;
+    const NLCheckedKind literal_kind =
+        quantity ? NL_CHECKED_USIZE_LITERAL : NL_CHECKED_U8_LITERAL;
+    const size_t literal_limit = quantity ? SIZE_MAX : UINT8_MAX;
     NLSourceSpan spans[2];
-    const NLCheckedNodeView *literals[2] = {0};
     for (size_t a = 0; a < 2; ++a) {
         const NLCheckedFragment *arm = arms[a];
-        const NLCheckedNodeView *ar =
-            nl_checked_node_view(arm, nl_checked_root(arm));
-        const NLCheckedNodeView *block =
-            ar == NULL ? NULL : nl_checked_node_view(arm, ar->initializer);
-        const NLCheckedNodeView *tail =
-            block == NULL ? NULL : nl_checked_node_view(arm, block->tail);
+        const NLCheckedNodeView *ar = roots[a];
+        const NLCheckedNodeView *block = blocks[a];
+        const NLCheckedNodeView *tail = tails[a];
         NLSemanticValueView value;
         size_t locals = 0;
         if (!copy_if_arm_local_places(f, id, arm, bindings,
@@ -1200,7 +1216,7 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
             !copy_if_plain(value, type) || !value.scalar_known ||
             (!quantity && value.scalar_value > 255) ||
             value.carrier != NL_CARRIER_LOOSE || value.owner_place != 0 ||
-            (!quantity &&
+            (!token_literals &&
              ((locals == 0 &&
                !copy_if_gap(nl_checked_source(f), block->span.start_byte,
                             tail->span.start_byte, "{")) ||
@@ -1210,11 +1226,10 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         spans[a] = ar->span;
         if (locals != 0)
             continue; /* Complete local graph/value/scope was checked above. */
-        if (quantity) {
+        if (token_literals) {
             if (!copy_if_literal_value_at(nl_checked_context(arm), tail,
-                                          NL_CHECKED_USIZE_LITERAL, SIZE_MAX))
+                                          literal_kind, literal_limit))
                 return false;
-            literals[a] = tail;
         } else if (tail->kind == NL_CHECKED_U8_LITERAL) {
             if (!copy_if_literal(arm, tail))
                 return false;
@@ -1255,9 +1270,10 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                 return false;
         }
     }
-    if (quantity)
-        return copy_if_quantity_source(nl_checked_source(f), v->span,
-                                       cond->span, spans, literals);
+    if (token_literals)
+        return copy_if_literal_source(nl_checked_source(f), v->span, cond->span,
+                                      spans, tails, quantity ? "usize" : "u8",
+                                      literal_limit);
     return copy_if_gap(nl_checked_source(f), v->span.start_byte,
                        cond->span.start_byte, "if(") &&
            copy_if_gap(nl_checked_source(f), cond->span.end_byte,
