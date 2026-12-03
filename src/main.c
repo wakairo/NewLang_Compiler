@@ -972,18 +972,22 @@ static bool copy_if_literal_source(const NLSource *source,
     return token.span.end_byte == selection.end_byte;
 }
 
-/* The subtraction must supply a named operand of the actual condition's
- * comparison. Its own validator still checks source and arithmetic proof. */
+/* The condition and its call frame are already authenticated. An ordered
+ * two-quantity predicate compares its actuals through the two formals. A
+ * unary Bool relay instead receives the caller's named comparison result. */
 static bool copy_if_residual_operand(const NLCheckedFragment *f,
                                      const NLCheckedNodeView *comparison,
                                      NLCheckedNodeId subtraction,
                                      NLTypeId boolean, NLTypeId usize)
 {
-    if (comparison->kind == NL_CHECKED_REGISTERED_CALL)
+    const bool call = comparison->kind == NL_CHECKED_REGISTERED_CALL;
+    const bool two_quantities = call && comparison->argument_count == 2;
+    if (call && !two_quantities)
         comparison = nl_checked_node_view(
             f, v1_named_copy_source(f, comparison->first_argument, boolean));
     if (comparison == NULL ||
-        !nl_checked_usize_comparison_kind(comparison->kind))
+        (!two_quantities &&
+         !nl_checked_usize_comparison_kind(comparison->kind)))
         return false;
     const NLCheckedNodeId left = comparison->first_argument;
     const NLCheckedNodeView *operand = nl_checked_node_view(f, left);
