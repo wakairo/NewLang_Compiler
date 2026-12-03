@@ -164,7 +164,9 @@ def observe(code, form, operation, join_type=b"uint8_t", arms=b"173 : 48", *,
     if retained_residual is not None:
         assert copied.end() < retained_residual.start()
         values.extend((*residual_values, retained_residual[1]))
-    insertions.append((entry.end(1), values_trace(b"caller", values)))
+    ending = b"    return;\n"
+    trace_at = entry.end(1) - (len(ending) if body.endswith(ending) else 0)
+    insertions.append((trace_at, values_trace(b"caller", values)))
     for position, trace in sorted(insertions, reverse=True):
         code = code[:position] + trace + code[position:]
     return b"#include <stdio.h>\n" + code
@@ -223,6 +225,9 @@ def check_residual_preflight(compiler, host, sanitizer, root):
         ("direct", "direct-call", ">=", 36, 0),
         ("aliased-right", "named-call", "<=", 37, 1),
         ("quantity", "named-call", ">=", 36, 0),
+        ("return-fit", "named-call", ">=", 37, 1),
+        ("return-short", "direct-call", ">=", 36, 0),
+        ("return-quantity", "direct-if", ">=", 36, 0),
     ):
         folder = root / name
         folder.mkdir()
@@ -233,10 +238,12 @@ def check_residual_preflight(compiler, host, sanitizer, root):
         if reverse:
             text = text.replace("let limit", "let available = request;\n    let limit")
             text = text.replace("request <= limit", "limit <= available")
-        if name == "quantity":
+        if name.endswith("quantity"):
             text = quantity_join(text)
             join_type, arms = b"size_t", b"((size_t)UINTMAX_C(4097)) : ((size_t)UINTMAX_C(73))"
             selected = 4097 if predicate else 73
+        if name.startswith("return-"):
+            text = text.replace("    unit\n", "    return unit;\n")
         remaining = extent - 21
         left, right = (16, remaining) if reverse else (remaining, 16)
         code = emit(compiler, folder, text, True)
@@ -247,8 +254,14 @@ def check_residual_preflight(compiler, host, sanitizer, root):
                         extra=(extent, 21, remaining, remaining)))
         if name == "short":
             check_literal_trivia(compiler, folder, text, code, "u8", 173, 48)
+        if name == "return-fit":
+            trivia = folder / "return-comment"
+            trivia.mkdir()
+            commented = text.replace("return unit;", "return // final unit\n        unit;")
+            assert emit(compiler, trivia, commented, True) == code
 
     fit = preflight_source("named-call", ">=", 37)
+    explicit_fit = fit.replace("    unit\n", "    return unit;\n")
     for name, text in (
         ("unrelated-subtraction", fit.replace("let verdict = request >= limit;",
                                              "let other = usize(16);\n"
@@ -257,6 +270,11 @@ def check_residual_preflight(compiler, host, sanitizer, root):
                                           "let field_end = usize(23);\n"
                                           "    let field_start = usize(7);\n"
                                           "    let limit = field_end - field_start;")),
+        ("return-before-item", explicit_fit.replace("return unit;", "return unit;\n"
+                                                    "    let unreachable = request;")),
+        ("return-before-tail", explicit_fit.replace("return unit;", "return unit;\n    unit")),
+        ("return-without-residual", source("named-call", ">=", 16, 16)
+         .replace("    unit\n", "    return unit;\n")),
     ):
         folder = root / name
         folder.mkdir()

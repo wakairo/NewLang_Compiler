@@ -879,6 +879,26 @@ static bool copy_if_unit_return(const NLCheckedFragment *f,
            !exit->values[0].value;
 }
 
+/* CHECK omits unreachable suffixes. Keep the residual profile limited to a
+ * Return that also ends the registered source body. */
+static bool copy_if_source_ends_at_return(const NLCheckedFragment *f,
+                                          const NLCheckedNodeView *ret)
+{
+    const NLSyntaxView *block =
+        f->body_owner
+            ? nl_syntax_node_view(nl_syntax_tree_root(f->body_owner->syntax))
+            : NULL;
+    if (!block || block->kind != NL_SYNTAX_BLOCK || block->data.block.tail)
+        return false;
+    const NLSyntaxNode *item = block->data.block.items;
+    while (nl_syntax_next_argument(item))
+        item = nl_syntax_next_argument(item);
+    const NLSyntaxView *last = nl_syntax_node_view(item);
+    return last && last->kind == NL_SYNTAX_RETURN &&
+           last->span.start_byte == ret->span.start_byte &&
+           last->span.end_byte == ret->span.end_byte;
+}
+
 static bool copy_if_source_is(const NLSource *source, NLToken token,
                               const char *expected)
 {
@@ -1077,7 +1097,9 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         case NL_CHECKED_UNIT:
             break;
         case NL_CHECKED_RETURN:
-            if (!widened || !copy_if_unit_return(f, n, p))
+            if ((!widened &&
+                 !(residual && copy_if_source_ends_at_return(f, n))) ||
+                !copy_if_unit_return(f, n, p))
                 return false;
             break;
         case NL_CHECKED_REGISTERED_CALL: {
