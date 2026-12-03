@@ -291,6 +291,149 @@ def check_residual_preflight(compiler, host, sanitizer, root):
         reject_check(compiler, folder, text, diagnostic)
 
 
+def two_quantity_source(available, width, *, residual=False, swapped=False,
+                        branch=False, terminal_return=False):
+    operands = "width, available" if swapped else "available, width"
+    prefix = ("fn field_is_short(free: usize, width: usize) -> bool {\n"
+              f"    {'return ' if terminal_return else ''}free < width"
+              f"{';' if terminal_return else ''}\n}}\n\nfn main() -> unit {{\n")
+    if residual:
+        prefix += (f"    let extent = usize({available + 87});\n"
+                   "    let cursor = usize(87);\n"
+                   "    let available = extent - cursor;\n")
+    else:
+        prefix += f"    let available = usize({available});\n"
+    prefix += (f"    let width = usize({width});\n"
+               f"    let verdict = field_is_short({operands});\n"
+               "    let retained = verdict;\n")
+    if branch:
+        prefix += ("    let decision = if (retained) { u8(41) } else { u8(183) };\n"
+                   "    let copied = decision;\n")
+    return prefix + "    unit\n}\n"
+
+
+def observe_two_quantity(code, branch):
+    entry = entry_body(code)
+    caller = entry[1]
+    call = one(rb"^    const _Bool (nl_call_\d+) = (nl_fn_\d+)\(" +
+               LOCAL + rb", " + LOCAL + rb"\);$", caller)
+    captured = one(rb"^    const _Bool " + LOCAL + rb" = " + call[1] + rb";$", caller)
+    copied = one(rb"^    const _Bool " + LOCAL + rb" = " + captured[1] + rb";$", caller)
+    helper = one(rb"^static _Bool " + call[2] + rb"\(size_t " + LOCAL +
+                 rb", size_t " + LOCAL + rb"\)\n\{\n((?s:.*?))^}\n", code)
+    staged = [one(rb"^    const size_t (nl_less_" + side + rb"_\d+) = " + formal + rb";$",
+                  helper[3]) for side, formal in zip((b"left", b"right"), helper.groups()[:2])]
+    comparison = b"(" + staged[0][1] + b" < " + staged[1][1] + b")"
+    result = one(rb"^    return (" + re.escape(comparison) + rb");$", helper[3])
+    assert code.count(call[2] + b"(") == 3  # prototype, definition, call
+    assert staged[0].start() < staged[1].start() < result.start()
+    assert call.start() < captured.start() < copied.start()
+    values = [captured[1], copied[1]]
+    if branch:
+        choice = one(rb"^    const uint8_t " + LOCAL + rb" = \(" + copied[1] + rb" \? 41 : 183\);$", caller)
+        carried = one(rb"^    const uint8_t " + LOCAL + rb" = " + choice[1] + rb";$", caller)
+        assert copied.start() < choice.start() < carried.start()
+        values.extend((choice[1], carried[1]))
+
+    # Observe the actual C expression once and return its value to the caller.
+    start, end = helper.start(3) + result.start(), helper.start(3) + result.end()
+    replacement = (b"    const _Bool observed_return = " + result[1] + b";\n" +
+                   values_trace(b"returned", [b"observed_return"]) +
+                   b"    return observed_return;")
+    insertions = (
+        (helper.start(3), values_trace(b"formal", helper.groups()[:2])),
+        (entry.start(1) + call.start(), values_trace(b"actual", call.groups()[2:])),
+        (entry.end(1), values_trace(b"caller", values)),
+    )
+    edits = [(position, position, trace) for position, trace in insertions]
+    edits.append((start, end, replacement))
+    for begin, finish, trace in sorted(edits, reverse=True):
+        code = code[:begin] + trace + code[finish:]
+    return b"#include <stdio.h>\n" + code
+
+
+def expected_two_quantity(left, right, predicate, branch):
+    rows = f"actual,{left},{right}\nformal,{left},{right}\nreturned,{predicate}\ncaller,{predicate},{predicate}"
+    if branch:
+        value = 41 if predicate else 183
+        rows += f",{value},{value}"
+    return (rows + "\n").encode()
+
+
+def check_two_quantity_calls(compiler, host, sanitizer, root):
+    root.mkdir()
+    for name, available, width, residual, swapped, branch, predicate in (
+        ("known", 14, 15, False, False, False, 1),
+        ("swapped", 14, 15, False, True, False, 0),
+        ("equal", 15, 15, False, False, False, 0),
+        ("residual", 14, 15, True, False, False, 1),
+        ("residual-second", 14, 15, True, True, False, 0),
+        ("branch-short", 14, 15, False, False, True, 1),
+        ("branch-exact", 15, 15, False, False, True, 0),
+    ):
+        folder = root / name
+        folder.mkdir()
+        text = two_quantity_source(available, width, residual=residual, swapped=swapped, branch=branch)
+        code = emit(compiler, folder, text, True)
+        left, right = (width, available) if swapped else (available, width)
+        native(folder, host, sanitizer, code, b"")
+        native(folder, host, sanitizer, observe_two_quantity(code, branch),
+               expected_two_quantity(left, right, predicate, branch))
+        if name == "residual":
+            trivia = folder / "argument-comment"
+            trivia.mkdir()
+            commented = text.replace("available, width", "available, // requested width\n        width")
+            assert emit(compiler, trivia, commented, True) == code
+
+    for name, available, width, residual, swapped, branch, predicate in (
+        ("terminal-known", 14, 15, False, False, False, 1),
+        ("terminal-swapped", 14, 15, False, True, False, 0),
+        ("terminal-equal", 15, 15, False, False, False, 0),
+        ("terminal-residual", 14, 15, True, False, False, 1),
+        ("terminal-branch", 15, 15, False, False, True, 0),
+    ):
+        folder = root / name
+        folder.mkdir()
+        text = two_quantity_source(available, width, residual=residual,
+                                   swapped=swapped, branch=branch,
+                                   terminal_return=True)
+        code = emit(compiler, folder, text, True)
+        left, right = (width, available) if swapped else (available, width)
+        native(folder, host, sanitizer, code, b"")
+        native(folder, host, sanitizer, observe_two_quantity(code, branch),
+               expected_two_quantity(left, right, predicate, branch))
+        if name == "terminal-known":
+            trivia = folder / "return-comment"
+            trivia.mkdir()
+            commented = text.replace("return free < width;",
+                                     "return // checked return operand\n        free < width;")
+            assert emit(compiler, trivia, commented, True) == code
+
+    plain = two_quantity_source(14, 15)
+    terminal = two_quantity_source(14, 15, terminal_return=True)
+    for name, text in (
+        ("inline-actual", plain.replace("available, width", "available, usize(15)")),
+        ("reversed-formals", plain.replace("free < width", "width < free")),
+        ("different-comparison", plain.replace("free < width", "free == width")),
+        ("unknown", plain.replace("let available = usize(14);", "let seed = usize(83);\n"
+                                  "    let available = if (seed < usize(90)) { usize(14) } else { usize(2) };")),
+        ("terminal-reversed", terminal.replace("free < width", "width < free")),
+        ("terminal-equality", terminal.replace("free < width", "free == width")),
+        ("terminal-inline-actual", terminal.replace("available, width", "available, usize(15)")),
+        ("terminal-local-prefix", terminal.replace("    return free < width;",
+                                                    "    let copied = free;\n    return copied < width;")),
+        ("terminal-unreachable-item", terminal.replace("    return free < width;",
+                                                       "    return free < width;\n    unit;")),
+    ):
+        folder = root / name
+        folder.mkdir()
+        emit(compiler, folder, text, False)
+    invalid = root / "underflow"
+    invalid.mkdir()
+    reject_check(compiler, invalid, two_quantity_source(-1, 15, residual=True),
+                 b"[USIZE-SUBTRACTION-UNDERFLOW]")
+
+
 def main(compiler, host, sanitizer):
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -391,6 +534,7 @@ def main(compiler, host, sanitizer):
             folder.mkdir()
             reject_check(compiler, folder, text, diagnostic)
         check_residual_preflight(compiler, host, sanitizer, root / "residual")
+        check_two_quantity_calls(compiler, host, sanitizer, root / "two-quantity")
         print("P2077 six known comparisons, ordinary Bool calls, direct < and refusal boundaries PASS")
 
 

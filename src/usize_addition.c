@@ -1695,10 +1695,11 @@ static bool quantity_main_body(const NLCheckedFragment *caller,
 
 /* A completed lexical parameter has a historical row for its exact slot.
  * Read it only through the reserved or committed BODY of this invocation. */
-static bool quantity_copy_formals(const NLCheckedFragment *body,
-                                  const NLSemanticContext *c,
-                                  const NLFunctionEntry *fn, size_t function,
-                                  NLSymbolId formals[NL_QUANTITY_MAX_ARGUMENTS])
+static bool
+quantity_copy_formals_at(const NLCheckedFragment *caller, NLCheckedNodeId id,
+                         const NLSemanticContext *c, const NLFunctionEntry *fn,
+                         size_t function,
+                         NLSymbolId formals[NL_QUANTITY_MAX_ARGUMENTS])
 {
     const size_t count = fn->count;
     const bool single = count == 1;
@@ -1708,8 +1709,6 @@ static bool quantity_copy_formals(const NLCheckedFragment *body,
         !(single &&
           fn->parameters[0] == nl_semantic_core_type(c, NL_TYPE_BOOL)))
         return false;
-    NLCheckedNodeId id = 0;
-    const NLCheckedFragment *caller = nl_h_custody_body_caller(body, c, &id);
     const NLCheckedNodeView *call = nl_checked_node_view(caller, id);
     if (!call || call->kind != NL_CHECKED_REGISTERED_CALL ||
         !call->body_backed || call->terminates || call->function != function ||
@@ -1760,6 +1759,16 @@ static bool quantity_copy_formals(const NLCheckedFragment *body,
     return formals[0] && (single || (formals[0] + 1 == formals[1] &&
                                      places[0] + 1 == places[1] &&
                                      incarnations[0] + 1 == incarnations[1]));
+}
+
+static bool quantity_copy_formals(const NLCheckedFragment *body,
+                                  const NLSemanticContext *c,
+                                  const NLFunctionEntry *fn, size_t function,
+                                  NLSymbolId formals[NL_QUANTITY_MAX_ARGUMENTS])
+{
+    NLCheckedNodeId id = 0;
+    const NLCheckedFragment *caller = nl_h_custody_body_caller(body, c, &id);
+    return quantity_copy_formals_at(caller, id, c, fn, function, formals);
 }
 
 static bool division_call_values(const NLCheckedFragment *f,
@@ -4011,36 +4020,66 @@ static bool guarded_byte_completion(const NLCheckedFragment *f,
                                     unit);
 }
 
-static bool quantity_report_predicate_body(const NLCheckedFragment *f,
-                                           const NLSemanticContext *c,
-                                           size_t function,
-                                           NLDivisionUsizePlan *out)
+static bool quantity_report_predicate_body_at(
+    const NLCheckedFragment *f, const NLSemanticContext *c, size_t function,
+    const NLCheckedFragment *caller, NLCheckedNodeId invocation,
+    bool allow_terminal_return, NLDivisionUsizePlan *out)
 {
     const NLFunctionEntry *fn =
         nl_quantity_report_predicate_function(c, function);
     const NLCheckedNodeView *root = nl_checked_node_view(f, nl_checked_root(f));
     if (!fn || !root || f->body_owner != fn->body ||
         f->source != fn->body->source || root->kind != NL_CHECKED_BLOCK ||
-        root->first_item || root->item_count || f->body_count || f->arm_count ||
-        nl_control_exits_count(f->exits))
+        f->body_count || f->arm_count)
         return false;
     const NLSyntaxView *source =
         nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
     if (!source || source->kind != NL_SYNTAX_BLOCK ||
-        source->data.block.items || !span_equal(source->span, root->span))
+        !span_equal(source->span, root->span))
         return false;
-    const NLSyntaxNode *tail_source = source->data.block.tail;
-    const NLSyntaxView *test = nl_syntax_node_view(tail_source);
-    const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
+    NLCheckedNodeId result_id = root->tail;
+    const NLSyntaxNode *result_source = source->data.block.tail;
+    if (root->terminates) {
+        const NLCheckedNodeView *ret =
+            nl_checked_node_view(f, root->first_item);
+        const NLSyntaxNode *item = source->data.block.items;
+        const NLSyntaxView *statement = nl_syntax_node_view(item);
+        if (!allow_terminal_return || root->item_count != 1 || root->tail ||
+            root->type || root->result_count ||
+            source->data.block.item_count != 1 || result_source ||
+            nl_syntax_next_argument(item) || !statement ||
+            statement->kind != NL_SYNTAX_RETURN || !ret)
+            return false;
+        result_id = ret->initializer;
+        result_source = statement->data.statement.expression;
+        const NLCheckedNodeView *value = nl_checked_node_view(f, result_id);
+        const NLControlExitView *exit = nl_control_exit_view(f->exits, 0);
+        if (!value || nl_control_exits_count(f->exits) != 1 || !exit ||
+            !exit->state ||
+            !nl_control_exits_only_return(f->exits, f->function_target) ||
+            !predicate_return_exit(f, ret, value, 0, f->function_target) ||
+            !bool_return_matches_source(f, root, ret, value) ||
+            root->returned.type != fn->result ||
+            root->returned.value != ret->returned.value)
+            return false;
+    } else if (root->first_item || root->item_count ||
+               source->data.block.items || nl_control_exits_count(f->exits)) {
+        return false;
+    }
+    const NLSyntaxView *test = nl_syntax_node_view(result_source);
+    const NLCheckedNodeView *result_node = nl_checked_node_view(f, result_id);
     NLSymbolId formals[2] = {0};
-    NLValueId result, tail_value;
-    if (!test || test->kind != NL_SYNTAX_USIZE_LESS_THAN || !tail ||
-        !quantity_copy_formals(f, c, fn, function, formals) ||
-        !scalar_node_value(f, c, f->root, fn->result, &result) ||
-        !scalar_node_value(f, c, root->tail, fn->result, &tail_value) ||
-        result != tail_value)
+    NLValueId result, compared_value;
+    if (!test || test->kind != NL_SYNTAX_USIZE_LESS_THAN || !result_node ||
+        !quantity_copy_formals_at(caller, invocation, c, fn, function,
+                                  formals) ||
+        !scalar_node_value(f, c, result_id, fn->result, &compared_value) ||
+        (!root->terminates &&
+         (!scalar_node_value(f, c, f->root, fn->result, &result) ||
+          result != compared_value)) ||
+        (root->terminates && root->returned.value != compared_value))
         return false;
-    const NLCheckedNodeId left_id = tail->first_argument;
+    const NLCheckedNodeId left_id = result_node->first_argument;
     const NLCheckedNodeView *left = nl_checked_node_view(f, left_id);
     if (!left ||
         !division_name_copy(f, c, left_id, test->data.equality.left,
@@ -4051,46 +4090,87 @@ static bool quantity_report_predicate_body(const NLCheckedFragment *f,
     QuantityBody predicate = {.body = f, .context = c, .function = fn};
     predicate.origins[formals[0] - 1] = QUANTITY_FROM_FORMAL;
     predicate.origins[formals[1] - 1] = QUANTITY_FROM_FORMAL;
-    if (quantity_condition_at(&predicate, root->tail, tail_source) !=
+    if (quantity_condition_at(&predicate, result_id, result_source) !=
         QUANTITY_FROM_FORMAL)
         return false;
     *out = (NLDivisionUsizePlan){.body = f,
                                  .function = function,
                                  .formal = formals[0],
                                  .second_formal = formals[1],
-                                 .result = root->tail};
+                                 .result = result_id};
     return true;
 }
 
-static bool guarded_byte_report_predicate(const QuantityBody *body,
-                                          NLCheckedNodeId id,
-                                          const NLSyntaxNode *syntax,
-                                          NLSymbolId named_limit,
-                                          NLSymbolId bytes)
+static bool quantity_report_predicate_body(const NLCheckedFragment *f,
+                                           const NLSemanticContext *c,
+                                           size_t function,
+                                           bool allow_terminal_return,
+                                           NLDivisionUsizePlan *out)
 {
-    const NLCheckedFragment *f = body->body;
-    const NLSemanticContext *c = body->context;
+    NLCheckedNodeId invocation = 0;
+    const NLCheckedFragment *caller =
+        nl_h_custody_body_caller(f, c, &invocation);
+    return quantity_report_predicate_body_at(f, c, function, caller, invocation,
+                                             allow_terminal_return, out);
+}
+
+static bool quantity_report_predicate_call_at(
+    const NLCheckedFragment *f, const NLSemanticContext *c, NLCheckedNodeId id,
+    const NLSyntaxNode *syntax, NLSymbolId first_symbol,
+    NLSymbolId second_symbol, bool ordinary_entry, NLDivisionUsizePlan *out)
+{
     const NLSyntaxView *src = nl_syntax_node_view(syntax);
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
-    if (!named_limit || !src || src->kind != NL_SYNTAX_EXPR_CALL || !call ||
+    if (!src || src->kind != NL_SYNTAX_EXPR_CALL || !call ||
         call->kind != NL_CHECKED_REGISTERED_CALL || call->argument_count != 2 ||
         !span_equal(src->span, call->span) ||
         !span_equal(src->data.call.callee, call->name))
         return false;
-    const NLSyntaxNode *limit = src->data.call.arguments;
-    const NLSyntaxNode *input = nl_syntax_next_argument(limit);
+    const NLSyntaxNode *first_source = src->data.call.arguments;
+    const NLSyntaxNode *second_source = nl_syntax_next_argument(first_source);
     const NLCheckedNodeView *first =
         nl_checked_node_view(f, call->first_argument);
     NLDivisionUsizePlan helper;
-    return input && !nl_syntax_next_argument(input) && first &&
-           division_name_copy(f, c, call->first_argument, limit, named_limit) &&
-           division_name_copy(f, c, first->next_argument, input, bytes) &&
-           nl_h_custody_result_valid(f, id) &&
-           quantity_report_predicate_body(nl_checked_call_body(f, id), c,
-                                          call->function, &helper) &&
-           token(f->source, call->name,
-                 c->functions[helper.function - 1].name) &&
-           division_call_values(f, c, id, &helper);
+    if (!second_source || nl_syntax_next_argument(second_source) || !first ||
+        !division_name_copy(f, c, call->first_argument, first_source,
+                            first_symbol) ||
+        !division_name_copy(f, c, first->next_argument, second_source,
+                            second_symbol) ||
+        !nl_h_custody_result_valid(f, id))
+        return false;
+    const NLCheckedFragment *body = nl_checked_call_body(f, id);
+    /* The ordinary caller already has an exact sealed BODY edge. The
+     * guarded route continues to use its whole-entry world snapshot. */
+    if (!(ordinary_entry
+              ? body && body->context == c &&
+                    quantity_report_predicate_body_at(body, c, call->function,
+                                                      f, id, true, &helper)
+              : quantity_report_predicate_body(body, c, call->function, false,
+                                               &helper)) ||
+        !token(f->source, call->name, c->functions[helper.function - 1].name) ||
+        !division_call_values(f, c, id, &helper))
+        return false;
+    *out = helper;
+    return true;
+}
+
+bool nl_quantity_report_predicate_call_plan(const NLCheckedFragment *f,
+                                            NLCheckedNodeId id,
+                                            NLDivisionUsizePlan *out)
+{
+    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    if (!call || !out || !f->body_owner || !f->body_owner->syntax ||
+        call->kind != NL_CHECKED_REGISTERED_CALL || call->argument_count != 2)
+        return false;
+    const NLCheckedNodeView *first =
+        nl_checked_node_view(f, call->first_argument);
+    const NLCheckedNodeView *second =
+        first ? nl_checked_node_view(f, first->next_argument) : NULL;
+    return second &&
+           quantity_report_predicate_call_at(
+               f, f->context, id,
+               source_node(f->body_owner, NL_SYNTAX_EXPR_CALL, call->span),
+               first->symbol, second->symbol, true, out);
 }
 
 static bool guarded_byte_report_route(QuantityBody *body, NLCheckedNodeId id,
@@ -4099,9 +4179,12 @@ static bool guarded_byte_report_route(QuantityBody *body, NLCheckedNodeId id,
                                       bool literal_allowed,
                                       NLCheckedNodeId predicate)
 {
-    if (predicate)
-        return id == predicate && guarded_byte_report_predicate(
-                                      body, id, syntax, named_limit, bytes);
+    if (predicate) {
+        NLDivisionUsizePlan helper;
+        return id == predicate && quantity_report_predicate_call_at(
+                                      body->body, body->context, id, syntax,
+                                      named_limit, bytes, false, &helper);
+    }
     const NLCheckedFragment *f = body->body;
     const NLCheckedNodeView *test = nl_checked_node_view(f, id);
     const NLCheckedNodeView *limit =
@@ -5432,7 +5515,7 @@ static bool literal_divisor_body_at(const NLCheckedFragment *f,
     const NLFunctionEntry *fn = &c->functions[function - 1];
     if (fn->result == nl_semantic_core_type(c, NL_TYPE_BOOL))
         return operation == NL_USIZE_ANY_FIXED_DIVISOR &&
-               quantity_report_predicate_body(f, c, function, out);
+               quantity_report_predicate_body(f, c, function, true, out);
     size_t remaining = NL_SEMANTIC_MAX_ENTRIES;
     if (fn->count || fn->result == nl_semantic_core_type(c, NL_TYPE_USIZE))
         return quantity_helper_at(f, c, function, operation, 0, &remaining,
