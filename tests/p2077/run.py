@@ -292,10 +292,15 @@ def check_residual_preflight(compiler, host, sanitizer, root):
 
 
 def two_quantity_source(available, width, *, residual=False, swapped=False,
-                        branch=False, terminal_return=False):
+                        branch=False, terminal_return=False, named_result=False):
     operands = "width, available" if swapped else "available, width"
+    expression = "free < width"
+    binding = ""
+    if named_result:
+        binding = f"    let is_short = {expression};\n"
+        expression = "is_short"
     prefix = ("fn field_is_short(free: usize, width: usize) -> bool {\n"
-              f"    {'return ' if terminal_return else ''}free < width"
+              f"{binding}    {'return ' if terminal_return else ''}{expression}"
               f"{';' if terminal_return else ''}\n}}\n\nfn main() -> unit {{\n")
     if residual:
         prefix += (f"    let extent = usize({available + 87});\n"
@@ -312,38 +317,63 @@ def two_quantity_source(available, width, *, residual=False, swapped=False,
     return prefix + "    unit\n}\n"
 
 
-def observe_two_quantity(code, branch):
+def observe_two_quantity(code, branch, *, direct=False, residual=False, named_result=False,
+                         join_type=b"uint8_t", arms=b"41 : 183"):
     entry = entry_body(code)
     caller = entry[1]
     call = one(rb"^    const _Bool (nl_call_\d+) = (nl_fn_\d+)\(" +
                LOCAL + rb", " + LOCAL + rb"\);$", caller)
-    captured = one(rb"^    const _Bool " + LOCAL + rb" = " + call[1] + rb";$", caller)
-    copied = one(rb"^    const _Bool " + LOCAL + rb" = " + captured[1] + rb";$", caller)
     helper = one(rb"^static _Bool " + call[2] + rb"\(size_t " + LOCAL +
                  rb", size_t " + LOCAL + rb"\)\n\{\n((?s:.*?))^}\n", code)
     staged = [one(rb"^    const size_t (nl_less_" + side + rb"_\d+) = " + formal + rb";$",
                   helper[3]) for side, formal in zip((b"left", b"right"), helper.groups()[:2])]
     comparison = b"(" + staged[0][1] + b" < " + staged[1][1] + b")"
-    result = one(rb"^    return (" + re.escape(comparison) + rb");$", helper[3])
+    returned = comparison
+    evaluation = staged[1].end()
+    if named_result:
+        local = one(rb"^    const _Bool " + LOCAL + rb" = " +
+                    re.escape(comparison) + rb";$", helper[3])
+        assert evaluation < local.start()
+        evaluation, returned = local.end(), local[1]
+    result = one(rb"^    return (" + re.escape(returned) + rb");$", helper[3])
     assert code.count(call[2] + b"(") == 3  # prototype, definition, call
-    assert staged[0].start() < staged[1].start() < result.start()
-    assert call.start() < captured.start() < copied.start()
-    values = [captured[1], copied[1]]
+    assert staged[0].start() < staged[1].start() < evaluation < result.start()
+    condition = call[1]
+    condition_end = call.end()
+    values = []
+    if not direct:
+        captured = one(rb"^    const _Bool " + LOCAL + rb" = " + condition + rb";$", caller)
+        copied = one(rb"^    const _Bool " + LOCAL + rb" = " + captured[1] + rb";$", caller)
+        assert condition_end < captured.start() < copied.start()
+        condition = copied[1]
+        condition_end = copied.end()
+        values.extend((captured[1], copied[1]))
     if branch:
-        choice = one(rb"^    const uint8_t " + LOCAL + rb" = \(" + copied[1] + rb" \? 41 : 183\);$", caller)
-        carried = one(rb"^    const uint8_t " + LOCAL + rb" = " + choice[1] + rb";$", caller)
-        assert copied.start() < choice.start() < carried.start()
+        declaration = rb"^    const " + join_type + rb" " + LOCAL
+        choice = one(declaration + rb" = \(" + condition + rb" \? " +
+                     re.escape(arms) + rb"\);$", caller)
+        carried = one(declaration + rb" = " + choice[1] + rb";$", caller)
+        assert condition_end < choice.start() < carried.start()
         values.extend((choice[1], carried[1]))
+        if residual:
+            difference = one(rb"^    const size_t " + LOCAL + rb" = \(" +
+                             LOCAL + rb" - " + LOCAL + rb"\);$", caller)
+            retained = one(rb"^    const size_t " + LOCAL + rb" = " +
+                           difference[1] + rb";$", caller[carried.end():])
+            assert difference.end() < call.start()
+            values.extend((*difference.groups()[1:], difference[1], retained[1]))
 
     # Observe the actual C expression once and return its value to the caller.
     start, end = helper.start(3) + result.start(), helper.start(3) + result.end()
     replacement = (b"    const _Bool observed_return = " + result[1] + b";\n" +
                    values_trace(b"returned", [b"observed_return"]) +
                    b"    return observed_return;")
+    ending = b"    return;\n"
+    trace_at = entry.end(1) - (len(ending) if caller.endswith(ending) else 0)
     insertions = (
         (helper.start(3), values_trace(b"formal", helper.groups()[:2])),
         (entry.start(1) + call.start(), values_trace(b"actual", call.groups()[2:])),
-        (entry.end(1), values_trace(b"caller", values)),
+        (trace_at, values_trace(b"caller", values)),
     )
     edits = [(position, position, trace) for position, trace in insertions]
     edits.append((start, end, replacement))
@@ -352,12 +382,14 @@ def observe_two_quantity(code, branch):
     return b"#include <stdio.h>\n" + code
 
 
-def expected_two_quantity(left, right, predicate, branch):
-    rows = f"actual,{left},{right}\nformal,{left},{right}\nreturned,{predicate}\ncaller,{predicate},{predicate}"
+def expected_two_quantity(left, right, predicate, branch, *, direct=False,
+                          branch_values=(41, 183), residual=()):
+    rows = f"actual,{left},{right}\nformal,{left},{right}\nreturned,{predicate}"
+    caller = [] if direct else [predicate, predicate]
     if branch:
-        value = 41 if predicate else 183
-        rows += f",{value},{value}"
-    return (rows + "\n").encode()
+        value = branch_values[0] if predicate else branch_values[1]
+        caller.extend((value, value))
+    return (rows + "\ncaller," + ",".join(map(str, (*caller, *residual))) + "\n").encode()
 
 
 def check_two_quantity_calls(compiler, host, sanitizer, root):
@@ -432,6 +464,78 @@ def check_two_quantity_calls(compiler, host, sanitizer, root):
     invalid.mkdir()
     reject_check(compiler, invalid, two_quantity_source(-1, 15, residual=True),
                  b"[USIZE-SUBTRACTION-UNDERFLOW]")
+
+
+def check_residual_predicate_if(compiler, host, sanitizer, root):
+    root.mkdir()
+    for name, available, swapped, predicate, named_result in (
+        ("short", 14, False, 1, False),
+        ("equal", 15, False, 0, False),
+        ("swapped-fit", 16, True, 1, False),
+        ("direct-fit", 16, False, 0, False),
+        ("named-short", 14, False, 1, True),
+        ("named-equal", 15, False, 0, True),
+        ("named-swapped-fit", 16, True, 1, True),
+        ("named-direct-fit", 16, False, 0, True),
+        ("named-tail", 14, False, 1, True),
+    ):
+        folder = root / name
+        folder.mkdir()
+        direct = name.endswith("direct-fit")
+        returned = direct or swapped or (named_result and name != "named-tail")
+        text = two_quantity_source(available, 15, residual=True, swapped=swapped,
+                                   branch=True, terminal_return=returned,
+                                   named_result=named_result)
+        text = text.replace("    unit\n", "    let original = available;\n    unit\n")
+        end = "    unit\n"
+        if returned:
+            text = text.replace(end, "    return unit;\n")
+        join_type, arms, branch_values = b"uint8_t", b"41 : 183", (41, 183)
+        if direct:
+            text = text.replace("    let verdict = field_is_short(available, width);\n"
+                                "    let retained = verdict;\n", "")
+            text = text.replace("if (retained)", "if (field_is_short(available, width))")
+            text = text.replace("u8(41)", "usize(4097)").replace("u8(183)", "usize(73)")
+            join_type = b"size_t"
+            arms = b"((size_t)UINTMAX_C(4097)) : ((size_t)UINTMAX_C(73))"
+            branch_values = (4097, 73)
+        code = emit(compiler, folder, text, True)
+        left, right = (15, available) if swapped else (available, 15)
+        native(folder, host, sanitizer, code, b"")
+        native(folder, host, sanitizer,
+               observe_two_quantity(code, True, direct=direct, residual=True,
+                                    named_result=named_result, join_type=join_type,
+                                    arms=arms),
+               expected_two_quantity(left, right, predicate, True, direct=direct,
+                                     branch_values=branch_values,
+                                     residual=(available + 87, 87, available, available)))
+        if returned and not direct:
+            trivia = folder / "return-and-actual-comments"
+            trivia.mkdir()
+            operand = "is_short" if named_result else "free < width"
+            commented = text.replace(f"return {operand};", f"return // check width\n        {operand};")
+            commented = commented.replace("width, available", "width, // keep order\n        available")
+            commented = commented.replace("return unit;", "return // completion\n        unit;")
+            assert emit(compiler, trivia, commented, True) == code
+
+    short = two_quantity_source(14, 15, residual=True, branch=True)
+    named = two_quantity_source(14, 15, residual=True, branch=True,
+                                terminal_return=True, named_result=True)
+    for name, text in (
+        ("equal-unrelated-actual", short.replace("    let verdict", "    let decoy = usize(14);\n    let verdict")
+         .replace("available, width", "decoy, width")),
+        ("second-subtraction", short.replace("usize(15);", "extent - cursor;")),
+        ("caller-return-with-suffix", short.replace("    unit\n", "    return unit;\n    unit\n")),
+        ("other-comparison-binding", named.replace("    return is_short;",
+            "    let separate = free < width;\n    return separate;")),
+        ("named-reversed-formals", named.replace("free < width", "width < free")),
+        ("named-other-operator", named.replace("free < width", "free == width")),
+        ("named-return-with-suffix", named.replace("return is_short;",
+                                                  "return is_short;\n    unit;")),
+    ):
+        folder = root / name
+        folder.mkdir()
+        emit(compiler, folder, text, False)
 
 
 def main(compiler, host, sanitizer):
@@ -535,6 +639,7 @@ def main(compiler, host, sanitizer):
             reject_check(compiler, folder, text, diagnostic)
         check_residual_preflight(compiler, host, sanitizer, root / "residual")
         check_two_quantity_calls(compiler, host, sanitizer, root / "two-quantity")
+        check_residual_predicate_if(compiler, host, sanitizer, root / "residual-predicate")
         print("P2077 six known comparisons, ordinary Bool calls, direct < and refusal boundaries PASS")
 
 
