@@ -3757,16 +3757,31 @@ static bool if_return_arm_emittable(const NLCheckedFragment *arm, bool value)
         nl_checked_node_view(arm, root->initializer);
     if (!if_return_items_emittable(arm, block))
         return false;
-    /* The terminal emitter walks items only. The checked Return must be on
-     * that path, or C could fall through to an unset result carrier. */
+    /* The terminal tail was already checked by if_return_terminal_emittable. */
     if (root->terminates)
-        return block->tail == 0;
+        return true;
     if (!value)
         return !block->tail || if_return_statement_emittable(arm, block->tail);
     const NLCheckedNodeView *tail = nl_checked_node_view(arm, block->tail);
     return if_return_scalar_emittable(tail) ||
            (tail && tail->kind == NL_CHECKED_LOAN_HEADER &&
             if_return_statement_emittable(arm, block->tail));
+}
+
+/* The field-IF C writer emits a terminating arm's block items, but has no
+ * terminal-tail lowering. Reject that shape before opening generated output;
+ * a genuine Return reached through a block item remains supported. */
+static bool if_return_terminal_emittable(const NLIfReturnView *v)
+{
+    if (v->normal_arm > 1)
+        return false;
+    const NLCheckedFragment *arm = v->field.arms[1 - v->normal_arm].artifact;
+    const NLCheckedNodeView *root =
+        arm ? nl_checked_node_view(arm, nl_checked_root(arm)) : NULL;
+    const NLCheckedNodeView *block =
+        root ? nl_checked_node_view(arm, root->initializer) : NULL;
+    return root && root->kind == NL_CHECKED_IF_ARM && root->terminates &&
+           block && block->kind == NL_CHECKED_BLOCK && !block->tail;
 }
 
 static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -3778,7 +3793,7 @@ static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     NLCheckStatus status = nl_checked_if_return_validate(f, id, &v);
     if (status == NL_CHECK_OUT_OF_MEMORY || status == NL_CHECK_RESOURCE_LIMIT)
         p->copy_body_status = status;
-    return status == NL_CHECK_OK &&
+    return status == NL_CHECK_OK && if_return_terminal_emittable(&v) &&
            if_return_arm_emittable(v.field.arms[0].artifact,
                                    v.field.result.value != 0) &&
            if_return_arm_emittable(v.field.arms[1].artifact,
