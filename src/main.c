@@ -15,6 +15,7 @@
 #include "newlang/copy_body.h"
 #include "newlang/diagnostic.h"
 #include "newlang/if_field.h"
+#include "newlang/lexer.h"
 #include "newlang/parser.h"
 #include "newlang/semantic.h"
 #include "newlang/source.h"
@@ -878,6 +879,77 @@ static bool copy_if_unit_return(const NLCheckedFragment *f,
            !exit->values[0].value;
 }
 
+static bool copy_if_source_is(const NLSource *source, NLToken token,
+                              const char *expected)
+{
+    NLSourceView text;
+    return nl_source_view(source, token.span, &text) &&
+           text.length == strlen(expected) &&
+           memcmp(text.bytes, expected, text.length) == 0;
+}
+
+static bool copy_if_source_take(const NLSource *source, NLLexer *lexer,
+                                NLToken *token, const char *expected)
+{
+    return copy_if_source_is(source, *token, expected) &&
+           nl_lexer_next(lexer, token) == NL_LEX_TOKEN;
+}
+
+/* Read the source-mode tokens at the checked IF, condition and arm spans.
+ * The checked graph supplies all values and origin evidence. */
+static bool copy_if_quantity_source(const NLSource *source,
+                                    NLSourceSpan selection,
+                                    NLSourceSpan condition,
+                                    const NLSourceSpan arms[2],
+                                    const NLCheckedNodeView *const literals[2])
+{
+    NLLexer lexer;
+    NLToken token;
+    NLLexResult status;
+    if (!nl_lexer_init_source(&lexer, source))
+        return false;
+    do {
+        status = nl_lexer_next(&lexer, &token);
+    } while (status == NL_LEX_TOKEN &&
+             token.span.start_byte < selection.start_byte);
+    if (status != NL_LEX_TOKEN ||
+        token.span.start_byte != selection.start_byte ||
+        !copy_if_source_take(source, &lexer, &token, "if") ||
+        !copy_if_source_take(source, &lexer, &token, "(") ||
+        token.span.start_byte != condition.start_byte)
+        return false;
+    while (token.span.end_byte < condition.end_byte)
+        if (nl_lexer_next(&lexer, &token) != NL_LEX_TOKEN)
+            return false;
+    if (token.span.end_byte != condition.end_byte ||
+        nl_lexer_next(&lexer, &token) != NL_LEX_TOKEN ||
+        !copy_if_source_take(source, &lexer, &token, ")"))
+        return false;
+    for (size_t a = 0; a < 2; ++a) {
+        const NLCheckedNodeView *literal = literals[a];
+        NLSourceView digits;
+        if (token.span.start_byte != arms[a].start_byte ||
+            !copy_if_source_take(source, &lexer, &token, "{") ||
+            token.span.start_byte != literal->span.start_byte ||
+            !copy_if_source_take(source, &lexer, &token, "usize") ||
+            !copy_if_source_take(source, &lexer, &token, "(") ||
+            token.kind != NL_TOKEN_DIGITS ||
+            !nl_source_view(source, token.span, &digits) ||
+            !copy_if_decimal_matches(digits, SIZE_MAX,
+                                     literal->scalar_result.value) ||
+            nl_lexer_next(&lexer, &token) != NL_LEX_TOKEN ||
+            token.span.end_byte != literal->span.end_byte ||
+            !copy_if_source_take(source, &lexer, &token, ")") ||
+            token.span.end_byte != arms[a].end_byte ||
+            !copy_if_source_is(source, token, "}"))
+            return false;
+        if (a == 0 && (nl_lexer_next(&lexer, &token) != NL_LEX_TOKEN ||
+                       !copy_if_source_take(source, &lexer, &token, "else")))
+            return false;
+    }
+    return token.span.end_byte == selection.end_byte;
+}
+
 static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                               V0Program *p)
 {
@@ -1085,6 +1157,7 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                          widened || bool_call ? prefix.ended : NULL)))
         return false;
     NLSourceSpan spans[2];
+    const NLCheckedNodeView *literals[2] = {0};
     for (size_t a = 0; a < 2; ++a) {
         const NLCheckedFragment *arm = arms[a];
         const NLCheckedNodeView *ar =
@@ -1127,20 +1200,21 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
             !copy_if_plain(value, type) || !value.scalar_known ||
             (!quantity && value.scalar_value > 255) ||
             value.carrier != NL_CARRIER_LOOSE || value.owner_place != 0 ||
-            (locals == 0 &&
-             !copy_if_gap(nl_checked_source(f), block->span.start_byte,
-                          tail->span.start_byte, "{")) ||
-            !copy_if_gap(nl_checked_source(f), tail->span.end_byte,
-                         block->span.end_byte, "}"))
+            (!quantity &&
+             ((locals == 0 &&
+               !copy_if_gap(nl_checked_source(f), block->span.start_byte,
+                            tail->span.start_byte, "{")) ||
+              !copy_if_gap(nl_checked_source(f), tail->span.end_byte,
+                           block->span.end_byte, "}"))))
             return false;
         spans[a] = ar->span;
         if (locals != 0)
             continue; /* Complete local graph/value/scope was checked above. */
         if (quantity) {
-            if (!copy_if_decimal_literal_at(arm, nl_checked_context(arm), tail,
-                                            NL_CHECKED_USIZE_LITERAL, "usize(",
-                                            SIZE_MAX))
+            if (!copy_if_literal_value_at(nl_checked_context(arm), tail,
+                                          NL_CHECKED_USIZE_LITERAL, SIZE_MAX))
                 return false;
+            literals[a] = tail;
         } else if (tail->kind == NL_CHECKED_U8_LITERAL) {
             if (!copy_if_literal(arm, tail))
                 return false;
@@ -1181,6 +1255,9 @@ static bool copy_if_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                 return false;
         }
     }
+    if (quantity)
+        return copy_if_quantity_source(nl_checked_source(f), v->span,
+                                       cond->span, spans, literals);
     return copy_if_gap(nl_checked_source(f), v->span.start_byte,
                        cond->span.start_byte, "if(") &&
            copy_if_gap(nl_checked_source(f), cond->span.end_byte,

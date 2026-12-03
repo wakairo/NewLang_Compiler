@@ -68,6 +68,24 @@ def quantity_join(text):
     return text.replace("u8(173)", "usize(4097)").replace("u8(48)", "usize(73)")
 
 
+def quantity_trivia(text):
+    arms = "{ usize(4097) } else { usize(73) }"
+    assert text.count(arms) == 1
+    for name, replacement in (
+        ("spaces", "{ usize ( \t4097 ) } else { usize( 73\t) }"),
+        ("lines", "{ usize(\n        4097\n    ) } else { usize(\n        73\n    ) }"),
+        ("comments", "// before arm\n    { // first\n"
+                     "        usize // constructor\n        ( // payload\n"
+                     "            4097 // decimal token\n        ) // after literal\n"
+                     "    } // before else\n    else // before second arm\n"
+                     "    { usize( // alternative\n        73\n    ) }"),
+    ):
+        variant = text.replace(arms, replacement)
+        yield name, variant
+        if name != "spaces":
+            yield name + "-crlf", variant.replace("\n", "\r\n")
+
+
 def values_trace(label, values):
     pattern = b",".join(b"%zu" for _ in values)
     arguments = b", ".join(b"(size_t)" + value for value in values)
@@ -173,6 +191,10 @@ def main(compiler, host, sanitizer):
                 native(folder, host, sanitizer, code, b"")
                 native(folder, host, sanitizer, observe(code, form, op, b"size_t", arms),
                        expected(form, left, right, predicate, 4097 if predicate else 73))
+                for name, variant in quantity_trivia(text):
+                    trivia = folder / name
+                    trivia.mkdir()
+                    assert emit(compiler, trivia, variant, True) == code, (form, name)
 
         valid = source("named-call", ">=", 38, 38)
         quantity = quantity_join(valid)
@@ -198,6 +220,24 @@ def main(compiler, host, sanitizer):
              b"[USIZE-COMPARISON-TYPE]"),
             ("wrong-actual", valid.replace("carry_verdict(verdict)", "carry_verdict(u8(38))"),
              b"[P3-TYPE-MISMATCH]"),
+            ("split-constructor", quantity.replace("usize(4097)", "usi ze(4097)"),
+             b"[P5-EXPECTED-ITEM-END]"),
+            ("merged-constructor", quantity.replace("usize(4097)", "usizeExtra(4097)"),
+             b"[P5-EXPECTED-EXPRESSION]"),
+            ("split-digits", quantity.replace("usize(4097)", "usize(40 // split\n 97)"),
+             b"[USIZE-LITERAL-END]"),
+            ("merged-digits-word", quantity.replace("usize(4097)", "usize(4097tail)"),
+             b"[USIZE-LITERAL-END]"),
+            ("split-operator", quantity.replace("request >= limit", "request > = limit"),
+             b"[P5-EXPECTED-EXPRESSION]"),
+            ("merged-operator", quantity.replace("request >= limit", "request >== limit"),
+             b"[P5-EXPECTED-EXPRESSION]"),
+            ("block-comment", quantity.replace("usize(4097)", "usize(/* deferred */4097)"),
+             b"[P2-LEXICAL-UNSUPPORTED]"),
+            ("wrong-arm-type", quantity.replace("usize(73)", "u8(73)"), b"[P13-IF-RESULT]"),
+            ("quantity-overflow", quantity.replace("usize(4097)",
+                                                    "usize( // range\n 18446744073709551616\n )"),
+             b"[USIZE-LITERAL-RANGE]"),
         ):
             folder = root / name
             folder.mkdir()
