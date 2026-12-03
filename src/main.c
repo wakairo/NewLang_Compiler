@@ -852,13 +852,18 @@ static bool widening_if_scalar_use(const NLCheckedFragment *, NLCheckedNodeId,
                                    NLCheckedNodeId, const V0Program *,
                                    ScalarIfPrefix *, bool *);
 
+static bool ordinary_entry_body(const NLCheckedFragment *f, const V0Program *p)
+{
+    const NLSemanticContext *c = nl_checked_context(f);
+    return !p->u8_export && c && c->functions && p->entry_function &&
+           p->entry_function <= c->function_count &&
+           f->body_owner == c->functions[p->entry_function - 1].body;
+}
+
 static bool ordinary_scalar_entry(const NLCheckedFragment *f,
                                   const V0Program *p)
 {
-    const NLSemanticContext *c = nl_checked_context(f);
-    return !p->u8_export && !p->aggregate && c && c->functions &&
-           p->entry_function && p->entry_function <= c->function_count &&
-           f->body_owner == c->functions[p->entry_function - 1].body;
+    return !p->aggregate && ordinary_entry_body(f, p);
 }
 
 static bool copy_if_unit_return(const NLCheckedFragment *f,
@@ -1770,6 +1775,12 @@ static bool gate_replace(const NLCheckedFragment *f, NLCheckedNodeId id,
            gate_ref_type(f, ref->type, NL_ACCESS_WRITE, p) &&
            gate_identifier(f, ref, p) && v1_scalar(f, ref->next_argument, p);
 }
+static bool write_loan_tail_supported(const NLCheckedNodeView *tail)
+{
+    return tail && (tail->kind == NL_CHECKED_REPLACE ||
+                    tail->kind == NL_CHECKED_REGISTERED_CALL);
+}
+
 static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
                       V0Program *p)
 {
@@ -1799,7 +1810,7 @@ static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
         if (v->results[0].value != body->results[0].value)
             return false;
         if (write) {
-            if (tail == NULL)
+            if (!write_loan_tail_supported(tail))
                 return false;
             if (tail->kind == NL_CHECKED_REGISTERED_CALL) {
                 NLCopyBodyParameters parameters;
@@ -3275,11 +3286,121 @@ static bool octet_decoder_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     return v0_record_function(p, &fn);
 }
 
+/* Recognize the selected direct Return with either no reads or one bound
+ * Read of each original field. The field-Return validator still validates
+ * the event payloads, worlds, and actual Return before C admission. */
+static bool scoped_return_terminal_items(const NLCheckedFragment *f,
+                                         NLCheckedNodeId id,
+                                         const NLIfReturnView *view,
+                                         NLTypeId u8)
+{
+    const NLIfFieldArm *terminal = &view->field.arms[0];
+    const NLCheckedFragment *arm = terminal->artifact;
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(arm, nl_checked_root(arm));
+    const NLCheckedNodeView *block =
+        root ? nl_checked_node_view(arm, root->initializer) : NULL;
+    if (!block || block->kind != NL_CHECKED_BLOCK || block->tail ||
+        terminal->change_count)
+        return false;
+    if (!terminal->event_count)
+        return block->item_count == 1 && block->first_item == view->return_node;
+    if (terminal->event_count != 2 || block->item_count < 3 ||
+        block->item_count > 5)
+        return false;
+
+    NLSymbolId copies[2] = {0};
+    NLCheckedNodeId item = block->first_item;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedNodeView *binding = nl_checked_node_view(arm, item);
+        const NLCheckedNodeView *read =
+            binding ? nl_checked_node_view(arm, binding->initializer) : NULL;
+        NLIfFieldEvent event;
+        if (!binding || binding->kind != NL_CHECKED_BINDING ||
+            !binding->symbol || !read || read->kind != NL_CHECKED_FIELD_READ ||
+            read->type != u8 ||
+            !nl_checked_if_return_event(f, id, 0, i, &event) || event.change ||
+            event.node != binding->initializer ||
+            event.field.access != NL_ACCESS_READ ||
+            event.field.base != view->field.base ||
+            event.field.parent != view->field.root || event.field.index >= 2 ||
+            event.field.child != (event.field.index == view->field.index
+                                      ? view->field.child
+                                      : view->field.sibling) ||
+            copies[event.field.index])
+            return false;
+        copies[event.field.index] = binding->symbol;
+        item = binding->next_item;
+    }
+    bool discarded[2] = {false, false};
+    for (size_t i = 3; i < block->item_count; ++i) {
+        const NLCheckedNodeView *statement = nl_checked_node_view(arm, item);
+        const NLCheckedNodeView *copy =
+            statement ? nl_checked_node_view(arm, statement->initializer)
+                      : NULL;
+        if (!statement || statement->kind != NL_CHECKED_STATEMENT || !copy ||
+            copy->kind != NL_CHECKED_IDENTIFIER || copy->type != u8 ||
+            copy->value_use != NL_VALUE_COPIED)
+            return false;
+        const size_t index = copy->symbol == copies[0] ? 0 : 1;
+        if (copy->symbol != copies[index] || discarded[index])
+            return false;
+        discarded[index] = true;
+        item = statement->next_item;
+    }
+    const NLCheckedNodeView *ret = nl_checked_node_view(arm, item);
+    return item == view->return_node && ret && ret->kind == NL_CHECKED_RETURN &&
+           !ret->next_item;
+}
+
+/* A predicate used by this selected field IF can use the ordinary call
+ * plan. The existing IF validator still checks the original and both exits. */
+static bool scoped_return_predicate(const NLCheckedFragment *f,
+                                    NLCheckedNodeId call, const V0Program *p)
+{
+    if (p->formal_body || p->unit_parameters || f->body_count != 1 ||
+        f->body_calls[0] != call || f->arm_count != 2 ||
+        f->arms[0].match != f->arms[1].match)
+        return false;
+    const NLCheckedNodeId id = f->arms[0].match;
+    const NLTypeId boolean =
+        nl_semantic_core_type(nl_checked_context(f), NL_TYPE_BOOL);
+    NLIfReturnView view;
+    NLIfFieldEvent change;
+    if (!bool_root_value(f, id) || !nl_checked_if_return_view(f, id, &view) ||
+        view.normal_arm != 1 || view.field.nominal != p->aggregate ||
+        view.field.result.type != p->u8 ||
+        v1_named_copy_source(f, view.field.condition, boolean) != call ||
+        view.field.arms[1].event_count != 1 || view.replay_events != 1 ||
+        !nl_checked_if_return_event(f, id, 2, 0, &change) || !change.change)
+        return false;
+
+    if (!scoped_return_terminal_items(f, id, &view, p->u8))
+        return false;
+
+    /* Keep the scoped replace as the only write in the caller. The terminal
+     * arm contains no Change. The normal replay owns this change. */
+    size_t loans = 0;
+    for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
+        const NLCheckedNodeView *node = nl_checked_node_view(f, i);
+        if (node->kind == NL_CHECKED_LOAN_HEADER &&
+            (++loans != 1 || node->loan.access != NL_ACCESS_WRITE ||
+             !node->field.present || node->field.parent != view.field.root ||
+             node->field.child != view.field.child))
+            return false;
+        if (node->kind == NL_CHECKED_REPLACE && i != change.node)
+            return false;
+    }
+    return loans == 1;
+}
+
 static bool v1_two_quantity_bool_call(const NLCheckedFragment *f,
                                       NLCheckedNodeId id, V0Program *p)
 {
     NLDivisionUsizePlan plan;
-    if (!ordinary_scalar_entry(f, p) || p->scalar_depth ||
+    const bool field_return = p->aggregate != 0;
+    if (!ordinary_entry_body(f, p) || p->scalar_depth ||
+        (field_return && !scoped_return_predicate(f, id, p)) ||
         !nl_quantity_report_predicate_call_plan(f, id, &plan))
         return false;
     const NLSemanticContext *c = nl_checked_context(f);
@@ -3291,9 +3412,13 @@ static bool v1_two_quantity_bool_call(const NLCheckedFragment *f,
     for (NLCheckedNodeId actual = call->first_argument; actual;) {
         const NLCheckedNodeId origin = v1_named_copy_source(f, actual, usize);
         const NLCheckedNodeView *source = nl_checked_node_view(f, origin);
+        const NLCheckedKind field_operand = actual == call->first_argument
+                                                ? NL_CHECKED_USIZE_SUBTRACTION
+                                                : NL_CHECKED_USIZE_LITERAL;
         if (origin == actual || !source ||
             (source->kind != NL_CHECKED_USIZE_LITERAL &&
              source->kind != NL_CHECKED_USIZE_SUBTRACTION) ||
+            (field_return && source->kind != field_operand) ||
             !quantity_scalar(f, actual, p))
             return false;
         actual = nl_checked_node_view(f, actual)->next_argument;
@@ -3616,6 +3741,93 @@ static bool if_field_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     return status == NL_CHECK_OK && if_original_carrier(f, id, &v, p);
 }
 
+/* The replay has verified the arms, original field, and actual Return. Check
+ * each node in the rendering role used by emit_if_field and gate_emit_loan.
+ * In this profile scalar operands are u8 leaves, even when CHECK can prove
+ * the same value through a block. Statement blocks use v0_emit_block. */
+static bool if_return_scalar_emittable(const NLCheckedNodeView *node)
+{
+    return node && (node->kind == NL_CHECKED_U8_LITERAL ||
+                    node->kind == NL_CHECKED_IDENTIFIER ||
+                    node->kind == NL_CHECKED_FIELD_READ);
+}
+
+static bool if_return_statement_emittable(const NLCheckedFragment *,
+                                          NLCheckedNodeId);
+
+static bool if_return_items_emittable(const NLCheckedFragment *arm,
+                                      const NLCheckedNodeView *block)
+{
+    for (NLCheckedNodeId id = block->first_item; id;) {
+        if (!if_return_statement_emittable(arm, id))
+            return false;
+        id = nl_checked_node_view(arm, id)->next_item;
+    }
+    return true;
+}
+
+static bool if_return_statement_emittable(const NLCheckedFragment *arm,
+                                          NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(arm, id);
+    if (!node)
+        return false;
+    switch (node->kind) {
+    case NL_CHECKED_UNIT:
+        return true;
+    case NL_CHECKED_STATEMENT:
+    case NL_CHECKED_RETURN:
+        return if_return_statement_emittable(arm, node->initializer);
+    case NL_CHECKED_BLOCK:
+        return if_return_items_emittable(arm, node) &&
+               (!node->tail || if_return_statement_emittable(arm, node->tail));
+    case NL_CHECKED_BINDING: {
+        const NLCheckedNodeView *init =
+            nl_checked_node_view(arm, node->initializer);
+        return if_return_scalar_emittable(init) ||
+               (init &&
+                (init->kind == NL_CHECKED_REPLACE ||
+                 init->kind == NL_CHECKED_LOAN_HEADER) &&
+                if_return_statement_emittable(arm, node->initializer));
+    }
+    case NL_CHECKED_LOAN_HEADER: {
+        const NLCheckedNodeView *body =
+            nl_checked_node_view(arm, node->initializer);
+        const NLCheckedNodeView *tail = nl_checked_node_view(arm, body->tail);
+        if (node->result_count && (!tail || tail->kind != NL_CHECKED_REPLACE))
+            return false;
+        return if_return_statement_emittable(arm, node->initializer);
+    }
+    case NL_CHECKED_REPLACE: {
+        const NLCheckedNodeView *ref =
+            nl_checked_node_view(arm, node->first_argument);
+        return ref && if_return_scalar_emittable(
+                          nl_checked_node_view(arm, ref->next_argument));
+    }
+    default:
+        return if_return_scalar_emittable(node);
+    }
+}
+
+static bool if_return_arm_emittable(const NLCheckedFragment *arm, bool value)
+{
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(arm, nl_checked_root(arm));
+    const NLCheckedNodeView *block =
+        nl_checked_node_view(arm, root->initializer);
+    if (!if_return_items_emittable(arm, block))
+        return false;
+    /* The terminal tail was already checked by if_return_terminal_emittable. */
+    if (root->terminates)
+        return true;
+    if (!value)
+        return !block->tail || if_return_statement_emittable(arm, block->tail);
+    const NLCheckedNodeView *tail = nl_checked_node_view(arm, block->tail);
+    return if_return_scalar_emittable(tail) ||
+           (tail && tail->kind == NL_CHECKED_LOAN_HEADER &&
+            if_return_statement_emittable(arm, block->tail));
+}
+
 /* The field-IF C writer emits a terminating arm's block items, but has no
  * terminal-tail lowering. Reject that shape before opening generated output;
  * a genuine Return reached through a block item remains supported. */
@@ -3642,6 +3854,10 @@ static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     if (status == NL_CHECK_OUT_OF_MEMORY || status == NL_CHECK_RESOURCE_LIMIT)
         p->copy_body_status = status;
     return status == NL_CHECK_OK && if_return_terminal_emittable(&v) &&
+           if_return_arm_emittable(v.field.arms[0].artifact,
+                                   v.field.result.value != 0) &&
+           if_return_arm_emittable(v.field.arms[1].artifact,
+                                   v.field.result.value != 0) &&
            if_original_carrier(f, id, &v.field, p);
 }
 
@@ -4641,8 +4857,10 @@ static bool gate_emit_loan(FILE *stream, const NLCheckedFragment *f,
     }
     if (v->result_count == 1) {
         if (write) {
-            const bool call = nl_checked_node_view(f, body->tail)->kind ==
-                              NL_CHECKED_REGISTERED_CALL;
+            const NLCheckedNodeView *tail = nl_checked_node_view(f, body->tail);
+            if (!write_loan_tail_supported(tail))
+                return false;
+            const bool call = tail->kind == NL_CHECKED_REGISTERED_CALL;
             if (!(call ? v1_emit_call(stream, f, body->tail, depth + 1)
                        : gate_emit_replace(stream, f, body->tail, depth + 1,
                                            false)) ||
@@ -4821,14 +5039,17 @@ static bool emit_if_field(FILE *stream, const NLCheckedFragment *f,
     NLIfFieldView joined;
     const bool observe =
         nl_if_call_two_normal_view(f, &joined) && joined.conditional == id;
-    if (!emit_quantity_operands(stream, f, condition, depth))
+    if (!emit_quantity_operands(stream, f, condition, depth) ||
+        (condition->kind == NL_CHECKED_REGISTERED_CALL &&
+         !v1_emit_call(stream, f, choice->initializer, depth)))
         return false;
     if (choice->result_count &&
         (!v0_indent(stream, depth) ||
          fprintf(stream, "uint8_t nl_if_result_%zu;\n", id) < 0))
         return false;
     if (!v0_indent(stream, depth) || fputs("if (", stream) < 0 ||
-        !emit_quantity_bool(stream, f, condition) || fputs(") {\n", stream) < 0)
+        !emit_scalar_if_condition(stream, f, choice->initializer) ||
+        fputs(") {\n", stream) < 0)
         return false;
     for (size_t a = 0; a < 2; ++a) {
         const NLCheckedFragment *arm = nl_checked_if_arm(f, id, a);
