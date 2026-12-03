@@ -3615,6 +3615,23 @@ static bool if_field_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
         p->copy_body_status = status;
     return status == NL_CHECK_OK && if_original_carrier(f, id, &v, p);
 }
+
+/* The field-IF C writer emits a terminating arm's block items, but has no
+ * terminal-tail lowering. Reject that shape before opening generated output;
+ * a genuine Return reached through a block item remains supported. */
+static bool if_return_terminal_emittable(const NLIfReturnView *v)
+{
+    if (v->normal_arm > 1)
+        return false;
+    const NLCheckedFragment *arm = v->field.arms[1 - v->normal_arm].artifact;
+    const NLCheckedNodeView *root =
+        arm ? nl_checked_node_view(arm, nl_checked_root(arm)) : NULL;
+    const NLCheckedNodeView *block =
+        root ? nl_checked_node_view(arm, root->initializer) : NULL;
+    return root && root->kind == NL_CHECKED_IF_ARM && root->terminates &&
+           block && block->kind == NL_CHECKED_BLOCK && !block->tail;
+}
+
 static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
                                 V0Program *p)
 {
@@ -3624,7 +3641,8 @@ static bool if_return_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
     NLCheckStatus status = nl_checked_if_return_validate(f, id, &v);
     if (status == NL_CHECK_OUT_OF_MEMORY || status == NL_CHECK_RESOURCE_LIMIT)
         p->copy_body_status = status;
-    return status == NL_CHECK_OK && if_original_carrier(f, id, &v.field, p);
+    return status == NL_CHECK_OK && if_return_terminal_emittable(&v) &&
+           if_original_carrier(f, id, &v.field, p);
 }
 
 static NLCheckedNodeId widening_if_condition(const NLCheckedFragment *f,
