@@ -30,6 +30,8 @@ Draft では、通常の `usize` の `+`、`-`、`*` は数学的結果が表現
 
 採用済みの直接版と共通版で、構築・切断時の `A.prev` 書込みと、現在の `A.prev` の実値からたどる `B.next` の読取りを確認しました。それぞれ元 A・B 自身の Domain による借用が必要で、生存中の別の元 C の Domain を渡す負例は参照取得時の CHECK で拒否されました。同じ契約の private C では、実際の書込み先と読取り先が生存中の元 A・B であり、アクセス可能であることを作者が両経路で確かめます。 [書込みの実測](https://github.com/wakairo/NewLang_Compiler/issues/1869#issuecomment-7207448417) · [V 書込み比較](https://github.com/wakairo/NewLang_Compiler/issues/1837#issuecomment-7207547846) · [V 読取り比較](https://github.com/wakairo/NewLang_Compiler/issues/1837#issuecomment-7207669003)
 
+#2035 は、外した元 C を観測時も生かす固定 6 条件（成功と割り当て失敗 1〜5）で、Pank と private C の直接版・共通 writer 版のソースを照合し、元の寿命、変更順、実旧値・現在値の観測、解放責任を比較できることを確認しました。両言語の native 実行と、元 A の書込み・元 B の読取りに生存中の別の元 C の Domain を渡したときの Pank の CHECK 拒否は既報です。両言語とも 2 箇所の書込みを 1 つの writer に集約でき、所属方針、元 owner の選択、失敗時の解放責任は人間の確認に残ります。作者と閉じた unit の呼び出し側の再監査工数は未計時です。局所名だけを変えた対照はソース照合までで、CHECK・C17 出力・native は未実行です。公開 ordinary-safe caller は未評価です。 [V のソース照合と既報](https://github.com/wakairo/NewLang_Compiler/issues/2035#issuecomment-7299436512) · [C 受領](https://github.com/wakairo/NewLang_Compiler/issues/2035#issuecomment-7299606901)
+
 ## 一時変更を復元し、報告値の由来を残す
 
 **一時変更から元の値に戻し、報告した値が履歴と既定値のどちらから来たかを残せる。** #1848 で採用された固定 unit `main` では、同じ writer で同じ元フィールドを 2 回更新し、それぞれの書込み借用を閉じます。検証では、1 回目の交換が実際に返した旧値で元フィールドを復元し、隣のフィールドとの対応を保つことを確かめます。報告の Bool は実際に計算したバイト数を使う後段の比較からコピーします。前段の判定に差し替えた対照は CHECK を通り、C17 出力で `V1-BACKEND-UNSUPPORTED` になります。この拒否が採用済みの出力形の境界を示します。 [採用 #1848](https://github.com/wakairo/NewLang_Compiler/pull/1848) · [実 main の監査](https://github.com/wakairo/NewLang_Compiler/issues/1841#issuecomment-7192179857) · [レビュー済みの V 記録](https://github.com/wakairo/NewLang_Compiler/issues/1853#issuecomment-7192270555)
