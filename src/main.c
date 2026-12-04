@@ -438,6 +438,9 @@ static bool bool_layout_bound(const NLCheckedFragment *f, NLCheckedNodeId id,
     return false;
 }
 
+static bool scoped_return_staged_input(const NLCheckedFragment *,
+                                       const NLIfReturnView *);
+
 /* Allow a checked last-start bound to compare with the real normal exit
  * Copy. Field selection still uses the actual Return and replay validators. */
 static bool bool_loop_layout_condition(const NLCheckedFragment *f,
@@ -451,13 +454,16 @@ static bool bool_loop_layout_condition(const NLCheckedFragment *f,
     if (!condition_of)
         return true;
     NLIfReturnView view;
-    return nl_checked_if_return_view(f, condition_of, &view) &&
-           view.normal_arm < 2 && view.field.result.type == p->u8 &&
-           view.field.result.value && view.replay_events == 1 &&
-           view.replay_changes == 1 &&
-           view.field.arms[view.normal_arm].event_count == 1 &&
-           view.field.arms[view.normal_arm].change_count == 1 &&
-           view.field.arms[1 - view.normal_arm].change_count == 0;
+    if (!nl_checked_if_return_view(f, condition_of, &view) ||
+        view.normal_arm >= 2 || view.field.result.type != p->u8 ||
+        !view.field.result.value || view.replay_changes != 1 ||
+        view.field.arms[view.normal_arm].change_count != 1 ||
+        view.field.arms[1 - view.normal_arm].change_count)
+        return false;
+    const size_t events = view.field.arms[view.normal_arm].event_count;
+    return view.replay_events == events &&
+           (events == 1 ||
+            (events == 2 && scoped_return_staged_input(f, &view)));
 }
 
 static NLCheckedNodeId widening_comparison_origin(const NLCheckedFragment *,
@@ -3406,7 +3412,7 @@ static bool scoped_return_terminal_items(const NLCheckedFragment *f,
 static bool scoped_return_prewrite_read(const NLCheckedFragment *f,
                                         NLCheckedNodeId id,
                                         const NLIfReturnView *view,
-                                        size_t stream)
+                                        size_t stream, bool staged_sibling)
 {
     const NLIfFieldView *field = &view->field;
     NLIfFieldEvent read, change;
@@ -3465,8 +3471,55 @@ static bool scoped_return_prewrite_read(const NLCheckedFragment *f,
         return false;
     const NLCheckedNodeView *body =
         nl_checked_node_view(graph, loan->initializer);
-    return nl_c17_completed_loan(loan, body) && !body->item_count &&
-           body->tail == change.node;
+    if (!nl_c17_completed_loan(loan, body) || body->item_count ||
+        body->tail != change.node)
+        return false;
+    if (!staged_sibling)
+        return true;
+
+    /* The checked identifier copies this binding into a fresh value slot.
+     * The Return validator already walks this operand and the Read event. */
+    const NLCheckedNodeView *replace = nl_checked_node_view(graph, change.node);
+    const NLCheckedNodeView *ref =
+        replace ? nl_checked_node_view(graph, replace->first_argument) : NULL;
+    const NLCheckedNodeView *incoming =
+        ref ? nl_checked_node_view(graph, ref->next_argument) : NULL;
+    return read.field.index != field->index && incoming &&
+           incoming->kind == NL_CHECKED_IDENTIFIER &&
+           incoming->symbol == binding->symbol &&
+           incoming->value_use == NL_VALUE_COPIED &&
+           incoming->result_count == 1 &&
+           incoming->results[0].value == change.incoming;
+}
+
+static bool scoped_return_only_write(const NLCheckedFragment *f,
+                                     const NLIfFieldView *field,
+                                     NLCheckedNodeId change)
+{
+    size_t loans = 0;
+    for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
+        const NLCheckedNodeView *node = nl_checked_node_view(f, i);
+        if (node->kind == NL_CHECKED_LOAN_HEADER &&
+            (++loans != 1 || node->loan.access != NL_ACCESS_WRITE ||
+             !node->field.present || node->field.parent != field->root ||
+             node->field.child != field->child))
+            return false;
+        if (node->kind == NL_CHECKED_REPLACE && i != change)
+            return false;
+    }
+    return loans == 1;
+}
+
+static bool scoped_return_staged_input(const NLCheckedFragment *f,
+                                       const NLIfReturnView *view)
+{
+    const NLCheckedNodeId id = view->field.conditional;
+    NLIfFieldEvent change;
+    return view->normal_arm == 1 && !view->field.arms[0].event_count &&
+           scoped_return_prewrite_read(f, id, view, 1, true) &&
+           scoped_return_prewrite_read(f, id, view, 2, true) &&
+           nl_checked_if_return_event(f, id, 2, 1, &change) &&
+           scoped_return_only_write(f, &view->field, change.node);
 }
 
 /* A predicate used by this selected field IF can use the ordinary call
@@ -3496,24 +3549,13 @@ static bool scoped_return_predicate(const NLCheckedFragment *f,
         return false;
     if (events == 2 &&
         (view.field.arms[1].change_count != 1 || view.replay_changes != 1 ||
-         !scoped_return_prewrite_read(f, id, &view, 1) ||
-         !scoped_return_prewrite_read(f, id, &view, 2)))
+         !scoped_return_prewrite_read(f, id, &view, 1, false) ||
+         !scoped_return_prewrite_read(f, id, &view, 2, false)))
         return false;
 
     /* Keep the scoped replace as the only write in the caller. The terminal
      * arm contains no Change. The normal replay owns this change. */
-    size_t loans = 0;
-    for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
-        const NLCheckedNodeView *node = nl_checked_node_view(f, i);
-        if (node->kind == NL_CHECKED_LOAN_HEADER &&
-            (++loans != 1 || node->loan.access != NL_ACCESS_WRITE ||
-             !node->field.present || node->field.parent != view.field.root ||
-             node->field.child != view.field.child))
-            return false;
-        if (node->kind == NL_CHECKED_REPLACE && i != change.node)
-            return false;
-    }
-    return loans == 1;
+    return scoped_return_only_write(f, &view.field, change.node);
 }
 
 static bool v1_two_quantity_bool_call(const NLCheckedFragment *f,
