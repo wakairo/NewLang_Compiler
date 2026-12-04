@@ -17,6 +17,9 @@ MIDDLE_U8_CASES = {
     "middle_u8": MIDDLE_U8,
     "into_slot_family": MIDDLE_U8.replace("Meter", "into_slot"),
     "exclusive_formal": EXCLUSIVE_FORMAL,
+    "into_slot_pattern_rhs": MIDDLE_U8.replace("second", "into_slot"),
+    "erase_slot_initializer": MIDDLE_U8.replace("input", "erase_slot"),
+    "ref_from_ptr_field": re.sub(r"\bbase\b", "ref_from_ptr", MIDDLE_U8),
 }
 PATTERN = "let Reading<byte>{reserve, active} = wire;"
 RAW = "    let bits = u8(143);\n"
@@ -77,6 +80,8 @@ def cases():
     yield "middle_mixed", middle, [(19, 71), (42, 143)], [("u8", 42), ("byte", 143)], 143, 1
     earlier = BASE.replace(RAW, RAW + "    let decoy = u8(73);\n").replace("reserve: u8(19)", "reserve: decoy")
     yield "earlier_byte", earlier, [(73, 71), (29, 143)], [("u8", 29), ("byte", 143)], 143, 1
+    named_byte = BASE.replace("bits", "try_allocate_one").replace("octet", "ref_from_ptr")
+    yield "contextual_byte_locals", named_byte, [(19, 71), (29, 143)], [("u8", 29), ("byte", 143)], 143, 1
     renamed = BASE.replace(REGULAR, "").replace("Reading<T> { reserve: u8, active: T }",
         "Frame<Scalar> { payload: Scalar, tag: u8 }").replace("Reading<byte>", "Frame<byte>").replace(
         "active", "payload").replace("reserve", "tag")
@@ -145,6 +150,8 @@ def check_negatives(folder, compiler):
         ("late_byte", late_byte, "NOMINAL-BODY-PROFILE"),
         ("unavailable_byte_source", BASE.replace(PRODUCER, OCTET + RAW), "P3-UNKNOWN-BINDING"),
         ("unbound_exclusive_argument", unbound_type, "P3-UNKNOWN-TYPE"),
+        ("unbound_contextual_rhs", MIDDLE_U8.replace("= second;", "= into_slot;"), "P3-UNKNOWN-BINDING"),
+        ("operation_missing_type", MIDDLE_U8.replace("base: input,", "base: into_slot(input),"), "ALLOCATED-CALL-TYPE"),
     ):
         source = folder / f"{name}.nl"
         source.write_text(text)

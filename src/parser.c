@@ -1347,7 +1347,9 @@ ordinary_name:
         }
         goto done;
     }
-    if (!applied && (allocate || into || erase || reloan)) {
+    /* A bare spelling in a value position uses ordinary name resolution. */
+    if (!applied && (allocate || into || erase || reloan) &&
+        (punct(parser, '<') || punct(parser, '('))) {
         result = allocated_call(parser, name,
                                 allocate ? NL_SYNTAX_ALLOCATED_TRY
                                 : into   ? NL_SYNTAX_ALLOCATED_INTO_SLOT
