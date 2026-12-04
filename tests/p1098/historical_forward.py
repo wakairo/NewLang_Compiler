@@ -57,6 +57,49 @@ SCALAR_COPY_ARM_DECL_PLACEMENT = (
     + b'NLCheckStatus nl_captured_closure_create(const NLSemanticContext *,\n'
 )
 
+# P2119's four exact nominal additions to the live header.
+NOMINAL_HEADER_BLOCKS = {
+    'nominal_types': (
+        b'} NLRawRegionEntry;\n\n',
+        b'/* One source declaration, with one lexical formal. Zero in a field\'s type\n'
+        b' * expression refers to that formal. The shared declaration, not its name or\n'
+        b' * location, identifies the family across ordinary context clones. */\n'
+        b'typedef struct {\n'
+        b'    size_t owners;\n'
+        b'    char *name, *formal;\n'
+        b'    NLAggregateField fields[NL_SEMANTIC_MAX_FIELDS];\n'
+        b'    size_t field_count;\n'
+        b'    size_t function;\n'
+        b'    const NLSyntaxView *producer; /* borrowed from the retained main body */\n'
+        b'} NLNominalFamily;\n\n'
+        b'typedef struct {\n'
+        b'    size_t size, alignment;\n'
+        b'    size_t field_offsets[NL_SEMANTIC_MAX_FIELDS];\n'
+        b'} NLNominalLayout;\n\n',
+        b'typedef struct {\n    char *name;\n',
+    ),
+    'nominal_type_fields': (
+        b'typedef struct {\n    char *name;\n',
+        b'    const NLNominalFamily *nominal_family; /* borrowed from owning context */\n'
+        b'    NLTypeId nominal_argument;\n',
+        b'    bool incomplete, recursive_header;\n',
+    ),
+    'nominal_context_field': (
+        b'    size_t region_count, raw_interval_count;\n',
+        b'    NLNominalFamily *nominal_family;\n',
+        b'};\n',
+    ),
+    'nominal_declarations': (
+        b'NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *, NLValueFactId *);\n',
+        b'NLTypeId nl_nominal_lookup(const NLSemanticContext *, NLTypeId);\n'
+        b'NLCheckStatus nl_nominal_instantiate(NLSemanticContext *, NLTypeId, NLTypeId *);\n'
+        b'bool nl_nominal_instance(const NLSemanticContext *, NLTypeId);\n'
+        b'bool nl_nominal_layout(const NLSemanticContext *, const NLTypeId *, size_t,\n'
+        b'                       NLNominalLayout *);\n',
+        b'bool nl_fixed_type(const NLSemanticContext *, NLTypeId);\n',
+    ),
+}
+
 # The adopted arithmetic file was byte-identical from P605 through this base.
 # Keep its real Git blob in the test tree for offline/shallow CI. It is used only
 # by the old checksum fixture, never compiled or substituted into live sources.
@@ -84,6 +127,9 @@ def historical_addition(repo, frozen):
     return historical
 
 def project(data):
+    for before, block, after in NOMINAL_HEADER_BLOCKS.values():
+        assert data.count(block) == data.count(before + block + after) == 1
+        data = data.replace(block, b'', 1)
     # P2045 added two private blocks to the live header. Remove each exact
     # block at its original location for the historical checksum fixture.
     assert data.count(ARRAY4_READ_CHECKPOINT) == data.count(ARRAY4_READ_CHECKPOINT_PLACEMENT) == 1
@@ -114,7 +160,7 @@ def main():
     projected = project(header)
     # Preserve the new attachment's own safety gate as well as all original
     # older-field corruption counterexamples run by P634.
-    for label, bad in {
+    malformed = {
         'missing': header.replace(FIELDS, b'', 1),
         'duplicate': header + FIELDS,
         'misplaced': header.replace(FIELDS, b'', 1) + FIELDS,
@@ -157,7 +203,15 @@ def main():
         'wrong_scalar_copy_arm_declaration': header.replace(
             SCALAR_COPY_ARM_DECL,
             SCALAR_COPY_ARM_DECL.replace(b'NLValueId', b'NLCheckedNodeId'), 1),
-    }.items():
+    }
+    for label, (_, block, _) in NOMINAL_HEADER_BLOCKS.items():
+        missing = header.replace(block, b'', 1)
+        malformed[f'missing_{label}'] = missing
+        malformed[f'duplicate_{label}'] = header + block
+        malformed[f'misplaced_{label}'] = missing + block
+        malformed[f'wrong_{label}'] = header.replace(
+            block, block.replace(b'NLNominal', b'NLWrongNominal', 1), 1)
+    for label, bad in malformed.items():
         try:
             project(bad)
         except AssertionError:

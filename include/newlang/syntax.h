@@ -59,7 +59,8 @@ typedef enum {
     NL_SYNTAX_USIZE_REMAINDER,      /* C1274: one flat name % usize literal */
     NL_SYNTAX_USIZE_MULTIPLICATION, /* one flat * of quantity atoms */
     NL_SYNTAX_ADDR_INEQUALITY, /* flat !=; operand types select comparison */
-    NL_SYNTAX_USIZE_ORDERING   /* flat <=, >, >=; data.equality atoms */
+    NL_SYNTAX_USIZE_ORDERING,  /* flat <=, >, >=; data.equality atoms */
+    NL_SYNTAX_NOMINAL_FAMILY   /* avs_struct union with scoped formals */
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */
@@ -81,6 +82,7 @@ typedef struct {
             const NLSyntaxNode
                 *fields; /* PARAMETER nodes; labels, not bindings */
             size_t count;
+            const NLSyntaxNode *formals; /* scoped type names */
         } avs_struct;
         struct {
             const NLSyntaxNode *declarations;
@@ -141,6 +143,7 @@ typedef struct {
             NLSourceSpan type_name;
             const NLSyntaxNode *fields, *initializer;
             size_t count;
+            const NLSyntaxNode *type_arguments; /* explicit application */
         } aggregate;
         struct {
             NLSourceSpan base, field;

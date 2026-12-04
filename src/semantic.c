@@ -73,6 +73,14 @@ void nl_semantic_destroy(NLSemanticContext *context)
             nl_body_release(context->functions[i].body);
         }
     }
+    NLNominalFamily *family = context->nominal_family;
+    if (family && --family->owners == 0) {
+        free(family->name);
+        free(family->formal);
+        for (size_t i = 0; i < family->field_count; ++i)
+            free((void *)family->fields[i].name);
+        free(family);
+    }
     free(context->occurrences);
     free(context->types);
     free(context->bindings);
@@ -96,6 +104,14 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                                 .last_value_fact = source->last_value_fact};
     NLCheckStatus status = NL_CHECK_OK;
     void *storage = NULL;
+    if (source->nominal_family) {
+        if (source->nominal_family->owners == SIZE_MAX) {
+            status = NL_CHECK_RESOURCE_LIMIT;
+            goto failure;
+        }
+        ++source->nominal_family->owners;
+        copy->nominal_family = source->nominal_family;
+    }
     if (source->type_count != 0) {
         copy->types = malloc(source->type_count * sizeof(*copy->types));
         if (copy->types == NULL) {
@@ -105,6 +121,8 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         for (size_t i = 0; i < source->type_count; ++i) {
             copy->types[i] = (NLTypeEntry){
                 .view = source->types[i].view,
+                .nominal_family = source->types[i].nominal_family,
+                .nominal_argument = source->types[i].nominal_argument,
                 .incomplete = source->types[i].incomplete,
                 .recursive_header = source->types[i].recursive_header,
                 .option_target = source->types[i].option_target,
@@ -271,6 +289,107 @@ NLCheckStatus nl_sem_nominal(NLSemanticContext *context, const char *name,
                                .is_discardable = discardable}};
     *out = context->type_count;
     return NL_CHECK_OK;
+}
+
+NLTypeId nl_nominal_lookup(const NLSemanticContext *c, NLTypeId argument)
+{
+    if (!c->nominal_family)
+        return 0;
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].nominal_family == c->nominal_family &&
+            c->types[i].nominal_argument == argument)
+            return i + 1;
+    return 0;
+}
+
+bool nl_nominal_instance(const NLSemanticContext *c, NLTypeId id)
+{
+    return c->nominal_family && id && id <= c->type_count &&
+           c->types[id - 1].nominal_family == c->nominal_family;
+}
+
+static bool align_native(size_t size, size_t alignment, size_t *aligned)
+{
+    const size_t remainder = size % alignment;
+    const size_t padding = remainder ? alignment - remainder : 0;
+    if (padding > SIZE_MAX - size)
+        return false;
+    *aligned = size + padding;
+    return true;
+}
+
+bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
+                       size_t count, NLNominalLayout *out)
+{
+    *out = (NLNominalLayout){.alignment = 1};
+    if (!count || count > NL_SEMANTIC_MAX_FIELDS)
+        return false;
+    for (size_t i = 0; i < count; ++i) {
+        NLSemanticTypeView field;
+        size_t offset;
+        if (!nl_semantic_type_view(c, fields[i], &field) ||
+            !field.layout_known || !field.size || !field.alignment ||
+            !align_native(out->size, field.alignment, &offset) ||
+            field.size > SIZE_MAX - offset)
+            return false;
+        out->field_offsets[i] = offset;
+        out->size = offset + field.size;
+        if (field.alignment > out->alignment)
+            out->alignment = field.alignment;
+    }
+    return align_native(out->size, out->alignment, &out->size);
+}
+
+NLCheckStatus nl_nominal_instantiate(NLSemanticContext *c, NLTypeId argument,
+                                     NLTypeId *out)
+{
+    const NLNominalFamily *family = c->nominal_family;
+    if (!family || !argument || argument > c->type_count)
+        return NL_CHECK_INTERNAL_ERROR;
+    *out = nl_nominal_lookup(c, argument);
+    if (*out)
+        return NL_CHECK_OK;
+    NLTypeEntry entry = {.nominal_family = family,
+                         .nominal_argument = argument,
+                         .view = {.kind = NL_TYPE_NOMINAL,
+                                  .is_copy = true,
+                                  .is_discardable = true,
+                                  .field_count = family->field_count}};
+    for (size_t i = 0; i < family->field_count; ++i) {
+        const NLTypeId fixed = family->fields[i].type;
+        const NLTypeId type = fixed ? fixed : argument;
+        const NLSemanticTypeView field = c->types[type - 1].view;
+        entry.field_types[i] = type;
+        entry.view.is_copy &= field.is_copy;
+        entry.view.is_discardable &= field.is_discardable;
+    }
+    NLNominalLayout layout;
+    if (!nl_nominal_layout(c, entry.field_types, entry.view.field_count,
+                           &layout))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    entry.view.layout_known = true;
+    entry.view.size = layout.size;
+    entry.view.alignment = layout.alignment;
+
+    NLCheckStatus status = NL_CHECK_OK;
+    for (size_t i = 0; i < family->field_count; ++i) {
+        status = copy_name(family->fields[i].name, &entry.field_names[i]);
+        if (status != NL_CHECK_OK)
+            goto failed;
+    }
+    void *storage = NULL;
+    status =
+        append_storage(c->types, c->type_count, sizeof(*c->types), &storage);
+    if (status != NL_CHECK_OK)
+        goto failed;
+    c->types = storage;
+    c->types[c->type_count++] = entry;
+    *out = c->type_count;
+    return NL_CHECK_OK;
+failed:
+    for (size_t i = 0; i < family->field_count; ++i)
+        free(entry.field_names[i]);
+    return status;
 }
 
 NLCheckStatus nl_semantic_create(NLSemanticContext **out_context)
