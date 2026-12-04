@@ -3481,19 +3481,17 @@ static bool v1_two_quantity_bool_call(const NLCheckedFragment *f,
     const NLSemanticContext *c = nl_checked_context(f);
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
-    /* The ordinary caller accepts named Copies of known literals or an
-     * authenticated subtraction. The shared plan ties both values to the
-     * corresponding formals and the real comparison result. */
+    /* The shared plan ties both named Copies to the ordered formals and to
+     * the real comparison result. A field Return starts with a checked
+     * available length. Its required width may also be a checked difference. */
     for (NLCheckedNodeId actual = call->first_argument; actual;) {
         const NLCheckedNodeId origin = v1_named_copy_source(f, actual, usize);
         const NLCheckedNodeView *source = nl_checked_node_view(f, origin);
-        const NLCheckedKind field_operand = actual == call->first_argument
-                                                ? NL_CHECKED_USIZE_SUBTRACTION
-                                                : NL_CHECKED_USIZE_LITERAL;
         if (origin == actual || !source ||
             (source->kind != NL_CHECKED_USIZE_LITERAL &&
              source->kind != NL_CHECKED_USIZE_SUBTRACTION) ||
-            (field_return && source->kind != field_operand) ||
+            (field_return && actual == call->first_argument &&
+             source->kind != NL_CHECKED_USIZE_SUBTRACTION) ||
             !quantity_scalar(f, actual, p))
             return false;
         actual = nl_checked_node_view(f, actual)->next_argument;
