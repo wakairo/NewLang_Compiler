@@ -1618,6 +1618,8 @@ bool nl_copy_same_types(const NLSemanticContext *c,
             memcmp(a->variant_types, b->variant_types,
                    sizeof(a->variant_types)) ||
             a->recursive_header != b->recursive_header ||
+            a->nominal_family != b->nominal_family ||
+            a->nominal_argument != b->nominal_argument ||
             a->incomplete != b->incomplete ||
             a->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
             a->view.variant_count > NL_SEMANTIC_MAX_VARIANTS)

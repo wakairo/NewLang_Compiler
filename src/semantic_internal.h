@@ -24,8 +24,27 @@ typedef struct {
     size_t count;
 } NLRawRegionEntry;
 
+/* One source declaration, with one lexical formal. Zero in a field's type
+ * expression refers to that formal. The shared declaration, not its name or
+ * location, identifies the family across ordinary context clones. */
+typedef struct {
+    size_t owners;
+    char *name, *formal;
+    NLAggregateField fields[NL_SEMANTIC_MAX_FIELDS];
+    size_t field_count;
+    size_t function;
+    const NLSyntaxView *producer; /* borrowed from the retained main body */
+} NLNominalFamily;
+
+typedef struct {
+    size_t size, alignment;
+    size_t field_offsets[NL_SEMANTIC_MAX_FIELDS];
+} NLNominalLayout;
+
 typedef struct {
     char *name;
+    const NLNominalFamily *nominal_family; /* borrowed from owning context */
+    NLTypeId nominal_argument;
     bool incomplete, recursive_header;
     NLTypeId allocated_target, one_backing_target,
         live_tail_target; /* closed allocation/result registry */
@@ -83,6 +102,7 @@ struct NLSemanticContext {
     NLValueFactId last_value_fact;
     NLRawRegionEntry *regions;
     size_t region_count, raw_interval_count;
+    NLNominalFamily *nominal_family;
 };
 typedef struct {
     NLCheckedNodeId match;
@@ -315,6 +335,11 @@ NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
 NLCheckStatus nl_sem_new_scope(NLSemanticContext *, NLScopeId, bool,
                                NLScopeId *);
 NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *, NLValueFactId *);
+NLTypeId nl_nominal_lookup(const NLSemanticContext *, NLTypeId);
+NLCheckStatus nl_nominal_instantiate(NLSemanticContext *, NLTypeId, NLTypeId *);
+bool nl_nominal_instance(const NLSemanticContext *, NLTypeId);
+bool nl_nominal_layout(const NLSemanticContext *, const NLTypeId *, size_t,
+                       NLNominalLayout *);
 bool nl_fixed_type(const NLSemanticContext *, NLTypeId);
 bool nl_recursive_local_type(const NLSemanticContext *, NLTypeId);
 /* Read-only write-admission predicate, not a mint/seed operation. Caller still

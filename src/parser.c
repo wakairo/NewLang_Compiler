@@ -1145,6 +1145,67 @@ static NLSyntaxNode *allocated_call(NLParser *parser, NLSourceSpan name,
     return result;
 }
 
+/* After a name, look for a complete type argument list followed by {. A
+ * comparison keeps the existing expression path, including comparisons in
+ * an IF condition. Retained-body parsing uses the same token lookahead. */
+static bool applied_constructor(NLParser *parser)
+{
+    if (parser->match_scrutinee || !punct(parser, '<'))
+        return false;
+    NLLexer look = parser->lexer;
+    NLToken token;
+    size_t depth = 1;
+    while (nl_lexer_next(&look, &token) == NL_LEX_TOKEN) {
+        if (token.kind == NL_TOKEN_WORD)
+            continue;
+        NLSourceView spelling;
+        if (token.kind != NL_TOKEN_PUNCTUATION ||
+            !nl_source_view(parser->source, token.span, &spelling))
+            return false;
+        switch (spelling.bytes[0]) {
+        case '<':
+            if (++depth > NL_PARSER_MAX_DEPTH)
+                return false;
+            break;
+        case '>':
+            if (--depth == 0)
+                return nl_lexer_next(&look, &token) == NL_LEX_TOKEN &&
+                       token.kind == NL_TOKEN_PUNCTUATION &&
+                       nl_source_view(parser->source, token.span, &spelling) &&
+                       spelling.bytes[0] == '{';
+            break;
+        case ',':
+            break;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
+/* Parse a well-formed nonempty list. The checker owns the arity of a given
+ * declaration, even for the initial single-formal source profile. */
+static NLSyntaxNode *nominal_type_list(NLParser *parser, bool formals)
+{
+    consume(parser); /* < */
+    NLSyntaxNode *head = NULL, *tail = NULL;
+    for (;;) {
+        NLSyntaxNode *argument =
+            formals ? source_name(parser, NL_SYNTAX_TYPE_NAME, true)
+                    : type(parser);
+        if (argument == NULL)
+            return NULL;
+        link_node(&head, &tail, argument);
+        if (!punct(parser, ','))
+            break;
+        consume(parser);
+    }
+    if (!expect_punct(parser, '>', "NOMINAL-TYPE-LIST-CLOSE",
+                      "expected > after nominal type list"))
+        return NULL;
+    return head;
+}
+
 static NLSyntaxNode *source_primary(NLParser *parser, bool flat_atom)
 {
     if (!enter(parser))
@@ -1239,7 +1300,8 @@ ordinary_name:
         ordinary_unchecked ? unchecked_name : parser->token.span;
     if (!ordinary_unchecked)
         consume(parser);
-    if (exact_array && punct(parser, '<')) {
+    const bool applied = applied_constructor(parser);
+    if (exact_array && !applied && punct(parser, '<')) {
         parser->array4_initializer = true;
         NLSyntaxNode *t = array4_type(parser, name);
         if (t == NULL || !expect_punct(parser, '{', "ARRAY4-OPEN",
@@ -1291,8 +1353,12 @@ ordinary_name:
             result->view.data.loan.is_exclusive = ending_loan;
         goto done;
     }
+    NLSyntaxNode *type_arguments =
+        applied ? nominal_type_list(parser, false) : NULL;
+    if (applied && type_arguments == NULL)
+        goto done;
     NLSyntaxNode *option_type = NULL;
-    if (exact_option && punct(parser, '<')) {
+    if (!applied && exact_option && punct(parser, '<')) {
         option_type = option_ptr(parser, name);
         if (option_type == NULL)
             goto done;
@@ -1379,6 +1445,7 @@ ordinary_name:
         if (result == NULL)
             goto done;
         result->view.data.aggregate.type_name = name;
+        result->view.data.aggregate.type_arguments = type_arguments;
         NLSyntaxNode *head = NULL, *tail = NULL;
         if (punct(parser, '}')) {
             fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
@@ -1626,6 +1693,17 @@ static NLSyntaxNode *source_binding(NLParser *parser)
         if (first == NULL)
             return NULL;
         const NLSourceSpan name = first->view.data.name;
+        NLSyntaxNode *type_arguments = NULL;
+        if (punct(parser, '<')) {
+            type_arguments = nominal_type_list(parser, false);
+            if (type_arguments == NULL)
+                return NULL;
+            if (!punct(parser, '{')) {
+                fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+                     "NOMINAL-PATTERN-OPEN", "expected { after pattern type");
+                return NULL;
+            }
+        }
         if (punct(parser, '{')) {
             consume(parser);
             result = node(parser, NL_SYNTAX_AGGREGATE_BINDING,
@@ -1656,6 +1734,7 @@ static NLSyntaxNode *source_binding(NLParser *parser)
                               "expected , or }"))
                 return NULL;
             result->view.data.aggregate.type_name = name;
+            result->view.data.aggregate.type_arguments = type_arguments;
             result->view.data.aggregate.fields = head;
             result->view.data.aggregate.count = count;
         } else {
@@ -1824,6 +1903,51 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
     return name;
 }
 
+static NLSyntaxNode *nominal_family(NLParser *parser, NLSourceSpan start,
+                                    NLSourceSpan name)
+{
+    NLSyntaxNode *formals = nominal_type_list(parser, true);
+    if (formals == NULL ||
+        !expect_punct(parser, '{', "NOMINAL-DECL-OPEN",
+                      "expected { after nominal family declaration"))
+        return NULL;
+    NLSyntaxNode *decl = node(parser, NL_SYNTAX_NOMINAL_FAMILY, start);
+    if (decl == NULL)
+        return NULL;
+    decl->view.data.avs_struct.name = name;
+    decl->view.data.avs_struct.formals = formals;
+    NLSyntaxNode *head = NULL, *tail = NULL;
+    for (;;) {
+        NLSyntaxNode *field = source_name(parser, NL_SYNTAX_PARAMETER, false);
+        if (field == NULL ||
+            !expect_punct(parser, ':', "AVS-DECL-COLON",
+                          "expected : after field label"))
+            return NULL;
+        NLSourceSpan label = field->view.data.name;
+        NLSyntaxNode *field_type = type(parser);
+        if (field_type == NULL)
+            return NULL;
+        field->view.data.parameter.name = label;
+        field->view.data.parameter.type = field_type;
+        field->view.span.end_byte = field_type->view.span.end_byte;
+        link_node(&head, &tail, field);
+        ++decl->view.data.avs_struct.count;
+        if (!punct(parser, ','))
+            break;
+        consume(parser);
+        if (punct(parser, '}'))
+            break;
+    }
+    if (!peek(parser))
+        return NULL;
+    decl->view.span.end_byte = parser->token.span.end_byte;
+    if (!expect_punct(parser, '}', "NOMINAL-DECL-CLOSE",
+                      "expected , or } after family field"))
+        return NULL;
+    decl->view.data.avs_struct.fields = head;
+    return decl;
+}
+
 /* Issue #105 two-u8 profile and Draft 17.21 exact Option<ptr<H>>,u8 profile.
  * No general aggregate/property grammar; ordering is category-specific. */
 static NLSyntaxNode *avs_struct(NLParser *parser)
@@ -1831,8 +1955,12 @@ static NLSyntaxNode *avs_struct(NLParser *parser)
     const NLSourceSpan start = parser->token.span;
     consume(parser);
     NLSyntaxNode *name = source_name(parser, NL_SYNTAX_RECEIVER, true);
-    if (name == NULL || !expect_punct(parser, '{', "AVS-DECL-OPEN",
-                                      "expected { after AVS nominal name"))
+    if (name == NULL)
+        return NULL;
+    if (punct(parser, '<'))
+        return nominal_family(parser, start, name->view.data.name);
+    if (!expect_punct(parser, '{', "AVS-DECL-OPEN",
+                      "expected { after AVS nominal name"))
         return NULL;
     NLSyntaxNode *decl = node(parser, NL_SYNTAX_AVS_STRUCT, start);
     if (decl == NULL)
@@ -1926,7 +2054,7 @@ static NLSyntaxNode *function_unit(NLParser *parser)
                 ++recursive;
                 one_link =
                     one_link && declaration->view.data.avs_struct.count == 2;
-            } else {
+            } else if (declaration->view.kind == NL_SYNTAX_AVS_STRUCT) {
                 if (avs)
                     goto struct_profile;
                 avs = true;
