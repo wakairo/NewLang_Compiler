@@ -9,9 +9,13 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 BASE = (HERE / "reading.nl").read_text()
+MIDDLE_U8 = (HERE / "middle_u8.nl").read_text()
 PATTERN = "let Reading<byte>{reserve, active} = wire;"
-PRODUCER = "    let bits = u8(143);\n    let octet = byte(bits);\n"
+RAW = "    let bits = u8(143);\n"
+OCTET = "    let octet = byte(bits);\n"
+PRODUCER = RAW + OCTET
 REGULAR = "    let sample = Reading<u8>{reserve: u8(19), active: u8(71)};\n"
+INPUT = "    let input = u8(42);\n"
 
 
 def run(*args, status=0):
@@ -59,6 +63,11 @@ def cases():
     yield "byte", BASE.replace(REGULAR, ""), [(29, 143)], [("u8", 29), ("byte", 143)], 143, 0
     same = BASE.replace(PRODUCER, "").replace("Reading<byte>", "Reading<u8>").replace("active: octet", "active: u8(255)")
     yield "same_argument", same, [(19, 71), (29, 255)], [("u8", 29), ("u8", 255)], None, 1
+    yield "middle_u8", MIDDLE_U8, [(9, 28), (42, 101)], [("u8", 42), ("u8", 101)], None, 1
+    middle = BASE.replace(REGULAR, REGULAR + INPUT).replace("reserve: u8(29)", "reserve: input")
+    yield "middle_mixed", middle, [(19, 71), (42, 143)], [("u8", 42), ("byte", 143)], 143, 1
+    earlier = BASE.replace(RAW, RAW + "    let decoy = u8(73);\n").replace("reserve: u8(19)", "reserve: decoy")
+    yield "earlier_byte", earlier, [(73, 71), (29, 143)], [("u8", 29), ("byte", 143)], 143, 1
     renamed = BASE.replace(REGULAR, "").replace("Reading<T> { reserve: u8, active: T }",
         "Frame<Scalar> { payload: Scalar, tag: u8 }").replace("Reading<byte>", "Frame<byte>").replace(
         "active", "payload").replace("reserve", "tag")
@@ -83,7 +92,7 @@ def check_positives(folder, compiler, probe, host, sanitizer):
         assert observed == fields
         if len(origins) == 2:
             assert origins[0][1] != origins[1][1], "each original has independent storage"
-            assert (origins[0][0] == origins[1][0]) == (name == "same_argument")
+            assert (origins[0][0] == origins[1][0]) == (name in ("same_argument", "middle_u8"))
         if matched is not None:
             assert f"pattern {origins[matched][0]}" in actual
         generated = run(compiler, source).stdout
@@ -103,6 +112,10 @@ def check_positives(folder, compiler, probe, host, sanitizer):
 
 def check_negatives(folder, compiler):
     same_layout_and_values = BASE.replace("u8(143)", "u8(71)").replace("u8(29)", "u8(19)")
+    late_u8 = MIDDLE_U8.replace(INPUT, "").replace(
+        "    let Meter<u8>{base, reading} = second;", INPUT + "    let Meter<u8>{base, reading} = second;"
+    )
+    late_byte = BASE.replace(OCTET, "").replace(REGULAR, REGULAR + OCTET)
     for name, text, diagnostic in (
         ("wrong_instance", same_layout_and_values.replace(PATTERN, PATTERN.replace("<byte>", "<u8>")), "P5-DESTRUCTURE-TYPE"),
         ("field_type", BASE.replace("active: octet", "active: bits"), "P5-FIELD-TYPE"),
@@ -114,6 +127,10 @@ def check_negatives(folder, compiler):
         ("missing_pattern", BASE.replace("{reserve, active} = wire", "{active} = wire").replace("    let reserve_copy = reserve;\n", ""), "P5-AGGREGATE-FIELD-COUNT"),
         ("wider", BASE.replace("Reading<u8>{", "Reading<usize>{"), "NOMINAL-ARGUMENT-PROFILE"),
         ("shadowed_producer", BASE.replace(PRODUCER, "    let byte = u8(1);\n" + PRODUCER), "P3-NOT-CALLABLE"),
+        ("unavailable_u8", late_u8, "P3-UNKNOWN-BINDING"),
+        ("byte_as_u8", BASE.replace("reserve: u8(29)", "reserve: octet"), "P5-FIELD-TYPE"),
+        ("late_byte", late_byte, "NOMINAL-BODY-PROFILE"),
+        ("unavailable_byte_source", BASE.replace(PRODUCER, OCTET + RAW), "P3-UNKNOWN-BINDING"),
     ):
         source = folder / f"{name}.nl"
         source.write_text(text)

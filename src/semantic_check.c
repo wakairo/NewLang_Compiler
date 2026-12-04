@@ -13937,7 +13937,7 @@ static bool nominal_main_profile(Check *check, const NLSyntaxView *root)
 {
     NLNominalFamily *family = check->context->nominal_family;
     const NLTypeId byte = nl_semantic_core_type(check->context, NL_TYPE_BYTE);
-    const NLSyntaxView *pattern = NULL, *raw = NULL;
+    const NLSyntaxView *pattern = NULL;
     const NLSyntaxView *tail = nl_syntax_node_view(root->data.block.tail);
     size_t originals = 0, copies = 0;
     bool needs_byte = false;
@@ -13977,20 +13977,17 @@ static bool nominal_main_profile(Check *check, const NLSyntaxView *root)
                 return false;
             needs_byte |=
                 check->context->types[instance - 1].nominal_argument == byte;
-        } else if (!originals && init->kind == NL_SYNTAX_U8_LITERAL) {
-            raw = item;
-        } else if (!originals && raw && !family->producer &&
-                   local_octet_named_call(check->source, init, "byte") &&
-                   init->data.call.argument_count == 1) {
+        } else if (init->kind != NL_SYNTAX_U8_LITERAL) {
+            if (originals || family->producer ||
+                !local_octet_named_call(check->source, init, "byte") ||
+                init->data.call.argument_count != 1)
+                goto profile;
             const NLSyntaxView *operand =
                 nl_syntax_node_view(init->data.call.arguments);
-            if (operand->kind != NL_SYNTAX_EXPR_NAME ||
-                !local_octet_same_name(check->source, operand->data.name,
-                                       raw->data.binding.name))
+            /* The ordinary conversion check resolves the preceding named u8. */
+            if (operand->kind != NL_SYNTAX_EXPR_NAME)
                 goto profile;
             family->producer = init;
-        } else {
-            goto profile;
         }
     }
     if (!root->data.block.items ||
