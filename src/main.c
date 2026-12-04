@@ -3353,6 +3353,75 @@ static bool scoped_return_terminal_items(const NLCheckedFragment *f,
            !ret->next_item;
 }
 
+/* Each issuing graph must place its original-field Copy before the sole
+ * write loan. The existing Return validator checks the events' worlds,
+ * field incarnations, values and cleanup. */
+static bool scoped_return_prewrite_read(const NLCheckedFragment *f,
+                                        NLCheckedNodeId id,
+                                        const NLIfReturnView *view,
+                                        size_t stream)
+{
+    const NLIfFieldView *field = &view->field;
+    NLIfFieldEvent read, change;
+    if (!nl_checked_if_return_event(f, id, stream, 0, &read) || read.change ||
+        !nl_checked_if_return_event(f, id, stream, 1, &change) ||
+        !change.change || read.field.access != NL_ACCESS_READ ||
+        read.field.base != field->base || read.field.parent != field->root ||
+        read.field.parent_incarnation != field->incarnation ||
+        read.field.index >= 2 ||
+        read.field.child != (read.field.index == field->index
+                                 ? field->child
+                                 : field->sibling) ||
+        read.field.parent_fact != change.field.parent_fact)
+        return false;
+
+    const NLCheckedFragment *graph = f;
+    NLCheckedNodeId block_id = view->replay_root;
+    if (stream == view->normal_arm) {
+        graph = field->arms[stream].artifact;
+        const NLCheckedNodeView *root =
+            nl_checked_node_view(graph, nl_checked_root(graph));
+        if (!root || root->kind != NL_CHECKED_IF_ARM || root->terminates)
+            return false;
+        block_id = root->initializer;
+    }
+    const NLCheckedNodeView *block = nl_checked_node_view(graph, block_id);
+    if (!block || block->kind != NL_CHECKED_BLOCK || block->item_count < 1 ||
+        block->item_count > 2)
+        return false;
+    const NLCheckedNodeView *binding =
+        nl_checked_node_view(graph, block->first_item);
+    const NLCheckedNodeView *value = nl_checked_node_view(graph, read.node);
+    const NLTypeId u8 = field->result.type;
+    if (!binding || binding->kind != NL_CHECKED_BINDING || !binding->symbol ||
+        binding->initializer != read.node || !value ||
+        value->kind != NL_CHECKED_FIELD_READ || value->type != u8 ||
+        value->value_use != NL_VALUE_COPIED)
+        return false;
+    if (block->item_count == 2) {
+        const NLCheckedNodeView *discard =
+            nl_checked_node_view(graph, binding->next_item);
+        const NLCheckedNodeView *copy =
+            discard ? nl_checked_node_view(graph, discard->initializer) : NULL;
+        if (!discard || discard->kind != NL_CHECKED_STATEMENT ||
+            discard->next_item || !copy ||
+            copy->kind != NL_CHECKED_IDENTIFIER ||
+            copy->symbol != binding->symbol || copy->type != u8 ||
+            copy->value_use != NL_VALUE_COPIED)
+            return false;
+    } else if (binding->next_item)
+        return false;
+
+    const NLCheckedNodeView *loan = nl_checked_node_view(graph, block->tail);
+    if (!loan || loan->kind != NL_CHECKED_LOAN_HEADER ||
+        loan->loan.access != NL_ACCESS_WRITE)
+        return false;
+    const NLCheckedNodeView *body =
+        nl_checked_node_view(graph, loan->initializer);
+    return nl_c17_completed_loan(loan, body) && !body->item_count &&
+           body->tail == change.node;
+}
+
 /* A predicate used by this selected field IF can use the ordinary call
  * plan. The existing IF validator still checks the original and both exits. */
 static bool scoped_return_predicate(const NLCheckedFragment *f,
@@ -3370,12 +3439,18 @@ static bool scoped_return_predicate(const NLCheckedFragment *f,
     if (!bool_root_value(f, id) || !nl_checked_if_return_view(f, id, &view) ||
         view.normal_arm != 1 || view.field.nominal != p->aggregate ||
         view.field.result.type != p->u8 ||
-        v1_named_copy_source(f, view.field.condition, boolean) != call ||
-        view.field.arms[1].event_count != 1 || view.replay_events != 1 ||
-        !nl_checked_if_return_event(f, id, 2, 0, &change) || !change.change)
+        v1_named_copy_source(f, view.field.condition, boolean) != call)
         return false;
 
-    if (!scoped_return_terminal_items(f, id, &view, p->u8))
+    const size_t events = view.field.arms[1].event_count;
+    if ((events != 1 && events != 2) || view.replay_events != events ||
+        !nl_checked_if_return_event(f, id, 2, events - 1, &change) ||
+        !change.change || !scoped_return_terminal_items(f, id, &view, p->u8))
+        return false;
+    if (events == 2 &&
+        (view.field.arms[1].change_count != 1 || view.replay_changes != 1 ||
+         !scoped_return_prewrite_read(f, id, &view, 1) ||
+         !scoped_return_prewrite_read(f, id, &view, 2)))
         return false;
 
     /* Keep the scoped replace as the only write in the caller. The terminal
