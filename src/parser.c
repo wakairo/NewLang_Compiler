@@ -303,7 +303,7 @@ unsupported:
     return NULL;
 }
 
-static NLSyntaxNode *type(NLParser *parser)
+static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
 {
     if (!enter(parser)) {
         return NULL;
@@ -315,12 +315,18 @@ static NLSyntaxNode *type(NLParser *parser)
              "expected a type in the closed P2 type grammar");
         goto done;
     }
-    const size_t start = parser->token.span.start_byte;
+    const NLSourceSpan first = parser->token.span;
     const bool is_exclusive = word(parser, "exclusive");
     if (is_exclusive) {
         consume(parser);
         if (!word(parser, "ref")) {
-            if (peek(parser)) {
+            /* A delimited bare name in nominal syntax can denote a formal. */
+            if (nominal_position && (punct(parser, ',') || punct(parser, '}') ||
+                                     punct(parser, '>'))) {
+                result = node(parser, NL_SYNTAX_TYPE_NAME, first);
+                if (result != NULL)
+                    result->view.data.name = first;
+            } else if (peek(parser)) {
                 fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
                      "P2-EXPECTED-REF", "expected ref after exclusive");
             }
@@ -368,7 +374,7 @@ static NLSyntaxNode *type(NLParser *parser)
                                  "expected comma after ref access mode"))) {
         goto done;
     }
-    NLSyntaxNode *const target = type(parser);
+    NLSyntaxNode *const target = type_in_context(parser, false);
     if (target == NULL || !peek(parser)) {
         goto done;
     }
@@ -378,7 +384,7 @@ static NLSyntaxNode *type(NLParser *parser)
         goto done;
     }
     result = node(parser, is_ptr ? NL_SYNTAX_TYPE_PTR : NL_SYNTAX_TYPE_REF,
-                  (NLSourceSpan){start, end});
+                  (NLSourceSpan){first.start_byte, end});
     if (result != NULL) {
         if (is_ptr) {
             result->view.data.ptr_type.target = target;
@@ -391,6 +397,11 @@ static NLSyntaxNode *type(NLParser *parser)
 done:
     --parser->depth;
     return result;
+}
+
+static NLSyntaxNode *type(NLParser *parser)
+{
+    return type_in_context(parser, false);
 }
 
 static bool expression_extension(NLParser *parser)
@@ -1192,7 +1203,7 @@ static NLSyntaxNode *nominal_type_list(NLParser *parser, bool formals)
     for (;;) {
         NLSyntaxNode *argument =
             formals ? source_name(parser, NL_SYNTAX_TYPE_NAME, true)
-                    : type(parser);
+                    : type_in_context(parser, true);
         if (argument == NULL)
             return NULL;
         link_node(&head, &tail, argument);
@@ -1336,7 +1347,7 @@ ordinary_name:
         }
         goto done;
     }
-    if (allocate || into || erase || reloan) {
+    if (!applied && (allocate || into || erase || reloan)) {
         result = allocated_call(parser, name,
                                 allocate ? NL_SYNTAX_ALLOCATED_TRY
                                 : into   ? NL_SYNTAX_ALLOCATED_INTO_SLOT
@@ -1923,7 +1934,7 @@ static NLSyntaxNode *nominal_family(NLParser *parser, NLSourceSpan start,
                                            "expected : after field label"))
             return NULL;
         NLSourceSpan label = field->view.data.name;
-        NLSyntaxNode *field_type = type(parser);
+        NLSyntaxNode *field_type = type_in_context(parser, true);
         if (field_type == NULL)
             return NULL;
         field->view.data.parameter.name = label;

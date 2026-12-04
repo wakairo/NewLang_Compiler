@@ -10,6 +10,14 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 BASE = (HERE / "reading.nl").read_text()
 MIDDLE_U8 = (HERE / "middle_u8.nl").read_text()
+EXCLUSIVE_FORMAL = MIDDLE_U8.replace("<T>", "<exclusive>").replace(
+    "reading: T }", "reading: exclusive }"
+)
+MIDDLE_U8_CASES = {
+    "middle_u8": MIDDLE_U8,
+    "into_slot_family": MIDDLE_U8.replace("Meter", "into_slot"),
+    "exclusive_formal": EXCLUSIVE_FORMAL,
+}
 PATTERN = "let Reading<byte>{reserve, active} = wire;"
 RAW = "    let bits = u8(143);\n"
 OCTET = "    let octet = byte(bits);\n"
@@ -63,7 +71,8 @@ def cases():
     yield "byte", BASE.replace(REGULAR, ""), [(29, 143)], [("u8", 29), ("byte", 143)], 143, 0
     same = BASE.replace(PRODUCER, "").replace("Reading<byte>", "Reading<u8>").replace("active: octet", "active: u8(255)")
     yield "same_argument", same, [(19, 71), (29, 255)], [("u8", 29), ("u8", 255)], None, 1
-    yield "middle_u8", MIDDLE_U8, [(9, 28), (42, 101)], [("u8", 42), ("u8", 101)], None, 1
+    for name, source in MIDDLE_U8_CASES.items():
+        yield name, source, [(9, 28), (42, 101)], [("u8", 42), ("u8", 101)], None, 1
     middle = BASE.replace(REGULAR, REGULAR + INPUT).replace("reserve: u8(29)", "reserve: input")
     yield "middle_mixed", middle, [(19, 71), (42, 143)], [("u8", 42), ("byte", 143)], 143, 1
     earlier = BASE.replace(RAW, RAW + "    let decoy = u8(73);\n").replace("reserve: u8(19)", "reserve: decoy")
@@ -92,7 +101,8 @@ def check_positives(folder, compiler, probe, host, sanitizer):
         assert observed == fields
         if len(origins) == 2:
             assert origins[0][1] != origins[1][1], "each original has independent storage"
-            assert (origins[0][0] == origins[1][0]) == (name in ("same_argument", "middle_u8"))
+            same_argument = name == "same_argument" or name in MIDDLE_U8_CASES
+            assert (origins[0][0] == origins[1][0]) == same_argument
         if matched is not None:
             assert f"pattern {origins[matched][0]}" in actual
         generated = run(compiler, source).stdout
@@ -116,6 +126,9 @@ def check_negatives(folder, compiler):
         "    let Meter<u8>{base, reading} = second;", INPUT + "    let Meter<u8>{base, reading} = second;"
     )
     late_byte = BASE.replace(OCTET, "").replace(REGULAR, REGULAR + OCTET)
+    unbound_type = EXCLUSIVE_FORMAL.replace(
+        "Meter<u8>{base: u8(9)", "Meter<exclusive>{base: u8(9)"
+    )
     for name, text, diagnostic in (
         ("wrong_instance", same_layout_and_values.replace(PATTERN, PATTERN.replace("<byte>", "<u8>")), "P5-DESTRUCTURE-TYPE"),
         ("field_type", BASE.replace("active: octet", "active: bits"), "P5-FIELD-TYPE"),
@@ -131,6 +144,7 @@ def check_negatives(folder, compiler):
         ("byte_as_u8", BASE.replace("reserve: u8(29)", "reserve: octet"), "P5-FIELD-TYPE"),
         ("late_byte", late_byte, "NOMINAL-BODY-PROFILE"),
         ("unavailable_byte_source", BASE.replace(PRODUCER, OCTET + RAW), "P3-UNKNOWN-BINDING"),
+        ("unbound_exclusive_argument", unbound_type, "P3-UNKNOWN-TYPE"),
     ):
         source = folder / f"{name}.nl"
         source.write_text(text)
