@@ -12,14 +12,14 @@ static bool predicate_original_frame(const NLCheckedFragment *f,
                                      const V0Program *p)
 {
     const NLCheckedNodeView *call = nl_checked_node_view(f, call_id);
-    NLCheckedNodeId loop = 0;
+    V0LoopOrigin loop = {0};
     V0Program operands = *p;
     if (!call ||
         !quantity_scalar_impl(f, call->first_argument, &operands, true,
                               &loop) ||
-        !loop)
+        !loop.node)
         return false;
-    const NLCheckedNodeView *origin = nl_checked_node_view(f, loop);
+    const NLCheckedNodeView *origin = nl_checked_node_view(f, loop.node);
     const NLCheckedNodeView *root = nl_checked_node_view(f, nl_checked_root(f));
     if (!origin || !root || root->kind != NL_CHECKED_BLOCK ||
         origin->span.end_byte > call->span.start_byte)
@@ -30,7 +30,7 @@ static bool predicate_original_frame(const NLCheckedFragment *f,
         const NLCheckedNodeView *n = nl_checked_node_view(f, id);
         if (!n || ++visited > nl_checked_node_count(f))
             return false;
-        if (n->kind == NL_CHECKED_BINDING && n->initializer == loop)
+        if (n->kind == NL_CHECKED_BINDING && n->initializer == loop.node)
             return original;
         const NLCheckedNodeView *receiver =
             nl_checked_node_view(f, n->first_argument);

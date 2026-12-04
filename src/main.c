@@ -217,9 +217,14 @@ static bool gate_numeric_conversion(const NLCheckedFragment *, NLCheckedNodeId,
 static bool widening_call(const NLCheckedFragment *, NLCheckedNodeId,
                           V0Program *);
 
+typedef struct {
+    NLCheckedNodeId node;
+    bool nonchanging;
+} V0LoopOrigin;
+
 static bool quantity_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
                                  V0Program *p, bool allow_loop,
-                                 NLCheckedNodeId *loop_origin)
+                                 V0LoopOrigin *loop_origin)
 {
     const NLTypeId type =
         nl_semantic_core_type(nl_checked_context(f), NL_TYPE_USIZE);
@@ -250,7 +255,8 @@ static bool quantity_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
                 !loop.scalar_loop || loop.result.value != v->results[0].value)
                 return false;
             if (loop_origin)
-                *loop_origin = id;
+                *loop_origin = (V0LoopOrigin){id, loop.stuttering &&
+                                                      !loop.changing_current};
             if (loop.changing_current) {
                 if (loop.paired_current || p->aggregate != loop.nominal ||
                     p->u8_export || p->scalar_depth || p->formal_body)
@@ -407,15 +413,51 @@ static bool bool_quantity_origin(const NLCheckedFragment *f, NLCheckedNodeId id,
  * An optional checked IF initializer admits only that scalar expression
  * position; it supplies no effect/ABI or root-identity evidence. */
 static bool bool_loop_quantity_origin(const NLCheckedFragment *f,
-                                      NLCheckedNodeId id, V0Program *p)
+                                      NLCheckedNodeId id, V0Program *p,
+                                      bool require_nonchanging)
 {
     V0Program operands = *p;
-    NLCheckedNodeId loop = 0;
-    if (!quantity_scalar_impl(f, id, &operands, true, &loop) || !loop)
+    V0LoopOrigin loop = {0};
+    if (!quantity_scalar_impl(f, id, &operands, true, &loop) || !loop.node ||
+        (require_nonchanging && !loop.nonchanging))
         return false;
-    while (id && id != loop)
+    while (id && id != loop.node)
         id = bool_source_origin(f, id);
-    return id == loop && bool_root_value(f, loop);
+    return id == loop.node && bool_root_value(f, loop.node);
+}
+
+static bool bool_layout_bound(const NLCheckedFragment *f, NLCheckedNodeId id,
+                              V0Program *p)
+{
+    for (NLCheckedNodeId origin = bool_source_origin(f, id); origin;
+         origin = bool_source_origin(f, origin)) {
+        const NLCheckedNodeView *bound = nl_checked_node_view(f, origin);
+        if (bound && bound->kind == NL_CHECKED_USIZE_SUBTRACTION)
+            return bool_root_value(f, origin) && quantity_scalar(f, id, p);
+    }
+    return false;
+}
+
+/* Allow a checked last-start bound to compare with the real normal exit
+ * Copy. Field selection still uses the actual Return and replay validators. */
+static bool bool_loop_layout_condition(const NLCheckedFragment *f,
+                                       NLCheckedNodeId condition_of,
+                                       NLCheckedNodeId bound,
+                                       NLCheckedNodeId cursor, V0Program *p)
+{
+    if (!bool_layout_bound(f, bound, p) ||
+        !bool_loop_quantity_origin(f, cursor, p, true))
+        return false;
+    if (!condition_of)
+        return true;
+    NLIfReturnView view;
+    return nl_checked_if_return_view(f, condition_of, &view) &&
+           view.normal_arm < 2 && view.field.result.type == p->u8 &&
+           view.field.result.value && view.replay_events == 1 &&
+           view.replay_changes == 1 &&
+           view.field.arms[view.normal_arm].event_count == 1 &&
+           view.field.arms[view.normal_arm].change_count == 1 &&
+           view.field.arms[1 - view.normal_arm].change_count == 0;
 }
 
 static NLCheckedNodeId widening_comparison_origin(const NLCheckedFragment *,
@@ -489,10 +531,15 @@ static bool boolean_scalar_impl(const NLCheckedFragment *f, NLCheckedNodeId id,
             if (!known &&
                 ((left->kind == NL_CHECKED_USIZE_LITERAL &&
                   bool_quantity_origin(f, v->first_argument, p) &&
-                  bool_loop_quantity_origin(f, left->next_argument, p)) ||
+                  bool_loop_quantity_origin(f, left->next_argument, p,
+                                            false)) ||
                  (right->kind == NL_CHECKED_USIZE_LITERAL &&
                   bool_quantity_origin(f, left->next_argument, p) &&
-                  bool_loop_quantity_origin(f, v->first_argument, p))))
+                  bool_loop_quantity_origin(f, v->first_argument, p, false))))
+                return true;
+            if (!known && op == NL_COMPARE_LESS &&
+                bool_loop_layout_condition(f, condition_of, v->first_argument,
+                                           left->next_argument, p))
                 return true;
             const bool left_widened =
                 !extended && allow_runtime &&
