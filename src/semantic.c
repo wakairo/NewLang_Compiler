@@ -349,11 +349,12 @@ NLCheckStatus nl_nominal_instantiate(NLSemanticContext *c, NLTypeId argument,
     *out = nl_nominal_lookup(c, argument);
     if (*out)
         return NL_CHECK_OK;
-    NLTypeEntry entry = {
-        .nominal_family = family,
-        .nominal_argument = argument,
-        .view = {.kind = NL_TYPE_NOMINAL, .is_copy = true,
-                 .is_discardable = true, .field_count = family->field_count}};
+    NLTypeEntry entry = {.nominal_family = family,
+                         .nominal_argument = argument,
+                         .view = {.kind = NL_TYPE_NOMINAL,
+                                  .is_copy = true,
+                                  .is_discardable = true,
+                                  .field_count = family->field_count}};
     for (size_t i = 0; i < family->field_count; ++i) {
         const NLTypeId fixed = family->fields[i].type;
         const NLTypeId type = fixed ? fixed : argument;
@@ -377,8 +378,8 @@ NLCheckStatus nl_nominal_instantiate(NLSemanticContext *c, NLTypeId argument,
             goto failed;
     }
     void *storage = NULL;
-    status = append_storage(c->types, c->type_count, sizeof(*c->types),
-                            &storage);
+    status =
+        append_storage(c->types, c->type_count, sizeof(*c->types), &storage);
     if (status != NL_CHECK_OK)
         goto failed;
     c->types = storage;

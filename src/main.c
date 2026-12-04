@@ -82,6 +82,7 @@ typedef struct {
     size_t count;
     size_t entry_function;
     NLTypeId unit, u8, aggregate;
+    const NLCheckedFragment *nominal_body;
     bool uses_usize;
     bool uses_uintptr;
     bool u8_export;    /* opt-in target wrapper, never source authority */
@@ -4844,6 +4845,7 @@ static bool v0_emit_unit_body(FILE *stream, const V0Function *fn,
            fputs("}\n", stream) >= 0;
 }
 
+static const char *v1_c_scalar_type(const NLSemanticContext *, NLTypeId);
 static bool emit_numeric_conversion(FILE *, const NLCheckedFragment *,
                                     const NLCheckedNodeView *, const char *);
 
@@ -4872,10 +4874,13 @@ static bool avs_emit_field_values(FILE *stream,
         const NLCheckedNodeView *field = nl_checked_node_view(fragment, id);
         const NLCheckedNodeView *value =
             nl_checked_node_view(fragment, field->initializer);
+        const char *carrier =
+            v1_c_scalar_type(nl_checked_context(fragment), value->type);
         if (!v0_indent(stream, depth) ||
-            fprintf(stream, "const uint8_t nl_field_value_%zu = ", id) < 0 ||
+            fprintf(stream, "const %s nl_field_value_%zu = ", carrier, id) <
+                0 ||
             !(value->kind == NL_CHECKED_NUMERIC_CONVERSION
-                  ? emit_numeric_conversion(stream, fragment, value, "uint8_t")
+                  ? emit_numeric_conversion(stream, fragment, value, carrier)
                   : v1_emit_scalar(stream, value)) ||
             fputs(";\n", stream) < 0)
             return false;
@@ -5729,10 +5734,10 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
             const NLCheckedNodeView *v =
                 nl_checked_node_view(fragment, receiver);
             if (!v0_indent(stream, depth) ||
-                fprintf(
-                    stream,
-                    "const uint8_t nl_local_%zu = nl_destructure_%zu.f%zu;\n",
-                    v->symbol, id, v->field_index) < 0 ||
+                fprintf(stream,
+                        "const %s nl_local_%zu = nl_destructure_%zu.f%zu;\n",
+                        v1_c_scalar_type(nl_checked_context(fragment), v->type),
+                        v->symbol, id, v->field_index) < 0 ||
                 !v0_indent(stream, depth) ||
                 fprintf(stream, "(void)nl_local_%zu;\n", v->symbol) < 0)
                 return false;
@@ -5852,7 +5857,9 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
                 : initializer;
         const bool staged_fields =
             initializer->kind == NL_CHECKED_AGGREGATE &&
-            avs_has_inline_conversion(fragment, initializer);
+            (nl_nominal_instance(nl_checked_context(fragment),
+                                 initializer->type) ||
+             avs_has_inline_conversion(fragment, initializer));
         const bool condition_call =
             initializer->kind == NL_CHECKED_IF &&
             operands->kind == NL_CHECKED_REGISTERED_CALL;
@@ -6313,6 +6320,8 @@ static bool v0_emit_signature(FILE *stream, const V0Function *fn, NLTypeId u8)
                    fn->function) >= 0;
 }
 
+#include "c17_nominal_internal.h"
+
 static bool v0_emit_c(FILE *stream, const V0Program *program)
 {
     bool local_observations = false;
@@ -6345,6 +6354,9 @@ static bool v0_emit_c(FILE *stream, const V0Program *program)
                 "_Static_assert(UINTPTR_MAX == UINTMAX_C(%ju), "
                 "\"NewLang uintptr target mismatch\");\n\n",
                 (uintmax_t)UINTPTR_MAX) < 0)
+        return false;
+
+    if (!emit_nominal_types(stream, program))
         return false;
 
     if (program->aggregate != 0 &&
@@ -6722,6 +6734,15 @@ static int compile_v0_to(const char *path, bool check_only,
                          .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
                          .entry_function = root_view ? root_view->function : 0,
                          .u8_export = export_name != NULL};
+    if (context->nominal_family) {
+        if (!nominal_c17_main(entry, root, &program)) {
+            result =
+                report_error("V1-BACKEND-UNSUPPORTED",
+                             "nominal main has no qualified C17 body", path, 4);
+            goto cleanup;
+        }
+        goto emit;
+    }
     if (program.u8_export) {
         if (root_view == NULL || root_view->function != selected ||
             root_view->type != program.u8 || root_view->argument_count != 0 ||

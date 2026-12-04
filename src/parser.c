@@ -1919,9 +1919,8 @@ static NLSyntaxNode *nominal_family(NLParser *parser, NLSourceSpan start,
     NLSyntaxNode *head = NULL, *tail = NULL;
     for (;;) {
         NLSyntaxNode *field = source_name(parser, NL_SYNTAX_PARAMETER, false);
-        if (field == NULL ||
-            !expect_punct(parser, ':', "AVS-DECL-COLON",
-                          "expected : after field label"))
+        if (field == NULL || !expect_punct(parser, ':', "AVS-DECL-COLON",
+                                           "expected : after field label"))
             return NULL;
         NLSourceSpan label = field->view.data.name;
         NLSyntaxNode *field_type = type(parser);

@@ -65,8 +65,8 @@ bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
         return false;
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     return !t->nominal_family && t->field_types[0] == u8 &&
-           t->field_types[1] == u8 &&
-           t->field_names[0] != NULL && t->field_names[1] != NULL &&
+           t->field_types[1] == u8 && t->field_names[0] != NULL &&
+           t->field_names[1] != NULL &&
            strcmp(t->field_names[0], t->field_names[1]) != 0;
 }
 
@@ -312,8 +312,8 @@ NLCheckStatus nl_fixed_validate(const NLSemanticContext *c)
         if (p.live && (p.type == 0 || p.type > c->type_count ||
                        p.fixed_field_count > NL_SEMANTIC_MAX_FIELDS))
             return NL_CHECK_INTERNAL_ERROR;
-        if (p.live && (nl_fixed_type(c, p.type) ||
-                       nl_nominal_instance(c, p.type)) &&
+        if (p.live &&
+            (nl_fixed_type(c, p.type) || nl_nominal_instance(c, p.type)) &&
             p.fixed_field_count != c->types[p.type - 1].view.field_count)
             return NL_CHECK_INTERNAL_ERROR;
         if (p.parent_aggregate == 0)

@@ -110,6 +110,18 @@ static bool result_world(HResultBytes *s, const NLSemanticContext *c)
     ARRAY(regions, region_count);
     ARRAY(occurrences, occurrence_count);
 #undef ARRAY
+    if (c->nominal_family) {
+        const NLNominalFamily *family = c->nominal_family;
+        const size_t start = offsetof(NLNominalFamily, name);
+        if (!result_bytes(s, (const unsigned char *)family + start,
+                          sizeof(*family) - start) ||
+            !result_string(s, family->name) ||
+            !result_string(s, family->formal))
+            return false;
+        for (size_t i = 0; i < NL_SEMANTIC_MAX_FIELDS; ++i)
+            if (!result_string(s, family->fields[i].name))
+                return false;
+    }
     for (size_t i = 0; i < c->region_count; ++i)
         if (!result_array(s, c->regions[i].intervals, c->regions[i].count,
                           sizeof(*c->regions[i].intervals)))
