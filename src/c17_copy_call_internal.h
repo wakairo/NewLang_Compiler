@@ -165,7 +165,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, const NLCheckedFragment *f,
     const NLFunctionEntry *decl = &c->functions[call->function - 1];
     const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
     if (!body || body->context != c || body->h_origin != f->h_origin ||
-        !decl->body || !decl->body->syntax || body->body_owner != decl->body ||
+        !decl->body || body->body_owner != decl->body || !decl->body->syntax ||
         body->source != decl->body->source ||
         nl_syntax_tree_source(decl->body->syntax) != body->source ||
         decl->kind != NL_CHECKED_REGISTERED_CALL ||
@@ -376,7 +376,9 @@ static bool copy_call_prepare(CopyCallPlan *plan,
     const NLSemanticContext *c = nl_checked_context(entry);
     /* Pure calls need the real owned BODY graph, with no unchecked read or H
      * site. They do not consume the separate qualified result-world seal. */
-    if (!c || c->binding_count > NL_SEMANTIC_MAX_ENTRIES ||
+    if (!c || !c->functions || !c->types ||
+        (c->binding_count && !c->bindings) || (c->value_count && !c->values) ||
+        c->binding_count > NL_SEMANTIC_MAX_ENTRIES ||
         !nl_h_custody_validate(entry) || nl_h_unchecked_present(entry) ||
         nl_h_origin_has_sites(entry))
         return false;

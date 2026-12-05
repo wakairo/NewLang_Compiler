@@ -5,7 +5,7 @@ target_link_options(p1615_probe PRIVATE -Wl,--wrap=malloc
     -Wl,--wrap=nl_sem_bind_in_scope -Wl,--wrap=nl_h_custody_seal_result)
 
 add_test(NAME p1615_multi_argument_native.unit COMMAND "${Python3_EXECUTABLE}" -B
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1615/run.py" "$<TARGET_FILE:newlangc>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" p1615 "$<TARGET_FILE:newlangc>"
     "$<TARGET_FILE:p1615_probe>" "${CMAKE_CURRENT_BINARY_DIR}/p1615-native")
 set_tests_properties(p1615_multi_argument_native.unit PROPERTIES TIMEOUT 180)
 

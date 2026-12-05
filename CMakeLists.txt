@@ -925,8 +925,8 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1897/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p1900_direct_unit_copy.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1900/run.py"
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" p1900
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p1907_caller_widening_comparison.integration
         COMMAND "${Python3_EXECUTABLE}"
@@ -2498,15 +2498,15 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(nested_u8_checked_probe tests/integration/nested_u8_checked_probe.c)
     target_link_libraries(nested_u8_checked_probe PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME nested_u8_checked_c.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_nested_u8_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" nested_u8
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:nested_u8_checked_probe>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/evidence/p419")
     add_executable(u8_call_checked_probe tests/integration/u8_call_checked_probe.c)
     target_link_libraries(u8_call_checked_probe PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME u8_call_checked_c.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_u8_call_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" u8_call
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:u8_call_checked_probe>" "${CMAKE_C_COMPILER}")
     add_test(NAME north_star_v1_checked_c.integration
         COMMAND "${Python3_EXECUTABLE}"
