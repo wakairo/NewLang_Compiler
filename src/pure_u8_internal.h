@@ -903,6 +903,28 @@ typedef struct {
     NLPureU8Plan plan;
 } NLPureU8Call;
 
+static bool scalar_formal_matches(const NLBindingEntry *binding,
+                                  const char *name, NLCheckedResult actual)
+{
+    return name && binding->hidden && binding->view.type == actual.type &&
+           binding->view.value == actual.value && binding->name &&
+           strcmp(binding->name, name) == 0;
+}
+
+static NLSymbolId scalar_actual_formal(const NLSemanticContext *c,
+                                       const char *name, NLCheckedResult actual)
+{
+    NLSymbolId formal = 0;
+    for (size_t i = 0; i < c->binding_count; ++i) {
+        if (scalar_formal_matches(&c->bindings[i], name, actual)) {
+            if (formal)
+                return 0;
+            formal = i + 1;
+        }
+    }
+    return formal;
+}
+
 /* An actual CHECK-owned synchronous call, not a host-supplied summary.
  * Caller placement/quantity-expression policy belongs to each consumer. */
 /* CHECK may read the genuine precommit transaction; published consumers use
@@ -940,17 +962,9 @@ static NLSymbolId nl_scalar_invocation_formal_at(const NLCheckedFragment *f,
         arg->type != parameter || arg->parameter_type != parameter ||
         !predicate_name(f, call->name, fn->name))
         return 0;
-    NLSymbolId formal = 0;
-    for (size_t i = 0; i < c->binding_count; ++i) {
-        const NLBindingEntry *b = &c->bindings[i];
-        if (b->hidden && b->view.type == parameter &&
-            b->view.value == arg->results[0].value && b->name &&
-            !strcmp(b->name, fn->body->parameter_names[0])) {
-            if (formal)
-                return 0;
-            formal = i + 1;
-        }
-    }
+    const NLSymbolId formal = scalar_actual_formal(
+        c, fn->body->parameter_names[0],
+        (NLCheckedResult){parameter, arg->results[0].value});
     const NLCheckedNodeView *root = nl_checked_node_view(body, body->root);
     if (!formal || !root)
         return 0;

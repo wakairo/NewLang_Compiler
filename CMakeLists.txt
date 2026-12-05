@@ -257,6 +257,12 @@ include(tests/p1455/CMakeLists.txt)
     target_include_directories(p2127_registration PRIVATE tests/support)
     target_link_libraries(p2127_registration PRIVATE newlang_semantic)
     add_test(NAME p2127_nominal_target_registration.unit COMMAND p2127_registration)
+    add_test(NAME p2137_copy_call_native.integration
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2137_copy_call_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/nested.nl")
     add_executable(p728_gate_test tests/p728/gate_test.c)
     target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
@@ -919,8 +925,8 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1897/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p1900_direct_unit_copy.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1900/run.py"
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" p1900
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p1907_caller_widening_comparison.integration
         COMMAND "${Python3_EXECUTABLE}"
@@ -2492,15 +2498,15 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(nested_u8_checked_probe tests/integration/nested_u8_checked_probe.c)
     target_link_libraries(nested_u8_checked_probe PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME nested_u8_checked_c.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_nested_u8_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" nested_u8
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:nested_u8_checked_probe>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/evidence/p419")
     add_executable(u8_call_checked_probe tests/integration/u8_call_checked_probe.c)
     target_link_libraries(u8_call_checked_probe PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME u8_call_checked_c.integration
-        COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/checked_c_u8_call_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" u8_call
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:u8_call_checked_probe>" "${CMAKE_C_COMPILER}")
     add_test(NAME north_star_v1_checked_c.integration
         COMMAND "${Python3_EXECUTABLE}"
@@ -2544,7 +2550,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p596_public_probe>" "$<TARGET_FILE:p596_gate_test>"
         "$<TARGET_FILE:p534_semantic_gate>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596" "${NEWLANG_SANITIZER}")
     add_test(NAME c17_target_model.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_test.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:newlangc_p534>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}"
         "$<TARGET_FILE:u8_call_checked_probe>" "$<TARGET_FILE:p521_owned_probe>"
