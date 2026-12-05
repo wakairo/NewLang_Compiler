@@ -75,6 +75,7 @@ def observed(code, index, field, destination_first=False):
 
 def main(compiler, probe, faults, host, sanitizer):
     source = (root / "update.nl").read_text()
+    entry_tail = "\n    unit\n}\n"
     none_arm = "            None => { u8(43) },\n"
     some_start = source.index("            Some(incoming) => {\n")
     some_end = source.index("        };\n        display;", some_start)
@@ -112,6 +113,11 @@ def main(compiler, probe, faults, host, sanitizer):
          2, 1, 109, (17, 43), 1, True),
         ("destination-first-none", destination_first_none, 1, 0, 17, (17, 109), 1, True),
     )
+    cases += tuple(
+        ("implicit-entry-" + name, changed(sample, entry_tail, "\n}\n"), *expected)
+        for name, sample, *expected in cases
+        if name in ("some", "none", "destination-first-some", "destination-first-none")
+    )
     missing = "[P6-EXHAUSTIVENESS]: every variant requires exactly one arm"
     duplicate = "[P6-EXHAUSTIVENESS]: duplicate variant arm"
     rejects = (
@@ -142,6 +148,15 @@ def main(compiler, probe, faults, host, sanitizer):
         ("destination-after-loan", move_destination(source, "    let mode_after"),
          "ARRAY4-FORM-UNSUPPORTED"),
     )
+    rejects += (
+        ("implicit-entry-bounds",
+         changed(changed(source, entry_tail, "\n}\n"), "usize(1)", "usize(4)"),
+         "ARRAY4-INDEX-BOUNDS"),
+        ("scalar-entry-tail", changed(source, entry_tail, "\n    u8(71)\n}\n"),
+         "ARRAY4-FORM-UNSUPPORTED"),
+        ("abrupt-entry-return", changed(source, entry_tail, "\n    return unit;\n}\n"),
+         "ARRAY4-FORM-UNSUPPORTED"),
+    )
     with TemporaryDirectory(prefix="p2058-array4-update-") as directory:
         temp = Path(directory)
         witness = temp / "definition.nl"
@@ -149,10 +164,14 @@ def main(compiler, probe, faults, host, sanitizer):
             witness.write_text(changed(sample, entry, "fn witness() -> unit {\n"))
             registered = invoke(probe, witness)
             assert registered.returncode == 0 and not (registered.stdout or registered.stderr), registered
+        emitted = {}
         for name, sample, variant, field, old, post, index, dst_first in cases:
             path = temp / name
             path.mkdir()
             code = emit(compiler, path, sample, True)
+            if name.startswith("implicit-entry-"):
+                assert code == emitted[name.removeprefix("implicit-entry-")]
+            emitted[name] = code
             proof = invoke(probe, path / "input.nl", *map(str, (variant, field, old, *post)))
             assert proof.returncode == 0 and not proof.stderr, proof
             native(path, host, sanitizer, code, b"")
@@ -165,7 +184,10 @@ def main(compiler, probe, faults, host, sanitizer):
             path = temp / name
             path.mkdir()
             refused(compiler, path, sample, reason)
-        for name in ("some", "none", "destination-first-some", "destination-first-none"):
+        for name in ("some", "none", "destination-first-some", "destination-first-none",
+                     "implicit-entry-some", "implicit-entry-none",
+                     "implicit-entry-destination-first-some",
+                     "implicit-entry-destination-first-none"):
             path = temp / name
             result = invoke(faults, path / "input.nl", path / "fault.c")
             assert result.returncode == 0 and b"preserved/cleanup; recovery=PASS" in result.stdout, result

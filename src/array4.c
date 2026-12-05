@@ -348,6 +348,19 @@ static bool same_span(NLSourceSpan a, NLSourceSpan b)
     return a.start_byte == b.start_byte && a.end_byte == b.end_byte;
 }
 
+static bool unit_entry_tail(const NLCheckedFragment *f, NLCheckedNodeId id,
+                            const NLSyntaxView *source)
+{
+    if (!source)
+        return id == 0;
+    const NLCheckedNodeView *tail = nl_checked_node_view(f, id);
+    return tail && tail->kind == NL_CHECKED_UNIT && tail->type == 1 &&
+           !tail->result_count && !tail->terminates &&
+           source->kind == NL_SYNTAX_EXPR_NAME &&
+           same_span(tail->span, source->span) &&
+           token_is(f->source, (NLToken){.span = source->data.name}, "unit");
+}
+
 typedef struct {
     NLSymbolId original;
     size_t index;
@@ -381,8 +394,11 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
     NLArray4UpdateSource update;
     if (read &&
         nl_array4_update_body(f->source, syntax,
-                              NL_ARRAY4_UPDATE_REQUIRE_COVERAGE, &update))
-        return count == 1 && update_graph(f, root, &update, operand);
+                              NL_ARRAY4_UPDATE_REQUIRE_COVERAGE, &update)) {
+        const NLSyntaxView *tail = nl_syntax_node_view(syntax->data.block.tail);
+        return count == 1 && root && unit_entry_tail(f, root->tail, tail) &&
+               update_graph(f, root, &update, operand);
+    }
     if (read != (f->array4_read_world != NULL) || (read && count > 2) ||
         !count || count > (NL_SEMANTIC_MAX_ENTRIES - 2) / 7 || !root ||
         !syntax || syntax->kind != NL_SYNTAX_BLOCK ||
@@ -392,13 +408,8 @@ static bool body_graph(const NLCheckedFragment *f, size_t count,
         !same_span(root->span, syntax->span) ||
         nl_control_exits_count(nl_checked_control_exits(f)))
         return false;
-    const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
-    const NLSyntaxView *stail = nl_syntax_node_view(syntax->data.block.tail);
-    if (!tail || !stail || tail->kind != NL_CHECKED_UNIT || tail->type != 1 ||
-        tail->result_count || tail->terminates ||
-        stail->kind != NL_SYNTAX_EXPR_NAME ||
-        !same_span(tail->span, stail->span) ||
-        !token_is(f->source, (NLToken){.span = stail->data.name}, "unit"))
+    const NLSyntaxView *tail = nl_syntax_node_view(syntax->data.block.tail);
+    if (!tail || !unit_entry_tail(f, root->tail, tail))
         return false;
     NLCheckedNodeId next = root->first_item;
     const NLSyntaxNode *item = syntax->data.block.items;
