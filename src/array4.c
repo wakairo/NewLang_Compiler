@@ -974,6 +974,77 @@ static bool same_occurrence(const NLSemanticContext *captured,
            old.current_fact == live.current_fact;
 }
 
+/* After the loan, each selected field is copied exactly once. A field
+ * statement discards that result directly. A binding receives the same
+ * result and its later statement discards a Copy from that actual local. */
+static bool update_post_copies(const NLCheckedFragment *f,
+                               const NLArray4UpdateSource *shape,
+                               NLCheckedNodeId next, NLPlaceId parent,
+                               const NLSemanticPlaceView *target,
+                               Array4Operand *operand)
+{
+    const NLSemanticContext *final = nl_checked_context(f);
+    const NLTypeId u8 = nl_semantic_core_type(final, NL_TYPE_U8);
+    const NLCheckedNodeView *bindings[2] = {NULL};
+    NLValueId values[2] = {0};
+    for (size_t i = 0; i < 2; ++i) {
+        const bool named = shape->post[i].discard != NULL;
+        const NLCheckedNodeView *post = nl_checked_node_view(f, next);
+        if (!matches(post, named ? NL_CHECKED_BINDING : NL_CHECKED_STATEMENT,
+                     nl_syntax_node_view(shape->post[i].item)) ||
+            !normal_unit(post))
+            return false;
+        const NLCheckedNodeView *field =
+            nl_checked_node_view(f, post->initializer);
+        if (!matches(field, NL_CHECKED_FIELD_READ,
+                     nl_syntax_node_view(shape->post[i].field)) ||
+            field->type != u8 || field->value_use != NL_VALUE_COPIED ||
+            !field->field.present || field->field.access != NL_ACCESS_READ ||
+            field->field.base != operand->update.destination ||
+            field->field.parent != parent ||
+            field->field.parent_incarnation != target->incarnation ||
+            field->field.index >= 2 ||
+            field->field.child != target->fixed_fields[field->field.index])
+            return false;
+        const NLSemanticValueView *copy = result_value(final, field);
+        if (!copy || copy->carrier != NL_CARRIER_ENDED ||
+            field->results[0].value == field->field.old_value ||
+            !scalar_payload(*copy, u8, 0))
+            return false;
+        if (named) {
+            bindings[i] = post;
+            values[i] = field->results[0].value;
+            operand->update.copies[i] = post->symbol;
+        }
+        operand->update.indices[i] = field->field.index;
+        next = post->next_item;
+    }
+    if (operand->update.indices[0] == operand->update.indices[1])
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedNodeView *binding = bindings[i];
+        if (!binding)
+            continue;
+        const NLSyntaxView *source =
+            nl_syntax_node_view(shape->post[i].discard);
+        const NLCheckedNodeView *drop = nl_checked_node_view(f, next);
+        if (!matches(drop, NL_CHECKED_STATEMENT, source) || !normal_unit(drop))
+            return false;
+        const NLCheckedNodeView *use =
+            nl_checked_node_view(f, drop->initializer);
+        if (!closed_scalar_copy(
+                f->source, final, use,
+                nl_syntax_node_view(source->data.statement.expression),
+                binding->symbol, binding->name, u8, values[i],
+                &final->values[values[i] - 1]) ||
+            final->values[use->results[0].value - 1].carrier !=
+                NL_CARRIER_ENDED)
+            return false;
+        next = drop->next_item;
+    }
+    return next == 0;
+}
+
 static bool update_graph(const NLCheckedFragment *f,
                          const NLCheckedNodeView *root,
                          const NLArray4UpdateSource *shape, Array4Operand *out)
@@ -1103,7 +1174,6 @@ static bool update_graph(const NLCheckedFragment *f,
         return false;
     operand.update.field = effect->index;
     const NLTypeId u8 = nl_semantic_core_type(before, NL_TYPE_U8);
-    NLCheckedNodeId next = item->next_item;
     for (size_t i = 0; i < 2; ++i) {
         if (!record->fields[i] || record->fields[i] > before->value_count)
             return false;
@@ -1115,24 +1185,9 @@ static bool update_graph(const NLCheckedFragment *f,
         if (!scalar_payload(initial, u8, 0))
             return false;
         operand.update.initial[i] = initial.scalar_value;
-
-        const NLCheckedNodeView *post = nl_checked_node_view(f, next);
-        if (!matches(post, NL_CHECKED_BINDING,
-                     nl_syntax_node_view(shape->copies[i])))
-            return false;
-        const NLCheckedNodeView *field =
-            nl_checked_node_view(f, post->initializer);
-        if (!field || field->kind != NL_CHECKED_FIELD_READ ||
-            field->value_use != NL_VALUE_COPIED ||
-            field->field.base != dst->symbol ||
-            field->field.parent != received.place || field->field.index >= 2 ||
-            field->field.child != target.fixed_fields[field->field.index])
-            return false;
-        operand.update.copies[i] = post->symbol;
-        operand.update.indices[i] = field->field.index;
-        next = post->next_item;
     }
-    if (operand.update.indices[0] == operand.update.indices[1])
+    if (!update_post_copies(f, shape, item->next_item, received.place, &target,
+                            &operand))
         return false;
     if (out)
         *out = operand;
@@ -1539,12 +1594,18 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
             WRITE("        (void)nl_array4_copy;\n");
         WRITE("    }\n");
     }
-    if (operand.update.destination)
-        for (size_t i = 0; i < 2; ++i)
-            WRITE("    const uint8_t nl_local_%zu = nl_local_%zu.f%zu;\n"
-                  "    (void)nl_local_%zu;\n",
-                  operand.update.copies[i], operand.update.destination,
-                  operand.update.indices[i], operand.update.copies[i]);
+    if (operand.update.destination) {
+        for (size_t i = 0; i < 2; ++i) {
+            if (operand.update.copies[i])
+                WRITE("    const uint8_t nl_local_%zu = nl_local_%zu.f%zu;\n"
+                      "    (void)nl_local_%zu;\n",
+                      operand.update.copies[i], operand.update.destination,
+                      operand.update.indices[i], operand.update.copies[i]);
+            else
+                WRITE("    (void)nl_local_%zu.f%zu;\n",
+                      operand.update.destination, operand.update.indices[i]);
+        }
+    }
     WRITE("}\nint main(void) { nl_fn_%zu(); return 0; }\n", function);
 #undef WRITE
     *written = used;
