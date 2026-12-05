@@ -13852,10 +13852,19 @@ static bool register_nominal_family(Check *check, const NLSyntaxView *decl)
         if (!c->bindings[i].hidden &&
             equal_name(check, name, c->bindings[i].name))
             goto collision;
+    /* Bind the fixed native target before any concrete instance. The core
+     * type's public layout remains independently settable. */
+    NLNominalUsizeTarget usize_target;
+    if (!nl_nominal_prepare_usize_target(c, &usize_target)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, decl->span, "NOMINAL-USIZE-TARGET",
+             "nominal registration requires the native size_t target facts");
+        return false;
+    }
     NLNominalFamily *family = calloc(1, sizeof(*family));
     if (!family)
         return host(check, NL_CHECK_OUT_OF_MEMORY, decl->span);
     family->owners = 1;
+    family->usize_target = usize_target;
     c->nominal_family = family;
     family->name = source_name_copy(check, name);
     family->formal = source_name_copy(check, formal->span);

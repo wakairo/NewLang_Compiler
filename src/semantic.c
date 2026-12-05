@@ -318,6 +318,38 @@ static bool align_native(size_t size, size_t alignment, size_t *aligned)
     return true;
 }
 
+NLNominalUsizeTarget nl_native_usize_target(void)
+{
+    return (NLNominalUsizeTarget){sizeof(size_t), _Alignof(size_t), SIZE_MAX};
+}
+
+bool nl_nominal_prepare_usize_target(const NLSemanticContext *c,
+                                     NLNominalUsizeTarget *out)
+{
+    const NLNominalUsizeTarget native = nl_native_usize_target();
+    NLSemanticTypeView type;
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    if (!nl_semantic_type_view(c, usize, &type) ||
+        (type.layout_known &&
+         (type.size != native.size || type.alignment != native.alignment)))
+        return false;
+    *out = native;
+    return true;
+}
+
+const NLNominalUsizeTarget *nl_nominal_usize_target(const NLSemanticContext *c)
+{
+    if (!c || !c->nominal_family)
+        return NULL;
+    const NLNominalUsizeTarget *target = &c->nominal_family->usize_target;
+    NLNominalUsizeTarget native;
+    if (!nl_nominal_prepare_usize_target(c, &native) ||
+        target->size != native.size || target->alignment != native.alignment ||
+        target->maximum != native.maximum)
+        return NULL;
+    return target;
+}
+
 bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
                        size_t count, NLNominalLayout *out)
 {
@@ -327,8 +359,17 @@ bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
     for (size_t i = 0; i < count; ++i) {
         NLSemanticTypeView field;
         size_t offset;
-        if (!nl_semantic_type_view(c, fields[i], &field) ||
-            !field.layout_known || !field.size || !field.alignment ||
+        if (!nl_semantic_type_view(c, fields[i], &field))
+            return false;
+        if (field.kind == NL_TYPE_USIZE) {
+            const NLNominalUsizeTarget *target = nl_nominal_usize_target(c);
+            if (!target)
+                return false;
+            field.size = target->size;
+            field.alignment = target->alignment;
+            field.layout_known = true;
+        }
+        if (!field.layout_known || !field.size || !field.alignment ||
             !align_native(out->size, field.alignment, &offset) ||
             field.size > SIZE_MAX - offset)
             return false;

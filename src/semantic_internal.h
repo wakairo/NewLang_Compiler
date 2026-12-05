@@ -24,6 +24,10 @@ typedef struct {
     size_t count;
 } NLRawRegionEntry;
 
+typedef struct {
+    size_t size, alignment, maximum;
+} NLNominalUsizeTarget;
+
 /* One source declaration, with one lexical formal. Zero in a field's type
  * expression refers to that formal. The shared declaration, not its name or
  * location, identifies the family across ordinary context clones. */
@@ -34,6 +38,7 @@ typedef struct {
     size_t field_count;
     size_t function;
     const NLSyntaxView *producer; /* borrowed from the retained main body */
+    NLNominalUsizeTarget usize_target;
 } NLNominalFamily;
 
 typedef struct {
@@ -335,6 +340,10 @@ NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
 NLCheckStatus nl_sem_new_scope(NLSemanticContext *, NLScopeId, bool,
                                NLScopeId *);
 NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *, NLValueFactId *);
+NLNominalUsizeTarget nl_native_usize_target(void);
+bool nl_nominal_prepare_usize_target(const NLSemanticContext *,
+                                     NLNominalUsizeTarget *);
+const NLNominalUsizeTarget *nl_nominal_usize_target(const NLSemanticContext *);
 NLTypeId nl_nominal_lookup(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_nominal_instantiate(NLSemanticContext *, NLTypeId, NLTypeId *);
 bool nl_nominal_instance(const NLSemanticContext *, NLTypeId);

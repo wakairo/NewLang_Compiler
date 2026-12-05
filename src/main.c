@@ -6322,8 +6322,34 @@ static bool v0_emit_signature(FILE *stream, const V0Function *fn, NLTypeId u8)
 
 #include "c17_nominal_internal.h"
 
+static bool emit_usize_target(FILE *stream, const NLNominalUsizeTarget *target,
+                              bool layout)
+{
+    if (fprintf(stream,
+                "#include <stddef.h>\n"
+                "_Static_assert(SIZE_MAX == UINTMAX_C(%zu), "
+                "\"NewLang usize target mismatch\");\n\n",
+                target->maximum) < 0)
+        return false;
+    return !layout || fprintf(stream,
+                              "_Static_assert(sizeof(size_t) == %zu, "
+                              "\"NewLang usize target size\");\n"
+                              "_Static_assert(_Alignof(size_t) == %zu, "
+                              "\"NewLang usize target alignment\");\n\n",
+                              target->size, target->alignment) >= 0;
+}
+
 static bool v0_emit_c(FILE *stream, const V0Program *program)
 {
+    /* Nominal layout and C17 must use the facts from the same checked body. */
+    const NLNominalUsizeTarget native = nl_native_usize_target();
+    const NLNominalUsizeTarget *target =
+        program->nominal_body
+            ? nl_nominal_usize_target(nl_checked_context(program->nominal_body))
+            : &native;
+    if (!target)
+        return false;
+
     bool local_observations = false;
     for (size_t i = 0; i < program->count; ++i)
         local_observations |= program->functions[i].current_local_copy;
@@ -6343,11 +6369,7 @@ static bool v0_emit_c(FILE *stream, const V0Program *program)
     /* The frontend currently has a native-size_t quantity target, not a
      * cross-target integer model. Refuse mismatched C targets explicitly. */
     if (program->uses_usize &&
-        fprintf(stream,
-                "#include <stddef.h>\n"
-                "_Static_assert(SIZE_MAX == UINTMAX_C(%zu), "
-                "\"NewLang usize target mismatch\");\n\n",
-                SIZE_MAX) < 0)
+        !emit_usize_target(stream, target, program->nominal_body != NULL))
         return false;
     if (program->uses_uintptr &&
         fprintf(stream,

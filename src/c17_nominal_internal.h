@@ -262,6 +262,31 @@ static bool nominal_c17_main(const NLCheckedFragment *entry, NLCheckedNodeId id,
     return true;
 }
 
+static bool emit_nominal_carrier(FILE *stream, const NLSemanticContext *c,
+                                 NLTypeId id, const NLTypeId *fields,
+                                 size_t count, const NLNominalLayout *layout)
+{
+    if (fputs("typedef struct { ", stream) < 0)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (fprintf(stream, "%s f%zu; ", v1_c_scalar_type(c, fields[i]), i) < 0)
+            return false;
+    if (fprintf(stream,
+                "} nl_type_%zu;\n"
+                "_Static_assert(sizeof(nl_type_%zu) == %zu && "
+                "_Alignof(nl_type_%zu) == %zu, \"NewLang nominal target "
+                "layout\");\n",
+                id, id, layout->size, id, layout->alignment) < 0)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (fprintf(stream,
+                    "_Static_assert(offsetof(nl_type_%zu, f%zu) == %zu, "
+                    "\"NewLang nominal field layout\");\n",
+                    id, i, layout->field_offsets[i]) < 0)
+            return false;
+    return true;
+}
+
 static bool emit_nominal_types(FILE *stream, const V0Program *p)
 {
     if (!p->nominal_body)
@@ -273,27 +298,11 @@ static bool emit_nominal_types(FILE *stream, const V0Program *p)
         if (!nl_nominal_instance(c, id))
             continue;
         NLNominalLayout layout;
-        if (!nominal_c17_type(c, id, &layout) ||
-            fputs("typedef struct { ", stream) < 0)
-            return false;
         const NLTypeEntry *entry = &c->types[id - 1];
-        for (size_t i = 0; i < entry->view.field_count; ++i)
-            if (fprintf(stream, "%s f%zu; ",
-                        v1_c_scalar_type(c, entry->field_types[i]), i) < 0)
-                return false;
-        if (fprintf(stream,
-                    "} nl_type_%zu;\n"
-                    "_Static_assert(sizeof(nl_type_%zu) == %zu && "
-                    "_Alignof(nl_type_%zu) == %zu, \"NewLang nominal target "
-                    "layout\");\n",
-                    id, id, layout.size, id, layout.alignment) < 0)
+        if (!nominal_c17_type(c, id, &layout) ||
+            !emit_nominal_carrier(stream, c, id, entry->field_types,
+                                  entry->view.field_count, &layout))
             return false;
-        for (size_t i = 0; i < entry->view.field_count; ++i)
-            if (fprintf(stream,
-                        "_Static_assert(offsetof(nl_type_%zu, f%zu) == %zu, "
-                        "\"NewLang nominal field layout\");\n",
-                        id, i, layout.field_offsets[i]) < 0)
-                return false;
     }
     return fputc('\n', stream) != EOF;
 }
