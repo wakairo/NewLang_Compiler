@@ -57,10 +57,13 @@ SCALAR_COPY_ARM_DECL_PLACEMENT = (
     + b'NLCheckStatus nl_captured_closure_create(const NLSemanticContext *,\n'
 )
 
-# P2119's four exact nominal additions to the live header.
+# Exact nominal additions to the live header, including P2127 target facts.
 NOMINAL_HEADER_BLOCKS = {
     'nominal_types': (
         b'} NLRawRegionEntry;\n\n',
+        b'typedef struct {\n'
+        b'    size_t size, alignment, maximum;\n'
+        b'} NLNominalUsizeTarget;\n\n'
         b'/* One source declaration, with one lexical formal. Zero in a field\'s type\n'
         b' * expression refers to that formal. The shared declaration, not its name or\n'
         b' * location, identifies the family across ordinary context clones. */\n'
@@ -71,6 +74,7 @@ NOMINAL_HEADER_BLOCKS = {
         b'    size_t field_count;\n'
         b'    size_t function;\n'
         b'    const NLSyntaxView *producer; /* borrowed from the retained main body */\n'
+        b'    NLNominalUsizeTarget usize_target;\n'
         b'} NLNominalFamily;\n\n'
         b'typedef struct {\n'
         b'    size_t size, alignment;\n'
@@ -91,6 +95,10 @@ NOMINAL_HEADER_BLOCKS = {
     ),
     'nominal_declarations': (
         b'NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *, NLValueFactId *);\n',
+        b'NLNominalUsizeTarget nl_native_usize_target(void);\n'
+        b'bool nl_nominal_prepare_usize_target(const NLSemanticContext *,\n'
+        b'                                     NLNominalUsizeTarget *);\n'
+        b'const NLNominalUsizeTarget *nl_nominal_usize_target(const NLSemanticContext *);\n'
         b'NLTypeId nl_nominal_lookup(const NLSemanticContext *, NLTypeId);\n'
         b'NLCheckStatus nl_nominal_instantiate(NLSemanticContext *, NLTypeId, NLTypeId *);\n'
         b'bool nl_nominal_instance(const NLSemanticContext *, NLTypeId);\n'

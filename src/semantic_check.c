@@ -4410,21 +4410,36 @@ static NLTypeId nominal_application(Check *check, const NLSyntaxView *use,
     const NLTypeId actual = check_type(check, argument);
     if (!actual)
         return 0;
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     if (actual != nl_semantic_core_type(c, NL_TYPE_U8) &&
-        actual != nl_semantic_core_type(c, NL_TYPE_BYTE)) {
+        actual != nl_semantic_core_type(c, NL_TYPE_BYTE) && actual != usize) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, use->span,
              "NOMINAL-ARGUMENT-PROFILE",
              "type argument is outside the selected nominal source profile");
         return 0;
     }
     NLTypeId instance = 0;
-    if (establish) {
-        if (!host(check, nl_nominal_instantiate(c, actual, &instance),
-                  use->span))
-            return 0;
-    } else if (check->body_function == c->nominal_family->function) {
+    if (!establish && check->body_function == c->nominal_family->function)
         instance = nl_nominal_lookup(c, actual);
+    if (actual == usize && (establish || instance)) {
+        /* Bind the native target at the first concrete usize application.
+         * Registration owns the candidate; replay validates its bound facts. */
+        NLNominalUsizeTarget *target = &c->nominal_family->usize_target;
+        bool ready;
+        if (establish && !target->size)
+            ready = nl_nominal_prepare_usize_target(c, target);
+        else
+            ready = nl_nominal_usize_target(c) != NULL;
+        if (!ready) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, use->span,
+                 "NOMINAL-USIZE-TARGET",
+                 "nominal usize requires the native size_t target facts");
+            return 0;
+        }
     }
+    if (establish &&
+        !host(check, nl_nominal_instantiate(c, actual, &instance), use->span))
+        return 0;
     if (!instance) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, use->span,
              "NOMINAL-UNIT-PROFILE",
@@ -4574,6 +4589,15 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
                      "byte field needs a Copy of the selected local producer");
                 return 0;
             }
+        }
+        if (instance &&
+            c->values[value - 1].type ==
+                nl_semantic_core_type(c, NL_TYPE_USIZE) &&
+            view(check, init)->kind != NL_CHECKED_USIZE_LITERAL) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, view(check, init)->span,
+                 "NOMINAL-USIZE-INITIALIZER",
+                 "usize field needs a direct typed decimal literal");
+            return 0;
         }
         package.fields[index] = value;
         const NLCheckedNodeId field_id =

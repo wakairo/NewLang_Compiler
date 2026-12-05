@@ -12,6 +12,7 @@ static bool nominal_c17_type(const NLSemanticContext *c, NLTypeId id,
     const NLNominalFamily *family = c->nominal_family;
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     if (nl_nominal_lookup(c, type->nominal_argument) != id ||
         type->view.kind != NL_TYPE_NOMINAL || !type->view.layout_known ||
         !type->view.is_copy || !type->view.is_discardable ||
@@ -25,7 +26,7 @@ static bool nominal_c17_type(const NLSemanticContext *c, NLTypeId id,
         const NLTypeId fixed = family->fields[i].type;
         const NLTypeId field = type->field_types[i];
         if (field != (fixed ? fixed : type->nominal_argument) ||
-            (field != u8 && field != byte) ||
+            (field != u8 && field != byte && field != usize) ||
             strcmp(type->field_names[i], family->fields[i].name) != 0)
             return false;
     }
@@ -55,10 +56,19 @@ nominal_earlier_binding(const NLCheckedFragment *f, NLCheckedNodeId before,
 static bool nominal_scalar_value(const NLCheckedFragment *f,
                                  const NLCheckedNodeView *value, NLTypeId type)
 {
+    const NLSemanticContext *c = nl_checked_context(f);
     NLSemanticValueView actual;
-    return value && value->type == type &&
-           address_scalar_view(nl_checked_context(f), value, &actual) &&
-           actual.scalar_known && actual.scalar_value <= UINT8_MAX;
+    if (!value || value->type != type ||
+        !address_scalar_view(c, value, &actual) || !actual.scalar_known)
+        return false;
+    if (type != nl_semantic_core_type(c, NL_TYPE_USIZE))
+        return actual.scalar_value <= UINT8_MAX;
+    const NLNominalUsizeTarget *target = nl_nominal_usize_target(c);
+    return target && actual.scalar_value <= target->maximum &&
+           (value->kind != NL_CHECKED_USIZE_LITERAL ||
+            (value->has_scalar_result && value->scalar_result.type == type &&
+             value->scalar_result.known &&
+             value->scalar_result.value == actual.scalar_value));
 }
 
 static NLPlaceId nominal_receiver(const NLCheckedFragment *f,
@@ -99,6 +109,7 @@ static bool nominal_construction(const NLCheckedFragment *f, NLCheckedNodeId at,
         return false;
 
     bool seen[NL_SEMANTIC_MAX_FIELDS] = {false};
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     NLCheckedNodeId id = v->first_argument;
     for (size_t i = 0; i < package.field_count; ++i) {
         const NLCheckedNodeView *field = nl_checked_node_view(f, id);
@@ -113,7 +124,10 @@ static bool nominal_construction(const NLCheckedFragment *f, NLCheckedNodeId at,
         if (field->type != member || !nominal_scalar_value(f, init, member) ||
             package.fields[index] != init->results[0].value)
             return false;
-        if (init->kind == NL_CHECKED_IDENTIFIER) {
+        if (member == usize) {
+            if (init->kind != NL_CHECKED_USIZE_LITERAL)
+                return false;
+        } else if (init->kind == NL_CHECKED_IDENTIFIER) {
             if (!address_name(init, member) ||
                 !nominal_earlier_binding(f, at, init->symbol, member) ||
                 (member == nl_semantic_core_type(c, NL_TYPE_BYTE) &&
@@ -205,6 +219,8 @@ static bool nominal_c17_main(const NLCheckedFragment *entry, NLCheckedNodeId id,
         return false;
 
     const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    bool uses_usize = false;
     NLSymbolId producer = 0;
     const NLCheckedNodeView *pattern = NULL;
     for (NLCheckedNodeId item = block->first_item; item;) {
@@ -230,13 +246,17 @@ static bool nominal_c17_main(const NLCheckedFragment *entry, NLCheckedNodeId id,
                 if (pattern ||
                     !nominal_construction(body, item, init, place, producer))
                     return false;
+                uses_usize |=
+                    c->types[init->type - 1].nominal_argument == usize;
             } else if (init->kind == NL_CHECKED_NUMERIC_CONVERSION) {
                 if (pattern || producer || init->type != byte ||
                     !gate_numeric_conversion(body, v->initializer, p))
                     return false;
                 producer = v->symbol;
             } else if (init->kind == NL_CHECKED_IDENTIFIER) {
-                if (!pattern || (init->type != p->u8 && init->type != byte) ||
+                if (!pattern ||
+                    (init->type != p->u8 && init->type != byte &&
+                     init->type != usize) ||
                     !nominal_scalar_value(body, init, init->type) ||
                     !address_name(init, init->type) ||
                     nominal_earlier_binding(body, item, init->symbol,
@@ -259,6 +279,32 @@ static bool nominal_c17_main(const NLCheckedFragment *entry, NLCheckedNodeId id,
     if (!v0_record_function(p, &function))
         return false;
     p->nominal_body = body;
+    p->uses_usize |= uses_usize;
+    return true;
+}
+
+static bool emit_nominal_carrier(FILE *stream, const NLSemanticContext *c,
+                                 NLTypeId id, const NLTypeId *fields,
+                                 size_t count, const NLNominalLayout *layout)
+{
+    if (fputs("typedef struct { ", stream) < 0)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (fprintf(stream, "%s f%zu; ", v1_c_scalar_type(c, fields[i]), i) < 0)
+            return false;
+    if (fprintf(stream,
+                "} nl_type_%zu;\n"
+                "_Static_assert(sizeof(nl_type_%zu) == %zu && "
+                "_Alignof(nl_type_%zu) == %zu, \"NewLang nominal target "
+                "layout\");\n",
+                id, id, layout->size, id, layout->alignment) < 0)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        if (fprintf(stream,
+                    "_Static_assert(offsetof(nl_type_%zu, f%zu) == %zu, "
+                    "\"NewLang nominal field layout\");\n",
+                    id, i, layout->field_offsets[i]) < 0)
+            return false;
     return true;
 }
 
@@ -273,27 +319,11 @@ static bool emit_nominal_types(FILE *stream, const V0Program *p)
         if (!nl_nominal_instance(c, id))
             continue;
         NLNominalLayout layout;
-        if (!nominal_c17_type(c, id, &layout) ||
-            fputs("typedef struct { ", stream) < 0)
-            return false;
         const NLTypeEntry *entry = &c->types[id - 1];
-        for (size_t i = 0; i < entry->view.field_count; ++i)
-            if (fprintf(stream, "%s f%zu; ",
-                        v1_c_scalar_type(c, entry->field_types[i]), i) < 0)
-                return false;
-        if (fprintf(stream,
-                    "} nl_type_%zu;\n"
-                    "_Static_assert(sizeof(nl_type_%zu) == %zu && "
-                    "_Alignof(nl_type_%zu) == %zu, \"NewLang nominal target "
-                    "layout\");\n",
-                    id, id, layout.size, id, layout.alignment) < 0)
+        if (!nominal_c17_type(c, id, &layout) ||
+            !emit_nominal_carrier(stream, c, id, entry->field_types,
+                                  entry->view.field_count, &layout))
             return false;
-        for (size_t i = 0; i < entry->view.field_count; ++i)
-            if (fprintf(stream,
-                        "_Static_assert(offsetof(nl_type_%zu, f%zu) == %zu, "
-                        "\"NewLang nominal field layout\");\n",
-                        id, i, layout.field_offsets[i]) < 0)
-                return false;
     }
     return fputc('\n', stream) != EOF;
 }
