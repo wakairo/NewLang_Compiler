@@ -6341,10 +6341,11 @@ static bool emit_usize_target(FILE *stream, const NLNominalUsizeTarget *target,
 
 static bool v0_emit_c(FILE *stream, const V0Program *program)
 {
-    /* Nominal layout and C17 must use the facts from the same checked body. */
+    /* Wide nominal layout and C17 use facts from the same checked body. */
+    const bool nominal_usize = program->nominal_body && program->uses_usize;
     const NLNominalUsizeTarget native = nl_native_usize_target();
     const NLNominalUsizeTarget *target =
-        program->nominal_body
+        nominal_usize
             ? nl_nominal_usize_target(nl_checked_context(program->nominal_body))
             : &native;
     if (!target)
@@ -6369,7 +6370,7 @@ static bool v0_emit_c(FILE *stream, const V0Program *program)
     /* The frontend currently has a native-size_t quantity target, not a
      * cross-target integer model. Refuse mismatched C targets explicitly. */
     if (program->uses_usize &&
-        !emit_usize_target(stream, target, program->nominal_body != NULL))
+        !emit_usize_target(stream, target, nominal_usize))
         return false;
     if (program->uses_uintptr &&
         fprintf(stream,

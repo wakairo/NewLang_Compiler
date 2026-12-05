@@ -253,6 +253,10 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2127_nominal_usize_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2127/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p2127_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_executable(p2127_registration tests/p2127/registration.c)
+    target_include_directories(p2127_registration PRIVATE tests/support)
+    target_link_libraries(p2127_registration PRIVATE newlang_semantic)
+    add_test(NAME p2127_nominal_target_registration.unit COMMAND p2127_registration)
     add_executable(p728_gate_test tests/p728/gate_test.c)
     target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
