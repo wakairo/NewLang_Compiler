@@ -25,7 +25,7 @@ add_test(NAME p1668_joined_divide_rollback.unit COMMAND p1654_probe
 add_test(NAME p1668_joined_remainder_rollback.unit COMMAND p1654_probe
     "${p1668_remainder}" "UINTMAX_C(5)" "joined")
 add_test(NAME p1654_native_scope.unit COMMAND "${Python3_EXECUTABLE}" -B
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1654/run.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/p1654_current.py"
     "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_BINARY_DIR}/p1654-native"
     "${p1654_source}" "${p1654_discard}" "${p1658_source}" "${p1662_source}"
     "${p1668_divide}" "${p1668_remainder}")
