@@ -219,7 +219,8 @@ static inline bool nl_array4_update_body(const NLSource *source,
                                          NLArray4UpdateSource *out)
 {
     if (!body || body->kind != NL_SYNTAX_BLOCK ||
-        body->data.block.item_count != 7 || !nl_array4_unit_tail(source, body))
+        body->data.block.item_count != 7 ||
+        (body->data.block.tail && !nl_array4_unit_tail(source, body)))
         return false;
     const NLSyntaxNode *first = body->data.block.items;
     const NLSyntaxNode *second = nl_syntax_next_argument(first);
