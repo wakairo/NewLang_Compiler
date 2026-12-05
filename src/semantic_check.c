@@ -4411,7 +4411,8 @@ static NLTypeId nominal_application(Check *check, const NLSyntaxView *use,
     if (!actual)
         return 0;
     if (actual != nl_semantic_core_type(c, NL_TYPE_U8) &&
-        actual != nl_semantic_core_type(c, NL_TYPE_BYTE)) {
+        actual != nl_semantic_core_type(c, NL_TYPE_BYTE) &&
+        actual != nl_semantic_core_type(c, NL_TYPE_USIZE)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, use->span,
              "NOMINAL-ARGUMENT-PROFILE",
              "type argument is outside the selected nominal source profile");
@@ -4574,6 +4575,15 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
                      "byte field needs a Copy of the selected local producer");
                 return 0;
             }
+        }
+        if (instance &&
+            c->values[value - 1].type ==
+                nl_semantic_core_type(c, NL_TYPE_USIZE) &&
+            view(check, init)->kind != NL_CHECKED_USIZE_LITERAL) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, view(check, init)->span,
+                 "NOMINAL-USIZE-INITIALIZER",
+                 "usize field needs a direct typed decimal literal");
+            return 0;
         }
         package.fields[index] = value;
         const NLCheckedNodeId field_id =
