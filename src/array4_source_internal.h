@@ -113,7 +113,9 @@ static inline const NLSyntaxView *nl_array4_match_tail(const NLSource *source,
 typedef struct {
     NLArray4ReadSource read;
     const NLSyntaxNode *array, *destination, *loan, *some, *write, *replace;
-    const NLSyntaxNode *copies[2];
+    struct {
+        const NLSyntaxNode *item, *field, *discard;
+    } post[2];
 } NLArray4UpdateSource;
 
 typedef enum {
@@ -219,7 +221,7 @@ static inline bool nl_array4_update_body(const NLSource *source,
                                          NLArray4UpdateSource *out)
 {
     if (!body || body->kind != NL_SYNTAX_BLOCK ||
-        body->data.block.item_count != 7 ||
+        body->data.block.item_count < 5 || body->data.block.item_count > 7 ||
         (body->data.block.tail && !nl_array4_unit_tail(source, body)))
         return false;
     const NLSyntaxNode *first = body->data.block.items;
@@ -284,14 +286,22 @@ static inline bool nl_array4_update_body(const NLSource *source,
         return false;
     const NLSyntaxNode *n = nl_syntax_next_argument(statement);
     const NLSyntaxView *fields[2];
-    const NLSyntaxView *bindings[2];
+    const NLSyntaxView *bindings[2] = {NULL};
     for (size_t i = 0; i < 2; ++i, n = nl_syntax_next_argument(n)) {
-        bindings[i] = nl_array4_syntax(n, NL_SYNTAX_BINDING);
-        if (!bindings[i])
+        const NLSyntaxView *post = nl_syntax_node_view(n);
+        if (!post)
             return false;
-        shape.copies[i] = n;
-        fields[i] = nl_array4_syntax(bindings[i]->data.binding.initializer,
-                                     NL_SYNTAX_FIELD_DESIGNATOR);
+        shape.post[i].item = n;
+        if (post->kind == NL_SYNTAX_BINDING) {
+            bindings[i] = post;
+            shape.post[i].field = post->data.binding.initializer;
+        } else if (post->kind == NL_SYNTAX_STATEMENT) {
+            shape.post[i].field = post->data.statement.expression;
+        } else {
+            return false;
+        }
+        fields[i] =
+            nl_array4_syntax(shape.post[i].field, NL_SYNTAX_FIELD_DESIGNATOR);
         if (!fields[i] ||
             !nl_array4_same_name(source, dst->data.binding.name,
                                  fields[i]->data.field_designator.base))
@@ -300,7 +310,9 @@ static inline bool nl_array4_update_body(const NLSource *source,
     if (nl_array4_same_name(source, fields[0]->data.field_designator.field,
                             fields[1]->data.field_designator.field))
         return false;
-    for (size_t i = 0; i < 2; ++i, n = nl_syntax_next_argument(n)) {
+    for (size_t i = 0; i < 2; ++i) {
+        if (!bindings[i])
+            continue;
         const NLSyntaxView *drop = nl_array4_syntax(n, NL_SYNTAX_STATEMENT);
         const NLSyntaxView *use =
             drop ? nl_array4_syntax(drop->data.statement.expression,
@@ -309,6 +321,8 @@ static inline bool nl_array4_update_body(const NLSource *source,
         if (!use || !nl_array4_same_name(source, use->data.name,
                                          bindings[i]->data.binding.name))
             return false;
+        shape.post[i].discard = n;
+        n = nl_syntax_next_argument(n);
     }
     if (n)
         return false;
