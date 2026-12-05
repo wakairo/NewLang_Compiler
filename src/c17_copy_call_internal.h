@@ -20,6 +20,7 @@ typedef struct {
     CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
     size_t count;
     NLTypeId unit, u8, usize;
+    bool uses_usize;
 } CopyCallPlan;
 
 static bool copy_call_scalar(const CopyCallPlan *plan, NLTypeId type)
@@ -228,6 +229,7 @@ static bool copy_call_expression(CopyCallPlan *plan, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (depth >= NL_SEMANTIC_MAX_DEPTH || !copy_call_value(plan, node))
         return false;
+    plan->uses_usize |= node->type == plan->usize;
     switch (node->kind) {
     case NL_CHECKED_UNIT:
         return node->type == plan->unit;
@@ -349,7 +351,9 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
 static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                            size_t entry_function)
 {
-    if (fputs("#include <stddef.h>\n#include <stdint.h>\n\n", stream) < 0)
+    const NLNominalUsizeTarget native = nl_native_usize_target();
+    if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
+        (plan->uses_usize && !emit_usize_target(stream, &native, false)))
         return false;
     for (size_t i = 0; i < plan->count; ++i)
         if (!copy_call_emit_function(stream, &plan->functions[i], plan->unit,

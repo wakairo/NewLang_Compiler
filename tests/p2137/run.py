@@ -93,6 +93,21 @@ def negative(compiler, work, name, source, check, c17, diagnosis):
     assert named.read_bytes() == sentinel and set(work.iterdir()) == before
 
 
+def target_probe(host, work, name, source, definitions, diagnosis=None):
+    # Change one target property at a time, as in c17_target_model.integration.
+    # This checks the generated assertions with synthetic headers.
+    header = work / (name + ".h")
+    header.write_text("#include <limits.h>\n#include <stdint.h>\n" + definitions)
+    output = work / (name + ".o")
+    result = run("target/" + name, host, "-std=c17", "-pedantic-errors",
+                 "-Wall", "-Wextra", "-Werror", "-include", header,
+                 "-c", source, "-o", output, code=1 if diagnosis else 0)
+    if diagnosis:
+        assert diagnosis in result.stderr and not output.exists(), result
+    else:
+        assert not result.stderr and output.is_file(), result
+
+
 def main(compiler, host, sanitizer):
     flags = [] if sanitizer == "none" else [
         "-fno-pie", "-no-pie", f"-fsanitize={sanitizer}",
@@ -143,6 +158,19 @@ fn main() -> unit {
                      "call preserve 4 111 8193 83 19", "return preserve 8193",
                      "local 8193",
                  ])
+        smaller_size = ("#if SIZE_MAX == UINTMAX_C(65535)\n"
+                        "#undef SIZE_MAX\n#define SIZE_MAX UINTMAX_C(255)\n"
+                        "#else\n#undef SIZE_MAX\n"
+                        "#define SIZE_MAX UINTMAX_C(65535)\n#endif\n")
+        target_probe(host, work, "narrow-usize", work / "wide.c", smaller_size,
+                     b"NewLang usize target mismatch")
+        target_probe(host, work, "u8-with-other-size-t", work / "two.c", smaller_size)
+        target_probe(host, work, "non-octet", work / "two.c",
+                     "#undef CHAR_BIT\n#define CHAR_BIT 16\n",
+                     b"NewLang C17 requires 8-bit bytes")
+        target_probe(host, work, "wide-u8", work / "two.c",
+                     "#define uint8_t uint16_t\n",
+                     b"NewLang C17 requires exact 8-bit uint8_t")
         source = two.read_text()
         for name, actual, code in (
             ("arity", "west", b"P3-ARITY"),
