@@ -221,17 +221,21 @@ static inline bool nl_array4_update_body(const NLSource *source,
     if (!body || body->kind != NL_SYNTAX_BLOCK ||
         body->data.block.item_count != 7 || !nl_array4_unit_tail(source, body))
         return false;
-    NLArray4UpdateSource shape = {.array = body->data.block.items};
-    const NLSyntaxView *array =
-        nl_array4_syntax(shape.array, NL_SYNTAX_BINDING);
-    shape.destination = nl_syntax_next_argument(shape.array);
-    const NLSyntaxView *dst =
-        nl_array4_syntax(shape.destination, NL_SYNTAX_BINDING);
-    if (!array ||
-        !nl_array4_syntax(array->data.binding.initializer,
-                          NL_SYNTAX_ARRAY4_CONSTRUCTOR) ||
-        !dst)
+    const NLSyntaxNode *first = body->data.block.items;
+    const NLSyntaxNode *second = nl_syntax_next_argument(first);
+    const NLSyntaxView *a = nl_array4_syntax(first, NL_SYNTAX_BINDING);
+    const NLSyntaxView *b = nl_array4_syntax(second, NL_SYNTAX_BINDING);
+    if (!a || !b)
         return false;
+    const bool array_first = nl_array4_syntax(a->data.binding.initializer,
+                                              NL_SYNTAX_ARRAY4_CONSTRUCTOR);
+    const NLSyntaxView *array = array_first ? a : b;
+    const NLSyntaxView *dst = array_first ? b : a;
+    if (!nl_array4_syntax(array->data.binding.initializer,
+                          NL_SYNTAX_ARRAY4_CONSTRUCTOR))
+        return false;
+    NLArray4UpdateSource shape = {.array = array_first ? first : second,
+                                  .destination = array_first ? second : first};
     const NLSyntaxView *aggregate =
         nl_array4_syntax(dst->data.binding.initializer, NL_SYNTAX_AGGREGATE);
     if (!aggregate || aggregate->data.aggregate.count != 2)
@@ -243,7 +247,7 @@ static inline bool nl_array4_update_body(const NLSource *source,
                                         NL_SYNTAX_U8_LITERAL))
             return false;
     }
-    const NLSyntaxNode *statement = nl_syntax_next_argument(shape.destination);
+    const NLSyntaxNode *statement = nl_syntax_next_argument(second);
     const NLSyntaxView *stmt = nl_array4_syntax(statement, NL_SYNTAX_STATEMENT);
     if (!stmt)
         return false;

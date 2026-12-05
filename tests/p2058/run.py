@@ -20,16 +20,20 @@ def single(pattern, code):
     return result[0]
 
 
-def observed(code, index, field):
+def observed(code, index, field, destination_first=False):
+    array = single(rb"^    nl_array_\d+ (nl_local_\d+) = \{$", code)
+    destination = single(rb"^    nl_type_\d+ (nl_local_\d+) = \{", code)
+    assert (destination.start() < array.start()) == destination_first
+    original, dst = array[1].decode(), destination[1].decode()
     read = single(
         rb"^        const (nl_option_\d+) nl_array4_copy = ([^;]+);$", code
     )
     carrier, operand = (part.decode() for part in read.groups())
     assert operand == f"nl_array4_loan[{index}]"
     actual_read = f"""        const {carrier} *const observed_operand = &({operand});
-        if (observed_operand != &nl_local_1[{index}] ||
-            sizeof(nl_local_1) != 4 * sizeof(*observed_operand) ||
-            (uintptr_t)&nl_local_1[1] - (uintptr_t)&nl_local_1[0] != sizeof(*observed_operand))
+        if (observed_operand != &{original}[{index}] ||
+            sizeof({original}) != 4 * sizeof(*observed_operand) ||
+            (uintptr_t)&{original}[1] - (uintptr_t)&{original}[0] != sizeof(*observed_operand))
             abort();
         puts("actual operand");
         const {carrier} nl_array4_copy = *observed_operand;"""
@@ -47,7 +51,7 @@ def observed(code, index, field):
     )
     code = code.replace(
         store,
-        store + f"""                if (nl_array4_writer != &nl_local_2.f{field})
+        store + f"""                if (nl_array4_writer != &{dst}.f{field})
                     abort();
                 printf("write {field} %u %u\\n", (unsigned)nl_array4_old,
                        (unsigned)*nl_array4_writer);
@@ -57,7 +61,8 @@ def observed(code, index, field):
         display, display + b'        printf("display %u\\n", (unsigned)nl_array4_match);\n'
     )
     post = list(re.finditer(
-        rb"^    const uint8_t (nl_local_\d+) = nl_local_2\.f([01]);$", code, re.M
+        rb"^    const uint8_t (nl_local_\d+) = " + dst.encode() + rb"\.f([01]);$",
+        code, re.M
     ))
     assert len(post) == 2 and {match[2] for match in post} == {b"0", b"1"}
     bindings = {match[2]: match[1] for match in post}
@@ -76,6 +81,15 @@ def main(compiler, probe, faults, host, sanitizer):
     some_arm = source[some_start:some_end]
     some = "Option<u8>::Some(u8(43))"
     none = changed(source, some, "Option<u8>::None")
+    entry = "fn main() -> unit {\n"
+    destination = "    let queue = QueueSetting { mode: u8(17), reserve: u8(109) };\n"
+
+    def move_destination(sample, before):
+        return changed(changed(sample, destination, ""), before, destination + before)
+
+    first_item = "    let cells = Array<Option<u8>,4>{"
+    destination_first = move_destination(source, first_item)
+    destination_first_none = move_destination(none, first_item)
     cases = (
         ("some", source, 2, 0, 17, (43, 109), 1),
         ("none", none, 1, 0, 17, (17, 109), 1),
@@ -91,6 +105,12 @@ def main(compiler, probe, faults, host, sanitizer):
              source, "Option<u8>::None, Option<u8>::Some(u8(43))",
              "Option<u8>::Some(u8(43)), Option<u8>::None"
          ), "usize(1)", "usize(0)"), 2, 0, 17, (43, 109), 0),
+    )
+    cases = tuple((*case, False) for case in cases) + (
+        ("destination-first-some",
+         changed(destination_first, "loan_write(queue@mode)", "loan_write(queue@reserve)"),
+         2, 1, 109, (17, 43), 1, True),
+        ("destination-first-none", destination_first_none, 1, 0, 17, (17, 109), 1, True),
     )
     missing = "[P6-EXHAUSTIVENESS]: every variant requires exactly one arm"
     duplicate = "[P6-EXHAUSTIVENESS]: duplicate variant arm"
@@ -114,14 +134,22 @@ def main(compiler, probe, faults, host, sanitizer):
          "FIELD-UNKNOWN-FIELD"),
         ("bounds", changed(source, "usize(1)", "usize(4)"), "ARRAY4-INDEX-BOUNDS"),
         ("index-type", changed(source, "usize(1)", "u8(1)"), "ARRAY4-INDEX-TYPE"),
+        ("destination-first-bounds", changed(destination_first, "usize(1)", "usize(4)"),
+         "ARRAY4-INDEX-BOUNDS"),
+        ("destination-first-wrong-root",
+         changed(destination_first, "loan_write(queue@mode)", "loan_write(cells@mode)"),
+         "ARRAY4-FORM-UNSUPPORTED"),
+        ("destination-after-loan", move_destination(source, "    let mode_after"),
+         "ARRAY4-FORM-UNSUPPORTED"),
     )
     with TemporaryDirectory(prefix="p2058-array4-update-") as directory:
         temp = Path(directory)
         witness = temp / "definition.nl"
-        witness.write_text(changed(source, "fn main()", "fn witness()"))
-        registered = invoke(probe, witness)
-        assert registered.returncode == 0 and not (registered.stdout or registered.stderr), registered
-        for name, sample, variant, field, old, post, index in cases:
+        for sample in (source, destination_first):
+            witness.write_text(changed(sample, entry, "fn witness() -> unit {\n"))
+            registered = invoke(probe, witness)
+            assert registered.returncode == 0 and not (registered.stdout or registered.stderr), registered
+        for name, sample, variant, field, old, post, index, dst_first in cases:
             path = temp / name
             path.mkdir()
             code = emit(compiler, path, sample, True)
@@ -131,13 +159,13 @@ def main(compiler, probe, faults, host, sanitizer):
             trace = "actual operand\n"
             trace += f"Some 43\nwrite {field} {old} 43\n" if variant == 2 else "None\n"
             trace += f"display 43\npost {post[0]} {post[1]}\n"
-            native(path, host, sanitizer, observed(code, index, field), trace.encode())
+            native(path, host, sanitizer, observed(code, index, field, dst_first), trace.encode())
             print(name, "owned and native", trace.splitlines())
         for name, sample, reason in rejects:
             path = temp / name
             path.mkdir()
             refused(compiler, path, sample, reason)
-        for name in ("some", "none"):
+        for name in ("some", "none", "destination-first-some", "destination-first-none"):
             path = temp / name
             result = invoke(faults, path / "input.nl", path / "fault.c")
             assert result.returncode == 0 and b"preserved/cleanup; recovery=PASS" in result.stdout, result

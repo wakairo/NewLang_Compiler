@@ -357,6 +357,7 @@ typedef struct {
         NLSymbolId destination, copies[2];
         NLTypeId nominal;
         size_t initial[2], field, indices[2];
+        bool destination_first;
     } update;
 } Array4Operand;
 
@@ -978,16 +979,24 @@ static bool update_graph(const NLCheckedFragment *f,
     const NLSemanticContext *origin;
     const NLArray4Construction *array = record_at(f, 0, &origin);
     const NLSemanticContext *before = f->array4_read_world;
-    if (!array || !origin || !before || root->first_item != array->binding ||
-        !event_valid(f, array, before, true))
+    if (!array || !origin || !before || !event_valid(f, array, before, true))
         return false;
     for (size_t i = 0; i < 4; ++i)
         if (!same_occurrence(origin, before, array->elements[i].place))
             return false;
 
-    const NLCheckedNodeView *binding = nl_checked_node_view(f, array->binding);
-    const NLCheckedNodeView *dst = nl_checked_node_view(f, binding->next_item);
-    if (!matches(dst, NL_CHECKED_BINDING,
+    const bool destination_first =
+        nl_syntax_next_argument(shape->destination) == shape->array;
+    const NLCheckedNodeView *first = nl_checked_node_view(f, root->first_item);
+    const NLCheckedNodeView *second =
+        first ? nl_checked_node_view(f, first->next_item) : NULL;
+    const NLCheckedNodeView *dst = destination_first ? first : second;
+    if (!second ||
+        array->binding !=
+            (destination_first ? first->next_item : root->first_item) ||
+        !matches(destination_first ? second : first, NL_CHECKED_BINDING,
+                 nl_syntax_node_view(shape->array)) ||
+        !matches(dst, NL_CHECKED_BINDING,
                  nl_syntax_node_view(shape->destination)) ||
         !dst->symbol || dst->symbol > before->binding_count)
         return false;
@@ -1007,7 +1016,7 @@ static bool update_graph(const NLCheckedFragment *f,
         target.fixed_field_count != 2 || target.current_value != received.value)
         return false;
 
-    const NLCheckedNodeView *item = nl_checked_node_view(f, dst->next_item);
+    const NLCheckedNodeView *item = nl_checked_node_view(f, second->next_item);
     const NLCheckedNodeView *loan =
         item ? nl_checked_node_view(f, item->initializer) : NULL;
     if (!matches(loan, NL_CHECKED_LOAN_HEADER,
@@ -1049,6 +1058,7 @@ static bool update_graph(const NLCheckedFragment *f,
         .original = array->symbol, .index = child->index, .match = true};
     operand.update.destination = dst->symbol;
     operand.update.nominal = init->type;
+    operand.update.destination_first = destination_first;
     const NLCheckedField *effect = NULL;
     bool none = false;
     for (size_t i = 0; i < 2; ++i) {
@@ -1306,6 +1316,57 @@ static bool read_graph(const NLCheckedFragment *f, size_t count,
     return true;
 }
 
+/* A destination declared first is already part of the Array snapshot.
+ * Cover only that checked binding and its two live fixed children. The
+ * later read world must still identify the same current destination. */
+static bool cover_destination(const NLCheckedFragment *f,
+                              const NLSemanticContext *capture,
+                              NLSymbolId symbol, bool *bindings, bool *places,
+                              bool *values)
+{
+    const NLSemanticContext *before = f->array4_read_world;
+    NLSemanticBindingView binding, later;
+    NLSemanticPlaceView root, later_root;
+    if (!nl_semantic_binding_view(capture, symbol, &binding) ||
+        !nl_semantic_binding_view(before, symbol, &later) ||
+        binding.availability != NL_AVAILABLE ||
+        later.availability != NL_AVAILABLE || binding.type != later.type ||
+        binding.place != later.place || binding.value != later.value ||
+        !nl_semantic_place_view(capture, binding.place, &root) ||
+        !nl_semantic_place_view(before, binding.place, &later_root) ||
+        !root.live || !root.independent_root || !root.implicit_local ||
+        root.parent_aggregate || root.parent_sum || !root.incarnation ||
+        !root.current_fact || root.incarnation != later_root.incarnation ||
+        root.current_fact != later_root.current_fact ||
+        root.type != binding.type || root.current_value != binding.value ||
+        root.fixed_field_count != 2 || !binding.value ||
+        binding.value > capture->value_count ||
+        binding.value > before->value_count)
+        return false;
+    const NLSemanticValueView aggregate = capture->values[binding.value - 1];
+    if (aggregate.type != binding.type ||
+        aggregate.carrier != NL_CARRIER_PLACE ||
+        aggregate.owner_place != binding.place || aggregate.field_count != 2 ||
+        !nl_node_value_same(aggregate, before->values[binding.value - 1]))
+        return false;
+    bindings[symbol] = places[binding.place] = values[binding.value] = true;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLPlaceId child = root.fixed_fields[i];
+        const NLValueId value = aggregate.fields[i];
+        if (child != later_root.fixed_fields[i] ||
+            !nl_fixed_live(capture, child) ||
+            capture->places[child - 1].parent_aggregate != binding.place ||
+            capture->places[child - 1].current_value != value || !value ||
+            value > capture->value_count || value > before->value_count ||
+            places[child] || values[value] ||
+            !nl_node_value_same(capture->values[value - 1],
+                                before->values[value - 1]))
+            return false;
+        places[child] = values[value] = true;
+    }
+    return true;
+}
+
 bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
                                 const NLArray4Construction *v)
 {
@@ -1315,8 +1376,10 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
         return false;
     const NLSemanticContext *c;
     const NLArray4Construction *issued = record_at(f, index, &c);
+    Array4Operand operand = {0};
     if (!issued || !c || !same_record(v, issued) ||
-        !body_graph(f, count, NULL) || c->binding_count != index + 1 ||
+        !body_graph(f, count, &operand) ||
+        c->binding_count != index + 1 + operand.update.destination_first ||
         c->place_count > NL_SEMANTIC_MAX_ENTRIES ||
         c->value_count > NL_SEMANTIC_MAX_ENTRIES ||
         c->occurrence_count > NL_SEMANTIC_MAX_ENTRIES || c->region_count ||
@@ -1326,6 +1389,10 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
     bool values[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
     bool bindings[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
     bool occurrences[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
+    if (operand.update.destination_first &&
+        !cover_destination(f, c, operand.update.destination, bindings, places,
+                           values))
+        return false;
     size_t payloads = 0;
     /* Revalidate EVERY earlier source-issued original in the selected actual
      * checkpoint. Unique coverage + exact counts closes its whole frame
@@ -1355,7 +1422,8 @@ bool nl_checked_array4_valid_at(const NLCheckedFragment *f, size_t index,
             }
         }
     }
-    const size_t entries = 5 * (index + 1) + payloads;
+    const size_t entries =
+        5 * (index + 1) + payloads + 3 * operand.update.destination_first;
     return c->place_count == entries && c->value_count == entries &&
            c->occurrence_count == payloads && nl_sem_validate(c) == NL_CHECK_OK;
 }
@@ -1395,8 +1463,17 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
         WRITE("typedef struct { uint8_t f0; uint8_t f1; } nl_type_%zu;\n",
               operand.update.nominal);
     WRITE("static void nl_fn_%zu(void)\n{\n", function);
-    for (size_t i = 0; i < count; ++i) {
-        const NLArray4Construction *p = record_at(f, i, &world);
+    const bool has_destination = operand.update.destination != 0;
+    const size_t destination_step =
+        operand.update.destination_first ? 0 : count;
+    for (size_t step = 0, i = 0; step < count + has_destination; ++step) {
+        if (has_destination && step == destination_step) {
+            WRITE("    nl_type_%zu nl_local_%zu = { .f0 = %zu, .f1 = %zu };\n",
+                  operand.update.nominal, operand.update.destination,
+                  operand.update.initial[0], operand.update.initial[1]);
+            continue;
+        }
+        const NLArray4Construction *p = record_at(f, i++, &world);
         WRITE("    nl_array_%zu nl_local_%zu = {\n", p->array_type, p->symbol);
         for (size_t e = 0; e < 4; ++e) {
             const NLSemanticValueView value =
@@ -1413,10 +1490,6 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
               "    (void)nl_local_%zu;\n",
               p->symbol);
     }
-    if (operand.update.destination)
-        WRITE("    nl_type_%zu nl_local_%zu = { .f0 = %zu, .f1 = %zu };\n",
-              operand.update.nominal, operand.update.destination,
-              operand.update.initial[0], operand.update.initial[1]);
     if (operand.original) {
         WRITE("    {\n"
               "        const nl_option_%zu *const nl_array4_loan = "
