@@ -120,6 +120,11 @@ def main(compiler, host, sanitizer):
             "return keep_left 37", "local 37", "call keep_left 186 37",
             "return keep_left 186", "local 186", "local 37",
         ])
+        # The frozen P584 refusal is within the direct Copy call rule.
+        historical = ROOT.parent / "p584" / "backend_unsupported.nl"
+        positive(compiler, host, flags, work, historical, ("echo", "main"), [
+            "call main", "call echo 0 255", "return echo 0",
+        ])
         nested = ROOT / "nested.nl"
         positive(compiler, host, flags, work, nested,
                  ("forward", "take_right", "marker", "main"), [
