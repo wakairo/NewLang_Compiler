@@ -6544,6 +6544,7 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
     return selected;
 }
 
+#include "c17_copy_call_internal.h"
 #include "c17_guarded_usize_internal.h"
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -6827,6 +6828,15 @@ static int compile_v0_to(const char *path, bool check_only,
             result = report_error("NODE-C-RESOURCE",
                                   "bounded Checked-C emission resource failure",
                                   path, 1);
+            goto cleanup;
+        }
+        CopyCallPlan copy_calls = {0};
+        if (copy_call_prepare(&copy_calls, entry)) {
+            result = copy_call_emit(output, &copy_calls, root_view->function) &&
+                             fflush(output) == 0
+                         ? 0
+                         : report_error("V0-C-OUTPUT",
+                                        "failed to emit Checked-C", path, 1);
             goto cleanup;
         }
         result = report_error("V1-BACKEND-UNSUPPORTED",

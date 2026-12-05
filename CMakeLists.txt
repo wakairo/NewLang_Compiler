@@ -257,6 +257,12 @@ include(tests/p1455/CMakeLists.txt)
     target_include_directories(p2127_registration PRIVATE tests/support)
     target_link_libraries(p2127_registration PRIVATE newlang_semantic)
     add_test(NAME p2127_nominal_target_registration.unit COMMAND p2127_registration)
+    add_test(NAME p2137_copy_call_native.integration
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2137_copy_call_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/nested.nl")
     add_executable(p728_gate_test tests/p728/gate_test.c)
     target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
