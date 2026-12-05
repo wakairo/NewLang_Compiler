@@ -51,8 +51,8 @@ def observe(code, names):
     return b"#include <stdio.h>\n" + FUNCTION.sub(instrument, code)
 
 
-def positive(compiler, host, flags, folder, path, names, expected):
-    case = path.stem
+def positive(compiler, host, flags, folder, path, names, expected, *, case=None):
+    case = case or path.stem
     checked = run(case + "/check", compiler, "--check", path)
     assert not (checked.stdout or checked.stderr), checked
     emitted = run(case + "/c17", compiler, path)
