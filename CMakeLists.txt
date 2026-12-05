@@ -263,6 +263,12 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2137_copy_call_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/nested.nl")
+    add_test(NAME p2140_quantity_if_native.integration
+        COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2140_quantity_if_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl")
     add_executable(p728_gate_test tests/p728/gate_test.c)
     target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
@@ -906,7 +912,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2077_comparison_bool_consumer.integration
         COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2077/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/p2077_current.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p1882_explicit_numeric.integration
         COMMAND "${Python3_EXECUTABLE}"
@@ -1236,6 +1242,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p974_named_v0_valid.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl" 0)
+    add_test(NAME p2140_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl" 0)
     add_executable(p982_probe tests/p982/probe.c)
     target_include_directories(p982_probe PRIVATE tests/support)
     target_link_libraries(p982_probe PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
