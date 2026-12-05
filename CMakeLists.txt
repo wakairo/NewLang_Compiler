@@ -243,6 +243,16 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2119_nominal_whole_copy.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2119/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p2119_owned>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_executable(p2127_probe tests/p2127/probe.c)
+    target_link_libraries(p2127_probe PRIVATE newlang_checked_c_node newlang_semantic)
+    target_compile_options(p2127_probe PRIVATE -fno-pie)
+    target_link_options(p2127_probe PRIVATE -no-pie
+        -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
+    add_test(NAME p2127_nominal_usize_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2127/mixed.nl")
+    add_test(NAME p2127_nominal_usize_native.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2127/run.py" "$<TARGET_FILE:newlangc>"
+        "$<TARGET_FILE:p2127_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p728_gate_test tests/p728/gate_test.c)
     target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
