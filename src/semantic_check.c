@@ -13643,6 +13643,28 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
            body_plain_type(c, t.target);
 }
 
+static bool body_signature(const NLSemanticContext *c,
+                           const NLTypeId *parameters, size_t count,
+                           NLTypeId result)
+{
+    if (!body_signature_type(c, result, false))
+        return false;
+    bool has_product = nl_ordinary_copy_product_type(c, result);
+    bool by_value = has_product || nl_ordinary_copy_member_type(c, result);
+    for (size_t i = 0; i < count; ++i) {
+        const NLTypeId type = parameters[i];
+        if (!body_signature_type(c, type, true))
+            return false;
+        const bool product = nl_ordinary_copy_product_type(c, type);
+        has_product |= product;
+        by_value &= product || nl_ordinary_copy_member_type(c, type);
+    }
+    /* §16.4 composes product inputs and results with ordinary by-value data.
+     * Standalone signatures for the existing ref/ptr/sum routes use their
+     * own rules; their position-wise admission does not cover a product. */
+    return !has_product || by_value;
+}
+
 /* Definition checking must not depend on any caller's runtime/fixture state. */
 static void clear_definition_state(NLSemanticContext *c)
 {
@@ -13876,8 +13898,6 @@ NLCheckStatus nl_semantic_register_function_body(
     }
     if (!lexical_name(&check, name, strlen(name), root->span))
         goto failure;
-    if (!body_signature_type(context, result, false))
-        goto signature_limit;
     for (size_t i = 0; i < count; ++i) {
         if (parameters[i].name == NULL || parameters[i].name[0] == 0 ||
             parameters[i].type == 0 || parameters[i].type > context->type_count)
@@ -13885,8 +13905,6 @@ NLCheckStatus nl_semantic_register_function_body(
         if (!lexical_name(&check, parameters[i].name,
                           strlen(parameters[i].name), root->span))
             goto failure;
-        if (!body_signature_type(context, parameters[i].type, true))
-            goto signature_limit;
         for (size_t j = 0; j < i; ++j)
             if (strcmp(parameters[i].name, parameters[j].name) == 0) {
                 fail(&check, NL_CHECK_SEMANTIC_ERROR, root->span,
@@ -13896,6 +13914,8 @@ NLCheckStatus nl_semantic_register_function_body(
             }
         types[i] = parameters[i].type;
     }
+    if (!body_signature(context, types, count, result))
+        goto signature_limit;
     for (size_t i = 0; i < context->function_count; ++i)
         if (strcmp(name, context->functions[i].name) == 0) {
             fail(&check, NL_CHECK_SEMANTIC_ERROR, root->span,
@@ -14790,13 +14810,10 @@ register_function_unit(NLSemanticContext *context,
                 goto failure;
             }
             ++owner_receivers;
-        } else {
-            if (!body_signature_type(check.context, result, false) ||
-                (mixed && nl_ordinary_copy_product_type(check.context, result)))
-                goto signature_limit;
-            for (size_t j = 0; j < parameter; ++j)
-                if (!body_signature_type(check.context, types[j], true))
-                    goto signature_limit;
+        } else if (!body_signature(check.context, types, parameter, result) ||
+                   (mixed &&
+                    nl_ordinary_copy_product_type(check.context, result))) {
+            goto signature_limit;
         }
         NLCheckStatus registered;
         if (nl_ordinary_copy_product_type(check.context, result)) {

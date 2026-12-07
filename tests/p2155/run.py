@@ -52,6 +52,11 @@ CASES = {
         "product ( 7311 ) 23\nchange 0 ( 4019 ) ( 7311 )\nproof 1\n",
         "change 0 4019 7311\n23,7311,4019\n",
     ),
+    "descendant-replace": (
+        "product ( ( 7311 ) 0 ) 23\n"
+        "change 0 ( ( 4019 ) 1 ) ( ( 7311 ) 0 )\nproof 1\n",
+        "change 0 4019 7311\n23,0,7311,4019\n",
+    ),
     "unit-member": ("product unit\nproof 1\n", "0\n"),
     "byte-call": ("product 7 126\nproof 1\n", "126,126,126\n"),
 }
@@ -91,13 +96,16 @@ def main(compiler, owned, host, sanitizer):
             native(folder, host, sanitizer, code, b"")
             observed = annotated(code, (b"uint8_t", b"size_t", b"_Bool"))
             if trace.startswith("change "):
-                observed = trace_change(observed, b".f0" if name == "nested-replace" else b"")
+                member = {"nested-replace": b".f0",
+                          "descendant-replace": b".f0.f0"}.get(name, b"")
+                observed = trace_change(observed, member)
             native(folder, host, sanitizer, observed, trace.encode())
         scalar = root / "predicate-only"
         scalar.mkdir()
         emit(compiler, scalar, (here / "source" / "predicate-only.nl").read_text(), False)
 
-        for name in ("unused-library", "byte-library"):
+        for name in ("unused-library", "byte-library",
+                     "ptr-selected", "ref-selected"):
             path = here / "source" / f"{name}.nl"
             check = invoke(compiler, "--check", path)
             assert check.returncode == 0 and not (check.stdout or check.stderr), check
@@ -111,6 +119,11 @@ def main(compiler, owned, host, sanitizer):
             ("unused-cycle", "PRODUCT-CONTAINMENT-CYCLE"),
             ("authority-member", "PRODUCT-MEMBER-TYPE"),
             ("product-if", "P13-JOIN-PRECISION"),
+            ("product-ref", "P8-SIGNATURE-PRECISION"),
+            ("product-applied-ref", "P8-SIGNATURE-PRECISION"),
+            ("product-addr", "P8-SIGNATURE-PRECISION"),
+            ("product-ptr-result", "P8-SIGNATURE-PRECISION"),
+            ("product-ptr-return", "P8-SIGNATURE-PRECISION"),
         ):
             folder = root / name
             folder.mkdir()

@@ -238,6 +238,14 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/result-and-replace.nl")
     add_test(NAME p2155_applied_product_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/applied-call.nl")
+    add_executable(p2155_places tests/p2155/places.c)
+    target_include_directories(p2155_places PRIVATE src)
+    target_link_libraries(p2155_places PRIVATE newlang_semantic)
+    target_link_options(p2155_places PRIVATE -Wl,--wrap=nl_fixed_change)
+    add_test(NAME p2155_nested_place_state.unit COMMAND p2155_places
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/descendant-replace.nl")
+    add_test(NAME p2155_nested_product_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/descendant-replace.nl")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
