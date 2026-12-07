@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / "p2143"))
+from scalar_native import positive as trace_native
 support = runpy.run_path(str(here.parent / "p1984" / "run.py"))
 emit, native = (support[name] for name in ("emit", "native"))
 reject_check = runpy.run_path(str(here.parent / "p2067" / "run.py"))["reject_check"]
@@ -133,19 +135,37 @@ def main(compiler, host, sanitizer):
                         if name == "compare-bound-1")
         commented = next(text for name, text, *_ in positives(source)
                          if name == "compare-return-comment-1")
-        for name, text in (
-            ("independent-condition", source.replace("if (decision)", "if (ready)")),
-            ("second-if", source.replace("    let observed = selected;",
-                                         "    let extra = if (decision) { u8(152) } else { u8(87) };\n"
-                                         "    let observed = selected;")),
-            ("inline-usize-actual", computed.replace("quota_ready(pending);", "quota_ready(usize(7));")),
-            ("commented-inline-usize-actual", commented.replace("quota_ready(pending)", "quota_ready(usize(7))")),
-            ("conditional-comparator", computed.replace("    retained\n",
-              "    if (retained) { retained } else { retained }\n")),
+        flags = [] if sanitizer == "none" else [
+            "-fno-pie", "-no-pie", f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
+        ]
+        independent = source.replace("if (decision)", "if (ready)")
+        second = source.replace(
+            "    let observed = selected;", "    let extra = if (decision) { u8(152) } "
+            "else { u8(87) };\n    let observed = selected;")
+        inline = computed.replace("quota_ready(pending);", "quota_ready(usize(7));")
+        commented_inline = commented.replace("quota_ready(pending)", "quota_ready(usize(7))")
+        for name, text, helper, original, actual, returned, locals_after in (
+            ("independent-condition", independent, "retain_ready", 1, 1, 1,
+             (1, 1, 164, 164, 1)),
+            ("independent-opposite", independent.replace("    retained\n", "    usize(7) < usize(2)\n"),
+             "retain_ready", 1, 1, 0, (0, 0, 164, 164, 1)),
+            ("second-if", second, "retain_ready", 1, 1, 1, (1, 1, 164, 152, 164, 1)),
+            ("inline-usize-actual", inline, "quota_ready", 7, 7, 1, (1, 164, 164, 7)),
+            ("commented-inline-usize-actual", commented_inline, "quota_ready", 7, 7, 1,
+             (164, 164, 7)),
+            ("commented-different-actual", commented_inline.replace("quota_ready(usize(7))", "quota_ready(usize(8))"),
+             "quota_ready", 7, 8, 0, (53, 53, 7)),
         ):
-            folder = root / name
-            folder.mkdir()
-            emit(compiler, folder, text, False)
+            path = root / (name + ".nl")
+            path.write_text(text)
+            trace_native(compiler, host, flags, root, path, ("main", helper),
+                         ["call main", f"local {original}", f"call {helper} {actual}",
+                          f"return {helper} {returned}",
+                          *(f"local {value}" for value in locals_after)])
+        outside = root / "conditional-comparator"
+        outside.mkdir()
+        emit(compiler, outside, computed.replace("    retained\n",
+             "    if (retained) { retained } else { retained }\n"), False)
 
         for name, text, diagnostic in (
             ("wrong-actual", source.replace("retain_ready(ready);", "retain_ready(u8(7));"),

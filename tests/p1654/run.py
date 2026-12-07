@@ -141,27 +141,9 @@ def fixtures(selection, discard, local, remainder):
     yield "let-copy", selection, native
     yield "direct-tail", f"{body}\n\n{original}", native
     yield "discard", discard, partial(native, discard=True)
-    yield "inline-discard", discard.replace(
-        "select_mark(first_flag);", "select_mark(usize(30) < stock);"
-    ), scope
-    yield "arm-discard", discard.replace(
-        "    select_mark(first_flag);",
-        "    let guarded = if (first_flag) {\n"
-        "        select_mark(first_flag);\n"
-        "        usize(7)\n"
-        "    } else {\n"
-        "        usize(9)\n"
-        "    };",
-    ), scope
-    yield "inline-actual", selection.replace(
-        "choose(select_first)", "choose(usize(50) < stock)"
-    ), scope
     yield "local-numerator", selection.replace(
         "        usize(11)", "        let numerator = usize(77);\n        numerator / usize(7)"
     ), scope
-    yield "called-from-helper", selection.replace(
-        "fn main()", "fn relay(flag: bool) -> usize { choose(flag) }\n\nfn main()"
-    ).replace("choose(select_first)", "relay(select_first)"), scope
     local_division = partial(native, fixed=(b"95", b"/", [b"6", b"8"]), values=b"15\n11\n")
     yield "local-numerator-let", local, local_division
     yield "local-numerator-discard", local.replace("let first = ", "").replace(

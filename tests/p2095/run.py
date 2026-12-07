@@ -4,14 +4,13 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import runpy
 import sys
 from tempfile import TemporaryDirectory
 
 
 test_dir = Path(__file__).resolve().parent
-support = runpy.run_path(str(test_dir.parent / "p718" / "native.py"))
-passive, require, run = (support[name] for name in ("passive", "require", "run"))
+sys.path.insert(0, str(test_dir.parent / "p2143"))
+from field_branches import passive, require, run
 named_condition = (
     "    let short = too_short(remaining, width);\n"
     "    let decision = short;\n"

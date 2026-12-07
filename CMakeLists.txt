@@ -212,14 +212,9 @@ include(tests/p1455/CMakeLists.txt)
     target_link_options(p718_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
     add_test(NAME p718_if_return_proof_oom.unit COMMAND p718_gate_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p718/return_false.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p718/continue_false.nl")
-    add_test(NAME p718_if_return_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p718/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p718")
-    add_test(NAME p2099_field_return_tail_containment.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099/native.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099")
+    add_test(NAME p2143_if_field.integration COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/field_branches.py" "$<TARGET_FILE:newlangc>"
+        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -263,12 +258,14 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2137_copy_call_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/nested.nl")
-    add_test(NAME p2140_quantity_if_native.integration
+    add_test(NAME p2143_if_value.integration
         COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/value_branches.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2140_quantity_if_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl")
+    add_test(NAME p2143_if_byte_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/byte-actual.nl")
     add_executable(p728_gate_test tests/p728/gate_test.c)
     target_link_libraries(p728_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p728_unit_statement_proof.unit COMMAND p728_gate_test
@@ -910,9 +907,9 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2073/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2077_comparison_bool_consumer.integration
+    add_test(NAME p2143_if_comparison.integration
         COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/p2077_current.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2077/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p1882_explicit_numeric.integration
         COMMAND "${Python3_EXECUTABLE}"
@@ -932,7 +929,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p1900_direct_unit_copy.integration
         COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2137/legacy_current.py" p1900
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1900/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p1907_caller_widening_comparison.integration
         COMMAND "${Python3_EXECUTABLE}"
@@ -1245,6 +1242,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2140_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl" 0)
+    add_test(NAME p2143_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/byte-actual.nl" 0)
     add_executable(p982_probe tests/p982/probe.c)
     target_include_directories(p982_probe PRIVATE tests/support)
     target_link_libraries(p982_probe PRIVATE newlang_semantic newlang_parser newlang_checked_c_node)
@@ -1394,10 +1394,10 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1117_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME p1117_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/legacy_integration.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/current_native.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1117_probe>"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1117-native" candidate
-        "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+        "${CMAKE_CURRENT_BINARY_DIR}/p1117-native"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p1117_c217_lineage tests/p1117/c217/probe.c)
     target_include_directories(p1117_c217_lineage PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -2559,7 +2559,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p596_public_probe>" "$<TARGET_FILE:p596_gate_test>"
         "$<TARGET_FILE:p534_semantic_gate>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596" "${NEWLANG_SANITIZER}")
     add_test(NAME c17_target_model.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_current.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_test.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:newlangc_p534>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}"
         "$<TARGET_FILE:u8_call_checked_probe>" "$<TARGET_FILE:p521_owned_probe>"
@@ -2586,7 +2586,7 @@ include(tests/p1455/CMakeLists.txt)
     # Compile both source-order matrices as original and observed C at O0/O2.
     set_tests_properties(p2021_live_octet_field_copy.integration PROPERTIES TIMEOUT 180)
     # The comparison matrix also runs the migrated usize joins under ASan.
-    set_tests_properties(p2077_comparison_bool_consumer.integration PROPERTIES TIMEOUT 240)
+    set_tests_properties(p2143_if_comparison.integration PROPERTIES TIMEOUT 240)
     # Give the exhaustive rollback sweeps room for ASan shard scheduling.
     set_tests_properties(p1773_sequential_writer_rollback.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p1778_independent_writer_rollback.unit PROPERTIES TIMEOUT 180)

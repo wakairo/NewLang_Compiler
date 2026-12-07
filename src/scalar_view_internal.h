@@ -119,4 +119,48 @@ static bool copy_if_arm_origin(const NLCheckedFragment *parent,
     return false;
 }
 
+typedef struct {
+    const NLCheckedFragment *fragment;
+    const NLCheckedNodeView *root;
+    const NLCheckedNodeView *block;
+} NLCheckedIfArmParts;
+
+typedef struct {
+    const NLCheckedNodeView *choice;
+    const NLCheckedNodeView *condition;
+    NLCheckedIfArmParts arms[2];
+} NLCheckedIfParts;
+
+/* Borrow the live arm blocks, never the sole-normal replay in the parent.
+ * Each consumer still checks the value, effects and exits it admits. */
+static inline bool nl_checked_if_parts(const NLCheckedFragment *f,
+                                       NLCheckedNodeId id, NLCheckedIfParts *p)
+{
+    const NLCheckedNodeView *choice = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *condition =
+        choice ? nl_checked_node_view(f, choice->initializer) : NULL;
+    if (!choice || choice->kind != NL_CHECKED_IF || choice->item_count != 2 ||
+        !condition || choice->initializer >= id || condition->terminates ||
+        condition->type != nl_semantic_core_type(f->context, NL_TYPE_BOOL) ||
+        condition->result_count != 1)
+        return false;
+    *p = (NLCheckedIfParts){.choice = choice, .condition = condition};
+    size_t normal = 0;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_if_arm(f, id, i);
+        if (!copy_if_arm_origin(f, id, i, arm))
+            return false;
+        const NLCheckedNodeView *root = nl_checked_node_view(arm, arm->root);
+        const NLCheckedNodeView *block =
+            root ? nl_checked_node_view(arm, root->initializer) : NULL;
+        if (!root || root->kind != NL_CHECKED_IF_ARM || !block ||
+            block->kind != NL_CHECKED_BLOCK || block->type != root->type ||
+            block->terminates != root->terminates)
+            return false;
+        p->arms[i] = (NLCheckedIfArmParts){arm, root, block};
+        normal += !root->terminates;
+    }
+    return normal == choice->normal_arms && choice->terminates == (normal == 0);
+}
+
 #endif

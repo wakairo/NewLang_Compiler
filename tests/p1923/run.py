@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "p2143"))
+from scalar_native import positive as trace_native
 SUPPORT = runpy.run_path(str(HERE.parent / "p1875" / "run.py"))
 run, state = SUPPORT["run"], SUPPORT["state"]
 OBSERVATIONS = json.loads((HERE / "observations.json").read_bytes())
@@ -167,8 +169,16 @@ def suite(root, compiler, cc):
     source_dir = HERE / "source"
     for name, case in OBSERVATIONS["cases"].items():
         exercise(root / name, compiler, cc, source_dir / (name + ".nl"), case)
-    for name, expected in OBSERVATIONS["refusals"].items():
-        refusal(root / name, compiler, source_dir / (name + ".nl"), *expected)
+    for name in ("wrong-condition", "two-arm-bindings"):
+        refusal(root / name, compiler, source_dir / (name + ".nl"),
+                *OBSERVATIONS["refusals"][name])
+    standalone = source_dir / "no-call.nl"
+    trace_native(compiler, cc, [], root, standalone, ("main",),
+                 ["call main", "local 91", "local 17", "local 17"])
+    other_arm = root / "no-call-other-arm.nl"
+    other_arm.write_text(standalone.read_text().replace("load = usize(91)", "load = usize(90)"))
+    trace_native(compiler, cc, [], root, other_arm, ("main",),
+                 ["call main", "local 90", "local 89", "local 89"])
 
 
 if __name__ == "__main__":

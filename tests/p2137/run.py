@@ -187,10 +187,6 @@ fn main() -> unit {
         negative(compiler, work, "shadow", source.replace(
             "    let forward", "    let keep_left = u8(9);\n    let forward"
         ), 3, 3, b"P3-NOT-CALLABLE")
-        negative(compiler, work, "conditional", source.replace(
-            "    let saved = left;\n    saved",
-            "    if (usize(2) < usize(7)) { left } else { right }",
-        ), 0, 4, b"V1-BACKEND-UNSUPPORTED")
 
 
 if __name__ == "__main__":

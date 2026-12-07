@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / "p2143"))
+from scalar_native import positive as trace_native
 support = runpy.run_path(str(here.parent / "p1882" / "run.py"))
 run, refusal, state = (support[name] for name in ("run", "refusal", "state"))
 seeds = (0, 1, 17, 63, 64, 68, 255)
@@ -135,24 +137,6 @@ def positive(root, compiler, cc, name, initial, ending):
     print(name, len(inputs), "input vectors at O0/O2")
 
 
-def unsupported(root, compiler, source):
-    result = run(root, "check", [compiler, "--check", source], 0)
-    assert not result.stdout and not result.stderr
-    output = root / "out.c"
-    original = b"/* original generated output */\n"
-    output.write_bytes(original)
-    before = state(output)
-    command = [compiler, "--emit-c17-to", output, source]
-    result = run(root, "existing", command, 4)
-    assert b"[V1-BACKEND-UNSUPPORTED]" in result.stderr and not result.stdout
-    assert state(output) == before and output.read_bytes() == original
-    output.unlink()
-    result = run(root, "absent", command, 4)
-    assert b"[V1-BACKEND-UNSUPPORTED]" in result.stderr and not result.stdout
-    assert not output.exists()
-    print(source.stem, "CHECK success; backend refusal preserves both output states")
-
-
 def main():
     compiler, cc = sys.argv[1:3]
     if len(sys.argv) == 4:
@@ -178,10 +162,22 @@ def main():
         case = root / "wrong-nominal"
         case.mkdir()
         refusal(case, compiler, here / "source/wrong-nominal.nl", "P3-TYPE-MISMATCH")
-        for name in ("inline-actual", "nested-helper-body"):
-            case = root / name
-            case.mkdir()
-            unsupported(case, compiler, here / "source" / f"{name}.nl")
+        source = here / "source"
+        trace_native(compiler, cc, [], root, source / "inline-actual.nl",
+                     ("retain_tag", "main"), ["call main", "call retain_tag 239"])
+        nested = source / "nested-helper-body.nl"
+        names = ("choose_tag", "copy_tag", "retain_tag", "main")
+        for seed, tag in ((17, 11), (64, 239)):
+            variant = nested
+            if seed != 17:
+                variant = root / "nested-helper-fallback.nl"
+                variant.write_text(nested.read_text().replace("usize(17)", f"usize({seed})"))
+            trace_native(compiler, cc, [], root, variant, names, [
+                "call main", f"local {seed}", f"call choose_tag {seed}",
+                f"return choose_tag {tag}", f"local {tag}",
+                f"call retain_tag {tag}", f"call copy_tag {tag}",
+                f"return copy_tag {tag}", f"local {tag}",
+            ])
 
 
 if __name__ == "__main__":

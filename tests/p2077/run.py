@@ -1,4 +1,4 @@
-"""Observe the ordinary comparison, Bool invocation, and caller IF."""
+"""Runtime comparison, direct Bool calls and scalar joins of both widths."""
 
 from pathlib import Path
 import re
@@ -8,6 +8,9 @@ from tempfile import TemporaryDirectory
 
 
 tests = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(tests / "p2143"))
+from scalar_native import FUNCTION, FORMAL, LOCAL as LOCAL_BINDING, RETURN, positive, print_values
+
 support = runpy.run_path(str(tests / "p1984" / "run.py"))
 emit, native, one = (support[name] for name in ("emit", "native", "one"))
 reject_check = runpy.run_path(str(tests / "p2067" / "run.py"))["reject_check"]
@@ -38,6 +41,35 @@ fn main() -> unit {
     unit
 }
 """
+
+
+def observe_join(code, indices, parameters=0):
+    definitions = list(FUNCTION.finditer(code))
+    entry, = (fn for fn in definitions if fn[1] == b"void")
+    names = [local[1] for local in LOCAL_BINDING.finditer(entry[5])]
+    values = [names[i] for i in indices]
+    terminal = b"    return;\n"
+    assert entry[5].endswith(terminal)
+    trace = entry.end(5) - len(terminal)
+    edits = [(trace, print_values(b"caller", values, b","))]
+    if parameters:
+        helper, = (fn for fn in definitions if fn[1] == b"_Bool")
+        formals = FORMAL.findall(helper[4])
+        assert len(formals) == parameters
+        call, = re.finditer(rb"^    const _Bool nl_call_\d+ = " +
+                           helper[2] + rb"\(([^)]*)\);$", entry[5], re.M)
+        actuals = call[1].split(b", ")
+        assert len(actuals) == parameters
+        edits.append((entry.start(5) + call.start(),
+                      print_values(b"actual", actuals, b",")))
+        if parameters == 2:
+            edits.append((helper.start(5), print_values(b"formal", formals, b",")))
+        returned, = RETURN.finditer(helper[5])
+        edits.append((helper.start(5) + returned.start(),
+                      print_values(b"returned", [returned[1]], b",")))
+    for at, trace in sorted(edits, reverse=True):
+        code = code[:at] + trace + code[at:]
+    return b"#include <stdio.h>\n" + code
 
 
 def source(form, operation, left, right):
@@ -112,6 +144,10 @@ def size_literals(body):
 
 def observe(code, form, operation, join_type=b"uint8_t", arms=b"173 : 48", *,
             operand_decls=None, residual_values=(), retained_residual=None):
+    if join_type == b"size_t":
+        called = form.endswith("-call")
+        indices = (0, 1, -3, -2, -1) if called else (0, 1, -2, -1)
+        return observe_join(code, indices, int(called))
     entry = entry_body(code)
     body = entry[1]
     if operand_decls is None:
@@ -185,6 +221,11 @@ def expected(form, left, right, predicate, selected, extra=()):
 
 def observe_residual(code, form, op, join_type=b"uint8_t", arms=b"173 : 48", *,
                      reverse=False, alias=False, literal_operands=False):
+    if join_type == b"size_t":
+        called = form.endswith("-call")
+        indices = ((2, 3, 7, 8, -1, 0, 1, 2, -2) if called else
+                   (2, 3, 4, 5, 0, 1, 2, -1))
+        return observe_join(code, indices, int(called))
     body = entry_body(code)[1]
     subtraction = rb"^    const size_t " + LOCAL + rb" = \("
     if literal_operands:
@@ -262,23 +303,29 @@ def check_residual_preflight(compiler, host, sanitizer, root):
 
     fit = preflight_source("named-call", ">=", 37)
     explicit_fit = fit.replace("    unit\n", "    return unit;\n")
-    for name, text in (
+    for name, text, prefix, copies in (
         ("unrelated-subtraction", fit.replace("let verdict = request >= limit;",
                                              "let other = usize(16);\n"
-                                             "    let verdict = other >= limit;")),
+                                             "    let verdict = other >= limit;"),
+         (37, 21, 16, 16, 16), (16, 1)),
         ("second-subtraction", fit.replace("let limit = usize(16);",
                                           "let field_end = usize(23);\n"
                                           "    let field_start = usize(7);\n"
-                                          "    let limit = field_end - field_start;")),
+                                          "    let limit = field_end - field_start;"),
+         (37, 21, 16, 23, 7, 16), (16, 1)),
         ("return-before-item", explicit_fit.replace("return unit;", "return unit;\n"
-                                                    "    let unreachable = request;")),
-        ("return-before-tail", explicit_fit.replace("return unit;", "return unit;\n    unit")),
+                                                    "    let unreachable = request;"),
+         (37, 21, 16, 16), (16, 1)),
+        ("return-before-tail", explicit_fit.replace("return unit;", "return unit;\n    unit"),
+         (37, 21, 16, 16), (16, 1)),
         ("return-without-residual", source("named-call", ">=", 16, 16)
-         .replace("    unit\n", "    return unit;\n")),
+         .replace("    unit\n", "    return unit;"), (16, 16), (1,)),
     ):
-        folder = root / name
-        folder.mkdir()
-        emit(compiler, folder, text, False)
+        trace = (["call main", *(f"local {value}" for value in prefix), "local 1",
+                  "call carry_verdict 1", "return carry_verdict 1", "local 1", "local 1",
+                  "local 173", "local 173", *(f"local {value}" for value in copies)])
+        current_call(compiler, host, sanitizer, root / name, text,
+                     ("main", "carry_verdict"), trace)
     for name, text, diagnostic in (
         ("underflow", preflight_source("named-call", ">=", 20), b"[USIZE-SUBTRACTION-UNDERFLOW]"),
         ("unknown", fit.replace("let extent = usize(37);", "let a = usize(1);\n"
@@ -319,6 +366,9 @@ def two_quantity_source(available, width, *, residual=False, swapped=False,
 
 def observe_two_quantity(code, branch, *, direct=False, residual=False, named_result=False,
                          join_type=b"uint8_t", arms=b"41 : 183"):
+    if join_type == b"size_t":
+        assert branch and direct and residual
+        return observe_join(code, (4, 5, 0, 1, 2, 6), 2)
     entry = entry_body(code)
     caller = entry[1]
     call = one(rb"^    const _Bool (nl_call_\d+) = (nl_fn_\d+)\(" +
@@ -447,8 +497,6 @@ def check_two_quantity_calls(compiler, host, sanitizer, root):
         ("inline-actual", plain.replace("available, width", "available, usize(15)")),
         ("reversed-formals", plain.replace("free < width", "width < free")),
         ("different-comparison", plain.replace("free < width", "free == width")),
-        ("unknown", plain.replace("let available = usize(14);", "let seed = usize(83);\n"
-                                  "    let available = if (seed < usize(90)) { usize(14) } else { usize(2) };")),
         ("terminal-reversed", terminal.replace("free < width", "width < free")),
         ("terminal-equality", terminal.replace("free < width", "free == width")),
         ("terminal-inline-actual", terminal.replace("available, width", "available, usize(15)")),
@@ -460,6 +508,14 @@ def check_two_quantity_calls(compiler, host, sanitizer, root):
         folder = root / name
         folder.mkdir()
         emit(compiler, folder, text, False)
+    unknown = plain.replace(
+        "let available = usize(14);", "let seed = usize(83);\n"
+        "    let available = if (seed < usize(90)) { usize(14) } else { usize(2) };")
+    current_call(compiler, host, sanitizer, root / "unknown", unknown,
+                 ("main", "field_is_short"),
+                 ["call main", "local 83", "local 14", "local 15",
+                  "call field_is_short 14 15", "return field_is_short 1",
+                  "local 1", "local 1"])
     invalid = root / "underflow"
     invalid.mkdir()
     reject_check(compiler, invalid, two_quantity_source(-1, 15, residual=True),
@@ -521,21 +577,74 @@ def check_residual_predicate_if(compiler, host, sanitizer, root):
     short = two_quantity_source(14, 15, residual=True, branch=True)
     named = two_quantity_source(14, 15, residual=True, branch=True,
                                 terminal_return=True, named_result=True)
-    for name, text in (
-        ("equal-unrelated-actual", short.replace("    let verdict", "    let decoy = usize(14);\n    let verdict")
-         .replace("available, width", "decoy, width")),
-        ("second-subtraction", short.replace("usize(15);", "extent - cursor;")),
-        ("caller-return-with-suffix", short.replace("    unit\n", "    return unit;\n    unit\n")),
-        ("other-comparison-binding", named.replace("    return is_short;",
-            "    let separate = free < width;\n    return separate;")),
-        ("named-reversed-formals", named.replace("free < width", "width < free")),
-        ("named-other-operator", named.replace("free < width", "free == width")),
+    prefix = (101, 87, 14, 15)
+    decoy = short.replace("    let verdict", "    let decoy = usize(14);\n    let verdict")
+    decoy = decoy.replace("available, width", "decoy, width")
+    other = named.replace("    return is_short;",
+                          "    let separate = free < width;\n    return separate;")
+    for name, text, initial, actuals, verdict in (
+        ("equal-unrelated-actual", decoy, (*prefix, 14), (14, 15), 1),
+        ("unequal-unrelated-actual", decoy.replace("decoy = usize(14)", "decoy = usize(17)"),
+         (*prefix, 17), (17, 15), 0),
+        ("second-subtraction", short.replace("usize(15);", "extent - cursor;"),
+         (101, 87, 14, 14), (14, 14), 0),
+        ("caller-return-with-suffix", short.replace("    unit\n", "    return unit;\n    unit\n"),
+         prefix, (14, 15), 1),
+        ("other-comparison-binding", other, prefix, (14, 15), 1),
+        ("different-return-binding", other.replace("let separate = free < width;",
+                                                   "let separate = width < free;"),
+         prefix, (14, 15), 0),
+        ("named-reversed-formals", named.replace("free < width", "width < free"),
+         prefix, (14, 15), 0),
+        ("named-other-operator", named.replace("free < width", "free == width"),
+         prefix, (14, 15), 0),
         ("named-return-with-suffix", named.replace("return is_short;",
-                                                  "return is_short;\n    unit;")),
+                                                  "return is_short;\n    unit;"),
+         prefix, (14, 15), 1),
     ):
-        folder = root / name
-        folder.mkdir()
-        emit(compiler, folder, text, False)
+        selected = 41 if verdict else 183
+        trace = ["call main", *(f"local {value}" for value in initial),
+                 f"call field_is_short {actuals[0]} {actuals[1]}",
+                 f"return field_is_short {verdict}", f"local {verdict}", f"local {verdict}",
+                 f"local {selected}", f"local {selected}"]
+        current_call(compiler, host, sanitizer, root / name, text,
+                     ("main", "field_is_short"), trace)
+
+
+def current_call(compiler, host, sanitizer, folder, text, names, trace):
+    folder.mkdir()
+    source_file = folder / ("comparison-" + folder.name + ".nl")
+    source_file.write_text(text)
+    flags = [] if sanitizer == "none" else [
+        "-fno-pie", "-no-pie", f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
+    ]
+    positive(compiler, host, flags, folder, source_file, names, trace)
+
+
+def composed_scalar_branches(compiler, host, sanitizer, root, byte, quantity):
+    entered = ["call main", "local 38", "local 38", "local 1",
+               "call carry_verdict 1", "return carry_verdict 1", "local 1", "local 1"]
+    selected_byte = ["local 173", "local 173", "local 1"]
+    for name, text, result in (
+        ("inline-actual", byte.replace("carry_verdict(verdict)",
+                                      "carry_verdict(request >= limit)"), selected_byte),
+        ("second-if", byte.replace("    unit\n", "    let extra = if (decision) { "
+                                   "u8(3) } else { u8(4) };\n    unit\n"),
+         selected_byte + ["local 3"]),
+        ("u8-local-arm-with-trivia", byte.replace("{ u8(173) }",
+          "{ let local = u8(173); local }").replace("u8(48)", "u8( // alternative\n 48)"),
+         selected_byte),
+        ("u8-nonliteral-arm-with-trivia", byte.replace("    let lane",
+          "    let alt = u8(48);\n    let lane").replace("u8(173)", "u8( // first\n 173)")
+          .replace("{ u8(48) }", "{ alt }"), ["local 48"] + selected_byte),
+        ("quantity-local-arm", quantity.replace("{ usize(4097) }",
+          "{ let local = usize(4097); local }"),
+         ["local 4097", "local 4097", "local 1"]),
+        ("quantity-nonliteral-arm", quantity.replace("{ usize(4097) }", "{ request }"),
+         ["local 38", "local 38", "local 1"]),
+    ):
+        current_call(compiler, host, sanitizer, root / name, text,
+                     ("main", "carry_verdict"), entered + result)
 
 
 def main(compiler, host, sanitizer):
@@ -578,23 +687,12 @@ def main(compiler, host, sanitizer):
 
         valid = source("named-call", ">=", 38, 38)
         quantity = quantity_join(valid)
-        second_if = "    let extra = if (decision) { u8(3) } else { u8(4) };\n"
+        composed_scalar_branches(compiler, host, sanitizer, root, valid, quantity)
         for name, text in (
-            ("inline-actual", valid.replace("carry_verdict(verdict)", "carry_verdict(request >= limit)")),
-            ("second-if", valid.replace("    unit\n", second_if + "    unit\n")),
             ("runtime-extended", UNKNOWN),
-            ("u8-local-arm-with-trivia", valid.replace("{ u8(173) }",
-                                                       "{ let local = u8(173); local }")
-                                              .replace("u8(48)", "u8( // alternative\n 48)")),
-            ("u8-nonliteral-arm-with-trivia", valid.replace("    let lane", "    let alt = u8(48);\n    let lane")
-                                                   .replace("u8(173)", "u8( // first\n 173)")
-                                                   .replace("{ u8(48) }", "{ alt }")),
             ("u8-returning-entry-with-trivia", valid.replace("fn main() -> unit", "fn main() -> u8")
                                                    .replace("u8(173)", "u8( // first\n 173)")
                                                    .replace("    unit\n", "    delivered\n")),
-            ("quantity-local-arm", quantity.replace("{ usize(4097) }",
-                                                    "{ let local = usize(4097); local }")),
-            ("quantity-nonliteral-arm", quantity.replace("{ usize(4097) }", "{ request }")),
             ("quantity-runtime-extended", quantity_join(UNKNOWN)),
         ):
             folder = root / name

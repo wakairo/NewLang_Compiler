@@ -358,21 +358,18 @@ static bool predicate_arm(PredicateWalk *w, NLCheckedNodeId id, size_t index)
 static bool predicate_selection(PredicateWalk *w, NLCheckedNodeId id,
                                 const NLCheckedNodeView *n)
 {
-    const NLCheckedNodeView *cond =
-        nl_checked_node_view(w->body, n->initializer);
-    if (++w->selections != 1 || n->item_count != 2 || n->has_scalar_result ||
-        !cond || cond->type != w->boolean ||
+    NLCheckedIfParts control;
+    if (++w->selections != 1 || n->has_scalar_result ||
+        !nl_checked_if_parts(w->body, id, &control) ||
         !predicate_scalar(w, n->initializer) || !predicate_arm(w, id, 0) ||
         !predicate_arm(w, id, 1))
         return false;
-    const NLCheckedFragment *a = nl_checked_if_arm(w->body, id, 0),
-                            *b = nl_checked_if_arm(w->body, id, 1);
-    const NLCheckedNodeView *x = nl_checked_node_view(a, a->root),
-                            *y = nl_checked_node_view(b, b->root);
-    const size_t normal = (size_t)!x->terminates + (size_t)!y->terminates;
+    const NLCheckedNodeView *cond = control.condition;
+    const NLCheckedNodeView *x = control.arms[0].root;
+    const NLCheckedNodeView *y = control.arms[1].root;
+    const size_t normal = n->normal_arms;
     NLSemanticValueView value;
-    if (n->normal_arms != normal || n->terminates != (normal == 0) ||
-        !copy_if_gap(w->body->source, n->span.start_byte, cond->span.start_byte,
+    if (!copy_if_gap(w->body->source, n->span.start_byte, cond->span.start_byte,
                      "if(") ||
         !copy_if_gap(w->body->source, cond->span.end_byte, x->span.start_byte,
                      ")") ||
@@ -390,11 +387,10 @@ static bool predicate_selection(PredicateWalk *w, NLCheckedNodeId id,
             /* CHECK reapplies the sole normal block in the parent world.
              * Consume every replay node and match its source and literal to
              * that genuine arm; it is not a second possible normal arm. */
-            const NLCheckedFragment *arm = x->terminates ? b : a;
-            const NLCheckedNodeView *ar = nl_checked_node_view(arm, arm->root),
-                                    *ab = nl_checked_node_view(arm,
-                                                               ar->initializer),
-                                    *av = predicate_arm_value(arm);
+            const NLCheckedIfArmParts *arm = &control.arms[x->terminates];
+            const NLCheckedNodeView *ab = arm->block;
+            const NLCheckedNodeView *av =
+                nl_checked_node_view(arm->fragment, ab->tail);
             const NLCheckedNodeView *block = predicate_take(w, n->tail),
                                     *tail = block
                                                 ? predicate_take(w, block->tail)
