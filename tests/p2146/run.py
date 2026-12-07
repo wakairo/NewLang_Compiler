@@ -67,6 +67,31 @@ def rejected():
     ), None
 
 
+def observe_target(code, index):
+    """Observe the physical address at the call and at the replacement."""
+    origin, = re.findall(
+        rb"^        uint8_t \*const nl_local_\d+ = (&nl_local_\d+\.f[01]);$", code, re.M,
+    )
+    assert origin.endswith(f".f{index}".encode())
+    call = re.search(
+        rb"^        const uint8_t nl_call_\d+ = (nl_fn_\d+)\((nl_local_\d+), nl_local_\d+\);$",
+        code, re.M,
+    )
+    assert call
+    formal, = re.findall(
+        rb"^static uint8_t " + call[1] + rb"\(uint8_t \*(nl_local_\d+), [^\n]+\)\n\{",
+        code, re.M,
+    )
+    old = re.search(rb"^    const uint8_t nl_replace_old_\d+ = \*(nl_local_\d+);$", code, re.M)
+    assert old and code.count(b"    *" + old[1] + b" = ") == 1
+    for at, test in sorted((
+        (call.start(), b"        assert(" + call[2] + b" == " + origin + b");\n"),
+        (old.start(), b"    assert(" + old[1] + b" == " + formal + b");\n"),
+    ), reverse=True):
+        code = code[:at] + test + code[at:]
+    return b"#include <assert.h>\n" + annotated(code)
+
+
 def main(compiler, proof, host, sanitizer):
     partitions = list(product((0, 1), repeat=3)) + [(0, 2, 2), (1, 2, 1)]
     with TemporaryDirectory(prefix="p2146-scoped-ref-copy-") as tmp:
@@ -84,7 +109,7 @@ def main(compiler, proof, host, sanitizer):
             assert len(re.findall(rb"^    \*nl_local_\d+ = ", code, re.M)) == 1
             native(folder, host, sanitizer, code, b"")
             trace = f"{new},{old}\n{new},{old},{new},{sibling},{old}\n"
-            native(folder, host, sanitizer, annotated(code), trace.encode())
+            native(folder, host, sanitizer, observe_target(code, index), trace.encode())
         for name, text, diagnostic in rejected():
             folder = root / name
             folder.mkdir()
