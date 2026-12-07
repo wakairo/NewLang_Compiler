@@ -1,3 +1,4 @@
+#include "fixed_field_internal.h"
 #include "semantic_internal.h"
 #include <stdint.h>
 #include <string.h>

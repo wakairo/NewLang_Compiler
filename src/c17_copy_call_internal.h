@@ -1,6 +1,7 @@
 #ifndef NEWLANG_C17_COPY_CALL_INTERNAL_H
 #define NEWLANG_C17_COPY_CALL_INTERNAL_H
 
+#include "fixed_field_internal.h"
 #include "unchecked_ref_internal.h"
 
 /* The ordinary Copy lowering walks the actual CHECK-owned BODY and ARM at
@@ -20,7 +21,7 @@ typedef struct {
     size_t count;
     NLTypeId unit, u8, usize, boolean;
     bool uses_usize, has_selection, has_predicate;
-    bool uses_product, has_product_formal;
+    bool uses_product, has_product_formal, has_product_bool_call;
 } CopyCallPlan;
 
 typedef struct CopyCallFrame {
@@ -317,6 +318,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
 
     NLSymbolId first = 0;
     NLCheckedNodeId arg = call->first_argument;
+    bool product_formal = false, bool_formal = false;
     /* The checker appends fresh formals contiguously after checking every
      * actual. Anchor the first by its exact Copy package, then match every
      * subsequent position in that same invocation. */
@@ -335,8 +337,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                                    decl->body->parameter_names[i],
                                    actual->results[0]))
             return false;
-        plan->has_product_formal |=
-            nl_ordinary_copy_product_type(c, actual->type);
+        product_formal |= nl_ordinary_copy_product_type(c, actual->type);
+        bool_formal |= actual->type == plan->boolean;
         arg = actual->next_argument;
     }
     if (arg || ++frame->calls > f->body_count ||
@@ -354,6 +356,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!copy_call_body(plan, &entered, &fn, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
+    plan->has_product_formal |= product_formal;
+    plan->has_product_bool_call |= product_formal && bool_formal;
     /* All invocations above are checked even though identical registered
      * syntax needs just one C function. Its formals and locals are symbolic. */
     for (size_t i = 0; i < plan->count; ++i)
@@ -882,8 +886,10 @@ static bool copy_call_prepare(CopyCallPlan *plan,
             (plan->has_product_formal &&
              nl_h_custody_result_world_present(entry, id) &&
              nl_h_custody_result_valid(entry, id))) &&
-           /* Keep the selected predicate extension tied to a scalar IF. */
-           (plan->has_selection || !plan->has_predicate);
+           /* A mixed ordinary call can consume a predicate from the sealed
+            * world. Scalar-only predicates still require the selected IF. */
+           (plan->has_selection || !plan->has_predicate ||
+            plan->has_product_bool_call);
 }
 
 #endif

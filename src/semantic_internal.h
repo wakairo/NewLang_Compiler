@@ -350,7 +350,6 @@ bool nl_nominal_instance(const NLSemanticContext *, NLTypeId);
 bool nl_nominal_layout(const NLSemanticContext *, const NLTypeId *, size_t,
                        NLNominalLayout *);
 bool nl_fixed_type(const NLSemanticContext *, NLTypeId);
-bool nl_ordinary_copy_product_type(const NLSemanticContext *, NLTypeId);
 bool nl_recursive_local_type(const NLSemanticContext *, NLTypeId);
 /* Read-only write-admission predicate, not a mint/seed operation. Caller still
  * checks explicit domain stability, dependencies and scope/conflicts. */

@@ -6,6 +6,7 @@
 #include "copy_body_internal.h"
 #include "copy_old_result_internal.h"
 #include "division_usize_internal.h"
+#include "fixed_field_internal.h"
 #include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"

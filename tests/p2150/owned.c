@@ -6,15 +6,19 @@ static bool inspect_actual(const NLSemanticContext *c,
 {
     NLSemanticTypeView type;
     CHECK(actual && nl_semantic_type_view(c, actual->type, &type));
-    if (type.field_count == 0)
+    const bool boolean = type.kind == NL_TYPE_BOOL;
+    if (!boolean && type.field_count == 0)
         return true;
-    CHECK(type.kind == NL_TYPE_NOMINAL && type.is_copy &&
-          type.field_count == 2 && actual->parameter_type == actual->type &&
-          actual->result_count == 1 && actual->results[0].type == actual->type);
+    CHECK(
+        type.is_copy &&
+        (boolean || (type.kind == NL_TYPE_NOMINAL && type.field_count == 2)) &&
+        actual->parameter_type == actual->type && actual->result_count == 1 &&
+        actual->results[0].type == actual->type);
     const NLValueId id = actual->results[0].value;
-    NLSemanticValueView product;
-    CHECK(nl_semantic_value_view(c, id, &product) && product.field_count == 2 &&
-          product.type == actual->type && !product.domain);
+    NLSemanticValueView package;
+    CHECK(nl_semantic_value_view(c, id, &package) &&
+          package.field_count == type.field_count &&
+          package.type == actual->type && !package.domain);
     NLSemanticBindingView formal = {0};
     for (NLSymbolId s = 1; s <= bindings; ++s) {
         NLSemanticBindingView binding;
@@ -27,7 +31,7 @@ static bool inspect_actual(const NLSemanticContext *c,
     }
     NLSemanticPlaceView place;
     CHECK(nl_semantic_place_view(c, formal.place, &place) && !place.live &&
-          place.independent_root && place.implicit_local &&
+          place.independent_root && (boolean || place.implicit_local) &&
           place.type == actual->type);
     NLSemanticValueView original = {0};
     if (actual->kind == NL_CHECKED_IDENTIFIER) {
@@ -37,20 +41,28 @@ static bool inspect_actual(const NLSemanticContext *c,
               from.value != id && from.place != formal.place &&
               from.type == actual->type &&
               nl_semantic_value_view(c, from.value, &original) &&
-              original.field_count == product.field_count);
-    } else {
+              original.field_count == package.field_count);
+    } else if (!boolean) {
         CHECK(actual->kind == NL_CHECKED_AGGREGATE);
     }
+    if (boolean) {
+        CHECK(package.scalar_known && package.scalar_value <= 1);
+        if (original.type)
+            CHECK(original.scalar_known &&
+                  original.scalar_value == package.scalar_value);
+        printf("bool[%zu] %zu\n", index, package.scalar_value);
+        return true;
+    }
     printf("actual[%zu]", index);
-    for (size_t i = 0; i < product.field_count; ++i) {
+    for (size_t i = 0; i < package.field_count; ++i) {
         NLSemanticValueView value;
         NLAggregateField field;
         CHECK(nl_semantic_aggregate_field_view(c, formal.type, i, &field) &&
-              nl_semantic_value_view(c, product.fields[i], &value) &&
+              nl_semantic_value_view(c, package.fields[i], &value) &&
               value.type == field.type && value.scalar_known);
         if (original.field_count) {
             NLSemanticValueView old;
-            CHECK(original.fields[i] != product.fields[i] &&
+            CHECK(original.fields[i] != package.fields[i] &&
                   nl_semantic_value_view(c, original.fields[i], &old) &&
                   old.type == value.type && old.scalar_known &&
                   old.scalar_value == value.scalar_value);
