@@ -148,7 +148,7 @@ def check_negatives(folder, compiler):
         ("shadowed_producer", BASE.replace(PRODUCER, "    let byte = u8(1);\n" + PRODUCER), "P3-NOT-CALLABLE"),
         ("unavailable_u8", late_u8, "P3-UNKNOWN-BINDING"),
         ("byte_as_u8", BASE.replace("reserve: u8(29)", "reserve: octet"), "P5-FIELD-TYPE"),
-        ("late_byte", late_byte, "NOMINAL-BODY-PROFILE"),
+        ("late_byte", late_byte, "P3-UNKNOWN-CALLEE"),
         ("unavailable_byte_source", BASE.replace(PRODUCER, OCTET + RAW), "P3-UNKNOWN-BINDING"),
         ("unbound_exclusive_argument", unbound_type, "P3-UNKNOWN-TYPE"),
         ("unbound_contextual_rhs", MIDDLE_U8.replace("= second;", "= into_slot;"), "P3-UNKNOWN-BINDING"),

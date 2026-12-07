@@ -14,6 +14,7 @@ static bool nominal_c17_type(const NLSemanticContext *c, NLTypeId id,
     const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     if (nl_nominal_lookup(c, type->nominal_argument) != id ||
+        (type->nominal_argument == usize && !nl_nominal_usize_target(c)) ||
         type->view.kind != NL_TYPE_NOMINAL || !type->view.layout_known ||
         !type->view.is_copy || !type->view.is_discardable ||
         type->view.field_count != family->field_count ||
@@ -289,9 +290,14 @@ static bool emit_nominal_carrier(FILE *stream, const NLSemanticContext *c,
 {
     if (fputs("typedef struct { ", stream) < 0)
         return false;
-    for (size_t i = 0; i < count; ++i)
-        if (fprintf(stream, "%s f%zu; ", v1_c_scalar_type(c, fields[i]), i) < 0)
+    for (size_t i = 0; i < count; ++i) {
+        const bool nested =
+            c->types[fields[i] - 1].view.kind == NL_TYPE_NOMINAL;
+        if (nested ? fprintf(stream, "nl_type_%zu f%zu; ", fields[i], i) < 0
+                   : fprintf(stream, "%s f%zu; ",
+                             v1_c_scalar_type(c, fields[i]), i) < 0)
             return false;
+    }
     if (fprintf(stream,
                 "} nl_type_%zu;\n"
                 "_Static_assert(sizeof(nl_type_%zu) == %zu && "

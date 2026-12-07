@@ -6477,6 +6477,23 @@ static int compile_v0_to(const char *path, bool check_only,
         goto cleanup;
     }
 
+    if (check_only) {
+        bool product = context->nominal_family != NULL;
+        bool has_main = false;
+        for (NLTypeId i = 1; i <= context->type_count; ++i)
+            product |= nl_ordinary_copy_product_type(context, i);
+        for (size_t i = 0; i < context->function_count; ++i) {
+            const NLFunctionEntry *fn = &context->functions[i];
+            has_main |= fn->body && strcmp(fn->name, "main") == 0;
+        }
+        /* Registration already completed every definition using symbolic
+         * formals. A product library has no entry activation to replay. */
+        if (product && !has_main) {
+            result = 0;
+            goto cleanup;
+        }
+    }
+
     if (export_name != NULL) {
         selected = v0_export_function(context, export_name);
         if (!selected) {
@@ -6643,7 +6660,7 @@ static int compile_v0_to(const char *path, bool check_only,
                          .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
                          .entry_function = root_view ? root_view->function : 0,
                          .u8_export = export_name != NULL};
-    if (context->nominal_family) {
+    if (context->nominal_family && context->nominal_family->function) {
         if (!nominal_c17_main(entry, root, &program)) {
             result =
                 report_error("V1-BACKEND-UNSUPPORTED",

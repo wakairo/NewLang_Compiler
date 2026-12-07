@@ -1,4 +1,5 @@
-#include "semantic_internal.h"
+#include "fixed_field_internal.h"
+#include "function_body_internal.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -362,11 +363,31 @@ bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
         if (!nl_semantic_type_view(c, fields[i], &field))
             return false;
         if (field.kind == NL_TYPE_USIZE) {
-            const NLNominalUsizeTarget *target = nl_nominal_usize_target(c);
-            if (!target)
+            NLNominalUsizeTarget target;
+            if (c->nominal_family && c->nominal_family->usize_target.size) {
+                const NLNominalUsizeTarget *bound = nl_nominal_usize_target(c);
+                if (!bound)
+                    return false;
+                target = *bound;
+            } else if (!nl_nominal_prepare_usize_target(c, &target)) {
                 return false;
-            field.size = target->size;
-            field.alignment = target->alignment;
+            }
+            field.size = target.size;
+            field.alignment = target.alignment;
+            field.layout_known = true;
+        } else if (field.kind == NL_TYPE_BOOL) {
+            if (field.layout_known && (field.size != sizeof(bool) ||
+                                       field.alignment != _Alignof(bool)))
+                return false;
+            field.size = sizeof(bool);
+            field.alignment = _Alignof(bool);
+            field.layout_known = true;
+        } else if (field.kind == NL_TYPE_UNIT) {
+            /* C17 uses one octet for the unique stored unit value. */
+            if (field.layout_known && (field.size != 1 || field.alignment != 1))
+                return false;
+            field.size = 1;
+            field.alignment = 1;
             field.layout_known = true;
         }
         if (!field.layout_known || !field.size || !field.alignment ||
@@ -1147,11 +1168,10 @@ NLCheckStatus nl_semantic_bind_result(NLSemanticContext *c, const char *name,
     return status;
 }
 
-NLCheckStatus nl_semantic_register_function(NLSemanticContext *c,
-                                            const char *name,
-                                            const NLTypeId *parameters,
-                                            size_t count, NLTypeId result,
-                                            bool effects, bool dependencies)
+static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
+                                       const NLTypeId *parameters, size_t count,
+                                       NLTypeId result, bool effects,
+                                       bool dependencies, NLFunctionBody *body)
 {
     if (c == NULL || name == NULL || name[0] == 0 ||
         (count != 0 && parameters == NULL) || result == 0 ||
@@ -1166,7 +1186,8 @@ NLCheckStatus nl_semantic_register_function(NLSemanticContext *c,
     if (!nl_recursive_value_type(c, result))
         return NL_CHECK_SEMANTIC_ERROR;
     if (c->types[result - 1].view.field_count != 0 &&
-        c->types[result - 1].live_tail_target == 0) {
+        c->types[result - 1].live_tail_target == 0 &&
+        (!body || !nl_ordinary_copy_product_type(c, result))) {
         return NL_CHECK_SEMANTIC_UNSUPPORTED; /* no opaque aggregate result mint
                                                */
     }
@@ -1202,8 +1223,13 @@ NLCheckStatus nl_semantic_register_function(NLSemanticContext *c,
     }
     if (status == NL_CHECK_OK) {
         candidate->functions = storage;
+        if (body)
+            status = nl_body_retain(body);
+    }
+    if (status == NL_CHECK_OK) {
         candidate->functions[candidate->function_count++] =
             (NLFunctionEntry){.name = owned_name,
+                              .body = body,
                               .kind = NL_CHECKED_REGISTERED_CALL,
                               .parameters = params,
                               .count = count,
@@ -1217,10 +1243,33 @@ NLCheckStatus nl_semantic_register_function(NLSemanticContext *c,
     return finish_candidate(c, candidate, status);
 }
 
-NLCheckStatus nl_semantic_register_aggregate(NLSemanticContext *c,
-                                             const char *name,
-                                             const NLAggregateField *fields,
-                                             size_t count, NLTypeId *out)
+NLCheckStatus nl_semantic_register_function(NLSemanticContext *c,
+                                            const char *name,
+                                            const NLTypeId *parameters,
+                                            size_t count, NLTypeId result,
+                                            bool effects, bool dependencies)
+{
+    return register_function(c, name, parameters, count, result, effects,
+                             dependencies, NULL);
+}
+
+NLCheckStatus nl_sem_register_source_function(NLSemanticContext *c,
+                                              const char *name,
+                                              const NLTypeId *parameters,
+                                              size_t count, NLTypeId result,
+                                              NLFunctionBody *body)
+{
+    if (!body || !body->syntax || body->count != count ||
+        nl_syntax_tree_source(body->syntax) != body->source)
+        return NL_CHECK_INTERNAL_ERROR;
+    return register_function(c, name, parameters, count, result, false, false,
+                             body);
+}
+
+static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
+                                        const NLAggregateField *fields,
+                                        size_t count, bool product,
+                                        NLTypeId *out)
 {
     if (c == NULL || name == NULL || name[0] == 0 || fields == NULL ||
         out == NULL)
@@ -1239,10 +1288,11 @@ NLCheckStatus nl_semantic_register_aggregate(NLSemanticContext *c,
         if (c->types[fields[f].type - 1].incomplete)
             return NL_CHECK_SEMANTIC_ERROR;
         const NLSemanticTypeView t = c->types[fields[f].type - 1].view;
-        if (t.field_count != 0 || fields[f].type == 2 ||
-            (t.kind != NL_TYPE_NOMINAL && t.kind != NL_TYPE_BOOL &&
-             t.kind != NL_TYPE_BYTE && t.kind != NL_TYPE_U8 &&
-             t.kind != NL_TYPE_USIZE && t.kind != NL_TYPE_ADDR))
+        if (product ? !nl_ordinary_copy_member_type(c, fields[f].type)
+                    : (t.field_count != 0 || fields[f].type == 2 ||
+                       (t.kind != NL_TYPE_NOMINAL && t.kind != NL_TYPE_BOOL &&
+                        t.kind != NL_TYPE_BYTE && t.kind != NL_TYPE_U8 &&
+                        t.kind != NL_TYPE_USIZE && t.kind != NL_TYPE_ADDR)))
             return NL_CHECK_SEMANTIC_UNSUPPORTED;
         for (size_t j = 0; j < f; ++j)
             if (strcmp(fields[f].name, fields[j].name) == 0)
@@ -1265,10 +1315,37 @@ NLCheckStatus nl_semantic_register_aggregate(NLSemanticContext *c,
                 break;
         }
     }
+    if (status == NL_CHECK_OK && product) {
+        NLTypeEntry *entry = &candidate->types[id - 1];
+        NLNominalLayout layout;
+        if (!nl_nominal_layout(candidate, entry->field_types, count, &layout))
+            status = NL_CHECK_SEMANTIC_ERROR;
+        else {
+            entry->view.layout_known = true;
+            entry->view.size = layout.size;
+            entry->view.alignment = layout.alignment;
+        }
+    }
     status = finish_candidate(c, candidate, status);
     if (status == NL_CHECK_OK)
         *out = id;
     return status;
+}
+
+NLCheckStatus nl_semantic_register_aggregate(NLSemanticContext *c,
+                                             const char *name,
+                                             const NLAggregateField *fields,
+                                             size_t count, NLTypeId *out)
+{
+    return register_aggregate(c, name, fields, count, false, out);
+}
+
+NLCheckStatus nl_sem_register_copy_product(NLSemanticContext *c,
+                                           const char *name,
+                                           const NLAggregateField *fields,
+                                           size_t count, NLTypeId *out)
+{
+    return register_aggregate(c, name, fields, count, true, out);
 }
 
 bool nl_semantic_aggregate_field_view(const NLSemanticContext *c, NLTypeId type,

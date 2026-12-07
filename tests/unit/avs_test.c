@@ -54,7 +54,8 @@ static bool fields(const NLSemanticContext *c, NLTypeId type)
     NLSemanticTypeView shape;
     CHECK(nl_semantic_type_view(c, type, &shape));
     CHECK(shape.kind == NL_TYPE_NOMINAL && shape.field_count == 2 &&
-          shape.is_copy && shape.is_discardable && !shape.layout_known);
+          shape.is_copy && shape.is_discardable && shape.layout_known &&
+          shape.size == 2 && shape.alignment == 1);
     NLAggregateField f;
     CHECK(nl_semantic_aggregate_field_view(c, type, 0, &f));
     CHECK(strcmp(f.name, "left") == 0 &&
@@ -84,27 +85,24 @@ static bool parser(void)
           NL_SYNTAX_FUNCTION);
     nl_syntax_tree_destroy(tree);
     nl_source_destroy(source);
-    /* These are implementation-profile fences, not decisions about general
-     * declaration validity, ordering, recursion or other scalar families. */
-    const char *outside[] = {
+    /* These exact formerly fenced declarations are ordinary products. */
+    const char *ordinary[] = {
         "struct Pair{left:bool,right:u8}fn main()->unit{unit}",
         "struct Pair{left:u8,right:u8,third:u8}fn main()->unit{unit}",
         "fn main()->unit{unit}struct Pair{left:u8,right:u8}",
         ("struct Pair{left:u8,right:u8}struct Other{a:u8,b:u8}fn "
          "main()->unit{unit}")};
-    for (size_t i = 0; i < sizeof(outside) / sizeof(outside[0]); ++i) {
+    for (size_t i = 0; i < sizeof(ordinary) / sizeof(ordinary[0]); ++i) {
         source = NULL;
-        CHECK(nl_source_create(outside[i], strlen(outside[i]), "avs-profile",
-                               &source) == NL_SOURCE_OK);
+        CHECK(nl_source_create(ordinary[i], strlen(ordinary[i]),
+                               "product-profile", &source) == NL_SOURCE_OK);
         NLParser *p = NULL;
         CHECK(nl_parser_create(source, &p) == NL_PARSE_OK);
         for (size_t repeat = 0; repeat < 2; ++repeat) {
             tree = NULL;
-            NLParseDiagnostic d = {0};
-            CHECK(nl_parser_parse_function_unit(p, &tree, &d) ==
-                  NL_PARSE_SYNTAX_UNSUPPORTED);
-            CHECK(tree == NULL &&
-                  strcmp(d.diagnostic.code, "AVS-DECL-PROFILE") == 0);
+            CHECK(nl_parser_parse_function_unit(p, &tree, NULL) == NL_PARSE_OK);
+            CHECK(tree != NULL);
+            nl_syntax_tree_destroy(tree);
         }
         nl_parser_destroy(p);
         nl_source_destroy(source);

@@ -62,6 +62,7 @@ typedef struct CustodyParent {
     const NLFunctionBody *issued_body_owner;
     size_t issued_node_count, issued_node_capacity;
     NLCheckedNodeId issued_root;
+    NLSymbolId exact_formal_base; /* checked at BODY entry before any Change */
     bool nodes_sealed;
     unsigned char *issued_state; /* same result receipt, CHECK-issued bytes */
     size_t issued_state_size;
@@ -109,6 +110,21 @@ nl_h_custody_observe_body(const NLCheckedFragment *parent, NLCheckedNodeId call)
             e->site == call && custody_parent(o, e->child))
             return e->child;
     return NULL;
+}
+void nl_h_custody_record_exact_formals(NLCheckedFragment *body,
+                                       NLSymbolId first)
+{
+    CustodyParent *p = body ? custody_parent(body->h_origin, body) : NULL;
+    if (p && body->body_owner && !p->nodes_sealed && !p->exact_formal_base)
+        p->exact_formal_base = first;
+}
+NLSymbolId nl_h_custody_exact_formals(const NLCheckedFragment *parent,
+                                      NLCheckedNodeId call)
+{
+    const NLCheckedFragment *body = nl_h_custody_observe_body(parent, call);
+    const CustodyParent *p =
+        body ? custody_parent(parent->h_origin, body) : NULL;
+    return p ? p->exact_formal_base : 0;
 }
 NLCheckStatus nl_h_custody_attach(NLCheckedFragment *parent,
                                   NLCheckedFragment *child)

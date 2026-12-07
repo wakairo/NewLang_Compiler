@@ -50,23 +50,54 @@ bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
     return true;
 }
 
+static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
+{
+    return kind == NL_TYPE_U8 || kind == NL_TYPE_BYTE ||
+           kind == NL_TYPE_USIZE || kind == NL_TYPE_BOOL ||
+           kind == NL_TYPE_UNIT;
+}
+
 bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (type == 0 || type > c->type_count)
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
-    /* Draft17.33 bounded two-u8 nominal source eligibility: source metadata,
-     * never a type-name/field-spelling whitelist or raw C offset authority.
-     */
-    if (t->incomplete || t->recursive_header ||
-        t->view.kind != NL_TYPE_NOMINAL || t->view.field_count != 2 ||
-        !t->view.is_copy || !t->view.is_discardable)
+    if (t->incomplete || t->recursive_header || t->allocated_target ||
+        t->one_backing_target || t->live_tail_target ||
+        t->view.kind != NL_TYPE_NOMINAL || !t->view.field_count ||
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS || !t->view.is_copy ||
+        !t->view.is_discardable)
         return false;
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    return !t->nominal_family && t->field_types[0] == u8 &&
-           t->field_types[1] == u8 && t->field_names[0] != NULL &&
-           t->field_names[1] != NULL &&
-           strcmp(t->field_names[0], t->field_names[1]) != 0;
+    if (t->nominal_family && !nl_nominal_instance(c, type))
+        return false;
+    if (!t->view.layout_known) {
+        /* Old H+T and the public two-octet type registration remain valid. */
+        const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+        if (t->nominal_family || t->view.field_count != 2 ||
+            t->field_types[0] != u8 || t->field_types[1] != u8)
+            return false;
+    }
+    for (size_t i = 0; i < t->view.field_count; ++i) {
+        const NLTypeId member = t->field_types[i];
+        if (!t->field_names[i] || !member || member >= type)
+            return false;
+        const NLTypeEntry *m = &c->types[member - 1];
+        if (!m->view.is_copy || !m->view.is_discardable ||
+            !(ordinary_copy_scalar(m->view.kind) ||
+              (m->view.kind == NL_TYPE_NOMINAL && m->view.layout_known &&
+               m->view.field_count && !m->incomplete && !m->recursive_header)))
+            return false;
+    }
+    return true;
+}
+
+bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
+{
+    NLSemanticTypeView t;
+    return nl_semantic_type_view(c, type, &t) && t.is_copy &&
+           t.is_discardable &&
+           (ordinary_copy_scalar(t.kind) ||
+            (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
