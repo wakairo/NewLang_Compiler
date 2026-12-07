@@ -49,10 +49,8 @@ bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
     return true;
 }
 
-bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
+bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
 {
-    if (nl_recursive_local_type(c, type) || nl_array4_type(c, type))
-        return true;
     if (type == 0 || type > c->type_count)
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
@@ -68,6 +66,12 @@ bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
            t->field_types[1] == u8 && t->field_names[0] != NULL &&
            t->field_names[1] != NULL &&
            strcmp(t->field_names[0], t->field_names[1]) != 0;
+}
+
+bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_recursive_local_type(c, type) || nl_array4_type(c, type) ||
+           nl_ordinary_copy_product_type(c, type);
 }
 
 NLCheckStatus nl_fixed_attach(NLSemanticContext *c, NLPlaceId root)

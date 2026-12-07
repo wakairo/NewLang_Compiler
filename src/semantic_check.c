@@ -4519,6 +4519,23 @@ static bool aggregate_fields(Check *check, NLTypeId type,
     return true;
 }
 
+static NLValueId receive_aggregate_members(Check *check,
+                                           NLSemanticValueView package,
+                                           NLSourceSpan span)
+{
+    const NLValueId value = new_value(check, package, span);
+    if (value == 0)
+        return 0;
+    NLSemanticContext *c = check->context;
+    for (size_t i = 0; i < package.field_count; ++i) {
+        NLSemanticValueView *member = &c->values[package.fields[i] - 1];
+        member->carrier = NL_CARRIER_AGGREGATE;
+        member->aggregate_owner = value;
+        member->owner_place = 0;
+    }
+    return value;
+}
+
 static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
 {
     const NLTypeId type = aggregate_type(check, syntax);
@@ -4624,14 +4641,10 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
         if (check->status != NL_CHECK_OK)
             return 0;
     }
-    const NLValueId value = new_value(check, package, syntax->span);
+    const NLValueId value =
+        receive_aggregate_members(check, package, syntax->span);
     if (value == 0)
         return 0;
-    for (size_t f = 0; f < package.field_count; ++f) {
-        c->values[package.fields[f] - 1].carrier = NL_CARRIER_AGGREGATE;
-        c->values[package.fields[f] - 1].aggregate_owner = value;
-        c->values[package.fields[f] - 1].owner_place = 0;
-    }
     view(check, id)->result_count = 1;
     view(check, id)->results[0] = (NLCheckedResult){type, value};
     return id;
@@ -5568,6 +5581,16 @@ static bool readonly_local_body(const NLFunctionEntry *fn,
     return originals == 1;
 }
 
+/* Use the existing outer result-world seal for the actual graph, including
+ * nested calls. Definition-only checking has no caller world to retain. */
+static void retain_entry_world(const Check *caller, bool *result_world)
+{
+    for (const Check *frame = caller; frame; frame = frame->caller)
+        if (frame->result_world)
+            result_world = frame->result_world;
+    *result_world = true;
+}
+
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -5715,6 +5738,12 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                                        value, binding_floor, &symbol),
                   (NLSourceSpan){0}))
             goto failure;
+        if (nl_ordinary_copy_product_type(c, argument.type)) {
+            c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
+                true;
+            if (!body.definition)
+                retain_entry_world(caller, &result_world);
+        }
         if (i < 2)
             copy_parameters[i] = symbol;
         if (i == 0 && (readonly_current_body(function, c) || local_copy)) {
@@ -13489,6 +13518,8 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
 {
     if (body_plain_type(c, type))
         return true;
+    if (parameter && nl_ordinary_copy_product_type(c, type))
+        return true;
     const NLSemanticTypeView t = c->types[type - 1].view;
     if (t.kind == NL_TYPE_SUM) {
         for (size_t i = 0; i < t.variant_count; ++i) {
@@ -13656,7 +13687,23 @@ static bool check_definition(Check *registration, size_t function_id)
                     goto failure;
             }
         }
-        values[i] = new_value(&definition, value, span);
+        if (nl_ordinary_copy_product_type(c, type)) {
+            /* A complete hypothetical formal is needed to check its body.
+             * No member value or placement is taken from an actual caller. */
+            value.field_count = t.field_count;
+            for (size_t j = 0; j < t.field_count; ++j) {
+                value.fields[j] =
+                    new_value(&definition,
+                              (NLSemanticValueView){
+                                  .type = c->types[type - 1].field_types[j]},
+                              span);
+                if (value.fields[j] == 0)
+                    goto failure;
+            }
+            values[i] = receive_aggregate_members(&definition, value, span);
+        } else {
+            values[i] = new_value(&definition, value, span);
+        }
         if (values[i] != 0 && value.sum_payload != 0) {
             c->values[value.sum_payload - 1].carrier = NL_CARRIER_SUM;
             c->values[value.sum_payload - 1].sum_owner = values[i];
@@ -13674,6 +13721,9 @@ static bool check_definition(Check *registration, size_t function_id)
                                        values[i], 0, &symbol),
                   span))
             goto failure;
+        if (nl_ordinary_copy_product_type(c, function.parameters[i]))
+            c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
+                true;
         if (i == 0 && readonly_current_body(&function, c)) {
             definition.readonly_u8_parameter = symbol;
             definition.readonly_binding = c->bindings[symbol - 1].view;
