@@ -2,7 +2,9 @@
 import hashlib
 from pathlib import Path
 
-from run import positive
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2143"))
+from scalar_native import positive
 
 
 def qualify_two_bools(compiler, compilers, case, source):

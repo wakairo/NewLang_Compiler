@@ -1,4 +1,4 @@
-"""Frozen real sources, public return receipts and separate passive C observations."""
+"""Scoped field branches, actual Return and failure containment."""
 import hashlib
 import json
 from pathlib import Path
@@ -119,27 +119,92 @@ def one(compiler,probe,cc,sanitizer,source,oracle):
     return {'source':str(source),'sha256':hashlib.sha256(Path(source).read_bytes()).hexdigest(),'check':0,'C17':0,'C_sha256':hashlib.sha256(emitted.stdout).hexdigest(),'public':evidence,'native':rows,'sanitizer':sanitizer}
 
 
-def main():
-    compiler,probe,cc,sanitizer,directory=sys.argv[1:];folder=Path(directory)
-    manifest=json.loads((folder/'freeze.json').read_text());baseline=json.loads((folder/'evidence/baseline.json').read_text());rows=[]
-    for name,oracle in manifest['positive'].items():
-        source=folder/(name+'.nl');require(hashlib.sha256(source.read_bytes()).hexdigest()==oracle['sha256'],'frozen positive')
-        rows.append(one(compiler,probe,cc,sanitizer,source,oracle))
-    for name,oracle in manifest['negative'].items():
-        source=folder/(name+'.nl');require(hashlib.sha256(source.read_bytes()).hexdigest()==oracle['sha256'],'frozen negative')
-        old=next(row for path,row in baseline.items() if Path(path).name==source.name)['check']
-        diagnostic=old['diagnostic'].split('error(',1)[1].split(':',1)[0]
-        for flags in [['--check'],[]]:
-            r=run([compiler,*flags,source]);require(r.returncode==old['exit'] and not r.stdout and diagnostic.encode() in r.stderr,r)
-        rollback=run([Path(compiler).parent/'p718_gate_test','reject',source])
-        require(rollback.returncode==0 and b'rollback=PASS artifact=NULL' in rollback.stdout,rollback)
-        with tempfile.TemporaryDirectory() as tmp:
-            out=Path(tmp)/'preserved.c';out.write_bytes(b'KEEP\n');r=run([compiler,'--emit-c17-to',out,source])
-            require(r.returncode==old['exit'] and not r.stdout and out.read_bytes()==b'KEEP\n',r)
-    old=folder.parent/'p713/sole_normal.nl'
-    require(hashlib.sha256(old.read_bytes()).hexdigest()=='f3bc52b1631e791351c6324a51285f20bb79472a78040f4dfa817e955364ec2b','original P713 source')
-    rows.append(one(compiler,probe,cc,sanitizer,old,{'normal_arm':1,'taken':0,'index':1,'initial':[42,111],'normal_post':[42,17],'old':111,'terminal_store':None}))
-    print(json.dumps(rows,sort_keys=True))
+
+TESTS = Path(__file__).resolve().parents[1]
 
 
-if __name__=='__main__':main()
+def reject(compiler, source, checked_status, diagnostic):
+    for flags, status in ((["--check"], checked_status), ([], checked_status or 4)):
+        result = run([compiler, *flags, source])
+        require(result.returncode == status and not result.stdout, result)
+        if status:
+            require(diagnostic in result.stderr, result)
+        else:
+            require(not result.stderr, result)
+    with tempfile.TemporaryDirectory() as tmp:
+        target = Path(tmp) / "existing.c"
+        sentinel = b"UNCHANGED\n"
+        target.write_bytes(sentinel)
+        before = target.stat()
+        for destination in (target, Path(tmp) / "absent.c"):
+            result = run([compiler, "--emit-c17-to", destination, source])
+            require(result.returncode == (checked_status or 4) and
+                    not result.stdout and diagnostic in result.stderr, result)
+        after = target.stat()
+        require(target.read_bytes() == sentinel and
+                (before.st_ino, before.st_mtime_ns) ==
+                (after.st_ino, after.st_mtime_ns) and
+                list(Path(tmp).iterdir()) == [target], "output was changed")
+
+
+def check_source(source, digest):
+    require(hashlib.sha256(source.read_bytes()).hexdigest() == digest, source)
+
+
+def field_returns(compiler, probe, cc, sanitizer):
+    folder = TESTS / "p718"
+    manifest = json.loads((folder / "freeze.json").read_text())
+    baseline = json.loads((folder / "evidence/baseline.json").read_text())
+    original_results = {Path(path).stem: row["check"] for path, row in baseline.items()}
+    rows = []
+    for name, oracle in manifest["positive"].items():
+        source = folder / (name + ".nl")
+        check_source(source, oracle["sha256"])
+        rows.append(one(compiler, probe, cc, sanitizer, source, oracle))
+    for name, oracle in manifest["negative"].items():
+        source = folder / (name + ".nl")
+        check_source(source, oracle["sha256"])
+        original = original_results[name]
+        diagnostic = original["diagnostic"].split("error(", 1)[1].split(":", 1)[0]
+        reject(compiler, source, original["exit"], diagnostic.encode())
+        rollback = run([Path(compiler).parent / "p718_gate_test", "reject", source])
+        require(rollback.returncode == 0 and
+                b"rollback=PASS artifact=NULL" in rollback.stdout, rollback)
+    old = TESTS / "p713/sole_normal.nl"
+    check_source(old, "f3bc52b1631e791351c6324a51285f20bb79472a78040f4dfa817e955364ec2b")
+    rows.append(one(compiler, probe, cc, sanitizer, old, {
+        "normal_arm": 1, "taken": 0, "index": 1, "initial": [42, 111],
+        "normal_post": [42, 17], "old": 111, "terminal_store": None,
+    }))
+    return rows
+
+
+def terminal_tail_containment(compiler, probe, cc, sanitizer):
+    folder = TESTS / "p2099"
+    freeze = json.loads((folder / "freeze.json").read_text())
+    rows = []
+    rejects = 0
+    for name, case in freeze.items():
+        source = folder / (name + ".nl")
+        check_source(source, case["source_sha256"])
+        if case["form"] == "unrendered":
+            reject(compiler, source, 0, b"V1-BACKEND-UNSUPPORTED")
+            rejects += 1
+        else:
+            rows.append(one(compiler, probe, cc, sanitizer, source, {
+                "normal_arm": case["normal_arm"], "taken": case["taken"],
+                "index": 0, "old": 43, "normal_post": [173, 219],
+                "initial": [43, 219], "terminal_store": None,
+            }))
+    require((len(rows), rejects) == (8, 4), "terminal-tail coverage drift")
+    return rows
+
+
+def main(compiler, probe, cc, sanitizer):
+    rows = field_returns(compiler, probe, cc, sanitizer)
+    rows += terminal_tail_containment(compiler, probe, cc, sanitizer)
+    print(json.dumps(rows, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
