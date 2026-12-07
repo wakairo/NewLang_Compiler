@@ -44,6 +44,11 @@ bool nl_h_custody_result_world_present(const NLCheckedFragment *parent,
  * live COMMITTED BODY; current world/view integrity is not authenticated. */
 const NLCheckedFragment *nl_h_custody_observe_body(const NLCheckedFragment *,
                                                    NLCheckedNodeId);
+/* Record exact positional binding at CHECK BODY entry. Consumers validate
+ * the owning call and sealed world before using a binding after Change. */
+void nl_h_custody_record_exact_formals(NLCheckedFragment *, NLSymbolId);
+NLSymbolId nl_h_custody_exact_formals(const NLCheckedFragment *,
+                                      NLCheckedNodeId);
 bool nl_h_custody_validate(const NLCheckedFragment *root);
 /* Only the unpublished CHECK transaction may validate its commit candidate.
  * Published validation always follows the canonical recorded world. */

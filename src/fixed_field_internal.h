@@ -3,6 +3,10 @@
 
 #include "newlang/semantic.h"
 
+NLCheckStatus nl_sem_register_copy_product(NLSemanticContext *, const char *,
+                                           const NLAggregateField *, size_t,
+                                           NLTypeId *);
+bool nl_ordinary_copy_member_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_product_type(const NLSemanticContext *, NLTypeId);
 
 #endif

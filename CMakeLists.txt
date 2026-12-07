@@ -228,6 +228,24 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:p2150_owned>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2150_product_formal_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2150/source/positional.nl")
+    add_executable(p2155_owned tests/p2155/owned.c)
+    target_link_libraries(p2155_owned PRIVATE newlang_semantic)
+    add_test(NAME p2155_product_result_and_change.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/run.py"
+        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p2155_owned>"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2155_product_result_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/result-and-replace.nl")
+    add_test(NAME p2155_applied_product_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/applied-call.nl")
+    add_executable(p2155_places tests/p2155/places.c)
+    target_include_directories(p2155_places PRIVATE src)
+    target_link_libraries(p2155_places PRIVATE newlang_semantic)
+    target_link_options(p2155_places PRIVATE -Wl,--wrap=nl_fixed_change)
+    add_test(NAME p2155_nested_place_state.unit COMMAND p2155_places
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/descendant-replace.nl")
+    add_test(NAME p2155_nested_product_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/descendant-replace.nl")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -584,7 +602,7 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(r675_public_probe tests/r675/public_probe.c)
     target_link_libraries(r675_public_probe PRIVATE newlang_semantic newlang_parser)
     add_test(NAME r675_blind_source_owned_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/r675/blind_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/r675_current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:r675_public_probe>"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     # R675 calibrated observability: status visible with normal nonverbose CTest.
@@ -599,11 +617,13 @@ include(tests/p1455/CMakeLists.txt)
         negative_escape negative_replace_type)
         if(r675_negative STREQUAL "negative_decl_type")
             set(r675_negative_test_name "r675_negative_decl_type_source_profile.integration")
+            set(r675_runner "p2155/r675_current.py")
         else()
             set(r675_negative_test_name "r675_${r675_negative}_semantic.integration")
+            set(r675_runner "r675/blind_test.py")
         endif()
         add_test(NAME ${r675_negative_test_name}
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/r675/blind_test.py"
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/${r675_runner}"
             "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:r675_public_probe>"
             "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${r675_negative}")
     endforeach()
@@ -1935,7 +1955,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/sources/03_inline_index0.nl"
         0 93 167 12)
     add_test(NAME p1092_source_boundaries.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1098/p1092_forward.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/p1092_current.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME p1045_two_original_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1055/p1045_forward.py" "$<TARGET_FILE:newlangc>"

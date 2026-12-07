@@ -70,7 +70,7 @@ def main(compiler, owned, host, sanitizer):
             ("unused-bad-field", "FIELD-UNKNOWN-FIELD"),
             ("bad-scalar-actual", "P3-TYPE-MISMATCH"),
             ("bad-bool-actual", "P3-TYPE-MISMATCH"),
-            ("different-nominal", "AVS-DECL-PROFILE"),
+            ("different-nominal", "P3-TYPE-MISMATCH"),
         ):
             folder = root / name
             folder.mkdir()

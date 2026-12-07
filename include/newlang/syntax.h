@@ -35,8 +35,7 @@ typedef enum {
     NL_SYNTAX_CONTINUE,
     NL_SYNTAX_BREAK,
     NL_SYNTAX_U8_LITERAL, /* V1 positive decimal profile only */
-    NL_SYNTAX_AVS_STRUCT, /* bounded D2 declaration, not general struct syntax
-                           */
+    NL_SYNTAX_AVS_STRUCT, /* ordinary nominal product declaration */
     NL_SYNTAX_LOCAL_READ_LOAN,
     NL_SYNTAX_LOCAL_WRITE_LOAN, /* Draft 17.19 bounded direct-local u8 write */
     NL_SYNTAX_RECURSIVE_STRUCT, /* avs_struct union; exact Option<ptr<H>>,u8 */
@@ -60,7 +59,8 @@ typedef enum {
     NL_SYNTAX_USIZE_MULTIPLICATION, /* one flat * of quantity atoms */
     NL_SYNTAX_ADDR_INEQUALITY, /* flat !=; operand types select comparison */
     NL_SYNTAX_USIZE_ORDERING,  /* flat <=, >, >=; data.equality atoms */
-    NL_SYNTAX_NOMINAL_FAMILY   /* avs_struct union with scoped formals */
+    NL_SYNTAX_NOMINAL_FAMILY,  /* avs_struct union with scoped formals */
+    NL_SYNTAX_TYPE_APPLICATION /* aggregate union, explicit type arguments */
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */

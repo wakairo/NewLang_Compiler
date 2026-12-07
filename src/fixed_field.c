@@ -50,23 +50,54 @@ bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
     return true;
 }
 
+static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
+{
+    return kind == NL_TYPE_U8 || kind == NL_TYPE_BYTE ||
+           kind == NL_TYPE_USIZE || kind == NL_TYPE_BOOL ||
+           kind == NL_TYPE_UNIT;
+}
+
 bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (type == 0 || type > c->type_count)
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
-    /* Draft17.33 bounded two-u8 nominal source eligibility: source metadata,
-     * never a type-name/field-spelling whitelist or raw C offset authority.
-     */
-    if (t->incomplete || t->recursive_header ||
-        t->view.kind != NL_TYPE_NOMINAL || t->view.field_count != 2 ||
-        !t->view.is_copy || !t->view.is_discardable)
+    if (t->incomplete || t->recursive_header || t->allocated_target ||
+        t->one_backing_target || t->live_tail_target ||
+        t->view.kind != NL_TYPE_NOMINAL || !t->view.field_count ||
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS || !t->view.is_copy ||
+        !t->view.is_discardable)
         return false;
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    return !t->nominal_family && t->field_types[0] == u8 &&
-           t->field_types[1] == u8 && t->field_names[0] != NULL &&
-           t->field_names[1] != NULL &&
-           strcmp(t->field_names[0], t->field_names[1]) != 0;
+    if (t->nominal_family && !nl_nominal_instance(c, type))
+        return false;
+    if (!t->view.layout_known) {
+        /* Old H+T and the public two-octet type registration remain valid. */
+        const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+        if (t->nominal_family || t->view.field_count != 2 ||
+            t->field_types[0] != u8 || t->field_types[1] != u8)
+            return false;
+    }
+    for (size_t i = 0; i < t->view.field_count; ++i) {
+        const NLTypeId member = t->field_types[i];
+        if (!t->field_names[i] || !member || member >= type)
+            return false;
+        const NLTypeEntry *m = &c->types[member - 1];
+        if (!m->view.is_copy || !m->view.is_discardable ||
+            !(ordinary_copy_scalar(m->view.kind) ||
+              (m->view.kind == NL_TYPE_NOMINAL && m->view.layout_known &&
+               m->view.field_count && !m->incomplete && !m->recursive_header)))
+            return false;
+    }
+    return true;
+}
+
+bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
+{
+    NLSemanticTypeView t;
+    return nl_semantic_type_view(c, type, &t) && t.is_copy &&
+           t.is_discardable &&
+           (ordinary_copy_scalar(t.kind) ||
+            (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
@@ -75,20 +106,33 @@ bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
            nl_ordinary_copy_product_type(c, type);
 }
 
-NLCheckStatus nl_fixed_attach(NLSemanticContext *c, NLPlaceId root)
+static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
+                                  size_t depth)
 {
     const NLSemanticPlaceView p = c->places[root - 1];
     if (!nl_fixed_type(c, p.type) && !nl_nominal_instance(c, p.type))
         return NL_CHECK_OK;
+    if (depth == NL_SEMANTIC_MAX_DEPTH)
+        return NL_CHECK_RESOURCE_LIMIT;
+    if (!p.current_value || p.current_value > c->value_count)
+        return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticValueView v = c->values[p.current_value - 1];
-    if (v.field_count != c->types[p.type - 1].view.field_count ||
+    if (v.type != p.type ||
+        v.field_count != c->types[p.type - 1].view.field_count ||
         p.fixed_field_count != 0)
         return NL_CHECK_INTERNAL_ERROR;
     for (size_t i = 0; i < v.field_count; ++i) {
+        const NLTypeId type = c->types[p.type - 1].field_types[i];
+        const NLValueId value = v.fields[i];
+        if (!value || value > c->value_count)
+            return NL_CHECK_INTERNAL_ERROR;
+        const NLSemanticValueView member = c->values[value - 1];
+        if (member.type != type || member.carrier != NL_CARRIER_AGGREGATE ||
+            member.aggregate_owner != p.current_value || member.owner_place)
+            return NL_CHECK_INTERNAL_ERROR;
         NLPlaceId child;
         NLCheckStatus s =
-            nl_sem_new_place(c, c->types[p.type - 1].field_types[i],
-                             p.governing_domain, false, 0, &child);
+            nl_sem_new_place(c, type, p.governing_domain, false, 0, &child);
         if (s != NL_CHECK_OK)
             return s;
         if (c->last_incarnation == SIZE_MAX)
@@ -98,28 +142,37 @@ NLCheckStatus nl_fixed_attach(NLSemanticContext *c, NLPlaceId root)
         if (s != NL_CHECK_OK)
             return s;
         c->places[child - 1] =
-            (NLSemanticPlaceView){.type = c->types[p.type - 1].field_types[i],
+            (NLSemanticPlaceView){.type = type,
                                   .live = true,
                                   .governing_domain = p.governing_domain,
                                   .incarnation = ++c->last_incarnation,
                                   .current_fact = fact,
-                                  .current_value = v.fields[i],
+                                  .current_value = value,
                                   .parent_aggregate = root,
                                   .parent_incarnation = p.incarnation,
                                   .parent_field_index = i};
         c->places[root - 1].fixed_fields[i] = child;
         ++c->places[root - 1].fixed_field_count;
-        s = nl_sum_attach(c, child);
+        s = nl_ordinary_copy_product_type(c, type)
+                ? attach_fixed(c, child, depth + 1)
+                : nl_sum_attach(c, child);
         if (s != NL_CHECK_OK)
             return s;
     }
     return NL_CHECK_OK;
 }
 
+NLCheckStatus nl_fixed_attach(NLSemanticContext *c, NLPlaceId root)
+{
+    return attach_fixed(c, root, 0);
+}
+
 void nl_fixed_detach(NLSemanticContext *c, NLPlaceId root)
 {
     for (size_t i = 0; i < c->places[root - 1].fixed_field_count; ++i) {
         const NLPlaceId id = c->places[root - 1].fixed_fields[i];
+        if (c->places[id - 1].fixed_field_count)
+            nl_fixed_detach(c, id);
         nl_sum_detach(c, id);
         c->places[id - 1].live = false;
         c->places[id - 1].current_value = 0;
@@ -153,18 +206,24 @@ bool nl_fixed_overlap(const NLSemanticContext *c, NLPlaceId a, NLPlaceId b)
 }
 bool nl_fixed_live(const NLSemanticContext *c, NLPlaceId id)
 {
-    if (id == 0 || id > c->place_count || !c->places[id - 1].live)
-        return false;
-    const NLSemanticPlaceView p = c->places[id - 1];
-    if (p.parent_aggregate == 0)
-        return true;
-    const NLPlaceId root = p.parent_aggregate;
-    if (root > c->place_count)
-        return false;
-    const NLSemanticPlaceView r = c->places[root - 1];
-    return r.live && r.incarnation == p.parent_incarnation &&
-           p.parent_field_index < r.fixed_field_count &&
-           r.fixed_fields[p.parent_field_index] == id;
+    for (size_t depth = 0; depth <= NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (!id || id > c->place_count || !c->places[id - 1].live)
+            return false;
+        const NLSemanticPlaceView *p = &c->places[id - 1];
+        const NLPlaceId owner = p->parent_aggregate;
+        if (!owner)
+            return true;
+        if (owner > c->place_count ||
+            p->parent_field_index >= NL_SEMANTIC_MAX_FIELDS)
+            return false;
+        const NLSemanticPlaceView *r = &c->places[owner - 1];
+        if (r->incarnation != p->parent_incarnation ||
+            p->parent_field_index >= r->fixed_field_count ||
+            r->fixed_fields[p->parent_field_index] != id)
+            return false;
+        id = owner;
+    }
+    return false;
 }
 
 NLCheckStatus nl_fixed_dependencies(const NLSemanticContext *c)
@@ -242,15 +301,58 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
     return NL_CHECK_OK;
 }
 
+/* A product replacement changes all fixed descendants of that child. The
+ * places and incarnations belong to the destination, the packages to the
+ * incoming value. The caller owns the transaction if a fact cannot be issued.
+ */
+static NLCheckStatus refresh_fixed_descendants(NLSemanticContext *c,
+                                               NLPlaceId root)
+{
+    const NLSemanticPlaceView *p = &c->places[root - 1];
+    const NLSemanticValueView *v = &c->values[p->current_value - 1];
+    if (v->type != p->type || v->field_count != p->fixed_field_count)
+        return NL_CHECK_INTERNAL_ERROR;
+    for (size_t i = 0; i < v->field_count; ++i) {
+        const NLPlaceId child = p->fixed_fields[i];
+        const NLValueId value = v->fields[i];
+        NLSemanticPlaceView *member = &c->places[child - 1];
+        if (!value || value > c->value_count ||
+            c->values[value - 1].type != member->type)
+            return NL_CHECK_INTERNAL_ERROR;
+        NLCheckStatus s = nl_sem_fresh_fact(c, &member->current_fact);
+        if (s != NL_CHECK_OK)
+            return s;
+        member->current_value = value;
+        if (member->fixed_field_count) {
+            s = refresh_fixed_descendants(c, child);
+            if (s != NL_CHECK_OK)
+                return s;
+        }
+    }
+    return NL_CHECK_OK;
+}
+
 NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
                               NLValueId incoming, bool discard)
 {
+    if (!nl_fixed_live(c, child))
+        return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticPlaceView p = c->places[child - 1];
     const NLPlaceId root = p.parent_aggregate;
-    if (!nl_fixed_live(c, child) || root == 0 || incoming == 0 ||
-        incoming > c->value_count ||
-        c->values[incoming - 1].carrier != NL_CARRIER_LOOSE)
+    if (!root || !incoming || incoming > c->value_count ||
+        c->values[incoming - 1].carrier != NL_CARRIER_LOOSE ||
+        c->values[incoming - 1].type != p.type)
         return NL_CHECK_INTERNAL_ERROR;
+    /* Only a direct child of the source root can be a Change target in this
+     * route. A deeper write would also need to rebuild ancestor packages. */
+    if (c->places[root - 1].parent_aggregate)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    const bool product = nl_ordinary_copy_product_type(c, p.type);
+    if (product) {
+        const NLCheckStatus status = nl_fixed_validate(c);
+        if (status != NL_CHECK_OK)
+            return status;
+    }
     const NLValueId old = c->places[root - 1].current_value;
     NLSemanticValueView next = c->values[old - 1];
     next.fields[p.parent_field_index] = incoming;
@@ -286,6 +388,10 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
     c->places[root - 1].current_fact = rf;
     c->places[child - 1].current_value = incoming;
     c->places[child - 1].current_fact = cf;
+    if (product) {
+        s = refresh_fixed_descendants(c, child);
+        return s == NL_CHECK_OK ? nl_fixed_validate(c) : s;
+    }
     return nl_sum_attach(c, child);
 }
 
@@ -314,16 +420,22 @@ NLCheckStatus nl_fixed_validate(const NLSemanticContext *c)
     }
     for (size_t i = 0; i < c->place_count; ++i) {
         const NLSemanticPlaceView p = c->places[i];
-        if (p.live && (p.type == 0 || p.type > c->type_count ||
-                       p.fixed_field_count > NL_SEMANTIC_MAX_FIELDS))
+        if (!p.live)
+            continue;
+        if (p.type == 0 || p.type > c->type_count ||
+            p.fixed_field_count > NL_SEMANTIC_MAX_FIELDS)
             return NL_CHECK_INTERNAL_ERROR;
-        if (p.live &&
-            (nl_fixed_type(c, p.type) || nl_nominal_instance(c, p.type)) &&
+        if ((nl_fixed_type(c, p.type) || nl_nominal_instance(c, p.type)) &&
             p.fixed_field_count != c->types[p.type - 1].view.field_count)
             return NL_CHECK_INTERNAL_ERROR;
+        for (size_t f = 0; f < p.fixed_field_count; ++f) {
+            const NLPlaceId id = p.fixed_fields[f];
+            if (!id || id > c->place_count || !c->places[id - 1].live ||
+                c->places[id - 1].parent_aggregate != i + 1 ||
+                c->places[id - 1].parent_field_index != f)
+                return NL_CHECK_INTERNAL_ERROR;
+        }
         if (p.parent_aggregate == 0)
-            continue;
-        if (!p.live)
             continue;
         if (p.parent_aggregate > c->place_count || p.independent_root ||
             p.parent_sum != 0)
@@ -341,13 +453,22 @@ NLCheckStatus nl_fixed_validate(const NLSemanticContext *c)
             !nl_fixed_live(c, i + 1))
             return NL_CHECK_INTERNAL_ERROR;
         const NLSemanticValueView a = c->values[r.current_value - 1];
-        if (a.carrier != NL_CARRIER_PLACE ||
-            a.owner_place != p.parent_aggregate ||
-            a.field_count != r.fixed_field_count ||
+        if (a.type != r.type || a.field_count != r.fixed_field_count ||
             p.type != c->types[r.type - 1].field_types[p.parent_field_index] ||
             p.current_value != a.fields[p.parent_field_index] ||
+            !p.current_fact || !r.current_fact ||
             p.governing_domain != r.governing_domain)
             return NL_CHECK_INTERNAL_ERROR;
+        /* A nested parent is itself a fixed child. The same iteration checks
+         * that its aggregate carrier belongs to the outer current package. */
+        if (r.parent_aggregate) {
+            if (!nl_ordinary_copy_product_type(c, r.type) ||
+                a.carrier != NL_CARRIER_AGGREGATE || a.owner_place != 0)
+                return NL_CHECK_INTERNAL_ERROR;
+        } else if (a.carrier != NL_CARRIER_PLACE ||
+                   a.owner_place != p.parent_aggregate) {
+            return NL_CHECK_INTERNAL_ERROR;
+        }
         const NLSemanticValueView m = c->values[p.current_value - 1];
         if (m.carrier != NL_CARRIER_AGGREGATE ||
             m.aggregate_owner != r.current_value || m.owner_place != 0 ||

@@ -3,11 +3,23 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 from cases import negative, positive
+
+annotate = runpy.run_path(
+    str(Path(__file__).resolve().parent.parent / "p2032" / "observer.py")
+)["annotated"]
+
+PRODUCT_POSITIVES = {
+    "named_wide": b"300,19,300,19,300\n",
+    "calculated_wide": b"19,300,19,300\n",
+    "later_arithmetic": b"19,300,19,301\n",
+    "third_original": b"173,173,73,73,513,73,513\n",
+}
 
 RAW = os.environ.get("P2127_RAW")
 RAW = Path(RAW) if RAW else None
@@ -178,6 +190,25 @@ def check_cases(root, compiler, probe, host, sanitizer):
         absent = root / f"{name}-absent.c"
         existing.write_bytes(b"prior verified output\n")
         before = retained(existing)
+        # Keep the old inputs. §16.4 selects exact initializer expressions
+        # and later uses of the copied fields in the ordinary product path.
+        if name in PRODUCT_POSITIVES:
+            checked = run(f"{name}/check", compiler, "--check", source)
+            assert not checked.stdout and not checked.stderr
+            code = run(f"{name}/c17", compiler, source).stdout
+            run(f"{name}/named", compiler, "--emit-c17-to", existing, source)
+            assert existing.read_bytes() == code
+            assert b"sizeof(size_t)" in code and b"_Alignof(size_t)" in code
+            observer = root / f"{name}-observer.c"
+            observer.write_bytes(annotate(code, (b"uint8_t", b"size_t")))
+            for opt in ("-O0", "-O2"):
+                binary = root / name
+                run(f"{name}/native{opt}", host, *strict, opt, observer, "-o", binary)
+                result = run(f"{name}/run{opt}", binary)
+                assert result.stdout == PRODUCT_POSITIVES[name] and not result.stderr
+            continue
+        if name == "additional_pattern":
+            code = "P5-DUPLICATE-BINDING"
         for phase, args in (("check", ["--check"]), ("c17", []),
                             ("named", ["--emit-c17-to", existing]),
                             ("absent", ["--emit-c17-to", absent])):
