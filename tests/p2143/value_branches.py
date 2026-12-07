@@ -134,6 +134,18 @@ def main(compiler, host, sanitizer):
                      b"NewLang C17 requires 8-bit bytes")
         positive(compiler, host, flags, root, HERE / "entry-byte.nl", ("main",),
                  ["call main", "local 7", "local 1", "local 39", "local 39"])
+        # The original P2137 refusal covered this ordinary helper result.
+        two_formals = (HERE.parent / "p2137/two.nl").read_text()
+        for bound, selected in ((7, (37, 186)), (1, (186, 37))):
+            path = root / f"helper-return-{bound}.nl"
+            path.write_text(two_formals.replace(
+                "    let saved = left;\n    saved",
+                f"    if (usize(2) < usize({bound})) {{ left }} else {{ right }}"))
+            first, second = selected
+            positive(compiler, host, flags, root, path, ("main", "keep_left"),
+                     ["call main", "local 37", "local 186", "call keep_left 37 186",
+                      f"return keep_left {first}", f"local {first}", "call keep_left 186 37",
+                      f"return keep_left {second}", f"local {second}", "local 37"])
         negative(compiler, root, HERE / "mismatched-arm.nl", 3, 3,
                  b"[P13-IF-RESULT]")
         for name, variant, diagnostic in (
