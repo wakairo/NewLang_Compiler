@@ -296,13 +296,14 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                 NLCheckedNodeId id, size_t depth)
 {
     const NLCheckedFragment *f = frame->fragment;
-    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    const NLCheckedNodeView *condition =
-        nl_checked_node_view(f, node->initializer);
+    NLCheckedIfParts parts;
+    if (!nl_checked_if_parts(f, id, &parts))
+        return false;
+    const NLCheckedNodeView *node = parts.choice;
+    const NLCheckedNodeView *condition = parts.condition;
     NLSemanticValueView result;
-    if (node->type != plan->usize || node->normal_arms != 2 ||
-        node->item_count != 2 || node->tail || !condition ||
-        condition->type != plan->boolean || node->initializer >= id ||
+    if ((node->type != plan->usize && node->type != plan->u8) ||
+        node->normal_arms != 2 || node->tail ||
         !predicate_value(f, node, &result) || node->has_scalar_result ||
         result.scalar_known || result.scalar_value ||
         !copy_call_expression(plan, frame, node->initializer, depth + 1) ||
@@ -312,23 +313,19 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
     plan->has_selection = true;
     size_t previous = condition->span.end_byte;
     for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedFragment *arm = nl_checked_if_arm(f, id, i);
-        if (!copy_if_arm_origin(f, id, i, arm) ||
-            arm->h_origin != f->h_origin || arm->context == f->context ||
+        const NLCheckedFragment *arm = parts.arms[i].fragment;
+        if (arm->h_origin != f->h_origin || arm->context == f->context ||
             !copy_call_context(arm->context) ||
             arm->branch_value_prefix != condition->results[0].value ||
             node->results[0].value != arm->branch_value_prefix + 1 ||
             nl_control_exits_count(arm->exits) ||
             arm->custody_continuations[0] || arm->custody_continuations[1])
             return false;
-        const NLCheckedNodeView *root = nl_checked_node_view(arm, arm->root);
-        const NLCheckedNodeView *block =
-            root ? nl_checked_node_view(arm, root->initializer) : NULL;
-        if (!root || root->kind != NL_CHECKED_IF_ARM ||
-            root->type != node->type || !predicate_value(arm, root, &result) ||
+        const NLCheckedNodeView *root = parts.arms[i].root;
+        const NLCheckedNodeView *block = parts.arms[i].block;
+        if (root->type != node->type || !predicate_value(arm, root, &result) ||
             root->span.start_byte < previous ||
-            root->span.end_byte > node->span.end_byte || !block ||
-            block->kind != NL_CHECKED_BLOCK || block->type != node->type ||
+            root->span.end_byte > node->span.end_byte ||
             !predicate_value(arm, block, &result) ||
             !copy_call_same_result(root->results[0], block->results[0]) ||
             block->span.start_byte != root->span.start_byte ||
@@ -510,7 +507,8 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (!copy_call_emit_expression(stream, f, node->initializer, depth, unit) ||
         !v0_indent(stream, depth) ||
-        fprintf(stream, "size_t nl_if_value_%zu_%zu;\n", depth, id) < 0 ||
+        fprintf(stream, "%s nl_if_value_%zu_%zu;\n",
+                v1_c_scalar_type(f->context, node->type), depth, id) < 0 ||
         !v0_indent(stream, depth) || fputs("if (", stream) < 0 ||
         !copy_call_emit_value(stream, f, node->initializer, depth) ||
         fputs(") {\n", stream) < 0)
@@ -651,7 +649,7 @@ static bool copy_call_prepare(CopyCallPlan *plan,
            predicate_name(entry, root->name, "main") &&
            entry->body_count == 1 &&
            copy_call_expression(plan, &frame, id, 0) &&
-           /* Keep the selected predicate extension tied to quantity IF. */
+           /* Keep the selected predicate extension tied to a scalar IF. */
            (plan->has_selection || !plan->has_predicate);
 }
 
