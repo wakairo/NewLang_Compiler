@@ -1836,6 +1836,14 @@ static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
                     parameters.field.child != v->loan.place ||
                     !v0_validate_call(f, body->tail, p))
                     return false;
+                /* The writer's replay checked the complete prefix when
+                 * the actual was a named Copy of the loan binder. */
+                const NLCheckedNodeView *actual =
+                    nl_checked_node_view(f, parameters.arguments[0]);
+                if (!actual)
+                    return false;
+                if (actual->symbol != v->loan.ref_symbol)
+                    return true;
             } else if (!gate_replace(f, body->tail, p, v->loan.ref_symbol))
                 return false;
         } else if (!gate_ptr(f, body->tail, p) || tail == NULL ||
@@ -2674,7 +2682,10 @@ static bool v1_call_parameter_kind(const NLCheckedFragment *f,
             return false;
         const NLCheckedNodeView *ref =
             nl_checked_node_view(f, parameters.arguments[0]);
-        if (!gate_identifier(f, ref, p) ||
+        const bool scoped_copy =
+            call->type == p->u8 && ref && ref->kind == NL_CHECKED_IDENTIFIER &&
+            ref->value_use == NL_VALUE_COPIED && ref->type == fn->parameters[0];
+        if ((!gate_identifier(f, ref, p) && !scoped_copy) ||
             !v1_scalar(f, parameters.arguments[1], p))
             return false;
         *parameter = parameters.parameters[1];
@@ -3735,6 +3746,14 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
         NLCopyBodyParameters parameters;
         const bool write_formals =
             nl_checked_copy_body_parameters(fragment, id, &parameters);
+        /* The direct-writer replay owns the Copy path for any aliased
+         * reference actual. It cannot be replaced by a nested-body plan. */
+        if (composed && write_formals) {
+            const NLCheckedNodeView *loan =
+                nl_checked_node_view(fragment, parameters.loan);
+            if (!actual || !loan || actual->symbol != loan->loan.ref_symbol)
+                valid = false;
+        }
         const bool readonly_formal =
             body->copy_body && !body->copy_body->formal_write && parameter &&
             body->copy_body->readonly_parameter == parameter;
@@ -5961,8 +5980,16 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
                     initializer->type !=
                         nl_semantic_core_type(nl_checked_context(fragment),
                                               NL_TYPE_BYTE))) {
-            if (fprintf(stream, "const uint8_t *const nl_local_%zu = ",
-                        view->symbol) < 0 ||
+            /* Scoped write-ref Copies have already been replayed against
+             * the formal. Their C carrier retains the same writable target. */
+            const NLSemanticContext *c = nl_checked_context(fragment);
+            const bool writable =
+                initializer->kind == NL_CHECKED_IDENTIFIER &&
+                nl_c17_scalar_ref(c, initializer->type,
+                                  nl_semantic_core_type(c, NL_TYPE_U8),
+                                  NL_ACCESS_WRITE);
+            if (fprintf(stream, "%suint8_t *const nl_local_%zu = ",
+                        writable ? "" : "const ", view->symbol) < 0 ||
                 !gate_emit_ptr(stream, fragment, initializer))
                 return false;
         } else if (initializer->kind == NL_CHECKED_LOAN_HEADER &&

@@ -215,6 +215,12 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2143_if_field.integration COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/field_branches.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_executable(p2146_owned tests/p2146/owned.c)
+    target_link_libraries(p2146_owned PRIVATE newlang_semantic)
+    target_link_options(p2146_owned PRIVATE -Wl,--wrap=calloc)
+    add_test(NAME p2146_scoped_ref_copy.integration COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2146/run.py" "$<TARGET_FILE:newlangc>"
+        "$<TARGET_FILE:p2146_owned>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
