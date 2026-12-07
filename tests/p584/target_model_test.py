@@ -137,12 +137,12 @@ def main():
                               'unchanged_guest_C': True, 'strict_C17': ['O0', 'O2'],
                               'native': 'existing adapter test' if name == 'five'
                               else ['O0', 'O2'], 'synthetic_refused': refused}))
-        for name, code, status in [
-            ('range', 'V1-U8-LITERAL-RANGE', 3),
-            ('type_error', 'P3-SINGLE-RESULT-REQUIRED', 3),
-            ('backend_unsupported', 'V1-BACKEND-UNSUPPORTED', 4),
+        for source, code, status in [
+            (directory / 'range.nl', 'V1-U8-LITERAL-RANGE', 3),
+            (directory / 'type_error.nl', 'P3-SINGLE-RESULT-REQUIRED', 3),
+            (repo / 'tests/p2140/terminating-arm.nl', 'V1-BACKEND-UNSUPPORTED', 4),
         ]:
-            source = directory / f'{name}.nl'
+            name = source.stem
             checked = run([compiler, '--check', str(source)])
             require(checked.returncode == (0 if status == 4 else 3) and
                     not checked.stdout, f'{name}: CHECK boundary changed')

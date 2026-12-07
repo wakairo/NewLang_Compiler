@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / "p2143"))
+from scalar_native import positive as trace_native
 support = runpy.run_path(str(here.parent / "p1984" / "run.py"))
 emit, invoke, native = (support[name] for name in ("emit", "invoke", "native"))
 
@@ -106,13 +108,25 @@ def main(compiler, host, sanitizer):
             direct.replace("retain_signal(outside)", "retain_signal(accepted)"),
             tail.replace("    retain_signal(input)\n", "    leaf_relay(input)\n") +
             "\nfn leaf_relay(input: bool) -> bool { retain_signal(input) }\n",
-            direct.replace("    let original = within;",
-                           "    let choice = if (accepted_copy) { u8(173) } else { u8(57) };"),
         )
         for index, text in enumerate(callers):
             folder = root / f"outside-profile-{index}"
             folder.mkdir()
             emit(compiler, folder, text, False)
+
+        flags = [] if sanitizer == "none" else [
+            "-fno-pie", "-no-pie", f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
+        ]
+        for condition, selected in (("accepted_copy", 173), ("rejected_copy", 57)):
+            file = root / ("choose-" + condition + ".nl")
+            file.write_text(direct.replace(
+                "    let original = within;",
+                f"    let choice = if ({condition}) {{ u8(173) }} else {{ u8(57) }};"))
+            trace_native(compiler, host, flags, root, file, ("main", "retain_signal"),
+                         ["call main", "local 1", "local 0", "call retain_signal 1",
+                          "return retain_signal 1", "local 1", "call retain_signal 0",
+                          "return retain_signal 0", "local 0", "local 1", "local 0",
+                          f"local {selected}"])
 
         for name, text, diagnostic in (
             ("wrong-type", direct.replace("retain_signal(within)", "retain_signal(u8(7))"),

@@ -10,9 +10,6 @@ CASES = {
     "three-formals": (("center", "main"), (
         "call main", "call center 11 23 37", "return center 23", "local 23",
     )),
-    "inline-actual": (("retain_tag", "main"), (
-        "call main", "call retain_tag 239",
-    )),
     "second_level": (("echo", "relay", "third", "main"), (
         "call main", "call third 9", "call relay 9", "call echo 9",
         "return echo 9", "return relay 9", "return third 9",
@@ -54,10 +51,6 @@ def main():
             "p1615/run.py",
             "e4214211fc7afb5d7285a55c149b7e5989b9cb1676ef41e7c9dd9e9a14fd2458",
         ),
-        "p1900": (
-            "p1900/run.py",
-            "c2aaecea86c6e5aca1ef37da522a0b7ae3c1a6fd83fd2ee568777d9a58a3cba9",
-        ),
         "nested_u8": (
             "integration/checked_c_nested_u8_test.py",
             "ec0b87314aa97be292fdf8c45bcceb6fa0b4a9ef4a47a4020637d5b7738816e8",
@@ -81,13 +74,6 @@ def main():
             '            assert expected["emit"] == 4\n'
             '            check_direct_call(name, cli, compilers, case, source)\n'
             '            continue\n' + before
-        )
-    elif suite == "p1900":
-        before = '        for name in ("inline-actual", "nested-helper-body"):'
-        after = (
-            '        check_direct_call("inline-actual", compiler, (cc,), root,\n'
-            '                          here / "source" / "inline-actual.nl")\n'
-            '        for name in ("nested-helper-body",):'
         )
     else:
         promoted = (("second_level", "two_formals", "nested_actual")

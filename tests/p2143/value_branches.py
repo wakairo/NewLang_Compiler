@@ -146,6 +146,9 @@ def main(compiler, host, sanitizer):
                      ["call main", "local 37", "local 186", "call keep_left 37 186",
                       f"return keep_left {first}", f"local {first}", "call keep_left 186 37",
                       f"return keep_left {second}", f"local {second}", "local 37"])
+        former_target_refusal = HERE.parent / "p584/conditional_call_unsupported.nl"
+        positive(compiler, host, flags, root, former_target_refusal, ("main", "echo"),
+                 ["call main", "call echo 0 255", "return echo 0"])
         negative(compiler, root, HERE / "mismatched-arm.nl", 3, 3,
                  b"[P13-IF-RESULT]")
         for name, variant, diagnostic in (
