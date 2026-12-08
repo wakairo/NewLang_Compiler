@@ -62,12 +62,26 @@ def main(compiler, host, sanitizer):
             here / "mixed-scalar-families.nl",
             here / "all-return-scalar-comparison.nl",
             here / "all-return-scalars.nl",
+            here / "two-normal-scalar-comparison.nl",
+            here / "two-normal-scalars.nl",
         )
         for source in required_refusals:
             folder = root / source.stem
             folder.mkdir()
             emit(compiler, folder, source.read_text(), False)
             print(f"CHECK accepted; C17 refused before output: {source.name}")
+
+        legacy = (tests / "p713" / "one_true.nl").read_text()
+        anchor = "   loan_write(alarm@threshold)"
+        assert legacy.count(anchor) == 1
+        for name, statements in (
+            ("comparison", "   usize(1) < usize(4);\n"),
+            ("remainder", "   let numerator=usize(23);\n   numerator % usize(5);\n"),
+        ):
+            folder = root / f"legacy-field-{name}"
+            folder.mkdir()
+            emit(compiler, folder, legacy.replace(anchor, statements + anchor), False)
+            print(f"Legacy field IF extension refused before C17 output: {name}")
 
         folder = root / "older-field"
         folder.mkdir()

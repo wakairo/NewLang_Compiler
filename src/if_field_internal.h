@@ -50,6 +50,7 @@ typedef struct NLIfFieldProof {
     bool ready, complete, sealed;
     struct NLIfFieldProof *next;
 } NLIfFieldProof;
+bool nl_if_field_scalar_operation(NLCheckedKind);
 NLPlaceId nl_if_call_root(const NLCheckedFragment *);
 NLPlaceId nl_if_call_child(const NLCheckedFragment *);
 size_t nl_if_call_target_count(const NLCheckedFragment *);

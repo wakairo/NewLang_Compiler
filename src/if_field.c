@@ -767,15 +767,25 @@ static const NLIfFieldTrace *event(Replay *r, NLCheckedNodeId id, bool change)
 
 static bool walk(Replay *, NLCheckedNodeId, const NLCheckedNodeView *loan);
 
+bool nl_if_field_scalar_operation(NLCheckedKind kind)
+{
+    return nl_checked_usize_comparison_kind(kind) ||
+           kind == NL_CHECKED_USIZE_ADDITION ||
+           kind == NL_CHECKED_USIZE_SUBTRACTION ||
+           kind == NL_CHECKED_USIZE_MULTIPLICATION ||
+           kind == NL_CHECKED_USIZE_DIVISION ||
+           kind == NL_CHECKED_USIZE_REMAINDER;
+}
+
 static bool replay_usize_operation(Replay *r, NLCheckedNodeId id,
                                    const NLCheckedNodeView *node,
                                    const NLCheckedNodeView *loan)
 {
     const NLIfFieldProof *p = r->p;
-    /* Both Return-bearing routes replay an issued arm of an ordinary product.
-     * The legacy two-normal and no-layout profiles have their own admission. */
-    if (!(p->one_normal || p->all_return) || !has_formal_target(p) ||
-        !ordinary_target_layouts(p))
+    /* The two-normal receipt authenticates its local Change through the
+     * closed loan. Return-bearing receipts keep the caller-formal boundary. */
+    if (!ordinary_target_layouts(p) ||
+        ((p->one_normal || p->all_return) && !has_formal_target(p)))
         return false;
     const NLSemanticContext *c = r->world;
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
@@ -838,16 +848,6 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         break;
     case NL_CHECKED_USIZE_LITERAL:
         ok = scalar_literal(r, n, NL_TYPE_USIZE);
-        break;
-    case NL_CHECKED_USIZE_EQUALITY:
-    case NL_CHECKED_USIZE_LESS_THAN:
-    case NL_CHECKED_USIZE_COMPARISON:
-    case NL_CHECKED_USIZE_ADDITION:
-    case NL_CHECKED_USIZE_SUBTRACTION:
-    case NL_CHECKED_USIZE_MULTIPLICATION:
-    case NL_CHECKED_USIZE_DIVISION:
-    case NL_CHECKED_USIZE_REMAINDER:
-        ok = replay_usize_operation(r, id, n, loan);
         break;
     case NL_CHECKED_IDENTIFIER: {
         if (!scalar(r, n) || n->value_use != NL_VALUE_COPIED || !n->symbol ||
@@ -1065,6 +1065,8 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         break;
     }
     default:
+        ok = nl_if_field_scalar_operation(n->kind) &&
+             replay_usize_operation(r, id, n, loan);
         break;
     }
 done:

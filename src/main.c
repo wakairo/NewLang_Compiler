@@ -4259,6 +4259,20 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
     return true;
 }
 
+/* CHECK can replay scalar operations in both ordinary normal edges.
+ * This field IF writer still renders the existing narrower arm profile. */
+static bool two_normal_field_emittable(const NLCheckedIfParts *control)
+{
+    for (size_t a = 0; a < 2; ++a) {
+        const NLCheckedFragment *arm = control->arms[a].fragment;
+        for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(arm); ++id)
+            if (nl_if_field_scalar_operation(
+                    nl_checked_node_view(arm, id)->kind))
+                return false;
+    }
+    return true;
+}
+
 static bool v0_validate_selection(const NLCheckedFragment *f,
                                   NLCheckedNodeId id, V0Program *p,
                                   bool binding)
@@ -4282,6 +4296,9 @@ static bool v0_validate_selection(const NLCheckedFragment *f,
             return false;
     } else if (nl_checked_if_field_view(f, id, &field)) {
         status = nl_checked_if_field_validate(f, id, &field);
+        if (status == NL_CHECK_OK && control.choice->normal_arms == 2 &&
+            !two_normal_field_emittable(&control))
+            return false;
     } else {
         return binding && copy_if_selection(f, id, &control, p);
     }
