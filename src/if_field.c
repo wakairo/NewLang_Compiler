@@ -1,6 +1,8 @@
+#include "division_usize_internal.h"
 #include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
+#include "scalar_comparison_internal.h"
 #include "unchecked_ref_internal.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -700,7 +702,7 @@ typedef struct {
     const NLIfFieldProof *p;
     const NLCheckedFragment *f;
     const NLSemanticContext *world;
-    bool terminal, returned;
+    bool terminal, returned, ordinary_scalar;
     NLCheckedResult returned_result;
     size_t arm, events, changes, depth;
     bool *seen;
@@ -754,6 +756,50 @@ static const NLIfFieldTrace *event(Replay *r, NLCheckedNodeId id, bool change)
         ++r->changes;
     return e;
 }
+
+static bool walk(Replay *, NLCheckedNodeId, const NLCheckedNodeView *loan);
+
+static bool replay_usize_operation(Replay *r, NLCheckedNodeId id,
+                                   const NLCheckedNodeView *node,
+                                   const NLCheckedNodeView *loan)
+{
+    const NLSemanticContext *c = r->world;
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    const NLCheckedNodeId lhs = node->first_argument;
+    const NLCheckedNodeView *left = nl_checked_node_view(r->f, lhs);
+    const NLCheckedNodeId rhs = left ? left->next_argument : 0;
+    const NLCheckedNodeView *right = nl_checked_node_view(r->f, rhs);
+    if (!r->ordinary_scalar || !scalar(r, node) || node->argument_count != 2 ||
+        lhs >= rhs || rhs >= id || !scalar(r, left) || !scalar(r, right) ||
+        left->type != usize || right->type != usize || right->next_argument ||
+        node->results[0].value <= left->results[0].value ||
+        node->results[0].value <= right->results[0].value ||
+        !walk(r, lhs, loan) || !walk(r, rhs, loan))
+        return false;
+    if (!nl_checked_usize_comparison_kind(node->kind))
+        return nl_usize_replay_arithmetic_valid(r->f, id, c, r->p->owner);
+
+    const NLScalarComparison op =
+        nl_checked_usize_comparison(r->f->source, node);
+    const NLSemanticValueView a = c->values[left->results[0].value - 1];
+    const NLSemanticValueView b = c->values[right->results[0].value - 1];
+    const NLSemanticValueView result = c->values[node->results[0].value - 1];
+    const bool known = a.scalar_known && b.scalar_known;
+    const size_t truth =
+        known && nl_comparison_truth(op, a.scalar_value, b.scalar_value);
+    return op != NL_COMPARE_INVALID &&
+           node->type == nl_semantic_core_type(c, NL_TYPE_BOOL) &&
+           node->value_use == NL_VALUE_USE_NONE && node->has_scalar_result &&
+           node->scalar_result.type == node->type &&
+           node->scalar_result.known == known &&
+           node->scalar_result.value == truth && result.scalar_known == known &&
+           result.scalar_value == truth &&
+           left->span.start_byte == node->span.start_byte &&
+           right->span.end_byte == node->span.end_byte &&
+           left->span.end_byte <= node->name.start_byte &&
+           node->name.end_byte <= right->span.start_byte;
+}
+
 static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
 {
     if (++r->depth > NL_SEMANTIC_MAX_DEPTH) {
@@ -778,6 +824,16 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         break;
     case NL_CHECKED_USIZE_LITERAL:
         ok = scalar_literal(r, n, NL_TYPE_USIZE);
+        break;
+    case NL_CHECKED_USIZE_EQUALITY:
+    case NL_CHECKED_USIZE_LESS_THAN:
+    case NL_CHECKED_USIZE_COMPARISON:
+    case NL_CHECKED_USIZE_ADDITION:
+    case NL_CHECKED_USIZE_SUBTRACTION:
+    case NL_CHECKED_USIZE_MULTIPLICATION:
+    case NL_CHECKED_USIZE_DIVISION:
+    case NL_CHECKED_USIZE_REMAINDER:
+        ok = replay_usize_operation(r, id, n, loan);
         break;
     case NL_CHECKED_IDENTIFIER: {
         if (!scalar(r, n) || n->value_use != NL_VALUE_COPIED || !n->symbol ||
@@ -1446,7 +1502,8 @@ done:
     nl_semantic_destroy(c);
     return s;
 }
-static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a)
+static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a,
+                                  bool ordinary_scalar)
 {
     const bool common = a == 2, terminal = a == p->return_arm;
     const NLCheckedFragment *f = common ? p->owner : p->arms[a];
@@ -1482,6 +1539,7 @@ static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a)
                 .model = p->entry,
                 .arm = a,
                 .terminal = terminal,
+                .ordinary_scalar = ordinary_scalar,
                 .next = p->first[a]};
     r.seen = calloc(f->count + 1, sizeof(*r.seen));
     r.bound = calloc(world->binding_count + 1, sizeof(*r.bound));
@@ -1634,7 +1692,8 @@ static NLCheckStatus validate_ordinary_return(const NLIfFieldProof *p)
     for (size_t i = 0; i < p->target_count; ++i)
         if (p->targets[i].formal) {
             for (size_t a = 0; a < 3; ++a) {
-                NLCheckStatus s = return_track(p, a);
+                NLCheckStatus s =
+                    return_track(p, a, ordinary_target_layouts(p));
                 if (s != NL_CHECK_OK)
                     return s;
             }
@@ -1710,7 +1769,7 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
     if (ordinary)
         return validate_ordinary_return(p);
     for (size_t a = 0; a < 3; ++a) {
-        NLCheckStatus s = return_track(p, a);
+        NLCheckStatus s = return_track(p, a, false);
         if (s != NL_CHECK_OK)
             return s;
     }

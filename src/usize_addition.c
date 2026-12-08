@@ -401,22 +401,22 @@ static const NLFunctionBody *arm_arithmetic_owner(
     return fn->body;
 }
 
-static bool operation_valid_at(const NLCheckedFragment *f, NLCheckedNodeId id,
-                               NLUsizeOperation operation,
-                               const NLUsizeArithmeticView *candidate,
-                               const NLSemanticContext *c,
-                               const NLCheckedFragment *if_parent)
+static bool unguarded_receipt(const NLCheckedFragment *f,
+                              const NLUsizeAdditionProof *p)
 {
-    const NLUsizeAdditionProof *p = find(f, id);
-    if (!p || p->guarded || p->operation != operation ||
-        p->context != f->context || !c || p->issued.origin != f ||
-        (candidate && !same(candidate, &p->issued)))
+    return p && !p->guarded && p->context == f->context &&
+           p->issued.origin == f;
+}
+
+static bool operation_matches(const NLCheckedFragment *f,
+                              const NLUsizeAdditionProof *p,
+                              const NLSemanticContext *c,
+                              const NLFunctionBody *owner)
+{
+    if (!owner || f->source != owner->source || !owner->syntax)
         return false;
-    const NLFunctionBody *owner = f->body_owner;
-    if (fixed_divisor(operation) && (if_parent || !nl_h_custody_is_body(f)))
-        owner = arm_arithmetic_owner(f, p, c, if_parent);
-    if (!owner || f->source != owner->source)
-        return false;
+    const NLCheckedNodeId id = p->issued.node;
+    const NLUsizeOperation operation = p->operation;
     bool registered = false, retained = false;
     for (size_t i = 0; i < c->function_count; ++i)
         if (c->functions[i].body == owner &&
@@ -539,6 +539,33 @@ static bool operation_valid_at(const NLCheckedFragment *f, NLCheckedNodeId id,
             return false;
     }
     return true;
+}
+
+static bool operation_valid_at(const NLCheckedFragment *f, NLCheckedNodeId id,
+                               NLUsizeOperation operation,
+                               const NLUsizeArithmeticView *candidate,
+                               const NLSemanticContext *c,
+                               const NLCheckedFragment *if_parent)
+{
+    const NLUsizeAdditionProof *p = find(f, id);
+    if (!unguarded_receipt(f, p) || p->operation != operation || !c ||
+        (candidate && !same(candidate, &p->issued)))
+        return false;
+    const NLFunctionBody *owner = f->body_owner;
+    if (fixed_divisor(operation) && (if_parent || !nl_h_custody_is_body(f)))
+        owner = arm_arithmetic_owner(f, p, c, if_parent);
+    return operation_matches(f, p, c, owner);
+}
+
+bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *f,
+                                      NLCheckedNodeId id,
+                                      const NLSemanticContext *world,
+                                      const NLCheckedFragment *body)
+{
+    const NLUsizeAdditionProof *p = find(f, id);
+    return world && body && unguarded_receipt(f, p) &&
+           (f == body || f->if_parent == body) &&
+           operation_matches(f, p, world, body->body_owner);
 }
 
 /* Preserve the existing Known-only private entry point as well as its public

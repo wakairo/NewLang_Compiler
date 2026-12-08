@@ -286,7 +286,9 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/normal-three-fields.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-distinct-types.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-families.nl")
     add_test(NAME p2175_all_return_caller_change_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
@@ -306,6 +308,11 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-distinct-types.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl")
+    add_test(NAME p2175_mixed_scalar_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-families.nl")
     add_test(NAME p2175_ordinary_if_edges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2713,6 +2720,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2175_copy_product_metadata_rollback.unit
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p2175_mixed_return_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_mixed_scalar_rollback.unit
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host

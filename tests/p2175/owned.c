@@ -1109,7 +1109,11 @@ int main(int argc, char **argv)
         {0, NL_TYPE_USIZE, NL_TYPE_UNIT, 5, 0, {{true, 97}, {false, 0}}},
         {0, NL_TYPE_UNIT, NL_TYPE_U8, 0, 23, {{false, 0}, {true, 107}}},
     };
-    if (argc != 27 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+    static const MixedExpectation scalar_families[] = {
+        {0, NL_TYPE_USIZE, NL_TYPE_USIZE, 4, 5, {{true, 97}, {true, 107}}},
+        {0, NL_TYPE_USIZE, NL_TYPE_USIZE, 4, 5, {{true, 97}, {true, 107}}},
+    };
+    if (argc != 29 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
         !no_normal_edge(argv[3]) || !all_return_caller_change(argv[8]) ||
         !all_return_sequential_change(argv[9]) ||
         !mixed_caller_change(argv[10], 2) ||
@@ -1120,7 +1124,10 @@ int main(int argc, char **argv)
         !mixed_packages(argv[25], distinct,
                         sizeof(distinct) / sizeof(distinct[0])) ||
         !mixed_packages(argv[26], unchanged,
-                        sizeof(unchanged) / sizeof(unchanged[0])))
+                        sizeof(unchanged) / sizeof(unchanged[0])) ||
+        !mixed_packages(argv[27], units, sizeof(units) / sizeof(units[0])) ||
+        !mixed_packages(argv[28], scalar_families,
+                        sizeof(scalar_families) / sizeof(scalar_families[0])))
         return EXIT_FAILURE;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (!different_changes(argv[i + 4], &cases[i]))
