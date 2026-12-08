@@ -1,0 +1,32 @@
+{
+  "build_exit": 0,
+  "first_check_exit": 0,
+  "original_raw_sha256": {
+    "build.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "build.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build.stdout": "c9150a424549908cfaaedf246e4a0cbf9d0e262952b2800c7303c93139154533",
+    "first-check.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "first-check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first-check.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runner.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "runner.stderr": "394a2e0ba2c935e07f79c82c6ad4a234edc940676e567488cef738cd6e431cdf",
+    "runner.stdout": "df4a9f2331359ef3d7d86e71e1696cad5c8ba3cf2278867214c10af3f96f70c4"
+  },
+  "published_sha256": {
+    "binding.txt": "a901fa46d158969283ac070e7557225b2a332167d5aa577298033c01ed6ff6a4",
+    "build.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "build.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build.stdout": "c9150a424549908cfaaedf246e4a0cbf9d0e262952b2800c7303c93139154533",
+    "first-check.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "first-check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first-check.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "frontend-Makefile.txt": "b77b39512849c837f6b729102f137f5c6f4c1226fec7b9135b2f6bd1930a6df1",
+    "input-sha256.txt": "c1a06910ff0e0b47cc5c038d6d43997d1213a8e68e4d707a646f1722fd61ae25",
+    "runner.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "runner.stderr": "10a2135b51a931d2fbebd99366c8fe6a85bac5bbd23eb38192ad1abf91f5e970",
+    "runner.stdout": "df4a9f2331359ef3d7d86e71e1696cad5c8ba3cf2278867214c10af3f96f70c4",
+    "target-artifact.txt": "aa69a6c039447d97a58ff026e6ba2ed500accd45dc4af10d8db7d584ce8034f1"
+  },
+  "runner_exit": 0,
+  "sanitization": "replace only R run directory prefix with <R_RUN>; original raw retained in R custody"
+}

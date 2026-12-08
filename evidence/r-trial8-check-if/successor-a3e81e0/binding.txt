@@ -1,0 +1,15 @@
+release=https://github.com/wakairo/NewLang_Compiler/issues/2174#issuecomment-7511529383
+target_commit=a3e81e04e6374aaeedb3f590cc5435bf0ceb44b9
+target_tree=8e6b26d03c6ed96ea8831cf26e3d2b54547be006
+target_ordered_parents=02cdfb73fe569406735b4843610e420f63067a1f
+protected_base=6d0e2d7fbe4780fad1889c5fc38d2f9204467dea
+first_commit=f8f84549746374004e8f184a0e2ab2cae98d9920
+first_tree=83d77994047ba0370b473ff277630f0e9b369662
+first_ordered_parents=6d0e2d7fbe4780fad1889c5fc38d2f9204467dea
+original_R_role=independent source/oracle/runner author
+current_R_role=successor executor of unchanged original inputs
+target_build_files=104 exact Git blobs, CMakeLists.txt src include
+first_files=13 exact Git blobs, tests/r-trial8-check-if
+frontend=GCC 14.2 strict C17 one-worker original R baseline recipe
+C17_emission=NOT_RUN
+native_guest=NOT_RUN
