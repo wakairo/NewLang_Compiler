@@ -1,0 +1,7 @@
+<R_RAM>/frozen/nominal-mismatch.nl:5:20-9:6: error(semantic)[P13-IF-RESULT]: normal if arms require the same single result type
+<R_RAM>/frozen/nominal-mismatch.nl:5:20-9:6: error(semantic)[P13-IF-RESULT]: normal if arms require the same single result type
+<R_RAM>/frozen/return-type-mismatch.nl:3:9-3:26: error(semantic)[P9-RETURN-TYPE]: return expression must exactly match the function result
+<R_RAM>/frozen/return-type-mismatch.nl:3:9-3:26: error(semantic)[P9-RETURN-TYPE]: return expression must exactly match the function result
+<R_RAM>/frozen/ending-scope.nl:6:9-6:49: error(semantic)[P8-EXIT-DEPENDENCY]: surviving state depends on the ending loan scope
+<R_RAM>/frozen/ending-scope.nl:6:9-6:49: error(semantic)[P8-EXIT-DEPENDENCY]: surviving state depends on the ending loan scope
+R CHECK call:1:1-1:50: error(semantic)[P6-AVAILABILITY-JOIN]: outer non-Copy availability differs between normal arms
