@@ -1,0 +1,50 @@
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/main.c -o main.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/checked_c_node.c -o checked_c_node.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/checked_c_five.c -o checked_c_five.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/readonly_u8_consumer_internal.c -o readonly_u8_consumer_internal.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/c17_division_usize.c -o c17_division_usize.o
+ar qc libnewlang_checked_c_node.a checked_c_node.o checked_c_five.o readonly_u8_consumer_internal.o c17_division_usize.o
+ranlib libnewlang_checked_c_node.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/copy_body.c -o copy_body.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/if_field.c -o if_field.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/array4.c -o array4.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/usize_addition.c -o usize_addition.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/semantic.c -o semantic.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/semantic_check.c -o semantic_check.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/unchecked_ref_internal.c -o unchecked_ref_internal.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/h_origin_internal.c -o h_origin_internal.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/recursive_type.c -o recursive_type.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/allocated_node.c -o allocated_node.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/allocated_join.c -o allocated_join.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/captured_closure.c -o captured_closure.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/node_join.c -o node_join.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/node_links.c -o node_links.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/packet_fork.c -o packet_fork.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/fixed_field.c -o fixed_field.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/sum.c -o sum.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/raw_storage.c -o raw_storage.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/function_body.c -o function_body.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/typed_owner.c -o typed_owner.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/custody.c -o custody.o
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/control.c -o control.o
+ar qc libnewlang_semantic.a copy_body.o if_field.o array4.o usize_addition.o semantic.o semantic_check.o unchecked_ref_internal.o h_origin_internal.o recursive_type.o allocated_node.o allocated_join.o captured_closure.o node_join.o node_links.o packet_fork.o fixed_field.o sum.o raw_storage.o function_body.o typed_owner.o custody.o control.o
+ranlib libnewlang_semantic.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/checked.c -o checked.o
+ar qc libnewlang_checked.a checked.o
+ranlib libnewlang_checked.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/parser.c -o parser.o
+ar qc libnewlang_parser.a parser.o
+ranlib libnewlang_parser.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/syntax.c -o syntax.o
+ar qc libnewlang_syntax.a syntax.o
+ranlib libnewlang_syntax.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/lexer.c -o lexer.o
+ar qc libnewlang_lexer.a lexer.o
+ranlib libnewlang_lexer.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/source.c -o source.o
+ar qc libnewlang_source.a source.o
+ranlib libnewlang_source.a
+gcc -I../source/include -g -std=c17 -Wall -Wextra -Wpedantic -Werror -MMD -MP -c ../source/src/diagnostic.c -o diagnostic.o
+ar qc libnewlang_diagnostic.a diagnostic.o
+ranlib libnewlang_diagnostic.a
+gcc -g -o newlangc main.o libnewlang_checked_c_node.a libnewlang_semantic.a libnewlang_checked.a libnewlang_parser.a libnewlang_syntax.a libnewlang_lexer.a libnewlang_source.a libnewlang_diagnostic.a

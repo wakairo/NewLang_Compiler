@@ -1,0 +1,5 @@
+tree root 2429ee44a6e8306467a4a65039b2cd8bd18a2e90
+tree src 7a7c6daf925aa01ac61fab4d43deeff6cc3d9681
+tree include 62f8136ac2e7775f4e595661f6203c5009a213ef
+tree include/newlang 962e8bd70324c4f8c306090b058c16484622f369
+frontend closure: 8 static libraries, 33 objects

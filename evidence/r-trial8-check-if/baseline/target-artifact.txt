@@ -1,0 +1,2 @@
+newlangc SHA-256 9d3982ccea53a5661c70f23275032f1cd2cb839653627a6419b3b26df5fa13c8
+strict C17 frontend, no LLVM, GCC 14.2.0, one worker

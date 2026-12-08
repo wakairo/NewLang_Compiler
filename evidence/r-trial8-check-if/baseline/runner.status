@@ -1,0 +1,2 @@
+command=python3 -u frozen/run.py --compiler build/newlangc --include source/include --libraries build --cc gcc --scratch tmp
+exit=1

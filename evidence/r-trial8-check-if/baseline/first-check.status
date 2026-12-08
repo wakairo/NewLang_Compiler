@@ -1,0 +1,3 @@
+command=./build/newlangc --check frozen/two-normal.nl
+exit=3
+9d3982ccea53a5661c70f23275032f1cd2cb839653627a6419b3b26df5fa13c8  build/newlangc

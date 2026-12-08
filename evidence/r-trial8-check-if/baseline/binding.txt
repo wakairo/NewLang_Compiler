@@ -1,0 +1,10 @@
+release=https://github.com/wakairo/NewLang_Compiler/issues/2174#issuecomment-7504464438
+protected_commit=6d0e2d7fbe4780fad1889c5fc38d2f9204467dea
+protected_tree=2429ee44a6e8306467a4a65039b2cd8bd18a2e90
+protected_ordered_parents=8b706cd2d80fb473f14fbe6186c8516f8da00b5e,2148553fc72dada33c0dad6899ea630533b676bc
+frozen_commit=f8f84549746374004e8f184a0e2ab2cae98d9920
+frozen_tree=83d77994047ba0370b473ff277630f0e9b369662
+workspace=restricted mode-700 executable RAM directory
+workers=1
+overlay_apparatus_failure=ordinary shell synthetic mount marker ENOSPC before execution
+host_apparatus=cmake absent; released CMake-equivalent GCC frontend recipe
