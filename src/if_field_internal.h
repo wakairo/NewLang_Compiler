@@ -57,7 +57,7 @@ NLPlaceId nl_if_call_root_at(const NLCheckedFragment *, size_t);
 NLPlaceId nl_if_call_child_at(const NLCheckedFragment *, size_t);
 bool nl_if_call_effect_place(const NLCheckedFragment *, NLPlaceId);
 bool nl_if_field_join_place(const NLCheckedFragment *, NLPlaceId, NLPlaceId);
-bool nl_if_return_typed_caller_change(const NLCheckedFragment *);
+bool nl_if_return_caller_change(const NLCheckedFragment *);
 NLCheckStatus nl_if_call_join(NLCheckedFragment *, NLSemanticContext *);
 bool nl_if_call_two_normal_view(const NLCheckedFragment *, NLIfFieldView *);
 NLCheckStatus nl_if_call_seal_two_normal(NLCheckedFragment *,

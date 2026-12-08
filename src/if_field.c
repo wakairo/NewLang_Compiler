@@ -468,11 +468,18 @@ static bool ordinary_target_layouts(const NLIfFieldProof *p)
     return true;
 }
 
-static bool all_return_profile(const NLIfFieldProof *p)
+static bool caller_formals(const NLIfFieldProof *p)
 {
     for (size_t i = 0; i < p->target_count; ++i)
         if (!p->targets[i].formal)
             return false;
+    return p->target_count != 0;
+}
+
+static bool all_return_profile(const NLIfFieldProof *p)
+{
+    if (!caller_formals(p))
+        return false;
     if (ordinary_target_layouts(p))
         return true;
 
@@ -887,19 +894,18 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
     }
     case NL_CHECKED_REPLACE: {
         const NLCopyBodyProof *cp = r->p->owner->copy_body;
-        const bool issued_formal = !loan && cp && cp->unit_call;
-        const bool ordinary_formal =
-            !loan &&
-            (r->p->all_return ||
-             (r->p->one_normal && r->p->return_view.returned.type != 1));
-        const bool formal = issued_formal || ordinary_formal;
-        if ((!loan && !formal) || !scalar(r, n) || n->argument_count != 2)
+        if (!scalar(r, n) || n->argument_count != 2)
             break;
         const size_t target =
             target_index(r->p, n->field.parent, n->field.child);
         const NLIfFieldTarget *selected =
             target < r->p->target_count ? &r->p->targets[target] : NULL;
         if (!selected)
+            break;
+        const bool ordinary_formal = !loan && selected->formal;
+        const bool issued_formal =
+            !loan && !ordinary_formal && cp && cp->unit_call;
+        if (!loan && !ordinary_formal && !issued_formal)
             break;
         const NLCheckedNodeView *ref = take(r, n->first_argument);
         const NLSymbolId symbol = issued_formal ? cp->parameters.parameters[0]
@@ -1322,13 +1328,21 @@ NLCheckStatus nl_if_return_finish(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!exit->live || !returned)
         return NL_CHECK_OK;
     const bool typed = returned->returned.type != 1;
-    if (!typed && !p->replay.change_count)
-        return NL_CHECK_OK;
-    NLCheckStatus s = collect_targets(p, 3, typed);
+    const bool legacy_unit = !typed && p->replay.change_count &&
+                             (!p->body || !p->body->count ||
+                              (f->copy_body && f->copy_body->unit_call));
+    NLCheckStatus s = legacy_unit ? collect_targets(p, 3, false) : INVALID;
+    if (s == INVALID) {
+        s = collect_targets(p, 3, true);
+        if (s == NL_CHECK_OK &&
+            (typed ? !mixed_return_profile(p)
+                   : (!caller_formals(p) || !ordinary_target_layouts(p))))
+            s = INVALID;
+    }
     if (s != NL_CHECK_OK)
         return s == INVALID ? NL_CHECK_OK : s;
-    if ((typed && !mixed_return_profile(p)) || !frame(p, c) ||
-        !trace_frame(p, 2, c) || !frame(p, p->arms[normal]->context) ||
+    if (!frame(p, c) || !trace_frame(p, 2, c) ||
+        !frame(p, p->arms[normal]->context) ||
         !trace_frame(p, normal, p->arms[normal]->context) ||
         !frame_state(p, exit->live, true) ||
         !trace_frame(p, p->return_arm, exit->live))
@@ -1546,9 +1560,25 @@ static bool same_normal_source(const NLIfFieldProof *p)
     return matched + 1 == a->count;
 }
 
-/* The typed observation borrows the same CHECK-issued body and forks. The
- * narrow unit-return replay below remains the C17 admission contract. */
-static NLCheckStatus validate_typed_return(const NLIfFieldProof *p)
+static bool copy_result(const NLSemanticContext *c, NLCheckedResult result)
+{
+    return result.type == 1
+               ? !result.value
+               : nl_ordinary_copy_package(c, result.type, result.value, 0, 0);
+}
+
+static bool result_matches(const NLCheckedNodeView *n, NLCheckedResult result)
+{
+    return n && n->type == result.type &&
+           (result.type == 1 ? !result.value && !n->result_count
+                             : result.value && n->result_count == 1 &&
+                                   n->results[0].type == result.type &&
+                                   n->results[0].value == result.value);
+}
+
+/* The ordinary proof observes the CHECK-issued body, normal continuation
+ * and explicit Return independently. The legacy unit/C17 proof is below. */
+static NLCheckStatus validate_ordinary_return(const NLIfFieldProof *p)
 {
     const NLCheckedFragment *f = p->owner;
     const NLIfReturnView *v = &p->return_view;
@@ -1557,6 +1587,9 @@ static NLCheckStatus validate_typed_return(const NLIfFieldProof *p)
     const NLIfFieldExit *checkpoint = &p->exits[p->return_arm];
     const NLCheckedNodeView *normal_root =
         nl_checked_node_view(normal, normal->root);
+    const NLCheckedResult normal_result =
+        normal_root && normal_root->result_count ? normal_root->results[0]
+                                                 : (NLCheckedResult){.type = 1};
     const NLCheckedNodeView *return_root =
         nl_checked_node_view(terminal, terminal->root);
     const NLCheckedNodeView *returned =
@@ -1572,16 +1605,14 @@ static NLCheckStatus validate_typed_return(const NLIfFieldProof *p)
         !normal_root || !return_root || !return_root->terminates ||
         return_root->result_count || !returned ||
         returned->kind != NL_CHECKED_RETURN || !returned->terminates ||
-        !operand || operand->result_count != 1 ||
-        operand->results[0].value != v->returned.value ||
-        operand->results[0].type != v->returned.type ||
+        !result_matches(operand, v->returned) ||
         returned->returned.value != v->returned.value ||
         returned->returned.type != v->returned.type ||
         return_root->returned.value != v->returned.value ||
         return_root->returned.type != v->returned.type ||
+        normal_result.type != v->field.result.type ||
         !nl_h_custody_normal_if_edge(f, v->field.conditional, v->normal_arm,
-                                     normal, normal->context,
-                                     normal_root->results[0]) ||
+                                     normal, normal->context, normal_result) ||
         nl_control_exits_count(normal->exits) ||
         nl_control_exits_count(terminal->exits) != 1 ||
         nl_control_exits_count(f->exits) != 1 ||
@@ -1592,12 +1623,10 @@ static NLCheckStatus validate_typed_return(const NLIfFieldProof *p)
         !exit_matches(p, p->return_arm, nl_control_exit_view(f->exits, 0),
                       v->returned) ||
         !nl_copy_state_matches(v->return_ended, &checkpoint->ended_anchor) ||
-        !nl_ordinary_copy_package(v->return_live, v->returned.type,
-                                  v->returned.value, 0, 0) ||
-        !nl_ordinary_copy_package(v->return_ended, v->returned.type,
-                                  v->returned.value, 0, 0) ||
-        !nl_ordinary_copy_package(v->field.post, v->field.result.type,
-                                  v->field.result.value, 0, 0) ||
+        !copy_result(v->return_live, v->returned) ||
+        !copy_result(v->return_ended, v->returned) ||
+        !copy_result(normal->context, normal_result) ||
+        !copy_result(v->field.post, v->field.result) ||
         !nl_copy_state_matches(v->field.post, &p->arm_anchor[v->normal_arm]) ||
         !same_normal_source(p))
         return INVALID;
@@ -1624,6 +1653,7 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
     const NLIfFieldExit *checkpoint =
         p && p->return_arm < 2 ? &p->exits[p->return_arm] : NULL;
     const bool typed = p && p->return_view.returned.type != 1;
+    const bool ordinary = p && (typed || caller_formals(p));
     if (!checkpoint || !p->one_normal || !p->ready || !p->complete ||
         !p->sealed ||
         memcmp(&p->return_view, &p->return_issued, sizeof(p->return_view)) ||
@@ -1632,7 +1662,7 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
         !same_view(&p->view, &p->issued) ||
         !same_view(&p->view, &p->return_view.field) || f->source != p->source ||
         f->body_owner != p->body || !p->body ||
-        (!typed && p->body->count &&
+        (!ordinary && p->body->count &&
          (!f->copy_body || !f->copy_body->unit_call)) ||
         f->nodes != p->parent_origin || !f->nodes ||
         f->root != p->parent_root || f->count != p->parent_count ||
@@ -1647,7 +1677,8 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
         !nl_copy_same_types(f->context, p->post) ||
         !nl_copy_same_types(checkpoint->live, p->entry))
         return INVALID;
-    if (typed && !mixed_return_profile(p))
+    if (ordinary &&
+        (typed ? !mixed_return_profile(p) : !ordinary_target_layouts(p)))
         return INVALID;
     if (f->copy_body && f->copy_body->unit_call) {
         NLCheckStatus s = nl_copy_unit_entry_validate(f);
@@ -1659,7 +1690,7 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
         p->entry != v->field.entry || p->post != v->field.post ||
         checkpoint->live != v->return_live ||
         v->return_ended != p->arms[p->return_arm]->context || p->replaying ||
-        (!typed && !p->replay.change_count) ||
+        (!ordinary && !p->replay.change_count) ||
         v->replay_events != p->replay.event_count ||
         v->replay_changes != p->replay.change_count)
         return INVALID;
@@ -1669,19 +1700,15 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
     if (!choice || choice->kind != NL_CHECKED_IF || choice->normal_arms != 1 ||
         choice->terminates || choice->tail != v->replay_root ||
         choice->initializer != p->view.condition ||
-        choice->type != p->view.result.type ||
-        choice->result_count != (p->view.result.value ? 1U : 0U) ||
-        (choice->result_count &&
-         choice->results[0].value != p->view.result.value) ||
-        !cond ||
+        !result_matches(choice, p->view.result) || !cond ||
         cond->type != nl_semantic_core_type(f->context, NL_TYPE_BOOL) ||
         cond->result_count != 1)
         return INVALID;
     for (size_t a = 0; a < 2; ++a)
         if (nl_checked_if_arm(f, id, a) != p->arms[a])
             return INVALID;
-    if (typed)
-        return validate_typed_return(p);
+    if (ordinary)
+        return validate_ordinary_return(p);
     for (size_t a = 0; a < 3; ++a) {
         NLCheckStatus s = return_track(p, a);
         if (s != NL_CHECK_OK)
@@ -1742,29 +1769,28 @@ static bool all_return_call(const NLCheckedFragment *f, const NLIfFieldProof *p)
            choice->returned.value == p->view.result.value;
 }
 
-static bool typed_one_normal_call(const NLCheckedFragment *f,
-                                  const NLIfFieldProof *p)
+static bool mixed_return_call(const NLCheckedFragment *f,
+                              const NLIfFieldProof *p)
 {
     const NLCheckedNodeView *choice =
         p ? nl_checked_node_view(f, p->view.conditional) : NULL;
     if (!p || p->next || !p->one_normal || p->all_return || !p->ready ||
-        !p->complete || !p->target_count || !choice ||
+        !p->complete || !caller_formals(p) || !choice ||
         choice->kind != NL_CHECKED_IF || choice->normal_arms != 1 ||
-        choice->terminates || choice->type != p->view.result.type ||
-        choice->result_count != 1 ||
-        choice->results[0].value != p->view.result.value ||
-        p->return_view.returned.type != p->view.result.type ||
-        !p->return_view.returned.value)
+        choice->terminates || !result_matches(choice, p->view.result))
         return false;
-    for (size_t i = 0; i < p->target_count; ++i)
-        if (!p->targets[i].formal)
-            return false;
-    return true;
+    if (ordinary_target_layouts(p))
+        return nl_ordinary_copy_member_type(p->entry, choice->type) &&
+               nl_ordinary_copy_member_type(p->entry,
+                                            p->return_view.returned.type);
+    /* The separate legacy registration keeps its earlier mixed profile. */
+    return p->return_view.returned.type == choice->type &&
+           p->return_view.returned.value && p->view.result.value;
 }
 
-bool nl_if_return_typed_caller_change(const NLCheckedFragment *f)
+bool nl_if_return_caller_change(const NLCheckedFragment *f)
 {
-    return f && typed_one_normal_call(f, f->if_fields);
+    return f && mixed_return_call(f, f->if_fields);
 }
 
 /* A source-issued normal/RETURN bridge or scalar all-Return proof may identify
@@ -1775,7 +1801,7 @@ NLPlaceId nl_if_call_root(const NLCheckedFragment *f)
 {
     const NLCopyBodyProof *cp = f ? f->copy_body : NULL;
     const NLIfFieldProof *p = f ? f->if_fields : NULL;
-    if (all_return_call(f, p) || typed_one_normal_call(f, p))
+    if (all_return_call(f, p) || mixed_return_call(f, p))
         return p->view.root;
     return cp && cp->unit_call && cp->formal_write && p && !p->next &&
                    p->one_normal && p->ready && p->complete &&
@@ -1797,7 +1823,7 @@ size_t nl_if_call_target_count(const NLCheckedFragment *f)
 {
     const NLCopyBodyProof *cp = f ? f->copy_body : NULL;
     const NLIfFieldProof *p = f ? f->if_fields : NULL;
-    if (all_return_call(f, p) || typed_one_normal_call(f, p))
+    if (all_return_call(f, p) || mixed_return_call(f, p))
         return p->target_count;
     return cp && cp->unit_call && cp->formal_write && p && !p->next &&
                    p->one_normal && p->ready && p->complete &&
@@ -1835,7 +1861,7 @@ NLCheckStatus nl_if_call_join(NLCheckedFragment *f, NLSemanticContext *c)
     if (all_return_call(f, p))
         return nl_copy_state_matches(c, &p->post_anchor) ? NL_CHECK_OK
                                                          : INVALID;
-    if (typed_one_normal_call(f, p))
+    if (mixed_return_call(f, p))
         return nl_if_field_commit(f, p->view.conditional, c);
     NLCopyBodyProof *cp = f->copy_body;
     if (cp->normal_end)

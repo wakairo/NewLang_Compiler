@@ -7147,7 +7147,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             check->artifact->check_only_copy_control = true;
             if (check->result_world)
                 retain_entry_world(check, check->result_world);
-        } else if (nl_if_return_typed_caller_change(check->artifact)) {
+        } else if (nl_if_return_caller_change(check->artifact)) {
             /* The source-issued one-normal/Return bridge already owns the
              * exact caller field and typed result. Retain that same CHECK
              * world for the later public custody validation; this does not

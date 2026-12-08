@@ -605,6 +605,129 @@ static bool mixed_caller_change(const char *path, size_t members)
 }
 
 typedef struct {
+    size_t normal_arm;
+    NLSemanticTypeKind normal_type, return_type;
+    size_t normal_value, return_value;
+    struct {
+        bool change;
+        size_t current;
+    } arms[2];
+} MixedExpectation;
+
+static bool package_is(const NLSemanticContext *world, NLCheckedResult value,
+                       NLSemanticTypeKind type, size_t expected)
+{
+    return value.type == nl_semantic_core_type(world, type) &&
+           (type == NL_TYPE_UNIT ? !value.value
+                                 : scalar_is(world, value.value, expected));
+}
+
+static bool observe_mixed_packages(const NLCheckedFragment *body,
+                                   NLCheckedNodeId id,
+                                   const MixedExpectation *expected)
+{
+    NLIfReturnView p;
+    CHECK(nl_checked_if_return_view(body, id, &p) &&
+          nl_checked_if_return_validate(body, id, &p) == NL_CHECK_OK &&
+          p.normal_arm == expected->normal_arm &&
+          package_is(p.field.post, p.field.result, expected->normal_type,
+                     expected->normal_value) &&
+          package_is(p.return_live, p.returned, expected->return_type,
+                     expected->return_value) &&
+          package_is(p.return_ended, p.returned, expected->return_type,
+                     expected->return_value));
+    const NLCheckedFragment *normal = nl_checked_if_arm(body, id, p.normal_arm);
+    const NLCheckedNodeView *result =
+        nl_checked_node_view(normal, nl_checked_root(normal));
+    const bool unit = expected->normal_type == NL_TYPE_UNIT;
+    CHECK(result && result->type == p.field.result.type &&
+          result->result_count == (unit ? 0U : 1U) &&
+          (unit || package_is(nl_checked_context(normal), result->results[0],
+                              expected->normal_type, expected->normal_value)));
+    NLIfReturnView forged = p;
+    forged.return_ended = p.field.post;
+    CHECK(nl_checked_if_return_validate(body, id, &forged) ==
+          NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+    if (p.field.result.type != p.returned.type) {
+        forged = p;
+        forged.field.result = p.returned;
+        CHECK(nl_checked_if_return_validate(body, id, &forged) ==
+              NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+    }
+
+    NLSemanticPlaceView original, child, ended;
+    CHECK(nl_semantic_place_view(p.field.entry, p.field.root, &original) &&
+          original.fixed_field_count == 3 &&
+          nl_semantic_place_view(p.field.entry, p.field.child, &child) &&
+          nl_semantic_place_view(p.return_ended, p.field.child, &ended));
+    for (size_t arm = 0; arm < 2; ++arm) {
+        const NLSemanticContext *world =
+            arm == p.normal_arm ? p.field.post : p.return_live;
+        NLSemanticPlaceView after;
+        CHECK(nl_semantic_place_view(world, p.field.child, &after) &&
+              after.incarnation == child.incarnation &&
+              after.parent_aggregate == p.field.root);
+        if (arm != p.normal_arm)
+            CHECK(test_place_equal(after, ended));
+        for (size_t i = 0; i < original.fixed_field_count; ++i) {
+            NLPlaceId sibling = original.fixed_fields[i];
+            if (sibling == p.field.child)
+                continue;
+            NLSemanticPlaceView entry_sibling, arm_sibling;
+            CHECK(nl_semantic_place_view(p.field.entry, sibling,
+                                         &entry_sibling) &&
+                  nl_semantic_place_view(world, sibling, &arm_sibling) &&
+                  test_place_equal(entry_sibling, arm_sibling));
+        }
+        NLIfFieldEvent event;
+        CHECK(nl_checked_if_return_event(body, id, arm, 0, &event) ==
+              expected->arms[arm].change);
+        if (expected->arms[arm].change) {
+            CHECK(nl_checked_if_return_event_validate(body, id, arm, 0,
+                                                      &event) == NL_CHECK_OK &&
+                  event.change && event.field.child == p.field.child &&
+                  event.field.parent == p.field.root &&
+                  event.field.old_value == child.current_value &&
+                  event.result == child.current_value &&
+                  after.current_fact != child.current_fact &&
+                  scalar_is(world, after.current_value,
+                            expected->arms[arm].current));
+            CHECK(nl_checked_if_return_event_validate(body, id, 1 - arm, 0,
+                                                      &event) ==
+                  NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+        } else {
+            CHECK(test_place_equal(child, after));
+        }
+    }
+    CHECK(p.replay_changes == expected->arms[p.normal_arm].change);
+    return true;
+}
+
+static bool mixed_packages(const char *path, const MixedExpectation *expected,
+                           size_t count)
+{
+    TestNode source = {0};
+    CHECK(node_checked_load(path, &source) &&
+          nl_h_custody_validate(source.entry));
+    const NLCheckedFragment *main =
+        nl_checked_call_body(source.entry, nl_checked_root(source.entry));
+    size_t seen = 0;
+    for (NLCheckedNodeId call = 1; call <= nl_checked_node_count(main);
+         ++call) {
+        const NLCheckedFragment *body = nl_checked_call_body(main, call);
+        for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(body); ++id)
+            if (nl_checked_node_view(body, id)->kind == NL_CHECKED_IF) {
+                CHECK(seen < count &&
+                      observe_mixed_packages(body, id, &expected[seen]));
+                ++seen;
+            }
+    }
+    CHECK(seen == count);
+    node_checked_destroy(&source);
+    return true;
+}
+
+typedef struct {
     const char *name;
     size_t original[2];
 } Original;
@@ -972,13 +1095,32 @@ int main(int argc, char **argv)
         {3, 1, NL_TYPE_UNIT, {{1, 0, {{0, 12, 79}}}, {1, 0, {{0, 12, 88}}}}},
         {3, 1, NL_TYPE_BOOL, {{1, 0, {{0, 0, 1}}}, {1, 0, {{0, 0, 0}}}}},
     };
-    if (argc != 24 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+    static const MixedExpectation units[] = {
+        {1, NL_TYPE_UNIT, NL_TYPE_UNIT, 0, 0, {{true, 79}, {true, 88}}},
+        {1, NL_TYPE_UNIT, NL_TYPE_UNIT, 0, 0, {{true, 79}, {true, 88}}},
+    };
+    static const MixedExpectation distinct[] = {
+        {1, NL_TYPE_USIZE, NL_TYPE_U8, 5, 73, {{true, 127}, {true, 179}}},
+        {1, NL_TYPE_USIZE, NL_TYPE_U8, 5, 73, {{true, 127}, {true, 179}}},
+        {0, NL_TYPE_U8, NL_TYPE_U8, 73, 73, {{true, 211}, {true, 223}}},
+        {0, NL_TYPE_U8, NL_TYPE_U8, 73, 73, {{true, 211}, {true, 223}}},
+    };
+    static const MixedExpectation unchanged[] = {
+        {0, NL_TYPE_USIZE, NL_TYPE_UNIT, 5, 0, {{true, 97}, {false, 0}}},
+        {0, NL_TYPE_UNIT, NL_TYPE_U8, 0, 23, {{false, 0}, {true, 107}}},
+    };
+    if (argc != 27 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
         !no_normal_edge(argv[3]) || !all_return_caller_change(argv[8]) ||
         !all_return_sequential_change(argv[9]) ||
         !mixed_caller_change(argv[10], 2) ||
         !all_return_caller_change(argv[11]) ||
         !all_return_disjoint_roots(argv[12]) ||
-        !mixed_caller_change(argv[22], 3) || !normal_three_fields(argv[23]))
+        !mixed_caller_change(argv[22], 3) || !normal_three_fields(argv[23]) ||
+        !mixed_packages(argv[24], units, sizeof(units) / sizeof(units[0])) ||
+        !mixed_packages(argv[25], distinct,
+                        sizeof(distinct) / sizeof(distinct[0])) ||
+        !mixed_packages(argv[26], unchanged,
+                        sizeof(unchanged) / sizeof(unchanged[0])))
         return EXIT_FAILURE;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (!different_changes(argv[i + 4], &cases[i]))

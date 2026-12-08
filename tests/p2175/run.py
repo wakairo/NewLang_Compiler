@@ -55,6 +55,9 @@ def main(compiler, host, sanitizer):
             here / "all-return-bool-field.nl",
             here / "mixed-three-fields.nl",
             here / "normal-three-fields.nl",
+            here / "mixed-unit.nl",
+            here / "mixed-distinct-types.nl",
+            here / "mixed-unchanged-edges.nl",
         )
         for source in required_refusals:
             folder = root / source.stem
