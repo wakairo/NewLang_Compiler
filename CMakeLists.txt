@@ -2681,8 +2681,10 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p1841_named_default_rollback.unit PROPERTIES TIMEOUT 480)
     set_tests_properties(p1841_report_status_rollback.unit PROPERTIES TIMEOUT 600)
     set_tests_properties(p1857_report_policy_rollback.unit PROPERTIES TIMEOUT 720)
+    # Preserve every allocation/retry for the five-source Trial 8 cohort.
+    # The mixed-width and disjoint-root rows extend the measured ASan sweep.
     set_tests_properties(p2175_all_return_caller_change_rollback.unit
-        PROPERTIES TIMEOUT 240)
+        PROPERTIES TIMEOUT 480)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host
     # ASan checks thousands of independent retries. Keep every location and
