@@ -8,7 +8,7 @@
 #define REQUIRE(predicate)                                                     \
     do {                                                                       \
         if (!(predicate)) {                                                    \
-            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #predicate);      \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #predicate);    \
             exit(EXIT_FAILURE);                                                \
         }                                                                      \
     } while (0)
@@ -34,19 +34,19 @@ typedef struct {
 static bool interface_gap;
 
 static const Case cases[] = {
-    {"both", {false, 1, 3, {41, 19, 513}, 2, {29, 701}},
-             {false, 1, 3, {53, 19, 513}, 2, {31, 887}}},
+    {"both",
+     {false, 1, 3, {41, 19, 513}, 2, {29, 701}},
+     {false, 1, 3, {53, 19, 513}, 2, {31, 887}}},
     {"one", {false, 1, 1, {16}, 1, {67}}, {false, 0, 1, {16}, 0, {0}}},
-    {"unchanged", {false, 0, 1, {23}, 0, {0}},
-                  {false, 0, 1, {23}, 0, {0}}},
-    {"return-then", {true, 1, 1, {61}, 1, {61}},
-                    {false, 1, 2, {47, 92}, 1, {47}}},
-    {"return-else", {false, 1, 1, {17}, 1, {57}},
-                    {true, 1, 2, {73, 94}, 1, {73}}},
-    {"all-return", {true, 1, 1, {79}, 1, {79}},
-                    {true, 1, 1, {88}, 1, {88}}},
-    {"nested-inner", {true, 1, 1, {68}, 1, {68}},
-                     {false, 1, 1, {38}, 1, {38}}},
+    {"unchanged", {false, 0, 1, {23}, 0, {0}}, {false, 0, 1, {23}, 0, {0}}},
+    {"return-then",
+     {true, 1, 1, {61}, 1, {61}},
+     {false, 1, 2, {47, 92}, 1, {47}}},
+    {"return-else",
+     {false, 1, 1, {17}, 1, {57}},
+     {true, 1, 2, {73, 94}, 1, {73}}},
+    {"all-return", {true, 1, 1, {79}, 1, {79}}, {true, 1, 1, {88}, 1, {88}}},
+    {"nested-inner", {true, 1, 1, {68}, 1, {68}}, {false, 1, 1, {38}, 1, {38}}},
 };
 
 static bool unchanged(NLSemanticSnapshot a, NLSemanticSnapshot b)
@@ -54,7 +54,8 @@ static bool unchanged(NLSemanticSnapshot a, NLSemanticSnapshot b)
     return a.types == b.types && a.bindings == b.bindings &&
            a.values == b.values && a.places == b.places &&
            a.domains == b.domains && a.scopes == b.scopes &&
-           a.functions == b.functions && a.last_incarnation == b.last_incarnation &&
+           a.functions == b.functions &&
+           a.last_incarnation == b.last_incarnation &&
            a.last_value_fact == b.last_value_fact &&
            a.backing_regions == b.backing_regions &&
            a.raw_intervals == b.raw_intervals && a.occurrences == b.occurrences;
@@ -66,9 +67,9 @@ static NLSyntaxTree *parse(const NLSource *source, bool unit)
     NLSyntaxTree *tree = NULL;
     NLParseDiagnostic diagnostic = {0};
     REQUIRE(nl_parser_create(source, &parser) == NL_PARSE_OK);
-    NLParseStatus status = unit
-        ? nl_parser_parse_function_unit(parser, &tree, &diagnostic)
-        : nl_parser_parse_source_fragment(parser, &tree, &diagnostic);
+    NLParseStatus status =
+        unit ? nl_parser_parse_function_unit(parser, &tree, &diagnostic)
+             : nl_parser_parse_source_fragment(parser, &tree, &diagnostic);
     printf("SOURCE status=%d\n", (int)status);
     if (status != NL_PARSE_OK) {
         nl_parse_diagnostic_render(stderr, source, &diagnostic);
@@ -113,10 +114,12 @@ static Session from_file(const char *file, const char *expression, bool reject)
     NLSemanticTypeView type;
     REQUIRE(nl_semantic_type_view(session.world, usize_type, &type));
     if (!type.layout_known) {
-        REQUIRE(nl_semantic_set_layout(session.world, usize_type, sizeof(size_t),
+        REQUIRE(nl_semantic_set_layout(session.world, usize_type,
+                                       sizeof(size_t),
                                        _Alignof(size_t)) == NL_CHECK_OK);
     } else {
-        REQUIRE(type.size == sizeof(size_t) && type.alignment == _Alignof(size_t));
+        REQUIRE(type.size == sizeof(size_t) &&
+                type.alignment == _Alignof(size_t));
     }
     NLSemanticSnapshot before, after;
     REQUIRE(nl_semantic_snapshot(session.world, &before));
@@ -125,7 +128,8 @@ static Session from_file(const char *file, const char *expression, bool reject)
         session.world, inputs, 1, &diagnostic);
     printf("CHECK unit status=%d\n", (int)status);
     if (status != NL_CHECK_OK) {
-        nl_check_diagnostic_render(stderr, session.source, &diagnostic.diagnostic);
+        nl_check_diagnostic_render(stderr, session.source,
+                                   &diagnostic.diagnostic);
     }
     nl_syntax_tree_destroy(tree);
     if (reject) {
@@ -139,9 +143,11 @@ static Session from_file(const char *file, const char *expression, bool reject)
         NLTypeId type_bool = nl_semantic_core_type(session.world, NL_TYPE_BOOL);
         NLSymbolId branch, other;
         REQUIRE(nl_semantic_seed_value(session.world, "branch", type_bool,
-                                       NL_DEPENDENCY_FREE, &branch) == NL_CHECK_OK);
+                                       NL_DEPENDENCY_FREE,
+                                       &branch) == NL_CHECK_OK);
         REQUIRE(nl_semantic_seed_value(session.world, "other", type_bool,
-                                       NL_DEPENDENCY_FREE, &other) == NL_CHECK_OK);
+                                       NL_DEPENDENCY_FREE,
+                                       &other) == NL_CHECK_OK);
         REQUIRE(branch != other);
     }
     call_source(&session, expression, false);
@@ -156,7 +162,8 @@ static void release(Session session)
     nl_source_destroy(session.source);
 }
 
-static NLCheckedNodeId find_kind(const NLCheckedFragment *owner, NLCheckedKind kind)
+static NLCheckedNodeId find_kind(const NLCheckedFragment *owner,
+                                 NLCheckedKind kind)
 {
     for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(owner); ++id) {
         const NLCheckedNodeView *view = nl_checked_node_view(owner, id);
@@ -208,11 +215,14 @@ static void fixed_tree(const NLSemanticContext *world, NLPlaceId id,
     NLSemanticValueView value;
     REQUIRE(place.live && place.incarnation && place.current_fact);
     REQUIRE(nl_semantic_value_view(world, place.current_value, &value));
-    REQUIRE(value.type == place.type && value.field_count == place.fixed_field_count);
+    REQUIRE(value.type == place.type &&
+            value.field_count == place.fixed_field_count);
     for (size_t index = 0; index < place.fixed_field_count; ++index) {
         NLSemanticPlaceView child;
-        REQUIRE(nl_semantic_place_view(world, place.fixed_fields[index], &child));
-        REQUIRE(child.parent_aggregate == id && child.parent_field_index == index);
+        REQUIRE(
+            nl_semantic_place_view(world, place.fixed_fields[index], &child));
+        REQUIRE(child.parent_aggregate == id &&
+                child.parent_field_index == index);
         REQUIRE(child.parent_incarnation == place.incarnation);
         REQUIRE(child.current_value == value.fields[index]);
         fixed_tree(world, place.fixed_fields[index], child);
@@ -222,7 +232,8 @@ static void fixed_tree(const NLSemanticContext *world, NLPlaceId id,
 static void inspect_arm(const NLCheckedFragment *arm, Edge edge)
 {
     const NLSemanticContext *world = nl_checked_context(arm);
-    const NLCheckedNodeView *root = nl_checked_node_view(arm, nl_checked_root(arm));
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(arm, nl_checked_root(arm));
     REQUIRE(world && root && root->terminates == edge.exits);
     NLCheckedResult outgoing;
     if (edge.exits) {
@@ -279,8 +290,10 @@ static void inspect_arm(const NLCheckedFragment *arm, Edge edge)
                 NLSemanticBindingView binding;
                 NLSemanticPlaceView original, sibling;
                 REQUIRE(nl_semantic_binding_view(world, archive, &binding));
-                REQUIRE(binding.availability == NL_AVAILABLE && binding.place != field.parent);
-                REQUIRE(nl_semantic_place_view(world, binding.place, &original));
+                REQUIRE(binding.availability == NL_AVAILABLE &&
+                        binding.place != field.parent);
+                REQUIRE(
+                    nl_semantic_place_view(world, binding.place, &original));
                 REQUIRE(original.incarnation != parent.incarnation);
                 REQUIRE(original.fixed_fields[field.index] != field.child);
                 fixed_tree(world, binding.place, original);
@@ -288,12 +301,15 @@ static void inspect_arm(const NLCheckedFragment *arm, Edge edge)
                 compare_package(world, original.current_value,
                                 (const size_t[]){19, 513, 109}, 3);
                 REQUIRE(parent.fixed_field_count == 2 && field.index == 0);
-                REQUIRE(nl_semantic_place_view(world, parent.fixed_fields[1], &sibling));
+                REQUIRE(nl_semantic_place_view(world, parent.fixed_fields[1],
+                                               &sibling));
                 printf("preserved working sibling:");
-                compare_package(world, sibling.current_value, (const size_t[]){109}, 1);
+                compare_package(world, sibling.current_value,
+                                (const size_t[]){109}, 1);
             }
             printf("Change installed:");
-            compare_package(world, child.current_value, edge.after, edge.after_count);
+            compare_package(world, child.current_value, edge.after,
+                            edge.after_count);
         }
     }
     REQUIRE(changes == edge.changes);
@@ -301,18 +317,21 @@ static void inspect_arm(const NLCheckedFragment *arm, Edge edge)
 }
 
 static const NLCheckedFragment *arm_at(const NLCheckedFragment *owner,
-                                      NLCheckedNodeId conditional, size_t index)
+                                       NLCheckedNodeId conditional,
+                                       size_t index)
 {
     const NLCheckedFragment *arm = nl_checked_if_arm(owner, conditional, index);
     REQUIRE(arm && nl_checked_context(arm) != nl_checked_context(owner));
     return arm;
 }
 
-static void inspect_if(const NLCheckedFragment *owner, NLCheckedNodeId id, Case test)
+static void inspect_if(const NLCheckedFragment *owner, NLCheckedNodeId id,
+                       Case test)
 {
     const NLCheckedNodeView *conditional = nl_checked_node_view(owner, id);
     REQUIRE(conditional && conditional->kind == NL_CHECKED_IF);
-    size_t normal = (size_t)!test.then_edge.exits + (size_t)!test.else_edge.exits;
+    size_t normal =
+        (size_t)!test.then_edge.exits + (size_t)!test.else_edge.exits;
     REQUIRE(conditional->normal_arms == normal);
     REQUIRE(conditional->terminates == (normal == 0));
     REQUIRE(conditional->result_count == (size_t)(normal != 0));
@@ -320,7 +339,8 @@ static void inspect_if(const NLCheckedFragment *owner, NLCheckedNodeId id, Case 
         NLCheckedResult result = conditional->results[0];
         NLSemanticValueView package;
         REQUIRE(result.type && result.value);
-        REQUIRE(nl_semantic_value_view(nl_checked_context(owner), result.value, &package));
+        REQUIRE(nl_semantic_value_view(nl_checked_context(owner), result.value,
+                                       &package));
         REQUIRE(package.type == result.type);
     }
     const NLCheckedFragment *then_arm = arm_at(owner, id, 0);
@@ -350,7 +370,8 @@ static void field_validator(const Session *session, const char *file,
         return;
     }
     REQUIRE(nl_checked_if_field_validate(body, id, &actual) == NL_CHECK_OK);
-    REQUIRE(actual.arms[0].change_count == 1 && actual.arms[1].change_count == 0);
+    REQUIRE(actual.arms[0].change_count == 1 &&
+            actual.arms[1].change_count == 0);
 
     NLIfFieldEvent event;
     bool found = false;
@@ -369,7 +390,8 @@ static void field_validator(const Session *session, const char *file,
         NLIfFieldEvent wrong_owner = event;
         REQUIRE(event.field.child != actual.sibling);
         wrong_owner.field.child = actual.sibling;
-        refused(nl_checked_if_field_event_validate(body, id, 0, i, &wrong_owner));
+        refused(
+            nl_checked_if_field_event_validate(body, id, 0, i, &wrong_owner));
     }
     REQUIRE(found);
 
@@ -408,8 +430,9 @@ static void return_receipt(const NLCheckedFragment *body, NLCheckedNodeId id,
             actual.return_ended && actual.field.post);
     REQUIRE(actual.field.post != actual.return_live);
     REQUIRE(actual.field.post != actual.return_ended);
-    printf("authenticated normal arm=%zu, replay Changes=%zu, Return node=%zu\n",
-           actual.normal_arm, actual.replay_changes, actual.return_node);
+    printf(
+        "authenticated normal arm=%zu, replay Changes=%zu, Return node=%zu\n",
+        actual.normal_arm, actual.replay_changes, actual.return_node);
     NLIfReturnView swapped = actual;
     swapped.normal_arm = 1 - normal_arm;
     refused(nl_checked_if_return_validate(body, id, &swapped));
@@ -429,16 +452,20 @@ static void noncopy_join(void)
     REQUIRE(nl_semantic_seed_value(session.world, "branch", type_bool,
                                    NL_DEPENDENCY_FREE, &branch) == NL_CHECK_OK);
     NLTypeId unit = nl_semantic_unit_type(session.world);
-    REQUIRE(nl_semantic_register_function(session.world, "consume_once", &affine,
-                                          1, unit, false, false) == NL_CHECK_OK);
-    call_source(&session, "if (branch) { consume_once(owned) } else { unit }", true);
+    REQUIRE(nl_semantic_register_function(session.world, "consume_once",
+                                          &affine, 1, unit, false,
+                                          false) == NL_CHECK_OK);
+    call_source(&session, "if (branch) { consume_once(owned) } else { unit }",
+                true);
     NLSemanticBindingView binding;
     REQUIRE(nl_semantic_binding_view(session.world, owned, &binding));
     REQUIRE(binding.availability == NL_AVAILABLE);
     nl_source_destroy(session.expression);
     session.expression = NULL;
-    call_source(&session,
-        "if (branch) { consume_once(owned) } else { consume_once(owned) }", false);
+    call_source(
+        &session,
+        "if (branch) { consume_once(owned) } else { consume_once(owned) }",
+        false);
     release(session);
 }
 
@@ -459,7 +486,8 @@ int main(int argc, char **argv)
             REQUIRE(find_kind(body, NL_CHECKED_REPLACE));
         } else if (strcmp(kind, "nested") == 0) {
             REQUIRE(conditional);
-            const NLCheckedNodeView *outer = nl_checked_node_view(body, conditional);
+            const NLCheckedNodeView *outer =
+                nl_checked_node_view(body, conditional);
             REQUIRE(outer->normal_arms == 2 && !outer->terminates);
             const NLCheckedFragment *then_arm = arm_at(body, conditional, 0);
             const NLCheckedFragment *else_arm = arm_at(body, conditional, 1);
