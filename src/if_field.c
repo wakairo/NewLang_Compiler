@@ -666,9 +666,7 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
     }
     case NL_CHECKED_FIELD_READ: {
         const NLIfFieldTrace *e = event(r, id, false);
-        ok = scalar(r, n) && e &&
-             target_index(r->p, e->view.field.parent, e->view.field.child) !=
-                 SIZE_MAX &&
+        ok = scalar(r, n) && e && target_root(r->p, e->view.field.parent) &&
              !memcmp(&n->field, &e->view.field, sizeof(n->field)) &&
              n->field.access == NL_ACCESS_READ &&
              field_at(e->after, &n->field) &&
@@ -968,7 +966,7 @@ static bool readback(const NLIfFieldProof *p)
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *n = &f->nodes[i];
         if (n->kind != NL_CHECKED_FIELD_READ ||
-            target_index(p, n->field.parent, n->field.child) == SIZE_MAX ||
+            !target_root(p, n->field.parent) ||
             n->span.start_byte < choice->span.end_byte ||
             n->span.start_byte >= stop)
             continue;
