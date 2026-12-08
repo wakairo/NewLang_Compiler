@@ -457,6 +457,44 @@ static bool trace_frame(const NLIfFieldProof *p, size_t track,
     return same_targets(p, end, model, 0);
 }
 
+static bool ordinary_target_layouts(const NLIfFieldProof *p)
+{
+    for (size_t i = 0; i < p->target_count; ++i) {
+        NLSemanticTypeView type;
+        if (!nl_semantic_type_view(p->entry, p->targets[i].nominal, &type) ||
+            !type.layout_known)
+            return false;
+    }
+    return true;
+}
+
+static bool all_return_profile(const NLIfFieldProof *p)
+{
+    for (size_t i = 0; i < p->target_count; ++i)
+        if (!p->targets[i].formal)
+            return false;
+    if (ordinary_target_layouts(p))
+        return true;
+
+    /* The exact H+T unit registers T through the older no-layout route.
+     * Its bounded Change profile is separate from §16.4 ordinary products. */
+    if (p->target_count > 2 ||
+        (p->target_count == 2 && p->targets[0].root == p->targets[1].root))
+        return false;
+    for (size_t a = 0; a < 2; ++a) {
+        const NLIfFieldArm *arm = &p->view.arms[a];
+        if (!arm->change_count || arm->event_count != arm->change_count)
+            return false;
+    }
+    return true;
+}
+
+static bool mixed_return_profile(const NLIfFieldProof *p)
+{
+    return ordinary_target_layouts(p) ||
+           (p->target_count == 1 && p->replay.change_count);
+}
+
 NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
                                const NLSemanticContext *c, NLPlaceId *out)
 {
@@ -477,10 +515,8 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     const NLCheckStatus collected = collect_targets(p, 2, all_return);
     if (collected != NL_CHECK_OK)
         return collected == INVALID ? NL_CHECK_OK : collected;
-    if (all_return)
-        for (size_t i = 0; i < p->target_count; ++i)
-            if (!p->targets[i].formal)
-                return NL_CHECK_OK;
+    if (all_return && !all_return_profile(p))
+        return NL_CHECK_OK;
     for (size_t a = 0; a < 2; ++a) {
         const NLSemanticContext *after =
             all_return ? p->exits[a].live : p->arms[a]->context;
@@ -1140,7 +1176,8 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
     const NLCheckedNodeView *cond =
         choice ? nl_checked_node_view(f, choice->initializer) : NULL;
     const bool all_return = p->all_return;
-    if (!choice || choice->kind != NL_CHECKED_IF ||
+    if ((all_return && !all_return_profile(p)) || !choice ||
+        choice->kind != NL_CHECKED_IF ||
         (all_return
              ? (choice->normal_arms != 0 || !choice->terminates ||
                 choice->result_count ||
@@ -1290,8 +1327,8 @@ NLCheckStatus nl_if_return_finish(NLCheckedFragment *f, NLCheckedNodeId id,
     NLCheckStatus s = collect_targets(p, 3, typed);
     if (s != NL_CHECK_OK)
         return s == INVALID ? NL_CHECK_OK : s;
-    if (!frame(p, c) || !trace_frame(p, 2, c) ||
-        !frame(p, p->arms[normal]->context) ||
+    if ((typed && !mixed_return_profile(p)) || !frame(p, c) ||
+        !trace_frame(p, 2, c) || !frame(p, p->arms[normal]->context) ||
         !trace_frame(p, normal, p->arms[normal]->context) ||
         !frame_state(p, exit->live, true) ||
         !trace_frame(p, p->return_arm, exit->live))
@@ -1609,6 +1646,8 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
         nl_sem_validate(p->post) != NL_CHECK_OK ||
         !nl_copy_same_types(f->context, p->post) ||
         !nl_copy_same_types(checkpoint->live, p->entry))
+        return INVALID;
+    if (typed && !mixed_return_profile(p))
         return INVALID;
     if (f->copy_body && f->copy_body->unit_call) {
         NLCheckStatus s = nl_copy_unit_entry_validate(f);
