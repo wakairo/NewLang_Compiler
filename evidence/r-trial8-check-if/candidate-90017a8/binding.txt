@@ -1,0 +1,17 @@
+release=https://github.com/wakairo/NewLang_Compiler/issues/2174#issuecomment-7506159738
+candidate_commit=90017a8300d144a6c08c4a5b41cfd42e85fe004f
+candidate_tree=d5c4bcb00276af295a2de59d9029ce6cff8b133a
+candidate_ordered_parents=2da8b4686cde39d89c4f5728505b217c071bbdc0
+protected_base=6d0e2d7fbe4780fad1889c5fc38d2f9204467dea
+first_commit=f8f84549746374004e8f184a0e2ab2cae98d9920
+first_tree=83d77994047ba0370b473ff277630f0e9b369662
+first_ordered_parents=6d0e2d7fbe4780fad1889c5fc38d2f9204467dea
+original_R_role=independent source/oracle/runner author and baseline executor
+current_R_role=successor executor of inherited immutable original R inputs
+candidate_files=104 exact Git blobs, only CMakeLists.txt src include
+first_files=13 exact Git blobs, only tests/r-trial8-check-if
+workers=1
+budget=30 minutes, 256 MiB RAM free reserve
+runner=unchanged FIRST run.py and observe.c
+native_guest=NOT_RUN
+new_composition_C17=NOT_RUN
