@@ -1,0 +1,34 @@
+CC := gcc
+AR := ar
+RANLIB := ranlib
+CFLAGS := -g -std=c17 -Wall -Wextra -Wpedantic -Werror
+CPPFLAGS := -I../source/include
+newlangc: main.o libnewlang_checked_c_node.a libnewlang_semantic.a libnewlang_checked.a libnewlang_parser.a libnewlang_syntax.a libnewlang_lexer.a libnewlang_source.a libnewlang_diagnostic.a
+	$(CC) -g -o $@ $^
+%.o: ../source/src/%.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+libnewlang_diagnostic.a: diagnostic.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_source.a: source.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_lexer.a: lexer.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_syntax.a: syntax.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_parser.a: parser.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_checked.a: checked.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_semantic.a: copy_body.o if_field.o array4.o usize_addition.o semantic.o semantic_check.o unchecked_ref_internal.o h_origin_internal.o recursive_type.o allocated_node.o allocated_join.o captured_closure.o node_join.o node_links.o packet_fork.o fixed_field.o sum.o raw_storage.o function_body.o typed_owner.o custody.o control.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+libnewlang_checked_c_node.a: checked_c_node.o checked_c_five.o readonly_u8_consumer_internal.o c17_division_usize.o
+	$(AR) qc $@ $^
+	$(RANLIB) $@
+-include main.d diagnostic.d source.d lexer.d syntax.d parser.d checked.d copy_body.d if_field.d array4.d usize_addition.d semantic.d semantic_check.d unchecked_ref_internal.d h_origin_internal.d recursive_type.d allocated_node.d allocated_join.d captured_closure.d node_join.d node_links.d packet_fork.d fixed_field.d sum.d raw_storage.d function_body.d typed_owner.d custody.d control.d checked_c_node.d checked_c_five.d readonly_u8_consumer_internal.d c17_division_usize.d

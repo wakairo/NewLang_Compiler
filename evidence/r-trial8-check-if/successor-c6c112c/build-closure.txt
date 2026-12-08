@@ -1,0 +1,10 @@
+newlang_diagnostic 1
+newlang_source 1
+newlang_lexer 1
+newlang_syntax 1
+newlang_parser 1
+newlang_checked 1
+newlang_semantic 22
+newlang_checked_c_node 4
+newlangc 1
+33 generated dependency lists covered 102 verified project compilation inputs.
