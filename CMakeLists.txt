@@ -246,6 +246,16 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/descendant-replace.nl")
     add_test(NAME p2155_nested_product_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/descendant-replace.nl")
+    add_executable(p2167_owned tests/p2167/owned.c)
+    target_include_directories(p2167_owned PRIVATE src)
+    target_link_libraries(p2167_owned PRIVATE newlang_semantic)
+    add_test(NAME p2167_copy_product_join_owned.unit COMMAND p2167_owned
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2167/source/nested-change.nl")
+    add_test(NAME p2167_copy_product_join.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2167/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2167_copy_product_join_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/product-if.nl")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

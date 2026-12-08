@@ -6566,6 +6566,35 @@ static bool same_scope(NLSemanticScopeView a, NLSemanticScopeView b)
            a.parent_authority == b.parent_authority;
 }
 
+static bool closed_copy_arm_frame(const NLSemanticContext *,
+                                  const NLSemanticContext *, NLValueId,
+                                  const NLCheckedField *);
+
+/* Both packages have been verified in their own worlds. Assemble an entirely
+ * new package in the continuation, keeping only scalar facts common to them. */
+static NLValueId join_copy_members(Check *check,
+                                   const NLSemanticContext *const post[2],
+                                   NLValueId left, NLValueId right,
+                                   NLSourceSpan span)
+{
+    const NLSemanticValueView *a = &post[0]->values[left - 1],
+                              *b = &post[1]->values[right - 1];
+    NLSemanticValueView value = {.type = a->type,
+                                 .field_count = a->field_count};
+    if (a->scalar_known && b->scalar_known &&
+        a->scalar_value == b->scalar_value) {
+        value.scalar_known = true;
+        value.scalar_value = a->scalar_value;
+    }
+    for (size_t i = 0; i < value.field_count; ++i) {
+        value.fields[i] =
+            join_copy_members(check, post, a->fields[i], b->fields[i], span);
+        if (!value.fields[i])
+            return 0;
+    }
+    return receive_aggregate_members(check, value, span);
+}
+
 static bool rebase_ref_result(Check *public_check, Check *branch,
                               const NLSemanticContext *guard, NLValueId output,
                               NLPlaceId root, NLScopeId child_scope,
@@ -6966,7 +6995,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             return 0;
         }
     NLPlaceId field_join_root = 0;
-    if (!returning &&
+    const bool product = !returning && counts[0] == 1 &&
+                         nl_ordinary_copy_product_type(c, types[0]);
+    if (!returning && !product &&
         !host(check, nl_if_field_plan(check->artifact, id, c, &field_join_root),
               syntax->span))
         return 0;
@@ -7003,7 +7034,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         }
     }
     NLValueId identity = 0;
-    if (counts[0] != 0 && !copying && !reference && !pointer) {
+    if (counts[0] != 0 && !copying && !product && !reference && !pointer) {
         if (results[0].value == 0 || results[0].value != results[1].value ||
             results[0].value > c->value_count ||
             post[0]->values[results[0].value - 1].dependencies !=
@@ -7024,6 +7055,19 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         }
     }
     for (size_t i = 0; i < 2; ++i) {
+        if (product) {
+            if (results[i].type != types[0] ||
+                results[i].value <= evidence[i]->branch_value_prefix ||
+                nl_control_exits_count(evidence[i]->exits) ||
+                nl_control_exits_count(evidence[i]->loop_returns) ||
+                !nl_ordinary_copy_loose_product(post[i], types[0],
+                                                results[i].value) ||
+                !closed_copy_arm_frame(c, post[i], 0, NULL)) {
+                if_precision(check, syntax->span);
+                return 0;
+            }
+            continue;
+        }
         Check branch = *check;
         branch.context = (NLSemanticContext *)post[i];
         branch.artifact = evidence[i];
@@ -7078,10 +7122,14 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
               syntax->span))
         return 0;
     if (counts[0] != 0 && output == 0) {
-        output = new_value(check,
-                           reference ? joined_ref
-                                     : (NLSemanticValueView){.type = types[0]},
-                           syntax->span);
+        output =
+            product
+                ? join_copy_members(check, post, results[0].value,
+                                    results[1].value, syntax->span)
+                : new_value(check,
+                            reference ? joined_ref
+                                      : (NLSemanticValueView){.type = types[0]},
+                            syntax->span);
         if (output == 0)
             return 0;
     }
@@ -7131,6 +7179,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
      * the existing result seal, including its already-issued arm worlds. */
     if (!returning && (pointer_prefix || opaque) && check->result_world)
         *check->result_world = true;
+    if (product && check->result_world)
+        retain_entry_world(check, check->result_world);
     return id;
 }
 
@@ -9370,13 +9420,11 @@ bool nl_node_value_same(NLSemanticValueView a, NLSemanticValueView b)
     return node_unit_value_same(a, b);
 }
 
-static bool unit_arm_frame(const NLSemanticContext *before,
-                           const NLSemanticContext *after, NLValueId input,
-                           const NLCheckedNodeView *result,
-                           const NLCheckedField *change)
+static bool fixed_arm_frame(const NLSemanticContext *before,
+                            const NLSemanticContext *after, NLValueId input,
+                            const NLCheckedField *change)
 {
-    if (result->terminates || result->type != 1 || result->result_count > 1 ||
-        before->domain_count != after->domain_count ||
+    if (before->domain_count != after->domain_count ||
         before->region_count != after->region_count)
         return false;
     NLValueId old_root = 0, new_root = 0, sibling = 0;
@@ -9454,10 +9502,6 @@ static bool unit_arm_frame(const NLSemanticContext *before,
                 a->intervals[j].state.value != b->intervals[j].state.value)
                 return false;
     }
-    if (result->result_count == 1 &&
-        after->values[result->results[0].value - 1].dependencies !=
-            NL_DEPENDENCY_FREE)
-        return false;
     for (size_t i = 0; i < before->binding_count; ++i) {
         NLSemanticBindingView a = before->bindings[i].view;
         const NLSemanticBindingView b = after->bindings[i].view;
@@ -9514,6 +9558,20 @@ static bool unit_arm_frame(const NLSemanticContext *before,
     return true;
 }
 
+static bool unit_arm_frame(const NLSemanticContext *before,
+                           const NLSemanticContext *after, NLValueId input,
+                           const NLCheckedNodeView *result,
+                           const NLCheckedField *change)
+{
+    const NLValueId value = result->results[0].value;
+    return !result->terminates && result->type == 1 &&
+           result->result_count <= 1 &&
+           (!result->result_count ||
+            (value && value <= after->value_count &&
+             after->values[value - 1].dependencies == NL_DEPENDENCY_FREE)) &&
+           fixed_arm_frame(before, after, input, change);
+}
+
 bool nl_node_unit_arm_frame(const NLSemanticContext *before,
                             const NLSemanticContext *after, NLValueId input,
                             const NLCheckedNodeView *result)
@@ -9560,16 +9618,11 @@ static bool normal_control_result(const NLSemanticContext *c,
            normal_scalar_result(c, result, NL_TYPE_BOOL);
 }
 
-static bool scalar_copy_arm_frame(const NLSemanticContext *before,
+static bool closed_copy_arm_frame(const NLSemanticContext *before,
                                   const NLSemanticContext *after,
-                                  NLValueId input,
-                                  const NLCheckedNodeView *result,
-                                  const NLCheckedField *change)
+                                  NLValueId input, const NLCheckedField *change)
 {
-    /* The scalar carries no original or hidden authority. Keep the same
-     * complete inherited frame and closed suffix. */
-    if (!normal_control_result(after, result) ||
-        after->place_count < before->place_count ||
+    if (after->place_count < before->place_count ||
         after->scope_count < before->scope_count ||
         after->value_count < before->value_count ||
         after->binding_count < before->binding_count ||
@@ -9586,8 +9639,17 @@ static bool scalar_copy_arm_frame(const NLSemanticContext *before,
         if (after->values[i].carrier != NL_CARRIER_ENDED &&
             !after->types[after->values[i].type - 1].view.is_discardable)
             return false;
-    const NLCheckedNodeView unit = {.type = 1};
-    return unit_arm_frame(before, after, input, &unit, change);
+    return fixed_arm_frame(before, after, input, change);
+}
+
+static bool scalar_copy_arm_frame(const NLSemanticContext *before,
+                                  const NLSemanticContext *after,
+                                  NLValueId input,
+                                  const NLCheckedNodeView *result,
+                                  const NLCheckedField *change)
+{
+    return normal_control_result(after, result) &&
+           closed_copy_arm_frame(before, after, input, change);
 }
 
 bool nl_scalar_copy_arm_frame(const NLSemanticContext *before,

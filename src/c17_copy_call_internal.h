@@ -20,9 +20,8 @@ typedef struct {
     CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
     size_t count, entry_function;
     NLTypeId unit, u8, byte, usize, boolean;
-    bool uses_usize, uses_product, has_selection, has_predicate;
-    bool needs_product_context, uses_bool_layout;
-    bool transfers_product, uses_new_product_type;
+    bool uses_usize, uses_product, needs_product_context, uses_bool_layout;
+    bool has_selection, has_predicate;
 } CopyCallPlan;
 
 typedef struct CopyCallFrame {
@@ -404,7 +403,6 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         decl->custody_recipient || !predicate_name(f, call->name, decl->name))
         return false;
 
-    plan->transfers_product |= nl_ordinary_copy_product_type(c, decl->result);
     const NLSymbolId first = nl_h_custody_exact_formals(f, id);
     NLCheckedNodeId arg = call->first_argument;
     /* CHECK recorded the exact ordered bindings before the body began. A
@@ -418,8 +416,6 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         if (!first || first + i > c->binding_count)
             return false;
-        plan->transfers_product |=
-            nl_ordinary_copy_product_type(c, actual->type);
         const NLBindingEntry *formal = &c->bindings[first + i - 1];
         if (!formal->hidden || !formal->name ||
             strcmp(formal->name, decl->body->parameter_names[i]) != 0 ||
@@ -465,32 +461,46 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     const NLCheckedNodeView *node = parts.choice;
     const NLCheckedNodeView *condition = parts.condition;
+    const bool product = nl_ordinary_copy_product_type(f->context, node->type);
     NLSemanticValueView result;
-    if ((node->type != plan->usize && node->type != plan->u8) ||
+    if ((!product && node->type != plan->usize && node->type != plan->u8) ||
         node->normal_arms != 2 || node->tail ||
-        !predicate_value(f, node, &result) || node->has_scalar_result ||
-        result.scalar_known || result.scalar_value ||
+        parts.arms[0].fragment->context == parts.arms[1].fragment->context ||
+        (!product && (!predicate_value(f, node, &result) ||
+                      result.scalar_known || result.scalar_value)) ||
+        node->has_scalar_result ||
         !copy_call_expression(plan, frame, node->initializer, depth + 1) ||
         frame->arms + 2 > f->arm_count)
         return false;
     plan->has_selection = true;
     frame->arms += 2;
+    const size_t prefix = parts.arms[0].fragment->branch_value_prefix;
     size_t previous = condition->span.end_byte;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedFragment *arm = parts.arms[i].fragment;
         if (arm->h_origin != f->h_origin || arm->context == f->context ||
             !copy_call_context(arm->context) ||
-            arm->branch_value_prefix != condition->results[0].value ||
-            node->results[0].value != arm->branch_value_prefix + 1 ||
+            arm->branch_value_prefix != prefix ||
+            (product && arm->branch_fact_prefix !=
+                            parts.arms[0].fragment->branch_fact_prefix) ||
+            (product ? (condition->results[0].value > prefix ||
+                        node->results[0].value <= prefix)
+                     : (prefix != condition->results[0].value ||
+                        node->results[0].value != prefix + 1)) ||
             nl_control_exits_count(arm->exits) ||
             arm->custody_continuations[0] || arm->custody_continuations[1])
             return false;
         const NLCheckedNodeView *root = parts.arms[i].root;
         const NLCheckedNodeView *block = parts.arms[i].block;
-        if (root->type != node->type || !predicate_value(arm, root, &result) ||
+        if (root->type != node->type || root->result_count != 1 ||
+            block->result_count != 1 || root->results[0].type != root->type ||
+            (product ? (root->results[0].value <= prefix ||
+                        !nl_ordinary_copy_loose_product(
+                            arm->context, node->type, root->results[0].value))
+                     : (!predicate_value(arm, root, &result) ||
+                        !predicate_value(arm, block, &result))) ||
             root->span.start_byte < previous ||
             root->span.end_byte > node->span.end_byte ||
-            !predicate_value(arm, block, &result) ||
             !copy_call_same_result(root->results[0], block->results[0]) ||
             block->span.start_byte != root->span.start_byte ||
             block->span.end_byte != root->span.end_byte || !block->tail)
@@ -544,7 +554,7 @@ static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         left->span.end_byte > node->name.start_byte ||
         node->name.end_byte > right->span.start_byte ||
         !predicate_value(f, left, &a) || !predicate_value(f, right, &b) ||
-        !predicate_value(f, node, &result))
+        !copy_call_scalar_value(f, node, &result))
         return false;
     const bool known = a.scalar_known && b.scalar_known;
     return result.scalar_known == known &&
@@ -756,9 +766,6 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     plan->has_predicate |= node->type == plan->boolean;
     const bool product = nl_ordinary_copy_product_type(f->context, node->type);
     plan->uses_product |= product;
-    plan->uses_new_product_type |=
-        product && (nl_nominal_instance(f->context, node->type) ||
-                    !nl_c17_pair_type(f->context, node->type, plan->u8));
     switch (node->kind) {
     case NL_CHECKED_UNIT:
         return node->type == plan->unit;
@@ -774,12 +781,12 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_REPLACE:
         return copy_call_replace(plan, frame, node, depth);
     case NL_CHECKED_U8_LITERAL:
-        return node->type == plan->u8 &&
-               copy_if_literal_value_at(f->context, node, node->kind,
-                                        UINT8_MAX);
+        return node->type == plan->u8 && node->has_scalar_result &&
+               node->scalar_result.known &&
+               node->scalar_result.value <= UINT8_MAX;
     case NL_CHECKED_USIZE_LITERAL:
-        return node->type == plan->usize &&
-               copy_if_literal_value_at(f->context, node, node->kind, SIZE_MAX);
+        return node->type == plan->usize && node->has_scalar_result &&
+               node->scalar_result.known;
     case NL_CHECKED_REGISTERED_CALL:
         return copy_call_invocation(plan, frame, id, depth);
     case NL_CHECKED_IF:
@@ -949,8 +956,8 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (!copy_call_emit_expression(stream, f, node->initializer, depth, unit) ||
         !v0_indent(stream, depth) ||
-        fprintf(stream, "%s nl_if_value_%zu_%zu;\n",
-                v1_c_scalar_type(f->context, node->type), depth, id) < 0 ||
+        !copy_call_emit_type(stream, f->context, node->type) ||
+        fprintf(stream, " nl_if_value_%zu_%zu;\n", depth, id) < 0 ||
         !v0_indent(stream, depth) || fputs("if (", stream) < 0 ||
         !copy_call_emit_value(stream, f, node->initializer, depth) ||
         fputs(") {\n", stream) < 0)
@@ -1216,10 +1223,7 @@ static bool copy_call_prepare(CopyCallPlan *plan,
     if (!plan->uses_product)
         return !plan->needs_product_context &&
                (plan->has_selection || !plan->has_predicate);
-    /* Existing pair-only composition routes keep their own admission.
-     * Here an actual by-value product call or an extended type is needed. */
-    if ((!plan->transfers_product && !plan->uses_new_product_type) ||
-        !nl_h_custody_result_world_present(entry, id) ||
+    if (!nl_h_custody_result_world_present(entry, id) ||
         !nl_h_custody_result_valid(entry, id))
         return false;
     for (NLTypeId i = 1; i <= c->type_count; ++i) {

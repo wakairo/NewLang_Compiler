@@ -100,6 +100,60 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
+/* At an edge the root is loose, and every resolved member belongs only to
+ * its actual parent in this edge's world. No place or authority is exported. */
+static bool loose_product_member(const NLSemanticContext *c, NLTypeId type,
+                                 NLValueId id, NLValueId owner, size_t depth)
+{
+    NLSemanticValueView value;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH ||
+        !nl_semantic_value_view(c, id, &value))
+        return false;
+    const NLTypeEntry *t = &c->types[type - 1];
+    const bool product = nl_ordinary_copy_product_type(c, type);
+    if (!product && !ordinary_copy_scalar(t->view.kind))
+        return false;
+    NLSemanticValueView expected = {
+        .type = type,
+        .carrier = owner ? NL_CARRIER_AGGREGATE : NL_CARRIER_LOOSE,
+        .aggregate_owner = owner,
+        .field_count = product ? t->view.field_count : 0,
+        .scalar_known = value.scalar_known,
+        .scalar_value = value.scalar_value};
+    memcpy(expected.fields, value.fields,
+           expected.field_count * sizeof(*expected.fields));
+    if (!nl_node_value_same(value, expected))
+        return false;
+    if (!value.scalar_known && value.scalar_value)
+        return false;
+    if (value.scalar_known) {
+        const NLNominalUsizeTarget *target = nl_nominal_usize_target(c);
+        if (product || t->view.kind == NL_TYPE_UNIT ||
+            (t->view.kind == NL_TYPE_BOOL && value.scalar_value > 1) ||
+            ((t->view.kind == NL_TYPE_U8 || t->view.kind == NL_TYPE_BYTE) &&
+             value.scalar_value > UINT8_MAX) ||
+            (t->view.kind == NL_TYPE_USIZE && target &&
+             value.scalar_value > target->maximum))
+            return false;
+    }
+    for (size_t i = 0; i < value.field_count; ++i) {
+        for (size_t j = 0; j < i; ++j)
+            if (value.fields[i] == value.fields[j])
+                return false;
+        if (!loose_product_member(c, t->field_types[i], value.fields[i], id,
+                                  depth + 1))
+            return false;
+    }
+    return true;
+}
+
+bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
+                                    NLValueId id)
+{
+    return nl_ordinary_copy_product_type(c, type) &&
+           loose_product_member(c, type, id, 0, 0);
+}
+
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_recursive_local_type(c, type) || nl_array4_type(c, type) ||
