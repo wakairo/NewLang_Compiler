@@ -272,7 +272,18 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-sequential-change.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-one-field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-four-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-targets.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-two-children.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-usize-field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unit.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-bool-field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-three-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/normal-three-fields.nl")
     add_test(NAME p2175_all_return_caller_change_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
@@ -281,6 +292,11 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl")
+    add_test(NAME p2175_copy_product_metadata_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-targets.nl")
     add_test(NAME p2175_ordinary_if_edges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2684,6 +2700,8 @@ include(tests/p1455/CMakeLists.txt)
     # Preserve every allocation/retry for the five-source Trial 8 cohort.
     # The mixed-width and disjoint-root rows extend the measured ASan sweep.
     set_tests_properties(p2175_all_return_caller_change_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_copy_product_metadata_rollback.unit
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host

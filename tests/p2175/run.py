@@ -44,6 +44,17 @@ def main(compiler, host, sanitizer):
             here / "mixed-caller-change.nl",
             here / "all-return-mixed-sibling.nl",
             here / "all-return-disjoint-roots.nl",
+            here / "all-return-three-fields.nl",
+            here / "all-return-one-field.nl",
+            here / "all-return-four-fields.nl",
+            here / "all-return-unchanged-arm.nl",
+            here / "all-return-three-targets.nl",
+            here / "all-return-two-children.nl",
+            here / "all-return-usize-field.nl",
+            here / "all-return-unit.nl",
+            here / "all-return-bool-field.nl",
+            here / "mixed-three-fields.nl",
+            here / "normal-three-fields.nl",
         )
         for source in required_refusals:
             folder = root / source.stem

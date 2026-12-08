@@ -7147,13 +7147,14 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             check->artifact->check_only_copy_control = true;
             if (check->result_world)
                 retain_entry_world(check, check->result_world);
-        } else if (check->result_world &&
-                   nl_if_return_typed_caller_change(check->artifact)) {
+        } else if (nl_if_return_typed_caller_change(check->artifact)) {
             /* The source-issued one-normal/Return bridge already owns the
              * exact caller field and typed result. Retain that same CHECK
              * world for the later public custody validation; this does not
              * admit another result or mint a caller-state authority. */
-            retain_entry_world(check, check->result_world);
+            check->artifact->check_only_copy_control = true;
+            if (check->result_world)
+                retain_entry_world(check, check->result_world);
         }
         return id;
     }
@@ -7199,8 +7200,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     const bool product = !returning && counts[0] == 1 &&
                          nl_ordinary_copy_product_type(c, types[0]);
     bool returning_field_update =
-        returning && counts[0] == 1 &&
-        types[0] == nl_semantic_core_type(c, NL_TYPE_U8);
+        returning && nl_ordinary_copy_member_type(c, types[0]);
     bool caller_field_changed = false;
     for (size_t i = 0;
          returning_field_update && i < check->function_place_floor; ++i)
@@ -7351,6 +7351,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             return 0;
         refresh_bindings(check, field_join_root);
+        if (returning) {
+            check->artifact->check_only_copy_control = true;
+            if (check->result_world)
+                retain_entry_world(check, check->result_world);
+        }
     }
     NLValueId output = identity;
     if (pointer_prefix != 0 &&

@@ -515,7 +515,7 @@ static bool all_return_sequential_change(const char *path)
     return true;
 }
 
-static bool mixed_caller_change(const char *path)
+static bool mixed_caller_change(const char *path, size_t members)
 {
     TestNode source = {0};
     CHECK(node_checked_load(path, &source) &&
@@ -541,7 +541,8 @@ static bool mixed_caller_change(const char *path)
         forged.normal_arm = 1 - proof.normal_arm;
         CHECK(nl_checked_if_return_validate(body, id, &forged) ==
               NL_CHECK_ANALYSIS_PRECISION_LIMIT);
-        CHECK(proof.field.root && proof.field.child && proof.field.sibling &&
+        CHECK(proof.field.root && proof.field.child &&
+              (proof.field.sibling != 0) == (members == 2) &&
               proof.returned.value && proof.replay_events == 1 &&
               proof.replay_changes == 1);
         NLIfFieldEvent left, right, replay;
@@ -572,24 +573,29 @@ static bool mixed_caller_change(const char *path)
                         expected_normal ? expected_right : expected_left) &&
               scalar_is(proof.return_live, proof.returned.value, 73) &&
               scalar_is(proof.field.post, proof.field.result.value, 73));
-        NLSemanticPlaceView normal_child, returned_child, entry_sibling,
-            normal_sibling, returned_sibling;
+        NLSemanticPlaceView normal_child, returned_child, entry_root;
         CHECK(nl_semantic_place_view(proof.field.post, proof.field.child,
                                      &normal_child) &&
               nl_semantic_place_view(proof.return_live, proof.field.child,
                                      &returned_child) &&
-              nl_semantic_place_view(proof.field.entry, proof.field.sibling,
-                                     &entry_sibling) &&
-              nl_semantic_place_view(proof.field.post, proof.field.sibling,
-                                     &normal_sibling) &&
-              nl_semantic_place_view(proof.return_live, proof.field.sibling,
-                                     &returned_sibling) &&
+              nl_semantic_place_view(proof.field.entry, proof.field.root,
+                                     &entry_root) &&
+              entry_root.fixed_field_count == members &&
               scalar_is(proof.field.post, normal_child.current_value,
                         expected_normal ? expected_right : expected_left) &&
               scalar_is(proof.return_live, returned_child.current_value,
-                        expected_normal ? expected_left : expected_right) &&
-              test_place_equal(entry_sibling, normal_sibling) &&
-              test_place_equal(entry_sibling, returned_sibling));
+                        expected_normal ? expected_left : expected_right));
+        for (size_t i = 0; i < members; ++i) {
+            const NLPlaceId child = entry_root.fixed_fields[i];
+            if (child == proof.field.child)
+                continue;
+            NLSemanticPlaceView entry, normal, terminal;
+            CHECK(nl_semantic_place_view(proof.field.entry, child, &entry) &&
+                  nl_semantic_place_view(proof.field.post, child, &normal) &&
+                  nl_semantic_place_view(proof.return_live, child, &terminal) &&
+                  test_place_equal(entry, normal) &&
+                  test_place_equal(entry, terminal));
+        }
         then_calls += exit_then;
         else_calls += !exit_then;
     }
@@ -623,6 +629,184 @@ static bool scalar_is(const NLSemanticContext *world, NLValueId id, size_t want)
     return nl_semantic_value_view(world, id, &value) && value.scalar_known &&
            value.scalar_value == want &&
            value.dependencies == NL_DEPENDENCY_FREE;
+}
+
+typedef struct {
+    size_t count, result;
+    struct {
+        size_t index, old, incoming;
+    } changes[2];
+} ExpectedExit;
+
+typedef struct {
+    size_t fields, targets;
+    NLSemanticTypeKind result;
+    ExpectedExit exits[2];
+} ExpectedProduct;
+
+static bool product_returns(const char *path, const ExpectedProduct *expected)
+{
+    TestNode source = {0};
+    CHECK(node_checked_load(path, &source) &&
+          nl_h_custody_validate(source.entry));
+    NLCheckedNodeId id = 0;
+    const NLCheckedFragment *body = first_if_body(&source, &id);
+    const NLCheckedNodeView *choice = nl_checked_node_view(body, id);
+    NLIfFieldView proof;
+    CHECK(choice && choice->terminates && !choice->normal_arms &&
+          nl_checked_if_field_view(body, id, &proof) &&
+          nl_checked_if_field_validate(body, id, &proof) == NL_CHECK_OK);
+    const NLTypeId result =
+        nl_semantic_core_type(proof.entry, expected->result);
+    NLSemanticPlaceView entry_root;
+    CHECK(proof.result.type == result &&
+          choice->returned.value == proof.result.value &&
+          (proof.result.value == 0) == (expected->result == NL_TYPE_UNIT) &&
+          nl_semantic_place_view(proof.entry, proof.root, &entry_root) &&
+          entry_root.fixed_field_count == expected->fields);
+
+    NLCheckedField changes[2][2] = {0};
+    const NLControlTarget *target = NULL;
+    for (size_t a = 0; a < 2; ++a) {
+        const ExpectedExit *want = &expected->exits[a];
+        const NLCheckedFragment *arm = nl_checked_if_arm(body, id, a);
+        const NLControlExitView *exit =
+            nl_control_exit_view(nl_checked_control_exits(arm), 0);
+        CHECK(arm && exit && exit->kind == NL_EXIT_RETURN &&
+              exit->target == body->function_target &&
+              (!target || exit->target == target) && exit->count == 1 &&
+              exit->values[0].type == result &&
+              proof.arms[a].event_count == want->count &&
+              proof.arms[a].change_count == want->count);
+        target = exit->target;
+        const NLSemanticContext *world =
+            nl_control_state_context((NLControlState *)exit->state);
+        CHECK(world && nl_fixed_validate(world) == NL_CHECK_OK);
+        if (expected->result == NL_TYPE_UNIT)
+            CHECK(exit->values[0].value == 0);
+        else
+            CHECK(scalar_is(world, exit->values[0].value, want->result));
+        for (size_t i = 0; i < want->count; ++i) {
+            NLIfFieldEvent event;
+            CHECK(nl_checked_if_field_event(body, id, a, i, &event) &&
+                  nl_checked_if_field_event_validate(body, id, a, i, &event) ==
+                      NL_CHECK_OK &&
+                  event.change && event.field.index == want->changes[i].index &&
+                  scalar_is(event.before, event.result, want->changes[i].old) &&
+                  scalar_is(event.before, event.incoming,
+                            want->changes[i].incoming));
+            changes[a][i] = event.field;
+            NLSemanticPlaceView installed;
+            CHECK(
+                nl_semantic_place_view(world, event.field.child, &installed) &&
+                installed.incarnation == event.field.child_incarnation &&
+                scalar_is(world, installed.current_value,
+                          want->changes[i].incoming));
+            NLIfFieldEvent wrong_member = event;
+            ++wrong_member.field.index;
+            CHECK(nl_checked_if_field_event_validate(body, id, a, i,
+                                                     &wrong_member) ==
+                  NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+        }
+    }
+
+    NLPlaceId affected[4] = {0};
+    size_t count = 0;
+    for (size_t a = 0; a < 2; ++a)
+        for (size_t i = 0; i < expected->exits[a].count; ++i) {
+            const NLPlaceId child = changes[a][i].child;
+            size_t j = 0;
+            while (j < count && affected[j] != child)
+                ++j;
+            if (j == count)
+                affected[count++] = child;
+        }
+    CHECK(count == expected->targets &&
+          nl_fixed_validate(proof.post) == NL_CHECK_OK);
+    for (size_t i = 0; i < count; ++i) {
+        NLSemanticPlaceView before, after, original;
+        NLSemanticValueView joined;
+        CHECK(
+            nl_semantic_place_view(proof.entry, affected[i], &before) &&
+            nl_semantic_place_view(proof.post, affected[i], &after) &&
+            before.type == after.type &&
+            before.incarnation == after.incarnation &&
+            before.current_fact != after.current_fact &&
+            nl_semantic_value_view(proof.post, after.current_value, &joined) &&
+            joined.type == before.type && !joined.scalar_known &&
+            joined.dependencies == NL_DEPENDENCY_FREE &&
+            nl_semantic_place_view(proof.entry, before.parent_aggregate,
+                                   &original));
+        for (size_t index = 0; index < original.fixed_field_count; ++index) {
+            const NLPlaceId sibling = original.fixed_fields[index];
+            size_t j = 0;
+            while (j < count && affected[j] != sibling)
+                ++j;
+            if (j != count)
+                continue;
+            NLSemanticPlaceView initial, preserved;
+            CHECK(nl_semantic_place_view(proof.entry, sibling, &initial) &&
+                  nl_semantic_place_view(proof.post, sibling, &preserved) &&
+                  test_place_equal(initial, preserved));
+        }
+        for (size_t a = 0; a < 2; ++a) {
+            bool changed = false;
+            for (size_t j = 0; j < expected->exits[a].count; ++j)
+                changed |= changes[a][j].child == affected[i];
+            if (!changed) {
+                NLSemanticPlaceView untouched;
+                CHECK(nl_semantic_place_view(proof.arms[a].world, affected[i],
+                                             &untouched) &&
+                      test_place_equal(before, untouched));
+            }
+        }
+    }
+    printf("ordinary product Return proof: %zu members, %zu targets, %s\n",
+           expected->fields, count, path);
+    node_checked_destroy(&source);
+    return true;
+}
+
+static bool normal_three_fields(const char *path)
+{
+    TestNode source = {0};
+    CHECK(node_checked_load(path, &source));
+    NLCheckedNodeId id = 0;
+    const NLCheckedFragment *body = first_if_body(&source, &id);
+    const NLCheckedNodeView *choice = nl_checked_node_view(body, id);
+    CHECK(choice && !choice->terminates && choice->normal_arms == 2);
+    for (size_t a = 0; a < 2; ++a) {
+        const NLCheckedFragment *arm = nl_checked_if_arm(body, id, a);
+        const NLSemanticContext *world = nl_checked_context(arm);
+        const NLCheckedNodeView *root =
+            nl_checked_node_view(arm, nl_checked_root(arm));
+        CHECK(root && root->result_count == 1 &&
+              nl_h_custody_normal_if_edge(body, id, a, arm, world,
+                                          root->results[0]) &&
+              scalar_is(world, root->results[0].value, 12));
+        size_t observed = 0;
+        for (NLCheckedNodeId node = 1; node <= nl_checked_node_count(arm);
+             ++node) {
+            const NLCheckedNodeView *n = nl_checked_node_view(arm, node);
+            if (n->kind != NL_CHECKED_REPLACE)
+                continue;
+            NLSemanticPlaceView product, changed, sibling, tag;
+            CHECK(
+                nl_semantic_place_view(world, n->field.parent, &product) &&
+                product.fixed_field_count == 3 &&
+                nl_semantic_place_view(world, n->field.child, &changed) &&
+                nl_semantic_place_view(world, product.fixed_fields[1],
+                                       &sibling) &&
+                nl_semantic_place_view(world, product.fixed_fields[2], &tag) &&
+                scalar_is(world, changed.current_value, a ? 88 : 79) &&
+                scalar_is(world, sibling.current_value, 95) &&
+                scalar_is(world, tag.current_value, 7));
+            ++observed;
+        }
+        CHECK(observed == 1);
+    }
+    node_checked_destroy(&source);
+    return true;
 }
 
 static bool observe_changes(const NLCheckedFragment *body, NLCheckedNodeId id,
@@ -771,14 +955,36 @@ int main(int argc, char **argv)
         {{{"primary", {155, 129}}, {"secondary", {211, 47}}},
          {{1, 0, 47}, {0, 1, 83}}},
     };
-    if (argc != 13 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+    static const ExpectedProduct products[] = {
+        {3, 1, NL_TYPE_U8, {{1, 12, {{0, 12, 79}}}, {1, 12, {{0, 12, 88}}}}},
+        {1, 1, NL_TYPE_U8, {{1, 12, {{0, 12, 79}}}, {1, 12, {{0, 12, 88}}}}},
+        {4, 1, NL_TYPE_U8, {{1, 12, {{3, 12, 79}}}, {1, 12, {{3, 12, 88}}}}},
+        {3, 1, NL_TYPE_U8, {{1, 12, {{0, 12, 79}}}, {0, 61, {{0}}}}},
+        {2,
+         3,
+         NL_TYPE_U8,
+         {{2, 12, {{0, 12, 79}, {0, 45, 57}}}, {1, 34, {{0, 34, 88}}}}},
+        {2, 2, NL_TYPE_U8, {{1, 12, {{0, 12, 79}}}, {1, 95, {{1, 95, 88}}}}},
+        {3,
+         1,
+         NL_TYPE_USIZE,
+         {{1, 12, {{0, 12, 279}}}, {1, 12, {{0, 12, 288}}}}},
+        {3, 1, NL_TYPE_UNIT, {{1, 0, {{0, 12, 79}}}, {1, 0, {{0, 12, 88}}}}},
+        {3, 1, NL_TYPE_BOOL, {{1, 0, {{0, 0, 1}}}, {1, 0, {{0, 0, 0}}}}},
+    };
+    if (argc != 24 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
         !no_normal_edge(argv[3]) || !all_return_caller_change(argv[8]) ||
         !all_return_sequential_change(argv[9]) ||
-        !mixed_caller_change(argv[10]) || !all_return_caller_change(argv[11]) ||
-        !all_return_disjoint_roots(argv[12]))
+        !mixed_caller_change(argv[10], 2) ||
+        !all_return_caller_change(argv[11]) ||
+        !all_return_disjoint_roots(argv[12]) ||
+        !mixed_caller_change(argv[22], 3) || !normal_three_fields(argv[23]))
         return EXIT_FAILURE;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (!different_changes(argv[i + 4], &cases[i]))
+            return EXIT_FAILURE;
+    for (size_t i = 0; i < sizeof(products) / sizeof(products[0]); ++i)
+        if (!product_returns(argv[i + 13], &products[i]))
             return EXIT_FAILURE;
     return EXIT_SUCCESS;
 }
