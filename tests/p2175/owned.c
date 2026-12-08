@@ -1004,6 +1004,47 @@ static bool two_normal_scalar_calls(const char *path)
     return true;
 }
 
+static bool mixed_local_scalar(const char *path)
+{
+    TestNode source = {0};
+    CHECK(node_checked_load(path, &source) &&
+          nl_h_custody_validate(source.entry));
+    const NLCheckedFragment *body =
+        nl_checked_call_body(source.entry, nl_checked_root(source.entry));
+    size_t observed = 0;
+    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(body); ++id) {
+        const NLCheckedNodeView *node = nl_checked_node_view(body, id);
+        if (node->kind != NL_CHECKED_IF || node->normal_arms != 1)
+            continue;
+        NLIfReturnView proof;
+        NLIfFieldEvent change;
+        NLSemanticPlaceView current, sibling;
+        CHECK(nl_checked_if_return_view(body, id, &proof) &&
+              nl_checked_if_return_validate(body, id, &proof) == NL_CHECK_OK &&
+              proof.normal_arm == 1 && proof.returned.type == 1 &&
+              proof.field.arms[0].change_count == 0 &&
+              proof.field.arms[1].change_count == 1 &&
+              proof.replay_changes == 1 &&
+              nl_checked_if_return_event(body, id, 2, 0, &change) &&
+              change.change && change.field.child == proof.field.child &&
+              nl_checked_if_return_event_validate(body, id, 2, 0, &change) ==
+                  NL_CHECK_OK &&
+              scalar_is(change.before, change.result, 62) &&
+              scalar_is(change.before, change.incoming, 173) &&
+              nl_semantic_place_view(proof.field.post, proof.field.child,
+                                     &current) &&
+              nl_semantic_place_view(proof.field.post, proof.field.sibling,
+                                     &sibling) &&
+              current.incarnation == proof.field.child_incarnation &&
+              scalar_is(proof.field.post, current.current_value, 173) &&
+              scalar_is(proof.field.post, sibling.current_value, 211));
+        ++observed;
+    }
+    node_checked_destroy(&source);
+    CHECK(observed == 1);
+    return true;
+}
+
 static bool observe_changes(const NLCheckedFragment *body, NLCheckedNodeId id,
                             size_t a, const DistinctChanges *example,
                             OriginalState states[2], NLCheckedField *field)
@@ -1189,7 +1230,7 @@ int main(int argc, char **argv)
         {3, 1, NL_TYPE_UNIT, {{1, 0, {{0, 12, 79}}}, {1, 0, {{0, 12, 88}}}}},
         {3, 1, NL_TYPE_USIZE, {{1, 4, {{0, 12, 97}}}, {1, 5, {{0, 12, 107}}}}},
     };
-    if (argc != 33 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+    if (argc != 34 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
         !no_normal_edge(argv[3]) || !all_return_caller_change(argv[8]) ||
         !all_return_sequential_change(argv[9]) ||
         !mixed_caller_change(argv[10], 2) ||
@@ -1205,7 +1246,7 @@ int main(int argc, char **argv)
         !mixed_packages(argv[28], scalar_families,
                         sizeof(scalar_families) / sizeof(scalar_families[0])) ||
         !two_normal_scalar_calls(argv[31]) ||
-        !two_normal_scalar_calls(argv[32]))
+        !two_normal_scalar_calls(argv[32]) || !mixed_local_scalar(argv[33]))
         return EXIT_FAILURE;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (!different_changes(argv[i + 4], &cases[i]))

@@ -64,6 +64,7 @@ def main(compiler, host, sanitizer):
             here / "all-return-scalars.nl",
             here / "two-normal-scalar-comparison.nl",
             here / "two-normal-scalars.nl",
+            here / "mixed-local-scalars.nl",
         )
         for source in required_refusals:
             folder = root / source.stem

@@ -782,10 +782,9 @@ static bool replay_usize_operation(Replay *r, NLCheckedNodeId id,
                                    const NLCheckedNodeView *loan)
 {
     const NLIfFieldProof *p = r->p;
-    /* The two-normal receipt authenticates its local Change through the
-     * closed loan. Return-bearing receipts keep the caller-formal boundary. */
-    if (!ordinary_target_layouts(p) ||
-        ((p->one_normal || p->all_return) && !has_formal_target(p)))
+    /* The enclosing field or Return validator owns the edge custody check.
+     * The legacy no-layout profile retains its narrower replay. */
+    if (!ordinary_target_layouts(p))
         return false;
     const NLSemanticContext *c = r->world;
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
