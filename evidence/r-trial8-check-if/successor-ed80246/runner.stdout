@@ -1,0 +1,129 @@
+PASS public observer build exit=0
+PASS CLI CHECK two-normal.nl exit=0
+PASS public SOURCE/CHECK two-normal.nl both exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+normal package: 41 19 513
+Change incoming: 29 701
+preserved archive: 19 513 109
+preserved working sibling: 109
+Change installed: 29 701
+edge Changes=1 closed loan views=1
+normal package: 53 19 513
+Change incoming: 31 887
+preserved archive: 19 513 109
+preserved working sibling: 109
+Change installed: 31 887
+edge Changes=1 closed loan views=1
+PASS CLI CHECK unilateral.nl exit=0
+PASS public SOURCE/CHECK unilateral.nl one exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+normal package: 16
+Change incoming: 67
+Change installed: 67
+edge Changes=1 closed loan views=1
+normal package: 16
+edge Changes=0 closed loan views=0
+validator refused status=3
+validator refused status=3
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+validator refused status=3
+validator refused status=3
+authenticated IF field-validator controls and getter no-clobber
+PASS CLI CHECK unchanged.nl exit=0
+PASS public SOURCE/CHECK unchanged.nl unchanged exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+normal package: 23
+edge Changes=0 closed loan views=0
+normal package: 23
+edge Changes=0 closed loan views=0
+PASS CLI CHECK mixed-return.nl exit=0
+PASS public SOURCE/CHECK mixed-return.nl return-then exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+RETURN package: 61
+Change incoming: 61
+edge Changes=1 closed loan views=1
+normal package: 47 92
+Change incoming: 47
+Change installed: 47
+edge Changes=1 closed loan views=1
+authenticated normal arm=1, replay Changes=1, Return node=12
+validator refused status=3
+PASS public SOURCE/CHECK mixed-return.nl return-else exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+normal package: 17
+Change incoming: 57
+Change installed: 57
+edge Changes=1 closed loan views=1
+RETURN package: 73 94
+Change incoming: 73
+edge Changes=1 closed loan views=1
+authenticated normal arm=0, replay Changes=1, Return node=9
+validator refused status=3
+PASS CLI CHECK all-return.nl exit=0
+PASS public SOURCE/CHECK all-return.nl all-return exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+RETURN package: 79
+Change incoming: 79
+edge Changes=1 closed loan views=1
+RETURN package: 88
+Change incoming: 88
+edge Changes=1 closed loan views=1
+PASS CLI CHECK nested.nl exit=0
+PASS public SOURCE/CHECK nested.nl nested exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+normal package: 24
+edge Changes=0 closed loan views=0
+RETURN package: 68
+Change incoming: 68
+edge Changes=1 closed loan views=1
+normal package: 38
+Change incoming: 38
+Change installed: 38
+edge Changes=1 closed loan views=1
+PASS CLI CHECK older-field.nl exit=0
+PASS public SOURCE/CHECK older-field.nl old exit=0
+SOURCE status=0
+CHECK unit status=0
+SOURCE status=0
+CHECK fragment status=0
+PASS CLI CHECK nominal-mismatch.nl exit=3
+PASS public SOURCE/CHECK nominal-mismatch.nl reject exit=0
+SOURCE status=0
+CHECK unit status=1
+PASS CLI CHECK return-type-mismatch.nl exit=3
+PASS public SOURCE/CHECK return-type-mismatch.nl reject exit=0
+SOURCE status=0
+CHECK unit status=1
+PASS CLI CHECK ending-scope.nl exit=3
+PASS public SOURCE/CHECK ending-scope.nl reject exit=0
+SOURCE status=0
+CHECK unit status=1
+PASS public seeded non-Copy CHECK exit=0
+SOURCE status=0
+CHECK fragment status=1
+SOURCE status=0
+CHECK fragment status=0

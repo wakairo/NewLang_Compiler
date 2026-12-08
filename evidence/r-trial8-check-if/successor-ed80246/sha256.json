@@ -1,0 +1,33 @@
+{
+  "build_exit": 0,
+  "first_check_exit": 0,
+  "original_raw_sha256": {
+    "build.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "build.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build.stdout": "c9150a424549908cfaaedf246e4a0cbf9d0e262952b2800c7303c93139154533",
+    "first-check.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "first-check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first-check.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "runner.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "runner.stderr": "0127369509ce7e9c1272d5d3110fcd7907787fd572b3d24bd1de91afbfd90246",
+    "runner.stdout": "df4a9f2331359ef3d7d86e71e1696cad5c8ba3cf2278867214c10af3f96f70c4"
+  },
+  "published_sha256": {
+    "binding.txt": "e1c209534168f262afe30be0d38f5038523a6d6c82ef79db291d328ddbca2ed9",
+    "build.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "build.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "build.stdout": "c9150a424549908cfaaedf246e4a0cbf9d0e262952b2800c7303c93139154533",
+    "environment.txt": "eb00f452301b4ae376a625cee94052ade94e039e4bdc03cc07f1444ae8b7ab6f",
+    "first-check.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "first-check.stderr": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "first-check.stdout": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "frontend-Makefile.txt": "b77b39512849c837f6b729102f137f5c6f4c1226fec7b9135b2f6bd1930a6df1",
+    "input-sha256.txt": "b5749254390b3d8dbacd465ae4547ecb4bb8c92df9489c1bc1130a36edeecf17",
+    "runner.status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+    "runner.stderr": "1bf36cf9b13b08a57c48b2c122e108fb44aa495caa7bb48b5afbf31dc676ba0d",
+    "runner.stdout": "df4a9f2331359ef3d7d86e71e1696cad5c8ba3cf2278867214c10af3f96f70c4",
+    "target-artifact.txt": "af9b4849604d0a154abba610e56d925610eb88748dc23f4812f53f934b7fd2a1"
+  },
+  "runner_exit": 0,
+  "sanitization": "R RAM prefix only; raw originals retained in isolated RAM"
+}

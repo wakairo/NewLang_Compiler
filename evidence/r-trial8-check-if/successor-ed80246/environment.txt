@@ -1,0 +1,6 @@
+prior_attempt=ordinary read-only shell failed before prior candidate execution creating sandbox mount marker: ENOSPC
+this_attempt=C-released isolated mode-700 executable /dev/shm RAM recovery; no new apparatus failure
+compiler=gcc (Debian 14.2.0-19) 14.2.0
+build=original R baseline CMake-equivalent strict C17 frontend Makefile, one worker
+host_cmake=not used
+sanitization=only replace unique R RAM directory prefix with <R_RAM> in published text records
