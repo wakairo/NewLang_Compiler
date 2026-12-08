@@ -1,0 +1,64 @@
+{
+  "build": {
+    "compiler_sha256": "a12f55002b9093b77d6abe977e11f969556a6f5fa57b63d07ea56f27be0c8e2e",
+    "objects": 33,
+    "original_recipe_blob": "cd77ce5898e5f2bf5db8071a88bfb2c24452aa9c",
+    "original_recipe_commit": "40078cd566d4dfc3821acf608065097afab5a6de",
+    "static_libraries": 8,
+    "toolchain": "GCC 14.2.0 strict C17 frontend",
+    "workers": 1
+  },
+  "first": {
+    "commit": "f8f84549746374004e8f184a0e2ab2cae98d9920",
+    "git_author": "Joji Wakairo",
+    "parent": "6d0e2d7fbe4780fad1889c5fc38d2f9204467dea",
+    "provenance": "Original independent R authored FIRST. This run used those immutable inputs with a successor executor.",
+    "tree": "83d77994047ba0370b473ff277630f0e9b369662"
+  },
+  "original_streams": {
+    "first.stderr": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "first.stdout": {
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "runner.stderr": {
+      "bytes": 1050,
+      "sha256": "2bb3559acd4a41f0cc070718028a81dbb492021127edb060e29a19ed7e37bac7"
+    },
+    "runner.stdout": {
+      "bytes": 3594,
+      "sha256": "df4a9f2331359ef3d7d86e71e1696cad5c8ba3cf2278867214c10af3f96f70c4"
+    }
+  },
+  "outcome": {
+    "bounded_result": "PASS",
+    "first_cli_two_normal_check_exit": 0,
+    "frozen_runner_exit": 0,
+    "reached_public_validator_and_observer_controls": "PASS",
+    "semantic_negative_files_with_expected_refusals": 3,
+    "source_parsed": 10,
+    "valid_files_accepted_by_cli_and_public_check": 7
+  },
+  "target": {
+    "before_and_after_pins_match": true,
+    "canonical_draft": "Draft17.47",
+    "commit": "cdb458e70a6ceb41c99a9aa06520246df4a3fca5",
+    "parent": "f4525259e594668ef1008b19454b86116fc94290",
+    "protected_base": "6d0e2d7fbe4780fad1889c5fc38d2f9204467dea",
+    "synthetic_merge": "f9d4fafa4f140ac24d0284e01b90b00f660a408e",
+    "tree": "3870b6f158e6326a4b264b6a207266134029bb7a"
+  },
+  "verified_inputs": {
+    "first": {
+      "git_blobs_verified": 13,
+      "input_index_sha256": "908e5bc328310c5fa8a8bfa3913b45eb4206509289ccd7d1fc5c7af7b56ee246"
+    },
+    "target": {
+      "git_blobs_verified": 104,
+      "input_index_sha256": "bd2d7e694a152218419a699f3332c2d36965ef48a4c535a894151dde974c3152"
+    }
+  }
+}
