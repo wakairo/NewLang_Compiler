@@ -10,6 +10,13 @@ typedef struct NLIfFieldTrace {
     NLCopyCallAnchor pre_anchor, post_anchor;
     struct NLIfFieldTrace *next;
 } NLIfFieldTrace;
+typedef struct {
+    NLPlaceId root, child, sibling;
+    NLIncarnationId incarnation, child_incarnation;
+    NLTypeId nominal;
+    NLSymbolId base, formal;
+    size_t index;
+} NLIfFieldTarget;
 typedef struct NLIfFieldProof {
     NLIfFieldView view, issued;
     const NLCheckedFragment *owner;
@@ -33,11 +40,18 @@ typedef struct NLIfFieldProof {
     const NLControlTarget *exit_target;
     const NLControlState *exit_state;
     size_t binding_floor, place_floor, scope_floor, return_arm;
+    NLIfFieldTarget targets[2];
+    size_t target_count;
     bool ready, complete, sealed;
     struct NLIfFieldProof *next;
 } NLIfFieldProof;
 NLPlaceId nl_if_call_root(const NLCheckedFragment *);
 NLPlaceId nl_if_call_child(const NLCheckedFragment *);
+size_t nl_if_call_target_count(const NLCheckedFragment *);
+NLPlaceId nl_if_call_root_at(const NLCheckedFragment *, size_t);
+NLPlaceId nl_if_call_child_at(const NLCheckedFragment *, size_t);
+bool nl_if_call_effect_place(const NLCheckedFragment *, NLPlaceId);
+bool nl_if_field_join_place(const NLCheckedFragment *, NLPlaceId, NLPlaceId);
 bool nl_if_return_typed_caller_change(const NLCheckedFragment *);
 NLCheckStatus nl_if_call_join(NLCheckedFragment *, NLSemanticContext *);
 bool nl_if_call_two_normal_view(const NLCheckedFragment *, NLIfFieldView *);

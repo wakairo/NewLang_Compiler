@@ -31,6 +31,63 @@ static NLIfFieldArm *stream(NLIfFieldProof *p, size_t a)
 {
     return a == 2 ? &p->replay : &p->view.arms[a];
 }
+/* The IF proof changes one direct u8 child, but the preserved sibling is an
+ * ordinary Copy member rather than necessarily another u8.  Keep the fixed
+ * two-field layout used by this bounded proof while deriving eligibility from
+ * the registered product/member types instead of the historical u8/u8 trio. */
+static bool copy_pair(const NLSemanticContext *c, NLPlaceId root,
+                      NLSemanticPlaceView out[3])
+{
+    if (!c || !root || root > c->place_count)
+        return false;
+    const NLSemanticPlaceView r = c->places[root - 1];
+    if (!r.live || !r.independent_root || !r.implicit_local ||
+        r.parent_aggregate || r.parent_sum || r.governing_domain ||
+        r.placement.region || !r.current_fact || !r.current_value ||
+        r.current_value > c->value_count || r.fixed_field_count != 2 ||
+        !nl_ordinary_copy_product_type(c, r.type))
+        return false;
+    out[0] = r;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLPlaceId id = r.fixed_fields[i];
+        if (!id || id > c->place_count || id == root ||
+            (i && id == r.fixed_fields[0]))
+            return false;
+        out[i + 1] = c->places[id - 1];
+        const NLSemanticPlaceView f = out[i + 1];
+        if (!nl_fixed_live(c, id) || f.independent_root ||
+            f.parent_aggregate != root ||
+            f.parent_incarnation != r.incarnation ||
+            f.parent_field_index != i || f.governing_domain || f.parent_sum ||
+            f.payload_occurrence || f.placement.region || !f.current_fact ||
+            !f.current_value || f.current_value > c->value_count ||
+            !nl_ordinary_copy_member_type(c, f.type))
+            return false;
+    }
+    return true;
+}
+static size_t target_index(const NLIfFieldProof *p, NLPlaceId root,
+                           NLPlaceId child)
+{
+    for (size_t i = 0; i < p->target_count; ++i)
+        if (p->targets[i].root == root && p->targets[i].child == child)
+            return i;
+    return SIZE_MAX;
+}
+static bool target_root(const NLIfFieldProof *p, NLPlaceId root)
+{
+    for (size_t i = 0; i < p->target_count; ++i)
+        if (p->targets[i].root == root)
+            return true;
+    return false;
+}
+static bool target_place(const NLIfFieldProof *p, NLPlaceId place)
+{
+    for (size_t i = 0; i < p->target_count; ++i)
+        if (p->targets[i].root == place || p->targets[i].child == place)
+            return true;
+    return false;
+}
 static void destroy(NLCheckedFragment *f)
 {
     while (f->if_fields) {
@@ -69,7 +126,7 @@ NLCheckStatus nl_if_field_prepare(NLCheckedFragment *f, NLCheckedNodeId id,
     bool eligible = false;
     NLSemanticPlaceView parts[3];
     for (size_t i = 1; i <= c->place_count; ++i)
-        eligible |= nl_copy_trio(c, i, parts);
+        eligible |= copy_pair(c, i, parts);
     if (!eligible)
         return NL_CHECK_OK;
     NLIfFieldProof *p = calloc(1, sizeof(*p));
@@ -183,7 +240,7 @@ static bool frame_state(const NLIfFieldProof *p, const NLSemanticContext *after,
         return false;
     for (size_t i = 0; i < e->place_count; ++i) {
         NLSemanticPlaceView a = e->places[i], b = after->places[i];
-        if (i + 1 == p->view.root || i + 1 == p->view.child) {
+        if (target_place(p, i + 1)) {
             b.current_fact = a.current_fact;
             b.current_value = a.current_value;
         }
@@ -193,7 +250,7 @@ static bool frame_state(const NLIfFieldProof *p, const NLSemanticContext *after,
     for (size_t i = 0; i < e->binding_count; ++i) {
         NLSemanticBindingView a = e->bindings[i].view,
                               b = after->bindings[i].view;
-        if (a.place == p->view.root)
+        if (target_root(p, a.place))
             b.value = a.value;
         if (memcmp(&a, &b, sizeof(a)))
             return false;
@@ -238,7 +295,8 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     const bool all_return = choice && choice->normal_arms == 0;
     if (!choice || (choice->normal_arms != 2 && !all_return))
         return NL_CHECK_OK;
-    NLPlaceId root = 0, child = 0;
+    memset(p->targets, 0, sizeof(p->targets));
+    p->target_count = 0;
     for (size_t a = 0; a < 2; ++a) {
         if (!p->arms[a] || p->pending[a])
             return NL_CHECK_OK;
@@ -249,49 +307,100 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
             return NL_CHECK_OK;
         for (NLIfFieldTrace *e = p->first[a]; e; e = e->next)
             if (e->view.change) {
-                if (root && (root != e->view.field.parent ||
-                             child != e->view.field.child))
-                    return NL_CHECK_OK;
-                root = e->view.field.parent;
-                child = e->view.field.child;
+                size_t target =
+                    target_index(p, e->view.field.parent, e->view.field.child);
+                if (target == SIZE_MAX) {
+                    if (!all_return && p->target_count)
+                        return NL_CHECK_OK;
+                    if (p->target_count == 2)
+                        return NL_CHECK_OK;
+                    for (size_t i = 0; i < p->target_count; ++i)
+                        if (p->targets[i].root == e->view.field.parent ||
+                            p->targets[i].child == e->view.field.child)
+                            return NL_CHECK_OK;
+                    target = p->target_count++;
+                    p->targets[target].root = e->view.field.parent;
+                    p->targets[target].child = e->view.field.child;
+                }
+                if (all_return) {
+                    const NLCheckedNodeView *change =
+                        nl_checked_node_view(e->origin, e->view.node);
+                    const NLCheckedNodeView *ref =
+                        change ? nl_checked_node_view(e->origin,
+                                                      change->first_argument)
+                               : NULL;
+                    if (!change || change->kind != NL_CHECKED_REPLACE || !ref ||
+                        ref->kind != NL_CHECKED_IDENTIFIER || !ref->symbol ||
+                        (p->targets[target].formal &&
+                         p->targets[target].formal != ref->symbol))
+                        return NL_CHECK_OK;
+                    p->targets[target].formal = ref->symbol;
+                }
             }
     }
-    if (!root || !child || child > c->place_count ||
-        (all_return &&
-         (root > p->place_floor ||
-          c->places[child - 1].type != nl_semantic_core_type(c, NL_TYPE_U8))))
+    if (!p->target_count)
         return NL_CHECK_OK;
-    NLSemanticPlaceView parts[3];
-    if (!nl_copy_trio(c, root, parts))
-        return NL_CHECK_OK;
-    const size_t index = c->places[child - 1].parent_field_index;
-    if (index >= 2 || parts[0].fixed_fields[index] != child)
-        return NL_CHECK_OK;
-    p->view.root = root;
-    p->view.child = child;
-    p->view.sibling = parts[0].fixed_fields[1 - index];
-    p->view.index = index;
-    p->view.incarnation = parts[0].incarnation;
-    p->view.child_incarnation = parts[index + 1].incarnation;
-    p->view.nominal = parts[0].type;
-    for (size_t j = 0; j < c->binding_count; ++j)
-        if (!c->bindings[j].hidden && c->bindings[j].view.place == root)
-            p->view.base = j + 1;
-    if (!p->view.base)
-        return NL_CHECK_OK;
-    for (size_t a = 0; a < 2; ++a)
-        if (!(all_return ? p->last[a] && p->last[a]->view.change &&
-                               frame_state(p, p->last[a]->after, true) &&
-                               nl_copy_trio(p->last[a]->after, root, parts)
-                         : frame(p, p->arms[a]->context) &&
-                               nl_copy_trio(p->arms[a]->context, root, parts)))
+    for (size_t i = 0; i < p->target_count; ++i) {
+        NLIfFieldTarget *target = &p->targets[i];
+        if (!target->root || !target->child || target->child > c->place_count ||
+            (all_return && (target->root > p->place_floor || !target->formal ||
+                            target->formal <= p->binding_floor ||
+                            target->formal > p->entry->binding_count ||
+                            c->places[target->child - 1].type !=
+                                nl_semantic_core_type(c, NL_TYPE_U8))))
             return NL_CHECK_OK;
+        NLSemanticPlaceView parts[3];
+        if (!(all_return ? copy_pair(c, target->root, parts)
+                         : nl_copy_trio(c, target->root, parts)))
+            return NL_CHECK_OK;
+        target->index = c->places[target->child - 1].parent_field_index;
+        if (target->index >= 2 ||
+            parts[0].fixed_fields[target->index] != target->child)
+            return NL_CHECK_OK;
+        target->sibling = parts[0].fixed_fields[1 - target->index];
+        target->incarnation = parts[0].incarnation;
+        target->child_incarnation = parts[target->index + 1].incarnation;
+        target->nominal = parts[0].type;
+        for (size_t j = 0; j < c->binding_count; ++j)
+            if (!c->bindings[j].hidden &&
+                c->bindings[j].view.place == target->root)
+                target->base = j + 1;
+        if (!target->base)
+            return NL_CHECK_OK;
+    }
+    for (size_t i = 0; i < p->target_count; ++i)
+        for (size_t j = i + 1; j < p->target_count; ++j)
+            if (p->targets[i].formal &&
+                p->targets[i].formal == p->targets[j].formal)
+                return NL_CHECK_OK;
+    p->view.root = p->targets[0].root;
+    p->view.child = p->targets[0].child;
+    p->view.sibling = p->targets[0].sibling;
+    p->view.index = p->targets[0].index;
+    p->view.incarnation = p->targets[0].incarnation;
+    p->view.child_incarnation = p->targets[0].child_incarnation;
+    p->view.nominal = p->targets[0].nominal;
+    p->view.base = p->targets[0].base;
+    for (size_t a = 0; a < 2; ++a) {
+        if (!(all_return ? p->last[a] && p->last[a]->view.change &&
+                               frame_state(p, p->last[a]->after, true)
+                         : frame(p, p->arms[a]->context)))
+            return NL_CHECK_OK;
+        const NLSemanticContext *after =
+            all_return ? p->last[a]->after : p->arms[a]->context;
+        for (size_t i = 0; i < p->target_count; ++i) {
+            NLSemanticPlaceView parts[3];
+            if (!(all_return ? copy_pair(after, p->targets[i].root, parts)
+                             : nl_copy_trio(after, p->targets[i].root, parts)))
+                return NL_CHECK_OK;
+        }
+    }
     /* The common world is still exactly the source-issued entry. */
     if (!nl_copy_state_matches(c, &p->entry_anchor))
         return NL_CHECK_INTERNAL_ERROR;
     p->ready = true;
     p->all_return = all_return;
-    *out = root;
+    *out = p->targets[0].root;
     return NL_CHECK_OK;
 }
 static NLCheckStatus structural_join(NLSemanticContext *c, NLPlaceId child)
@@ -305,12 +414,39 @@ static NLCheckStatus structural_join(NLSemanticContext *c, NLPlaceId child)
         &value);
     return s == NL_CHECK_OK ? nl_fixed_change(c, child, value, false) : s;
 }
+bool nl_if_field_join_place(const NLCheckedFragment *f, NLPlaceId primary,
+                            NLPlaceId place)
+{
+    if (!f || !primary || !place)
+        return false;
+    for (const NLIfFieldProof *p = f->if_fields; p; p = p->next) {
+        if (!p->ready || !p->target_count || p->targets[0].root != primary ||
+            place > p->entry->place_count)
+            continue;
+        const NLPlaceId parent = p->entry->places[place - 1].parent_aggregate;
+        for (size_t i = 0; i < p->target_count; ++i)
+            if (p->targets[i].root == place || p->targets[i].root == parent)
+                return true;
+    }
+    return false;
+}
 NLCheckStatus nl_if_field_commit(NLCheckedFragment *f, NLCheckedNodeId id,
                                  NLSemanticContext *c)
 {
     NLIfFieldProof *p = find(f, id);
-    return p && p->ready ? structural_join(c, p->view.child)
-                         : NL_CHECK_INTERNAL_ERROR;
+    if (!p || !p->ready)
+        return NL_CHECK_INTERNAL_ERROR;
+    for (size_t i = 0; i < p->target_count; ++i) {
+        NLCheckStatus s = structural_join(c, p->targets[i].child);
+        if (s != NL_CHECK_OK)
+            return s;
+        for (size_t j = 0; j < c->binding_count; ++j)
+            if (c->bindings[j].view.place == p->targets[i].root &&
+                c->bindings[j].view.availability == NL_AVAILABLE)
+                c->bindings[j].view.value =
+                    c->places[p->targets[i].root - 1].current_value;
+    }
+    return NL_CHECK_OK;
 }
 NLCheckStatus nl_if_field_finish(NLCheckedFragment *f, NLCheckedNodeId id,
                                  const NLSemanticContext *c)
@@ -404,8 +540,7 @@ static bool field_at(const NLSemanticContext *c, const NLCheckedField *f)
 {
     NLSemanticPlaceView a[3];
     if (!f->present || !f->dependency_compatible || f->index >= 2 ||
-        !nl_copy_trio(c, f->parent, a) || !f->base ||
-        f->base > c->binding_count ||
+        !copy_pair(c, f->parent, a) || !f->base || f->base > c->binding_count ||
         c->bindings[f->base - 1].view.place != f->parent)
         return false;
     const NLSemanticPlaceView b = a[f->index + 1];
@@ -427,7 +562,7 @@ typedef struct {
     bool *seen;
     NLCheckedNodeId *bound;
     NLIfFieldTrace *next;
-    NLSemanticPlaceView model[3];
+    NLSemanticPlaceView model[2][3];
     NLCheckStatus status;
 } Replay;
 static const NLCheckedNodeView *take(Replay *r, NLCheckedNodeId id)
@@ -448,8 +583,21 @@ static bool same_parts(const NLSemanticContext *c, NLPlaceId root,
                        const NLSemanticPlaceView model[3])
 {
     NLSemanticPlaceView actual[3];
-    return nl_copy_trio(c, root, actual) &&
-           !memcmp(actual, model, sizeof(actual));
+    return copy_pair(c, root, actual) && !memcmp(actual, model, sizeof(actual));
+}
+static bool same_models(const NLSemanticContext *c, const Replay *r)
+{
+    for (size_t i = 0; i < r->p->target_count; ++i)
+        if (!same_parts(c, r->p->targets[i].root, r->model[i]))
+            return false;
+    return true;
+}
+static bool load_models(Replay *r, const NLSemanticContext *c)
+{
+    for (size_t i = 0; i < r->p->target_count; ++i)
+        if (!copy_pair(c, r->p->targets[i].root, r->model[i]))
+            return false;
+    return true;
 }
 static const NLIfFieldTrace *event(Replay *r, NLCheckedNodeId id, bool change)
 {
@@ -464,7 +612,7 @@ static const NLIfFieldTrace *event(Replay *r, NLCheckedNodeId id, bool change)
         (change && !nl_copy_same_types(e->before, r->world)) ||
         nl_sem_validate(e->after) != NL_CHECK_OK ||
         (change && nl_sem_validate(e->before) != NL_CHECK_OK) ||
-        !same_parts(change ? e->before : e->after, r->p->view.root, r->model))
+        !same_models(change ? e->before : e->after, r))
         return NULL;
     r->next = e->next;
     ++r->events;
@@ -518,7 +666,9 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
     }
     case NL_CHECKED_FIELD_READ: {
         const NLIfFieldTrace *e = event(r, id, false);
-        ok = scalar(r, n) && e && e->view.field.parent == r->p->view.root &&
+        ok = scalar(r, n) && e &&
+             target_index(r->p, e->view.field.parent, e->view.field.child) !=
+                 SIZE_MAX &&
              !memcmp(&n->field, &e->view.field, sizeof(n->field)) &&
              n->field.access == NL_ACCESS_READ &&
              field_at(e->after, &n->field) &&
@@ -586,17 +736,22 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         const NLCheckedNodeView *body =
             nl_checked_node_view(r->f, n->initializer);
         const NLPlaceId child = n->field.child;
+        const size_t target =
+            target_index(r->p, n->field.parent, n->field.child);
+        const NLIfFieldTarget *selected =
+            target < r->p->target_count ? &r->p->targets[target] : NULL;
         ok =
-            n->field.present && child == r->p->view.child &&
-            n->field.parent == r->p->view.root &&
-            n->field.index == r->p->view.index &&
-            n->field.parent_fact == r->model[0].current_fact &&
-            n->field.child_fact == r->model[n->field.index + 1].current_fact &&
+            selected && n->field.present && child == selected->child &&
+            n->field.parent == selected->root &&
+            n->field.index == selected->index &&
+            n->field.parent_fact == r->model[target][0].current_fact &&
+            n->field.child_fact ==
+                r->model[target][n->field.index + 1].current_fact &&
             n->loan.implicit_local && n->loan.access == NL_ACCESS_WRITE &&
             !n->loan.is_exclusive && !n->loan.from_ptr &&
-            n->loan.source == r->p->view.base && n->loan.ref_symbol &&
+            n->loan.source == selected->base && n->loan.ref_symbol &&
             n->loan.place == child &&
-            n->loan.incarnation == r->p->view.child_incarnation &&
+            n->loan.incarnation == selected->child_incarnation &&
             n->loan.scope > r->p->entry->scope_count &&
             n->loan.scope <= c->scope_count &&
             !c->scopes[n->loan.scope - 1].active &&
@@ -615,10 +770,16 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         const bool formal = issued_formal || all_return_formal;
         if ((!loan && !formal) || !scalar(r, n) || n->argument_count != 2)
             break;
+        const size_t target =
+            target_index(r->p, n->field.parent, n->field.child);
+        const NLIfFieldTarget *selected =
+            target < r->p->target_count ? &r->p->targets[target] : NULL;
+        if (!selected)
+            break;
         const NLCheckedNodeView *ref = take(r, n->first_argument);
         const NLSymbolId symbol = issued_formal ? cp->parameters.parameters[0]
                                   : all_return_formal && ref
-                                      ? ref->symbol
+                                      ? selected->formal
                                       : loan->loan.ref_symbol;
         if (!ref || ref->kind != NL_CHECKED_IDENTIFIER ||
             ref->symbol != symbol || ref->value_use != NL_VALUE_COPIED ||
@@ -630,9 +791,9 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         const NLIfFieldTrace *e = event(r, id, true);
         if (!e || !scalar(r, incoming) || !field_at(e->before, &n->field) ||
             memcmp(&n->field, &e->view.field, sizeof(n->field)) ||
-            n->field.parent != r->p->view.root ||
-            n->field.child != r->p->view.child ||
-            n->field.index != r->p->view.index ||
+            n->field.parent != selected->root ||
+            n->field.child != selected->child ||
+            n->field.index != selected->index ||
             e->view.result != n->field.old_value ||
             e->view.result != n->results[0].value ||
             e->view.incoming != incoming->results[0].value ||
@@ -664,7 +825,7 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
             break;
         if (all_return_formal) {
             const NLSemanticContext *entry = r->p->entry;
-            if (symbol != r->p->binding_floor + 1 ||
+            if (symbol != selected->formal || symbol <= r->p->binding_floor ||
                 symbol > entry->binding_count ||
                 entry->bindings[symbol - 1].view.availability != NL_AVAILABLE ||
                 entry->bindings[symbol - 1].view.type != v.type ||
@@ -689,12 +850,14 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
                                         e->view.incoming, false);
         NLSemanticPlaceView parts[3];
         ok = r->status == NL_CHECK_OK &&
-             nl_copy_trio(e->after, r->p->view.root, parts) &&
-             same_parts(replay, r->p->view.root, parts) &&
+             copy_pair(e->after, selected->root, parts) &&
+             same_parts(replay, selected->root, parts) &&
              n->field.parent_post_fact == parts[0].current_fact &&
              n->field.child_post_fact == parts[n->field.index + 1].current_fact;
-        if (ok)
-            memcpy(r->model, parts, sizeof(parts));
+        if (ok) {
+            memcpy(r->model[target], parts, sizeof(parts));
+            ok = same_models(e->after, r);
+        }
         nl_semantic_destroy(replay);
         break;
     }
@@ -753,11 +916,10 @@ static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
     if (!r.seen || !r.bound)
         goto done;
     s = INVALID;
-    if (!nl_copy_trio(p->entry, p->view.root, r.model) ||
-        !walk(&r, f->root, NULL) || r.next ||
+    if (!load_models(&r, p->entry) || !walk(&r, f->root, NULL) || r.next ||
         r.events != p->view.arms[a].event_count ||
         r.changes != p->view.arms[a].change_count ||
-        !same_parts(f->context, p->view.root, r.model))
+        !same_models(f->context, &r))
         goto done;
     for (size_t i = 1; i <= f->count; ++i)
         if (!r.seen[i])
@@ -806,7 +968,7 @@ static bool readback(const NLIfFieldProof *p)
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *n = &f->nodes[i];
         if (n->kind != NL_CHECKED_FIELD_READ ||
-            n->field.parent != p->view.root ||
+            target_index(p, n->field.parent, n->field.child) == SIZE_MAX ||
             n->span.start_byte < choice->span.end_byte ||
             n->span.start_byte >= stop)
             continue;
@@ -882,14 +1044,15 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
         return INVALID;
     NLSemanticContext *replay = NULL;
     NLCheckStatus s = nl_sem_clone(p->entry, &replay);
-    if (s == NL_CHECK_OK)
-        s = structural_join(replay, p->view.child);
+    for (size_t i = 0; s == NL_CHECK_OK && i < p->target_count; ++i)
+        s = structural_join(replay, p->targets[i].child);
     if (s == NL_CHECK_OK) {
         for (size_t i = 0; i < replay->binding_count; ++i)
-            if (replay->bindings[i].view.place == p->view.root &&
+            if (target_root(p, replay->bindings[i].view.place) &&
                 replay->bindings[i].view.availability == NL_AVAILABLE)
                 replay->bindings[i].view.value =
-                    replay->places[p->view.root - 1].current_value;
+                    replay->places[replay->bindings[i].view.place - 1]
+                        .current_value;
         if (p->view.result.value) {
             NLValueId output = 0;
             s = nl_sem_new_value(
@@ -1010,6 +1173,17 @@ NLCheckStatus nl_if_return_finish(NLCheckedFragment *f, NLCheckedNodeId id,
         if (!p->entry->bindings[j].hidden &&
             p->entry->bindings[j].view.place == root)
             p->view.base = j + 1;
+    p->targets[0] = (NLIfFieldTarget){
+        .root = p->view.root,
+        .child = p->view.child,
+        .sibling = p->view.sibling,
+        .incarnation = p->view.incarnation,
+        .child_incarnation = p->view.child_incarnation,
+        .nominal = p->view.nominal,
+        .base = p->view.base,
+        .index = p->view.index,
+    };
+    p->target_count = 1;
     if (!p->view.base || !frame(p, c) || !frame(p, p->arms[normal]->context) ||
         !frame_state(p, p->return_live, true))
         return NL_CHECK_OK;
@@ -1157,10 +1331,9 @@ static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a)
     if (!r.seen || !r.bound)
         goto done;
     s = INVALID;
-    if (!nl_copy_trio(p->entry, p->view.root, r.model) ||
-        !walk(&r, root_id, NULL) || r.next || r.events != counts->event_count ||
-        r.changes != counts->change_count || r.returned != terminal ||
-        !same_parts(world, p->view.root, r.model))
+    if (!load_models(&r, p->entry) || !walk(&r, root_id, NULL) || r.next ||
+        r.events != counts->event_count || r.changes != counts->change_count ||
+        r.returned != terminal || !same_models(world, &r))
         goto done;
     for (size_t i = 1; i <= f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i - 1];
@@ -1431,9 +1604,9 @@ static bool all_return_call(const NLCheckedFragment *f, const NLIfFieldProof *p)
     const NLCheckedNodeView *choice =
         p ? nl_checked_node_view(f, p->view.conditional) : NULL;
     return p && !p->next && p->all_return && !p->one_normal && p->ready &&
-           p->complete && choice && choice->kind == NL_CHECKED_IF &&
-           choice->normal_arms == 0 && choice->terminates &&
-           choice->returned.type == p->view.result.type &&
+           p->complete && p->target_count && choice &&
+           choice->kind == NL_CHECKED_IF && choice->normal_arms == 0 &&
+           choice->terminates && choice->returned.type == p->view.result.type &&
            choice->returned.value == p->view.result.value;
 }
 
@@ -1444,8 +1617,9 @@ static bool typed_one_normal_call(const NLCheckedFragment *f,
         p ? nl_checked_node_view(f, p->view.conditional) : NULL;
     const NLTypeId u8 = p ? nl_semantic_core_type(p->entry, NL_TYPE_U8) : 0;
     return p && !p->next && p->one_normal && !p->all_return && p->ready &&
-           p->complete && p->view.root && p->view.root <= p->place_floor &&
-           p->view.child && p->view.child <= p->entry->place_count && u8 &&
+           p->complete && p->target_count == 1 && p->view.root &&
+           p->view.root <= p->place_floor && p->view.child &&
+           p->view.child <= p->entry->place_count && u8 &&
            p->entry->places[p->view.child - 1].type == u8 && choice &&
            choice->kind == NL_CHECKED_IF && choice->normal_arms == 1 &&
            !choice->terminates && choice->type == p->view.result.type &&
@@ -1485,6 +1659,45 @@ NLPlaceId nl_if_call_child(const NLCheckedFragment *f)
 {
     const NLIfFieldProof *p = f ? f->if_fields : NULL;
     return nl_if_call_root(f) && p ? p->view.child : 0;
+}
+size_t nl_if_call_target_count(const NLCheckedFragment *f)
+{
+    const NLCopyBodyProof *cp = f ? f->copy_body : NULL;
+    const NLIfFieldProof *p = f ? f->if_fields : NULL;
+    if (all_return_call(f, p))
+        return p->target_count;
+    if (typed_one_normal_call(f, p))
+        return 1;
+    return cp && cp->unit_call && cp->formal_write && p && !p->next &&
+                   p->one_normal && p->ready && p->complete &&
+                   p->view.root == cp->parameters.field.parent &&
+                   p->view.child == cp->parameters.field.child
+               ? 1
+               : 0;
+}
+NLPlaceId nl_if_call_root_at(const NLCheckedFragment *f, size_t index)
+{
+    const NLIfFieldProof *p = f ? f->if_fields : NULL;
+    const size_t count = nl_if_call_target_count(f);
+    if (!p || index >= count)
+        return 0;
+    return all_return_call(f, p) ? p->targets[index].root : p->view.root;
+}
+NLPlaceId nl_if_call_child_at(const NLCheckedFragment *f, size_t index)
+{
+    const NLIfFieldProof *p = f ? f->if_fields : NULL;
+    const size_t count = nl_if_call_target_count(f);
+    if (!p || index >= count)
+        return 0;
+    return all_return_call(f, p) ? p->targets[index].child : p->view.child;
+}
+bool nl_if_call_effect_place(const NLCheckedFragment *f, NLPlaceId place)
+{
+    for (size_t i = 0; i < nl_if_call_target_count(f); ++i)
+        if (nl_if_call_root_at(f, i) == place ||
+            nl_if_call_child_at(f, i) == place)
+            return true;
+    return false;
 }
 NLCheckStatus nl_if_call_join(NLCheckedFragment *f, NLSemanticContext *c)
 {

@@ -6450,7 +6450,7 @@ static bool arm_frame_with_field(Check *check, const NLSemanticContext *before,
     for (size_t i = 0; i < persistent_places; ++i) {
         const NLSemanticPlaceView a = before->places[i], b = after->places[i];
         if ((aggregate &&
-             (i + 1 == aggregate || a.parent_aggregate == aggregate)) ||
+             nl_if_field_join_place(check->artifact, aggregate, i + 1)) ||
             i + 1 == root || (root != 0 && a.parent_sum == root))
             continue;
         if (!same_place_frame(a, b)) {
@@ -7499,7 +7499,7 @@ static bool if_exit_evidence(Check *check, const NLCheckedFragment *artifact,
                 a.current_fact != other.current_fact ||
                 a.current_value > arm_prefix || a.current_fact > arm_facts) {
                 if (!flat_copy(c, a.type) &&
-                    j + 1 != nl_if_call_root(check->artifact)) {
+                    !nl_if_call_effect_place(check->artifact, j + 1)) {
                     if_precision(check, parent->span);
                     return false;
                 }
@@ -7519,7 +7519,6 @@ static bool join_if_function_exits(Check *check)
                                 : root.results[0];
     bool found = false, changed[NL_SEMANTIC_MAX_ENTRIES] = {false};
     NLPlaceId call_root = nl_if_call_root(check->artifact);
-    NLPlaceId call_child = nl_if_call_child(check->artifact);
     if (!if_exit_evidence(check, check->artifact, final,
                           check->context->value_count,
                           check->context->last_value_fact, &found, changed))
@@ -7552,14 +7551,15 @@ static bool join_if_function_exits(Check *check)
     if (!found)
         return true;
     for (size_t i = 0; i < check->function_place_floor; ++i)
-        if (changed[i] && i + 1 != call_root && i + 1 != call_child &&
+        if (changed[i] && !nl_if_call_effect_place(check->artifact, i + 1) &&
             !widen_place(check, i, root.span))
             return false;
     if (call_root) {
         if (!host(check, nl_if_call_join(check->artifact, check->context),
                   root.span))
             return false;
-        refresh_bindings(check, call_root);
+        for (size_t i = 0; i < nl_if_call_target_count(check->artifact); ++i)
+            refresh_bindings(check, nl_if_call_root_at(check->artifact, i));
     }
     if (nl_ordinary_copy_product_type(check->context, final.type)) {
         NLSemanticContext *c = check->context;

@@ -270,13 +270,17 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1079/sources-v3/negative_different_IF_roots.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-caller-change.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-sequential-change.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl")
     add_test(NAME p2175_all_return_caller_change_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-caller-change.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-sequential-change.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl")
     add_test(NAME p2175_ordinary_if_edges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

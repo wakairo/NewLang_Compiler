@@ -316,6 +316,129 @@ static bool all_return_caller_change(const char *path)
     return true;
 }
 
+static bool all_return_disjoint_roots(const char *path)
+{
+    TestNode source = {0}, foreign_source = {0};
+    CHECK(node_checked_load(path, &source) &&
+          node_checked_load(path, &foreign_source) &&
+          nl_h_custody_validate(source.entry));
+    NLCheckedNodeId id = 0, foreign_id = 0;
+    const NLCheckedFragment *body = first_if_body(&source, &id);
+    const NLCheckedFragment *foreign_body =
+        first_if_body(&foreign_source, &foreign_id);
+    const NLCheckedNodeView *choice = nl_checked_node_view(body, id);
+    NLIfFieldView proof, foreign_proof;
+    CHECK(body && foreign_body && choice && !choice->normal_arms &&
+          choice->terminates && choice->returned.value);
+    CHECK(nl_checked_if_field_view(body, id, &proof));
+    CHECK(nl_checked_if_field_view(foreign_body, foreign_id, &foreign_proof));
+    CHECK(nl_checked_if_field_validate(body, id, &proof) == NL_CHECK_OK);
+
+    NLIfFieldEvent events[2], foreign_event;
+    const size_t old[] = {12, 34};
+    const size_t incoming[] = {79, 88};
+    const size_t siblings[] = {95, 96};
+    for (size_t arm = 0; arm < 2; ++arm) {
+        const NLCheckedFragment *edge = nl_checked_if_arm(body, id, arm);
+        const NLCheckedNodeView *root =
+            nl_checked_node_view(edge, nl_checked_root(edge));
+        CHECK(edge && root && root->terminates && root->returned.value &&
+              proof.arms[arm].event_count == 1 &&
+              proof.arms[arm].change_count == 1 &&
+              nl_checked_if_field_event(body, id, arm, 0, &events[arm]) &&
+              nl_checked_if_field_event_validate(body, id, arm, 0,
+                                                 &events[arm]) == NL_CHECK_OK &&
+              events[arm].change &&
+              scalar_is(events[arm].before, events[arm].result, old[arm]) &&
+              scalar_is(events[arm].before, events[arm].incoming,
+                        incoming[arm]) &&
+              scalar_is(nl_checked_context(edge), root->returned.value,
+                        old[arm]));
+    }
+    CHECK(events[0].field.parent != events[1].field.parent &&
+          events[0].field.child != events[1].field.child &&
+          events[0].field.index == 0 && events[1].field.index == 0 &&
+          proof.root == events[0].field.parent &&
+          proof.child == events[0].field.child);
+
+    for (size_t arm = 0; arm < 2; ++arm) {
+        const NLIfFieldEvent *event = &events[arm];
+        NLSemanticPlaceView before_root, after_root, before_child, after_child;
+        CHECK(
+            nl_semantic_place_view(event->before, event->field.parent,
+                                   &before_root) &&
+            nl_semantic_place_view(event->after, event->field.parent,
+                                   &after_root) &&
+            nl_semantic_place_view(event->before, event->field.child,
+                                   &before_child) &&
+            nl_semantic_place_view(event->after, event->field.child,
+                                   &after_child) &&
+            before_root.fixed_field_count == 2 &&
+            before_root.fixed_fields[0] == event->field.child &&
+            scalar_is(event->before, before_child.current_value, old[arm]) &&
+            scalar_is(event->after, after_child.current_value, incoming[arm]) &&
+            !test_place_equal(before_root, after_root) &&
+            !test_place_equal(before_child, after_child));
+        const NLPlaceId sibling = before_root.fixed_fields[1];
+        NLSemanticPlaceView before_sibling, after_sibling;
+        CHECK(nl_semantic_place_view(event->before, sibling, &before_sibling) &&
+              nl_semantic_place_view(event->after, sibling, &after_sibling) &&
+              scalar_is(event->before, before_sibling.current_value,
+                        siblings[arm]) &&
+              test_place_equal(before_sibling, after_sibling));
+
+        const NLIfFieldEvent *other = &events[1 - arm];
+        NLSemanticPlaceView other_before_root, other_after_root,
+            other_before_child, other_after_child;
+        CHECK(nl_semantic_place_view(event->before, other->field.parent,
+                                     &other_before_root) &&
+              nl_semantic_place_view(event->after, other->field.parent,
+                                     &other_after_root) &&
+              nl_semantic_place_view(event->before, other->field.child,
+                                     &other_before_child) &&
+              nl_semantic_place_view(event->after, other->field.child,
+                                     &other_after_child) &&
+              test_place_equal(other_before_root, other_after_root) &&
+              test_place_equal(other_before_child, other_after_child));
+
+        NLIfFieldEvent forged = *event;
+        forged.field = other->field;
+        CHECK(nl_checked_if_field_event_validate(body, id, arm, 0, &forged) ==
+              NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+    }
+
+    for (size_t target = 0; target < 2; ++target) {
+        const NLCheckedField field = events[target].field;
+        NLSemanticPlaceView root, child, sibling;
+        NLSemanticValueView value;
+        CHECK(nl_semantic_place_view(proof.post, field.parent, &root) &&
+              nl_semantic_place_view(proof.post, field.child, &child) &&
+              root.fixed_field_count == 2 &&
+              root.fixed_fields[field.index] == field.child &&
+              nl_semantic_place_view(
+                  proof.post, root.fixed_fields[1 - field.index], &sibling) &&
+              nl_semantic_value_view(proof.post, child.current_value, &value) &&
+              !value.scalar_known && value.dependencies == NL_DEPENDENCY_FREE &&
+              scalar_is(proof.post, sibling.current_value, siblings[target]));
+    }
+    NLSemanticValueView result;
+    CHECK(nl_semantic_value_view(proof.post, proof.result.value, &result) &&
+          !result.scalar_known && result.dependencies == NL_DEPENDENCY_FREE);
+
+    CHECK(nl_checked_if_field_event(foreign_body, foreign_id, 1, 0,
+                                    &foreign_event) &&
+          nl_checked_if_field_event_validate(body, id, 1, 0, &foreign_event) ==
+              NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+    NLIfFieldView forged = proof;
+    forged.root = events[1].field.parent;
+    CHECK(nl_checked_if_field_validate(body, id, &forged) ==
+          NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+
+    node_checked_destroy(&foreign_source);
+    node_checked_destroy(&source);
+    return true;
+}
+
 static bool all_return_sequential_change(const char *path)
 {
     TestNode source = {0};
@@ -648,10 +771,11 @@ int main(int argc, char **argv)
         {{{"primary", {155, 129}}, {"secondary", {211, 47}}},
          {{1, 0, 47}, {0, 1, 83}}},
     };
-    if (argc != 11 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+    if (argc != 13 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
         !no_normal_edge(argv[3]) || !all_return_caller_change(argv[8]) ||
         !all_return_sequential_change(argv[9]) ||
-        !mixed_caller_change(argv[10]))
+        !mixed_caller_change(argv[10]) || !all_return_caller_change(argv[11]) ||
+        !all_return_disjoint_roots(argv[12]))
         return EXIT_FAILURE;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
         if (!different_changes(argv[i + 4], &cases[i]))

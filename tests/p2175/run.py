@@ -42,6 +42,8 @@ def main(compiler, host, sanitizer):
             here / "all-return-caller-change.nl",
             here / "all-return-sequential-change.nl",
             here / "mixed-caller-change.nl",
+            here / "all-return-mixed-sibling.nl",
+            here / "all-return-disjoint-roots.nl",
         )
         for source in required_refusals:
             folder = root / source.stem
