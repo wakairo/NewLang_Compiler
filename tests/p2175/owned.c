@@ -195,10 +195,184 @@ static bool no_normal_edge(const char *path)
     return true;
 }
 
+typedef struct {
+    const char *name;
+    size_t original[2];
+} Original;
+
+typedef struct {
+    size_t root, index, incoming;
+} Change;
+
+typedef struct {
+    Original originals[2];
+    Change changes[2];
+} DistinctChanges;
+
+typedef struct {
+    NLPlaceId id;
+    NLSemanticPlaceView root, fields[2];
+} OriginalState;
+
+static bool scalar_is(const NLSemanticContext *world, NLValueId id, size_t want)
+{
+    NLSemanticValueView value;
+    return nl_semantic_value_view(world, id, &value) && value.scalar_known &&
+           value.scalar_value == want &&
+           value.dependencies == NL_DEPENDENCY_FREE;
+}
+
+static bool observe_changes(const NLCheckedFragment *body, NLCheckedNodeId id,
+                            size_t a, const DistinctChanges *example,
+                            OriginalState states[2], NLCheckedField *field)
+{
+    const NLCheckedFragment *arm = nl_checked_if_arm(body, id, a);
+    const NLSemanticContext *world = nl_checked_context(arm);
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(arm, nl_checked_root(arm));
+    CHECK(root && world && !root->terminates && root->result_count == 1);
+    const NLCheckedResult result = root->results[0];
+    CHECK(nl_h_custody_normal_if_edge(body, id, a, arm, world, result));
+    CHECK(nl_fixed_validate(world) == NL_CHECK_OK);
+    size_t changes = 0, closed = 0;
+    for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(arm); ++i) {
+        const NLCheckedNodeView *node = nl_checked_node_view(arm, i);
+        if (node->kind == NL_CHECKED_REPLACE) {
+            *field = node->field;
+            ++changes;
+        } else if (node->kind == NL_CHECKED_LOAN_HEADER && node->loan.scope) {
+            NLSemanticScopeView scope;
+            CHECK(node->loan.body_nonescape_proved &&
+                  nl_semantic_scope_view(world, node->loan.scope, &scope) &&
+                  !scope.active);
+            ++closed;
+        }
+    }
+    const Change change = example->changes[a];
+    CHECK(changes == 1 && closed == 1 && field->present &&
+          field->dependency_compatible && field->index == change.index);
+    CHECK(scalar_is(world, result.value,
+                    example->originals[change.root].original[change.index]));
+    CHECK(scalar_is(world, field->new_value, change.incoming));
+
+    for (size_t n = 0; n < 2 && example->originals[n].name; ++n) {
+        const Original *original = &example->originals[n];
+        OriginalState *state = &states[n];
+        NLSemanticBindingView binding;
+        CHECK(nl_semantic_binding_view(
+            world, nl_semantic_find_binding(world, original->name), &binding));
+        state->id = binding.place;
+        CHECK(nl_semantic_place_view(world, state->id, &state->root) &&
+              state->root.live && state->root.fixed_field_count == 2 &&
+              state->root.current_value == binding.value);
+        for (size_t i = 0; i < 2; ++i) {
+            NLSemanticPlaceView *member = &state->fields[i];
+            CHECK(nl_semantic_place_view(world, state->root.fixed_fields[i],
+                                         member));
+            const bool installed = n == change.root && i == change.index;
+            CHECK(
+                scalar_is(world, member->current_value,
+                          installed ? change.incoming : original->original[i]));
+            if (installed) {
+                CHECK(state->id == field->parent &&
+                      state->root.incarnation == field->parent_incarnation &&
+                      state->root.current_fact == field->parent_post_fact &&
+                      field->parent_post_fact != field->parent_fact &&
+                      state->root.fixed_fields[i] == field->child &&
+                      member->incarnation == field->child_incarnation &&
+                      member->current_fact == field->child_post_fact &&
+                      field->child_post_fact != field->child_fact &&
+                      member->current_value == field->new_value);
+            }
+        }
+    }
+    return true;
+}
+
+static bool different_changes(const char *path, const DistinctChanges *example)
+{
+    TestNode node = {0};
+    CHECK(node_checked_load(path, &node));
+    const NLCheckedFragment *body =
+        nl_checked_call_body(node.entry, nl_checked_root(node.entry));
+    NLCheckedNodeId id = 1;
+    while (id <= nl_checked_node_count(body) &&
+           nl_checked_node_view(body, id)->kind != NL_CHECKED_IF)
+        ++id;
+    const NLCheckedNodeView *choice = nl_checked_node_view(body, id);
+    CHECK(choice && choice->normal_arms == 2 && choice->result_count == 1);
+    OriginalState edges[2][2] = {0};
+    NLCheckedField fields[2] = {0};
+    for (size_t a = 0; a < 2; ++a)
+        CHECK(observe_changes(body, id, a, example, edges[a], &fields[a]));
+    CHECK(fields[0].child != fields[1].child);
+    for (size_t a = 0; a < 2; ++a) {
+        size_t original = example->changes[a].root;
+        size_t index = example->changes[a].index;
+        const OriginalState taken = edges[a][original],
+                            untouched = edges[1 - a][original];
+        CHECK(taken.id == untouched.id &&
+              taken.root.incarnation == untouched.root.incarnation &&
+              nl_fixed_frame_same(taken.root, untouched.root));
+        CHECK(untouched.fields[index].current_fact == fields[a].child_fact &&
+              untouched.fields[index].current_value == fields[a].old_value);
+        if (original != example->changes[1 - a].root)
+            CHECK(untouched.root.current_fact == fields[a].parent_fact &&
+                  test_place_equal(taken.fields[1 - index],
+                                   untouched.fields[1 - index]));
+    }
+    const NLSemanticContext *joined = nl_checked_context(body);
+    NLSemanticValueView package;
+    CHECK(nl_semantic_value_view(joined, choice->results[0].value, &package) &&
+          package.dependencies == NL_DEPENDENCY_FREE && !package.scalar_known);
+    size_t affected_reads = 0;
+    for (NLCheckedNodeId i = id + 1; i <= nl_checked_node_count(body); ++i) {
+        const NLCheckedNodeView *read = nl_checked_node_view(body, i);
+        if (read->kind != NL_CHECKED_FIELD_READ ||
+            read->span.start_byte < choice->span.end_byte)
+            continue;
+        for (size_t n = 0; n < 2 && example->originals[n].name; ++n) {
+            if (read->field.parent != edges[0][n].id)
+                continue;
+            CHECK(read->field.index < 2 && read->result_count == 1);
+            bool differs = read->field.child == fields[0].child ||
+                           read->field.child == fields[1].child;
+            if (differs) {
+                CHECK(nl_semantic_value_view(joined, read->results[0].value,
+                                             &package) &&
+                      !package.scalar_known &&
+                      package.dependencies == NL_DEPENDENCY_FREE);
+                ++affected_reads;
+            } else {
+                CHECK(scalar_is(
+                    joined, read->results[0].value,
+                    example->originals[n].original[read->field.index]));
+            }
+        }
+    }
+    CHECK(affected_reads);
+    printf("actual edge package, distinct current fields and preserved facts: "
+           "%s\n",
+           path);
+    node_checked_destroy(&node);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
-    return argc == 4 && distinct_edges(argv[1]) && staged_rollback(argv[2]) &&
-                   no_normal_edge(argv[3])
-               ? EXIT_SUCCESS
-               : EXIT_FAILURE;
+    static const DistinctChanges cases[] = {
+        {{{"settings", {42, 111}}, {"other", {39, 88}}},
+         {{0, 1, 205}, {1, 1, 17}}},
+        {{{"settings", {42, 111}}, {0}}, {{0, 1, 205}, {0, 0, 17}}},
+        {{{"original", {66, 192}}, {0}}, {{0, 0, 137}, {0, 1, 23}}},
+        {{{"primary", {155, 129}}, {"secondary", {211, 47}}},
+         {{1, 0, 47}, {0, 1, 83}}},
+    };
+    if (argc != 8 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+        !no_normal_edge(argv[3]))
+        return EXIT_FAILURE;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+        if (!different_changes(argv[i + 4], &cases[i]))
+            return EXIT_FAILURE;
+    return EXIT_SUCCESS;
 }

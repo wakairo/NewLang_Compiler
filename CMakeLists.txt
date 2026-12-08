@@ -263,7 +263,11 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2175_ordinary_if_edges_owned.unit COMMAND p2175_owned
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/unilateral.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/two-normal.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/return-both-updates.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/return-both-updates.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/wrong_root.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/wrong_field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/sources/82-different-child-control.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1079/sources-v3/negative_different_IF_roots.nl")
     add_test(NAME p2175_ordinary_if_edges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1900,7 +1904,7 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1152_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
     add_test(NAME p1152_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/run-trial8.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1152_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1152-native")
@@ -1997,7 +2001,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     foreach(p1079_profile IN ITEMS 0 1 2)
         add_test(NAME p1079_field_if_${p1079_profile}.integration COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/p1079_forward.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/p1079_trial8.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1079_profile}")
     endforeach()
     foreach(p1077_profile IN ITEMS 0 1 2)

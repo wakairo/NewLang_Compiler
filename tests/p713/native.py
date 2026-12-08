@@ -81,6 +81,23 @@ def passive(text, evidence, oracle):
     return '#include <stdlib.h>\nstatic unsigned obs_arm = 99, obs_changes;\n' + text
 
 
+def check_only(compiler, folder, source):
+    checked = run([compiler, '--check', source])
+    require(checked.returncode == 0 and not (checked.stdout or checked.stderr), checked)
+    existing, absent = folder / 'keep.c', folder / 'absent.c'
+    existing.write_bytes(b'P713 prior complete output\n')
+    before = existing.stat()
+    for args in [[], ['--emit-c17-to', existing], ['--emit-c17-to', absent]]:
+        result = run([compiler, *args, source])
+        require(result.returncode == 4 and not result.stdout
+                and b'V1-BACKEND-UNSUPPORTED' in result.stderr, result)
+        after = existing.stat()
+        require((after.st_ino, after.st_mtime_ns, after.st_ctime_ns) ==
+                (before.st_ino, before.st_mtime_ns, before.st_ctime_ns), after)
+        require(existing.read_bytes() == b'P713 prior complete output\n'
+                and set(folder.iterdir()) == {existing}, 'CHECK-only output preservation')
+
+
 def exercise(compiler, probe, cc, sanitizer, directory):
     folder = Path(directory)
     freeze = json.loads((folder / 'freeze.json').read_text())
@@ -146,6 +163,13 @@ def exercise(compiler, probe, cc, sanitizer, directory):
         for name, contract in freeze['negative'].items():
             source = folder / (name + '.nl')
             require(hashlib.sha256(source.read_bytes()).hexdigest() == contract['sha256'], 'negative freeze')
+            if name == 'wrong_root':
+                # Trial 8 represents distinct actual local roots at CHECK.
+                # Keep the earlier P6 precision refusal in the frozen table.
+                output = root / name
+                output.mkdir()
+                check_only(compiler, output, source)
+                continue
             row = negatives[source.name]['check']
             diagnostic = row['diagnostic'].split('error(', 1)[1].split(':', 1)[0]
             for args in [['--check'], []]:
@@ -160,6 +184,11 @@ def exercise(compiler, probe, cc, sanitizer, directory):
         for name in ['noncopy_availability', 'wrong_field', 'sole_normal']:
             source = folder / (name + '.nl')
             require(hashlib.sha256(source.read_bytes()).hexdigest() == extra['sha256'][source.name], 'supplementary freeze')
+            if name == 'wrong_field':
+                output = root / name
+                output.mkdir()
+                check_only(compiler, output, source)
+                continue
             check = run([compiler, '--check', source])
             emit = run([compiler, source])
             require(check.returncode == extras[name]['check'] and not check.stdout, check)
