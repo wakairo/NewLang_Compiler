@@ -256,6 +256,17 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2167_copy_product_join_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/product-if.nl")
+    add_executable(p2175_owned tests/p2175/owned.c)
+    target_include_directories(p2175_owned PRIVATE src)
+    target_link_libraries(p2175_owned PRIVATE newlang_semantic)
+    target_link_options(p2175_owned PRIVATE -Wl,--wrap=nl_fixed_change -Wl,--wrap=realloc)
+    add_test(NAME p2175_ordinary_if_edges_owned.unit COMMAND p2175_owned
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/unilateral.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/two-normal.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/return-both-updates.nl")
+    add_test(NAME p2175_ordinary_if_edges.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

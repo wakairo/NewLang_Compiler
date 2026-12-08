@@ -6546,6 +6546,13 @@ static int compile_v0_to(const char *path, bool check_only,
         goto cleanup;
     }
 
+    if (entry->check_only_copy_control) {
+        result =
+            report_error("V1-BACKEND-UNSUPPORTED",
+                         "checked Copy control has no C17 lowering", path, 4);
+        goto cleanup;
+    }
+
     if (nl_checked_proof_class(entry) == NL_CHECKED_AUTHOR_PREMISE) {
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and

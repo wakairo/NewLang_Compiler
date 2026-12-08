@@ -1,3 +1,5 @@
+#include "fixed_field_internal.h"
+#include "h_origin_internal.h"
 #include "if_field_internal.h"
 #include "unchecked_ref_internal.h"
 #include <stdint.h>
@@ -1134,6 +1136,86 @@ static bool same_normal_source(const NLIfFieldProof *p)
     }
     return matched + 1 == a->count;
 }
+
+static bool typed_return_edge(const NLIfFieldProof *p,
+                              const NLControlExitView *edge)
+{
+    const NLIfReturnView *v = &p->return_view;
+    return edge && edge->kind == NL_EXIT_RETURN && edge->count == 1 &&
+           edge->target == p->exit_target &&
+           edge->values[0].type == v->returned.type &&
+           edge->values[0].value == v->returned.value &&
+           nl_copy_state_matches(
+               nl_control_state_context((NLControlState *)edge->state),
+               &p->exit_anchor);
+}
+
+/* The typed observation borrows the same CHECK-issued body and forks. The
+ * narrow unit-return replay below remains the C17 admission contract. */
+static NLCheckStatus validate_typed_return(const NLIfFieldProof *p)
+{
+    const NLCheckedFragment *f = p->owner;
+    const NLIfReturnView *v = &p->return_view;
+    const NLCheckedFragment *normal = p->arms[v->normal_arm];
+    const NLCheckedFragment *terminal = p->arms[p->return_arm];
+    const NLCheckedNodeView *normal_root =
+        nl_checked_node_view(normal, normal->root);
+    const NLCheckedNodeView *return_root =
+        nl_checked_node_view(terminal, terminal->root);
+    const NLCheckedNodeView *returned =
+        nl_checked_node_view(terminal, v->return_node);
+    const NLCheckedNodeView *operand =
+        returned ? nl_checked_node_view(terminal, returned->initializer) : NULL;
+    const NLControlExitView *exit = nl_control_exit_view(terminal->exits, 0);
+    size_t function = 0;
+    if (nl_h_custody_if_body(terminal, f, &function) != f || !function ||
+        function > f->context->function_count ||
+        f->context->functions[function - 1].body != p->body ||
+        f->context->functions[function - 1].result != v->returned.type ||
+        !normal_root || !return_root || !return_root->terminates ||
+        return_root->result_count || !returned ||
+        returned->kind != NL_CHECKED_RETURN || !returned->terminates ||
+        !operand || operand->result_count != 1 ||
+        operand->results[0].value != v->returned.value ||
+        operand->results[0].type != v->returned.type ||
+        returned->returned.value != v->returned.value ||
+        returned->returned.type != v->returned.type ||
+        return_root->returned.value != v->returned.value ||
+        return_root->returned.type != v->returned.type ||
+        !nl_h_custody_normal_if_edge(f, v->field.conditional, v->normal_arm,
+                                     normal, normal->context,
+                                     normal_root->results[0]) ||
+        nl_control_exits_count(normal->exits) ||
+        nl_control_exits_count(terminal->exits) != 1 ||
+        nl_control_exits_count(f->exits) != 1 ||
+        !nl_control_exits_only_return(terminal->exits, f->function_target) ||
+        !nl_control_exits_only_return(f->exits, f->function_target) ||
+        !typed_return_edge(p, exit) || exit->state != p->exit_state ||
+        !typed_return_edge(p, nl_control_exit_view(f->exits, 0)) ||
+        p->exit_target != f->function_target ||
+        !nl_copy_state_matches(v->return_ended, &p->exit_anchor) ||
+        !nl_ordinary_copy_package(v->return_live, v->returned.type,
+                                  v->returned.value, 0, 0) ||
+        !nl_ordinary_copy_package(v->return_ended, v->returned.type,
+                                  v->returned.value, 0, 0) ||
+        !nl_ordinary_copy_package(v->field.post, v->field.result.type,
+                                  v->field.result.value, 0, 0) ||
+        !nl_copy_state_matches(v->field.post, &p->arm_anchor[v->normal_arm]) ||
+        !same_normal_source(p))
+        return INVALID;
+
+    NLSemanticContext *closed = NULL;
+    NLCheckStatus status = nl_sem_clone(v->return_live, &closed);
+    if (status == NL_CHECK_OK)
+        status = nl_copy_end_locals(closed, p->binding_floor, p->place_floor,
+                                    p->scope_floor);
+    if (status == NL_CHECK_OK &&
+        !nl_copy_state_matches(closed, &p->exit_anchor))
+        status = INVALID;
+    nl_semantic_destroy(closed);
+    return status;
+}
+
 NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
                                             NLCheckedNodeId id,
                                             const NLIfReturnView *candidate)
@@ -1141,6 +1223,7 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
     if (!nl_h_unchecked_machine_only(f))
         return INVALID;
     const NLIfFieldProof *p = find(f, id);
+    const bool typed = p && p->return_view.returned.type != 1;
     if (!p || !p->one_normal || !p->ready || !p->complete || !p->sealed ||
         memcmp(&p->return_view, &p->return_issued, sizeof(p->return_view)) ||
         (candidate &&
@@ -1148,7 +1231,8 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
         !same_view(&p->view, &p->issued) ||
         !same_view(&p->view, &p->return_view.field) || f->source != p->source ||
         f->body_owner != p->body || !p->body ||
-        (p->body->count && (!f->copy_body || !f->copy_body->unit_call)) ||
+        (!typed && p->body->count &&
+         (!f->copy_body || !f->copy_body->unit_call)) ||
         f->nodes != p->parent_origin || !f->nodes ||
         f->root != p->parent_root || f->count != p->parent_count ||
         !p->parent_nodes ||
@@ -1192,6 +1276,8 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
     for (size_t a = 0; a < 2; ++a)
         if (nl_checked_if_arm(f, id, a) != p->arms[a])
             return INVALID;
+    if (typed)
+        return validate_typed_return(p);
     for (size_t a = 0; a < 3; ++a) {
         NLCheckStatus s = return_track(p, a);
         if (s != NL_CHECK_OK)

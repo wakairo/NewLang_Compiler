@@ -1,0 +1,64 @@
+"""Run the frozen observer and distinguish CHECK from C17 admission."""
+
+from pathlib import Path
+import re
+import runpy
+import shlex
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+
+here = Path(__file__).resolve().parent
+tests = here.parent
+frozen = tests / "r-trial8-check-if"
+support = runpy.run_path(str(tests / "p1984" / "run.py"))
+emit, native = support["emit"], support["native"]
+
+
+def main(compiler, host, sanitizer):
+    compiler = Path(compiler).resolve()
+    with TemporaryDirectory(prefix="p2175-if-edges-") as directory:
+        root = Path(directory)
+        flags = []
+        if sanitizer != "none":
+            flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
+        if sanitizer == "address":
+            flags += ["-fno-pie", "-no-pie"]
+        driver = root / "observer-cc"
+        driver.write_text("#!/bin/sh\nexec " + shlex.join([host, *flags]) + ' "$@"\n')
+        driver.chmod(0o700)
+        subprocess.run(
+            [sys.executable, "-B", frozen / "run.py",
+             "--compiler", compiler, "--include", tests.parent / "include",
+             "--libraries", compiler.parent, "--cc", driver, "--scratch", root],
+            check=True,
+        )
+
+        required_refusals = (
+            frozen / "two-normal.nl", frozen / "mixed-return.nl",
+            here / "two-updates.nl", here / "normal-and-return.nl",
+            here / "return-both-updates.nl",
+        )
+        for source in required_refusals:
+            folder = root / source.stem
+            folder.mkdir()
+            emit(compiler, folder, source.read_text(), False)
+            print(f"CHECK accepted; C17 refused before output: {source.name}")
+
+        folder = root / "older-field"
+        folder.mkdir()
+        code = emit(compiler, folder, (frozen / "older-field.nl").read_text(), True)
+        native(folder, host, sanitizer, code, b"")
+        fields = re.findall(rb"^    const uint8_t (nl_local_\d+) = nl_local_\d+\.f[01];$",
+                            code, re.M)
+        assert len(fields) == 2 and code.count(b"    (void)0;\n}") == 1
+        observation = (b'    printf("%u,%u\\n", (unsigned)' + fields[0]
+                       + b", (unsigned)" + fields[1] + b");\n")
+        traced = b"#include <stdio.h>\n" + code.replace(
+            b"    (void)0;\n}", observation + b"    (void)0;\n}")
+        native(folder, host, sanitizer, traced, b"71,13\n")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

@@ -70,6 +70,10 @@ nl_h_custody_body_caller(const NLCheckedFragment *,
 const NLCheckedFragment *
 nl_h_custody_if_body(const NLCheckedFragment *arm,
                      const NLCheckedFragment *if_parent, size_t *function);
+/* Verify a borrowed result and post-state together in their canonical arm. */
+bool nl_h_custody_normal_if_edge(const NLCheckedFragment *, NLCheckedNodeId,
+                                 size_t, const NLCheckedFragment *,
+                                 const NLSemanticContext *, NLCheckedResult);
 /* Borrowed structural views only; never an owner/source-authority receipt. */
 bool nl_h_custody_borrow_valid(const NLCheckedFragment *fragment);
 bool nl_h_origin_has_sites(const NLCheckedFragment *root);
