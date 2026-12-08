@@ -8,5 +8,7 @@ NLCheckStatus nl_sem_register_copy_product(NLSemanticContext *, const char *,
                                            NLTypeId *);
 bool nl_ordinary_copy_member_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_product_type(const NLSemanticContext *, NLTypeId);
+bool nl_ordinary_copy_loose_product(const NLSemanticContext *, NLTypeId,
+                                    NLValueId);
 
 #endif

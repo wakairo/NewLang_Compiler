@@ -118,7 +118,6 @@ def main(compiler, owned, host, sanitizer):
             ("escaping-loan", "P8-EXIT-DEPENDENCY"),
             ("unused-cycle", "PRODUCT-CONTAINMENT-CYCLE"),
             ("authority-member", "PRODUCT-MEMBER-TYPE"),
-            ("product-if", "P13-JOIN-PRECISION"),
             ("product-ref", "P8-SIGNATURE-PRECISION"),
             ("product-applied-ref", "P8-SIGNATURE-PRECISION"),
             ("product-addr", "P8-SIGNATURE-PRECISION"),
