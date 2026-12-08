@@ -1113,7 +1113,11 @@ int main(int argc, char **argv)
         {0, NL_TYPE_USIZE, NL_TYPE_USIZE, 4, 5, {{true, 97}, {true, 107}}},
         {0, NL_TYPE_USIZE, NL_TYPE_USIZE, 4, 5, {{true, 97}, {true, 107}}},
     };
-    if (argc != 29 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
+    static const ExpectedProduct scalar_returns[] = {
+        {3, 1, NL_TYPE_UNIT, {{1, 0, {{0, 12, 79}}}, {1, 0, {{0, 12, 88}}}}},
+        {3, 1, NL_TYPE_USIZE, {{1, 4, {{0, 12, 97}}}, {1, 5, {{0, 12, 107}}}}},
+    };
+    if (argc != 31 || !distinct_edges(argv[1]) || !staged_rollback(argv[2]) ||
         !no_normal_edge(argv[3]) || !all_return_caller_change(argv[8]) ||
         !all_return_sequential_change(argv[9]) ||
         !mixed_caller_change(argv[10], 2) ||
@@ -1134,6 +1138,10 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
     for (size_t i = 0; i < sizeof(products) / sizeof(products[0]); ++i)
         if (!product_returns(argv[i + 13], &products[i]))
+            return EXIT_FAILURE;
+    for (size_t i = 0; i < sizeof(scalar_returns) / sizeof(scalar_returns[0]);
+         ++i)
+        if (!product_returns(argv[i + 29], &scalar_returns[i]))
             return EXIT_FAILURE;
     return EXIT_SUCCESS;
 }

@@ -60,6 +60,8 @@ def main(compiler, host, sanitizer):
             here / "mixed-unchanged-edges.nl",
             here / "mixed-scalar-comparison.nl",
             here / "mixed-scalar-families.nl",
+            here / "all-return-scalar-comparison.nl",
+            here / "all-return-scalars.nl",
         )
         for source in required_refusals:
             folder = root / source.stem

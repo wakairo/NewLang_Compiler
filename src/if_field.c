@@ -478,6 +478,14 @@ static bool caller_formals(const NLIfFieldProof *p)
     return p->target_count != 0;
 }
 
+static bool has_formal_target(const NLIfFieldProof *p)
+{
+    for (size_t i = 0; i < p->target_count; ++i)
+        if (p->targets[i].formal)
+            return true;
+    return false;
+}
+
 static bool all_return_profile(const NLIfFieldProof *p)
 {
     if (!caller_formals(p))
@@ -702,7 +710,7 @@ typedef struct {
     const NLIfFieldProof *p;
     const NLCheckedFragment *f;
     const NLSemanticContext *world;
-    bool terminal, returned, ordinary_scalar;
+    bool terminal, returned;
     NLCheckedResult returned_result;
     size_t arm, events, changes, depth;
     bool *seen;
@@ -763,14 +771,20 @@ static bool replay_usize_operation(Replay *r, NLCheckedNodeId id,
                                    const NLCheckedNodeView *node,
                                    const NLCheckedNodeView *loan)
 {
+    const NLIfFieldProof *p = r->p;
+    /* Both Return-bearing routes replay an issued arm of an ordinary product.
+     * The legacy two-normal and no-layout profiles have their own admission. */
+    if (!(p->one_normal || p->all_return) || !has_formal_target(p) ||
+        !ordinary_target_layouts(p))
+        return false;
     const NLSemanticContext *c = r->world;
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLCheckedNodeId lhs = node->first_argument;
     const NLCheckedNodeView *left = nl_checked_node_view(r->f, lhs);
     const NLCheckedNodeId rhs = left ? left->next_argument : 0;
     const NLCheckedNodeView *right = nl_checked_node_view(r->f, rhs);
-    if (!r->ordinary_scalar || !scalar(r, node) || node->argument_count != 2 ||
-        lhs >= rhs || rhs >= id || !scalar(r, left) || !scalar(r, right) ||
+    if (!scalar(r, node) || node->argument_count != 2 || lhs >= rhs ||
+        rhs >= id || !scalar(r, left) || !scalar(r, right) ||
         left->type != usize || right->type != usize || right->next_argument ||
         node->results[0].value <= left->results[0].value ||
         node->results[0].value <= right->results[0].value ||
@@ -1502,8 +1516,7 @@ done:
     nl_semantic_destroy(c);
     return s;
 }
-static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a,
-                                  bool ordinary_scalar)
+static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a)
 {
     const bool common = a == 2, terminal = a == p->return_arm;
     const NLCheckedFragment *f = common ? p->owner : p->arms[a];
@@ -1539,7 +1552,6 @@ static NLCheckStatus return_track(const NLIfFieldProof *p, size_t a,
                 .model = p->entry,
                 .arm = a,
                 .terminal = terminal,
-                .ordinary_scalar = ordinary_scalar,
                 .next = p->first[a]};
     r.seen = calloc(f->count + 1, sizeof(*r.seen));
     r.bound = calloc(world->binding_count + 1, sizeof(*r.bound));
@@ -1689,15 +1701,11 @@ static NLCheckStatus validate_ordinary_return(const NLIfFieldProof *p)
         !same_normal_source(p))
         return INVALID;
 
-    for (size_t i = 0; i < p->target_count; ++i)
-        if (p->targets[i].formal) {
-            for (size_t a = 0; a < 3; ++a) {
-                NLCheckStatus s =
-                    return_track(p, a, ordinary_target_layouts(p));
-                if (s != NL_CHECK_OK)
-                    return s;
-            }
-            break;
+    if (has_formal_target(p))
+        for (size_t a = 0; a < 3; ++a) {
+            NLCheckStatus s = return_track(p, a);
+            if (s != NL_CHECK_OK)
+                return s;
         }
     return close_exit(p, p->return_arm);
 }
@@ -1769,7 +1777,7 @@ NLCheckStatus nl_checked_if_return_validate(const NLCheckedFragment *f,
     if (ordinary)
         return validate_ordinary_return(p);
     for (size_t a = 0; a < 3; ++a) {
-        NLCheckStatus s = return_track(p, a, false);
+        NLCheckStatus s = return_track(p, a);
         if (s != NL_CHECK_OK)
             return s;
     }
