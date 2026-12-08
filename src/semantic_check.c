@@ -6589,9 +6589,13 @@ static NLValueId join_copy_members(Check *check,
         value.scalar_known = true;
         value.scalar_value = a->scalar_value;
     }
+    /* A Return fold can read the destination world. Resolve each member
+     * by ID because a recursive join can resize that world's value table. */
     for (size_t i = 0; i < value.field_count; ++i) {
+        const NLValueId left_member = post[0]->values[left - 1].fields[i];
+        const NLValueId right_member = post[1]->values[right - 1].fields[i];
         value.fields[i] =
-            join_copy_members(check, post, a->fields[i], b->fields[i], span);
+            join_copy_members(check, post, left_member, right_member, span);
         if (!value.fields[i])
             return 0;
     }
