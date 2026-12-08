@@ -235,11 +235,17 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!p)
         return NL_CHECK_OK;
     const NLCheckedNodeView *choice = nl_checked_node_view(f, id);
-    if (!choice || choice->normal_arms != 2)
+    const bool all_return = choice && choice->normal_arms == 0;
+    if (!choice || (choice->normal_arms != 2 && !all_return))
         return NL_CHECK_OK;
     NLPlaceId root = 0, child = 0;
     for (size_t a = 0; a < 2; ++a) {
         if (!p->arms[a] || p->pending[a])
+            return NL_CHECK_OK;
+        if (all_return &&
+            (!p->view.arms[a].change_count ||
+             p->view.arms[a].event_count != p->view.arms[a].change_count ||
+             !p->first[a] || !p->last[a]))
             return NL_CHECK_OK;
         for (NLIfFieldTrace *e = p->first[a]; e; e = e->next)
             if (e->view.change) {
@@ -250,7 +256,10 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
                 child = e->view.field.child;
             }
     }
-    if (!root || !child || child > c->place_count)
+    if (!root || !child || child > c->place_count ||
+        (all_return &&
+         (root > p->place_floor ||
+          c->places[child - 1].type != nl_semantic_core_type(c, NL_TYPE_U8))))
         return NL_CHECK_OK;
     NLSemanticPlaceView parts[3];
     if (!nl_copy_trio(c, root, parts))
@@ -271,13 +280,17 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!p->view.base)
         return NL_CHECK_OK;
     for (size_t a = 0; a < 2; ++a)
-        if (!frame(p, p->arms[a]->context) ||
-            !nl_copy_trio(p->arms[a]->context, root, parts))
+        if (!(all_return ? p->last[a] && p->last[a]->view.change &&
+                               frame_state(p, p->last[a]->after, true) &&
+                               nl_copy_trio(p->last[a]->after, root, parts)
+                         : frame(p, p->arms[a]->context) &&
+                               nl_copy_trio(p->arms[a]->context, root, parts)))
             return NL_CHECK_OK;
     /* The common world is still exactly the source-issued entry. */
     if (!nl_copy_state_matches(c, &p->entry_anchor))
         return NL_CHECK_INTERNAL_ERROR;
     p->ready = true;
+    p->all_return = all_return;
     *out = root;
     return NL_CHECK_OK;
 }
@@ -306,8 +319,9 @@ NLCheckStatus nl_if_field_finish(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!p || !p->ready)
         return NL_CHECK_OK;
     const NLCheckedNodeView *n = nl_checked_node_view(f, id);
-    p->view.result =
-        n->result_count ? n->results[0] : (NLCheckedResult){.type = n->type};
+    p->view.result = n->terminates     ? n->returned
+                     : n->result_count ? n->results[0]
+                                       : (NLCheckedResult){.type = n->type};
     NLCheckStatus s = nl_sem_clone(c, &p->post);
     if (s == NL_CHECK_OK)
         s = nl_copy_state_anchor(c, &p->post_anchor);
@@ -408,6 +422,7 @@ typedef struct {
     const NLCheckedFragment *f;
     const NLSemanticContext *world;
     bool terminal, returned;
+    NLCheckedResult returned_result;
     size_t arm, events, changes, depth;
     bool *seen;
     NLCheckedNodeId *bound;
@@ -532,12 +547,23 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         ok = walk(r, n->initializer, loan);
         break;
     case NL_CHECKED_RETURN:
-        ok = r->terminal && !r->returned &&
-             id == r->p->return_view.return_node && n->terminates &&
-             n->returned.type == 1 && !n->returned.value &&
+        ok = r->terminal && !r->returned && n->terminates &&
              walk(r, n->initializer, NULL);
-        if (ok)
+        if (ok && r->p->all_return) {
+            const NLCheckedNodeView *operand =
+                nl_checked_node_view(r->f, n->initializer);
+            ok = operand && operand->result_count == 1 &&
+                 n->returned.type == operand->results[0].type &&
+                 n->returned.value == operand->results[0].value &&
+                 scalar(r, operand);
+        } else if (ok) {
+            ok = id == r->p->return_view.return_node && n->returned.type == 1 &&
+                 !n->returned.value;
+        }
+        if (ok) {
             r->returned = true;
+            r->returned_result = n->returned;
+        }
         break;
     case NL_CHECKED_BLOCK: {
         if (n->terminates && !r->terminal)
@@ -584,14 +610,16 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
     }
     case NL_CHECKED_REPLACE: {
         const NLCopyBodyProof *cp = r->p->owner->copy_body;
-        const bool formal = !loan && cp && cp->unit_call;
+        const bool issued_formal = !loan && cp && cp->unit_call;
+        const bool all_return_formal = !loan && r->p->all_return;
+        const bool formal = issued_formal || all_return_formal;
         if ((!loan && !formal) || !scalar(r, n) || n->argument_count != 2)
             break;
-        const NLSymbolId symbol =
-            formal ? cp->parameters.parameters[0] : loan->loan.ref_symbol;
-        const NLScopeId scope =
-            formal ? cp->loan_node.loan.scope : loan->loan.scope;
         const NLCheckedNodeView *ref = take(r, n->first_argument);
+        const NLSymbolId symbol = issued_formal ? cp->parameters.parameters[0]
+                                  : all_return_formal && ref
+                                      ? ref->symbol
+                                      : loan->loan.ref_symbol;
         if (!ref || ref->kind != NL_CHECKED_IDENTIFIER ||
             ref->symbol != symbol || ref->value_use != NL_VALUE_COPIED ||
             ref->result_count != 1 || !ref->next_argument ||
@@ -620,6 +648,9 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
         const NLSemanticValueView v =
             e->before->values[ref->results[0].value - 1];
         const NLSemanticTypeView t = e->before->types[v.type - 1].view;
+        const NLScopeId scope = issued_formal       ? cp->loan_node.loan.scope
+                                : all_return_formal ? v.reference.scope
+                                                    : loan->loan.scope;
         if (t.kind != NL_TYPE_REF || t.access != NL_ACCESS_WRITE ||
             t.is_exclusive || t.target != n->type || v.reference_count ||
             v.dependencies != NL_DEPENDENCY_FREE || v.value_dependency_count ||
@@ -631,6 +662,24 @@ static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)
             !scope || scope > e->before->scope_count ||
             !e->before->scopes[scope - 1].active)
             break;
+        if (all_return_formal) {
+            const NLSemanticContext *entry = r->p->entry;
+            if (symbol != r->p->binding_floor + 1 ||
+                symbol > entry->binding_count ||
+                entry->bindings[symbol - 1].view.availability != NL_AVAILABLE ||
+                entry->bindings[symbol - 1].view.type != v.type ||
+                entry->bindings[symbol - 1].view.value ==
+                    ref->results[0].value) {
+                break;
+            }
+            const NLSemanticValueView original =
+                entry->values[entry->bindings[symbol - 1].view.value - 1];
+            if (original.type != v.type || original.reference_count ||
+                original.dependencies != NL_DEPENDENCY_FREE ||
+                original.value_dependency_count ||
+                memcmp(&original.reference, &v.reference, sizeof(v.reference)))
+                break;
+        }
         NLSemanticContext *replay = NULL;
         r->status = nl_sem_clone(e->before, &replay);
         if (r->status == NL_CHECK_OK)
@@ -667,17 +716,37 @@ static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
         memcmp(f->nodes, p->nodes[a], f->count * sizeof(*f->nodes)) ||
         !nl_copy_state_matches(f->context, &p->arm_anchor[a]) ||
         !nl_copy_same_types(f->context, p->entry) ||
-        nl_sem_validate(f->context) != NL_CHECK_OK || !frame(p, f->context))
+        nl_sem_validate(f->context) != NL_CHECK_OK ||
+        !(p->all_return ? p->last[a] && p->last[a]->view.change &&
+                              frame_state(p, p->last[a]->after, true)
+                        : frame(p, f->context)))
         return INVALID;
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
-    if (!root || root->kind != NL_CHECKED_IF_ARM || root->terminates ||
-        nl_control_exits_count(f->exits) ||
+    const NLControlExitView *exit =
+        p->all_return ? nl_control_exit_view(f->exits, 0) : NULL;
+    const NLSemanticContext *exit_world =
+        exit ? nl_control_state_context((NLControlState *)exit->state) : NULL;
+    if (!root || root->kind != NL_CHECKED_IF_ARM ||
+        root->terminates != p->all_return ||
+        nl_control_exits_count(f->exits) != (p->all_return ? 1U : 0U) ||
+        (p->all_return &&
+         (!nl_control_exits_only_return(f->exits, p->owner->function_target) ||
+          !exit || exit->count != 1 || !exit_world ||
+          !nl_copy_state_matches(exit_world, &p->arm_anchor[a]) ||
+          !nl_copy_same_types(exit_world, f->context) ||
+          nl_sem_validate(exit_world) != NL_CHECK_OK ||
+          exit->values[0].type != root->returned.type ||
+          exit->values[0].value != root->returned.value)) ||
         nl_control_exits_count(f->loop_returns) || f->arm_count ||
         f->body_count || f->branch_value_prefix != p->entry->value_count ||
         f->branch_fact_prefix != p->entry->last_value_fact)
         return INVALID;
-    Replay r = {
-        .p = p, .f = f, .world = f->context, .arm = a, .next = p->first[a]};
+    Replay r = {.p = p,
+                .f = f,
+                .world = f->context,
+                .terminal = p->all_return,
+                .arm = a,
+                .next = p->first[a]};
     r.seen = calloc(f->count + 1, sizeof(*r.seen));
     r.bound = calloc(f->context->binding_count + 1, sizeof(*r.bound));
     NLCheckStatus s = NL_CHECK_OUT_OF_MEMORY;
@@ -693,11 +762,21 @@ static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
     for (size_t i = 1; i <= f->count; ++i)
         if (!r.seen[i])
             goto done;
-    if (root->type != p->view.result.type ||
-        root->result_count != (p->view.result.value ? 1 : 0))
-        goto done;
-    if (root->result_count && !scalar(&r, root))
-        goto done;
+    if (p->all_return) {
+        if (!r.returned || root->result_count ||
+            root->returned.type != r.returned_result.type ||
+            root->returned.value != r.returned_result.value ||
+            root->returned.type != p->view.result.type ||
+            !nl_copy_plain(f->context, root->returned.value,
+                           root->returned.type))
+            goto done;
+    } else {
+        if (root->type != p->view.result.type ||
+            root->result_count != (p->view.result.value ? 1 : 0))
+            goto done;
+        if (root->result_count && !scalar(&r, root))
+            goto done;
+    }
     s = NL_CHECK_OK;
 done:
     if (r.status != NL_CHECK_OK)
@@ -773,14 +852,23 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
     const NLCheckedNodeView *choice = nl_checked_node_view(f, id);
     const NLCheckedNodeView *cond =
         choice ? nl_checked_node_view(f, choice->initializer) : NULL;
-    if (!choice || choice->kind != NL_CHECKED_IF || choice->normal_arms != 2 ||
-        choice->terminates || choice->initializer != p->view.condition ||
-        !cond ||
+    const bool all_return = p->all_return;
+    if (!choice || choice->kind != NL_CHECKED_IF ||
+        (all_return
+             ? (choice->normal_arms != 0 || !choice->terminates ||
+                choice->result_count ||
+                choice->returned.type != p->view.result.type ||
+                choice->returned.value != p->view.result.value ||
+                nl_control_exits_count(f->exits) != 2 ||
+                !nl_control_exits_only_return(f->exits, f->function_target))
+             : (choice->normal_arms != 2 || choice->terminates ||
+                choice->type != p->view.result.type ||
+                choice->result_count != (p->view.result.value ? 1U : 0U) ||
+                (choice->result_count &&
+                 choice->results[0].value != p->view.result.value))) ||
+        choice->initializer != p->view.condition || !cond ||
         cond->type != nl_semantic_core_type(f->context, NL_TYPE_BOOL) ||
-        cond->result_count != 1 || choice->type != p->view.result.type ||
-        choice->result_count != (p->view.result.value ? 1 : 0) ||
-        (choice->result_count &&
-         choice->results[0].value != p->view.result.value))
+        cond->result_count != 1)
         return INVALID;
     for (size_t a = 0; a < 2; ++a) {
         if (nl_checked_if_arm(f, id, a) != p->arms[a])
@@ -811,6 +899,9 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
                 s = INVALID;
         }
     }
+    if (s == NL_CHECK_OK && all_return)
+        s = nl_copy_end_locals(replay, p->binding_floor, p->place_floor,
+                               p->scope_floor);
     if (s == NL_CHECK_OK && !nl_copy_state_matches(replay, &p->post_anchor))
         s = INVALID;
     nl_semantic_destroy(replay);
@@ -1332,28 +1423,80 @@ nl_checked_if_return_event_validate(const NLCheckedFragment *f,
                : nl_checked_if_return_validate(f, id, NULL);
 }
 
-/* Only this source-issued actual/formal unit call may join an original
- * aggregate across its function's RETURN and normal edges. The structural
- * join is a fresh Unknown child and parent, never a chosen fork value. */
+/* The all-Return form already constructed its one structural caller-state
+ * join before ending function locals.  Recognize only that complete issued
+ * field proof; this does not invent a normal IF edge. */
+static bool all_return_call(const NLCheckedFragment *f, const NLIfFieldProof *p)
+{
+    const NLCheckedNodeView *choice =
+        p ? nl_checked_node_view(f, p->view.conditional) : NULL;
+    return p && !p->next && p->all_return && !p->one_normal && p->ready &&
+           p->complete && choice && choice->kind == NL_CHECKED_IF &&
+           choice->normal_arms == 0 && choice->terminates &&
+           choice->returned.type == p->view.result.type &&
+           choice->returned.value == p->view.result.value;
+}
+
+static bool typed_one_normal_call(const NLCheckedFragment *f,
+                                  const NLIfFieldProof *p)
+{
+    const NLCheckedNodeView *choice =
+        p ? nl_checked_node_view(f, p->view.conditional) : NULL;
+    const NLTypeId u8 = p ? nl_semantic_core_type(p->entry, NL_TYPE_U8) : 0;
+    return p && !p->next && p->one_normal && !p->all_return && p->ready &&
+           p->complete && p->view.root && p->view.root <= p->place_floor &&
+           p->view.child && p->view.child <= p->entry->place_count && u8 &&
+           p->entry->places[p->view.child - 1].type == u8 && choice &&
+           choice->kind == NL_CHECKED_IF && choice->normal_arms == 1 &&
+           !choice->terminates && choice->type == p->view.result.type &&
+           choice->result_count == 1 &&
+           choice->results[0].value == p->view.result.value &&
+           p->return_view.returned.type == p->view.result.type &&
+           p->return_view.returned.value;
+}
+
+bool nl_if_return_typed_caller_change(const NLCheckedFragment *f)
+{
+    return f && typed_one_normal_call(f, f->if_fields);
+}
+
+/* A source-issued normal/RETURN bridge or scalar all-Return proof may identify
+ * the one original aggregate whose caller-visible state is joined. The
+ * structural join is a fresh Unknown child and parent, never a chosen fork
+ * value. */
 NLPlaceId nl_if_call_root(const NLCheckedFragment *f)
 {
     const NLCopyBodyProof *cp = f ? f->copy_body : NULL;
     const NLIfFieldProof *p = f ? f->if_fields : NULL;
-    if (!cp || !cp->unit_call || !cp->formal_write || !p || p->next ||
-        !p->one_normal || !p->ready || !p->complete ||
-        p->view.root != cp->parameters.field.parent ||
-        p->view.child != cp->parameters.field.child ||
-        p->view.index != cp->parameters.field.index ||
-        p->binding_floor != cp->binding_floor ||
-        p->place_floor != cp->place_floor || p->scope_floor != cp->scope_floor)
-        return 0;
-    return p->view.root;
+    if (all_return_call(f, p) || typed_one_normal_call(f, p))
+        return p->view.root;
+    return cp && cp->unit_call && cp->formal_write && p && !p->next &&
+                   p->one_normal && p->ready && p->complete &&
+                   p->view.root == cp->parameters.field.parent &&
+                   p->view.child == cp->parameters.field.child &&
+                   p->view.index == cp->parameters.field.index &&
+                   p->binding_floor == cp->binding_floor &&
+                   p->place_floor == cp->place_floor &&
+                   p->scope_floor == cp->scope_floor
+               ? p->view.root
+               : 0;
+}
+NLPlaceId nl_if_call_child(const NLCheckedFragment *f)
+{
+    const NLIfFieldProof *p = f ? f->if_fields : NULL;
+    return nl_if_call_root(f) && p ? p->view.child : 0;
 }
 NLCheckStatus nl_if_call_join(NLCheckedFragment *f, NLSemanticContext *c)
 {
     NLPlaceId root = nl_if_call_root(f);
     if (!root)
         return INVALID;
+    NLIfFieldProof *p = f->if_fields;
+    if (all_return_call(f, p))
+        return nl_copy_state_matches(c, &p->post_anchor) ? NL_CHECK_OK
+                                                         : INVALID;
+    if (typed_one_normal_call(f, p))
+        return structural_join(c, p->view.child);
     NLCopyBodyProof *cp = f->copy_body;
     if (cp->normal_end)
         return NL_CHECK_INTERNAL_ERROR;

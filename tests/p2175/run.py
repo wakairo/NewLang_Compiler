@@ -39,6 +39,9 @@ def main(compiler, host, sanitizer):
             frozen / "two-normal.nl", frozen / "mixed-return.nl",
             here / "two-updates.nl", here / "normal-and-return.nl",
             here / "return-both-updates.nl",
+            here / "all-return-caller-change.nl",
+            here / "all-return-sequential-change.nl",
+            here / "mixed-caller-change.nl",
         )
         for source in required_refusals:
             folder = root / source.stem

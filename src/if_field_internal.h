@@ -25,7 +25,7 @@ typedef struct NLIfFieldProof {
     NLIfFieldTrace *first[3], *last[3];
     NLSemanticContext *pending[3];
     NLCheckedNodeId pending_node[3];
-    bool one_normal, replaying;
+    bool one_normal, all_return, replaying;
     NLIfReturnView return_view, return_issued;
     NLIfFieldArm replay;
     NLSemanticContext *return_live;
@@ -37,6 +37,8 @@ typedef struct NLIfFieldProof {
     struct NLIfFieldProof *next;
 } NLIfFieldProof;
 NLPlaceId nl_if_call_root(const NLCheckedFragment *);
+NLPlaceId nl_if_call_child(const NLCheckedFragment *);
+bool nl_if_return_typed_caller_change(const NLCheckedFragment *);
 NLCheckStatus nl_if_call_join(NLCheckedFragment *, NLSemanticContext *);
 bool nl_if_call_two_normal_view(const NLCheckedFragment *, NLIfFieldView *);
 NLCheckStatus nl_if_call_seal_two_normal(NLCheckedFragment *,

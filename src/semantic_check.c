@@ -7147,6 +7147,13 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             check->artifact->check_only_copy_control = true;
             if (check->result_world)
                 retain_entry_world(check, check->result_world);
+        } else if (check->result_world &&
+                   nl_if_return_typed_caller_change(check->artifact)) {
+            /* The source-issued one-normal/Return bridge already owns the
+             * exact caller field and typed result. Retain that same CHECK
+             * world for the later public custody validation; this does not
+             * admit another result or mint a caller-state authority. */
+            retain_entry_world(check, check->result_world);
         }
         return id;
     }
@@ -7191,7 +7198,20 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     NLPlaceId field_join_root = 0;
     const bool product = !returning && counts[0] == 1 &&
                          nl_ordinary_copy_product_type(c, types[0]);
-    if (!returning && !product &&
+    bool returning_field_update =
+        returning && counts[0] == 1 &&
+        types[0] == nl_semantic_core_type(c, NL_TYPE_U8);
+    bool caller_field_changed = false;
+    for (size_t i = 0;
+         returning_field_update && i < check->function_place_floor; ++i)
+        if (nl_ordinary_copy_product_type(c, c->places[i].type) &&
+            (c->places[i].current_value != post[0]->places[i].current_value ||
+             c->places[i].current_fact != post[0]->places[i].current_fact ||
+             c->places[i].current_value != post[1]->places[i].current_value ||
+             c->places[i].current_fact != post[1]->places[i].current_fact))
+            caller_field_changed = true;
+    returning_field_update &= caller_field_changed;
+    if ((!returning || returning_field_update) && !product &&
         !host(check, nl_if_field_plan(check->artifact, id, c, &field_join_root),
               syntax->span))
         return 0;
@@ -7499,6 +7519,7 @@ static bool join_if_function_exits(Check *check)
                                 : root.results[0];
     bool found = false, changed[NL_SEMANTIC_MAX_ENTRIES] = {false};
     NLPlaceId call_root = nl_if_call_root(check->artifact);
+    NLPlaceId call_child = nl_if_call_child(check->artifact);
     if (!if_exit_evidence(check, check->artifact, final,
                           check->context->value_count,
                           check->context->last_value_fact, &found, changed))
@@ -7531,9 +7552,7 @@ static bool join_if_function_exits(Check *check)
     if (!found)
         return true;
     for (size_t i = 0; i < check->function_place_floor; ++i)
-        if (changed[i] && i + 1 != call_root &&
-            (!call_root ||
-             i + 1 != check->artifact->copy_body->parameters.field.child) &&
+        if (changed[i] && i + 1 != call_root && i + 1 != call_child &&
             !widen_place(check, i, root.span))
             return false;
     if (call_root) {
