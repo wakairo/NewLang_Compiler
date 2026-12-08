@@ -48,15 +48,16 @@ def main(compiler, host, sanitizer):
             observed = annotated(code, (b"uint8_t", b"size_t", b"_Bool"))
             native(folder, host, sanitizer, observed, expected.encode())
 
-        for name, diagnostic in (
-            ("different-nominal", "P13-IF-RESULT"),
-            ("arm-return", "P13-JOIN-PRECISION"),
-            ("two-returns", "P13-JOIN-PRECISION"),
-            ("changed-outer", "P13-JOIN-PRECISION"),
-        ):
+        folder = root / "different-nominal"
+        folder.mkdir()
+        check_refusal(folder, compiler, source("different-nominal"), "P13-IF-RESULT")
+
+        # Trial 8 extends CHECK. Retain the exact predecessor inputs and
+        # exercise output preservation until they have a C17 consumer.
+        for name in ("arm-return", "two-returns", "changed-outer"):
             folder = root / name
             folder.mkdir()
-            check_refusal(folder, compiler, source(name), diagnostic)
+            emit(compiler, folder, source(name), False)
 
 
 if __name__ == "__main__":

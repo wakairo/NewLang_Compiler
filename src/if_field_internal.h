@@ -10,6 +10,21 @@ typedef struct NLIfFieldTrace {
     NLCopyCallAnchor pre_anchor, post_anchor;
     struct NLIfFieldTrace *next;
 } NLIfFieldTrace;
+typedef struct {
+    NLPlaceId root, child;
+    NLIncarnationId incarnation, child_incarnation;
+    NLTypeId nominal;
+    NLSymbolId base, formal;
+    size_t index;
+} NLIfFieldTarget;
+typedef struct {
+    NLCheckedNodeId node;
+    NLSemanticContext *live;
+    const NLSemanticContext *ended;
+    NLCopyCallAnchor live_anchor, ended_anchor;
+    const NLControlTarget *target;
+    const NLControlState *state;
+} NLIfFieldExit;
 typedef struct NLIfFieldProof {
     NLIfFieldView view, issued;
     const NLCheckedFragment *owner;
@@ -25,18 +40,25 @@ typedef struct NLIfFieldProof {
     NLIfFieldTrace *first[3], *last[3];
     NLSemanticContext *pending[3];
     NLCheckedNodeId pending_node[3];
-    bool one_normal, replaying;
+    bool one_normal, all_return, replaying;
     NLIfReturnView return_view, return_issued;
     NLIfFieldArm replay;
-    NLSemanticContext *return_live;
-    NLCopyCallAnchor return_anchor, exit_anchor;
-    const NLControlTarget *exit_target;
-    const NLControlState *exit_state;
+    NLIfFieldExit exits[2];
     size_t binding_floor, place_floor, scope_floor, return_arm;
+    NLIfFieldTarget *targets;
+    size_t target_count, target_capacity;
     bool ready, complete, sealed;
     struct NLIfFieldProof *next;
 } NLIfFieldProof;
+bool nl_if_field_scalar_operation(NLCheckedKind);
 NLPlaceId nl_if_call_root(const NLCheckedFragment *);
+NLPlaceId nl_if_call_child(const NLCheckedFragment *);
+size_t nl_if_call_target_count(const NLCheckedFragment *);
+NLPlaceId nl_if_call_root_at(const NLCheckedFragment *, size_t);
+NLPlaceId nl_if_call_child_at(const NLCheckedFragment *, size_t);
+bool nl_if_call_effect_place(const NLCheckedFragment *, NLPlaceId);
+bool nl_if_field_join_place(const NLCheckedFragment *, NLPlaceId, NLPlaceId);
+bool nl_if_return_caller_change(const NLCheckedFragment *);
 NLCheckStatus nl_if_call_join(NLCheckedFragment *, NLSemanticContext *);
 bool nl_if_call_two_normal_view(const NLCheckedFragment *, NLIfFieldView *);
 NLCheckStatus nl_if_call_seal_two_normal(NLCheckedFragment *,

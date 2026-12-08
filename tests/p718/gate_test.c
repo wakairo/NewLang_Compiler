@@ -41,14 +41,17 @@ static bool controls(const char *file)
     NLCheckedFragment *f = (NLCheckedFragment *)nl_checked_call_body(
         n.entry, nl_checked_root(n.entry));
     NLIfFieldProof *p = f->if_fields;
-    CHECK(p && p->one_normal);
+    CHECK(p && p->one_normal && p->return_arm < 2);
     const size_t id = p->view.conditional;
     NLIfReturnView v;
     CHECK(nl_checked_if_return_view(f, id, &v));
+    NLIfFieldExit *terminal = &p->exits[p->return_arm];
+    NLSemanticContext *return_live = terminal->live;
+    CHECK(return_live && terminal->target && terminal->state);
     size_t worlds = 7, bytes = anchor_bytes(&p->entry_anchor) +
                                anchor_bytes(&p->post_anchor) +
-                               anchor_bytes(&p->return_anchor) +
-                               anchor_bytes(&p->exit_anchor);
+                               anchor_bytes(&terminal->live_anchor) +
+                               anchor_bytes(&terminal->ended_anchor);
     size_t graph_bytes = p->parent_count * sizeof(*p->parent_nodes);
     for (size_t a = 0; a < 3; ++a) {
         if (a < 2) {
@@ -131,10 +134,10 @@ static bool controls(const char *file)
     size_t normal = p->return_view.normal_arm;
     REFUSE(p->return_view.normal_arm = 1 - normal,
            p->return_view.normal_arm = normal);
-    const NLControlTarget *target = p->exit_target;
-    REFUSE(p->exit_target = NULL, p->exit_target = target);
-    const NLControlState *exit_state = p->exit_state;
-    REFUSE(p->exit_state = NULL, p->exit_state = exit_state);
+    const NLControlTarget *target = terminal->target;
+    REFUSE(terminal->target = NULL, terminal->target = target);
+    const NLControlState *exit_state = terminal->state;
+    REFUSE(terminal->state = NULL, terminal->state = exit_state);
     for (size_t a = 0; a < 3; ++a) {
         NLCheckedFragment *graph = a == 2 ? f : (NLCheckedFragment *)p->arms[a];
         for (NLIfFieldTrace *e = p->first[a]; e; e = e->next) {
@@ -231,14 +234,14 @@ static bool controls(const char *file)
               valid(&n));
         ++rejects;
     }
-    if (p->return_live->scope_count) {
-        bool active = p->return_live->scopes[0].active;
-        REFUSE(p->return_live->scopes[0].active = true,
-               p->return_live->scopes[0].active = active);
+    if (return_live->scope_count) {
+        bool active = return_live->scopes[0].active;
+        REFUSE(return_live->scopes[0].active = true,
+               return_live->scopes[0].active = active);
     }
-    NLSemanticPlaceView root = p->return_live->places[p->view.root - 1];
-    REFUSE(p->return_live->places[p->view.root - 1].current_fact++,
-           p->return_live->places[p->view.root - 1] = root);
+    NLSemanticPlaceView root = return_live->places[p->view.root - 1];
+    REFUSE(return_live->places[p->view.root - 1].current_fact++,
+           return_live->places[p->view.root - 1] = root);
     NLSemanticContext *ended = (NLSemanticContext *)p->return_view.return_ended;
     NLSemanticPlaceView dead = ended->places[p->view.root - 1];
     REFUSE(ended->places[p->view.root - 1].live = true,

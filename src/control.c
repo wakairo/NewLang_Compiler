@@ -608,7 +608,8 @@ bool nl_control_exits_only_return(const NLControlExits *s,
     if (nl_control_exits_count(s) == 0)
         return false;
     for (size_t i = 0; i < s->count; ++i)
-        if (s->edges[i].view.kind != NL_EXIT_RETURN ||
+        if (!exit_binding_valid(&s->edges[i]) ||
+            s->edges[i].view.kind != NL_EXIT_RETURN ||
             !nl_control_target_same(s->edges[i].view.target, t))
             return false;
     return true;
@@ -906,7 +907,7 @@ NLCheckStatus nl_control_function_boundary(const NLControlExits *s,
         return NL_CHECK_INTERNAL_ERROR;
     for (size_t i = 0; i < nl_control_exits_count(s); ++i) {
         const NLControlExitView *e = &s->edges[i].view;
-        if (e->kind != NL_EXIT_RETURN ||
+        if (!exit_binding_valid(&s->edges[i]) || e->kind != NL_EXIT_RETURN ||
             !nl_control_target_same(e->target, target))
             return NL_CHECK_INTERNAL_ERROR;
         if (result > e->state->context->type_count)

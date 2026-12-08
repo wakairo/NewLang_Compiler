@@ -740,6 +740,33 @@ nl_h_custody_if_body(const NLCheckedFragment *arm,
     return body->fragment;
 }
 
+bool nl_h_custody_normal_if_edge(const NLCheckedFragment *owner,
+                                 NLCheckedNodeId id, size_t index,
+                                 const NLCheckedFragment *arm,
+                                 const NLSemanticContext *post,
+                                 NLCheckedResult result)
+{
+    const struct NLHOriginOwner *o = owner ? owner->h_origin : NULL;
+    const CustodyParent *edge = o && arm ? custody_parent(o, arm) : NULL;
+    if (!edge || !o->published || index >= 2 || !edge->issued_state ||
+        !nl_h_custody_validate(o->root) ||
+        nl_checked_if_arm(owner, id, index) != arm || arm->if_parent != owner ||
+        arm->if_parent_node != id || arm->if_arm_index != index ||
+        edge->world != post || !sealed_tree_valid(o, arm))
+        return false;
+    const NLCheckedNodeView *root = nl_checked_node_view(arm, arm->root);
+    if (!root || root->kind != NL_CHECKED_IF_ARM || root->terminates ||
+        root->type != result.type)
+        return false;
+    if (!root->result_count)
+        return result.type == 1 && !result.value;
+    NLSemanticValueView package;
+    return root->result_count == 1 && root->results[0].type == result.type &&
+           root->results[0].value == result.value &&
+           nl_semantic_value_view(post, result.value, &package) &&
+           package.type == result.type;
+}
+
 bool nl_h_origin_has_sites(const NLCheckedFragment *root)
 {
     return root && root->h_origin && root->h_origin->count != 0;

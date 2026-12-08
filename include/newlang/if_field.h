@@ -19,6 +19,8 @@ typedef struct {
     NLCheckedResult result;
     NLIfFieldArm arms[2];
 } NLIfFieldView;
+/* A terminating all-Return view has no normal IF edge. Its result and post
+ * instead describe the checked function result and caller-prefix summary. */
 typedef struct {
     NLCheckedNodeId node;
     bool change;

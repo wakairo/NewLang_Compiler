@@ -100,26 +100,31 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
-/* At an edge the root is loose, and every resolved member belongs only to
- * its actual parent in this edge's world. No place or authority is exported. */
-static bool loose_product_member(const NLSemanticContext *c, NLTypeId type,
-                                 NLValueId id, NLValueId owner, size_t depth)
+/* A result is loose and an installed product names its actual local place.
+ * Each resolved member belongs to its actual parent in this same world. */
+static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
+                             NLValueId id, NLPlaceId place, NLValueId owner,
+                             size_t depth)
 {
     NLSemanticValueView value;
-    if (depth >= NL_SEMANTIC_MAX_DEPTH ||
+    if ((owner && place) || !type || type > c->type_count ||
+        depth >= NL_SEMANTIC_MAX_DEPTH ||
         !nl_semantic_value_view(c, id, &value))
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
     const bool product = nl_ordinary_copy_product_type(c, type);
     if (!product && !ordinary_copy_scalar(t->view.kind))
         return false;
-    NLSemanticValueView expected = {
-        .type = type,
-        .carrier = owner ? NL_CARRIER_AGGREGATE : NL_CARRIER_LOOSE,
-        .aggregate_owner = owner,
-        .field_count = product ? t->view.field_count : 0,
-        .scalar_known = value.scalar_known,
-        .scalar_value = value.scalar_value};
+    NLSemanticValueView expected = {.type = type,
+                                    .carrier = place   ? NL_CARRIER_PLACE
+                                               : owner ? NL_CARRIER_AGGREGATE
+                                                       : NL_CARRIER_LOOSE,
+                                    .owner_place = place,
+                                    .aggregate_owner = owner,
+                                    .field_count =
+                                        product ? t->view.field_count : 0,
+                                    .scalar_known = value.scalar_known,
+                                    .scalar_value = value.scalar_value};
     memcpy(expected.fields, value.fields,
            expected.field_count * sizeof(*expected.fields));
     if (!nl_node_value_same(value, expected))
@@ -140,18 +145,24 @@ static bool loose_product_member(const NLSemanticContext *c, NLTypeId type,
         for (size_t j = 0; j < i; ++j)
             if (value.fields[i] == value.fields[j])
                 return false;
-        if (!loose_product_member(c, t->field_types[i], value.fields[i], id,
-                                  depth + 1))
+        if (!ordinary_package(c, t->field_types[i], value.fields[i], 0, id,
+                              depth + 1))
             return false;
     }
     return true;
+}
+
+bool nl_ordinary_copy_package(const NLSemanticContext *c, NLTypeId type,
+                              NLValueId id, NLPlaceId place, NLValueId owner)
+{
+    return ordinary_package(c, type, id, place, owner, 0);
 }
 
 bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
                                     NLValueId id)
 {
     return nl_ordinary_copy_product_type(c, type) &&
-           loose_product_member(c, type, id, 0, 0);
+           nl_ordinary_copy_package(c, type, id, 0, 0);
 }
 
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)

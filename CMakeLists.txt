@@ -256,6 +256,84 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2167_copy_product_join_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/product-if.nl")
+    add_executable(p2175_owned tests/p2175/owned.c)
+    target_include_directories(p2175_owned PRIVATE src)
+    target_link_libraries(p2175_owned PRIVATE newlang_semantic)
+    target_link_options(p2175_owned PRIVATE -Wl,--wrap=nl_fixed_change -Wl,--wrap=realloc)
+    add_test(NAME p2175_ordinary_if_edges_owned.unit COMMAND p2175_owned
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/unilateral.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/two-normal.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/return-both-updates.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/wrong_root.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/wrong_field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/sources/82-different-child-control.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1079/sources-v3/negative_different_IF_roots.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-caller-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-sequential-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-one-field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-four-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-targets.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-two-children.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-usize-field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unit.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-bool-field.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-three-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/normal-three-fields.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-distinct-types.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-families.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalars.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalars.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-local-scalars.nl")
+    add_test(NAME p2175_all_return_caller_change_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-caller-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-sequential-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-caller-change.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-mixed-sibling.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-disjoint-roots.nl")
+    add_test(NAME p2175_copy_product_metadata_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-targets.nl")
+    add_test(NAME p2175_mixed_return_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-distinct-types.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unchanged-edges.nl")
+    add_test(NAME p2175_mixed_scalar_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-scalar-families.nl")
+    add_test(NAME p2175_all_return_scalar_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-scalars.nl")
+    add_test(NAME p2175_two_normal_scalar_rollback.unit
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
+        "$<TARGET_FILE:p2119_owned>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalar-comparison.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalars.nl")
+    add_test(NAME p2175_mixed_local_scalar_rollback.unit
+        COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-local-scalars.nl")
+    add_test(NAME p2175_ordinary_if_edges.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1889,7 +1967,7 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1152_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
     add_test(NAME p1152_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/run-trial8.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1152_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1152-native")
@@ -1986,7 +2064,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     foreach(p1079_profile IN ITEMS 0 1 2)
         add_test(NAME p1079_field_if_${p1079_profile}.integration COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/p1079_forward.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/p1079_trial8.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1079_profile}")
     endforeach()
     foreach(p1077_profile IN ITEMS 0 1 2)
@@ -2653,6 +2731,22 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p1841_named_default_rollback.unit PROPERTIES TIMEOUT 480)
     set_tests_properties(p1841_report_status_rollback.unit PROPERTIES TIMEOUT 600)
     set_tests_properties(p1857_report_policy_rollback.unit PROPERTIES TIMEOUT 720)
+    # Preserve every allocation/retry for the five-source Trial 8 cohort.
+    # The mixed-width and disjoint-root rows extend the measured ASan sweep.
+    set_tests_properties(p2175_all_return_caller_change_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_copy_product_metadata_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_mixed_return_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_mixed_scalar_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_all_return_scalar_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_two_normal_scalar_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_mixed_local_scalar_rollback.unit
+        PROPERTIES TIMEOUT 480)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host
     # ASan checks thousands of independent retries. Keep every location and
