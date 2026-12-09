@@ -1,4 +1,3 @@
-#include "address_body_internal.h"
 #include "address_data_internal.h"
 #include "array4_source_internal.h"
 #include "c17_local_field_internal.h"
@@ -3862,10 +3861,8 @@ static NLCheckedNodeId usize_literal_divisor(Check *check,
              s->data.equality.operator_span,
              remainder ? "USIZE-REMAINDER-PRECISION"
                        : "USIZE-DIVISION-PRECISION",
-             remainder ? "% requires a current dependency-free Copy name and "
-                         "typed literal"
-                       : "/ requires a current dependency-free Copy name and "
-                         "typed literal");
+             "operation requires a dependency-free usize Copy or literal "
+             "numerator and a typed literal divisor");
         return 0;
     }
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
@@ -13494,6 +13491,7 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
          root->kind != NL_SYNTAX_U8_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_EQUALITY &&
+         root->kind != NL_SYNTAX_ADDR_INEQUALITY &&
          root->kind != NL_SYNTAX_USIZE_LESS_THAN &&
          root->kind != NL_SYNTAX_USIZE_ORDERING &&
          root->kind != NL_SYNTAX_USIZE_ADDITION &&
@@ -14798,17 +14796,6 @@ cleanup:
     return ok;
 }
 
-static bool contains_address_inequality(const NLSyntaxTree *tree,
-                                        NLSourceSpan span)
-{
-    for (const NLSyntaxNode *n = tree->nodes; n != NULL; n = n->owned_next)
-        if (n->view.kind == NL_SYNTAX_ADDR_INEQUALITY &&
-            n->view.span.start_byte >= span.start_byte &&
-            n->view.span.end_byte <= span.end_byte)
-            return true;
-    return false;
-}
-
 static NLCheckStatus
 register_function_unit(NLSemanticContext *context,
                        const NLSyntaxTree *const *inputs, size_t count,
@@ -15207,17 +15194,10 @@ register_function_unit(NLSemanticContext *context,
                  "definition");
             goto failure;
         }
-        const bool address_main =
-            f->count == 0 &&
-            f->result == nl_semantic_unit_type(check.context) &&
-            strcmp(d->name, "main") == 0 &&
-            contains_address_inequality(d->tree, span);
         const NLCheckStatus created =
             f->body ? NL_CHECK_OK
-            : address_main
-                ? nl_body_create_address_main_span(check.source, span, &f->body)
-                : nl_body_create_span(check.source, span, d->parameters,
-                                      f->count, &f->body);
+                    : nl_body_create_span(check.source, span, d->parameters,
+                                          f->count, &f->body);
         if (!host(&check, created, span))
             goto failure;
         if (family && !avs && total == 1 && !f->count &&

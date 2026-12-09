@@ -79,6 +79,8 @@ static bool span_equal(NLSourceSpan a, NLSourceSpan b)
 static bool quantity(const NLSemanticContext *, NLValueId, NLTypeId);
 static bool node_value(const NLCheckedFragment *, const NLSemanticContext *,
                        NLCheckedNodeId, NLValueId *);
+static bool literal(const NLCheckedFragment *, const NLSemanticContext *,
+                    const NLCheckedNodeView *, const NLSyntaxNode *, size_t *);
 
 static bool fixed_divisor(NLUsizeOperation operation)
 {
@@ -486,29 +488,14 @@ static bool operation_matches(const NLCheckedFragment *f,
                                  p->numerator_known,
                              v->numbers[i]))
             return false;
-        if (fixed_divisor(operation) &&
-            a->kind != (i ? NL_SYNTAX_USIZE_LITERAL : NL_SYNTAX_EXPR_NAME))
+        if (fixed_divisor(operation) && i && a->kind != NL_SYNTAX_USIZE_LITERAL)
             return false;
         if (a->kind == NL_SYNTAX_USIZE_LITERAL) {
-            if (operand->kind != NL_CHECKED_USIZE_LITERAL || v->symbols[i] ||
-                v->places[i] || v->facts[i] || v->incarnations[i] ||
-                !operand->has_scalar_result || !operand->scalar_result.known ||
-                operand->scalar_result.type != v->type ||
-                operand->scalar_result.value != v->numbers[i])
-                return false;
-            NLSourceView bytes;
             size_t number = 0;
-            if (!nl_source_view(f->source, a->data.usize_digits, &bytes) ||
-                !bytes.length)
-                return false;
-            for (size_t k = 0; k < bytes.length; ++k) {
-                const unsigned char digit = bytes.bytes[k];
-                if (digit < '0' || digit > '9' ||
-                    number > (SIZE_MAX - (digit - '0')) / 10)
-                    return false;
-                number = number * 10 + (digit - '0');
-            }
-            if (number != v->numbers[i])
+            if (v->symbols[i] || v->places[i] || v->facts[i] ||
+                v->incarnations[i] || p->binding_values[i] ||
+                !literal(f, c, operand, atoms[i], &number) ||
+                number != v->numbers[i])
                 return false;
         } else if (a->kind == NL_SYNTAX_EXPR_NAME) {
             NLSemanticBindingView b;
@@ -1465,22 +1452,28 @@ static bool literal_divisor_operands(const NLCheckedFragment *f,
     const NLCheckedNodeView *x = nl_checked_node_view(f, left);
     const NLCheckedNodeView *k = nl_checked_node_view(f, right);
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    size_t divisor;
+    if (!s || s->kind != kind || !a ||
+        !literal(f, c, k, s->data.equality.right, &divisor))
+        return false;
+    if (a->kind == NL_SYNTAX_USIZE_LITERAL) {
+        size_t numerator;
+        return literal(f, c, x, s->data.equality.left, &numerator);
+    }
     NLSemanticBindingView binding;
     NLSemanticPlaceView place;
-    size_t divisor;
-    if (!s || s->kind != kind || !a || a->kind != NL_SYNTAX_EXPR_NAME || !x ||
-        !k || x->kind != NL_CHECKED_IDENTIFIER ||
-        x->value_use != NL_VALUE_COPIED || x->type != type ||
-        x->result_count != 1 || !quantity(c, x->results[0].value, type) ||
-        !x->symbol || x->symbol > c->binding_count ||
+    if (a->kind != NL_SYNTAX_EXPR_NAME || !x ||
+        x->kind != NL_CHECKED_IDENTIFIER || x->value_use != NL_VALUE_COPIED ||
+        x->type != type || x->result_count != 1 ||
+        !quantity(c, x->results[0].value, type) || !x->symbol ||
+        x->symbol > c->binding_count ||
         !nl_semantic_binding_view(c, x->symbol, &binding) ||
         binding.type != type || binding.availability != NL_AVAILABLE ||
         !nl_semantic_place_view(c, binding.place, &place) || !place.live ||
         !place.current_fact || place.current_value != binding.value ||
         place.type != type || !quantity(c, binding.value, type) ||
         !token(f->source, a->data.name, c->bindings[x->symbol - 1].name) ||
-        !span_equal(x->span, a->span) || !span_equal(x->name, a->data.name) ||
-        !literal(f, c, k, s->data.equality.right, &divisor))
+        !span_equal(x->span, a->span) || !span_equal(x->name, a->data.name))
         return false;
     const NLSemanticValueView original = c->values[binding.value - 1];
     return arithmetic_fact(c, x->results[0].value, type, original.scalar_known,

@@ -19,7 +19,6 @@ struct NLParser {
     size_t depth;
     bool match_scrutinee;
     bool array4_initializer; /* Ordinary direct-constructor context only. */
-    bool local_address_body; /* Ordinary parameterless unit main only. */
     NLSyntaxTree *tree;      /* Owned only while a fragment call is active. */
     NLParseStatus status;
     NLParseDiagnostic failure;
@@ -101,17 +100,11 @@ static bool punct(NLParser *parser, unsigned char spelling)
     return view.bytes[0] == spelling;
 }
 
-static bool address_inequality(NLParser *parser)
-{
-    return parser->local_address_body && punct(parser, '!');
-}
-
 static bool flat_operator(NLParser *parser)
 {
-    return punct(parser, '=') || address_inequality(parser) ||
-           punct(parser, '<') || punct(parser, '>') || punct(parser, '+') ||
-           punct(parser, '-') || punct(parser, '*') || punct(parser, '/') ||
-           punct(parser, '%');
+    return punct(parser, '=') || punct(parser, '!') || punct(parser, '<') ||
+           punct(parser, '>') || punct(parser, '+') || punct(parser, '-') ||
+           punct(parser, '*') || punct(parser, '/') || punct(parser, '%');
 }
 
 static void consume(NLParser *parser)
@@ -1614,7 +1607,7 @@ static NLSyntaxNode *source_expression(NLParser *parser)
     if (left == NULL || !flat_operator(parser))
         return left;
     const bool equality = punct(parser, '=');
-    const bool inequality = address_inequality(parser);
+    const bool inequality = punct(parser, '!');
     const bool addition = punct(parser, '+');
     const bool subtraction = punct(parser, '-');
     const bool multiplication = punct(parser, '*');
@@ -1645,7 +1638,8 @@ static NLSyntaxNode *source_expression(NLParser *parser)
         return NULL;
     if (!equality_operand(left) || !equality_operand(right) ||
         ((division || remainder) &&
-         (left->view.kind != NL_SYNTAX_EXPR_NAME ||
+         ((left->view.kind != NL_SYNTAX_EXPR_NAME &&
+           left->view.kind != NL_SYNTAX_USIZE_LITERAL) ||
           right->view.kind != NL_SYNTAX_USIZE_LITERAL)) ||
         flat_operator(parser)) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, operator_span,
@@ -1840,7 +1834,6 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
     const NLSourceSpan start = parser->token.span;
     if (!expect_word(parser, "fn", "P11-DECLARATION", "expected top-level fn"))
         return NULL;
-    const bool entry_name = word(parser, "main");
     NLSyntaxNode *name = source_name(parser, NL_SYNTAX_FUNCTION, false);
     if (name == NULL || !structural_name(parser, name->view.data.name))
         return NULL;
@@ -1903,7 +1896,6 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
         return NULL;
     }
     consume(parser);
-    const bool unit_result = word(parser, "unit");
     name->view.data.function.result = type_in_context(parser, true);
     if (name->view.data.function.result == NULL)
         return NULL;
@@ -1913,10 +1905,7 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
                  "fn requires lexical block body");
         return NULL;
     }
-    parser->local_address_body =
-        entry_name && unit_result && name->view.data.function.count == 0;
     name->view.data.function.body = source_expression(parser);
-    parser->local_address_body = false;
     if (name->view.data.function.body == NULL)
         return NULL;
     name->view.span = (NLSourceSpan){
@@ -2189,29 +2178,19 @@ unsupported:
 
 typedef NLSyntaxNode *(*Fragment)(NLParser *parser);
 
-static NLSyntaxNode *address_main_body(NLParser *parser)
-{
-    parser->local_address_body = true;
-    NLSyntaxNode *body = source_fragment(parser);
-    parser->local_address_body = false;
-    return body;
-}
-
 static NLParseStatus fragment(NLParser *parser, NLSyntaxTree **out_tree,
                               NLParseDiagnostic *out_diagnostic, Fragment parse)
 {
     if (parser == NULL || out_tree == NULL || *out_tree != NULL) {
         return NL_PARSE_INTERNAL_ERROR;
     }
-    if (parse == function_unit || parse == source_fragment ||
-        parse == address_main_body)
+    if (parse == function_unit || parse == source_fragment)
         (void)nl_lexer_init_source(&parser->lexer, parser->source);
     else
         (void)nl_lexer_init(&parser->lexer, parser->source);
     parser->have_token = false;
     parser->depth = 0;
     parser->array4_initializer = false;
-    parser->local_address_body = false;
     parser->status = NL_PARSE_OK;
     parser->tree = nl_syntax_tree_create(parser->source);
     if (parser->tree == NULL) {
@@ -2297,12 +2276,6 @@ NLParseStatus nl_parser_parse_source_fragment(NLParser *parser,
                                               NLParseDiagnostic *diagnostic)
 {
     return fragment(parser, out, diagnostic, source_fragment);
-}
-
-NLParseStatus nl_parser_parse_address_main_body(NLParser *parser,
-                                                NLSyntaxTree **out)
-{
-    return fragment(parser, out, NULL, address_main_body);
 }
 
 bool nl_parse_diagnostic_render(FILE *stream, const NLSource *source,
