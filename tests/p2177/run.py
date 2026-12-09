@@ -492,4 +492,3 @@ def main(compiler, host, sanitizer, fault_driver):
 
 if __name__ == "__main__":
     main(*sys.argv[1:])
-
