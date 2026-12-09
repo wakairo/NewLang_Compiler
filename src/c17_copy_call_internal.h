@@ -279,8 +279,9 @@ static bool copy_call_binding(CopyCallPlan *plan, const CopyCallFrame *frame,
                                      init->results[0].value);
         /* CHECK gives a zero-result unit expression its unit package when
          * binding it. The receiver still identifies the exact lexical slot. */
-        if (init->type != plan->unit || init->result_count ||
-            !receiver->symbol || receiver->symbol > f->context->binding_count)
+        if (!plan->world_sealed || init->type != plan->unit ||
+            init->result_count || !receiver->symbol ||
+            receiver->symbol > f->context->binding_count)
             return false;
         const NLValueId value =
             f->context->bindings[receiver->symbol - 1].view.value;

@@ -6975,6 +6975,10 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
 static bool ordinary_field_in_arm(const NLCheckedFragment *arm)
 {
     const NLSemanticContext *c = arm->context;
+    /* Recursive H and the selected H+T unit have their own retained worlds. */
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].recursive_header)
+            return false;
     for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(arm); ++id) {
         const NLCheckedNodeView *node = nl_checked_node_view(arm, id);
         const NLPlaceId parent = node->field.parent;
@@ -7096,7 +7100,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         return 0;
     }
     if (check->result_world && !check->definition && !check->allocated_slice &&
-        !nl_h_origin_has_sites(check->artifact) &&
+        !check->loop && !nl_h_origin_has_sites(check->artifact) &&
         (ordinary_field_in_arm(evidence[0]) ||
          ordinary_field_in_arm(evidence[1])))
         retain_entry_world(check, check->result_world);
