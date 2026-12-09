@@ -4621,10 +4621,7 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
     if (type == 0)
         return 0;
     const bool ordinary = nl_ordinary_copy_product_type(check->context, type);
-    if (check->result_world && ordinary &&
-        (nl_nominal_instance(check->context, type) ||
-         !nl_c17_pair_type(check->context, type,
-                           nl_semantic_core_type(check->context, NL_TYPE_U8))))
+    if (check->result_world && ordinary)
         retain_entry_world(check, check->result_world);
     const bool live_tail =
         check->context->types[type - 1].live_tail_target != 0;

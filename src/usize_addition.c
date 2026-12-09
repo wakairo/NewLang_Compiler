@@ -563,9 +563,18 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *f,
                                       const NLCheckedFragment *body)
 {
     const NLUsizeAdditionProof *p = find(f, id);
-    return world && body && unguarded_receipt(f, p) &&
-           (f == body || f->if_parent == body) &&
-           operation_matches(f, p, world, body->body_owner);
+    if (!world || !body || !unguarded_receipt(f, p))
+        return false;
+    const NLCheckedFragment *edge = f;
+    for (size_t depth = 0; edge != body; ++depth) {
+        const NLCheckedFragment *parent = edge->if_parent;
+        if (depth >= NL_SEMANTIC_MAX_DEPTH || !parent ||
+            nl_checked_if_arm(parent, edge->if_parent_node,
+                              edge->if_arm_index) != edge)
+            return false;
+        edge = parent;
+    }
+    return operation_matches(f, p, world, body->body_owner);
 }
 
 /* Preserve the existing Known-only private entry point as well as its public

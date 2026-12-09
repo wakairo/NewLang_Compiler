@@ -6564,6 +6564,8 @@ static int compile_v0_to(const char *path, bool check_only,
     }
 
     if (entry->check_only_copy_control) {
+        if (!export_name)
+            goto copy_call;
         result =
             report_error("V1-BACKEND-UNSUPPORTED",
                          "checked Copy control has no C17 lowering", path, 4);
@@ -6756,20 +6758,7 @@ static int compile_v0_to(const char *path, bool check_only,
                                   path, 1);
             goto cleanup;
         }
-        CopyCallPlan copy_calls = {0};
-        if (copy_call_prepare(&copy_calls, entry)) {
-            result = copy_call_emit(output, &copy_calls, root_view->function) &&
-                             fflush(output) == 0
-                         ? 0
-                         : report_error("V0-C-OUTPUT",
-                                        "failed to emit Checked-C", path, 1);
-            goto cleanup;
-        }
-        result = report_error("V1-BACKEND-UNSUPPORTED",
-                              "accepted program uses a construct outside the "
-                              "V0/V1 Checked-C spine",
-                              path, 4);
-        goto cleanup;
+        goto copy_call;
     }
 emit:
     if (!v0_emit_c(output, &program) || fflush(output) != 0) {
@@ -6778,6 +6767,23 @@ emit:
         goto cleanup;
     }
     result = 0;
+    goto cleanup;
+
+copy_call: {
+    CopyCallPlan copy_calls = {0};
+    if (copy_call_prepare(&copy_calls, entry)) {
+        result = copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
+                         fflush(output) == 0
+                     ? 0
+                     : report_error("V0-C-OUTPUT", "failed to emit Checked-C",
+                                    path, 1);
+    } else {
+        result = report_error("V1-BACKEND-UNSUPPORTED",
+                              "accepted program uses a construct outside the "
+                              "V0/V1 Checked-C spine",
+                              path, 4);
+    }
+}
 
 cleanup:
     free(export_call);
@@ -6795,7 +6801,30 @@ cleanup:
 static int compile_v0(const char *path, bool check_only,
                       const char *export_name)
 {
-    return compile_v0_to(path, check_only, export_name, stdout);
+    if (check_only)
+        return compile_v0_to(path, true, export_name, stdout);
+
+    /* Checked output can fail after a renderer has generated a prefix. The
+     * named-output path already stages it in a sibling file. Stage stdout
+     * too and publish only after admission, emission and flush succeed. */
+    FILE *stage = tmpfile();
+    if (!stage)
+        return report_error("V0-C-OUTPUT", "cannot stage Checked-C", path, 1);
+    int result = compile_v0_to(path, false, export_name, stage);
+    if (result == 0) {
+        char buffer[8192];
+        size_t count;
+        bool published = fseek(stage, 0, SEEK_SET) == 0;
+        while (published && (count = fread(buffer, 1, sizeof(buffer), stage)))
+            published = fwrite(buffer, 1, count, stdout) == count;
+        if (!published || ferror(stage) || fflush(stdout) != 0)
+            result = report_error("V0-C-OUTPUT", "failed to publish Checked-C",
+                                  path, 1);
+    }
+    if (fclose(stage) != 0 && result == 0)
+        result = report_error("V0-C-OUTPUT", "cannot close Checked-C staging",
+                              path, 1);
+    return result;
 }
 
 /* Local POSIX files only. The compiler never changes cwd. Parent resolution
