@@ -4274,8 +4274,8 @@ static bool legacy_if_field_format(const NLCheckedIfParts *control)
 }
 
 static bool v0_renderable_selection(const NLCheckedFragment *f,
-                                  NLCheckedNodeId id, V0Program *p,
-                                  bool binding)
+                                    NLCheckedNodeId id, V0Program *p,
+                                    bool binding)
 {
     NLCheckedIfParts control;
     if (!nl_checked_if_parts(f, id, &control))
@@ -4652,7 +4652,7 @@ static bool v0_validate_node(const NLCheckedFragment *fragment,
                 (receiver->type == program->u8 &&
                  ((initializer->kind == NL_CHECKED_IF &&
                    v0_renderable_selection(fragment, view->initializer, program,
-                                         true)) ||
+                                           true)) ||
                   (initializer->kind == NL_CHECKED_LOOP &&
                    linear_break_selection(fragment, view->initializer,
                                           program)) ||
@@ -5246,7 +5246,7 @@ typedef struct {
 } V0IfFormatting;
 
 static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
-                              size_t index, size_t inside, const void *data)
+                             size_t index, size_t inside, const void *data)
 {
     const V0IfFormatting *format = data;
     const NLCheckedFragment *arm = part->fragment;
@@ -5255,8 +5255,7 @@ static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
         const NLCheckedNodeView *n = nl_checked_node_view(arm, item);
         if (n->kind == NL_CHECKED_RETURN &&
             n->returned.type != nl_semantic_unit_type(arm->context)) {
-            if (!v0_indent(stream, inside) ||
-                fputs("return ", stream) < 0 ||
+            if (!v0_indent(stream, inside) || fputs("return ", stream) < 0 ||
                 !v0_if_scalar(stream, arm,
                               nl_checked_node_view(arm, n->initializer)) ||
                 fputs(";\n", stream) < 0)
@@ -5266,8 +5265,7 @@ static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
         item = n->next_item;
     }
     if (!part->root->terminates) {
-        const NLCheckedNodeView *tail =
-            nl_checked_node_view(arm, block->tail);
+        const NLCheckedNodeView *tail = nl_checked_node_view(arm, block->tail);
         if (format->result || format->returning) {
             if (tail->kind == NL_CHECKED_LOAN_HEADER &&
                 !gate_emit_loan(stream, arm, tail, inside))
@@ -5275,11 +5273,11 @@ static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
             if (!v0_indent(stream, inside) ||
                 (format->returning
                      ? fputs("return ", stream)
-                     : fprintf(stream, "%s%zu = ", format->destination, format->slot)) < 0)
+                     : fprintf(stream, "%s%zu = ", format->destination,
+                               format->slot)) < 0)
                 return false;
             if (tail->kind == NL_CHECKED_LOAN_HEADER) {
-                if (fprintf(stream, "nl_loan_result_%zu",
-                            tail->loan.scope) < 0)
+                if (fprintf(stream, "nl_loan_result_%zu", tail->loan.scope) < 0)
                     return false;
             } else if (!v0_if_scalar(stream, arm, tail))
                 return false;
@@ -5291,13 +5289,12 @@ static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
     }
     if (format->observe) {
         NLIfFieldEvent event;
-        if (!nl_checked_if_field_event(format->parent, format->id, index, 0, &event))
+        if (!nl_checked_if_field_event(format->parent, format->id, index, 0,
+                                       &event))
             return false;
-        const NLCheckedNodeView *change =
-            nl_checked_node_view(arm, event.node);
+        const NLCheckedNodeView *change = nl_checked_node_view(arm, event.node);
         const NLCheckedNodeView *ref =
-            change ? nl_checked_node_view(arm, change->first_argument)
-                   : NULL;
+            change ? nl_checked_node_view(arm, change->first_argument) : NULL;
         if (!ref || !v0_indent(stream, inside) ||
             fprintf(stream,
                     "NL_UNIT_CALL_CHANGE(nl_local_%zu, "
@@ -5369,10 +5366,10 @@ static bool v0_emit_selection(FILE *stream, const NLCheckedFragment *f,
         !emit_scalar_if_condition(stream, f, test) ||
         fputs(") {\n", stream) < 0)
         return false;
-    const V0IfFormatting format = {f, id, destination, slot,
+    const V0IfFormatting format = {f,      id,        destination, slot,
                                    result, returning, observe};
-    if (!c17_emit_if_arms(stream, &parts, depth, fallthrough,
-                         v0_format_if_arm, &format))
+    if (!c17_emit_if_arms(stream, &parts, depth, fallthrough, v0_format_if_arm,
+                          &format))
         return false;
     if (!result)
         return true;
@@ -6737,7 +6734,8 @@ static int compile_v0_to(const char *path, bool check_only,
     CopyCallPlan copy_calls = {0};
     const bool ordinary = root_view && root_view->type == program.unit &&
                           nl_h_custody_result_world_present(entry, root);
-    const bool copy_call_ready = ordinary && copy_call_prepare(&copy_calls, entry);
+    const bool copy_call_ready =
+        ordinary && copy_call_prepare(&copy_calls, entry);
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
      * support does not select a process-entry/result transport contract. */
     if (root_view == NULL || root_view->type != program.unit ||
@@ -6750,7 +6748,8 @@ static int compile_v0_to(const char *path, bool check_only,
                              "stateful Copy proof validation failed", path, 1);
             goto cleanup;
         }
-        if (copy_call_ready && copy_calls.uses_product && copy_calls.has_selection)
+        if (copy_call_ready && copy_calls.uses_product &&
+            copy_calls.has_selection)
             goto copy_call;
         char *node_c = NULL;
         size_t node_length = 0;
@@ -6803,12 +6802,14 @@ emit:
     goto cleanup;
 
 copy_call:
-    if (copy_call_ready || (!ordinary && copy_call_prepare(&copy_calls, entry))) {
-        result = copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
-                         fflush(output) == 0
-                     ? 0
-                     : report_error("V0-C-OUTPUT", "failed to emit Checked-C",
-                                    path, 1);
+    if (copy_call_ready ||
+        (!ordinary && copy_call_prepare(&copy_calls, entry))) {
+        result =
+            copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
+                    fflush(output) == 0
+                ? 0
+                : report_error("V0-C-OUTPUT", "failed to emit Checked-C", path,
+                               1);
     } else {
         result = report_error("V1-BACKEND-UNSUPPORTED",
                               "accepted program uses a construct outside the "

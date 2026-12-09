@@ -6,3 +6,6 @@ tests/p1117/lineage.c
 # Immutable C256 phase1 pre-execution inputs, including FIRST apparatus.
 # Active formatted successors are enrolled from tests/p1193/production/.
 tests/p1193/c256/*.c
+
+# Immutable Trial 9 R2178 source from the released independent corpus.
+tests/r-trial9-native-if/fault_public.c
