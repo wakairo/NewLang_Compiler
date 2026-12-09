@@ -1,0 +1,701 @@
+{
+  "base": "ec18dc28ae091e325b02a24bcb035508ba17b39f",
+  "release_comment": 7551721718,
+  "bundle": {
+    "git_blob": "f08a65a2b826e856a87370d9ef44d71c6f795bbe",
+    "bytes": 124905,
+    "sha256": "ca90f3d8acd179fd11c1aaea32097d2c7553ae8cda8f3ce6c4bac79121ec5af0"
+  },
+  "rows": {
+    "N01": {
+      "bytes": 622,
+      "sha256": "e1115669958e656dd78b54ea19390f89f1907466db80e822ac9256d3f806303e",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "u8",
+        "F": 1,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "none",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N02": {
+      "bytes": 697,
+      "sha256": "c2b9eb3f93ee58b32e75b4cd8cbb441121784302ade44f2b685247fb07a0dc9b",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "then",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N03": {
+      "bytes": 717,
+      "sha256": "99a1592707fe994090a04db53dad639c7de86d6d9fc8951abfbf9dc98fd2eb50",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "usize/usize",
+        "F": 2,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "else",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N04": {
+      "bytes": 810,
+      "sha256": "fc65b291985d387183a9108d04de200231132581066aa1107996f80ee7b959c7",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "usize/usize/bool",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N05": {
+      "bytes": 865,
+      "sha256": "3f9afc689ef5341c23944fbcf9eb104d838b2af70dfeca163a4d7735fba84653",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "bool/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N06": {
+      "bytes": 985,
+      "sha256": "fb54cfe107df7b43df0da8b1f93a8183c86431b05761c52433de9dbd433cf6a5",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "whole",
+        "T": "u8/u8/u8",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "seqThen",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N07": {
+      "bytes": 1212,
+      "sha256": "18e21c6219afab138f85008d2be2b25fc5842fbfe4cf54580050fab523cd4ce1",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "whole",
+        "T": "usize/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "seqBoth",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N08": {
+      "bytes": 1174,
+      "sha256": "f316afb29d2e834b9b1b320be13b21a47130f1995f5b0bf64441f3a7eec7bd6a",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "u8/u8/bool/u8/usize",
+        "F": 5,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "siblings",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N09": {
+      "bytes": 1463,
+      "sha256": "6b1950ed300b98dd80b56c5c11d4afb8c54e9fa1b73bc67eab21d04571d664d7",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "constructor",
+        "T": "usize/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "roots",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N10": {
+      "bytes": 874,
+      "sha256": "ef9724ccbfd921f3099c56f74a27af9d8ff6b371ceb51a83a42839cde539a815",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "product let",
+        "T": "u8/usize/bool nested",
+        "F": "3/2/3",
+        "A": "complete child replace",
+        "O": "local",
+        "K": "1/1 complete product child"
+      }
+    },
+    "N11": {
+      "bytes": 661,
+      "sha256": "35d4c68fc594a09e86a0a0410eec0fba4b7b730d46a7778a0bdba03504fb9c4d",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "tail",
+        "T": "bool",
+        "F": 1,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "none",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N12": {
+      "bytes": 715,
+      "sha256": "2f7e9540959801deeb662dc3cce245c8b16cf8f44f5fe4f6ea98ef659be205b9",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "unit",
+        "T": "u8/u8/u8",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N13": {
+      "bytes": 669,
+      "sha256": "3f9103f82170e9ab367fb1138f6555050c8620a6aa3bcb8ad2414e90f91311f3",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "unitlet",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "then",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N14": {
+      "bytes": 755,
+      "sha256": "31554de5659ca515747c2c2a4bb5e23c82af0f083a701bd0a6f719955a67b96a",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "discard",
+        "T": "u8/u8/u8/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N15": {
+      "bytes": 917,
+      "sha256": "fba397d92265ddffcb57f53ca0898f5ca6c82facc88d88ceb9c69872b8bc8913",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "call",
+        "T": "usize/usize/usize/usize/usize",
+        "F": 5,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N16": {
+      "bytes": 1335,
+      "sha256": "33ac331e7dbbdf7f2e1a18f159a754f95db96a07b73ef2b85a62349f82d9678e",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "constructor",
+        "T": "usize/usize/bool/u8/usize/bool/u8/usize/bool/u8/usize/bool/u8/usize/bool/u8",
+        "F": 16,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": true,
+        "reorder": true
+      }
+    },
+    "N17": {
+      "bytes": 1183,
+      "sha256": "feb1a88fc175d47a5070f54a78b7f1926cdc7b3439ab7ada61afa06fc743eb05",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "producttail",
+        "T": "usize/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "seqBoth",
+        "rename": true,
+        "reorder": true
+      }
+    },
+    "N18": {
+      "bytes": 747,
+      "sha256": "a74258babbace75985724acadd170a0b2b3697a8d28af48ae0ae81db15d0b10e",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "< at start",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N19": {
+      "bytes": 852,
+      "sha256": "bc14d660ad3f65fbb5b14a9e15335e62f28a73f191c28dd3ef9e1fefb3c28354",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "call bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "<= at loan",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N20": {
+      "bytes": 759,
+      "sha256": "4e657361ebe13c6912985a1a0ae8720c94eb2016ad86935b4e2a7e163fd833f3",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "constructor bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "> at after",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N21": {
+      "bytes": 749,
+      "sha256": "8c13bca2231696cb5c5ac8766f631e0b9e77bc8015552c63edaf93f7ba7bdc94",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": ">= at start",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N22": {
+      "bytes": 852,
+      "sha256": "6158e2184e1212d390fc62ee3d40c76ba96d0c09bd33d5bf1855ea4c0be23051",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "call bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "== at loan",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N23": {
+      "bytes": 761,
+      "sha256": "056f55b8f1051443d77d2fec1f92861672e541f3f990f1435a4fd2343c6f8c50",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "constructor bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "!= at after",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N24": {
+      "bytes": 749,
+      "sha256": "8c432045b3ab9516b7f1eb51599209bb3cc4fd0ae7b7cd4a1da196e56f371c66",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "+ at start",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N25": {
+      "bytes": 854,
+      "sha256": "5128c20d98bc2c0ddf98b24aafd0f33d4912608391a8150734d02741cc9a0cbb",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "call usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "- at loan",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N26": {
+      "bytes": 761,
+      "sha256": "4661eea1279c32c150c9dd5a853367c8e351c0714616eb81488eea7dc709558a",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "constructor usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "* at after",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N27": {
+      "bytes": 750,
+      "sha256": "3b49ee12965e2c34aafd609aa5652aadb2b1b73b781e89181e7cb6b76f683d6e",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "/ at start",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N28": {
+      "bytes": 855,
+      "sha256": "dc5cc18fc1b0532a2b4a5517826fec8618c7e9c9ccdbc12effff9307c646ef62",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "call usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "% at loan",
+        "O": "local",
+        "K": "1/1"
+      }
+    },
+    "N29": {
+      "bytes": 894,
+      "sha256": "95aa3686f54478575a818aef4917d49e3c7ad13df86c85bdb8b8d2f84b43b40d",
+      "observations": 3,
+      "axes": {
+        "E": "then",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N30": {
+      "bytes": 894,
+      "sha256": "7d94079db0c78dce84b224fe14d7e3563ce3dfa2147ea497254cdf0ceef971e6",
+      "observations": 3,
+      "axes": {
+        "E": "else",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N31": {
+      "bytes": 944,
+      "sha256": "de8d2a1ea976297cd4a5849a41f3bccbd7515f42b6801f1277a2ab2cd28771fa",
+      "observations": 3,
+      "axes": {
+        "E": "then",
+        "V": "Return Report, normal usize",
+        "T": "u8/usize",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N32": {
+      "bytes": 939,
+      "sha256": "b97967fe5a0762e4244a79879d136847e32b81840494a4b9c98f081e28fe041f",
+      "observations": 3,
+      "axes": {
+        "E": "else",
+        "V": "Return Report, normal bool",
+        "T": "u8/bool",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N33": {
+      "bytes": 791,
+      "sha256": "fa390e1690abef7422ce89c768949be3fc51048923acc40a4493ad251a3a6161",
+      "observations": 3,
+      "axes": {
+        "E": "all",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N34": {
+      "bytes": 1050,
+      "sha256": "b67dec85be7e44c283bab3aee2f94e0f6680d85c52f235f876224de8036bd801",
+      "observations": 4,
+      "axes": {
+        "E": "nested",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N35": {
+      "bytes": 1050,
+      "sha256": "ba2fe495e69707b41b892c408e633b4ef381396aef8717aea2343f124a3229f6",
+      "observations": 4,
+      "axes": {
+        "E": "nestedMirror",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": true
+      }
+    },
+    "N36": {
+      "bytes": 791,
+      "sha256": "07f1b1225f407991c6b993c9062aff1a53605189d224ab56eff4625c952d3a62",
+      "observations": 3,
+      "axes": {
+        "E": "all",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": true
+      }
+    },
+    "N37": {
+      "bytes": 1005,
+      "sha256": "71125453fced7762fa96499accb53773865cbc8c53f9c6c483a8420b63e7f231",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "usize/usize/bool",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "by-value formal",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      }
+    },
+    "N38": {
+      "bytes": 1350,
+      "sha256": "3740760ee37acf0f37ca849d7650475a84cec178d33be04f9c9189f438c2747a",
+      "observations": 3,
+      "axes": {
+        "E": "two normal",
+        "V": "whole",
+        "T": "u8/u8/u8/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "by-value formal",
+        "K": "siblings",
+        "rename": true,
+        "reorder": true
+      }
+    },
+    "N39": {
+      "bytes": 1137,
+      "sha256": "fc4f81601217d480d4e658120e2c1c60451ddf80b675f6e8a79197a30e94626b",
+      "observations": 3,
+      "axes": {
+        "E": "then",
+        "V": "Return Report, normal usize",
+        "T": "u8/usize",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "by-value formal",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N40": {
+      "bytes": 1132,
+      "sha256": "c5fc808bbf0df184aa4c96ca02b02f32e43291f19adba8ef9495bcffaaf52111",
+      "observations": 3,
+      "axes": {
+        "E": "else",
+        "V": "Return Report, normal bool",
+        "T": "u8/bool",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "by-value formal",
+        "K": "one/one + continuation",
+        "reorder": false
+      }
+    },
+    "N41": {
+      "bytes": 656,
+      "sha256": "eedfd0a9a4726ceae99b30504cf5c6e0b0af6b3e0711ba35dd86da30db0d7045",
+      "observations": 3,
+      "axes": {
+        "E": "normal",
+        "V": "u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      }
+    },
+    "N42": {
+      "bytes": 720,
+      "sha256": "5fbfdfa5a3bfdeab6392ce1b7f855c1e43794cf92a69545fff9eddb77f1d4d70",
+      "observations": 3,
+      "axes": {
+        "E": "then",
+        "V": "u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      }
+    },
+    "N43": {
+      "bytes": 751,
+      "sha256": "535b6cd37067ae9c9ff46de1c7e785e0e68283f06e3d2e134d26fecafc424671",
+      "observations": 3,
+      "axes": {
+        "E": "else",
+        "V": "usize",
+        "T": "usize/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      }
+    },
+    "N44": {
+      "bytes": 704,
+      "sha256": "a05342ff6a7e17faabec3cb2b912d689ab2c47f90807c26200fbb33842411987",
+      "observations": 3,
+      "axes": {
+        "E": "all",
+        "V": "u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      }
+    },
+    "N45": {
+      "bytes": 670,
+      "sha256": "b4c9ec830b803dfe53c044b69476835028729712496e1e57f47487057994bf27",
+      "observations": 3,
+      "axes": {
+        "E": "unit",
+        "V": "unit",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      }
+    },
+    "N46": {
+      "bytes": 809,
+      "sha256": "3c744b36f7db867f39ac59729ab6f546cba5e8db595eb6618ddeda6c3848d385",
+      "observations": 3,
+      "axes": {
+        "E": "condition exactly once / two normal",
+        "V": "scalar let",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "condition direct helper loan + two replace",
+        "O": "caller-visible",
+        "K": "condition twice distinguishable"
+      }
+    }
+  }
+}
