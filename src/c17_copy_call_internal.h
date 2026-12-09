@@ -1048,6 +1048,29 @@ static bool copy_call_emit_block(FILE *stream, const NLCheckedFragment *f,
             copy_call_emit_expression(stream, f, block->tail, depth, unit));
 }
 
+typedef struct {
+    NLCheckedNodeId id;
+    size_t depth;
+    NLTypeId unit;
+    bool result;
+} CopyIfDestination;
+
+static bool copy_call_emit_if_arm(FILE *stream, const NLCheckedIfArmParts *arm,
+                                  size_t index, size_t inside, const void *data)
+{
+    (void)index;
+    const CopyIfDestination *destination = data;
+    if (!copy_call_emit_block(stream, arm->fragment, arm->block, inside,
+                              destination->unit))
+        return false;
+    return !destination->result || arm->root->terminates ||
+           (v0_indent(stream, inside) &&
+            fprintf(stream, "nl_if_value_%zu_%zu = ", destination->depth,
+                    destination->id) >= 0 &&
+            copy_call_emit_value(stream, arm->fragment, arm->block->tail, inside) &&
+            fputs(";\n", stream) >= 0);
+}
+
 static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
                                      NLCheckedNodeId id, size_t depth,
                                      NLTypeId unit)
@@ -1065,22 +1088,9 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
         !copy_call_emit_value(stream, f, node->initializer, depth) ||
         fputs(") {\n", stream) < 0)
         return false;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedIfArmParts *arm = &parts.arms[i];
-        if (!copy_call_emit_block(stream, arm->fragment, arm->block, depth + 1,
-                                  unit))
-            return false;
-        if (result && !arm->root->terminates &&
-            (!v0_indent(stream, depth + 1) ||
-             fprintf(stream, "nl_if_value_%zu_%zu = ", depth, id) < 0 ||
-             !copy_call_emit_value(stream, arm->fragment, arm->block->tail,
-                                   depth + 1) ||
-             fputs(";\n", stream) < 0))
-            return false;
-        if (!v0_indent(stream, depth) || fputs(i ? "}\n" : "} else {\n", stream) < 0)
-            return false;
-    }
-    return true;
+    const CopyIfDestination destination = {id, depth, unit, result};
+    return c17_emit_if_arms(stream, &parts, depth, false, copy_call_emit_if_arm,
+                            &destination);
 }
 
 static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,

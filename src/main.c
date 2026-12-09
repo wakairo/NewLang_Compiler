@@ -4259,9 +4259,9 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
     return true;
 }
 
-/* CHECK can replay scalar operations in both ordinary normal edges.
- * This field IF writer still renders the existing narrower arm profile. */
-static bool two_normal_field_emittable(const NLCheckedIfParts *control)
+/* Decide whether the byte-compatible renderer can express this IF. The
+ * common checked path is responsible for ordinary cases beyond this format. */
+static bool legacy_if_field_format(const NLCheckedIfParts *control)
 {
     for (size_t a = 0; a < 2; ++a) {
         const NLCheckedFragment *arm = control->arms[a].fragment;
@@ -4273,7 +4273,7 @@ static bool two_normal_field_emittable(const NLCheckedIfParts *control)
     return true;
 }
 
-static bool v0_validate_selection(const NLCheckedFragment *f,
+static bool v0_renderable_selection(const NLCheckedFragment *f,
                                   NLCheckedNodeId id, V0Program *p,
                                   bool binding)
 {
@@ -4297,7 +4297,7 @@ static bool v0_validate_selection(const NLCheckedFragment *f,
     } else if (nl_checked_if_field_view(f, id, &field)) {
         status = nl_checked_if_field_validate(f, id, &field);
         if (status == NL_CHECK_OK && control.choice->normal_arms == 2 &&
-            !two_normal_field_emittable(&control))
+            !legacy_if_field_format(&control))
             return false;
     } else {
         return binding && copy_if_selection(f, id, &control, p);
@@ -4618,7 +4618,7 @@ static bool v0_validate_node(const NLCheckedFragment *fragment,
                boolean_scalar(fragment, id, program) ||
                gate_ptr(fragment, id, program);
     case NL_CHECKED_IF:
-        return v0_validate_selection(fragment, id, program, false);
+        return v0_renderable_selection(fragment, id, program, false);
     case NL_CHECKED_PTR_FROM_REF:
         return gate_ptr(fragment, id, program);
     case NL_CHECKED_REPLACE:
@@ -4651,7 +4651,7 @@ static bool v0_validate_node(const NLCheckedFragment *fragment,
                                           0) ||
                 (receiver->type == program->u8 &&
                  ((initializer->kind == NL_CHECKED_IF &&
-                   v0_validate_selection(fragment, view->initializer, program,
+                   v0_renderable_selection(fragment, view->initializer, program,
                                          true)) ||
                   (initializer->kind == NL_CHECKED_LOOP &&
                    linear_break_selection(fragment, view->initializer,
@@ -5216,6 +5216,98 @@ static bool v0_if_inline_value(const NLCheckedNodeView *value)
            (value && value->kind == NL_CHECKED_NUMERIC_CONVERSION);
 }
 
+typedef bool (*C17IfArmEmitter)(FILE *, const NLCheckedIfArmParts *, size_t,
+                                size_t, const void *);
+
+/* Both the regular representation and the old byte-compatible formatting
+ * traverse the same original arms and emit exactly one runtime branch. */
+static bool c17_emit_if_arms(FILE *stream, const NLCheckedIfParts *parts,
+                             size_t depth, bool fallthrough,
+                             C17IfArmEmitter emitter, const void *format)
+{
+    for (size_t i = 0; i < 2; ++i) {
+        const size_t inside = depth + (i == 0 || !fallthrough);
+        if (!emitter(stream, &parts->arms[i], i, inside, format))
+            return false;
+        if (!(i == 1 && fallthrough) &&
+            (!v0_indent(stream, depth) ||
+             fputs(i == 0 && !fallthrough ? "} else {\n" : "}\n", stream) < 0))
+            return false;
+    }
+    return true;
+}
+
+typedef struct {
+    const NLCheckedFragment *parent;
+    NLCheckedNodeId id;
+    const char *destination;
+    size_t slot;
+    bool result, returning, observe;
+} V0IfFormatting;
+
+static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
+                              size_t index, size_t inside, const void *data)
+{
+    const V0IfFormatting *format = data;
+    const NLCheckedFragment *arm = part->fragment;
+    const NLCheckedNodeView *block = part->block;
+    for (NLCheckedNodeId item = block->first_item; item;) {
+        const NLCheckedNodeView *n = nl_checked_node_view(arm, item);
+        if (n->kind == NL_CHECKED_RETURN &&
+            n->returned.type != nl_semantic_unit_type(arm->context)) {
+            if (!v0_indent(stream, inside) ||
+                fputs("return ", stream) < 0 ||
+                !v0_if_scalar(stream, arm,
+                              nl_checked_node_view(arm, n->initializer)) ||
+                fputs(";\n", stream) < 0)
+                return false;
+        } else if (!v0_emit_node(stream, arm, item, inside))
+            return false;
+        item = n->next_item;
+    }
+    if (!part->root->terminates) {
+        const NLCheckedNodeView *tail =
+            nl_checked_node_view(arm, block->tail);
+        if (format->result || format->returning) {
+            if (tail->kind == NL_CHECKED_LOAN_HEADER &&
+                !gate_emit_loan(stream, arm, tail, inside))
+                return false;
+            if (!v0_indent(stream, inside) ||
+                (format->returning
+                     ? fputs("return ", stream)
+                     : fprintf(stream, "%s%zu = ", format->destination, format->slot)) < 0)
+                return false;
+            if (tail->kind == NL_CHECKED_LOAN_HEADER) {
+                if (fprintf(stream, "nl_loan_result_%zu",
+                            tail->loan.scope) < 0)
+                    return false;
+            } else if (!v0_if_scalar(stream, arm, tail))
+                return false;
+            if (fputs(";\n", stream) < 0)
+                return false;
+        } else if (block->tail &&
+                   !v0_emit_node(stream, arm, block->tail, inside))
+            return false;
+    }
+    if (format->observe) {
+        NLIfFieldEvent event;
+        if (!nl_checked_if_field_event(format->parent, format->id, index, 0, &event))
+            return false;
+        const NLCheckedNodeView *change =
+            nl_checked_node_view(arm, event.node);
+        const NLCheckedNodeView *ref =
+            change ? nl_checked_node_view(arm, change->first_argument)
+                   : NULL;
+        if (!ref || !v0_indent(stream, inside) ||
+            fprintf(stream,
+                    "NL_UNIT_CALL_CHANGE(nl_local_%zu, "
+                    "nl_replace_old_%zu);\n",
+                    ref->symbol, event.node) < 0)
+            return false;
+    }
+    return true;
+}
+
 static bool v0_emit_selection(FILE *stream, const NLCheckedFragment *f,
                               NLCheckedNodeId id, NLSymbolId binding,
                               bool returning, size_t depth)
@@ -5277,70 +5369,11 @@ static bool v0_emit_selection(FILE *stream, const NLCheckedFragment *f,
         !emit_scalar_if_condition(stream, f, test) ||
         fputs(") {\n", stream) < 0)
         return false;
-    for (size_t a = 0; a < 2; ++a) {
-        const NLCheckedIfArmParts *part = &parts.arms[a];
-        const NLCheckedFragment *arm = part->fragment;
-        const NLCheckedNodeView *block = part->block;
-        const size_t inside = depth + (a == 0 || !fallthrough);
-        for (NLCheckedNodeId item = block->first_item; item;) {
-            const NLCheckedNodeView *n = nl_checked_node_view(arm, item);
-            if (n->kind == NL_CHECKED_RETURN &&
-                n->returned.type != nl_semantic_unit_type(arm->context)) {
-                if (!v0_indent(stream, inside) ||
-                    fputs("return ", stream) < 0 ||
-                    !v0_if_scalar(stream, arm,
-                                  nl_checked_node_view(arm, n->initializer)) ||
-                    fputs(";\n", stream) < 0)
-                    return false;
-            } else if (!v0_emit_node(stream, arm, item, inside))
-                return false;
-            item = n->next_item;
-        }
-        if (!part->root->terminates) {
-            const NLCheckedNodeView *tail =
-                nl_checked_node_view(arm, block->tail);
-            if (result || returning) {
-                if (tail->kind == NL_CHECKED_LOAN_HEADER &&
-                    !gate_emit_loan(stream, arm, tail, inside))
-                    return false;
-                if (!v0_indent(stream, inside) ||
-                    (returning
-                         ? fputs("return ", stream)
-                         : fprintf(stream, "%s%zu = ", destination, slot)) < 0)
-                    return false;
-                if (tail->kind == NL_CHECKED_LOAN_HEADER) {
-                    if (fprintf(stream, "nl_loan_result_%zu",
-                                tail->loan.scope) < 0)
-                        return false;
-                } else if (!v0_if_scalar(stream, arm, tail))
-                    return false;
-                if (fputs(";\n", stream) < 0)
-                    return false;
-            } else if (block->tail &&
-                       !v0_emit_node(stream, arm, block->tail, inside))
-                return false;
-        }
-        if (observe) {
-            NLIfFieldEvent event;
-            if (!nl_checked_if_field_event(f, id, a, 0, &event))
-                return false;
-            const NLCheckedNodeView *change =
-                nl_checked_node_view(arm, event.node);
-            const NLCheckedNodeView *ref =
-                change ? nl_checked_node_view(arm, change->first_argument)
-                       : NULL;
-            if (!ref || !v0_indent(stream, depth + 1) ||
-                fprintf(stream,
-                        "NL_UNIT_CALL_CHANGE(nl_local_%zu, "
-                        "nl_replace_old_%zu);\n",
-                        ref->symbol, event.node) < 0)
-                return false;
-        }
-        if (!(a == 1 && fallthrough) &&
-            (!v0_indent(stream, depth) ||
-             fputs(a == 0 && !fallthrough ? "} else {\n" : "}\n", stream) < 0))
-            return false;
-    }
+    const V0IfFormatting format = {f, id, destination, slot,
+                                   result, returning, observe};
+    if (!c17_emit_if_arms(stream, &parts, depth, fallthrough,
+                         v0_format_if_arm, &format))
+        return false;
     if (!result)
         return true;
     if (direct_binding)
@@ -6563,15 +6596,6 @@ static int compile_v0_to(const char *path, bool check_only,
         goto cleanup;
     }
 
-    if (entry->check_only_copy_control) {
-        if (!export_name)
-            goto copy_call;
-        result =
-            report_error("V1-BACKEND-UNSUPPORTED",
-                         "checked Copy control has no C17 lowering", path, 4);
-        goto cleanup;
-    }
-
     if (nl_checked_proof_class(entry) == NL_CHECKED_AUTHOR_PREMISE) {
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and
@@ -6707,6 +6731,13 @@ static int compile_v0_to(const char *path, bool check_only,
         }
         goto emit;
     }
+    /* Prepare the complete ordinary graph once. Where a legacy formatter
+     * can reproduce the existing C representation, its stricter shape
+     * checks choose that representation; they cannot deny checked output. */
+    CopyCallPlan copy_calls = {0};
+    const bool ordinary = root_view && root_view->type == program.unit &&
+                          nl_h_custody_result_world_present(entry, root);
+    const bool copy_call_ready = ordinary && copy_call_prepare(&copy_calls, entry);
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
      * support does not select a process-entry/result transport contract. */
     if (root_view == NULL || root_view->type != program.unit ||
@@ -6719,6 +6750,8 @@ static int compile_v0_to(const char *path, bool check_only,
                              "stateful Copy proof validation failed", path, 1);
             goto cleanup;
         }
+        if (copy_call_ready && copy_calls.uses_product && copy_calls.has_selection)
+            goto copy_call;
         char *node_c = NULL;
         size_t node_length = 0;
         const NLCheckStatus array_status =
@@ -6769,9 +6802,8 @@ emit:
     result = 0;
     goto cleanup;
 
-copy_call: {
-    CopyCallPlan copy_calls = {0};
-    if (copy_call_prepare(&copy_calls, entry)) {
+copy_call:
+    if (copy_call_ready || (!ordinary && copy_call_prepare(&copy_calls, entry))) {
         result = copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
                          fflush(output) == 0
                      ? 0
@@ -6783,7 +6815,6 @@ copy_call: {
                               "V0/V1 Checked-C spine",
                               path, 4);
     }
-}
 
 cleanup:
     free(export_call);

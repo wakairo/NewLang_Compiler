@@ -6151,8 +6151,6 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         goto failure;
     nl_h_custody_commit(caller->artifact, body.artifact, NL_CUSTODY_BODY,
                         count);
-    caller->artifact->check_only_copy_control |=
-        body.artifact->check_only_copy_control;
     nl_h_origin_take_body(caller->artifact, body.artifact, call_id, count);
     return true;
 failure:
@@ -6499,7 +6497,6 @@ static bool save_arm(Check *check, NLCheckedNodeId match,
               span))
         return false;
     nl_h_custody_commit(check->artifact, arm, NL_CUSTODY_ARM, slot);
-    check->artifact->check_only_copy_control |= arm->check_only_copy_control;
     return true;
 }
 
@@ -7106,8 +7103,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
         view(check, id)->terminates = true;
-        if (product_exit)
-            check->artifact->check_only_copy_control = true;
         return id;
     }
     if (normal == 1) {
@@ -7140,19 +7135,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (!host(check, nl_if_return_finish(check->artifact, id, c),
                   syntax->span))
             return 0;
-        if (product_exit || nl_ordinary_copy_product_type(c, result.type)) {
-            check->artifact->check_only_copy_control = true;
-            if (check->result_world)
-                retain_entry_world(check, check->result_world);
-        } else if (nl_if_return_caller_change(check->artifact)) {
-            /* The source-issued one-normal/Return bridge already owns the
-             * exact caller field and typed result. Retain that same CHECK
-             * world for the later public custody validation; this does not
-             * admit another result or mint a caller-state authority. */
-            check->artifact->check_only_copy_control = true;
-            if (check->result_world)
-                retain_entry_world(check, check->result_world);
-        }
+        if (check->result_world &&
+            (product_exit || nl_ordinary_copy_product_type(c, result.type) ||
+             nl_if_return_caller_change(check->artifact)))
+            retain_entry_world(check, check->result_world);
         return id;
     }
     const bool returning = normal == 0;
@@ -7230,19 +7216,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (copy_frame_update && ordinary_if_post(c, post[0], updates) &&
         ordinary_if_post(c, post[1], updates)) {
         ordinary = true;
-        check->artifact->check_only_copy_control = true;
     } else if (product) {
         if (!closed_copy_arm_frame(c, post[0], 0, NULL) ||
             !closed_copy_arm_frame(c, post[1], 0, NULL)) {
             if_precision(check, syntax->span);
             return 0;
         }
-        /* Only the older two-normal, exit-free product path has a C17
-         * consumer. CHECK already carries nested Returns with their owner. */
-        for (size_t i = 0; i < 2; ++i)
-            if (nl_control_exits_count(evidence[i]->exits) ||
-                nl_control_exits_count(evidence[i]->loop_returns))
-                check->artifact->check_only_copy_control = true;
     }
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
@@ -7348,11 +7327,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             return 0;
         refresh_bindings(check, field_join_root);
-        if (returning) {
-            check->artifact->check_only_copy_control = true;
-            if (check->result_world)
-                retain_entry_world(check, check->result_world);
-        }
+        if (returning && check->result_world)
+            retain_entry_world(check, check->result_world);
     }
     NLValueId output = identity;
     if (pointer_prefix != 0 &&
@@ -7585,7 +7561,6 @@ static bool join_if_function_exits(Check *check)
             end_temporary(check, final.value);
             final.value = joined;
         }
-        check->artifact->check_only_copy_control = true;
     } else if (flat_copy(check->context, final.type) && final.value != 0) {
         nl_sem_end_value(check->context, final.value);
         final.value = new_value(
