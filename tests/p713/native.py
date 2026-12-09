@@ -81,14 +81,23 @@ def passive(text, evidence, oracle):
     return '#include <stdlib.h>\nstatic unsigned obs_arm = 99, obs_changes;\n' + text
 
 
-def check_only(compiler, folder, source):
+def source_scope(compiler, folder, source, current=""):
     checked = run([compiler, '--check', source])
     require(checked.returncode == 0 and not (checked.stdout or checked.stderr), checked)
     existing, absent = folder / 'keep.c', folder / 'absent.c'
     existing.write_bytes(b'P713 prior complete output\n')
     before = existing.stat()
+    emitted = None
     for args in [[], ['--emit-c17-to', existing], ['--emit-c17-to', absent]]:
         result = run([compiler, *args, source])
+        if current == "ordinary-if-native":
+            require(result.returncode == 0 and not result.stderr, result)
+            if not args:
+                require(result.stdout, result)
+                emitted = result.stdout
+            else:
+                require(not result.stdout and args[-1].read_bytes() == emitted, result)
+            continue
         require(result.returncode == 4 and not result.stdout
                 and b'V1-BACKEND-UNSUPPORTED' in result.stderr, result)
         after = existing.stat()
@@ -98,7 +107,7 @@ def check_only(compiler, folder, source):
                 and set(folder.iterdir()) == {existing}, 'CHECK-only output preservation')
 
 
-def exercise(compiler, probe, cc, sanitizer, directory):
+def exercise(compiler, probe, cc, sanitizer, directory, current=""):
     folder = Path(directory)
     freeze = json.loads((folder / 'freeze.json').read_text())
     extra = json.loads((folder / 'extra-freeze.json').read_text())
@@ -168,7 +177,7 @@ def exercise(compiler, probe, cc, sanitizer, directory):
                 # Keep the earlier P6 precision refusal in the frozen table.
                 output = root / name
                 output.mkdir()
-                check_only(compiler, output, source)
+                source_scope(compiler, output, source, current)
                 continue
             row = negatives[source.name]['check']
             diagnostic = row['diagnostic'].split('error(', 1)[1].split(':', 1)[0]
@@ -187,7 +196,7 @@ def exercise(compiler, probe, cc, sanitizer, directory):
             if name == 'wrong_field':
                 output = root / name
                 output.mkdir()
-                check_only(compiler, output, source)
+                source_scope(compiler, output, source, current)
                 continue
             check = run([compiler, '--check', source])
             emit = run([compiler, source])

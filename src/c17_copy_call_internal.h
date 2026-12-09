@@ -577,6 +577,16 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedNodeView *choice = parts.choice;
     if (choice->terminates && (choice->type || choice->result_count))
         return false;
+    if (!plan->world_sealed) {
+        /* Existing scalar-only consumers use the dependency-free normal join.
+         * The ordinary path with Returns or field state uses the full seal. */
+        NLSemanticValueView result;
+        if (choice->normal_arms != 2 || choice->tail ||
+            (choice->type != plan->u8 && choice->type != plan->usize) ||
+            !predicate_value(f, choice, &result) || result.scalar_known ||
+            result.scalar_value)
+            return false;
+    }
     if (choice->tail) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, choice->tail);
         if (!replay || replay->kind != NL_CHECKED_BLOCK || replay->terminates ||

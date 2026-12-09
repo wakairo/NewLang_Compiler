@@ -6970,6 +6970,21 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
     return true;
 }
 
+/* The ordinary backend reads the actual field package in the fork world.
+ * Retain that existing world even when neither arm writes the original. */
+static bool ordinary_field_in_arm(const NLCheckedFragment *arm)
+{
+    const NLSemanticContext *c = arm->context;
+    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(arm); ++id) {
+        const NLCheckedNodeView *node = nl_checked_node_view(arm, id);
+        const NLPlaceId parent = node->field.parent;
+        if (node->field.present && parent && parent <= c->place_count &&
+            nl_ordinary_copy_product_type(c, c->places[parent - 1].type))
+            return true;
+    }
+    return false;
+}
+
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     if (check->branch_budget == NULL)
@@ -7080,6 +7095,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             nl_semantic_destroy(branch.context);
         return 0;
     }
+    if (check->result_world && !check->definition && !check->allocated_slice &&
+        !nl_h_origin_has_sites(check->artifact) &&
+        (ordinary_field_in_arm(evidence[0]) ||
+         ordinary_field_in_arm(evidence[1])))
+        retain_entry_world(check, check->result_world);
     for (size_t i = 0; i < 2; ++i)
         if (!host(check,
                   nl_control_exits_union(&check->artifact->exits,

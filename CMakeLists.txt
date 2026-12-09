@@ -253,7 +253,8 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2167/source/nested-change.nl")
     add_test(NAME p2167_copy_product_join.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2167/run.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        "ordinary-if-native")
     add_test(NAME p2167_copy_product_join_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2155/source/product-if.nl")
     add_executable(p2175_owned tests/p2175/owned.c)
@@ -332,7 +333,11 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-local-scalars.nl")
     add_test(NAME p2175_ordinary_if_edges.integration
-        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/run.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        "$<TARGET_FILE:p694_fault_test>")
+    add_test(NAME p2177_frozen_if_native.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/replay.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
@@ -419,10 +424,12 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/both_true.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/one_false.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/repeated_true.nl")
+    add_test(NAME p2177_stdout_oom.unit COMMAND p713_gate_test stdout
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/r-trial8-check-if/unilateral.nl")
     add_test(NAME p713_if_field_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713/native.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p713_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p713" "ordinary-if-native")
     add_executable(p713_public_probe tests/p713/public_probe.c)
     target_link_libraries(p713_public_probe PRIVATE newlang_parser newlang_semantic)
     add_executable(p706_gate_test tests/p706/gate_test.c)
@@ -2746,6 +2753,9 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2175_two_normal_scalar_rollback.unit
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p2175_mixed_local_scalar_rollback.unit
+        PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2175_ordinary_if_edges.integration
+        p2177_frozen_if_native.integration p2177_stdout_oom.unit
         PROPERTIES TIMEOUT 480)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host

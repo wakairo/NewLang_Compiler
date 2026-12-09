@@ -29,7 +29,7 @@ def source(name):
     return (folder / "source" / f"{name}.nl").read_text()
 
 
-def main(compiler, host, sanitizer):
+def main(compiler, host, sanitizer, current=""):
     with TemporaryDirectory(prefix="p2167-copy-product-joins-") as directory:
         root = Path(directory)
         for name, expected in CASES.items():
@@ -52,12 +52,15 @@ def main(compiler, host, sanitizer):
         folder.mkdir()
         check_refusal(folder, compiler, source("different-nominal"), "P13-IF-RESULT")
 
-        # Trial 8 extends CHECK. Retain the exact predecessor inputs and
-        # exercise output preservation until they have a C17 consumer.
+        # The default checks the Trial 8 backend boundary at its historical
+        # pin. Trial 9 observes the exact same inputs in tests/p2177/run.py.
         for name in ("arm-return", "two-returns", "changed-outer"):
             folder = root / name
             folder.mkdir()
-            emit(compiler, folder, source(name), False)
+            accepted = current == "ordinary-if-native"
+            code = emit(compiler, folder, source(name), accepted)
+            if accepted:
+                native(folder, host, sanitizer, code, b"")
 
 
 if __name__ == "__main__":
