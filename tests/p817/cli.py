@@ -29,7 +29,8 @@ with tempfile.TemporaryDirectory(prefix='p817-cli-') as directory:
     for name in ('pump_true', 'pump_false', 'charge_true', 'charge_false'):
         source = root / 'tests/p813/sources' / (name + '.nl')
         if current_options:
-            assert current("p817", source, Path(directory), compiler, cc, sanitizer)
+            with tempfile.TemporaryDirectory(prefix='p817-native-') as observations:
+                assert current("p817", source, Path(observations), compiler, cc, sanitizer)
             continue
         checked = run('--check', source)
         assert checked.returncode == 0 and not checked.stdout and not checked.stderr
