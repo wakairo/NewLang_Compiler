@@ -132,7 +132,7 @@ P_CASES = (
         "first_result": 4, "second_result": 5,
         "current_first": 97, "current_second": 107, "first_sibling": 95, "second_sibling": 96,
     }),
-    ("M20", "mixed-local-scalars", 0, 1, {}),
+    ("M20", "mixed-local-scalars", 0, 1, {"destination.f0": 62, "destination.f1": 211}),
     ("M21", "return-both-updates", 2, 2, {
         **product("first", 73, 127, 19), **product("second", 73, 179, 19), "original": 73,
     }),
@@ -187,8 +187,7 @@ def instrument(code, source, changes, returns, expected, early=False):
     if early:
         marker = "        return;"
         assert generated.count(marker) == 1
-        checks = ["        if (" + loc["destination"] + ".f0 != 62 || "
-                  + loc["destination"] + ".f1 != 211) abort();\n"]
+        checks = ["    " + check for check in checks]
         index = start + generated.index(marker)
     else:
         index = start + generated.rindex("    return;")

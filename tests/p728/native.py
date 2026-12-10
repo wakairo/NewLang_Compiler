@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -105,8 +106,11 @@ def passive(text, v, o):
 
 
 def main():
-    compiler, probe, cc, sanitizer, root = sys.argv[1:]
+    compiler, probe, cc, sanitizer, root, *mode = sys.argv[1:]
+    assert mode in ([], ["trial9"])
     root = Path(root)
+    current = (runpy.run_path(str(root.parent / "p2177/if_coverage.py"))["observe"]
+               if mode else None)
     frozen = json.loads((root/'freeze.json').read_text())
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -157,6 +161,8 @@ def main():
         for o in json.loads((root/'negative-expectations.json').read_text()):
             source = root/o['source']
             require(hashlib.sha256(source.read_bytes()).hexdigest() == o['sha256'], 'negative freeze')
+            if current and current("p728", source, tmp, compiler, cc, sanitizer):
+                continue
             for mode, args in [('check',[compiler,'--check',source]),('emit',[compiler,source])]:
                 rejected = run(args)
                 require(rejected.returncode==o[mode] and not rejected.stdout and (not rejected.stderr if o[mode]==0 else o['diagnostic'].encode() in rejected.stderr), rejected.stderr)

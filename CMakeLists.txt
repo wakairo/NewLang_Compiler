@@ -341,13 +341,13 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
     add_test(NAME p2103_scoped_return_prewrite_copy.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2103/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
     add_test(NAME p2106_dual_difference_guard.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2106/run.py" "$<TARGET_FILE:newlangc>"
-        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+        "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
     add_test(NAME p2109_scan_cursor_guard.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2109/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -403,7 +403,7 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p728_unit_statement_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728/native.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p728_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p728" trial9)
     add_executable(p722_gate_test tests/p722/gate_test.c)
     target_link_libraries(p722_gate_test PRIVATE newlang_checked_c_node newlang_semantic)
     target_link_options(p722_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
@@ -451,7 +451,7 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p701_stateful_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701/native.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p701_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p701" trial9)
     add_executable(p701_public_probe tests/p701/public_probe.c)
     target_link_libraries(p701_public_probe PRIVATE newlang_parser newlang_semantic)
     add_library(newlang_parser_p534 STATIC src/parser.c)
@@ -647,7 +647,11 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_current_v3.py"
         "${CMAKE_CURRENT_BINARY_DIR}/p1117-current"
         COMMAND_ERROR_IS_FATAL ANY)
-    add_executable(p603_comparison_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p603_current_v3.c")
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/inequality_current.py"
+        "${CMAKE_CURRENT_BINARY_DIR}/p1117-current"
+        COMMAND_ERROR_IS_FATAL ANY)
+    add_executable(p603_comparison_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p603_current_v3_trial9.c")
     target_include_directories(p603_comparison_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603")
     target_link_libraries(p603_comparison_test PRIVATE newlang_semantic)
     target_link_options(p603_comparison_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
@@ -663,7 +667,7 @@ include(tests/p1455/CMakeLists.txt)
     target_link_libraries(p504_public_probe PRIVATE newlang_semantic)
     add_executable(p504_gate_probe tests/p504/gate_probe.c)
     target_link_libraries(p504_gate_probe PRIVATE newlang_checked_c_node newlang_semantic)
-    add_executable(p504_equality_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p504_current.c")
+    add_executable(p504_equality_test "${CMAKE_CURRENT_BINARY_DIR}/p1117-current/p504_current_trial9.c")
     target_include_directories(p504_equality_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests/p504")
     target_link_libraries(p504_equality_test PRIVATE newlang_semantic)
     target_link_options(p504_equality_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
@@ -689,7 +693,7 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p508/native_test.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p508_public_probe>"
         "$<TARGET_FILE:p508_gate_test>" "${CMAKE_C_COMPILER}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p508" "${NEWLANG_SANITIZER}")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p508" "${NEWLANG_SANITIZER}" trial9)
     add_executable(p514_public_probe tests/p514/public_probe.c)
     target_link_libraries(p514_public_probe PRIVATE newlang_semantic)
     # R675 independently frozen blind source, public owned, C17/native.
@@ -1245,7 +1249,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl")
     add_test(NAME p817_cli_boundaries.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p817/cli.py" "$<TARGET_FILE:newlangc>"
-        "${CMAKE_CURRENT_SOURCE_DIR}")
+        "${CMAKE_CURRENT_SOURCE_DIR}" trial9 "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p790_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p790/native.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p778_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
@@ -1362,7 +1366,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p974_named_charge_precision.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl" 4)
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl" 0)
     add_test(NAME p974_named_v0_valid.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl" 0)

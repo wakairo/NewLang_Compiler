@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 from tempfile import TemporaryDirectory
 
@@ -146,7 +147,10 @@ def negative(compiler, source, check, diagnostic):
 
 
 def main():
-    compiler, probe, cc, sanitizer = sys.argv[1:]
+    compiler, probe, cc, sanitizer, *mode = sys.argv[1:]
+    assert mode in ([], ["trial9"])
+    current = (runpy.run_path(str(test_dir.parent / "p2177/if_coverage.py"))["observe"]
+               if mode else None)
     original = (test_dir / "decoder.nl").read_text()
     unsupported = b"[V1-BACKEND-UNSUPPORTED]"
     with TemporaryDirectory() as tmp:
@@ -237,7 +241,8 @@ def main():
         ):
             path = folder / f"{name}.nl"
             path.write_text(text)
-            negative(compiler, path, check, diagnostic)
+            if not current or not current("p2095", path, folder, compiler, cc, sanitizer):
+                negative(compiler, path, check, diagnostic)
 
         fit = original.replace("usize(203)", "usize(205)")
         for condition, source in (
@@ -261,7 +266,8 @@ def main():
                 path = folder / f"{condition}-{name}.nl"
                 require(source.count(operand) == 1, name)
                 path.write_text(source.replace(operand, replacement))
-                negative(compiler, path, 0, unsupported)
+                if not current or not current("p2095", path, folder, compiler, cc, sanitizer):
+                    negative(compiler, path, 0, unsupported)
 
 
 if __name__ == "__main__":

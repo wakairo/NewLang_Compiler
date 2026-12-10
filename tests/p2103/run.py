@@ -197,7 +197,10 @@ def native_proof(compiler, probe, cc, sanitizer, path, expected, support):
 
 
 def main():
-    compiler, probe, cc, sanitizer = sys.argv[1:]
+    compiler, probe, cc, sanitizer, *mode = sys.argv[1:]
+    assert mode in ([], ["trial9"])
+    current = (runpy.run_path(str(directory.parent / "p2177/if_coverage.py"))["observe"]
+               if mode else None)
     support = runpy.run_path(str(directory.parent / "p2095/run.py"))
     require, run = support["require"], support["run"]
     with TemporaryDirectory() as tmp:
@@ -208,6 +211,8 @@ def main():
                 checked = run([compiler, "--check", path])
                 require(checked.returncode == 0 and not checked.stdout and not checked.stderr, checked)
                 row = native_proof(compiler, probe, cc, sanitizer, path, expected, support)
+            elif current and current("p2103", path, Path(tmp), compiler, cc, sanitizer):
+                continue
             else:
                 support["negative"](compiler, path, expected["check"],
                                     b"[V1-BACKEND-UNSUPPORTED]")

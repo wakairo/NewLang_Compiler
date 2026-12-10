@@ -196,7 +196,10 @@ def positive(compiler, probe, cc, sanitizer, path, case, support):
 
 
 def main():
-    compiler, probe, cc, sanitizer = sys.argv[1:]
+    compiler, probe, cc, sanitizer, *mode = sys.argv[1:]
+    assert mode in ([], ["trial9"])
+    current = (runpy.run_path(str(directory.parent / "p2177/if_coverage.py"))["observe"]
+               if mode else None)
     support = runpy.run_path(str(directory.parent / "p2095/run.py"))
     with TemporaryDirectory() as root:
         for name, source, case in cases():
@@ -205,7 +208,7 @@ def main():
             if case["after"] == 0:
                 result = positive(compiler, probe, cc, sanitizer, path, case, support)
                 print(json.dumps({"case": name, **result}, sort_keys=True))
-            else:
+            elif not current or not current("p2106", path, Path(root), compiler, cc, sanitizer):
                 support["negative"](compiler, path, case["check"],
                                     f"[{case['diagnostic']}]".encode())
 
