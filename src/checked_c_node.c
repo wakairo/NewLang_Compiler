@@ -4163,29 +4163,31 @@ static bool custody_match(Emit *e, Env *env, NLCheckedNodeId id,
                block(e, env,
                      v->custody_none_site == 1 ? v->tail : v->first_item, out);
     }
-    if (v->item_count != 2 || v->custody_selected_variant < 1 ||
-        v->custody_selected_variant > 2)
+    const NLCheckedNodeView *edge = get(env, v->first_item);
+    if (v->item_count != 2 || !edge || edge->kind != NL_CHECKED_MATCH_ARM ||
+        edge->variant < 1 || edge->variant > 2 ||
+        edge->variant != v->custody_selected_variant)
         return reject(e);
-    if (!put(e, "if(nl_v_%zu.tag == %u) {\n", scrutinee.temp,
-             v->custody_selected_variant - 1))
+    if (!put(e, "if(nl_v_%zu.tag == %zu) {\n", scrutinee.temp,
+             edge->variant - 1))
         return false;
-    if (v->custody_selected_variant == 2) {
-        const NLCheckedNodeView *b = get(env, v->first_item),
-                                *d = b ? get(env, b->first_item) : NULL,
-                                *p = d ? get(env, d->initializer) : NULL;
-        if (p == NULL || p->kind != NL_CHECKED_IDENTIFIER ||
-            p->type != e->live_tail ||
+    if (edge->variant == 2) {
+        NLSemanticBindingView binding;
+        if (!nl_semantic_binding_view(nl_checked_context(env->artifact),
+                                      edge->symbol, &binding) ||
+            binding.type != e->live_tail ||
             !(e->transport
-                  ? p->result_count == 1 &&
-                        consume_out(e, env, p->symbol, p->results[0], 0)
-                  : add_local(e, env, p->symbol, p->type, false)) ||
+                  ? consume_out(e, env, edge->symbol,
+                                (NLCheckedResult){binding.type, binding.value},
+                                0)
+                  : add_local(e, env, edge->symbol, binding.type, false)) ||
             !put(e,
                  "nl_live_tail nl_b_%zu_%zu = nl_v_%zu.packet;\n"
                  "nl_v_%zu.packet = (nl_live_tail){0};\n",
-                 env->frame, p->symbol, scrutinee.temp, scrutinee.temp))
+                 env->frame, edge->symbol, scrutinee.temp, scrutinee.temp))
             return reject(e);
     }
-    return block(e, env, v->first_item, out) && put(e, "}\n");
+    return block(e, env, edge->initializer, out) && put(e, "}\n");
 }
 
 static bool two_profile(const NLCheckedFragment *f, size_t depth)

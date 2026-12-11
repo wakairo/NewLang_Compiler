@@ -11019,16 +11019,15 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                  "source-proven recovery variant has no arm");
             return 0;
         }
+        const NLSyntaxView *arm = nl_syntax_node_view(arms[selected]);
         NLSymbolId binder = 0;
-        if (!function_arm(check, nl_syntax_node_view(arms[selected]), input,
-                          value.variant, false, &binder))
+        if (!function_arm(check, arm, input, value.variant, false, &binder))
             return 0;
         if (custody_recovery) {
             check->custody_extracted = true;
             check->custody_saved = value.sum_payload;
         }
-        NLCheckedNodeId child = expression(
-            check, nl_syntax_node_view(arms[selected])->data.arm.body);
+        NLCheckedNodeId child = expression(check, arm->data.arm.body);
         if (child == 0)
             return 0;
         if (view(check, child)->type != 1 || check->terminated) {
@@ -11036,6 +11035,18 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                  "CUSTODY-RECOVERY-BODY",
                  "bounded recovery requires normal unit arm completion");
             return 0;
+        }
+        if (custody_recovery) {
+            /* The binder belongs to the checked variant transfer. Keep its
+             * edge in this already qualified suffix world. */
+            child = add(check, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH_ARM,
+                                                   .span = arm->span,
+                                                   .variant = value.variant,
+                                                   .symbol = binder,
+                                                   .initializer = child,
+                                                   .type = 1});
+            if (!child)
+                return 0;
         }
         view(check, id)->initializer = init;
         view(check, id)->first_item = child;
@@ -12021,10 +12032,32 @@ static bool custody_suffix_certificate(const NLCheckedFragment *parent,
             nl_checked_node_view(suffix, v.initializer);
         if (v.kind == NL_CHECKED_MATCH && !v.custody_none_site &&
             v.custody_selected_variant) {
-            if (init == NULL || init->results[0].value != recovered ||
+            const NLCheckedNodeView *edge =
+                nl_checked_node_view(suffix, v.first_item);
+            const NLCheckedNodeView *body =
+                edge ? nl_checked_node_view(suffix, edge->initializer) : NULL;
+            if (init == NULL || init->result_count != 1 ||
+                init->results[0].value != recovered ||
                 v.custody_selected_variant != (adoption ? 2U : 1U) ||
-                v.item_count != 2)
+                v.item_count != 2 || !edge ||
+                edge->kind != NL_CHECKED_MATCH_ARM ||
+                edge->variant != v.custody_selected_variant ||
+                edge->type != v.type || edge->terminates ||
+                edge->result_count || !body || body->kind != NL_CHECKED_BLOCK ||
+                body->type != edge->type || body->terminates)
                 return false;
+            if (adoption) {
+                NLSemanticBindingView receiver;
+                NLSemanticValueView payload;
+                if (edge->symbol <= v.match_binding_prefix ||
+                    !nl_semantic_binding_view(c, edge->symbol, &receiver) ||
+                    !nl_semantic_value_view(c, packet, &payload) ||
+                    receiver.type != payload.type || receiver.value != packet ||
+                    receiver.availability != NL_CONSUMED)
+                    return false;
+            } else if (edge->symbol) {
+                return false;
+            }
             ++recovery_matches;
         }
     }

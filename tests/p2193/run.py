@@ -89,6 +89,13 @@ cases = [
     Case("T12", "fork-some", some(fork), 2),
 ]
 
+# A harmless first statement leaves the checked recovery edge and its
+# complete Some payload intact. The receiver precedes the ordinary body walk.
+recovery_arm = "Some(saved) => {\n"
+assert custody.count(recovery_arm) == 1
+cases.append(Case("T03", "recovery-leading-unit", custody.replace(
+    recovery_arm, recovery_arm + "                            unit;\n"), 1, 1))
+
 # The historical no-pre-read, parameter-rebinding and actual placed result
 # witnesses exercise the same owners with different lexical carriers.
 read_start = base.index("                    let seen = ")
