@@ -125,6 +125,12 @@ def native(cli, source, raw, *, discard=False, fixed=None, values=None):
     print(f"{raw.name} strict native {first} then {second}; named C17 identical")
 
 
+def state(path):
+    stat = path.stat()
+    return (stat.st_dev, stat.st_ino, stat.st_size,
+            stat.st_mtime_ns, stat.st_ctime_ns)
+
+
 def scope(cli, source, raw):
     first, second, returns = CURRENT[raw.name]
     current(cli, raw, source, {"first": first, "second": second}, returns)
