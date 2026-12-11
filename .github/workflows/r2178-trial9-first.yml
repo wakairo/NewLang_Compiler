@@ -1,0 +1,111 @@
+name: R2178 independent FIRST
+on:
+  push:
+    branches: [r2178-trial9-first]
+permissions:
+  contents: read
+jobs:
+  first:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout R-only orchestration
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: r
+      - name: Checkout C-released exact candidate (build only)
+        uses: actions/checkout@v4
+        with:
+          ref: 2668190e9f64c0dc0c68d5b743839bb6d2e6e665
+          persist-credentials: false
+          path: candidate
+      - name: Checkout exact baseline (build only)
+        uses: actions/checkout@v4
+        with:
+          ref: ec18dc28ae091e325b02a24bcb035508ba17b39f
+          persist-credentials: false
+          path: baseline
+      - name: Verify provenance, build, and run immutable R FIRST
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          E="$PWD/evidence"
+          exec 3>&1
+          exec >"$E/orchestration.log" 2>&1
+          echo R2178_STAGE_provenance >&3
+          test "$(git -C candidate rev-parse HEAD)" = 2668190e9f64c0dc0c68d5b743839bb6d2e6e665
+          test "$(git -C candidate rev-parse HEAD^{tree})" = 04519c7c9b0eb56a7d0a6a7a874aec61ae4920dc
+          test "$(git -C baseline rev-parse HEAD)" = ec18dc28ae091e325b02a24bcb035508ba17b39f
+          test "$(git -C baseline rev-parse HEAD^{tree})" = 3870b6f158e6326a4b264b6a207266134029bb7a
+          test "$(git -C r rev-parse HEAD^)" = 51daafb81026f24459ba789dda5f5d1d6880ca7c
+          for spec in 'cases.json f08a65a2b826e856a87370d9ef44d71c6f795bbe' 'manifest.json 1b6e33972cc20e10c4d381311707bc5f90af10a3' 'run.py 4d9646b815f2429c1eaf8ef7460ae517015116bd' 'fault_public.c e243cb9114d9f1e22769cd9514985dc48e4ef28a' 'README.md 3c9613a853005b1b07f3f064195d9ccde3807b30'; do
+            read -r name sha <<< "$spec"
+            for root in r candidate; do
+              test "$(git hash-object "$root/tests/r-trial9-native-if/$name")" = "$sha"
+            done
+          done
+          git -C r diff --exit-code 51daafb81026f24459ba789dda5f5d1d6880ca7c HEAD -- tests/r-trial9-native-if tests/r-trial8-check-if >"$E/freeze-diff.log"
+          {
+            printf 'R-owned Actions job: %s/%s attempt %s\n' "$GITHUB_RUN_ID" "$GITHUB_JOB" "$GITHUB_RUN_ATTEMPT"
+            for root in r candidate baseline; do
+              printf '%s HEAD/tree: ' "$root"
+              git -C "$root" rev-parse HEAD HEAD^{tree}
+              git -C "$root" status --porcelain
+            done
+            uname -a
+            cat /etc/os-release
+            gcc-13 --version
+            clang --version
+            /usr/bin/cmake --version
+            python3 --version
+            printf '%s\n' 'CC=gcc-13 /usr/bin/cmake -DCMAKE_BUILD_TYPE=Debug -DNEWLANG_FRONTEND_ONLY=ON; build target newlangc; parallel 2'
+          } >"$E/provenance.txt"
+          for root in baseline candidate; do
+            echo "R2178_STAGE_build_$root" >&3
+            CC=gcc-13 /usr/bin/cmake -S "$root" -B "$RUNNER_TEMP/r2178-$root" -DCMAKE_BUILD_TYPE=Debug -DNEWLANG_FRONTEND_ONLY=ON >"$E/$root-configure.log" 2>&1
+            /usr/bin/cmake --build "$RUNNER_TEMP/r2178-$root" --target newlangc --parallel 2 >"$E/$root-build.log" 2>&1
+          done
+          BASE="$RUNNER_TEMP/r2178-baseline/newlangc"
+          CAND="$RUNNER_TEMP/r2178-candidate/newlangc"
+          test -x "$BASE" && test -x "$CAND"
+          mkdir -p "$RUNNER_TEMP/r2178-libraries"
+          for lib in semantic checked parser syntax lexer source diagnostic; do
+            mapfile -t matches < <(find "$RUNNER_TEMP/r2178-candidate" -name "libnewlang_${lib}.a" -type f)
+            test "${#matches[@]}" -eq 1
+            ln -s "${matches[0]}" "$RUNNER_TEMP/r2178-libraries/libnewlang_${lib}.a"
+          done
+          sha256sum "$BASE" "$CAND" "$RUNNER_TEMP"/r2178-libraries/*.a >>"$E/provenance.txt"
+          echo R2178_STAGE_frozen_first >&3
+          set +e
+          python3 r/tests/r-trial9-native-if/run.py --out "$E/first" --head 2668190e9f64c0dc0c68d5b743839bb6d2e6e665 --candidate-checkout "$PWD/candidate" --baseline-checkout "$PWD/baseline" --compiler "$CAND" --baseline-compiler "$BASE" --include "$PWD/candidate/include" --libraries "$RUNNER_TEMP/r2178-libraries" --provenance "$E/provenance.txt" --gcc gcc-13 --clang clang >"$E/first.stdout" 2>"$E/first.stderr"
+          rc=$?
+          set -e
+          printf '%s\n' "$rc" >"$E/first.exit"
+          echo "R2178_FIRST_EXIT=$rc" >&3
+          if test -f "$E/first/results.json"; then
+            python3 - "$E/first/results.json" <<'PY' >&3
+          import collections, hashlib, json, sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          raw = p.read_bytes()
+          d = json.loads(raw)
+          print("R2178_RESULTS_SHA256", hashlib.sha256(raw).hexdigest())
+          print("R2178_RESULT_COUNTS", json.dumps(collections.Counter(x["status"] for x in d["results"]), sort_keys=True))
+          print("R2178_STOP", json.dumps(d.get("stopped")))
+          for x in d["results"]:
+              print("R2178_ROW", json.dumps(x, sort_keys=True))
+          PY
+          else
+            echo "R2178_RESULTS_MISSING" >&3
+          fi
+          exit "$rc"
+      - name: Preserve raw FIRST and provenance
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r2178-first-raw
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 90
