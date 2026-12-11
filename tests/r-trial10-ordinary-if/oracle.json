@@ -1,0 +1,1087 @@
+{
+  "base": "3be6dff9827cb25e33fb8e44f28c4a4bfb994ad2",
+  "baseTree": "35649057ba4daa59128beb957ea9e75c7132148e",
+  "draft": "17.47",
+  "matrix": "https://github.com/wakairo/NewLang_Compiler/issues/2184#issuecomment-7609306531",
+  "cases": [
+    {
+      "id": "S01-A",
+      "group": "IF-S01",
+      "path": "fixtures/scalar-receiving.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "then_value": [
+          17,
+          17
+        ],
+        "else_value": [
+          29
+        ],
+        "first_result": [
+          17
+        ],
+        "second_result": [
+          29
+        ],
+        "third_result": [
+          17
+        ],
+        "after_up": [
+          1
+        ],
+        "after_down": [
+          0
+        ]
+      },
+      "note": "True, false, true take three normal edges. Ordinary u8 receivers preserve the two actual Bool originals."
+    },
+    {
+      "id": "S01-B",
+      "group": "IF-S01",
+      "path": "fixtures/scalar-known-inline.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "inline_first": [
+          17
+        ],
+        "inline_second": [
+          29
+        ],
+        "direct_true": [
+          17
+        ],
+        "direct_false": [
+          29
+        ]
+      },
+      "note": "Known inline conditions and actuals in a distinct exact u8 receiver."
+    },
+    {
+      "id": "S02-A",
+      "group": "IF-S02",
+      "path": "fixtures/arithmetic-scalar.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "division_value": [
+          5
+        ],
+        "remainder_value": [
+          3
+        ],
+        "then_quantity": [
+          8
+        ],
+        "subtraction_value": [
+          7
+        ],
+        "else_quantity": [
+          14
+        ],
+        "forward": [
+          8
+        ],
+        "backward": [
+          14
+        ]
+      },
+      "note": "23÷4=5, 23%4=3, 5+3=8, 10−3=7, 7×2=14. No product declared."
+    },
+    {
+      "id": "S02-B",
+      "group": "IF-S02",
+      "path": "fixtures/arithmetic-product-present.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "division_value": [
+          5
+        ],
+        "remainder_value": [
+          3
+        ],
+        "then_quantity": [
+          8
+        ],
+        "subtraction_value": [
+          7
+        ],
+        "else_quantity": [
+          14
+        ],
+        "forward": [
+          8
+        ],
+        "backward": [
+          14
+        ],
+        "original_code": [
+          71
+        ],
+        "preserved_code": [
+          71
+        ]
+      },
+      "note": "The arithmetic, receiving and selected edges of S02-A stay identical with a separate one-field product."
+    },
+    {
+      "id": "S03-EQ",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-eq.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "relation_value": [
+          0,
+          0,
+          1
+        ],
+        "ascending": [
+          0
+        ],
+        "descending": [
+          0
+        ],
+        "coincident": [
+          1
+        ],
+        "selected_true": [
+          41
+        ],
+        "selected_false": [
+          53,
+          53
+        ],
+        "result_ascending": [
+          53
+        ],
+        "result_descending": [
+          53
+        ],
+        "result_coincident": [
+          41
+        ]
+      },
+      "note": "Actual == at (2,3), (3,2), (2,2). Exact Bool packages then control their three IF calls."
+    },
+    {
+      "id": "S03-NE",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-ne.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "relation_value": [
+          1,
+          1,
+          0
+        ],
+        "ascending": [
+          1
+        ],
+        "descending": [
+          1
+        ],
+        "coincident": [
+          0
+        ],
+        "selected_true": [
+          41,
+          41
+        ],
+        "selected_false": [
+          53
+        ],
+        "result_ascending": [
+          41
+        ],
+        "result_descending": [
+          41
+        ],
+        "result_coincident": [
+          53
+        ]
+      },
+      "note": "Actual != at (2,3), (3,2), (2,2). Exact Bool packages then control their three IF calls."
+    },
+    {
+      "id": "S03-LT",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-lt.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "relation_value": [
+          1,
+          0,
+          0
+        ],
+        "ascending": [
+          1
+        ],
+        "descending": [
+          0
+        ],
+        "coincident": [
+          0
+        ],
+        "selected_true": [
+          41
+        ],
+        "selected_false": [
+          53,
+          53
+        ],
+        "result_ascending": [
+          41
+        ],
+        "result_descending": [
+          53
+        ],
+        "result_coincident": [
+          53
+        ]
+      },
+      "note": "Actual < at (2,3), (3,2), (2,2). Exact Bool packages then control their three IF calls."
+    },
+    {
+      "id": "S03-LE",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-le.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "relation_value": [
+          1,
+          0,
+          1
+        ],
+        "ascending": [
+          1
+        ],
+        "descending": [
+          0
+        ],
+        "coincident": [
+          1
+        ],
+        "selected_true": [
+          41,
+          41
+        ],
+        "selected_false": [
+          53
+        ],
+        "result_ascending": [
+          41
+        ],
+        "result_descending": [
+          53
+        ],
+        "result_coincident": [
+          41
+        ]
+      },
+      "note": "Actual <= at (2,3), (3,2), (2,2). Exact Bool packages then control their three IF calls."
+    },
+    {
+      "id": "S03-GT",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-gt.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "relation_value": [
+          0,
+          1,
+          0
+        ],
+        "ascending": [
+          0
+        ],
+        "descending": [
+          1
+        ],
+        "coincident": [
+          0
+        ],
+        "selected_true": [
+          41
+        ],
+        "selected_false": [
+          53,
+          53
+        ],
+        "result_ascending": [
+          53
+        ],
+        "result_descending": [
+          41
+        ],
+        "result_coincident": [
+          53
+        ]
+      },
+      "note": "Actual > at (2,3), (3,2), (2,2). Exact Bool packages then control their three IF calls."
+    },
+    {
+      "id": "S03-GE",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-ge.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "relation_value": [
+          0,
+          1,
+          1
+        ],
+        "ascending": [
+          0
+        ],
+        "descending": [
+          1
+        ],
+        "coincident": [
+          1
+        ],
+        "selected_true": [
+          41,
+          41
+        ],
+        "selected_false": [
+          53
+        ],
+        "result_ascending": [
+          53
+        ],
+        "result_descending": [
+          41
+        ],
+        "result_coincident": [
+          41
+        ]
+      },
+      "note": "Actual >= at (2,3), (3,2), (2,2). Exact Bool packages then control their three IF calls."
+    },
+    {
+      "id": "S03-CONTEXT",
+      "group": "IF-S03",
+      "path": "fixtures/comparison-context.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "calculated_bit": [
+          1,
+          1
+        ],
+        "withheld_bit": [
+          0
+        ],
+        "named_bit": [
+          1
+        ],
+        "inline_bit": [
+          1
+        ],
+        "absent_bit": [
+          0
+        ],
+        "chosen_named": [
+          41
+        ],
+        "chosen_inline": [
+          41
+        ],
+        "chosen_absent": [
+          53
+        ]
+      },
+      "note": "Named versus inline quantities in the actual helper arm. A false outer gate skips the comparison."
+    },
+    {
+      "id": "S04-A",
+      "group": "IF-S04",
+      "path": "fixtures/return-orientation-a.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "early_value": [
+          61
+        ],
+        "ordinary_quantity": [
+          5
+        ],
+        "tail_value": [
+          47
+        ],
+        "true_result": [
+          61
+        ],
+        "false_result": [
+          47
+        ]
+      },
+      "note": "Only the normal edge receives usize(5) and reaches the u8(47) tail. Return takes u8(61) out of the function directly.",
+      "order": [
+        "early_value",
+        "true_result",
+        "ordinary_quantity",
+        "tail_value",
+        "false_result"
+      ]
+    },
+    {
+      "id": "S04-B",
+      "group": "IF-S04",
+      "path": "fixtures/return-orientation-b.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "early_value": [
+          61
+        ],
+        "ordinary_quantity": [
+          5
+        ],
+        "tail_value": [
+          47
+        ],
+        "true_result": [
+          47
+        ],
+        "false_result": [
+          61
+        ]
+      },
+      "note": "Only the normal edge receives usize(5) and reaches the u8(47) tail. Return takes u8(61) out of the function directly.",
+      "order": [
+        "ordinary_quantity",
+        "tail_value",
+        "true_result",
+        "early_value",
+        "false_result"
+      ]
+    },
+    {
+      "id": "S05-A",
+      "group": "IF-S05",
+      "path": "fixtures/nested-all-return.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "both_true": [
+          68
+        ],
+        "outer_only": [
+          38
+        ],
+        "outer_false": [
+          24
+        ],
+        "impossible_tail": [],
+        "both_result": [
+          68
+        ],
+        "outer_result": [
+          38
+        ],
+        "neither_result": [
+          24
+        ]
+      },
+      "note": "Three actual Returns. The IF has no normal result or tail continuation.",
+      "order": [
+        "both_true",
+        "both_result",
+        "outer_only",
+        "outer_result",
+        "outer_false",
+        "neither_result"
+      ]
+    },
+    {
+      "id": "S05-B",
+      "group": "IF-S05",
+      "path": "fixtures/mixed-unit-continuation.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_helper_argument": [
+          74
+        ],
+        "continuation_result": [
+          74
+        ],
+        "early_caller_resumed": [
+          1
+        ],
+        "normal_caller_resumed": [
+          1
+        ]
+      },
+      "note": "Both calls return unit. The scalar helper runs zero times on Return and exactly once on the normal continuation.",
+      "order": [
+        "early_caller_resumed",
+        "actual_helper_argument",
+        "continuation_result",
+        "normal_caller_resumed"
+      ]
+    },
+    {
+      "id": "S06-A",
+      "group": "IF-S06",
+      "path": "fixtures/paired-products.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "initial_low_tag": [
+          19
+        ],
+        "initial_low_quantity": [
+          513
+        ],
+        "initial_high_tag": [
+          19
+        ],
+        "initial_high_quantity": [
+          887
+        ],
+        "true_choice": [
+          1
+        ],
+        "false_choice": [
+          0
+        ],
+        "tag": [
+          19
+        ],
+        "quantity": [
+          513
+        ],
+        "other_tag": [
+          19
+        ],
+        "other_quantity": [
+          887
+        ],
+        "final_low_tag": [
+          19
+        ],
+        "final_low_quantity": [
+          513
+        ],
+        "final_high_tag": [
+          19
+        ],
+        "final_high_quantity": [
+          887
+        ]
+      },
+      "note": "Whole receiving reads (19,513) on true. Field reads see (19,887) on false. Both originals keep their actual values. B varies only declaration order and C only initializer order."
+    },
+    {
+      "id": "S06-B",
+      "group": "IF-S06",
+      "path": "fixtures/paired-products-declaration-order.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "initial_low_tag": [
+          19
+        ],
+        "initial_low_quantity": [
+          513
+        ],
+        "initial_high_tag": [
+          19
+        ],
+        "initial_high_quantity": [
+          887
+        ],
+        "true_choice": [
+          1
+        ],
+        "false_choice": [
+          0
+        ],
+        "tag": [
+          19
+        ],
+        "quantity": [
+          513
+        ],
+        "other_tag": [
+          19
+        ],
+        "other_quantity": [
+          887
+        ],
+        "final_low_tag": [
+          19
+        ],
+        "final_low_quantity": [
+          513
+        ],
+        "final_high_tag": [
+          19
+        ],
+        "final_high_quantity": [
+          887
+        ]
+      },
+      "note": "Whole receiving reads (19,513) on true. Field reads see (19,887) on false. Both originals keep their actual values. B varies only declaration order and C only initializer order."
+    },
+    {
+      "id": "S06-C",
+      "group": "IF-S06",
+      "path": "fixtures/paired-products-initializer-order.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "initial_low_tag": [
+          19
+        ],
+        "initial_low_quantity": [
+          513
+        ],
+        "initial_high_tag": [
+          19
+        ],
+        "initial_high_quantity": [
+          887
+        ],
+        "true_choice": [
+          1
+        ],
+        "false_choice": [
+          0
+        ],
+        "tag": [
+          19
+        ],
+        "quantity": [
+          513
+        ],
+        "other_tag": [
+          19
+        ],
+        "other_quantity": [
+          887
+        ],
+        "final_low_tag": [
+          19
+        ],
+        "final_low_quantity": [
+          513
+        ],
+        "final_high_tag": [
+          19
+        ],
+        "final_high_quantity": [
+          887
+        ]
+      },
+      "note": "Whole receiving reads (19,513) on true. Field reads see (19,887) on false. Both originals keep their actual values. B varies only declaration order and C only initializer order."
+    },
+    {
+      "id": "S07-01",
+      "group": "IF-S07",
+      "path": "fixtures/bool-if-eq.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          1,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "first_result": [
+          1
+        ],
+        "first_selected": [
+          101
+        ],
+        "second_selected": [
+          109
+        ]
+      },
+      "note": "Both actual pairs execute and produce their ordered Bool results. Each actual result feeds an ordinary IF."
+    },
+    {
+      "id": "Q-B01",
+      "group": "Q-B01",
+      "path": "fixtures/bare-bool-eq.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          1,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "second_copy": [
+          0
+        ]
+      },
+      "note": "Equal call is discarded after evaluating its Bool. Unequal result is copied. The unused definition is checked and never called."
+    },
+    {
+      "id": "S07-02",
+      "group": "IF-S07",
+      "path": "fixtures/bool-if-inline.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          1,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "first_result": [
+          1
+        ],
+        "first_selected": [
+          101
+        ],
+        "second_selected": [
+          109
+        ]
+      },
+      "note": "Both actual pairs execute and produce their ordered Bool results. Each actual result feeds an ordinary IF."
+    },
+    {
+      "id": "Q-B02",
+      "group": "Q-B02",
+      "path": "fixtures/bare-bool-inline.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          1,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "first_result": [
+          1
+        ],
+        "first_copy": [
+          1
+        ],
+        "second_copy": [
+          0
+        ]
+      },
+      "note": "Both actual pairs execute and produce their ordered Bool results. Actual caller results are copied without IF."
+    },
+    {
+      "id": "S07-03",
+      "group": "IF-S07",
+      "path": "fixtures/bool-if-independent.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          0,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "actual_left": [
+          1,
+          0
+        ],
+        "actual_right": [
+          0,
+          1
+        ],
+        "after_left": [
+          1
+        ],
+        "after_right": [
+          0
+        ],
+        "first_result": [
+          0
+        ],
+        "first_selected": [
+          109
+        ],
+        "second_selected": [
+          109
+        ]
+      },
+      "note": "Both Bool formals are bound from actuals in opposite orders. Independent (17,3) remains false. Each actual result feeds an ordinary IF."
+    },
+    {
+      "id": "Q-B03",
+      "group": "Q-B03",
+      "path": "fixtures/bare-bool-independent.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          0,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "actual_left": [
+          1,
+          0
+        ],
+        "actual_right": [
+          0,
+          1
+        ],
+        "after_left": [
+          1
+        ],
+        "after_right": [
+          0
+        ],
+        "first_result": [
+          0
+        ],
+        "first_copy": [
+          0
+        ],
+        "second_copy": [
+          0
+        ]
+      },
+      "note": "Both Bool formals are bound from actuals in opposite orders. Independent (17,3) remains false. Actual caller results are copied without IF."
+    },
+    {
+      "id": "S07-04",
+      "group": "IF-S07",
+      "path": "fixtures/bool-if-predicate.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          1,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "first_result": [
+          1
+        ],
+        "first_selected": [
+          101
+        ],
+        "second_selected": [
+          109
+        ]
+      },
+      "note": "Both actual pairs execute and produce their ordered Bool results. Each actual result feeds an ordinary IF."
+    },
+    {
+      "id": "Q-B04",
+      "group": "Q-B04",
+      "path": "fixtures/bare-bool-predicate.nl",
+      "source": "accept",
+      "check": 0,
+      "emit": 0,
+      "native": 0,
+      "observations": {
+        "actual_bit": [
+          1,
+          0
+        ],
+        "second_result": [
+          0
+        ],
+        "first_result": [
+          1
+        ],
+        "first_copy": [
+          1
+        ],
+        "second_copy": [
+          0
+        ]
+      },
+      "note": "Both actual pairs execute and produce their ordered Bool results. Actual caller results are copied without IF."
+    },
+    {
+      "id": "N01-NOMINAL",
+      "group": "T10-N01",
+      "path": "fixtures/reject-join-nominal.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "normal arm nominal mismatch despite equal fields and bits"
+    },
+    {
+      "id": "N01-RETURN",
+      "group": "T10-N01",
+      "path": "fixtures/reject-return-type.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "explicit Return disagrees with function u8 result"
+    },
+    {
+      "id": "N01-SCOPE",
+      "group": "T10-N01",
+      "path": "fixtures/reject-arm-scope.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "arm-local name unavailable at continuation"
+    },
+    {
+      "id": "N01-PREDICATE",
+      "group": "T10-N01",
+      "path": "fixtures/reject-predicate-type.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "non-Bool IF condition"
+    },
+    {
+      "id": "N01-ACTUAL",
+      "group": "T10-N01",
+      "path": "fixtures/reject-bool-actual.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "actual type mismatch at ordinary call"
+    },
+    {
+      "id": "N01-DIVISOR",
+      "group": "T10-N01",
+      "path": "fixtures/reject-zero-divisor.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "statically zero divisor"
+    },
+    {
+      "id": "N01-RANGE",
+      "group": "T10-N01",
+      "path": "fixtures/reject-octet-range.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "typed u8 literal outside representable range"
+    },
+    {
+      "id": "N01-UNDERFLOW",
+      "group": "T10-N01",
+      "path": "fixtures/reject-quantity-underflow.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "checked usize result outside representable range"
+    },
+    {
+      "id": "N01-NO-ELSE",
+      "group": "T10-N01",
+      "path": "fixtures/reject-missing-else.nl",
+      "source": "reject",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "mandatory else arm is absent"
+    },
+    {
+      "id": "N01-DIRECT-ELSE-IF",
+      "group": "T10-N01",
+      "path": "fixtures/reject-direct-else-if.nl",
+      "source": "reject",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "else requires a lexical block"
+    },
+    {
+      "id": "N01-NO-LOOP",
+      "group": "T10-N01",
+      "path": "fixtures/reject-no-loop-target.nl",
+      "source": "accept",
+      "check": 3,
+      "emit": 3,
+      "native": null,
+      "category": "break has no actual active loop target"
+    }
+  ],
+  "interfaceCases": {
+    "T10-E01-PUBLIC": "Sources from fixtures/interface-product-if.nl in two independent genuine issuers. Present valid IF field views before wrong index and foreign view. Both invalid views reject; the exact good views still validate after both attempts.",
+    "T10-E03-PUBLIC": "fixtures/interface-rollback.nl parses but same-name registration fails semantically. main() cannot issue after the failed transaction. Retry fixtures/interface-product-if.nl in that same world and require complete genuine issuance.",
+    "noClobber": "For each T10-N01 failure, current named destination bytes remain identical, absent destination remains absent, and no staging residue is published."
+  }
+}
