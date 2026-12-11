@@ -339,6 +339,15 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2177_frozen_if_native.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/replay.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_executable(p2186_entry_gate tests/p2186/entry_gate.c)
+    target_link_libraries(p2186_entry_gate PRIVATE newlang_checked_c_node newlang_semantic)
+    target_compile_options(p2186_entry_gate PRIVATE -UNDEBUG)
+    target_link_options(p2186_entry_gate PRIVATE
+        -Wl,--wrap=nl_semantic_check_expression -Wl,--wrap=nl_checked_destroy
+        -Wl,--wrap=nl_division_usize_c17)
+    add_test(NAME p2186_entry_evidence.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry_gate.py"
+        "$<TARGET_FILE:p2186_entry_gate>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry.nl")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)

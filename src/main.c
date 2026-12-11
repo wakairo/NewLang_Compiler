@@ -6610,7 +6610,13 @@ static int compile_v0_to(const char *path, bool check_only,
         goto cleanup;
     }
 
-    if (nl_checked_proof_class(entry) == NL_CHECKED_AUTHOR_PREMISE) {
+    const NLEntryEvidence evidence = nl_h_custody_entry_evidence(entry);
+    if (evidence == NL_ENTRY_EVIDENCE_INVALID ||
+        (evidence == NL_ENTRY_EVIDENCE_UNSEALED &&
+         !nl_h_unchecked_machine_only(entry)))
+        goto invalid_evidence;
+
+    if (!nl_h_unchecked_machine_only(entry)) {
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and
          * fails closed for every other author-premise graph. */
@@ -6748,17 +6754,20 @@ static int compile_v0_to(const char *path, bool check_only,
     /* A checked ordinary IF has one semantic preflight and one emitter.
      * It never asks the old profile to provide a second admission. */
     CopyCallPlan copy_calls = {0};
-    const bool copy_call_ready = copy_call_prepare(&copy_calls, entry);
+    const CopyCallAdmission admission =
+        copy_call_prepare(&copy_calls, entry, evidence);
+    if (admission == COPY_CALL_INVALID)
+        goto invalid_evidence;
+    const bool copy_call_ready = admission == COPY_CALL_READY;
     if (copy_call_ready && copy_calls.has_selection && copy_calls.world_sealed)
         goto copy_call;
     V0ControlProfiles profiles = {0};
     v0_control_profiles(entry, &profiles, 0);
     /* The older unsealed scalar/field frame, the independent conversions,
      * and the loop/aggregate-specific backends still own their obligations. */
-    const bool dedicated_profile =
-        has_h || profiles.specialized ||
-        (profiles.conversion && !profiles.product) ||
-        !nl_h_custody_result_world_present(entry, root);
+    const bool dedicated_profile = has_h || profiles.specialized ||
+                                   (profiles.conversion && !profiles.product) ||
+                                   evidence != NL_ENTRY_EVIDENCE_WORLD;
     if (profiles.selection && !dedicated_profile)
         goto copy_call;
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
@@ -6837,7 +6846,11 @@ copy_call:
                               "V0/V1 Checked-C spine",
                               path, 4);
     }
+    goto cleanup;
 
+invalid_evidence:
+    result = report_error("V0-C-EVIDENCE", "invalid checked entry evidence",
+                          path, 1);
 cleanup:
     free(export_call);
     nl_checked_destroy(entry);

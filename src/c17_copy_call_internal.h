@@ -1392,15 +1392,24 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                    entry_function) >= 0;
 }
 
-static bool copy_call_prepare(CopyCallPlan *plan,
-                              const NLCheckedFragment *entry)
+typedef enum {
+    COPY_CALL_INVALID,
+    COPY_CALL_UNSUPPORTED,
+    COPY_CALL_READY
+} CopyCallAdmission;
+
+static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
+                                           const NLCheckedFragment *entry,
+                                           NLEntryEvidence evidence)
 {
     const NLSemanticContext *c = nl_checked_context(entry);
-    /* Pure calls walk the owned BODY graph with no unchecked read or H site.
-     * The product case also authenticates the complete captured world. */
-    if (!copy_call_context(c) || !nl_h_custody_validate(entry) ||
-        nl_h_unchecked_present(entry) || nl_h_origin_has_sites(entry))
-        return false;
+    if (evidence == NL_ENTRY_EVIDENCE_INVALID)
+        return COPY_CALL_INVALID;
+    /* Pure calls walk the already authenticated BODY graph with no
+     * unchecked read or H site. */
+    if (!copy_call_context(c) || nl_h_unchecked_present(entry) ||
+        nl_h_origin_has_sites(entry))
+        return COPY_CALL_UNSUPPORTED;
     plan->unit = nl_semantic_unit_type(c);
     plan->u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     plan->byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
@@ -1412,31 +1421,31 @@ static bool copy_call_prepare(CopyCallPlan *plan,
     if (!root || root->kind != NL_CHECKED_REGISTERED_CALL ||
         root->type != plan->unit || root->argument_count || !root->function ||
         !predicate_name(entry, root->name, "main") || entry->body_count != 1)
-        return false;
+        return COPY_CALL_UNSUPPORTED;
     plan->entry_function = root->function;
-    plan->world_sealed = nl_h_custody_result_world_present(entry, id);
-    if (plan->world_sealed && !nl_h_custody_result_valid(entry, id))
-        return false;
+    plan->world_sealed = evidence == NL_ENTRY_EVIDENCE_WORLD;
     if (!copy_call_expression(plan, &frame, id, 0))
-        return false;
+        return COPY_CALL_UNSUPPORTED;
     if (!plan->uses_product)
         return !plan->needs_product_context &&
-               (plan->has_selection || !plan->has_predicate);
+                       (plan->has_selection || !plan->has_predicate)
+                   ? COPY_CALL_READY
+                   : COPY_CALL_UNSUPPORTED;
     if (!plan->world_sealed)
-        return false;
+        return COPY_CALL_UNSUPPORTED;
     for (NLTypeId i = 1; i <= c->type_count; ++i) {
         NLNominalLayout layout;
         if (!nl_ordinary_copy_product_type(c, i))
             continue;
         if (!copy_call_layout(c, i, &layout))
-            return false;
+            return COPY_CALL_UNSUPPORTED;
         const NLTypeEntry *t = &c->types[i - 1];
         for (size_t j = 0; j < t->view.field_count; ++j) {
             plan->uses_usize |= t->field_types[j] == plan->usize;
             plan->uses_bool_layout |= t->field_types[j] == plan->boolean;
         }
     }
-    return true;
+    return COPY_CALL_READY;
 }
 
 #endif
