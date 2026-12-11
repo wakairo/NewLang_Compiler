@@ -1,6 +1,5 @@
 """Locate live C carriers for passive observations across emitter versions."""
 
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -245,18 +244,15 @@ def observe_copy_if(code, expected):
     )
 
 
-def check_preserved_behavior(source, historical_sha, emitted, host, sanitizer):
-    """Replay retired P1020 C spellings using their original state oracle."""
-    if hashlib.sha256(emitted).hexdigest() == historical_sha:
-        return
+def check_current_native(source, emitted, host, sanitizer):
+    """Run the current C and use the frozen state oracle for P1020 sources."""
     tests = Path(__file__).resolve().parents[1]
     p1020 = tests / "p1020"
-    assert source.resolve().parent == p1020 / "sources", source
-    oracle = json.loads((p1020 / "oracle-v1.json").read_bytes())["positive"]
-    assert source.name in oracle, source
     native = runpy.run_path(str(tests / "p2177/run.py"))["native"]
-    with TemporaryDirectory(prefix="p1020-forward-") as directory:
+    with TemporaryDirectory(prefix="current-native-") as directory:
         folder = Path(directory)
         native(folder, host, sanitizer, emitted, "plain")
-        observed = observe_copy_if(emitted.decode(), oracle[source.name])
-        native(folder, host, sanitizer, observed.encode(), "observed")
+        if source.resolve().parent == p1020 / "sources":
+            oracle = json.loads((p1020 / "oracle-v1.json").read_bytes())["positive"]
+            observed = observe_copy_if(emitted.decode(), oracle[source.name])
+            native(folder, host, sanitizer, observed.encode(), "observed")
