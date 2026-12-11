@@ -252,19 +252,26 @@ VはProduct Validation、Qは品質観察・助言、Bは非執行の助言を�
 固定対象、source issuer、CIのtrust boundaryを自律的には変更しない。
 
 **P機長の有限source能力と統合単位：** Pは既存のcanonicalと認可scopeの内側で、
-v0のcritical pathと再利用性に寄与する**意味のある一まとまりの暫定目標**を
-主体的に選ぶ。内部実装を調べ、まず**暫定的なテスト・期待する最初の拒否層・
-対応／非対応の合法source family・ownership／失敗・cleanup契約**を
-IssueやPRのdraftに示す。この初期計画は観測済み実装能力の宣言ではない。
-Pは実装中に発見した事実を踏まえ、認可scope内で目標の具体化、テスト、
-対応境界を**理由と旧版を追跡できる形で調整**してよい。最後に実装、
-実際のsource／CHECK／真正owned／C17/native・負例の到達結果、テスト、
-PRの対応／非対応記述を**相互に一致させて**提示する。実測証拠を
-実装前から要求せず、暫定目標・テストを固定不変の合格条件にもしない。
-すべての合法source／将来のbackend profileを一度に受理することは
-各実装incrementの完了条件ではない。**最終的に宣言した対応範囲の外**を
+v0のcritical pathと再利用性に寄与する**意味のある一まとまりの目標**を
+主体的に提案・選択する。目標には次の二種類があり、扱いを混同しない。
+
+- **探索的な暫定目標：** 実装能力・費用・最初の不足層を調べるための目標。
+  Pは内部実装を調べ、**暫定的なテスト・期待する最初の拒否層・
+  対応／非対応の合法source family・ownership／失敗・cleanup契約**を
+  IssueやPRのdraftに示し、発見した事実を踏まえて目標の具体化、テスト、
+  対応境界を**理由と旧版を追跡できる形で調整**してよい。この初期計画は
+  観測済み実装能力の宣言ではなく、実測証拠を実装前から要求しない。
+- **完成を目的に合意した合格条件：** Cが実装前に固定する、達成すべき能力
+  （責務、source範囲、正負の期待）。実装方式は担当Trackの裁量とする。
+  **合格条件は実装結果に合わせて引き直さない。** 変更はCの明示裁定でだけ行い、
+  当初の未達は消さずに残す。Pが単独で範囲を縮めることは認めない。
+
+いずれの場合も、最後に実装、実際のsource／CHECK／真正owned／C17/native・
+負例の到達結果、テスト、PRの対応／非対応記述を**相互に一致させて**提示する。
+合意した合格条件が含めない限り、すべての合法source／将来のbackend profileを
+一度に受理することは各実装incrementの完了条件ではない。**宣言した対応範囲の外**を
 安全にfail-closedで拒否する精度・coverage不足は将来の実装課題として記録できる。
-ただし**最終的に約束した対応範囲の不達**、不正な`CHECK=0`誤受理、issuer／
+ただし**合意した合格条件・最終的に約束した対応範囲の不達**、不正な`CHECK=0`誤受理、issuer／
 current／loan／owner／provenanceの権限偽造、C17/nativeのUB、OOM・rollbackの
 安全性欠陥はcoverage debtに言い換えず、§7等のSTOPと必要な修復・裁定を優先する。
 対応範囲や期待値を後から変更しても、**元の失敗・初回RED・source／oracle／
@@ -272,6 +279,7 @@ SHA／rawを上書きせず**、不正受理や独立R findingを隠すための
 RはPの最終宣言範囲内だけでなく、範囲外の危険な誤受理も独立に検証できる。
 
 **直交性を使った実装・検証。** 既選択の機能を組み合わせるときは、各段階の公開契約と必要な証拠を明確にし、同じ根拠が成立する形で既存の検査と生成処理を共有する。独立に変えられる箇所は局所の対照で確認し、同一の生成物と観測条件が確認できる形は代表実行を共有できる。出所、評価順、scope、失敗時の責務が相互に影響する場合は、実際の caller の正負の対照で組として検証する。方法と増分は、最初の不足層、検証できた範囲、保守費用に基づき各 Track の裁量で決める。
+**共通処理を作るだけでは一般化ではない。** 機構の入口、共通経路を使う資格、経路選択も、構文の形ではなく意味論上の根拠で決める。たとえば受け手や権限は、後続の destructure の形・変数名・個数から推定せず、先行する CHECK エッジが発行した package／binding を消費する。一般性は、別の型・兄弟形・他機能との組合せで既存機構を変えずに動くかで確かめる。
 
 **Pの通常裁量と実資源管理：** 認可済みcanonical／能力scope内の実装方式、
 暫定source family・予測／テスト設計、build／probe／selected CLI／C17/native／
@@ -338,7 +346,7 @@ Coordinationは**境界を設定し、証拠を評価し、track間を裁定す�
 
 **適用範囲：** v0 の探索的 compiler 実装では、開発のクリティカルパスを普通の source→semantic CHECK→真正な source-issued owned/current→C17/native・異常系の実測に置く。過去の source/test/差分の保全は、原則として Git の commit・parent・tree・tracked file とレビュー済み PR、Issue・Actions の元ログを用いる。Git は**何を記録したか**の同一性を与えるが、意味論、安全性、テスト期待値、独立性、commit 著者の正当性をそれだけで保証するものではない。
 
-**v0 の合格範囲と旧観測：** P の RELEASE は [CURRENT_SPEC](reference/CURRENT_SPEC.md) が選ぶ言語規則と C が固定した対象行・対照・期待層を参照する。旧拒否、旧生成 C の byte/digest、旧 profile や fixture の形は観測時の証拠として保全する。現行の拘束として使う場合は適用する仕様箇所または固定行を示す。合法だった旧未対応が、真正な証拠で strict C17/native まで通り実値・状態・exit を保つことは前進として記録する。生成 C の byte 互換は v0 の一般要件から外し、出力保全、実 target の照合、凍結入力の同一性、真正な仕様・証拠拒否と異常系は各契約に従って実測する。P は採否の分母を変更する必要があるとき、変更前の結果を添えて C の裁定を受ける。根拠は [生成 C の裁定](https://github.com/wakairo/NewLang_Compiler/issues/2177#issuecomment-7605550942) と [Trial 10 の固定行列](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7609304083)。
+**v0 の合格範囲と旧観測：** P の RELEASE は [CURRENT_SPEC](reference/CURRENT_SPEC.md) が選ぶ言語規則と C が固定した対象行・対照・期待層を参照する。旧拒否、旧生成 C の byte/digest、旧 profile や fixture の形は観測時の証拠として保全する。現行の拘束として使う場合は適用する仕様箇所または固定行を示す。合法だった旧未対応が、真正な証拠で strict C17/native まで通り実値・状態・exit を保つことは前進として記録する。生成 C の byte 互換は v0 の一般要件から外し、出力保全、実 target の照合、凍結入力の同一性、真正な仕様・証拠拒否と異常系は各契約に従って実測する。P は採否の分母を変更する必要があるとき、変更前の結果を添えて C の裁定を受ける（§4.1.2の合意した合格条件）。正は仕様と凍結行列だけで、それ以外は履歴である。置き換えて使われなくなった経路は同じ変更で削除するのを既定とするが、削除件数を採用条件にはしない。根拠は [生成 C の裁定](https://github.com/wakairo/NewLang_Compiler/issues/2177#issuecomment-7605550942) と [Trial 10 の固定行列](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7609304083)。
 
 **大容量証拠の保存とCodex Cloud容量：** [Evidence archive / Codex Cloud disk policy](NewLang_Evidence_Archive_and_Codex_Cloud_Disk_Policy.md)を、この範囲の単一の運用正本とする。適格な個別ファイル群は通常GitのEvidence保存用branchへ保存し、remote固定commitから別の新規cloneへ全path・件数・size・SHAを完全復元照合してreceiptを残した後だけ、所有者が不要なローカル元copy・一時cloneを削除する。元FIRST/RED、Pank公開原則と具体的例外、active worktree/必要SDK、F/Rの独立custody、空きbytes/inodesの予防管理、GitHub制限・STOP・既存LFSを急いで移行しない扱いは同正本に従う。Git履歴の存在だけで復元確認を免除せず、以下の安全性・CI・PR条件は変更しない。
 
@@ -378,6 +386,8 @@ PR作成時には`.github/PULL_REQUEST_TEMPLATE.md`が照合記入を促す。
 **Red Team first-pass独立性との両立:** §7を優先する。
 blind R reviewerにはfirst-pass disposition前に本ledgerや旧M/P rationaleを読ませない。
 M/Coordinationがpreflightを行い、R first-passの独立性を損なわない順序で照合する。
+
+**依存する裁定を先に：** 不確実性は、それに依存する作業の前に解く。source裁定や前提確認は、それに依存する実装・合格条件の固定より先に行う。依存しない作業は裁定待ちにせず並走させる。
 
 ### 4.3 Goal Alignment Gate（重要な投資判断に限定）
 
@@ -429,7 +439,7 @@ NewLangの不完全な実装地図を改善する**探索投資（Exploration）
 
 **正本と適用範囲：** この節は、v0 production compilerを実際に作って設計の良否を学ぶ段階における、**Coordinationの長期的な優先順位判断基準**である。具体的な次の機構・Issue番号・順序・予算・到達状況はここで固定せず、[Development Roadmap](NewLang_Development_Roadmap.md)の**日付付き現行実装計画**で更新する。個々のIssueとPRは実装・検証の認可単位であって、この節やcanonical specificationを上書きしない。
 
-**完成に向けた基本方針：** 当面の主目的は、[CURRENT_SPEC](reference/CURRENT_SPEC.md)が選ぶ**v0の実装対象となる意味論の核**を、普通の利用者がsingle semantic unitでsourceを書き、semantic CHECK、必要な真正のsource-issued evidence、backend生成、実際のnative実行・異常系確認まで使えるproduction compilerとして実装することにある。実装で見つかった不自然さ・反例・費用・実装不能性は、言語設計を改めるための**積極的な知見**であり、小さな実装のPASSを増やすこと自体をゴールとしない。現時点の有限source profileと、意味論上必要な仕組みを混同しない。**既選択のv0機能を原則実装予定とする**一方、Draftの明示的なDeferred／v0非目標を自動的に実装対象へ昇格させない。v0として「必要な能力」かどうかと、既存compilerが対応済みかどうかは別々に棚卸し・裁定する。
+**完成に向けた基本方針：** 当面の主目的は、[CURRENT_SPEC](reference/CURRENT_SPEC.md)が選ぶ**v0の実装対象となる意味論の核**を、普通の利用者がsingle semantic unitでsourceを書き、semantic CHECK、必要な真正のsource-issued evidence、backend生成、実際のnative実行・異常系確認まで使えるproduction compilerとして実装することにある。実装で見つかった不自然さ・反例・費用・実装不能性は、言語設計を改めるための**積極的な知見**であり、小さな実装のPASSを増やすこと自体をゴールとしない。**進捗は目的への収束、すなわちv0の価値検証までの残作業がどれだけ減ったかで測り、Generalの件数やコード量を目標にしない。**現時点の有限source profileと、意味論上必要な仕組みを混同しない。**既選択のv0機能を原則実装予定とする**一方、Draftの明示的なDeferred／v0非目標を自動的に実装対象へ昇格させない。v0として「必要な能力」かどうかと、既存compilerが対応済みかどうかは別々に棚卸し・裁定する。
 
 **優先順位の決め方（上から順）：**
 1. **依存関係／完成へのcritical path：** v0の必要能力Bが能力Aに依存するなら、原則Aから進める。低費用・短期成功・CI greenだけを理由に依存先Aを迂回して周辺の便利機能を繰り返し選ばない。A/Bの必要性・真の依存関係が未確認なら、まずその事実を絞って調査する。
@@ -787,6 +797,8 @@ Closureの意味は:
 
 ことではない。
 
+**完成判定と保証状態を区別する。** 合格条件を満たしたかという完成判定と、どの独立検証を経たか・未実行（NOT_RUN）の死角が何かという保証状態は、別々に記録する。完成判定によって未実行の検証を保証済みとして扱わない。R・Fによる検証の独立性はリスクに応じて選び、独立していない再検証（同じ担当・同じ前提や入力による再実行など）を「独立検証」と呼ばない。
+
 closure後に新しい問題が出た場合は、より深い矛盾が示されない限り最小のaffected scopeだけをreopenする。
 
 ## 10. 現在の運用方針
@@ -797,5 +809,5 @@ closure後に新しい問題が出た場合は、より深い矛盾が示され�
 2. 直近で閉じたspecificationをP/Fが十分pressure-testできる程度にcatch upさせる。
 3. substantiveなM9作業の前にSemantic Sync Reviewを行う。
 4. そのsync point付近、または同等のhigh-value boundaryでindependent Red Team passを行う。
-5. 実際の運用経験からより良いmodelが得られたら、この文書自体を改訂する。
+5. 実際の運用経験からより良いmodelが得られたら、この文書自体を改訂する。**規則は判断を助けるためのもので、判断を不要にするためのものではない。** 新しい規則は、重大で反復し、かつ既存の原則から導けない場合だけ足す。経路計測・摂動テスト・Gate 0〜2などの検査は原則を効かせる道具としてリスクに応じて選び、何も捕まえなくなった検査は外す。1サイクル1 General、全サイクルでのGate 0〜2と全Track起動、時間の上限、詳細な時間・LOC計測、受領の儀式は、当面の目安または道具であって恒久規則ではない。
 6. **Product GO待ちだけを理由に、選択済みv0の再利用可能なcompiler能力を停滞させない。** 安全な縦の能力拡張と独立R/F・Vを並行させるが、大きな新機構と製品昇格は別裁定する（§4.3.1）。
