@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 import runpy
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import CALL_OPERAND, comparison_headers, source_expression
 from tempfile import TemporaryDirectory
 
 
@@ -99,25 +102,24 @@ def observe_guard(text, case, require):
     available, required = case["available"], case["required"]
     short = int(available < required)
     if case["form"] == "inline":
-        pattern = r"^    if \((\((nl_less_left_\d+) < (nl_less_right_\d+)\))\) \{$"
-        match = re.search(pattern, text, re.M)
-        require(match is not None, "the inline guard compares the two actual lengths")
-        condition, lhs, rhs = match.groups()
+        headers = list(comparison_headers(text))
+        require(len(headers) == 1, "the inline guard compares the two actual lengths")
+        match, lhs, rhs = headers[0]
         check = f"    if ({lhs} != {available} || {rhs} != {required}) exit(91);\n"
-        return text[:match.start()] + check + text[match.start():], condition
+        return text[:match.start()] + check + text[match.start():], match[1]
 
     calls = list(re.finditer(
-        r"const _Bool (nl_call_\d+) = nl_fn_\d+\((nl_local_\d+), (nl_local_\d+)\);",
+        rf"const _Bool (nl_call_\d+) = nl_fn_\d+\(({CALL_OPERAND}), ({CALL_OPERAND})\);",
         text,
     ))
     require(len(calls) == 1, "one real registered guard")
     call = calls[0]
     result, lhs, rhs = call.groups()
     prefix = text[:call.start()]
-    require(re.search(rf"const size_t {lhs} = \(nl_local_\d+ - nl_local_\d+\);", prefix),
+    require(re.fullmatch(r"\(?nl_local_\d+ - nl_local_\d+\)?", source_expression(prefix, lhs)),
             "first actual is the checked input-end difference")
     if not case["literal_width"]:
-        require(re.search(rf"const size_t {rhs} = \(nl_local_\d+ - nl_local_\d+\);", prefix),
+        require(re.fullmatch(r"\(?nl_local_\d+ - nl_local_\d+\)?", source_expression(prefix, rhs)),
                 "second actual is the checked field-end difference")
     condition = result
     if case["form"] == "named":

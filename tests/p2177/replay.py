@@ -1,6 +1,5 @@
 """Replay the frozen sources and value oracle on the current CLI output."""
 
-import hashlib
 from pathlib import Path
 import re
 import runpy
@@ -12,12 +11,6 @@ from run import TESTS, emit, native
 
 
 FROZEN = runpy.run_path(str(TESTS / "r-trial9-native-if" / "run.py"))
-PRIOR_C = {
-    "N01": (2993, "89782576f40e226e7627478ee35856d48be3cae0bd29d7160a48ac344a3f9765"),
-    "N11": (3365, "cb46a9d02cf2d9822d09ea9a14d2e5480c06ead68a7b97d9f4ba4af79b53e56a"),
-}
-
-
 C_BODY = re.compile(r"^static (\w+) (nl_fn_\d+)\([^;\n]*\)\n\{\n(.*?)^\}", re.M | re.S)
 CALL = re.compile(r"\b(nl_fn_\d+)\(")
 STRUCT = re.compile(r"struct\s+(\w+)\s*\{([^}]*)\}")
@@ -83,8 +76,6 @@ def main(compiler, host, sanitizer):
             folder.mkdir()
             source = (sources / f"{row}.nl").read_text()
             code = emit(compiler, folder, source, True)
-            if row in PRIOR_C:
-                assert (len(code), hashlib.sha256(code).hexdigest()) == PRIOR_C[row]
             generated = folder / "candidate.c"
             generated.write_bytes(code)
             mapping[row] = mapping_for(source, code.decode(), case["observations"])

@@ -34,24 +34,26 @@ def main(compiler, host, sanitizer):
                      other, alternate_writes, 0, {"observed": alternate, "sibling": 229})
             print("P1020 ordinary IF native", path, flush=True)
 
-        # Keep the registered historical scripts and source bytes. The only
-        # projected data is the current source-coverage selection above.
+        # Use current native observers while preserving the archived drivers.
         for name in ("include", "src"):
             (root / name).symlink_to(TESTS.parent / name, target_is_directory=True)
         tests = root / "tests"
         tests.mkdir()
-        for name in ("p990", "p1030", "p1045", "p974", "p965", "support", "integration"):
+        for name in ("p990", "p1030", "p974", "p965", "support", "integration"):
             (tests / name).symlink_to(TESTS / name, target_is_directory=True)
+        forward = tests / "p1045"
+        forward.mkdir()
+        (forward / "p1030_forward.py").symlink_to(TESTS / "p1045/p1030_current.py")
         target = tests / "p1020"
         target.mkdir()
         for file in original.iterdir():
             if file.name == "run.py":
-                shutil.copyfile(file, target / file.name)
-            elif file.name != "oracle-v2.json":
+                shutil.copyfile(original / "run-current.py", target / file.name)
+            elif file.name not in ("oracle-v2.json", "run-current.py"):
                 (target / file.name).symlink_to(file, target_is_directory=file.is_dir())
         (target / "oracle-v2.json").write_text(json.dumps(oracle, indent=2) + "\n")
         subprocess.run([sys.executable, "-B", TESTS / "p990" / "run.py", compiler,
-                        host, sanitizer, tests / "p990", "new"], check=True)
+                       host, sanitizer, tests / "p990", "new"], check=True)
 
 
 if __name__ == "__main__":

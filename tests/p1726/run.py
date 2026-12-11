@@ -21,10 +21,13 @@ def observe_selector(code, field):
     selector_binding = rb"^    const uint8_t (nl_local_\d+) = (nl_call_\d+);\n"
     binding = one(code, selector_binding)
     call = one(code, rb"^    const uint8_t " + binding[2] +
-               rb" = (nl_fn_\d+)\((nl_local_\d+)\);\n")
-    ctor = one(code, rb"^    nl_type_\d+ nl_local_\d+ = \{[^\n]*\};\n")
-    arg = one(code, rb"^    const size_t " + call[2] + rb" = [^;]+;\n")
-    one(code, rb"^static uint8_t " + call[1] + rb"\(size_t nl_local_\d+\)\n\{")
+               rb" = (nl_fn_\d+)\((nl_(?:local_|actual_\d+_)\d+)\);\n")
+    ctor = one(code, rb"^    nl_type_\d+ nl_local_\d+ = (?:\{[^\n]*\}|nl_product_\d+);\n")
+    arg = one(code, rb"^    const size_t " + call[2] + rb" = ([^;]+);\n")
+    if call[2].startswith(b"nl_actual_"):
+        source = one(code, rb"^    const size_t " + arg[1] + rb" = \(\(size_t\)UINTMAX_C\(\d+\)\);\n")
+        assert ctor.end() < source.start() < arg.start()
+    one(code, rb"^static uint8_t " + call[1] + rb"\((?:const )?size_t nl_local_\d+\)\n\{")
     assert ctor.end() < arg.start() < call.start() < binding.start()
     return observe(code, field, selector_binding)
 

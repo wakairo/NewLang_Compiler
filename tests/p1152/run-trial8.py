@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+import runpy
 import tempfile
 
 p = Path(__file__).resolve().parent
@@ -144,8 +145,14 @@ for name, expected in {**layers["controls"], **layers["negative"]}.items():
         assert not result.stdout
     else:
         assert not result.stderr
-        baseline = (p / "evidence" / (name + "-golden.c17")).read_bytes()
-        assert result.stdout == baseline, "old control generated C changed"
+        if name == "80-known-condition":
+            observe = runpy.run_path(str(p.parent / "p2177/if_coverage.py"))["observe"]
+            for host in dict.fromkeys((gcc, clang)):
+                with tempfile.TemporaryDirectory() as observations:
+                    assert observe("p1152", source, Path(observations), compiler, host, sanitizer)
+        else:
+            baseline = (p / "evidence" / (name + "-golden.c17")).read_bytes()
+            assert result.stdout == baseline, "unmigrated control generated C changed"
     named(source, name, expected.get("named", expected["emit"]), result.stdout)
 print("C228 finite source/current/raw-passive/native/negative/no-clobber PASS", native,
       "native observations; sanitizer=" + sanitizer)

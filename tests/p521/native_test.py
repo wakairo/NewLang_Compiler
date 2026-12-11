@@ -8,6 +8,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import call_operand, record_declaration, value_branches
+
 
 def run(args):
     return subprocess.run(args, capture_output=True, text=True, check=False)
@@ -27,7 +30,7 @@ def observe(text, oracle, fields):
     need(len(calls) == 1, 'not one actual runtime relay call')
     call, fn, actual = calls[0].groups()
     expected = oracle['forwarded']
-    definition = re.search(rf'static uint8_t {fn}\(uint8_t (nl_local_\d+)\)\n\{{', text)
+    definition = re.search(rf'static uint8_t {fn}\((?:const )?uint8_t (nl_local_\d+)\)\n\{{', text)
     need(definition, 'missing genuine typed callee definition')
     text = text.replace(definition[0], definition[0] + '\n    ++p521_calls;')
     text = text.replace(calls[0][0], calls[0][0] + f'\n    if ({call} != {expected} || p521_calls != 1) abort();')
@@ -41,26 +44,34 @@ def observe(text, oracle, fields):
     root = f"nl_local_{e['original_symbol']}"
     selected = f"nl_local_{e['selected_symbol']}"
     ref = f"nl_local_{e['ref_symbol']}"
-    need(actual == selected, 'actual is not source-selected runtime carrier')
-    source_root = re.search(rf'(nl_type_\d+) {root} = \{{ .f0 = 37, .f1 = 211, \}};', text)
+    need(call_operand(text[:text.index(calls[0][0])], actual) == selected,
+         'actual is not source-selected runtime carrier')
+    source_root = re.search(record_declaration(e['original_symbol']), text)
     need(source_root, 'missing ORIGINAL pre-IF Pair')
-    choice = re.search(rf'const uint8_t {selected} = \([^\n]* \? 108 : 173\);', text)
+    branch = None
+    if 'nl_if_value_' in text:
+        choice, branch, swapped = value_branches(text, selected, ('108', '173'))
+    else:
+        choice = re.search(rf'const uint8_t {selected} = \([^\n]* \? 108 : 173\);', text)
     need(choice and text.index(source_root[0]) < text.index(choice[0]) < text.index(calls[0][0]), 'wrong choice/call/root order')
-    text = text.replace(source_root[0], source_root[0] + f'\n    const void *const p521_root = &{root};\n    uint8_t *const p521_left = &{root}.f0;\n    uint8_t *const p521_right = &{root}.f1;')
+    text = text.replace(source_root[0], source_root[0] + f'\n    const void *const p521_root = &{root};\n    uint8_t *const p521_left = &{root}.f0;\n    uint8_t *const p521_right = &{root}.f1;\n    if (*p521_left != 37 || *p521_right != 211) abort();')
     text = text.replace(choice[0], choice[0] + f'\n    if ({selected} != {expected}) abort();')
     pointer = f'uint8_t *const {ref} = &{root}.f0;'
     need(pointer in text, 'missing original scoped ref')
     text = text.replace(pointer, pointer + f'\n        if ({ref} != p521_left || p521_root != &{root} || *{ref} != 37) abort();')
-    write = f'*{ref} = {forwarded};'
-    need(write in text, 'call result not used by physical write')
-    text = text.replace(write, write + f'\n        if ({root}.f0 != {expected} || {root}.f1 != 211 || p521_right != &{root}.f1) abort();')
+    store = re.search(rf'\*{ref} = ([^;]+);', text)
+    need(store and call_operand(text[:store.start()], store[1]) == forwarded,
+         'call result not used by physical write')
+    text = text.replace(store[0], store[0] + f'\n        if ({root}.f0 != {expected} || {root}.f1 != 211 || p521_right != &{root}.f1) abort();')
     for key, value in [('old',37),('after',expected),('sibling',211)]:
         variable = f"nl_local_{e[key+'_symbol']}"
         binding = re.search(rf'const uint8_t {variable} = [^;]+;', text)
         need(binding, f'missing {key} observation')
         text = text.replace(binding[0], binding[0] + f'\n    if ({variable} != {value}) abort();')
     return text, {'return':f'return {definition[1]};', 'choice':choice[0], 'pointer':pointer,
-                  'root':root, 'root_decl':source_root[0], 'root_type':source_root[1], 'ref':ref, 'write':write}
+                  'root':root, 'root_decl':source_root[0], 'root_type':source_root[0].split()[0],
+                  'ref':ref, 'write':store[0], 'arm_swap':(branch[0], swapped) if branch
+                  else ('? 108 : 173', '? 173 : 108')}
 
 
 def execute(root, cc, stem, text, expected, sanitizer):
@@ -121,7 +132,7 @@ def main():
                 mutants['wrong_callee']=observed.replace(sites['return'],'return 0;')
                 if sites.get('choice'):
                     mutants['wrong_condition']=observed.replace('nl_local_1 == nl_local_2','nl_local_1 != nl_local_2')
-                    mutants['wrong_arm']=observed.replace('? 108 : 173','? 173 : 108')
+                    mutants['wrong_arm']=observed.replace(*sites['arm_swap'], 1)
                     mutants['wrong_field']=observed.replace(sites['pointer'],sites['pointer'].replace('.f0','.f1'))
                     mutants['wrong_root']=observed.replace(sites['root_decl'],sites['root_decl']+f"\n    {sites['root_type']} p521_other = {sites['root']};").replace(sites['pointer'],sites['pointer'].replace(sites['root']+'.f0','p521_other.f0'))
                     mutants['wrong_sibling']=observed.replace(sites['write'],sites['write']+f"\n        {sites['root']}.f1 = 0;")

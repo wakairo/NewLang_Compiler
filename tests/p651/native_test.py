@@ -3,9 +3,13 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import loan_result_binding, record_declaration
 
 
 def run(cmd):
@@ -36,12 +40,11 @@ def observe(text, data, oracle):
     watched = text.replace('#include <stdint.h>', '#include <stdint.h>\n#include <stdlib.h>', 1)
     roots = data['roots']
     state = [list(x) for x in oracle['initial_pairs']]
-    require(len(re.findall(r'\*nl_local_\d+ = nl_local_\d+;', text)) == 2, 'not two actual writes')
+    require(len(re.findall(r'\*nl_local_\d+ = nl_(?:local|incoming)_\d+;', text)) == 2, 'not two actual writes')
     require(f"if (nl_local_{data['condition_symbol']})" in text, 'actual branch missing')
     for k, row in enumerate(roots):
         var = f"nl_local_{row['symbol']}"
-        pattern = rf'nl_type_\d+ {var} = \{{ .f0 = {state[k][0]}, .f1 = {state[k][1]}, \}};'
-        ctor = re.search(pattern, text)
+        ctor = re.search(record_declaration(row['symbol']), text)
         require(ctor is not None, 'original constructor missing')
         addresses = (f'\n    const void *const p651_root_{k} = &{var};'
                      f'\n    const volatile uint8_t *const p651_left_{k} = &{var}.f0;'
@@ -63,7 +66,7 @@ def observe(text, data, oracle):
         ref = f"nl_local_{row['ref_symbol']}"
         pointer = f'uint8_t *const {ref} = &{var}.f0;'
         old = re.search(rf'const uint8_t (nl_replace_old_\d+) = \*{ref};', text)
-        write = re.search(rf'\*{ref} = (nl_local_\d+);', text)
+        write = re.search(rf'\*{ref} = (nl_(?:local|incoming)_\d+);', text)
         require(pointer in text and old and write, 'source write path absent')
         watched = watched.replace(pointer, pointer + f'\n        if ({ref} != p651_left_{k}) exit(91);', 1)
         old_condition = f"{old[1]} != {oracle['old_copy_values'][k]}"
@@ -71,8 +74,7 @@ def observe(text, data, oracle):
         first_bad = first_bad or old_condition
         state[k][0] = oracle['final_pairs'][k][0]
         watched = watched.replace(write[0], write[0] + f'\n        if ({check_state()}) exit(91);', 1)
-        forwarding = f"const uint8_t nl_local_{row['old_symbol']} = nl_loan_result_{row['scope']};"
-        require(forwarding in text, 'lost original old result')
+        forwarding = loan_result_binding(text, row['old_symbol'], old[1])
         watched = watched.replace(forwarding, forwarding + f"\n    if (nl_local_{row['old_symbol']} != {oracle['old_copy_values'][k]}) exit(91);", 1)
         for j, symbol in enumerate(row['read_symbols']):
             read = f'const uint8_t nl_local_{symbol} = {var}.f{j};'
@@ -87,6 +89,7 @@ def main():
     compiler, gate, rollback, cc, directory, sanitizer = sys.argv[1:]
     root = Path(directory)
     manifest = json.loads((root / 'freeze.json').read_text())
+    current = runpy.run_path(str(root.parent / "p2177/if_coverage.py"))["observe"]
     for name, digest in manifest['source_sha256'].items():
         require(hashlib.sha256((root/name).read_bytes()).hexdigest() == digest, 'source freeze changed')
     with tempfile.TemporaryDirectory(prefix='p651-native-') as tmp:
@@ -116,6 +119,8 @@ def main():
                               'public_readback': data, 'private_mutants': guards,
                               'native': outcomes, 'synthetic_wrong_observer': synthetic, 'sanitizer': sanitizer}))
         for name, code in [('two_if_unsupported.nl', 4), ('extra_arm_local.nl', 4), ('wrong_quantity.nl', 3)]:
+            if code == 4 and current("p651", root / name, folder, compiler, cc, sanitizer):
+                continue
             source = str(root/name)
             checked, emitted = run([compiler, '--check', source]), run([compiler, source])
             diagnostic = 'USIZE-LESS-THAN-TYPE' if code == 3 else 'V1-BACKEND-UNSUPPORTED'

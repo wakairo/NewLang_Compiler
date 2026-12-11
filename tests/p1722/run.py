@@ -35,8 +35,8 @@ def one(code, pattern):
 
 
 def observe(code, field,
-            selection=rb"^    const uint8_t (nl_local_\d+) = \(nl_local_\d+ \? \d+ : \d+\);\n"):
-    ctor = one(code, rb"^    nl_type_\d+ (nl_local_\d+) = \{[^\n]*\};\n")
+            selection=rb"^    const uint8_t (nl_local_\d+) = (?:\(nl_local_\d+ \? \d+ : \d+\)|nl_if_value_\d+_\d+);\n"):
+    ctor = one(code, rb"^    nl_type_\d+ (nl_local_\d+) = (?:\{[^\n]*\}|nl_product_\d+);\n")
     root = ctor[1]
     target = root + rb"\.f" + field
     sibling = root + rb"\.f" + (b"1" if field == b"0" else b"0")
@@ -45,8 +45,10 @@ def observe(code, field,
     loan = one(code, rb"^        uint8_t \*const (nl_local_\d+) = &" + target + rb";\n")
     writer = loan[1]
     old_load = one(code, rb"^        const uint8_t (nl_replace_old_\d+) = \*" + writer + rb";\n")
-    store = one(code, rb"^        \*" + writer + rb" = " + select[1] + rb";\n")
-    one(code, rb"^        \*" + writer + rb" = [^;]+;\n")
+    store = one(code, rb"^        \*" + writer + rb" = (nl_(?:local|incoming)_\d+);\n")
+    if store[1] != select[1]:
+        operand = one(code, rb"^        const uint8_t " + store[1] + rb" = " + select[1] + rb";\n")
+        assert loan.start() < operand.start() < store.start()
     forward = one(code, rb"^        (nl_loan_result_\d+) = " + old_load[1] + rb";\n")
     old = one(code, rb"^    const uint8_t (nl_local_\d+) = " + forward[1] + rb";\n")
     updated = one(code, rb"^    const uint8_t (nl_local_\d+) = " + target + rb";\n")
@@ -77,11 +79,19 @@ def verify(cli, fixtures, raw, positives=admitted, negatives=refused,
            observe_case=observe):
     hosts = (shutil.which("gcc"), shutil.which("clang-23") or shutil.which("clang"))
     assert all(hosts)
+    coverage = runpy.run_path(str(here.parent / "p2177/if_coverage.py"))
+    group = fixtures.resolve().parent.name
     for name in (*positives, *negatives):
         work = raw / name
         work.mkdir()
         src = fixtures / (name + ".nl")
         check_status, emit_status, diagnostic = negatives.get(name, (0, 0, b""))
+        if emit_status == 4 and name in coverage["ROWS"].get(group, {}):
+            for label, host in zip(("gcc", "clang"), hosts):
+                directory = work / label
+                directory.mkdir()
+                assert coverage["observe"](group, src, directory, cli, host, "none")
+            continue
         check = run(work, "check", [cli, "--check", src], check_status)
         assert not check.stdout
         if check_status:

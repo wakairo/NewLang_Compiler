@@ -7,6 +7,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import call_operand, record_declaration
+
 compiler, probe, cc, sanitizer, directory, mode = sys.argv[1:]
 root = Path(directory)
 frozen = json.loads((root / 'freeze.json').read_text())
@@ -63,19 +66,23 @@ def passive(text, v, o):
     owner_open, owner_close = function_body(entries[0].group(1))
     # These frozen source entry bodies have no terminating edge. Callee
     # RETURN belongs to another function, never to this owning scope.
-    assert not re.search(r'\breturn\b', text[owner_open + 1:owner_close])
+    body = text[owner_open + 1:owner_close]
+    epilogue = re.search(r'    return;\n\Z', body)
+    final_position = owner_open + 1 + epilogue.start() if epilogue else owner_close
+    assert not re.search(r'\breturn\b', text[owner_open + 1:final_position])
     edits[owner_open + 1] = '\n    watch_calls=watch_stores=watch_continued=watch_checked=0;'
     for b, values in initial.items():
-        ctor = one(rf'(?:const )?nl_type_\d+ nl_local_{b} = \{{[^;]+;')
+        ctor = one(record_declaration(b))
         assert owner_open < ctor.start() < ctor.end() < owner_close
         after(ctor, ''.join(f'\n    watch_{b}_{i}=&nl_local_{b}.f{i};'
                             for i in range(2)) + '\n    if (' +
               ' || '.join(f'*watch_{b}_{i}!={value}'
                           for i, value in enumerate(values)) + ') exit(91);')
     ref, incoming, function = v['ref_formal'], v['value_formal'], v['function']
-    entry = one(rf'static void nl_fn_{function}\(uint8_t \*nl_local_{ref}, uint8_t nl_local_{incoming}\)\n\{{')
+    entry = one(rf'static void nl_fn_{function}\(uint8_t \*(?:const )?nl_local_{ref}, (?:const )?uint8_t nl_local_{incoming}\)\n\{{')
     after(entry, f'\n    ++watch_calls; if (nl_local_{ref} != watch_{base}_{index} || nl_local_{incoming}!={o["incoming"]} || {states(initial)}) exit(91);')
-    actual = one(rf'nl_fn_{function}\(nl_local_{v["caller_ref"]}, [^;]+;')
+    actual = one(rf'nl_fn_{function}\((nl_(?:actual_\d+_0|local_\d+)), [^;]+;')
+    assert call_operand(text[:actual.start()], actual[1]) == f'nl_local_{v["caller_ref"]}'
     assert owner_open < actual.start() < actual.end() < owner_close
     after(actual, f'\n    ++watch_continued; if (watch_calls!=1 || *watch_{base}_{index}!={o["runtime_field"]} || *watch_{base}_{1-index}!={o["sibling"]}) exit(91);')
     event = v['streams'][v['normal']][0]
@@ -94,8 +101,8 @@ def passive(text, v, o):
     selected = (o['truth'] and o['normal_arm'] == 0) or (not o['truth'] and o['normal_arm'] == 1)
     # Dereference originals only before the owning block ends. Clear every
     # address before return; wrapper main retains only scalar observations.
-    edits[owner_close] = f'    if (watch_calls!=1 || watch_continued!=1 || watch_stores!={int(selected)} || {states(final)}) exit(91);\n    watch_checked=1;\n'
-    edits[owner_close] += ''.join(f'    watch_{b}_{i}=NULL;\n'
+    edits[final_position] = f'    if (watch_calls!=1 || watch_continued!=1 || watch_stores!={int(selected)} || {states(final)}) exit(91);\n    watch_checked=1;\n'
+    edits[final_position] += ''.join(f'    watch_{b}_{i}=NULL;\n'
                                   for b in initial for i in range(2))
     end = one(r'    return 0;\n}')
     assert main_open < end.start() < main_close

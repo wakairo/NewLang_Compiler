@@ -14,6 +14,9 @@ cli, cc, sanitizer = sys.argv[1:]
 cli = Path(cli).resolve()
 data = Path(__file__).resolve().parents[1] / "p1045"
 repo = data.parents[1]
+sys.path.insert(0, str(repo / "tests/support"))
+from c17_native_observation import check_preserved_behavior
+
 oracle = json.loads((data / "native-oracle-v1.json").read_bytes())
 old = json.loads((data / "old-C-identity-v1.json").read_bytes())
 sha = lambda b: hashlib.sha256(b).hexdigest()
@@ -160,6 +163,6 @@ with tempfile.TemporaryDirectory(prefix="p1045-") as directory:
         source = repo / relative
         assert sha(source.read_bytes()) == expected["source_SHA256"]
         result = invoke("old-C-" + relative.replace("/", "_"), [cli, source]); ok(result)
-        assert sha(result.stdout) == expected["C_SHA256"], relative
-    print("P1045 original unchanged C byte identities PASS", len(old["sources"]), flush=True)
+        check_preserved_behavior(source, expected["C_SHA256"], result.stdout, cc, sanitizer)
+    print("P1045 preserved behavior and historical C controls PASS", len(old["sources"]), flush=True)
 print("P1045 C137 bounded current/C17/two-original-T-H/guest0-1-2/OOM/negative/named PASS; legacy history is opt-in", flush=True)

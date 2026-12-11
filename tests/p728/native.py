@@ -6,6 +6,9 @@ import re
 import runpy
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import call_operand, comparison_headers, record_declaration
 import tempfile
 
 
@@ -45,17 +48,22 @@ def passive(text, v, o):
                            for i, value in enumerate(pair))
 
     for b, pair in initial.items():
-        ctor = one(rf'(?:const )?nl_type_\d+ nl_local_{b} = \{{[^;]+;')
+        ctor = one(record_declaration(b))
         after(ctor, ''.join(f'\n    observer_{b}_{i} = &nl_local_{b}.f{i};'
                             for i in range(2)) + '\n    if (' +
               ' || '.join(f'*observer_{b}_{i} != {x}' for i, x in enumerate(pair)) + ') exit(91);')
     ref, value, function = v['ref_formal'], v['value_formal'], v['function']
-    entry = one(rf'static void nl_fn_{function}\(uint8_t \*nl_local_{ref}, uint8_t nl_local_{value}\)\n\{{')
+    entry = one(rf'static void nl_fn_{function}\(uint8_t \*(?:const )?nl_local_{ref}, (?:const )?uint8_t nl_local_{value}\)\n\{{')
     after(entry, f'\n    ++observer_calls;\n    if (observer_phase != 1 || nl_local_{ref} != observer_{base}_{index} || {state(initial)}) exit(91);')
-    actual = one(rf'nl_fn_{function}\(nl_local_{v["caller_ref"]}, [^;]+;')
+    actual = one(rf'nl_fn_{function}\((nl_(?:actual_\d+_0|local_\d+)), [^;]+;'
+        )
+    require(call_operand(text[:actual.start()], actual[1]) ==
+            f'nl_local_{v["caller_ref"]}', 'the call receives the original scoped ref')
     additions[actual.start()] = 'observer_phase=1;\n        '
     after(actual, f'\n        if (observer_calls != 1 || observer_phase != {2 if o["terminal"] else 3} || {state({base:expected, receiver:archive})}) exit(91);\n        observer_phase=4;')
-    header = one(r'if \(\(nl_less_left_\d+ < nl_less_right_\d+\)\) \{')
+    headers = list(comparison_headers(text))
+    require(len(headers) == 1, 'one IF fed by an evaluated comparison')
+    header, _, _ = headers[0]
     split = text.index('    } else {', header.end())
     end = text.index('\n    }\n', split) + len('\n    }')
     bounds = [(header.end(), split), (split + len('    } else {'), end)]
@@ -96,6 +104,8 @@ def passive(text, v, o):
     # Clear observer pointers while their caller locals are still live.
     caller_start = min(m.start() for m in re.finditer(r'nl_type_\d+ nl_local_\d+ =', text))
     caller_end = text.index('\n}\n', caller_start)
+    if text[:caller_end].endswith('\n    return;'):
+        caller_end -= len('    return;')
     additions[caller_end] = '\n    if (observer_phase != 5) exit(91);\n    observer_phase=6;'+''.join(f'\n    observer_{b}_{i}=0;' for b in initial for i in range(2))
     for pos in sorted(additions, reverse=True):
         text = text[:pos] + additions[pos] + text[pos:]

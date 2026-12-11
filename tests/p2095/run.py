@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 test_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(test_dir.parent / "p2143"))
 from field_branches import passive, require, run
+from c17_native_observation import CALL_OPERAND, source_expression
 named_condition = (
     "    let short = too_short(remaining, width);\n"
     "    let decision = short;\n"
@@ -27,14 +28,15 @@ write = "loan_write(destination@mode) { |slot| replace(slot, u8(173)) }"
 
 def comparison_observer(code, remaining, direct):
     calls = list(re.finditer(
-        r"const _Bool (nl_call_\d+) = nl_fn_\d+\((nl_local_\d+), (nl_local_\d+)\);",
+        rf"const _Bool (nl_call_\d+) = nl_fn_\d+\(({CALL_OPERAND}), ({CALL_OPERAND})\);",
         code,
     ))
     require(len(calls) == 1, "one real two-argument Bool call")
     call = calls[0]
     result, first, second = call.groups()
-    require(re.search(rf"const size_t {first} = \(nl_local_\d+ - nl_local_\d+\);",
-                      code[:call.start()]), "first actual is the evaluated residual")
+    require(re.fullmatch(r"\(?nl_local_\d+ - nl_local_\d+\)?",
+                         source_expression(code[:call.start()], first)),
+            "first actual is the evaluated residual")
     condition = result
     if not direct:
         copies = re.search(

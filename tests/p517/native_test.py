@@ -3,9 +3,13 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import observe_field_selection
 
 
 def run(args):
@@ -102,6 +106,7 @@ def main():
     compiler, probe, gate, old_gate, cc, directory, sanitizer = sys.argv[1:]
     root = Path(directory)
     manifest = json.loads((root / "frozen.json").read_text())
+    current = runpy.run_path(str(root.parent / "p2177/if_coverage.py"))["observe"]
     errors = {'r516_reject_arm.nl': ('semantic', 'V1-U8-LITERAL-RANGE')}
     with tempfile.TemporaryDirectory(prefix='p517-native-') as tmp:
         folder = Path(tmp)
@@ -121,7 +126,8 @@ def main():
                 poison = run([gate, str(file)])
                 require(poison.returncode == 0 and 'worlds=UNCHANGED driver_allocations=0' in poison.stdout,
                         f'private gate failure {poison}')
-                observed, mutants = observe(emitted.stdout, evidence, oracle)
+                observer = observe_field_selection if "nl_if_value_" in emitted.stdout else observe
+                observed, mutants = observer(emitted.stdout, evidence, oracle)
                 native = {'plain': execute(folder, cc, name+'plain', emitted.stdout, 0, sanitizer),
                           'observed': execute(folder, cc, name+'observed', observed, 0, sanitizer)}
                 for label, mutated in mutants.items():
@@ -138,6 +144,8 @@ def main():
                 require(all(x.returncode == 3 and not x.stdout and f'error({category})[{code}]' in x.stderr
                             for x in (check, emitted)), f'wrong first refusal {check} {emitted}')
                 print(json.dumps(dict(source=name, check=3, diagnostic=check.stderr.strip(), rollback=rollback.stdout.strip())))
+            elif current("p517", file, folder, compiler, cc, sanitizer):
+                continue
             else:
                 require(check.returncode == 0 and not check.stderr and not check.stdout and
                         emitted.returncode == 4 and not emitted.stdout and 'V1-BACKEND-UNSUPPORTED' in emitted.stderr,

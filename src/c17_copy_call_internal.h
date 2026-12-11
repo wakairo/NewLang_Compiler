@@ -349,12 +349,28 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
     for (NLCheckedNodeId id = root->first_item; id;) {
         const NLCheckedNodeView *item = nl_checked_node_view(f, id);
         if (terminates || !item || ++seen > root->item_count ||
-            seen > nl_checked_node_count(f) || !item->initializer ||
-            item->initializer >= id ||
+            seen > nl_checked_node_count(f) ||
             (item->next_item && item->next_item <= id))
             return false;
+        const bool block_item = item->kind == NL_CHECKED_BLOCK;
         const NLCheckedNodeId init = item->initializer;
-        if (item->kind == NL_CHECKED_RETURN) {
+        if (!block_item && (!init || init >= id))
+            return false;
+        const NLCheckedNodeView *value =
+            block_item ? item : nl_checked_node_view(f, init);
+        if (!value)
+            return false;
+        if (block_item || (item->kind == NL_CHECKED_STATEMENT &&
+                           value->kind == NL_CHECKED_BLOCK)) {
+            const size_t visible = plan->visible_count;
+            if (!plan->world_sealed ||
+                (!value->terminates && value->type != plan->unit) ||
+                depth >= NL_SEMANTIC_MAX_DEPTH ||
+                !copy_call_block(plan, frame, value, depth + 1))
+                return false;
+            plan->visible_count = visible;
+            terminates = value->terminates;
+        } else if (item->kind == NL_CHECKED_RETURN) {
             if (!copy_call_return(plan, frame, item, depth))
                 return false;
             terminates = true;
@@ -364,7 +380,6 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
                  item->kind != NL_CHECKED_STATEMENT) ||
                 !copy_call_expression(plan, frame, init, depth))
                 return false;
-            const NLCheckedNodeView *value = nl_checked_node_view(f, init);
             terminates = value->terminates;
             if (terminates ? item->kind != NL_CHECKED_STATEMENT
                            : (item->type != plan->unit || item->result_count ||
@@ -1047,6 +1062,9 @@ static bool copy_call_emit_return(FILE *stream, const NLCheckedFragment *f,
     return fputs(";\n", stream) >= 0;
 }
 
+static bool copy_call_emit_block(FILE *, const NLCheckedFragment *,
+                                 const NLCheckedNodeView *, size_t, NLTypeId);
+
 static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
                                  const NLCheckedNodeView *block, size_t depth,
                                  NLTypeId unit)
@@ -1054,8 +1072,15 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
     for (NLCheckedNodeId id = block->first_item; id;) {
         const NLCheckedNodeView *item = nl_checked_node_view(f, id);
         const NLCheckedNodeId init = item->initializer;
-        const NLCheckedNodeView *value = nl_checked_node_view(f, init);
-        if (!copy_call_emit_expression(stream, f, init, depth, unit))
+        const NLCheckedNodeView *value = item->kind == NL_CHECKED_BLOCK
+                                             ? item
+                                             : nl_checked_node_view(f, init);
+        if (value->kind == NL_CHECKED_BLOCK) {
+            if (!v0_indent(stream, depth) || fputs("{\n", stream) < 0 ||
+                !copy_call_emit_block(stream, f, value, depth + 1, unit) ||
+                !v0_indent(stream, depth) || fputs("}\n", stream) < 0)
+                return false;
+        } else if (!copy_call_emit_expression(stream, f, init, depth, unit))
             return false;
         if (item->kind == NL_CHECKED_RETURN)
             return copy_call_emit_return(stream, f, init, depth, unit);
@@ -1094,30 +1119,6 @@ static bool copy_call_emit_block(FILE *stream, const NLCheckedFragment *f,
             copy_call_emit_expression(stream, f, block->tail, depth, unit));
 }
 
-typedef struct {
-    NLCheckedNodeId id;
-    size_t depth;
-    NLTypeId unit;
-    bool result;
-} CopyIfDestination;
-
-static bool copy_call_emit_if_arm(FILE *stream, const NLCheckedIfArmParts *arm,
-                                  size_t index, size_t inside, const void *data)
-{
-    (void)index;
-    const CopyIfDestination *destination = data;
-    if (!copy_call_emit_block(stream, arm->fragment, arm->block, inside,
-                              destination->unit))
-        return false;
-    return !destination->result || arm->root->terminates ||
-           (v0_indent(stream, inside) &&
-            fprintf(stream, "nl_if_value_%zu_%zu = ", destination->depth,
-                    destination->id) >= 0 &&
-            copy_call_emit_value(stream, arm->fragment, arm->block->tail,
-                                 inside) &&
-            fputs(";\n", stream) >= 0);
-}
-
 static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
                                      NLCheckedNodeId id, size_t depth,
                                      NLTypeId unit)
@@ -1136,9 +1137,24 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
         !copy_call_emit_value(stream, f, node->initializer, depth) ||
         fputs(") {\n", stream) < 0)
         return false;
-    const CopyIfDestination destination = {id, depth, unit, result};
-    return c17_emit_if_arms(stream, &parts, depth, false, copy_call_emit_if_arm,
-                            &destination);
+    const size_t inside = depth + 1;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedIfArmParts *arm = &parts.arms[i];
+        if (!copy_call_emit_block(stream, arm->fragment, arm->block, inside,
+                                  unit))
+            return false;
+        if (result && !arm->root->terminates &&
+            (!v0_indent(stream, inside) ||
+             fprintf(stream, "nl_if_value_%zu_%zu = ", depth, id) < 0 ||
+             !copy_call_emit_value(stream, arm->fragment, arm->block->tail,
+                                   inside) ||
+             fputs(";\n", stream) < 0))
+            return false;
+        if (!v0_indent(stream, depth) ||
+            fputs(i == 0 ? "} else {\n" : "}\n", stream) < 0)
+            return false;
+    }
+    return true;
 }
 
 static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
@@ -1398,8 +1414,9 @@ static bool copy_call_prepare(CopyCallPlan *plan,
         !predicate_name(entry, root->name, "main") || entry->body_count != 1)
         return false;
     plan->entry_function = root->function;
-    plan->world_sealed = nl_h_custody_result_world_present(entry, id) &&
-                         nl_h_custody_result_valid(entry, id);
+    plan->world_sealed = nl_h_custody_result_world_present(entry, id);
+    if (plan->world_sealed && !nl_h_custody_result_valid(entry, id))
+        return false;
     if (!copy_call_expression(plan, &frame, id, 0))
         return false;
     if (!plan->uses_product)

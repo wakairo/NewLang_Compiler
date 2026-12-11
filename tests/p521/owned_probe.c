@@ -33,7 +33,7 @@ static bool observe(const char *path)
             printf("IF node=%zu span=%zu-%zu joined=%zu unknown=1 arms=%zu "
                    "backend_selection=%d\n",
                    i, v->span.start_byte, v->span.end_byte, v->results[0].value,
-                   v->normal_arms, v0_renderable_selection(f, i, &p, true));
+                   v->normal_arms, v0_profile_selection(f, i, &p, true));
         }
         if (v->kind == NL_CHECKED_REGISTERED_CALL) {
             const NLCheckedFragment *body = nl_checked_call_body(f, i);

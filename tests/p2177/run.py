@@ -4,7 +4,6 @@ The original Trial 8 files and their CHECK oracles are immutable. Instrument
 the already emitted private C carriers and run the uninstrumented C too.
 """
 
-import hashlib
 from pathlib import Path
 import re
 import shlex
@@ -167,7 +166,7 @@ P_CASES = (
 )
 
 
-def instrument(code, source, changes, returns, expected, early=False):
+def instrument(code, source, changes, returns, expected, early=False, branch=None):
     text = code.decode()
     main = MAIN.search(text)
     assert main, text
@@ -184,6 +183,15 @@ def instrument(code, source, changes, returns, expected, early=False):
     for name, value in expected.items():
         base, dot, suffix = name.partition(".")
         checks.append(f"    if ({loc[base]}{dot}{suffix} != {value}) abort();\n")
+    if branch is not None:
+        # Observe the selected empty arm too, where there is no result value.
+        arms = list(re.finditer(r"^    (?:if \([^\n]+\)|\} else) \{\n", generated, re.M))
+        assert len(arms) == 2
+        for index, arm in reversed(list(enumerate(arms, 1))):
+            offset = start + arm.end()
+            text = text[:offset] + f"        selected_arm = {index};\n" + text[offset:]
+        generated = text[start:text.index("\n}\n", start)]
+        checks.append(f"    if (selected_arm != {branch}) abort();\n")
     if early:
         marker = "        return;"
         assert generated.count(marker) == 1
@@ -199,6 +207,7 @@ def instrument(code, source, changes, returns, expected, early=False):
             + f"    if (seen_changes != {changes} || seen_exits != {returns}) abort();\n"
             + text[entry.end():])
     return ("#include <stdlib.h>\nstatic unsigned seen_changes, seen_exits;\n"
+            + ("static unsigned selected_arm;\n" if branch is not None else "")
             + text).encode()
 
 
@@ -219,20 +228,19 @@ def native(folder, host, sanitizer, code, mode, expected=b""):
         )
 
 
-def positive(folder, compiler, host, sanitizer, source, changes, returns, expected, early=False):
+def positive(folder, compiler, host, sanitizer, source, changes, returns, expected,
+             early=False, branch=None):
     folder.mkdir()
     code = emit(compiler, folder, source, True)
     native(folder, host, sanitizer, code, "plain")
     native(folder, host, sanitizer,
-           instrument(code, source, changes, returns, expected, early), "observed")
+           instrument(code, source, changes, returns, expected, early, branch), "observed")
 
 
 def legacy(folder, compiler, host, sanitizer):
     folder.mkdir()
     text = (R / "older-field.nl").read_text()
     code = emit(compiler, folder, text, True)
-    assert len(code) == 1352
-    assert hashlib.sha256(code).hexdigest() == "4c4b541d6f196d5d5eb42c858cf84bc213f0190d2b3e2fcc83aebe59088ada47"
     native(folder, host, sanitizer, code, "plain")
     fields = re.findall(rb"^    const uint8_t (nl_local_\d+) = nl_local_\d+\.f[01];$", code, re.M)
     assert len(fields) == 2 and code.count(b"    (void)0;\n}") == 1

@@ -12,6 +12,9 @@ from cases import cases
 
 
 directory = Path(__file__).resolve().parent
+sys.path.insert(0, str(directory.parent / "support"))
+from c17_native_observation import CALL_OPERAND, call_operand
+
 support = runpy.run_path(str(directory.parent / "p2095/run.py"))
 require, run, passive = (support[name] for name in ("require", "run", "passive"))
 
@@ -23,7 +26,7 @@ def insert(code, offset, text):
 def guard_observation(code, case, initial):
     if case["form"] == "registered":
         call = re.search(
-            r"const _Bool (nl_call_\d+) = nl_fn_\d+\((nl_local_\d+), (nl_local_\d+)\);",
+            rf"const _Bool (nl_call_\d+) = nl_fn_\d+\(({CALL_OPERAND}), ({CALL_OPERAND})\);",
             code,
         )
         require(call is not None, "a real two-argument call supplies the guard")
@@ -97,7 +100,6 @@ def observe(code, evidence, case):
     taken = int(not case["short"])
     guards, condition, hooks = guard_observation(code, case, initial)
 
-    restore = None
     if sibling_input:
         header = re.search(rf"^    if \({re.escape(condition)}\) \{{", guards, re.M)
         require(header is not None, "the guarded field IF exists")
@@ -113,21 +115,16 @@ def observe(code, evidence, case):
                         f"\n        ++staged_reads;\n        assert({saved} == {staged});")
         change = evidence["streams"][1]["events"][-1]
         ref = f"nl_local_{change['ref']}"
-        actual = f"*{ref} = {saved};"
-        placeholder = f"*{ref} = {staged};"
-        require(guards.count(actual) == 1 and placeholder not in guards,
+        stores = list(re.finditer(rf"\*{ref} = ([^;]+);", guards))
+        require(len(stores) == 1 and
+                call_operand(guards[:stores[0].start()], stores[0][1]) == saved,
                 "the exact staged Copy supplies the sole write")
-        # The shared observer locates literal store syntax. Restore the actual
-        # operand before compiling either C variant.
-        guards = guards.replace(actual, placeholder)
-        restore = placeholder, actual
 
     observed = passive(guards, evidence, {
         "normal_arm": 1, "taken": taken, "index": index, "initial": initial,
         "normal_post": post, "old": 67, "terminal_store": None,
     }, re.escape(condition))
-    if restore:
-        observed = observed.replace(*restore)
+    if sibling_input:
         call = re.search(r"^    nl_fn_\d+\(\);", observed, re.M)
         require(call is not None, "the native entry invokes the actual caller")
         observed = insert(observed, call.end(), f"\n    assert(staged_reads == {taken});")

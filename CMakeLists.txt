@@ -1949,7 +1949,7 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1158_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
     add_test(NAME p1158_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1158/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1158/run-current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1158_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1158-native")

@@ -1,5 +1,7 @@
 """C238 bounded independent source/current/native/no-clobber cohort."""
 from pathlib import Path
+import runpy
+import tempfile
 import hashlib,json,re,subprocess,sys
 
 p=Path(__file__).resolve().parent
@@ -99,7 +101,13 @@ for name,meta in oracle['cases'].items():
     assert not check.stdout and not check.stderr and not emitted.stderr
     assert target.read_bytes()==emitted.stdout
     if cat=='control':
-        assert emitted.stdout==(p/'evidence'/(name+'.c17')).read_bytes()
+        if name == "81-existing-return-control":
+            observe = runpy.run_path(str(p.parent / "p2177/if_coverage.py"))["observe"]
+            for host in dict.fromkeys((gcc, clang)):
+                with tempfile.TemporaryDirectory() as observations:
+                    assert observe("p1169", src, Path(observations), compiler, host, sanitizer)
+        else:
+            assert emitted.stdout==(p/'evidence'/(name+'.c17')).read_bytes()
         continue
     owned=run([probe,src],name+'-current')
     symbols={n:int(s) for n,s in re.findall(r'C238 LOCAL name=(\w+) symbol=(\d+)',owned.stdout.decode())}

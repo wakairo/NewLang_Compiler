@@ -3874,9 +3874,10 @@ static bool if_original_carrier(const NLCheckedFragment *f, NLCheckedNodeId id,
 }
 
 /* The replay has verified the arms, original field, and actual Return. Check
- * each node in the rendering role used by v0_emit_selection and gate_emit_loan.
- * In this profile scalar operands are u8 leaves, even when CHECK can prove
- * the same value through a block. Statement blocks use v0_emit_block. */
+ * each node in the rendering role used by v0_emit_profile_selection and
+ * gate_emit_loan. In this profile scalar operands are u8 leaves, even when
+ * CHECK can prove the same value through a block. Statement blocks use
+ * v0_emit_block. */
 static bool if_return_scalar_emittable(const NLCheckedNodeView *node)
 {
     return node && (node->kind == NL_CHECKED_U8_LITERAL ||
@@ -4259,9 +4260,9 @@ static bool widening_if_scalar_use(const NLCheckedFragment *f,
     return true;
 }
 
-/* Decide whether the byte-compatible renderer can express this IF. The
- * common checked path is responsible for ordinary cases beyond this format. */
-static bool legacy_if_field_format(const NLCheckedIfParts *control)
+/* This independent field profile emits scalar leaves. The ordinary lowering
+ * handles complete checked scalar expressions. */
+static bool profile_if_field_emittable(const NLCheckedIfParts *control)
 {
     for (size_t a = 0; a < 2; ++a) {
         const NLCheckedFragment *arm = control->arms[a].fragment;
@@ -4273,9 +4274,8 @@ static bool legacy_if_field_format(const NLCheckedIfParts *control)
     return true;
 }
 
-static bool v0_renderable_selection(const NLCheckedFragment *f,
-                                    NLCheckedNodeId id, V0Program *p,
-                                    bool binding)
+static bool v0_profile_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 V0Program *p, bool binding)
 {
     NLCheckedIfParts control;
     if (!nl_checked_if_parts(f, id, &control))
@@ -4297,7 +4297,7 @@ static bool v0_renderable_selection(const NLCheckedFragment *f,
     } else if (nl_checked_if_field_view(f, id, &field)) {
         status = nl_checked_if_field_validate(f, id, &field);
         if (status == NL_CHECK_OK && control.choice->normal_arms == 2 &&
-            !legacy_if_field_format(&control))
+            !profile_if_field_emittable(&control))
             return false;
     } else {
         return binding && copy_if_selection(f, id, &control, p);
@@ -4618,7 +4618,7 @@ static bool v0_validate_node(const NLCheckedFragment *fragment,
                boolean_scalar(fragment, id, program) ||
                gate_ptr(fragment, id, program);
     case NL_CHECKED_IF:
-        return v0_renderable_selection(fragment, id, program, false);
+        return v0_profile_selection(fragment, id, program, false);
     case NL_CHECKED_PTR_FROM_REF:
         return gate_ptr(fragment, id, program);
     case NL_CHECKED_REPLACE:
@@ -4651,8 +4651,8 @@ static bool v0_validate_node(const NLCheckedFragment *fragment,
                                           0) ||
                 (receiver->type == program->u8 &&
                  ((initializer->kind == NL_CHECKED_IF &&
-                   v0_renderable_selection(fragment, view->initializer, program,
-                                           true)) ||
+                   v0_profile_selection(fragment, view->initializer, program,
+                                        true)) ||
                   (initializer->kind == NL_CHECKED_LOOP &&
                    linear_break_selection(fragment, view->initializer,
                                           program)) ||
@@ -5216,39 +5216,18 @@ static bool v0_if_inline_value(const NLCheckedNodeView *value)
            (value && value->kind == NL_CHECKED_NUMERIC_CONVERSION);
 }
 
-typedef bool (*C17IfArmEmitter)(FILE *, const NLCheckedIfArmParts *, size_t,
-                                size_t, const void *);
-
-/* Both the regular representation and the old byte-compatible formatting
- * traverse the same original arms and emit exactly one runtime branch. */
-static bool c17_emit_if_arms(FILE *stream, const NLCheckedIfParts *parts,
-                             size_t depth, bool fallthrough,
-                             C17IfArmEmitter emitter, const void *format)
-{
-    for (size_t i = 0; i < 2; ++i) {
-        const size_t inside = depth + (i == 0 || !fallthrough);
-        if (!emitter(stream, &parts->arms[i], i, inside, format))
-            return false;
-        if (!(i == 1 && fallthrough) &&
-            (!v0_indent(stream, depth) ||
-             fputs(i == 0 && !fallthrough ? "} else {\n" : "}\n", stream) < 0))
-            return false;
-    }
-    return true;
-}
-
 typedef struct {
     const NLCheckedFragment *parent;
     NLCheckedNodeId id;
     const char *destination;
     size_t slot;
     bool result, returning, observe;
-} V0IfFormatting;
+} V0ProfileIf;
 
-static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
-                             size_t index, size_t inside, const void *data)
+static bool v0_emit_profile_arm(FILE *stream, const NLCheckedIfArmParts *part,
+                                size_t index, size_t inside,
+                                const V0ProfileIf *format)
 {
-    const V0IfFormatting *format = data;
     const NLCheckedFragment *arm = part->fragment;
     const NLCheckedNodeView *block = part->block;
     for (NLCheckedNodeId item = block->first_item; item;) {
@@ -5305,9 +5284,9 @@ static bool v0_format_if_arm(FILE *stream, const NLCheckedIfArmParts *part,
     return true;
 }
 
-static bool v0_emit_selection(FILE *stream, const NLCheckedFragment *f,
-                              NLCheckedNodeId id, NLSymbolId binding,
-                              bool returning, size_t depth)
+static bool v0_emit_profile_selection(FILE *stream, const NLCheckedFragment *f,
+                                      NLCheckedNodeId id, NLSymbolId binding,
+                                      bool returning, size_t depth)
 {
     NLCheckedIfParts parts;
     if (!nl_checked_if_parts(f, id, &parts))
@@ -5366,11 +5345,17 @@ static bool v0_emit_selection(FILE *stream, const NLCheckedFragment *f,
         !emit_scalar_if_condition(stream, f, test) ||
         fputs(") {\n", stream) < 0)
         return false;
-    const V0IfFormatting format = {f,      id,        destination, slot,
-                                   result, returning, observe};
-    if (!c17_emit_if_arms(stream, &parts, depth, fallthrough, v0_format_if_arm,
-                          &format))
-        return false;
+    const V0ProfileIf format = {f,      id,        destination, slot,
+                                result, returning, observe};
+    for (size_t i = 0; i < 2; ++i) {
+        const size_t inside = depth + (i == 0 || !fallthrough);
+        if (!v0_emit_profile_arm(stream, &parts.arms[i], i, inside, &format))
+            return false;
+        if (!(i == 1 && fallthrough) &&
+            (!v0_indent(stream, depth) ||
+             fputs(i == 0 && !fallthrough ? "} else {\n" : "}\n", stream) < 0))
+            return false;
+    }
     if (!result)
         return true;
     if (direct_binding)
@@ -5821,7 +5806,7 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
                     : emit_quantity_bool(stream, fragment, view)) &&
                fputs(";\n", stream) >= 0;
     case NL_CHECKED_IF:
-        return v0_emit_selection(stream, fragment, id, 0, false, depth);
+        return v0_emit_profile_selection(stream, fragment, id, 0, false, depth);
     case NL_CHECKED_REPLACE:
         return gate_emit_replace(stream, fragment, id, depth, true);
     case NL_CHECKED_LOAN_HEADER:
@@ -5932,8 +5917,9 @@ static bool v0_emit_node(FILE *stream, const NLCheckedFragment *fragment,
         if (v0_unit_loan_binding(fragment, view))
             return gate_emit_loan(stream, fragment, initializer, depth);
         if (initializer->kind == NL_CHECKED_IF)
-            return v0_emit_selection(stream, fragment, view->initializer,
-                                     view->symbol, false, depth);
+            return v0_emit_profile_selection(stream, fragment,
+                                             view->initializer, view->symbol,
+                                             false, depth);
         if (initializer->kind == NL_CHECKED_REPLACE &&
             !gate_emit_replace(stream, fragment, view->initializer, depth,
                                false))
@@ -6133,7 +6119,8 @@ static bool v1_emit_body(FILE *stream, const V0Function *fn)
             const NLCheckedNodeView *returned =
                 nl_checked_node_view(f, v->initializer);
             if (selection && returned->kind == NL_CHECKED_IF) {
-                if (!v0_emit_selection(stream, f, v->initializer, 0, true, 1))
+                if (!v0_emit_profile_selection(stream, f, v->initializer, 0,
+                                               true, 1))
                     return false;
                 i = v->next_item;
                 continue;
@@ -6196,7 +6183,7 @@ static bool v1_emit_body(FILE *stream, const V0Function *fn)
              !v1_emit_scalar(stream, tail) || fputs(");\n", stream) < 0))
             return false;
         if (selection && tail->kind == NL_CHECKED_IF) {
-            if (!v0_emit_selection(stream, f, root->tail, 0, true, 1))
+            if (!v0_emit_profile_selection(stream, f, root->tail, 0, true, 1))
                 return false;
         } else if (tail->kind == NL_CHECKED_REPLACE) {
             if (!gate_emit_replace(stream, f, root->tail, 1, false) ||
@@ -6477,6 +6464,36 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
 }
 
 #include "c17_copy_call_internal.h"
+
+typedef struct {
+    bool selection, product, conversion, specialized;
+} V0ControlProfiles;
+
+/* The legacy consumers have independent loop, array, sum, and scalar
+ * conversion contracts. This identifies those operations in the checked
+ * entry; their own validators still decide if the profiles can emit. */
+static void v0_control_profiles(const NLCheckedFragment *f,
+                                V0ControlProfiles *profiles, size_t depth)
+{
+    if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return;
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedNodeView *node = &f->nodes[i];
+        profiles->selection |= node->kind == NL_CHECKED_IF;
+        profiles->product |=
+            node->field.present ||
+            (node->kind == NL_CHECKED_AGGREGATE &&
+             nl_ordinary_copy_product_type(f->context, node->type));
+        profiles->conversion |= node->kind == NL_CHECKED_NUMERIC_CONVERSION;
+        profiles->specialized |= node->kind == NL_CHECKED_LOOP ||
+                                 node->kind == NL_CHECKED_MATCH ||
+                                 node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR;
+    }
+    for (size_t i = 0; i < f->arm_count; ++i)
+        v0_control_profiles(f->arms[i].artifact, profiles, depth + 1);
+    for (size_t i = 0; i < f->body_count; ++i)
+        v0_control_profiles(f->bodies[i], profiles, depth + 1);
+}
 #include "c17_guarded_usize_internal.h"
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -6728,14 +6745,22 @@ static int compile_v0_to(const char *path, bool check_only,
         }
         goto emit;
     }
-    /* Prepare the complete ordinary graph once. Where a legacy formatter
-     * can reproduce the existing C representation, its stricter shape
-     * checks choose that representation; they cannot deny checked output. */
+    /* A checked ordinary IF has one semantic preflight and one emitter.
+     * It never asks the old profile to provide a second admission. */
     CopyCallPlan copy_calls = {0};
-    const bool ordinary = root_view && root_view->type == program.unit &&
-                          nl_h_custody_result_world_present(entry, root);
-    const bool copy_call_ready =
-        ordinary && copy_call_prepare(&copy_calls, entry);
+    const bool copy_call_ready = copy_call_prepare(&copy_calls, entry);
+    if (copy_call_ready && copy_calls.has_selection && copy_calls.world_sealed)
+        goto copy_call;
+    V0ControlProfiles profiles = {0};
+    v0_control_profiles(entry, &profiles, 0);
+    /* The older unsealed scalar/field frame, the independent conversions,
+     * and the loop/aggregate-specific backends still own their obligations. */
+    const bool dedicated_profile =
+        has_h || profiles.specialized ||
+        (profiles.conversion && !profiles.product) ||
+        !nl_h_custody_result_world_present(entry, root);
+    if (profiles.selection && !dedicated_profile)
+        goto copy_call;
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
      * support does not select a process-entry/result transport contract. */
     if (root_view == NULL || root_view->type != program.unit ||
@@ -6748,9 +6773,6 @@ static int compile_v0_to(const char *path, bool check_only,
                              "stateful Copy proof validation failed", path, 1);
             goto cleanup;
         }
-        if (copy_call_ready && copy_calls.uses_product &&
-            copy_calls.has_selection)
-            goto copy_call;
         char *node_c = NULL;
         size_t node_length = 0;
         const NLCheckStatus array_status =
@@ -6802,8 +6824,7 @@ emit:
     goto cleanup;
 
 copy_call:
-    if (copy_call_ready ||
-        (!ordinary && copy_call_prepare(&copy_calls, entry))) {
+    if (copy_call_ready) {
         result =
             copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
                     fflush(output) == 0

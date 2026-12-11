@@ -6,6 +6,9 @@ from pathlib import Path
 import re
 import runpy
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import CALL_OPERAND, call_operand, comparison_headers
 from tempfile import TemporaryDirectory
 
 
@@ -115,14 +118,13 @@ def native_proof(compiler, probe, cc, sanitizer, path, expected, support):
                 for stream in evidence["streams"][1:]), "actual and replay event order")
     code = emitted.stdout.decode()
     actuals = re.findall(
-        r"const _Bool (nl_call_\d+) = nl_fn_\d+\((nl_local_\d+), (nl_local_\d+)\);", code
+        rf"const _Bool (nl_call_\d+) = nl_fn_\d+\(({CALL_OPERAND}), ({CALL_OPERAND})\);", code
     )
     if expected["comparison"] == "inline":
         require(not actuals, "inline comparison control")
-        condition = re.findall(r"^    if \((\(nl_less_left_\d+ < nl_less_right_\d+\))\) \{$",
-                               code, re.M)
-        require(len(condition) == 1, "one inline comparison IF")
-        condition = condition[0]
+        headers = list(comparison_headers(code))
+        require(len(headers) == 1, "one inline comparison IF")
+        condition = headers[0][0][1]
     else:
         require(len(actuals) == 1, "one actual registered predicate")
         result, remaining, width = actuals[0]
@@ -166,13 +168,10 @@ def native_proof(compiler, probe, cc, sanitizer, path, expected, support):
                 + code[where:])
         if expected["new_value"] != 132:
             ref = evidence["streams"][1]["events"][-1]["ref"]
-            assignment = f"*nl_local_{ref} = {read[1]};"
-            require(code.count(assignment) == 1, "the issued Copy supplies Replace")
-            # The shared passive observer matches literal stores. Its separate
-            # instrumented copy uses the checked value after asserting the
-            # actual Copy, while pristine C preserves the original assignment.
-            code = code.replace(assignment,
-                                f"*nl_local_{ref} = {expected['new_value']};")
+            stores = list(re.finditer(rf"\*nl_local_{ref} = ([^;]+);", code))
+            require(len(stores) == 1 and
+                    call_operand(code[:stores[0].start()], stores[0][1]) == read[1],
+                    "the issued Copy supplies Replace")
     taken = int(expected["remaining"] >= 64)
     observed = support["passive"](code, evidence, {
         "normal_arm": 1, "taken": taken, "index": index, "initial": initial,
