@@ -4,8 +4,22 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 import tempfile
+
+
+def validate_gates(run, require, if_gate, less_gate, source):
+    gates = {}
+    for tag, args, marker in (
+        ("if", [if_gate, "poison", str(source)], "original=PASS worlds=UNCHANGED driver_allocations=0"),
+        ("less", [less_gate, str(source)], "original=PASS snapshot=UNCHANGED"),
+    ):
+        fault = run(args)
+        require(fault.returncode == 0 and not fault.stderr and marker in fault.stdout,
+                f"{tag} source-issued fault/rollback checks failed: {fault}")
+        gates[tag] = fault.stdout.strip()
+    return gates
 
 
 def main():
@@ -65,6 +79,19 @@ def main():
                     value = oracle['result']
                 bindings[symbol] = (kind, value)
             text = emitted.stdout
+            if "nl_if_value_" in text:
+                current = runpy.run_path(str(root.parent / "support" / "c17_native_observation.py"))
+                observed, mutants = current["observe_scalar_selection"](
+                    text, dict(evidence, equal_symbol=evidence["less_symbol"]), bindings, "<", ">")
+                statuses = {key: execute(folder, cc, name + key, code, 0, sanitizer)
+                            for key, code in (("plain", text), ("passive", observed))}
+                synthetic = {key: execute(folder, cc, name + key, code, 91, sanitizer)
+                             for key, code in mutants.items()}
+                gates = validate_gates(run, require, if_gate, less_gate, source)
+                print(json.dumps(dict(source=name, sha256=digest, check=0, c17=0,
+                                      owned=evidence, native=statuses, synthetic=synthetic,
+                                      gates=gates)))
+                continue
             pattern = r'const (size_t|_Bool|uint8_t) (nl_local_(\d+)) = ([^\n;]+);'
             declarations = list(re.finditer(pattern, text))
             by_symbol = {int(m[3]): m for m in declarations}
@@ -100,21 +127,19 @@ def main():
             # Synthetic C controls exercise the observer; they are not NewLang
             # rejections and never replace a real positive native run.
             synthetic = {key: execute(folder, cc, name+key, code, 91, sanitizer) for key, code in variants.items()}
-            gates = {}
-            for tag, args, marker in [('if', [if_gate, 'poison', str(source)], 'original=PASS worlds=UNCHANGED driver_allocations=0'),
-                                      ('less', [less_gate, str(source)], 'original=PASS snapshot=UNCHANGED')]:
-                fault = run(args)
-                require(fault.returncode == 0 and not fault.stderr and marker in fault.stdout, f'{tag} source-issued fault/rollback checks failed: {fault}')
-                gates[tag] = fault.stdout.strip()
+            gates = validate_gates(run, require, if_gate, less_gate, source)
             print(json.dumps(dict(source=name, source_sha256=digest, check=0, c17=0,
                                   c17_sha256=hashlib.sha256(text.encode()).hexdigest(), public=comparison,
                                   if_public=evidence, bindings=bindings, native=statuses, synthetic_native=synthetic,
                                   gates=gates, sanitizer=sanitizer)))
-        # Controls keep their original source and exact C17 output unchanged.
+        current_if = runpy.run_path(str(root.parent / "p2177" / "if_coverage.py"))["observe"]
         baseline = json.loads((root / 'evidence/baseline.json').read_text())
         for name, digest in frozen['controls'].items():
             source = root.parent.parent / name
             require(hashlib.sha256(source.read_bytes()).hexdigest() == digest, 'control source changed')
+            if name == "tests/p508/renamed_true.nl":
+                assert current_if("p508", source, folder, compiler, cc, sanitizer)
+                continue
             check, emitted = run([compiler, '--check', str(source)]), run([compiler, str(source)])
             require(check.returncode == emitted.returncode == 0 and not check.stdout and not check.stderr and
                     not emitted.stderr and hashlib.sha256(emitted.stdout.encode()).hexdigest() == baseline[name]['c17']['stdout_sha256'],

@@ -2,11 +2,15 @@
 
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 
+
+current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                             "p2186" / "current_native.py"))["observe"]
 
 def run(raw, name, command, expected):
     args = list(map(str, command))
@@ -126,12 +130,6 @@ def fixtures(source_dir):
     yield "one-normal-arm", replace_once(both, "reduce(copied / usize(4))", "return spare;")
 
 
-def state(path):
-    stat = path.stat()
-    return (stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size,
-            stat.st_mtime_ns, stat.st_ctime_ns)
-
-
 def scope(cli, source_dir, raw):
     for name, text in fixtures(source_dir):
         work = raw / name
@@ -144,24 +142,10 @@ def scope(cli, source_dir, raw):
             native_case(cli, source, work, ((3,), ()), (True, False),
                         b"2\n11\n", operator=b"%")
             continue
-        check(cli, source, work)
-        diagnostic = b"error(cli)[V1-BACKEND-UNSUPPORTED]:"
-        emitted = run(work, "stdout-c17", [cli, source], 4)
-        assert not emitted.stdout and emitted.stderr.startswith(diagnostic)
-        output = work / "named"
-        output.mkdir()
-        target = output / "keep.c"
-        sentinel = b"/* P1645 existing output. */\nint original;\n"
-        target.write_bytes(sentinel)
-        before = state(target)
-        (work / "named-before.stat").write_text(f"{before}\n", encoding="ascii")
-        named = run(work, "named-c17", [cli, "--emit-c17-to", target, source], 4)
-        assert not named.stdout and named.stderr.startswith(diagnostic)
-        after = state(target)
-        (work / "named-after.stat").write_text(f"{after}\n", encoding="ascii")
-        assert target.read_bytes() == sentinel and before == after
-        assert list(output.iterdir()) == [target]
-        print(f"{name} CHECK=0 C17=4 named output preserved")
+        if name in ("return-arm", "one-normal-arm"):
+            current(cli, work, source, {"small": 11, "large": 12}, returns=1)
+        else:
+            current(cli, work, source, {"lower": 2, "higher": 11})
 
 
 def main():

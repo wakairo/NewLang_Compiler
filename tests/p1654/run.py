@@ -4,11 +4,29 @@ from functools import partial
 from itertools import chain
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 
+
+current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                             "p2186" / "current_native.py"))["observe"]
+CURRENT = {
+    "local-numerator": (11, 19, 0),
+    "mixed-arm-operators": (6, 16, 0),
+    "aliased-remainder": (6, 3, 0),
+    "arm-local-remainder": (6, 3, 0),
+    "aliased-numerator": (15, 11, 0),
+    "arm-local-numerator": (15, 11, 0),
+    "joined-alias": (13, 10, 0),
+    "joined-different-numerator": (13, 10, 0),
+    "joined-arm-local": (13, 10, 0),
+    "joined-extra-root-item": (13, 10, 0),
+    "joined-terminating-first-arm": (97, 10, 1),
+    "joined-call-initializer": (13, 19, 0),
+}
 
 def run(raw, name, command, expected):
     args = list(map(str, command))
@@ -107,32 +125,9 @@ def native(cli, source, raw, *, discard=False, fixed=None, values=None):
     print(f"{raw.name} strict native {first} then {second}; named C17 identical")
 
 
-def state(path):
-    stat = path.stat()
-    return (stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size,
-            stat.st_mtime_ns, stat.st_ctime_ns)
-
-
 def scope(cli, source, raw):
-    diagnostic = b"error(cli)[V1-BACKEND-UNSUPPORTED]:"
-    emitted = run(raw, "stdout-c17", [cli, source], 4)
-    assert not emitted.stdout and emitted.stderr.startswith(diagnostic)
-    named_dir = raw / "named"
-    named_dir.mkdir()
-    target = named_dir / "existing.c"
-    sentinel = b"/* Preserved existing C17 output. */\nint original;\n"
-    target.write_bytes(sentinel)
-    before = state(target)
-    named = run(raw, "named-c17", [cli, "--emit-c17-to", target, source], 4)
-    assert not named.stdout and named.stderr.startswith(diagnostic)
-    after = state(target)
-    (raw / "named-stat.txt").write_text(f"{before}\n{after}\n", encoding="ascii")
-    assert target.read_bytes() == sentinel and before == after
-    absent = named_dir / "absent.c"
-    run(raw, "absent-c17", [cli, "--emit-c17-to", absent, source], 4)
-    assert not absent.exists()
-    assert list(named_dir.iterdir()) == [target]
-    print(f"{raw.name} CHECK=0 C17=4, named output preserved")
+    first, second, returns = CURRENT[raw.name]
+    current(cli, raw, source, {"first": first, "second": second}, returns)
 
 
 def fixtures(selection, discard, local, remainder):

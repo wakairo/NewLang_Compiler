@@ -49,6 +49,8 @@ void __wrap_nl_checked_destroy(NLCheckedFragment *fragment)
     if (changed && fragment == entry) {
         memcpy(changed, &saved, sizeof(saved));
         changed = NULL;
+        assert(nl_h_custody_entry_evidence(fragment) ==
+               NL_ENTRY_EVIDENCE_WORLD);
     }
     __real_nl_checked_destroy(fragment);
 }

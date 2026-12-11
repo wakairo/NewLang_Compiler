@@ -37,6 +37,7 @@ FUNCTION = re.compile(
 LOCAL = re.compile(rb"^    const (?:_Bool|uint8_t|size_t) (nl_local_\d+) = [^;]+;$",
                    re.M)
 RETURN = re.compile(rb"^    return ([^;]+);$", re.M)
+ANY_RETURN = re.compile(rb"^( +)return ([^;]+);$", re.M)
 FORMAL = re.compile(rb"nl_local_\d+")
 
 
@@ -59,11 +60,11 @@ def observe(code, names):
         body = fn[5]
         if c_type != b"void":
             def returned(line):
-                return (b"    const " + c_type + b" observed_result = " + line[1] +
+                return (line[1] + b"const " + c_type + b" observed_result = " + line[2] +
                         b";\n" + print_values(b"return " + name, [b"observed_result"]) +
-                        b"    return observed_result;")
-            body, count = RETURN.subn(returned, body)
-            assert count == 1, body
+                        line[1] + b"return observed_result;")
+            body, count = ANY_RETURN.subn(returned, body)
+            assert count, body
         if name == b"main":
             body = LOCAL.sub(lambda line: line[0] + b"\n" +
                              print_values(b"local", [line[1]]).rstrip(b"\n"), body)

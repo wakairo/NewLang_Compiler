@@ -5,6 +5,7 @@ only reads real returned carriers. Existing field/Array/native tests separately
 check physical state. Historical non-guard digests are kept as evidence.
 """
 from pathlib import Path
+import runpy
 import hashlib
 import json
 import re
@@ -139,10 +140,12 @@ def main():
                               'strict_C17': ['O0', 'O2'],
                               'native': 'existing adapter test' if name == 'five'
                               else ['O0', 'O2'], 'synthetic_refused': refused}))
+        current = runpy.run_path(str(repo / "tests" / "p2186" / "current_native.py"))["observe"]
+        current(compiler, root, repo / "tests" / "p2140" / "terminating-arm.nl",
+                {"observed": 704}, returns=1, hosts=(cc,), sanitizer=sanitizer)
         for source, code, status in [
             (directory / 'range.nl', 'V1-U8-LITERAL-RANGE', 3),
             (directory / 'type_error.nl', 'P3-SINGLE-RESULT-REQUIRED', 3),
-            (repo / 'tests/p2140/terminating-arm.nl', 'V1-BACKEND-UNSUPPORTED', 4),
         ]:
             name = source.stem
             checked = run([compiler, '--check', str(source)])

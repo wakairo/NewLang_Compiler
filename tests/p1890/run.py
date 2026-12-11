@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1882" / "run.py"))
+native_support = runpy.run_path(str(here.parent / "support" / "c17_native_observation.py"))
 run, refusal = support["run"], support["refusal"]
 sources = here / "source"
 
@@ -22,32 +23,45 @@ def observe(raw, original, narrow, widen):
         rb"    return \(\(\3 < \5\) \? ([^;\n]+) : (\d+)\);\n\}$",
         raw, re.M,
     )
-    assert match
-    callee, formal = match[1], match[2]
-    bound, true_value, false_value = match[6], match[7], match[8]
+    if match:
+        callee, formal = match[1], match[2]
+        bound, true_value, false_value = match[6], match[7], match[8]
+    else:
+        match = re.search(
+            rb"^static uint8_t (nl_fn_\d+)\(const size_t (nl_local_\d+)\)\n\{\n"
+            rb"    \(void\)\2;\n    const _Bool (nl_binary_\d+) = "
+            rb"\2 < \(\(size_t\)UINTMAX_C\((\d+)\)\);\n"
+            rb"    uint8_t (nl_if_value_\d+_\d+);\n    if \(\3\) \{\n"
+            rb"        \5 = (\d+);\n    \} else \{\n        \5 = (\d+);\n"
+            rb"    \}\n    return \5;\n\}$", raw, re.M)
+        assert match
+        callee, formal = match[1], match[2]
+        bound, true_value, false_value = match[4], match[6], match[7]
     if narrow:
         assert (bound, true_value, false_value) == (b"256", b"(uint8_t)" + formal, b"203")
     else:
         assert (bound, true_value, false_value) == (b"128", b"0", b"255")
 
     call = re.search(
-        rb"^    const uint8_t (nl_call_\d+) = " + callee + rb"\((nl_local_\d+)\);$",
+        rb"^    const uint8_t (nl_call_\d+) = " + callee +
+        rb"\((nl_(?:local_|actual_\d+_)\d+)\);$",
         raw, re.M,
     )
     assert call
-    actual = re.search(rb"^    const size_t " + call[2] +
+    value = native_support["call_operand"](raw[:call.start()].decode(), call[2].decode()).encode()
+    actual = re.search(rb"^    const size_t " + value +
                        rb" = \(\(size_t\)UINTMAX_C\((\d+)\)\);$", raw, re.M)
     stored = re.search(rb"^    const uint8_t (nl_local_\d+) = " + call[1] + rb";$", raw, re.M)
     assert actual and stored and int(actual[1]) == original
     declaration = rb"const size_t (nl_local_\d+) = \(size_t\)" if widen else rb"const uint8_t (nl_local_\d+) = "
     observed = re.search(rb"^    " + declaration + stored[1] + rb";$", raw, re.M)
-    assert observed and actual.end() < call.start() < stored.start() < observed.start() < match.start()
+    assert observed and actual.end() < call.start() < stored.start() < observed.start()
     limit = re.search(rb"_Static_assert\(SIZE_MAX == UINTMAX_C\((\d+)\)", raw)
     assert limit and int(limit[1]) >= 257
 
     # Vary only the emitted entry's input initializer. The selector, cast and
     # caller remain the ones emitted by the compiler.
-    data = (raw[:actual.start()] + b"    const size_t " + call[2] + b" = driver_input;"
+    data = (raw[:actual.start()] + b"    const size_t " + value + b" = driver_input;"
             + raw[actual.end():observed.end()]
             + b'\n    printf("%ju\\n", (uintmax_t)' + observed[1] + b");"
             + raw[observed.end():])

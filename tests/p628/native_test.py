@@ -128,6 +128,9 @@ def main():
             if name == "tests/p521/direct_pair_true.nl":
                 assert current("p521", source, folder, compiler, cc, sanitizer)
                 continue
+            if name == "tests/p626/fits_true.nl":
+                assert current("p626", source, folder, compiler, cc, sanitizer)
+                continue
             check, emitted = run([compiler, '--check', str(source)]), run([compiler, str(source)])
             require(check.returncode == emitted.returncode == 0 and not check.stdout and not check.stderr and not emitted.stderr and
                     hashlib.sha256(emitted.stdout.encode()).hexdigest() == baseline[name]['c17']['stdout_sha256'], 'old C17 control changed')

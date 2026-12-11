@@ -82,6 +82,48 @@ def value_branches(code, destination, values):
     return selected, block, swapped
 
 
+def observe_scalar_selection(code, evidence, bindings, operator, opposite):
+    """Observe both operand origin and the selected Copy in structured IF C."""
+    by_symbol = {}
+    for local in re.finditer(r"const (size_t|_Bool|uint8_t) (nl_local_(\d+)) = ([^;]+);", code):
+        symbol = int(local[3])
+        assert symbol in bindings and symbol not in by_symbol
+        assert local[1] == {"usize": "size_t", "bool": "_Bool", "u8": "uint8_t"}[bindings[symbol][0]]
+        by_symbol[symbol] = local
+    assert by_symbol.keys() == bindings.keys()
+    test = by_symbol[evidence["equal_symbol"]]
+    left, right = evidence["operand_symbols"]
+    expression = f"nl_local_{left} {operator} nl_local_{right}"
+    binary = re.search(rf"const _Bool {test[4]} = {re.escape(expression)};", code)
+    assert binary and max(by_symbol[left].end(), by_symbol[right].end()) < binary.start() < test.start()
+    operands = [f"nl_local_{symbol}" if symbol else str(value)
+                for symbol, value in zip(evidence["arm_symbols"], evidence["arms"], strict=True)]
+    choice = by_symbol[evidence["selected_symbol"]]
+    _, branch, _ = value_branches(code, choice[2], operands)
+    condition = f"nl_local_{evidence['condition_symbol']}"
+    assert branch[1] == condition
+    copied = by_symbol[evidence["copied_symbol"]]
+    assert copied[4] == choice[2] and choice.end() < copied.start()
+
+    observed = "#include <stdlib.h>\n" + code
+    for key, local in by_symbol.items():
+        statement = local[0]
+        assert observed.count(statement) == 1
+        observed = observed.replace(statement, statement +
+                                    f"\n    if ({local[2]} != {bindings[key][1]}) exit(91);", 1)
+    opposite_value = evidence["arms"][evidence["bool"]]
+    chosen_assignment = f"        {choice[4]} = {operands[0 if evidence['bool'] else 1]};"
+    mutants = {
+        "wrong_comparison": observed.replace(expression, expression.replace(f" {operator} ", f" {opposite} "), 1),
+        "wrong_direction": observed.replace(f"if ({condition})", f"if (!{condition})", 1),
+        "wrong_selected": observed.replace(chosen_assignment,
+                                           f"        {choice[4]} = {opposite_value};", 1),
+        "wrong_copy": observed.replace(copied[0], copied[0].replace(copied[4], "((uint8_t)99)"), 1),
+    }
+    assert all(mutant != observed for mutant in mutants.values())
+    return observed, mutants
+
+
 def observe_field_selection(code, evidence, oracle, operator="=="):
     """Watch actual scalar choice, displacement, original field and Copy."""
     e = evidence

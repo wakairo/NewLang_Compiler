@@ -348,6 +348,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2186_entry_evidence.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry_gate.py"
         "$<TARGET_FILE:p2186_entry_gate>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry.nl")
+    add_test(NAME p2186_ordinary_control.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/ordinary.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2095_scoped_return_predicate.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2095/run.py" "$<TARGET_FILE:newlangc>"
         "$<TARGET_FILE:p718_public_probe>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" trial9)
@@ -668,7 +671,7 @@ include(tests/p1455/CMakeLists.txt)
         add_test(NAME p603_comparison_${group}.unit COMMAND p603_comparison_test ${group})
     endforeach()
     add_test(NAME p603_comparison_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_native_current_v3.py"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/q_current.py" p603
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p603_public_probe>"
         "$<TARGET_FILE:p603_gate_probe>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603" "${NEWLANG_SANITIZER}")
@@ -684,7 +687,7 @@ include(tests/p1455/CMakeLists.txt)
         add_test(NAME p504_equality_${group}.unit COMMAND p504_equality_test ${group})
     endforeach()
     add_test(NAME p504_equality_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1117/legacy_native_current_v2.py" p504
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/q_current.py" p504
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p504_public_probe>"
         "$<TARGET_FILE:p504_gate_probe>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p504" "${NEWLANG_SANITIZER}")
@@ -1374,16 +1377,16 @@ include(tests/p1455/CMakeLists.txt)
             "${CMAKE_CURRENT_SOURCE_DIR}/${p974_source}" "${p974_kind}")
     endforeach()
     add_test(NAME p974_named_charge_precision.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p813/sources/charge_false.nl" 0)
     add_test(NAME p974_named_v0_valid.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p631/same_value_local.nl" 0)
     add_test(NAME p2140_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2140/composed.nl" 0)
     add_test(NAME p2143_incomplete_call_context.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p974/named-v3.py" "$<TARGET_FILE:p974_driver>"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/named_invalid.py" "$<TARGET_FILE:p974_driver>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2143/byte-actual.nl" 0)
     add_executable(p982_probe tests/p982/probe.c)
     target_include_directories(p982_probe PRIVATE tests/support)

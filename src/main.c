@@ -22,6 +22,7 @@
 #include "newlang/usize_addition.h"
 #include "newlang/usize_subtraction.h"
 #include "numeric_conversion_internal.h"
+#include "ordinary_control_internal.h"
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
@@ -6465,35 +6466,6 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
 
 #include "c17_copy_call_internal.h"
 
-typedef struct {
-    bool selection, product, conversion, specialized;
-} V0ControlProfiles;
-
-/* The legacy consumers have independent loop, array, sum, and scalar
- * conversion contracts. This identifies those operations in the checked
- * entry; their own validators still decide if the profiles can emit. */
-static void v0_control_profiles(const NLCheckedFragment *f,
-                                V0ControlProfiles *profiles, size_t depth)
-{
-    if (depth >= NL_SEMANTIC_MAX_DEPTH)
-        return;
-    for (size_t i = 0; i < f->count; ++i) {
-        const NLCheckedNodeView *node = &f->nodes[i];
-        profiles->selection |= node->kind == NL_CHECKED_IF;
-        profiles->product |=
-            node->field.present ||
-            (node->kind == NL_CHECKED_AGGREGATE &&
-             nl_ordinary_copy_product_type(f->context, node->type));
-        profiles->conversion |= node->kind == NL_CHECKED_NUMERIC_CONVERSION;
-        profiles->specialized |= node->kind == NL_CHECKED_LOOP ||
-                                 node->kind == NL_CHECKED_MATCH ||
-                                 node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR;
-    }
-    for (size_t i = 0; i < f->arm_count; ++i)
-        v0_control_profiles(f->arms[i].artifact, profiles, depth + 1);
-    for (size_t i = 0; i < f->body_count; ++i)
-        v0_control_profiles(f->bodies[i], profiles, depth + 1);
-}
 #include "c17_guarded_usize_internal.h"
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -6753,22 +6725,36 @@ static int compile_v0_to(const char *path, bool check_only,
     }
     /* A checked ordinary IF has one semantic preflight and one emitter.
      * It never asks the old profile to provide a second admission. */
+    NLOrdinaryControlProfile profile;
+    const NLCheckStatus profile_status =
+        nl_control_profile(entry, context, &profile);
+    if (profile_status == NL_CHECK_RESOURCE_LIMIT) {
+        result = report_error("V0-C-RESOURCE",
+                              "checked control profile exceeds the depth limit",
+                              path, 1);
+        goto cleanup;
+    }
+    if (profile_status != NL_CHECK_OK)
+        goto invalid_evidence;
+    const bool ordinary_control = root_view &&
+                                  root_view->type == program.unit &&
+                                  nl_control_profile_needs_world(profile);
+    /* Standalone quantity and conversion profiles are separate consumers.
+     * Ordinary product values retain their by-value path whether or not an
+     * IF is present. No product is required for the ordinary control row. */
+    const bool ordinary_values =
+        profile.product_value ||
+        (!profile.selection && !profile.scalar_operation);
     CopyCallPlan copy_calls = {0};
     const CopyCallAdmission admission =
-        copy_call_prepare(&copy_calls, entry, evidence);
+        ordinary_control || ordinary_values
+            ? copy_call_prepare(&copy_calls, entry, evidence, ordinary_control)
+            : COPY_CALL_UNSUPPORTED;
     if (admission == COPY_CALL_INVALID)
         goto invalid_evidence;
     const bool copy_call_ready = admission == COPY_CALL_READY;
-    if (copy_call_ready && copy_calls.has_selection && copy_calls.world_sealed)
-        goto copy_call;
-    V0ControlProfiles profiles = {0};
-    v0_control_profiles(entry, &profiles, 0);
-    /* The older unsealed scalar/field frame, the independent conversions,
-     * and the loop/aggregate-specific backends still own their obligations. */
-    const bool dedicated_profile = has_h || profiles.specialized ||
-                                   (profiles.conversion && !profiles.product) ||
-                                   evidence != NL_ENTRY_EVIDENCE_WORLD;
-    if (profiles.selection && !dedicated_profile)
+    if (ordinary_control || (copy_call_ready && profile.selection &&
+                             evidence == NL_ENTRY_EVIDENCE_WORLD))
         goto copy_call;
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
      * support does not select a process-entry/result transport contract. */

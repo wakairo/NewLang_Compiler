@@ -23,8 +23,8 @@ def observe(code):
     edits = []
     for fn in functions.finditer(code):
         if fn[1] == b"_Bool":
-            parameter = re.fullmatch(rb"_Bool (nl_local_\d+)", fn[2])
-            returned = re.search(rb"^    return (nl_(?:local|call)_\d+);$", fn[3], re.M)
+            parameter = re.fullmatch(rb"(?:const )?_Bool (nl_local_\d+)", fn[2])
+            returned = re.search(rb"^    return (nl_(?:local|call|binary)_\d+);$", fn[3], re.M)
             assert parameter and returned, fn[0]
             edits.append((fn.start(3), b'    printf("actual %u\\n", (unsigned)' + parameter[1] + b');\n'))
             edits.append((fn.start(3) + returned.start(),
@@ -33,7 +33,9 @@ def observe(code):
             names = re.findall(rb"^    const _Bool (nl_(?:local|call)_\d+) = ", fn[3], re.M)
             assert len(names) == 9, fn[0]
             operands = b", ".join(b"(unsigned)" + name for name in names)
-            edits.append((fn.end(3),
+            end = fn[3].rfind(b"    return;\n")
+            position = fn.start(3) + end if end >= 0 else fn.end(3)
+            edits.append((position,
                           b'    printf("caller %u %u %u %u %u %u %u %u %u\\n", ' + operands + b');\n'))
     assert edits
     for position, observation in reversed(edits):
@@ -112,7 +114,14 @@ def main(compiler, host, sanitizer):
         for index, text in enumerate(callers):
             folder = root / f"outside-profile-{index}"
             folder.mkdir()
-            emit(compiler, folder, text, False)
+            if index:
+                emit(compiler, folder, text, False)
+                continue
+            code = emit(compiler, folder, text, True)
+            native(folder, host, sanitizer, code, b"")
+            native(folder, host, sanitizer, observe(code),
+                   b"actual 1\nreturn 0\nactual 0\nreturn 0\n"
+                   b"caller 1 0 0 0 0 0 0 0 1\n")
 
         flags = [] if sanitizer == "none" else [
             "-fno-pie", "-no-pie", f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",

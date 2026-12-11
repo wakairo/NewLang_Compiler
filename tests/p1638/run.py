@@ -1,9 +1,9 @@
 """Check the C17 scope of a quantity IF with one source Return arm."""
 
 import hashlib
-import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -12,6 +12,8 @@ import tempfile
 
 EXPECTED_SOURCE = "a759077a0fbd4bfe316219162de0b51b34c067d0439f9dfaff383d3ce5f33c48"
 SCOPE_SOURCE = "3eb41468d5a3adad6d98571cb2ed1138e73584704ae955d63c131ed8dba3af79"
+current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                             "p2186" / "current_native.py"))["observe"]
 
 
 def run(command, expected, evidence):
@@ -103,42 +105,6 @@ def exercise_native(cli, source, raw, *, early_return):
     print(f"{source.name} C17 GCC/Clang O0/O2 true=12 false=5 PASS")
 
 
-def file_identity(path):
-    info = path.stat()
-    return {
-        "device": info.st_dev,
-        "inode": info.st_ino,
-        "mode": info.st_mode,
-        "size": info.st_size,
-        "mtime_ns": info.st_mtime_ns,
-    }
-
-
-def reject_c17(cli, source, raw):
-    check(cli, source, raw)
-    diagnostic = b"error(cli)[V1-BACKEND-UNSUPPORTED]:"
-    standard = run([cli, source], 4, raw / "stdout-emit")
-    assert not standard.stdout and standard.stderr.startswith(diagnostic)
-
-    output_dir = raw / "named"
-    output_dir.mkdir()
-    target = output_dir / "keep.c"
-    sentinel = b"keep existing C17\n\x00untouched\n"
-    target.write_bytes(sentinel)
-    before = file_identity(target)
-    (raw / "named-before.bin").write_bytes(sentinel)
-    (raw / "named-before.json").write_text(json.dumps(before), encoding="ascii")
-    named = run([cli, "--emit-c17-to", target, source], 4, raw / "named-emit")
-    after = file_identity(target)
-    actual = target.read_bytes()
-    (raw / "named-after.bin").write_bytes(actual)
-    (raw / "named-after.json").write_text(json.dumps(after), encoding="ascii")
-    assert not named.stdout and named.stderr.startswith(diagnostic)
-    assert actual == sentinel and before == after
-    assert list(output_dir.iterdir()) == [target]
-    print(f"{source.name} CHECK=0 C17=4 stdout=0 named=no-clobber PASS")
-
-
 def main():
     cli, evidence_arg, mode, *sources = sys.argv[1:]
     root = Path(evidence_arg)
@@ -157,7 +123,7 @@ def main():
         assert normal.read_bytes() == source_bytes.replace(
             b"        return quotient;\n", b"        quotient\n", 1
         )
-        reject_c17(cli, rejected, raw)
+        current(cli, raw, rejected, {"first": 12, "second": 5}, returns=1)
         control = raw / "normal-if"
         control.mkdir()
         exercise_native(cli, normal, control, early_return=False)

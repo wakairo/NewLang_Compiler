@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 import tempfile
@@ -192,6 +193,15 @@ def main():
         checked = harness.run([cli, "--check", source], expected["gate0Check"], case / "check")
         proof = harness.run([discard_probe, "inspect", source], 0, case / "proof")
         assert proof.stdout.startswith(b"PARSE 0 -\n")
+        if name == "comparison-statement":
+            current = runpy.run_path(str(FIXTURES.parent / "p2186" /
+                                         "current_native.py"))["observe"]
+            assert b"ROOT custody=1 machine=1\n" in proof.stdout
+            current(cli, case, source, {
+                "weight": 101, "permit": 1, "packed_count": 12, "rule": 0,
+                "hold": 0, "leftovers": 10, "audit": 1,
+            }, hosts=cc)
+            continue
         if expected["finalEmit"]:
             diagnostic = REFUSALS[name].encode()
             if expected["gate0Check"]:

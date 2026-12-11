@@ -12,6 +12,7 @@ sys.path.insert(0, str(HERE.parent / "p2143"))
 from scalar_native import positive as trace_native
 SUPPORT = runpy.run_path(str(HERE.parent / "p1875" / "run.py"))
 run, state = SUPPORT["run"], SUPPORT["state"]
+NATIVE = runpy.run_path(str(HERE.parent / "support" / "c17_native_observation.py"))
 OBSERVATIONS = json.loads((HERE / "observations.json").read_bytes())
 CALLS = {
     b"sample_slots": (b"uint8_t", b"size_t"),
@@ -39,16 +40,20 @@ def caller_locals(data, source):
 
     def check_comparison(test, emitted):
         left, operator, right = re.fullmatch(rb"(.+) (==|<) (.+)", test).groups()
-        if operator == b"==":
-            assert emitted == b"(" + operand(left) + b" == " + operand(right) + b")"
-        else:
-            order = re.fullmatch(rb"\((nl_less_left_(\d+)) < (nl_less_right_\2)\)", emitted)
-            assert order
+        if emitted.startswith(b"nl_binary_"):
+            kind, emitted = declarations[emitted]
+            assert kind == b"_Bool"
+        order = re.fullmatch(rb"\((nl_less_left_(\d+)) < (nl_less_right_\2)\)", emitted)
+        if order:
+            assert operator == b"<"
             assert declarations[order[1]] == (b"size_t", operand(left))
             assert declarations[order[3]] == (b"size_t", operand(right))
             left_position = body[1].index(b"const size_t " + order[1] + b" =")
             right_position = body[1].index(b"const size_t " + order[3] + b" =")
             assert left_position < right_position < body[1].index(emitted)
+        else:
+            expression = operand(left) + b" " + operator + b" " + operand(right)
+            assert emitted in (expression, b"(" + expression + b")"), emitted
 
     for (name, init), local in zip(lets, locals_in_order):
         type_name, emitted = declarations[local]
@@ -56,19 +61,33 @@ def caller_locals(data, source):
         call = re.fullmatch(rb"(sample_slots|slots_count|pick_label)\((\w+)\)", init)
         if branch:
             c_if = re.fullmatch(rb"\((.+) \? (\d+) : (\d+)\)", emitted)
-            assert type_name == b"uint8_t" and c_if and c_if.groups()[1:] == branch.groups()[1:]
-            if branch[1] in names:
-                assert c_if[1] == names[branch[1]] and declarations[c_if[1]][0] == b"_Bool"
+            assert type_name == b"uint8_t"
+            if c_if:
+                assert c_if.groups()[1:] == branch.groups()[1:]
+                condition = c_if[1]
             else:
-                check_comparison(branch[1], c_if[1])
+                _, block, _ = NATIVE["value_branches"](
+                    body[1].decode(), local.decode(),
+                    [value.decode() for value in branch.groups()[1:]])
+                condition = block[1].encode()
+            if branch[1] in names:
+                assert condition == names[branch[1]] and declarations[condition][0] == b"_Bool"
+            else:
+                check_comparison(branch[1], condition)
         elif call:
             result, formal = CALLS[call[1]]
             assert type_name == result and emitted.startswith(b"nl_call_")
             staged_type, staged_call = declarations[emitted]
-            target = re.fullmatch(rb"(nl_fn_\d+)\(" + names[call[2]] + rb"\)", staged_call)
+            target = re.fullmatch(rb"(nl_fn_\d+)\((nl_\w+_\d+)\)", staged_call)
             assert staged_type == result and target
+            actual = target[2]
+            if actual.startswith(b"nl_actual_"):
+                assert declarations[actual] == (formal, names[call[2]])
+                assert list(declarations).index(actual) < list(declarations).index(emitted)
+            else:
+                assert actual == names[call[2]]
             assert re.search(rb"^static " + result + b" " + target[1] +
-                             rb"\(" + formal + rb" nl_local_\d+\)$", data, re.M)
+                             rb"\((?:const )?" + formal + rb" nl_local_\d+\)$", data, re.M)
             calls.append(emitted)
         elif init in names:
             assert (type_name, emitted) == (declarations[names[init]][0], names[init])

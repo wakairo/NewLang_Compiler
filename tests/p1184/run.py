@@ -1,5 +1,6 @@
 from pathlib import Path
 import json,re,subprocess,sys
+import runpy
 
 p=Path(__file__).resolve().parent
 compiler,probe,gcc,clang,sanitizer,output=sys.argv[1:]
@@ -104,7 +105,12 @@ for name,meta in oracle['cases'].items():
     (raw/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
     if category=='control':
         assert check.returncode==0 and emitted.returncode==0
-        assert emitted.stdout==(p/'evidence'/(name+'.c17')).read_bytes()
+        if name == "81-pure-control":
+            current = runpy.run_path(str(p.parent / "p2186" / "current_native.py"))["observe"]
+            current(compiler, raw, src, {"before": 53, "boundary": 149, "after": 149},
+                    hosts=tuple(dict.fromkeys((gcc, clang))), sanitizer=sanitizer)
+        else:
+            assert emitted.stdout==(p/'evidence'/(name+'.c17')).read_bytes()
         continue
     if emitted.returncode==0:
         assert check.returncode==0 and 'C245 public-owned=YES private-current=0' in proof.stdout.decode()
