@@ -84,16 +84,12 @@ precision = source.replace(op, "match seen {Some(q)=>{" + op + "},None=>{" + op 
 # No C/executable path: accepted source is intentionally pre-backend unsupported.
 with tempfile.TemporaryDirectory() as directory:
     root = pathlib.Path(directory)
-    supported = {"producer-result-local", "primary", "renamed", "declaration-order", "tail-argument-aliases", "reversed-inner-arms", "reversed-constructor-fields"}
     for name, text in positives.items():
         path = root / (name + ".nl")
         path.write_text(text)
         runs = [subprocess.run([compiler, str(path)], capture_output=True) for _ in range(2)]
         for run in runs:
-            if name in supported:
-                assert run.returncode == 0 and run.stdout and not run.stderr, (name, run.returncode, run.stderr)
-            else:
-                assert run.returncode == 4 and not run.stdout and b"V1-BACKEND-UNSUPPORTED" in run.stderr, (name, run.returncode, run.stderr)
+            assert run.returncode == 0 and run.stdout and not run.stderr, (name, run.returncode, run.stderr)
         assert (runs[0].stdout, runs[0].stderr) == (runs[1].stdout, runs[1].stderr)
         subprocess.run([evidence, "evidence", str(path)], check=True)
     for name, (text, code) in negatives.items():

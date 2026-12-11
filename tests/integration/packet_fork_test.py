@@ -1,4 +1,4 @@
-"""Source-derived original packet proof, not custody or native fork support."""
+"""Two checked terminal arms and shared whole-packet C17 lowering."""
 import hashlib
 import pathlib
 import subprocess
@@ -71,9 +71,9 @@ with tempfile.TemporaryDirectory() as directory:
         path.write_text(text)
         for _ in range(2):
             run = subprocess.run([compiler, str(path)], capture_output=True)
-            assert run.returncode == 4 and not run.stdout and b"V1-BACKEND-UNSUPPORTED" in run.stderr, (name, run.returncode, run.stderr)
+            assert run.returncode == 0 and run.stdout and not run.stderr, (name, run.returncode, run.stderr)
         subprocess.run([evidence, "evidence", str(path)], check=True)
-        print(name, hashlib.sha256(text.encode()).hexdigest(), "semantic+owned PASS; backend unsupported; no C")
+        print(name, hashlib.sha256(text.encode()).hexdigest(), "semantic+owned+C17 PASS")
     for name, text in negatives.items():
         path = root / (name + ".nl")
         path.write_text(text)
@@ -87,4 +87,4 @@ with tempfile.TemporaryDirectory() as directory:
             subprocess.run([evidence, "reject-oom", str(path)], check=True)
         print(name, expected[suffix], "source checking rejects before C; public state unchanged")
     assert all(path.suffix == ".nl" for path in root.iterdir()), "unexpected output artifact"
-print(f"{len(positives)} existing-source qualified positives; {len(negatives)} arm/continuation negatives; no native or custody claim")
+print(f"{len(positives)} C17 positives; {len(negatives)} arm/continuation negatives")

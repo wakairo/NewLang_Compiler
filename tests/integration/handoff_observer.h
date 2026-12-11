@@ -101,6 +101,11 @@ static void binding(size_t frame, size_t symbol, size_t kind, const void *p)
     }
     if (kind == 3) {
         const nl_node_option *v = p;
+        if (active_scope == scopes[3] && link_phase == 5) {
+            /* The producer can retain the actual displaced link as a local. */
+            VERIFY(p != &nodes[0]->f0 && v->tag == 1 && v->ptr == nodes[1]);
+            return;
+        }
         VERIFY(active_scope == 0 && ++copy_bindings <= 3 && p != &nodes[0]->f0);
         if (copy_bindings == 1)
             VERIFY(link_phase == 1 && v->tag == 0 && v->ptr == NULL);

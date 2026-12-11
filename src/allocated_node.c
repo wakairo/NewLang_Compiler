@@ -1,3 +1,4 @@
+#include "fixed_field_internal.h"
 #include "semantic_internal.h"
 #include <stdlib.h>
 #include <string.h>
@@ -119,6 +120,60 @@ NLCheckStatus nl_allocated_registry(NLSemanticContext *c, NLTypeId h,
         *option = sum;
     return s;
 }
+/* Resolve the already registered concrete carrier. This is a source
+ * selection and layout query; eligibility never creates an original. */
+NLTypeId nl_transport_target(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!type || type > c->type_count)
+        return 0;
+    const NLTypeEntry *entry = &c->types[type - 1];
+    const NLTypeId target = entry->live_tail_target ? entry->live_tail_target
+                                                    : entry->one_backing_target;
+    return target && nl_recursive_local_type(c, target) &&
+                   c->types[target - 1].view.field_count == 2
+               ? target
+               : 0;
+}
+
+bool nl_transport_relay_signature(const NLSemanticContext *c,
+                                  const NLTypeId *parameters, size_t count,
+                                  NLTypeId result)
+{
+    return count == 1 && parameters[0] == result &&
+           nl_transport_target(c, result);
+}
+
+/* Select the ordinary two-H unit by the roles of its registered definitions.
+ * This predicate has no authority over a checked call or allocation edge. */
+NLTypeId nl_transport_entry(const NLSemanticContext *c, size_t function)
+{
+    if (!function || function > c->function_count)
+        return 0;
+    const NLFunctionEntry *entry = &c->functions[function - 1];
+    if (entry->count || entry->result != nl_semantic_unit_type(c) ||
+        strcmp(entry->name, "main"))
+        return 0;
+    for (NLTypeId i = 1; i <= c->type_count; ++i)
+        if (nl_ordinary_copy_product_type(c, i))
+            return 0;
+    NLTypeId packet = 0;
+    bool terminal = false;
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *f = &c->functions[i];
+        if (!f->body || f == entry)
+            continue;
+        if (f->owner_producer)
+            packet = f->result;
+        else if (f->owner_receiver)
+            terminal = true;
+        else if (!f->custody_recipient &&
+                 !nl_transport_relay_signature(c, f->parameters, f->count,
+                                               f->result))
+            return 0;
+    }
+    return terminal && nl_transport_target(c, packet) ? packet : 0;
+}
+
 NLCheckStatus nl_allocated_grant(NLSemanticContext *c, NLTypeId option,
                                  bool success, NLCheckedNodeView *event,
                                  NLCheckDiagnostic *diagnostic)

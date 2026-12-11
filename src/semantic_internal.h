@@ -431,6 +431,10 @@ NLCheckStatus nl_sem_check_function_block(NLSemanticContext *,
 /* Private-candidate operations; caller rolls back the entire candidate on
  * failure. */
 NLCheckStatus nl_allocated_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
+NLTypeId nl_transport_target(const NLSemanticContext *, NLTypeId);
+NLTypeId nl_transport_entry(const NLSemanticContext *, size_t);
+bool nl_transport_relay_signature(const NLSemanticContext *, const NLTypeId *,
+                                  size_t, NLTypeId);
 /* Derive a CLOSED prefix from the incoming single live allocated H only.
  * This is a comparison target, never source cleanup or an arm import.
  * Success owns *out; failure leaves output/certificate untouched. */

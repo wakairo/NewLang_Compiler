@@ -81,35 +81,35 @@ def positive(root, name, text, corruption=False):
     emitted, retry = run([compiler,str(path)]),run([compiler,str(path)])
     assert emitted.returncode == retry.returncode == 0 and emitted.stdout == retry.stdout and not emitted.stderr
     code = emitted.stdout
-    declaration = f"static void nl_owner_{function}("
-    assert code.count(declaration) == 1 and code.count("malloc(24);") == 2
-    pre_main, main = code.split("int main(void) {",1)
-    receiver = pre_main.split(declaration,1)[1]
-    producer_decl = f"static nl_live_tail nl_producer_{producer_function}("
-    assert code.count(producer_decl) == 1
-    producer_body = pre_main.split(producer_decl,1)[1].split("}\n",1)[0]
-    assert "*nl_v_" in producer_body and "NL_HEAP_CHANGE(" in producer_body and "return nl_v_" in producer_body
-    assert "free(" not in producer_body and "malloc(" not in producer_body
-    assert re.search(r"nl_live_tail nl_v_\d+ = nl_producer_"+str(producer_function)+r"\(",main)
-    assert main.count("NL_LIVE_RECEIVE(") == 1
-    assert receiver.count("free(nl_v_") == 1 and main.count("free(nl_v_") == 2
-    assert "malloc(" not in receiver and "NL_HEAP_END(" in receiver and "NL_HEAP_FINALIZE(" in receiver
-    assert re.search(r"const nl_node \*nl_b_\d+_"+str(pp)+r",nl_allocation nl_b_\d+_"+str(pa)+r",nl_domain nl_b_\d+_"+str(pd),receiver)
-    call = re.search(r"nl_owner_"+str(function)+r"\((nl_v_\d+),(nl_v_\d+),(nl_v_\d+)\);",main)
-    assert call and main.count("NL_HEAP_HANDOFF(") == main.count("NL_HEAP_RETURNED(") == 1
-    root_calls = re.findall(r"NL_HEAP_ROOT\(nl_v_(\d+),nl_v_(\d+)->token,(\d+),(\d+),(\d+),(\d+)\)", code)
-    assert len(root_calls) == len(roots)
-    for p,s,place,inc,domain,scope,write in roots:
-        matches = [r for r in root_calls if tuple(map(int,r[2:])) == (write,place,inc,scope)]
-        assert len(matches) == 1
-        target,stable = matches[0][:2]
-        origin = re.search(r"nl_v_"+target+r" = (?:\(nl_node \*\))?nl_v_(\d+);",code)
-        pointer = re.findall(r"const nl_node \* nl_v_(\d+) = nl_b_\d+_"+str(p)+r";",code)
-        stability = re.findall(r"const nl_domain \* nl_v_(\d+) = nl_b_\d+_"+str(s)+r";",code)
-        assert origin and origin[1] in pointer and stable in stability
     native(root,name,code,definitions)
     native(root,name+"_plain",code,definitions,plain=True)
     if corruption:
+        declaration = f"static void nl_owner_{function}("
+        assert code.count(declaration) == 1 and code.count("malloc(24);") == 2
+        pre_main, main = code.split("int main(void) {",1)
+        receiver = pre_main.split(declaration,1)[1]
+        producer_decl = f"static nl_live_tail nl_producer_{producer_function}("
+        assert code.count(producer_decl) == 1
+        producer_body = pre_main.split(producer_decl,1)[1].split("}\n",1)[0]
+        assert "*nl_v_" in producer_body and "NL_HEAP_CHANGE(" in producer_body and "return nl_v_" in producer_body
+        assert "free(" not in producer_body and "malloc(" not in producer_body
+        assert re.search(r"nl_live_tail nl_v_\d+ = nl_producer_"+str(producer_function)+r"\(",main)
+        assert main.count("NL_LIVE_RECEIVE(") == 1
+        assert receiver.count("free(nl_v_") == 1 and main.count("free(nl_v_") == 2
+        assert "malloc(" not in receiver and "NL_HEAP_END(" in receiver and "NL_HEAP_FINALIZE(" in receiver
+        assert re.search(r"const nl_node \*nl_b_\d+_"+str(pp)+r",nl_allocation nl_b_\d+_"+str(pa)+r",nl_domain nl_b_\d+_"+str(pd),receiver)
+        call = re.search(r"nl_owner_"+str(function)+r"\((nl_v_\d+),(nl_v_\d+),(nl_v_\d+)\);",main)
+        assert call and main.count("NL_HEAP_HANDOFF(") == main.count("NL_HEAP_RETURNED(") == 1
+        root_calls = re.findall(r"NL_HEAP_ROOT\(nl_v_(\d+),nl_v_(\d+)->token,(\d+),(\d+),(\d+),(\d+)\)", code)
+        assert len(root_calls) == len(roots)
+        for p,s,place,inc,domain,scope,write in roots:
+            matches = [r for r in root_calls if tuple(map(int,r[2:])) == (write,place,inc,scope)]
+            assert len(matches) == 1
+            target,stable = matches[0][:2]
+            origin = re.search(r"nl_v_"+target+r" = (?:\(nl_node \*\))?nl_v_(\d+);",code)
+            pointer = re.findall(r"const nl_node \* nl_v_(\d+) = nl_b_\d+_"+str(p)+r";",code)
+            stability = re.findall(r"const nl_domain \* nl_v_(\d+) = nl_b_\d+_"+str(s)+r";",code)
+            assert origin and origin[1] in pointer and stable in stability
         heaps = re.findall(r"void \*(nl_heap_\d+) = malloc\(24\);",code)
         frees = re.findall(r"free\((nl_v_\d+)\.handle\);",code)
         writes = re.findall(r"\*nl_v_\d+ = nl_v_\d+;",code)

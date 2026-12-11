@@ -25,8 +25,8 @@ positives = {
     "alpha-renamed": re.sub(r"\bq\b", "branch_ptr", source.replace("packet", "owner"))
         .replace("receive_and_release_tail", "terminal"),
     "copy-policy-carrier": source.replace(policy, "let initial=Option<ptr<Node>>::Some(ptr_h);let policy=initial;"),
-    "independent-shape": source.replace(match, "match policy {None=>{{let local=u8(7);local;unit}},Some(q)=>{{let local=u8(255);local;unit}}};"),
 }
+held = source.replace(match, "match policy {None=>{{let local=u8(7);local;unit}},Some(q)=>{{let local=u8(255);local;unit}}};")
 negatives = {}
 for arm in ("None", "Some(q)"):
     key = arm.split("(")[0]
@@ -62,9 +62,15 @@ with tempfile.TemporaryDirectory() as directory:
         path.write_text(text)
         for _ in range(2):
             run = subprocess.run([compiler, str(path)], capture_output=True)
-            assert run.returncode == 4 and not run.stdout and b"V1-BACKEND-UNSUPPORTED" in run.stderr, (name, run.returncode, run.stderr)
+            assert run.returncode == 0 and run.stdout and not run.stderr, (name, run.returncode, run.stderr)
         subprocess.run([evidence, "evidence", str(path)], check=True)
-        print(name, hashlib.sha256(text.encode()).hexdigest(), "source registration + actual call + joined owned release PASS; backend unsupported")
+        print(name, hashlib.sha256(text.encode()).hexdigest(), "source registration + actual call + joined owned release and C17 PASS")
+    held_path = root / "independent-shape.nl"
+    held_path.write_text(held)
+    checked = subprocess.run([compiler, "--check", str(held_path)], capture_output=True)
+    emitted = subprocess.run([compiler, str(held_path)], capture_output=True)
+    assert checked.returncode == 0 and not checked.stdout
+    assert emitted.returncode == 4 and not emitted.stdout
     for name, (text, code) in negatives.items():
         path = root / (name + ".nl")
         path.write_text(text)
@@ -77,4 +83,4 @@ with tempfile.TemporaryDirectory() as directory:
             subprocess.run([evidence, "reject-oom", str(path)], check=True)
         print(name, code, "NewLang rejection; no C; public source-created carrier unchanged")
     assert all(p.suffix == ".nl" for p in root.iterdir())
-print(f"{len(positives)} actual-source owned positives; {len(negatives)} destructive negatives; no custody/native claim")
+print(f"{len(positives)} C17 positives; {len(negatives)} rejected state changes")

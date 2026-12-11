@@ -224,8 +224,9 @@ static bool evidence(const char *path)
     CHECK(inspect(n.entry, &forks) && forks == 1);
     char *code = NULL;
     size_t length = 37;
-    CHECK(nl_checked_c_node(n.entry, &code, &length) == NL_NODE_C_UNSUPPORTED);
-    CHECK(code == NULL && length == 37);
+    CHECK(nl_checked_c_node(n.entry, &code, &length) == NL_NODE_C_OK);
+    CHECK(code != NULL && length > 0);
+    free(code);
     node_checked_destroy(&n);
     return true;
 }

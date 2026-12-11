@@ -1,3 +1,4 @@
+#include "h_origin_internal.h"
 #include "producer_local_internal.h"
 #include "producer_status_internal.h"
 #include <stdlib.h>
@@ -385,8 +386,12 @@ NLCheckStatus nl_owner_definition(const NLSemanticContext *c,
     const NLSyntaxView *root =
         nl_syntax_node_view(nl_syntax_tree_root(body->syntax));
     const Role result = block(&i, root, 0);
+    bool completes = i.returned;
+    if (producer && !completes && result == LIVE_TAIL)
+        for (size_t j = 1; j <= c->function_count && !completes; ++j)
+            completes = nl_transport_entry(c, j) != 0;
     if (i.status == NL_CHECK_OK &&
-        (producer ? (!i.returned || !i.detached || i.ended || i.finalized ||
+        (producer ? (!completes || !i.detached || i.ended || i.finalized ||
                      i.released)
                   : (result != U || !i.ended || !i.finalized || !i.released)))
         (void)error(&i, root->span, NL_CHECK_SEMANTIC_ERROR,
@@ -882,30 +887,33 @@ nl_producer_local_return_validate(const NLCheckedFragment *f,
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
     const NLCheckedFragment *body = v.body;
     const NLProducerLocalProof *seal = body->producer_local;
-    if (!seal || seal->caller != f || seal->body != body ||
-        seal->context != body->context || seal->call != id ||
-        seal->root != body->root || seal->count != body->count ||
-        body->count != 17 || seal->origin != body->nodes || !seal->nodes ||
-        memcmp(seal->nodes, body->nodes, body->count * sizeof(*body->nodes)) ||
-        seal->source != body->source || seal->plan != body->body_owner ||
-        seal->target != body->function_target ||
-        memcmp(&seal->call_node.producer, &call->producer,
-               sizeof(call->producer)) ||
-        seal->issued.body != v.body || seal->issued.entry != v.entry ||
-        seal->issued.returned != v.returned || seal->issued.local != v.local ||
-        seal->issued.declaration != v.declaration ||
-        seal->issued.construction != v.construction ||
-        seal->issued.consumer != v.consumer ||
-        seal->issued.return_node != v.return_node ||
-        seal->issued.result.type != v.result.type ||
-        seal->issued.result.value != v.result.value)
+    if (!seal && !nl_h_custody_result_valid(f, id))
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (seal &&
+        (seal->caller != f || seal->body != body ||
+         seal->context != body->context || seal->call != id ||
+         seal->root != body->root || seal->count != body->count ||
+         body->count != 17 || seal->origin != body->nodes || !seal->nodes ||
+         memcmp(seal->nodes, body->nodes, body->count * sizeof(*body->nodes)) ||
+         seal->source != body->source || seal->plan != body->body_owner ||
+         seal->target != body->function_target ||
+         memcmp(&seal->call_node.producer, &call->producer,
+                sizeof(call->producer)) ||
+         seal->issued.body != v.body || seal->issued.entry != v.entry ||
+         seal->issued.returned != v.returned || seal->issued.local != v.local ||
+         seal->issued.declaration != v.declaration ||
+         seal->issued.construction != v.construction ||
+         seal->issued.consumer != v.consumer ||
+         seal->issued.return_node != v.return_node ||
+         seal->issued.result.type != v.result.type ||
+         seal->issued.result.value != v.result.value))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     const NLFunctionBody *plan = body->body_owner;
     const NLSemanticContext *b = v.returned;
     if (!plan || body->source != plan->source || !plan->syntax ||
         nl_syntax_tree_source(plan->syntax) != plan->source ||
-        body->count != 17 || body->arm_count || body->body_count || !v.local ||
-        v.local > b->binding_count)
+        (seal && body->count != 17) || body->arm_count || body->body_count ||
+        !v.local || v.local > b->binding_count)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     const NLControlExitView *edge = nl_control_exit_view(body->exits, 0);
     const NLSemanticContext *exit =
@@ -913,7 +921,7 @@ nl_producer_local_return_validate(const NLCheckedFragment *f,
     if (!edge || !exit || nl_control_exits_count(body->exits) != 1 ||
         edge->kind != NL_EXIT_RETURN || !body->function_target ||
         edge->target != body->function_target ||
-        edge->state != seal->exit_state || edge->count != 1 ||
+        (seal && edge->state != seal->exit_state) || edge->count != 1 ||
         edge->values[0].type != v.result.type ||
         edge->values[0].value != v.result.value ||
         call->function > exit->function_count ||
@@ -947,6 +955,19 @@ nl_producer_local_return_validate(const NLCheckedFragment *f,
             (x->count && memcmp(x->intervals, y->intervals,
                                 x->count * sizeof(*x->intervals))))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    }
+    if (!seal) {
+        const NLSemanticBindingView local = b->bindings[v.local - 1].view;
+        const NLCheckedNodeView *consumer =
+            nl_checked_node_view(body, v.consumer);
+        return consumer && consumer->kind == NL_CHECKED_IDENTIFIER &&
+                       consumer->symbol == v.local &&
+                       consumer->value_use == NL_VALUE_CONSUMED &&
+                       local.availability == NL_CONSUMED &&
+                       local.type == v.result.type &&
+                       local.value == v.result.value
+                   ? NL_CHECK_OK
+                   : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     for (size_t i = 0; i < body->count; ++i) {
         const NLCheckedNodeView *n = &body->nodes[i];

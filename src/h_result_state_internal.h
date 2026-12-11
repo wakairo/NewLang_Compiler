@@ -163,6 +163,41 @@ static bool result_world(HResultBytes *s, const NLSemanticContext *c)
     return true;
 }
 
+/* A whole-value result also uses the existing owned producer worlds and
+ * the actual exit, where present. Compare owner pointers before reading
+ * their storage, just as for an allocation arm or the main world. */
+static bool result_transport_state(HResultBytes *s, const NLCheckedFragment *f,
+                                   const NLSemanticContext *c)
+{
+    const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
+    const NLTypeId type =
+        root ? (root->terminates ? root->returned.type : root->type) : 0;
+    if (!f->producer_entry && !f->producer_return &&
+        !nl_transport_target(c, type))
+        return true;
+    if (!result_bytes(s, &f->producer_entry, sizeof(f->producer_entry)) ||
+        !result_bytes(s, &f->producer_return, sizeof(f->producer_return)) ||
+        !result_bytes(s, &f->function_target, sizeof(f->function_target)) ||
+        !result_bytes(s, &f->exits, sizeof(f->exits)))
+        return false;
+    if ((f->producer_entry && !result_world(s, f->producer_entry)) ||
+        (f->producer_return && !result_world(s, f->producer_return)))
+        return false;
+    const size_t count = nl_control_exits_count(f->exits);
+    if (!result_bytes(s, &count, sizeof(count)))
+        return false;
+    for (size_t i = 0; i < count; ++i) {
+        const NLControlExitView *exit = nl_control_exit_view(f->exits, i);
+        if (!exit || !result_bytes(s, exit, sizeof(*exit)))
+            return false;
+        const NLSemanticContext *world =
+            nl_control_state_context((NLControlState *)exit->state);
+        if (!result_bytes(s, &world, sizeof(world)) || !result_world(s, world))
+            return false;
+    }
+    return true;
+}
+
 static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
                          const NLSemanticContext *c)
 {
@@ -186,6 +221,7 @@ static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->array4_read_world);
 #undef PART
     return result_source(s, f->source) && result_world(s, c) &&
+           result_transport_state(s, f, c) &&
            (!f->array4_issued ||
             result_bytes(s, f->array4_issued, sizeof(*f->array4_issued))) &&
            (!f->array4_world || result_world(s, f->array4_world)) &&

@@ -1185,8 +1185,10 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
     }
     if (!nl_recursive_value_type(c, result))
         return NL_CHECK_SEMANTIC_ERROR;
+    const bool relay =
+        body && nl_transport_relay_signature(c, parameters, count, result);
     if (c->types[result - 1].view.field_count != 0 &&
-        c->types[result - 1].live_tail_target == 0 &&
+        c->types[result - 1].live_tail_target == 0 && !relay &&
         (!body || !nl_ordinary_copy_product_type(c, result))) {
         return NL_CHECK_SEMANTIC_UNSUPPORTED; /* no opaque aggregate result mint
                                                */
@@ -1198,7 +1200,7 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
         if (!nl_recursive_value_type(c, parameters[i]))
             return NL_CHECK_SEMANTIC_ERROR;
     }
-    if (c->types[result - 1].live_tail_target != 0 &&
+    if (c->types[result - 1].live_tail_target != 0 && !relay &&
         !nl_producer_signature(c, parameters, count, result))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     for (size_t i = 0; i < c->function_count; ++i) {
