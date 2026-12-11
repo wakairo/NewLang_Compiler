@@ -7,7 +7,11 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'support'))
+from c17_native_observation import record_declaration
 
 
 def run(args):
@@ -27,8 +31,7 @@ def exercise(compiler, source, cc, sanitizer):
     assert [a['changes'] for a in evidence['arms']] == ([1, 0] if source.stem == 'branch_effect' else [1, 1])
     assert evidence['parent_before'] != evidence['parent_after']
     base = evidence['base']
-    pattern = rf'(?:const )?nl_type_\d+ nl_local_{base} = \{{[^;]+;'
-    constructors = list(re.finditer(pattern, code))
+    constructors = list(re.finditer(record_declaration(base), code))
     assert len(constructors) == 1
     pointer = f'nl_local_{base}'
     observed = code.replace('#include <stdint.h>', '#include <stdint.h>\n#include <stdlib.h>')
@@ -37,7 +40,7 @@ def exercise(compiler, source, cc, sanitizer):
     # Check the returned old Copy at each real replace, including P514's later
     # write after the IF. Do not supply a branch decision, value or store.
     captures = list(re.finditer(r'const uint8_t (nl_replace_old_\d+) = \*nl_local_\d+;', observed))
-    assert len(captures) == (2 if source.stem == 'branch_effect' else 2)
+    assert len(captures) == 2
     for i, match in enumerate(captures):
         old = 7 if source.stem == 'branch_effect' and i == 1 else 0
         observed = observed.replace(match[0], match[0] + f'\n    if ({match[1]} != {old}) abort();', 1)

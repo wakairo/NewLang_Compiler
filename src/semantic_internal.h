@@ -232,8 +232,7 @@ struct NLCheckedFragment {
     NLCheckedArm *arms;
     size_t arm_count;
     NLValueFactId branch_fact_prefix; /* original current-value facts */
-    size_t branch_value_prefix;   /* proven original IDs for IF exit rebasing */
-    bool check_only_copy_control; /* no C17 consumer for this checked subtree */
+    size_t branch_value_prefix; /* proven original IDs for IF exit rebasing */
     void (*destroy_context)(NLSemanticContext *); /* arm snapshots only */
     struct NLCheckedFragment **bodies;
     NLCheckedNodeId *body_calls;

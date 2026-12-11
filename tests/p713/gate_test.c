@@ -357,13 +357,15 @@ static bool oom(const char *path)
     nl_source_destroy(source);
     return true;
 }
-static bool driver_oom(const char *path)
+static bool driver_oom(const char *path, bool publish_stdout)
 {
     FILE *diagnostics = tmpfile();
     CHECK(diagnostics);
     int saved = dup(STDERR_FILENO);
+    int saved_stdout = publish_stdout ? dup(STDOUT_FILENO) : -1;
     CHECK(saved >= 0 && fflush(stderr) == 0 &&
           dup2(fileno(diagnostics), STDERR_FILENO) >= 0);
+    CHECK(!publish_stdout || saved_stdout >= 0);
     bool ok = true;
     size_t host_oom_count = 0;
     for (fail_at = 0; fail_at < 8000; ++fail_at) {
@@ -375,10 +377,19 @@ static bool driver_oom(const char *path)
         CHECK(fflush(stderr) == 0 && fflush(diagnostics) == 0 &&
               ftruncate(fileno(diagnostics), 0) == 0 &&
               fseek(diagnostics, 0, SEEK_SET) == 0);
+        if (publish_stdout)
+            CHECK(fflush(stdout) == 0 &&
+                  dup2(fileno(output), STDOUT_FILENO) >= 0);
         calls = 0;
         injecting = true;
-        int result = compile_v0_to(path, false, NULL, output);
+        const int result = publish_stdout
+                               ? compile_v0(path, false, NULL)
+                               : compile_v0_to(path, false, NULL, output);
         injecting = false;
+        if (publish_stdout)
+            CHECK(fflush(stdout) == 0 &&
+                  dup2(saved_stdout, STDOUT_FILENO) >= 0 &&
+                  fseek(output, 0, SEEK_END) == 0);
         long length = ftell(output);
         if (fclose(output) != 0) {
             ok = false;
@@ -413,6 +424,7 @@ static bool driver_oom(const char *path)
     }
     CHECK(fflush(stderr) == 0 && dup2(saved, STDERR_FILENO) >= 0 &&
           close(saved) == 0);
+    CHECK(!publish_stdout || close(saved_stdout) == 0);
     if (!ok) {
         CHECK(fflush(diagnostics) == 0 && fseek(diagnostics, 0, SEEK_SET) == 0);
         char line[512];
@@ -476,10 +488,12 @@ int main(int argc, char **argv)
 {
     if (argc == 3 && strcmp(argv[1], "reject") == 0)
         return rejection(argv[2]) ? 0 : 1;
+    if (argc == 3 && strcmp(argv[1], "stdout") == 0)
+        return driver_oom(argv[2], true) ? 0 : 1;
     if (argc < 3)
         return 1;
     for (int i = 1; i < argc; ++i)
         if (!controls(argv[i]))
             return 1;
-    return oom(argv[1]) && driver_oom(argv[1]) ? 0 : 1;
+    return oom(argv[1]) && driver_oom(argv[1], false) ? 0 : 1;
 }

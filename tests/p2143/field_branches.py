@@ -5,6 +5,9 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
+from c17_native_observation import call_operand, comparison_headers, record_declaration
 import tempfile
 
 
@@ -17,7 +20,7 @@ def require(ok, message):
         raise AssertionError(message)
 
 
-def passive(text, evidence, oracle, condition=r'\(nl_less_left_\d+ < nl_less_right_\d+\)'):
+def passive(text, evidence, oracle, condition=None):
     base,index=evidence['base'],evidence['index']
     normal,terminal=oracle['normal_arm'],1-oracle['normal_arm']
     require(evidence['normal']==normal and evidence['index']==index==oracle['index'], 'exact original/normal edge')
@@ -28,10 +31,11 @@ def passive(text, evidence, oracle, condition=r'\(nl_less_left_\d+ < nl_less_rig
         additions[pos]=additions.get(pos,'')+extra
     def state(values):
         return ' || '.join(f'*observer_{i} != {value}' for i,value in enumerate(values))
-    ctor=list(re.finditer(rf'(?:const )?nl_type_\d+ nl_local_{base} = \{{[^;]+;',text))
+    ctor=list(re.finditer(record_declaration(base),text))
     require(len(ctor)==1,'one original physical carrier')
     after(ctor[0],''.join(f'\n    const volatile uint8_t *const observer_{i} = &nl_local_{base}.f{i};' for i in range(2))+f'\n    if ({state(oracle["initial"])}) exit(91);\n    observer_phase=1;')
-    headers=list(re.finditer(rf'if \({condition}\) \{{',text))
+    headers = ([header for header, _, _ in comparison_headers(text)]
+               if condition is None else list(re.finditer(rf'if \({condition}\) \{{', text)))
     require(len(headers)==1,'real operand comparison and both C branches')
     header=headers[0];split=text.index('    } else {',header.end());end=text.index('\n    }\n',split)+len('\n    }')
     bounds=[(header.end(),split),(split+len('    } else {'),end)]
@@ -45,7 +49,7 @@ def passive(text, evidence, oracle, condition=r'\(nl_less_left_\d+ < nl_less_rig
             part=text[lo:hi]
             pointer=list(re.finditer(rf'uint8_t \*const {ref} = &nl_local_{base}.f{index};',part))
             capture=list(re.finditer(rf'const uint8_t nl_replace_old_{e["node"]} = \*{ref};',part))
-            store=list(re.finditer(rf'\*{ref} = {incoming};',part))
+            store=list(re.finditer(rf'\*{ref} = [^;]+;',part))
             require(len(pointer)==len(capture)==len(store)==1,'real scoped ref/capture/store')
             after(pointer[0],f'\n            if ({ref} != observer_{index} || {state(oracle["initial"])}) exit(91);',lo)
             after(capture[0],f'\n            if (nl_replace_old_{e["node"]} != {oracle["old"]}) exit(91);',lo)
@@ -62,7 +66,7 @@ def passive(text, evidence, oracle, condition=r'\(nl_less_left_\d+ < nl_less_rig
             require(not returns,'normal arm must not return')
     additions[end]=f'\n    if (observer_phase != 1 || observer_arm != {normal} || {state(oracle["normal_post"])}) exit(91);\n    observer_phase=3;'
     binding=evidence['binding']
-    result=list(re.finditer(rf'const uint8_t nl_local_{binding} = nl_if_result_{evidence["if"]};',text))
+    result=list(re.finditer(rf'const uint8_t nl_local_{binding} = nl_if_(?:result_|value_\d+_){evidence["if"]};',text))
     require(len(result)==1,'genuine normal Copy forwarding')
     after(result[0],f'\n    if (nl_local_{binding} != {oracle["old"]} || observer_phase != 3) exit(91);')
     require(len(evidence['reads'])==2,'normal current and sibling reads')
@@ -86,7 +90,8 @@ def one(compiler,probe,cc,sanitizer,source,oracle):
     require(emitted.returncode==0 and emitted.stdout and not emitted.stderr,emitted)
     require(public.returncode==0 and not public.stderr,public)
     evidence=json.loads(public.stdout);code=emitted.stdout.decode();observed=passive(code,evidence,oracle)
-    mutants={'wrong_condition':re.sub(r'(nl_less_left_\d+) < (nl_less_right_\d+)',r'\1 >= \2',observed)}
+    [(_, lhs, rhs)] = list(comparison_headers(code))
+    mutants = {'wrong_condition': observed.replace(f'{lhs} < {rhs}', f'{lhs} >= {rhs}', 1)}
     normal=oracle['taken']==oracle['normal_arm']
     if normal or oracle['terminal_store'] is not None:
         base,index=evidence['base'],evidence['index']

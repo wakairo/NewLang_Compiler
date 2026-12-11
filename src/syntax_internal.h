@@ -24,7 +24,4 @@ NLSyntaxTree *nl_syntax_tree_create(const NLSource *source);
 NLSyntaxNode *nl_syntax_node_create(NLSyntaxTree *tree, NLSyntaxKind kind,
                                     NLSourceSpan span);
 
-/* Preserves the selected spelling when a unit main's body is retained. */
-NLParseStatus nl_parser_parse_address_main_body(NLParser *, NLSyntaxTree **);
-
 #endif

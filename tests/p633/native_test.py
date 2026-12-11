@@ -3,7 +3,9 @@ from pathlib import Path
 import importlib.util
 import hashlib
 import json
+import runpy
 import sys
+from tempfile import TemporaryDirectory
 
 
 def main():
@@ -13,6 +15,7 @@ def main():
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     h = local.h
+    current = runpy.run_path(str(root.parent / 'p2177/if_coverage.py'))['observe']
     freeze = json.loads((root/'stage0-freeze.json').read_text())
     for name,digest in freeze['files'].items():
         if name in ('tests/p626/native_test.py','tests/p628/native_test.py'):
@@ -31,6 +34,9 @@ def main():
                 h.require(fault.returncode == 0 and 'worlds=UNCHANGED driver_allocations=0' in fault.stdout,f'existing identity gate regression: {fault}')
                 result['existing_gate'] = fault.stdout.strip()
             print(json.dumps(result))
+        elif source.stem in ('nested_arm', 'two_locals'):
+            with TemporaryDirectory(prefix='p633-current-') as directory:
+                assert current('p630', source, Path(directory), compiler, cc, sanitizer)
         else:
             check,emitted = h.run([compiler,'--check',str(source)]),h.run([compiler,str(source)])
             if oracle['intent'] == 'semantic_reject':

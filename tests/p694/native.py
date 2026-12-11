@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import runpy
 import signal
 import subprocess
 import sys
@@ -86,6 +87,17 @@ def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
                 not r.stderr and output.read_bytes() == ordinary.stdout, r)
         report['test_only_array_byte_equal'] = True
         for name, status in freeze['expectations']['negative'].items():
+            if name == 'tests/p685/rich_body.nl':
+                # The old snapshot remains frozen. Exercise the accepted IF
+                # and the actual still-unsupported output shape independently.
+                current = runpy.run_path(str(root/'tests/p2177/if_coverage.py'))['observe']
+                require(current('p685', root/name, d, compiler, cc, sanitizer), name)
+                source = root/'tests/p2099/then-unrendered-27.nl'
+                refused = run([compiler, source])
+                require(refused.returncode == status and not refused.stdout and
+                        b'V1-BACKEND-UNSUPPORTED' in refused.stderr, refused)
+                deny(output, source, status)
+                continue
             deny(output, root/name, status)
         # Source aliases, including aliases spelled through another directory.
         source = d/'input.nl'

@@ -14,6 +14,9 @@ cli, cc, sanitizer, *selected = sys.argv[1:]
 assert not selected or len(selected) == 1 and selected[0] in ['0','1']
 selection = int(selected[0]) if selected else None
 cli = Path(cli).resolve(); data = Path(__file__).resolve().parent; repo = data.parents[1]
+sys.path.insert(0, str(repo / "tests/support"))
+from c17_native_observation import check_preserved_behavior
+
 oracle = json.loads((data/'oracle-v1.json').read_bytes())
 old = json.loads((data/'old-C-identity-v1.json').read_bytes())
 sha = lambda b: hashlib.sha256(b).hexdigest()
@@ -171,6 +174,7 @@ with tempfile.TemporaryDirectory(prefix='p1058-') as directory:
     if selection in (None,0):
         for relative,expected in old['sources'].items():
             source=repo/relative;assert sha(source.read_bytes())==expected['source_SHA256']
-            r=invoke('old-C-'+relative.replace('/','_'),[cli,source]);ok(r);assert sha(r.stdout)==expected['C_SHA256'],relative
-        print('P1058 original C byte identities PASS',len(old['sources']),flush=True)
+            r=invoke('old-C-'+relative.replace('/','_'),[cli,source]);ok(r)
+            check_preserved_behavior(source, expected['C_SHA256'], r.stdout, cc, sanitizer)
+        print('P1058 preserved behavior and historical C controls PASS',len(old['sources']),flush=True)
 print('P1058 C148 selected profile',selection,'source/current/origin/physical/original owner/OOM/no-clobber PASS',flush=True)

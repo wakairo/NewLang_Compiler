@@ -1,4 +1,3 @@
-#include "address_body_internal.h"
 #include "address_data_internal.h"
 #include "array4_source_internal.h"
 #include "c17_local_field_internal.h"
@@ -3862,10 +3861,8 @@ static NLCheckedNodeId usize_literal_divisor(Check *check,
              s->data.equality.operator_span,
              remainder ? "USIZE-REMAINDER-PRECISION"
                        : "USIZE-DIVISION-PRECISION",
-             remainder ? "% requires a current dependency-free Copy name and "
-                         "typed literal"
-                       : "/ requires a current dependency-free Copy name and "
-                         "typed literal");
+             "operation requires a dependency-free usize Copy or literal "
+             "numerator and a typed literal divisor");
         return 0;
     }
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
@@ -5691,6 +5688,65 @@ static void retain_entry_world(const Check *caller, bool *result_world)
     *result_world = true;
 }
 
+static bool ordinary_copy_field(const NLSemanticContext *world,
+                                const NLCheckedNodeView *node)
+{
+    const NLPlaceId parent = node->field.parent;
+    return node->field.present && parent && parent <= world->place_count &&
+           nl_ordinary_copy_product_type(world, world->places[parent - 1].type);
+}
+
+typedef struct {
+    const NLSemanticContext *destination, *candidate;
+    bool selection, product;
+} OrdinaryControlEvidence;
+
+/* Ordinary product operations can surround a control edge or live in an
+ * actual called body. Capture their completed entry world for lowering.
+ * Loop, sum and Array profiles carry their own evidence. */
+static bool ordinary_product_control_tree(const NLCheckedFragment *f,
+                                          OrdinaryControlEvidence *evidence,
+                                          size_t depth)
+{
+    if (depth >= NL_SEMANTIC_MAX_DEPTH || f->array4_read)
+        return false;
+    const NLSemanticContext *world =
+        f->context == evidence->destination ? evidence->candidate : f->context;
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedNodeView *n = &f->nodes[i];
+        if (n->kind == NL_CHECKED_LOOP || n->kind == NL_CHECKED_MATCH ||
+            n->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR)
+            return false;
+        evidence->selection |= n->kind == NL_CHECKED_IF;
+        evidence->product |= ordinary_copy_field(world, n) ||
+                             (n->kind == NL_CHECKED_AGGREGATE &&
+                              nl_ordinary_copy_product_type(world, n->type));
+    }
+    for (size_t i = 0; i < f->arm_count; ++i)
+        if (!ordinary_product_control_tree(f->arms[i].artifact, evidence,
+                                           depth + 1))
+            return false;
+    for (size_t i = 0; i < f->body_count; ++i)
+        if (!ordinary_product_control_tree(f->bodies[i], evidence, depth + 1))
+            return false;
+    return true;
+}
+
+static bool ordinary_product_control_world(const NLCheckedFragment *f,
+                                           const NLSemanticContext *c)
+{
+    if (c->domain_count || c->region_count || c->occurrence_count ||
+        nl_h_origin_has_sites(f))
+        return false;
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].recursive_header)
+            return false;
+    OrdinaryControlEvidence evidence = {.destination = f->context,
+                                        .candidate = c};
+    return ordinary_product_control_tree(f, &evidence, 0) &&
+           evidence.selection && evidence.product;
+}
+
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -6103,6 +6159,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     NLGuardedUsizePlan quantity_plan;
     NLDivisionUsizePlan division_plan;
     const bool entry_body = caller->artifact == caller->origin_root;
+    if (!result_world && entry_body && !body.definition &&
+        function->result == nl_semantic_unit_type(c) &&
+        ordinary_product_control_world(body.artifact, c))
+        result_world = true;
     const bool quantity_result =
         !body.definition &&
         (nl_guarded_usize_body_at(body.artifact, c, body.body_function,
@@ -6154,8 +6214,6 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         goto failure;
     nl_h_custody_commit(caller->artifact, body.artifact, NL_CUSTODY_BODY,
                         count);
-    caller->artifact->check_only_copy_control |=
-        body.artifact->check_only_copy_control;
     nl_h_origin_take_body(caller->artifact, body.artifact, call_id, count);
     return true;
 failure:
@@ -6502,7 +6560,6 @@ static bool save_arm(Check *check, NLCheckedNodeId match,
               span))
         return false;
     nl_h_custody_commit(check->artifact, arm, NL_CUSTODY_ARM, slot);
-    check->artifact->check_only_copy_control |= arm->check_only_copy_control;
     return true;
 }
 
@@ -6976,6 +7033,21 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
     return true;
 }
 
+/* The ordinary backend reads the actual field package in the fork world.
+ * Retain that existing world even when neither arm writes the original. */
+static bool ordinary_field_in_arm(const NLCheckedFragment *arm)
+{
+    const NLSemanticContext *c = arm->context;
+    /* Recursive H and the selected H+T unit have their own retained worlds. */
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].recursive_header)
+            return false;
+    for (size_t i = 0; i < arm->count; ++i)
+        if (ordinary_copy_field(c, &arm->nodes[i]))
+            return true;
+    return false;
+}
+
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     if (check->branch_budget == NULL)
@@ -7086,6 +7158,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             nl_semantic_destroy(branch.context);
         return 0;
     }
+    if (check->result_world && !check->definition && !check->allocated_slice &&
+        !check->loop && !nl_h_origin_has_sites(check->artifact) &&
+        (ordinary_field_in_arm(evidence[0]) ||
+         ordinary_field_in_arm(evidence[1])))
+        retain_entry_world(check, check->result_world);
     for (size_t i = 0; i < 2; ++i)
         if (!host(check,
                   nl_control_exits_union(&check->artifact->exits,
@@ -7109,8 +7186,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
         view(check, id)->terminates = true;
-        if (product_exit)
-            check->artifact->check_only_copy_control = true;
         return id;
     }
     if (normal == 1) {
@@ -7143,19 +7218,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (!host(check, nl_if_return_finish(check->artifact, id, c),
                   syntax->span))
             return 0;
-        if (product_exit || nl_ordinary_copy_product_type(c, result.type)) {
-            check->artifact->check_only_copy_control = true;
-            if (check->result_world)
-                retain_entry_world(check, check->result_world);
-        } else if (nl_if_return_caller_change(check->artifact)) {
-            /* The source-issued one-normal/Return bridge already owns the
-             * exact caller field and typed result. Retain that same CHECK
-             * world for the later public custody validation; this does not
-             * admit another result or mint a caller-state authority. */
-            check->artifact->check_only_copy_control = true;
-            if (check->result_world)
-                retain_entry_world(check, check->result_world);
-        }
+        if (check->result_world &&
+            (product_exit || nl_ordinary_copy_product_type(c, result.type) ||
+             nl_if_return_caller_change(check->artifact)))
+            retain_entry_world(check, check->result_world);
         return id;
     }
     const bool returning = normal == 0;
@@ -7233,19 +7299,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (copy_frame_update && ordinary_if_post(c, post[0], updates) &&
         ordinary_if_post(c, post[1], updates)) {
         ordinary = true;
-        check->artifact->check_only_copy_control = true;
     } else if (product) {
         if (!closed_copy_arm_frame(c, post[0], 0, NULL) ||
             !closed_copy_arm_frame(c, post[1], 0, NULL)) {
             if_precision(check, syntax->span);
             return 0;
         }
-        /* Only the older two-normal, exit-free product path has a C17
-         * consumer. CHECK already carries nested Returns with their owner. */
-        for (size_t i = 0; i < 2; ++i)
-            if (nl_control_exits_count(evidence[i]->exits) ||
-                nl_control_exits_count(evidence[i]->loop_returns))
-                check->artifact->check_only_copy_control = true;
     }
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
@@ -7351,11 +7410,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             return 0;
         refresh_bindings(check, field_join_root);
-        if (returning) {
-            check->artifact->check_only_copy_control = true;
-            if (check->result_world)
-                retain_entry_world(check, check->result_world);
-        }
+        if (returning && check->result_world)
+            retain_entry_world(check, check->result_world);
     }
     NLValueId output = identity;
     if (pointer_prefix != 0 &&
@@ -7588,7 +7644,6 @@ static bool join_if_function_exits(Check *check)
             end_temporary(check, final.value);
             final.value = joined;
         }
-        check->artifact->check_only_copy_control = true;
     } else if (flat_copy(check->context, final.type) && final.value != 0) {
         nl_sem_end_value(check->context, final.value);
         final.value = new_value(
@@ -13519,6 +13574,7 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
          root->kind != NL_SYNTAX_U8_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_EQUALITY &&
+         root->kind != NL_SYNTAX_ADDR_INEQUALITY &&
          root->kind != NL_SYNTAX_USIZE_LESS_THAN &&
          root->kind != NL_SYNTAX_USIZE_ORDERING &&
          root->kind != NL_SYNTAX_USIZE_ADDITION &&
@@ -14823,17 +14879,6 @@ cleanup:
     return ok;
 }
 
-static bool contains_address_inequality(const NLSyntaxTree *tree,
-                                        NLSourceSpan span)
-{
-    for (const NLSyntaxNode *n = tree->nodes; n != NULL; n = n->owned_next)
-        if (n->view.kind == NL_SYNTAX_ADDR_INEQUALITY &&
-            n->view.span.start_byte >= span.start_byte &&
-            n->view.span.end_byte <= span.end_byte)
-            return true;
-    return false;
-}
-
 static NLCheckStatus
 register_function_unit(NLSemanticContext *context,
                        const NLSyntaxTree *const *inputs, size_t count,
@@ -15232,17 +15277,10 @@ register_function_unit(NLSemanticContext *context,
                  "definition");
             goto failure;
         }
-        const bool address_main =
-            f->count == 0 &&
-            f->result == nl_semantic_unit_type(check.context) &&
-            strcmp(d->name, "main") == 0 &&
-            contains_address_inequality(d->tree, span);
         const NLCheckStatus created =
             f->body ? NL_CHECK_OK
-            : address_main
-                ? nl_body_create_address_main_span(check.source, span, &f->body)
-                : nl_body_create_span(check.source, span, d->parameters,
-                                      f->count, &f->body);
+                    : nl_body_create_span(check.source, span, d->parameters,
+                                          f->count, &f->body);
         if (!host(&check, created, span))
             goto failure;
         if (family && !avs && total == 1 && !f->count &&

@@ -11,13 +11,17 @@ import sys
 from time import time_ns
 
 
-CLI, PROBE, OUTPUT = sys.argv[1:]
+CLI, PROBE, OUTPUT, *MODE = sys.argv[1:]
+assert MODE in ([], ["trial9"])
 FIRST = Path(__file__).resolve().parent
 RAW = Path(OUTPUT) / str(time_ns())
 RAW.mkdir(parents=True)
 ORACLE = json.loads((FIRST / "oracle.json").read_bytes())
 BOUNDARIES = json.loads(Path(__file__).with_name("observed-boundaries.json").read_bytes())
-CHAIN_EDGES = {"named-actuals": 0, "direct-actuals": 3, "branch-and-return": 6}
+CHAIN_EDGES = {
+    "named-actuals": 0, "direct-actuals": 3, "branch-and-return": 6,
+    "arithmetic-actual": 0,
+}
 RUNS = []
 ENV = {**os.environ, "LC_ALL": "C"}
 
@@ -143,6 +147,11 @@ def observe():
         out = RAW / f"{name}.c"
         wanted = BOUNDARIES.get(name, expected.get("final", {"check": 0, "emit": 0}))
         diagnostic = wanted.get("diagnostic", expected.get("diagnostic"))
+        if MODE and name == "arithmetic-actual":
+            assert wanted["check"] == wanted["emit"] == 3
+            assert diagnostic == "USIZE-DIVISION-SOURCE-PRECISION"
+            wanted = {"check": 0, "emit": 0}
+            expected = {"runtime_calls": [["overflow", 22]], "bindings": {"result": 9}}
         checked = run([CLI, "--check", source], wanted["check"])
         if wanted["emit"]:
             assert diagnostic and diagnostic.encode() in checked.stderr

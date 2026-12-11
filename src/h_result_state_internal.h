@@ -176,7 +176,6 @@ static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->if_arm_index);
     PART(f->branch_value_prefix);
     PART(f->branch_fact_prefix);
-    PART(f->check_only_copy_control);
     /* The Array read's retained pre-arm world and original capture belong
      * to this same body. Authenticate their storage before following it. */
     PART(f->array4_binding);

@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -79,8 +80,11 @@ def observe(text, evidence, bindings):
 
 
 def main():
-    compiler, probe, gate, cc, directory, sanitizer = sys.argv[1:]
+    compiler, probe, gate, cc, directory, sanitizer, *mode = sys.argv[1:]
+    assert mode in ([], ["trial9"])
     root = Path(directory)
+    current = (runpy.run_path(str(root.parent / "p2177/if_coverage.py"))["observe"]
+               if mode else None)
     manifest = json.loads((root / "frozen.json").read_text())
     errors = {"wrong_condition.nl": ("semantic", "P13-IF-CONDITION"),
               "invalid_else.nl": ("semantic", "P3-WRITE-REF-REQUIRED"),
@@ -123,6 +127,8 @@ def main():
                                       c17=0, c_sha256=hashlib.sha256(emitted.stdout.encode()).hexdigest(),
                                       native=results, private_gate=poison.stdout.strip(), sanitizer=sanitizer)))
             elif name == "field_roots.nl":
+                if current and current("p508", path, folder, compiler, cc, sanitizer):
+                    continue
                 require(check.returncode == 0 and not check.stderr and not check.stdout and
                         emitted.returncode == 4 and not emitted.stdout and
                         "V1-BACKEND-UNSUPPORTED" in emitted.stderr, "broader root/field profile escaped gate")

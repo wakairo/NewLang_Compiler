@@ -1,0 +1,4220 @@
+{
+  "authority": {
+    "issue": 2178,
+    "release_comment": 7551721718,
+    "base": "ec18dc28ae091e325b02a24bcb035508ba17b39f",
+    "spec": "Draft17.47",
+    "author": "Track R2178",
+    "status": "independent R freeze; not run"
+  },
+  "cases": [
+    {
+      "id": "N01",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "u8",
+        "F": 1,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "none",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8 }\nstruct Report { picked: u8, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11) };\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = cell@field0;\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = cell@field0;\n        displaced0;\n        displaced0\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "snapshot.field0"
+          ],
+          "expected": [
+            11,
+            11,
+            11
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "snapshot.field0"
+          ],
+          "expected": [
+            11,
+            11,
+            11
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "snapshot.field0"
+          ],
+          "expected": [
+            11,
+            11,
+            11
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N02",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "then",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8, field1: u8 }\nstruct Report { picked: u8, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11), field1: u8(18) };\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(32)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = cell@field0;\n        displaced0;\n        displaced0\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            11,
+            32,
+            18,
+            11,
+            18
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            11,
+            11,
+            18,
+            11,
+            18
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            11,
+            32,
+            18,
+            11,
+            18
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N03",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "usize/usize",
+        "F": 2,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "else",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: usize, field1: usize }\nstruct Report { picked: usize, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(101), field1: usize(114) };\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = cell@field0;\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(47)) };\n        displaced0;\n        displaced0\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            101,
+            101,
+            114,
+            101,
+            114
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            101,
+            47,
+            114,
+            101,
+            114
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            101,
+            101,
+            114,
+            101,
+            114
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N04",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "usize/usize/bool",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: usize, field1: usize, field2: bool }\nstruct Report { picked: usize, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(101), field1: usize(114), field2: usize(2) < usize(9) };\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(32)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(47)) };\n        displaced0;\n        displaced0\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            1,
+            101,
+            114,
+            1
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            101,
+            47,
+            114,
+            1,
+            101,
+            114,
+            1
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            1,
+            101,
+            114,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N05",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "bool/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: bool, field1: usize, field2: bool, field3: u8 }\nstruct Report { picked: bool, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(2) < usize(9), field1: usize(114), field2: usize(2) < usize(9), field3: u8(32) };\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(2) < usize(9)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(9) < usize(2)) };\n        displaced0;\n        displaced0\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            1,
+            1,
+            114,
+            1,
+            32,
+            1,
+            114,
+            1,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            1,
+            0,
+            114,
+            1,
+            32,
+            1,
+            114,
+            1,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            1,
+            1,
+            114,
+            1,
+            32,
+            1,
+            114,
+            1,
+            32
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N06",
+      "axes": {
+        "E": "two normal",
+        "V": "whole",
+        "T": "u8/u8/u8",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "seqThen",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8, field1: u8, field2: u8 }\nstruct Choice { first: u8, last: u8 }\nstruct Report { picked: Choice, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11), field1: u8(18), field2: u8(25) };\n    let saved = cell;\n    let Choice { first, last } = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(31)) };\n        let displaced1 = loan_write(cell@field0) { |edge1| replace(edge1, u8(64)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    } else {\n        let displaced0 = cell@field0;\n        displaced0;\n        Choice { first: displaced0, last: displaced0 }\n    };\n    Report { picked: Choice { first: first, last: last }, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            11,
+            31,
+            64,
+            18,
+            25,
+            11,
+            18,
+            25
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            11,
+            11,
+            11,
+            18,
+            25,
+            11,
+            18,
+            25
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            11,
+            31,
+            64,
+            18,
+            25,
+            11,
+            18,
+            25
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N07",
+      "axes": {
+        "E": "two normal",
+        "V": "whole",
+        "T": "usize/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "seqBoth",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: usize, field1: usize, field2: bool, field3: u8 }\nstruct Choice { first: usize, last: usize }\nstruct Report { picked: Choice, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(101), field1: usize(114), field2: usize(2) < usize(9), field3: u8(32) };\n    let saved = cell;\n    let Choice { first, last } = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(32)) };\n        let displaced1 = loan_write(cell@field0) { |edge1| replace(edge1, usize(64)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(47)) };\n        let displaced1 = loan_write(cell@field0) { |edge1| replace(edge1, usize(75)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    };\n    Report { picked: Choice { first: first, last: last }, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            101,
+            32,
+            64,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            101,
+            47,
+            75,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            101,
+            32,
+            64,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N08",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "u8/u8/bool/u8/usize",
+        "F": 5,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "siblings",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8, field1: u8, field2: bool, field3: u8, field4: usize }\nstruct Choice { first: u8, last: u8 }\nstruct Report { picked: Choice, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11), field1: u8(18), field2: usize(2) < usize(9), field3: u8(32), field4: usize(153) };\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(32)) };\n        let displaced1 = loan_write(cell@field1) { |edge1| replace(edge1, u8(79)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(47)) };\n        let displaced1 = loan_write(cell@field1) { |edge1| replace(edge1, u8(86)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "current.field4",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "snapshot.field4"
+          ],
+          "expected": [
+            11,
+            18,
+            32,
+            79,
+            1,
+            32,
+            153,
+            11,
+            18,
+            1,
+            32,
+            153
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "current.field4",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "snapshot.field4"
+          ],
+          "expected": [
+            11,
+            18,
+            47,
+            86,
+            1,
+            32,
+            153,
+            11,
+            18,
+            1,
+            32,
+            153
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "current.field4",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "snapshot.field4"
+          ],
+          "expected": [
+            11,
+            18,
+            32,
+            79,
+            1,
+            32,
+            153,
+            11,
+            18,
+            1,
+            32,
+            153
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N09",
+      "axes": {
+        "E": "two normal",
+        "V": "constructor",
+        "T": "usize/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "roots",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: usize, field1: usize, field2: bool, field3: u8 }\nstruct Choice { first: usize, last: usize }\nstruct Holder { item: Choice }\nstruct Report { picked: Choice, current: Cell, snapshot: Cell, other: Cell, other_snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(101), field1: usize(114), field2: usize(2) < usize(9), field3: u8(32) };\n    let saved = cell;\n    let secondary = Cell { field0: usize(103), field1: usize(116), field2: usize(9) < usize(2), field3: u8(34) };\n    let saved_secondary = secondary;\n    let held = Holder { item: if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(32)) };\n        let displaced1 = loan_write(secondary@field0) { |edge1| replace(edge1, usize(79)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(47)) };\n        let displaced1 = loan_write(secondary@field0) { |edge1| replace(edge1, usize(86)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    } };\n    Report { picked: held@item, current: cell, snapshot: saved, other: secondary, other_snapshot: saved_secondary }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "other.field0",
+            "other.field1",
+            "other.field2",
+            "other.field3",
+            "other_snapshot.field0",
+            "other_snapshot.field1",
+            "other_snapshot.field2",
+            "other_snapshot.field3"
+          ],
+          "expected": [
+            101,
+            103,
+            32,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32,
+            79,
+            116,
+            0,
+            34,
+            103,
+            116,
+            0,
+            34
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "other.field0",
+            "other.field1",
+            "other.field2",
+            "other.field3",
+            "other_snapshot.field0",
+            "other_snapshot.field1",
+            "other_snapshot.field2",
+            "other_snapshot.field3"
+          ],
+          "expected": [
+            101,
+            103,
+            47,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32,
+            86,
+            116,
+            0,
+            34,
+            103,
+            116,
+            0,
+            34
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "other.field0",
+            "other.field1",
+            "other.field2",
+            "other.field3",
+            "other_snapshot.field0",
+            "other_snapshot.field1",
+            "other_snapshot.field2",
+            "other_snapshot.field3"
+          ],
+          "expected": [
+            101,
+            103,
+            32,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32,
+            79,
+            116,
+            0,
+            34,
+            103,
+            116,
+            0,
+            34
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N10",
+      "axes": {
+        "E": "two normal",
+        "V": "product let",
+        "T": "u8/usize/bool nested",
+        "F": "3/2/3",
+        "A": "complete child replace",
+        "O": "local",
+        "K": "1/1 complete product child"
+      },
+      "source": "struct Payload { stamp: u8, amount: usize, ready: bool }\nstruct Cell { load: Payload, neighbor: u8 }\nstruct Report { old: Payload, current: Cell, snapshot: Cell }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { load: Payload { stamp: u8(17), amount: usize(123), ready: usize(1) < usize(2) }, neighbor: u8(93) };\n    let saved = cell;\n    let old = if (choose) {\n        loan_write(cell@load) { |left| replace(left, Payload { amount: usize(412), ready: usize(2) < usize(1), stamp: u8(29) }) }\n    } else {\n        loan_write(cell@load) { |right| replace(right, Payload { ready: usize(1) < usize(2), stamp: u8(61), amount: usize(735) }) }\n    };\n    Report { snapshot: saved, old: old, current: cell }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old.stamp",
+            "old.amount",
+            "old.ready",
+            "current.load.stamp",
+            "current.load.amount",
+            "current.load.ready",
+            "current.neighbor",
+            "snapshot.load.stamp",
+            "snapshot.load.amount",
+            "snapshot.load.ready",
+            "snapshot.neighbor"
+          ],
+          "expected": [
+            17,
+            123,
+            1,
+            29,
+            412,
+            0,
+            93,
+            17,
+            123,
+            1,
+            93
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "old.stamp",
+            "old.amount",
+            "old.ready",
+            "current.load.stamp",
+            "current.load.amount",
+            "current.load.ready",
+            "current.neighbor",
+            "snapshot.load.stamp",
+            "snapshot.load.amount",
+            "snapshot.load.ready",
+            "snapshot.neighbor"
+          ],
+          "expected": [
+            17,
+            123,
+            1,
+            61,
+            735,
+            1,
+            93,
+            17,
+            123,
+            1,
+            93
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old.stamp",
+            "old.amount",
+            "old.ready",
+            "current.load.stamp",
+            "current.load.amount",
+            "current.load.ready",
+            "current.neighbor",
+            "snapshot.load.stamp",
+            "snapshot.load.amount",
+            "snapshot.load.ready",
+            "snapshot.neighbor"
+          ],
+          "expected": [
+            17,
+            123,
+            1,
+            29,
+            412,
+            0,
+            93,
+            17,
+            123,
+            1,
+            93
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N11",
+      "axes": {
+        "E": "two normal",
+        "V": "tail",
+        "T": "bool",
+        "F": 1,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "none",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: bool }\nstruct Report { picked: bool, current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(2) < usize(9) };\n    let saved = cell;\n    if (choose) {\n        let displaced0 = cell@field0;\n        displaced0;\n        Report { picked: displaced0, current: cell, snapshot: saved }\n    } else {\n        let displaced0 = cell@field0;\n        displaced0;\n        Report { picked: displaced0, current: cell, snapshot: saved }\n    }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "snapshot.field0"
+          ],
+          "expected": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "snapshot.field0"
+          ],
+          "expected": [
+            1,
+            1,
+            1
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "snapshot.field0"
+          ],
+          "expected": [
+            1,
+            1,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N12",
+      "axes": {
+        "E": "two normal",
+        "V": "unit",
+        "T": "u8/u8/u8",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8, field1: u8, field2: u8 }\nstruct Report { current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11), field1: u8(18), field2: u8(25) };\n    let saved = cell;\n    if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(32)) };\n        displaced0;\n        unit\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(47)) };\n        displaced0;\n        unit\n    };\n    Report { current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            32,
+            18,
+            25,
+            11,
+            18,
+            25
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            47,
+            18,
+            25,
+            11,
+            18,
+            25
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2"
+          ],
+          "expected": [
+            32,
+            18,
+            25,
+            11,
+            18,
+            25
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N13",
+      "axes": {
+        "E": "two normal",
+        "V": "unitlet",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "then",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8, field1: u8 }\nstruct Report { current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11), field1: u8(18) };\n    let saved = cell;\n    let finished = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(32)) };\n        displaced0;\n        unit\n    } else {\n        let displaced0 = cell@field0;\n        displaced0;\n        unit\n    };\n    finished;\n    Report { current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            32,
+            18,
+            11,
+            18
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            11,
+            18,
+            11,
+            18
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "snapshot.field0",
+            "snapshot.field1"
+          ],
+          "expected": [
+            32,
+            18,
+            11,
+            18
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N14",
+      "axes": {
+        "E": "two normal",
+        "V": "discard",
+        "T": "u8/u8/u8/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: u8, field1: u8, field2: u8, field3: u8 }\nstruct Report { current: Cell, snapshot: Cell }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: u8(11), field1: u8(18), field2: u8(25), field3: u8(32) };\n    let saved = cell;\n    if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(32)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, u8(47)) };\n        displaced0;\n        displaced0\n    };\n    Report { current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            32,
+            18,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            47,
+            18,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3"
+          ],
+          "expected": [
+            32,
+            18,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N15",
+      "axes": {
+        "E": "two normal",
+        "V": "call",
+        "T": "usize/usize/usize/usize/usize",
+        "F": 5,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: usize, field1: usize, field2: usize, field3: usize, field4: usize }\nstruct Report { picked: usize, current: Cell, snapshot: Cell }\nfn sink(item: usize) -> usize { item }\n\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { field0: usize(101), field1: usize(114), field2: usize(127), field3: usize(140), field4: usize(153) };\n    let saved = cell;\n    let selected = sink(if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(32)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(47)) };\n        displaced0;\n        displaced0\n    });\n    Report { picked: selected, current: cell, snapshot: saved }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "current.field4",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "snapshot.field4"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            127,
+            140,
+            153,
+            101,
+            114,
+            127,
+            140,
+            153
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "current.field4",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "snapshot.field4"
+          ],
+          "expected": [
+            101,
+            47,
+            114,
+            127,
+            140,
+            153,
+            101,
+            114,
+            127,
+            140,
+            153
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.field0",
+            "current.field1",
+            "current.field2",
+            "current.field3",
+            "current.field4",
+            "snapshot.field0",
+            "snapshot.field1",
+            "snapshot.field2",
+            "snapshot.field3",
+            "snapshot.field4"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            127,
+            140,
+            153,
+            101,
+            114,
+            127,
+            140,
+            153
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N16",
+      "axes": {
+        "E": "two normal",
+        "V": "constructor",
+        "T": "usize/usize/bool/u8/usize/bool/u8/usize/bool/u8/usize/bool/u8/usize/bool/u8",
+        "F": 16,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "both",
+        "rename": true,
+        "reorder": true
+      },
+      "source": "fn r9witness(choose: bool) -> Report {\n    let cell = Cell { member15: u8(116), member14: usize(2) < usize(9), member13: usize(270), member12: u8(95), member11: usize(9) < usize(2), member10: usize(231), member9: u8(74), member8: usize(2) < usize(9), member7: usize(192), member6: u8(53), member5: usize(9) < usize(2), member4: usize(153), signal: u8(32), trail: usize(2) < usize(9), spare: usize(114), tally: usize(101) };\n    let saved = cell;\n    let held = Holder { item: if (choose) {\n        let displaced0 = loan_write(cell@tally) { |edge0| replace(edge0, usize(32)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@tally) { |edge0| replace(edge0, usize(47)) };\n        displaced0;\n        displaced0\n    } };\n    Report { picked: held@item, current: cell, snapshot: saved }\n}\n\nstruct Cell { tally: usize, spare: usize, trail: bool, signal: u8, member4: usize, member5: bool, member6: u8, member7: usize, member8: bool, member9: u8, member10: usize, member11: bool, member12: u8, member13: usize, member14: bool, member15: u8 }\nstruct Holder { item: usize }\nstruct Report { picked: usize, current: Cell, snapshot: Cell }\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.tally",
+            "current.spare",
+            "current.trail",
+            "current.signal",
+            "current.member4",
+            "current.member5",
+            "current.member6",
+            "current.member7",
+            "current.member8",
+            "current.member9",
+            "current.member10",
+            "current.member11",
+            "current.member12",
+            "current.member13",
+            "current.member14",
+            "current.member15",
+            "snapshot.tally",
+            "snapshot.spare",
+            "snapshot.trail",
+            "snapshot.signal",
+            "snapshot.member4",
+            "snapshot.member5",
+            "snapshot.member6",
+            "snapshot.member7",
+            "snapshot.member8",
+            "snapshot.member9",
+            "snapshot.member10",
+            "snapshot.member11",
+            "snapshot.member12",
+            "snapshot.member13",
+            "snapshot.member14",
+            "snapshot.member15"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            1,
+            32,
+            153,
+            0,
+            53,
+            192,
+            1,
+            74,
+            231,
+            0,
+            95,
+            270,
+            1,
+            116,
+            101,
+            114,
+            1,
+            32,
+            153,
+            0,
+            53,
+            192,
+            1,
+            74,
+            231,
+            0,
+            95,
+            270,
+            1,
+            116
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked",
+            "current.tally",
+            "current.spare",
+            "current.trail",
+            "current.signal",
+            "current.member4",
+            "current.member5",
+            "current.member6",
+            "current.member7",
+            "current.member8",
+            "current.member9",
+            "current.member10",
+            "current.member11",
+            "current.member12",
+            "current.member13",
+            "current.member14",
+            "current.member15",
+            "snapshot.tally",
+            "snapshot.spare",
+            "snapshot.trail",
+            "snapshot.signal",
+            "snapshot.member4",
+            "snapshot.member5",
+            "snapshot.member6",
+            "snapshot.member7",
+            "snapshot.member8",
+            "snapshot.member9",
+            "snapshot.member10",
+            "snapshot.member11",
+            "snapshot.member12",
+            "snapshot.member13",
+            "snapshot.member14",
+            "snapshot.member15"
+          ],
+          "expected": [
+            101,
+            47,
+            114,
+            1,
+            32,
+            153,
+            0,
+            53,
+            192,
+            1,
+            74,
+            231,
+            0,
+            95,
+            270,
+            1,
+            116,
+            101,
+            114,
+            1,
+            32,
+            153,
+            0,
+            53,
+            192,
+            1,
+            74,
+            231,
+            0,
+            95,
+            270,
+            1,
+            116
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked",
+            "current.tally",
+            "current.spare",
+            "current.trail",
+            "current.signal",
+            "current.member4",
+            "current.member5",
+            "current.member6",
+            "current.member7",
+            "current.member8",
+            "current.member9",
+            "current.member10",
+            "current.member11",
+            "current.member12",
+            "current.member13",
+            "current.member14",
+            "current.member15",
+            "snapshot.tally",
+            "snapshot.spare",
+            "snapshot.trail",
+            "snapshot.signal",
+            "snapshot.member4",
+            "snapshot.member5",
+            "snapshot.member6",
+            "snapshot.member7",
+            "snapshot.member8",
+            "snapshot.member9",
+            "snapshot.member10",
+            "snapshot.member11",
+            "snapshot.member12",
+            "snapshot.member13",
+            "snapshot.member14",
+            "snapshot.member15"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            1,
+            32,
+            153,
+            0,
+            53,
+            192,
+            1,
+            74,
+            231,
+            0,
+            95,
+            270,
+            1,
+            116,
+            101,
+            114,
+            1,
+            32,
+            153,
+            0,
+            53,
+            192,
+            1,
+            74,
+            231,
+            0,
+            95,
+            270,
+            1,
+            116
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N17",
+      "axes": {
+        "E": "two normal",
+        "V": "producttail",
+        "T": "usize/usize/bool/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "local original",
+        "K": "seqBoth",
+        "rename": true,
+        "reorder": true
+      },
+      "source": "fn r9witness(choose: bool) -> Report {\n    let cell = Cell { signal: u8(32), trail: usize(2) < usize(9), spare: usize(114), tally: usize(101) };\n    let saved = cell;\n    if (choose) {\n        let displaced0 = loan_write(cell@tally) { |edge0| replace(edge0, usize(32)) };\n        let displaced1 = loan_write(cell@tally) { |edge1| replace(edge1, usize(64)) };\n        displaced0;\n        displaced1;\n        Report { picked: Choice { first: displaced0, last: displaced1 }, current: cell, snapshot: saved }\n    } else {\n        let displaced0 = loan_write(cell@tally) { |edge0| replace(edge0, usize(47)) };\n        let displaced1 = loan_write(cell@tally) { |edge1| replace(edge1, usize(75)) };\n        displaced0;\n        displaced1;\n        Report { picked: Choice { first: displaced0, last: displaced1 }, current: cell, snapshot: saved }\n    }\n}\n\nstruct Cell { tally: usize, spare: usize, trail: bool, signal: u8 }\nstruct Choice { first: usize, last: usize }\nstruct Report { picked: Choice, current: Cell, snapshot: Cell }\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.tally",
+            "current.spare",
+            "current.trail",
+            "current.signal",
+            "snapshot.tally",
+            "snapshot.spare",
+            "snapshot.trail",
+            "snapshot.signal"
+          ],
+          "expected": [
+            101,
+            32,
+            64,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.tally",
+            "current.spare",
+            "current.trail",
+            "current.signal",
+            "snapshot.tally",
+            "snapshot.spare",
+            "snapshot.trail",
+            "snapshot.signal"
+          ],
+          "expected": [
+            101,
+            47,
+            75,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "picked.first",
+            "picked.last",
+            "current.tally",
+            "current.spare",
+            "current.trail",
+            "current.signal",
+            "snapshot.tally",
+            "snapshot.spare",
+            "snapshot.trail",
+            "snapshot.signal"
+          ],
+          "expected": [
+            101,
+            32,
+            64,
+            114,
+            1,
+            32,
+            101,
+            114,
+            1,
+            32
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N18",
+      "axes": {
+        "E": "two normal",
+        "V": "let bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "< at start",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: bool, current: usize, neighbor: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = if (choose) {\n        let calculated = usize(1) < usize(4);\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        calculated\n    } else {\n        let calculated = usize(7) < usize(3);\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        calculated\n    };\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            0,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N19",
+      "axes": {
+        "E": "two normal",
+        "V": "call bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "<= at loan",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: bool, current: usize, neighbor: u8 }\nfn relay(value: bool) -> bool { value }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = relay(if (choose) {\n        loan_write(cell@count) { |w|\n            let calculated = usize(4) <= usize(4);\n            replace(w, usize(39));\n            calculated\n        }\n    } else {\n        loan_write(cell@count) { |w|\n            let calculated = usize(7) <= usize(3);\n            replace(w, usize(58));\n            calculated\n        }\n    });\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            0,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N20",
+      "axes": {
+        "E": "two normal",
+        "V": "constructor bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "> at after",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: bool, current: usize, neighbor: u8 }\nstruct Wrapper { member: bool }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let wrapper = Wrapper { member: if (choose) {\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        usize(7) > usize(3)\n    } else {\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        usize(1) > usize(4)\n    } };\n    let selected = wrapper@member;\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            0,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N21",
+      "axes": {
+        "E": "two normal",
+        "V": "let bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": ">= at start",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: bool, current: usize, neighbor: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = if (choose) {\n        let calculated = usize(4) >= usize(4);\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        calculated\n    } else {\n        let calculated = usize(1) >= usize(4);\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        calculated\n    };\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            0,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N22",
+      "axes": {
+        "E": "two normal",
+        "V": "call bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "== at loan",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: bool, current: usize, neighbor: u8 }\nfn relay(value: bool) -> bool { value }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = relay(if (choose) {\n        loan_write(cell@count) { |w|\n            let calculated = usize(4) == usize(4);\n            replace(w, usize(39));\n            calculated\n        }\n    } else {\n        loan_write(cell@count) { |w|\n            let calculated = usize(2) == usize(5);\n            replace(w, usize(58));\n            calculated\n        }\n    });\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            0,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N23",
+      "axes": {
+        "E": "two normal",
+        "V": "constructor bool",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "!= at after",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: bool, current: usize, neighbor: u8 }\nstruct Wrapper { member: bool }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let wrapper = Wrapper { member: if (choose) {\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        usize(2) != usize(5)\n    } else {\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        usize(4) != usize(4)\n    } };\n    let selected = wrapper@member;\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            0,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            1,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N24",
+      "axes": {
+        "E": "two normal",
+        "V": "let usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "+ at start",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: usize, current: usize, neighbor: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = if (choose) {\n        let calculated = usize(6) + usize(3);\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        calculated\n    } else {\n        let calculated = usize(10) + usize(2);\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        calculated\n    };\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            9,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            12,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            9,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N25",
+      "axes": {
+        "E": "two normal",
+        "V": "call usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "- at loan",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: usize, current: usize, neighbor: u8 }\nfn relay(value: usize) -> usize { value }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = relay(if (choose) {\n        loan_write(cell@count) { |w|\n            let calculated = usize(9) - usize(3);\n            replace(w, usize(39));\n            calculated\n        }\n    } else {\n        loan_write(cell@count) { |w|\n            let calculated = usize(12) - usize(5);\n            replace(w, usize(58));\n            calculated\n        }\n    });\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            6,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            7,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            6,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N26",
+      "axes": {
+        "E": "two normal",
+        "V": "constructor usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "* at after",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: usize, current: usize, neighbor: u8 }\nstruct Wrapper { member: usize }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let wrapper = Wrapper { member: if (choose) {\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        usize(3) * usize(4)\n    } else {\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        usize(4) * usize(5)\n    } };\n    let selected = wrapper@member;\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            12,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            20,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            12,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N27",
+      "axes": {
+        "E": "two normal",
+        "V": "let usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "/ at start",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: usize, current: usize, neighbor: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = if (choose) {\n        let calculated = usize(21) / usize(3);\n        loan_write(cell@count) { |w| replace(w, usize(39)) };\n        calculated\n    } else {\n        let calculated = usize(24) / usize(4);\n        loan_write(cell@count) { |w| replace(w, usize(58)) };\n        calculated\n    };\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            7,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            6,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            7,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N28",
+      "axes": {
+        "E": "two normal",
+        "V": "call usize",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "% at loan",
+        "O": "local",
+        "K": "1/1"
+      },
+      "source": "struct Cell { count: usize, marker: u8 }\nstruct Report { selected: usize, current: usize, neighbor: u8 }\nfn relay(value: usize) -> usize { value }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { count: usize(15), marker: u8(87) };\n    let selected = relay(if (choose) {\n        loan_write(cell@count) { |w|\n            let calculated = usize(17) % usize(5);\n            replace(w, usize(39));\n            calculated\n        }\n    } else {\n        loan_write(cell@count) { |w|\n            let calculated = usize(20) % usize(6);\n            replace(w, usize(58));\n            calculated\n        }\n    });\n    Report { selected: selected, current: cell@count, neighbor: cell@marker }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            2,
+            39,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            2,
+            58,
+            87
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            2,
+            39,
+            87
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N29",
+      "axes": {
+        "E": "then",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(61)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(42)) };\n        u8(29)\n    };\n    let converted = selected;\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: converted, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N30",
+      "axes": {
+        "E": "else",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(42)) };\n        u8(29)\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(61)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    };\n    let converted = selected;\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: converted, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N31",
+      "axes": {
+        "E": "then",
+        "V": "Return Report, normal usize",
+        "T": "u8/usize",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(61)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(42)) };\n        usize(513)\n    };\n    let converted = if (selected == usize(513)) { u8(29) } else { u8(33) };\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: converted, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N32",
+      "axes": {
+        "E": "else",
+        "V": "Return Report, normal bool",
+        "T": "u8/bool",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(42)) };\n        usize(2) < usize(9)\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(61)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    };\n    let converted = if (selected) { u8(29) } else { u8(33) };\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: converted, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N33",
+      "axes": {
+        "E": "all",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(65)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(81)) };\n        return Report { answer: cell@live, exit_tag: u8(3), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            65,
+            1,
+            65,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            81,
+            3,
+            81,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            65,
+            1,
+            65,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N34",
+      "axes": {
+        "E": "nested",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn r9witness(choose: bool, inner: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    let selected = if (choose) {\n        if (inner) {\n            loan_write(cell@live) { |w| replace(w, u8(68)) };\n            return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n        } else {\n            loan_write(cell@live) { |w| replace(w, u8(38)) };\n            u8(37)\n        }\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(24)) };\n        u8(23)\n    };\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: selected, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn main() -> unit {\n    let yes = usize(1) < usize(2);\n    let no = usize(2) < usize(1);\n    r9witness(yes, yes);\n    r9witness(yes, no);\n    r9witness(no, yes);\n    r9witness(no, no);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1,
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            68,
+            1,
+            68,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1,
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            37,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0,
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            23,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0,
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            23,
+            2,
+            77,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N35",
+      "axes": {
+        "E": "nestedMirror",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": true
+      },
+      "source": "fn r9witness(choose: bool, inner: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(24)) };\n        u8(23)\n    } else {\n        if (inner) {\n            loan_write(cell@live) { |w| replace(w, u8(68)) };\n            return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n        } else {\n            loan_write(cell@live) { |w| replace(w, u8(38)) };\n            u8(37)\n        }\n    };\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: selected, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nstruct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn main() -> unit {\n    let yes = usize(1) < usize(2);\n    let no = usize(2) < usize(1);\n    r9witness(yes, yes);\n    r9witness(yes, no);\n    r9witness(no, yes);\n    r9witness(no, no);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1,
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            23,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1,
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            23,
+            2,
+            77,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0,
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            68,
+            1,
+            68,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0,
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            37,
+            2,
+            77,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N36",
+      "axes": {
+        "E": "all",
+        "V": "Return Report, normal u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "local",
+        "K": "one/one + continuation",
+        "reorder": true
+      },
+      "source": "fn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(12), spare: u8(94) };\n    let saved = cell;\n    if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(65)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(81)) };\n        return Report { answer: cell@live, exit_tag: u8(3), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    }\n}\nstruct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            65,
+            1,
+            65,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            81,
+            3,
+            81,
+            94,
+            12
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "answer",
+            "exit_tag",
+            "current",
+            "neighbor",
+            "saved"
+          ],
+          "expected": [
+            65,
+            1,
+            65,
+            94,
+            12
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N37",
+      "axes": {
+        "E": "two normal",
+        "V": "let",
+        "T": "usize/usize/bool",
+        "F": 3,
+        "A": "read/let/discard/loan/replace",
+        "O": "by-value formal",
+        "K": "both",
+        "rename": false,
+        "reorder": false
+      },
+      "source": "struct Cell { field0: usize, field1: usize, field2: bool }\nstruct Report { picked: usize, current: Cell, snapshot: Cell }\nstruct Outer { report: Report, original: Cell }\n\nfn action(cell: Cell, choose: bool) -> Report {\n    let saved = cell;\n    let selected = if (choose) {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(32)) };\n        displaced0;\n        displaced0\n    } else {\n        let displaced0 = loan_write(cell@field0) { |edge0| replace(edge0, usize(47)) };\n        displaced0;\n        displaced0\n    };\n    Report { picked: selected, current: cell, snapshot: saved }\n}\nfn r9witness(choose: bool) -> Outer {\n    let original = Cell { field0: usize(101), field1: usize(114), field2: usize(2) < usize(9) };\n    let outcome = action(original, choose);\n    Outer { original: original, report: outcome }\n}\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.picked",
+            "report.current.field0",
+            "report.current.field1",
+            "report.current.field2",
+            "report.snapshot.field0",
+            "report.snapshot.field1",
+            "report.snapshot.field2",
+            "original.field0",
+            "original.field1",
+            "original.field2"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            1,
+            101,
+            114,
+            1,
+            101,
+            114,
+            1
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "report.picked",
+            "report.current.field0",
+            "report.current.field1",
+            "report.current.field2",
+            "report.snapshot.field0",
+            "report.snapshot.field1",
+            "report.snapshot.field2",
+            "original.field0",
+            "original.field1",
+            "original.field2"
+          ],
+          "expected": [
+            101,
+            47,
+            114,
+            1,
+            101,
+            114,
+            1,
+            101,
+            114,
+            1
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.picked",
+            "report.current.field0",
+            "report.current.field1",
+            "report.current.field2",
+            "report.snapshot.field0",
+            "report.snapshot.field1",
+            "report.snapshot.field2",
+            "original.field0",
+            "original.field1",
+            "original.field2"
+          ],
+          "expected": [
+            101,
+            32,
+            114,
+            1,
+            101,
+            114,
+            1,
+            101,
+            114,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N38",
+      "axes": {
+        "E": "two normal",
+        "V": "whole",
+        "T": "u8/u8/u8/u8",
+        "F": 4,
+        "A": "read/let/discard/loan/replace",
+        "O": "by-value formal",
+        "K": "siblings",
+        "rename": true,
+        "reorder": true
+      },
+      "source": "fn action(cell: Cell, choose: bool) -> Report {\n    let saved = cell;\n    let Choice { first, last } = if (choose) {\n        let displaced0 = loan_write(cell@tally) { |edge0| replace(edge0, u8(32)) };\n        let displaced1 = loan_write(cell@spare) { |edge1| replace(edge1, u8(79)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    } else {\n        let displaced0 = loan_write(cell@tally) { |edge0| replace(edge0, u8(47)) };\n        let displaced1 = loan_write(cell@spare) { |edge1| replace(edge1, u8(86)) };\n        displaced0;\n        displaced1;\n        Choice { first: displaced0, last: displaced1 }\n    };\n    Report { picked: Choice { first: first, last: last }, current: cell, snapshot: saved }\n}\nfn r9witness(choose: bool) -> Outer {\n    let original = Cell { signal: u8(32), trail: u8(25), spare: u8(18), tally: u8(11) };\n    let outcome = action(original, choose);\n    Outer { original: original, report: outcome }\n}\n\nstruct Cell { tally: u8, spare: u8, trail: u8, signal: u8 }\nstruct Choice { first: u8, last: u8 }\nstruct Report { picked: Choice, current: Cell, snapshot: Cell }\nstruct Outer { report: Report, original: Cell }\n\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.picked.first",
+            "report.picked.last",
+            "report.current.tally",
+            "report.current.spare",
+            "report.current.trail",
+            "report.current.signal",
+            "report.snapshot.tally",
+            "report.snapshot.spare",
+            "report.snapshot.trail",
+            "report.snapshot.signal",
+            "original.tally",
+            "original.spare",
+            "original.trail",
+            "original.signal"
+          ],
+          "expected": [
+            11,
+            18,
+            32,
+            79,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "report.picked.first",
+            "report.picked.last",
+            "report.current.tally",
+            "report.current.spare",
+            "report.current.trail",
+            "report.current.signal",
+            "report.snapshot.tally",
+            "report.snapshot.spare",
+            "report.snapshot.trail",
+            "report.snapshot.signal",
+            "original.tally",
+            "original.spare",
+            "original.trail",
+            "original.signal"
+          ],
+          "expected": [
+            11,
+            18,
+            47,
+            86,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.picked.first",
+            "report.picked.last",
+            "report.current.tally",
+            "report.current.spare",
+            "report.current.trail",
+            "report.current.signal",
+            "report.snapshot.tally",
+            "report.snapshot.spare",
+            "report.snapshot.trail",
+            "report.snapshot.signal",
+            "original.tally",
+            "original.spare",
+            "original.trail",
+            "original.signal"
+          ],
+          "expected": [
+            11,
+            18,
+            32,
+            79,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32,
+            11,
+            18,
+            25,
+            32
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N39",
+      "axes": {
+        "E": "then",
+        "V": "Return Report, normal usize",
+        "T": "u8/usize",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "by-value formal",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nstruct Outer { report: Report, original: Cell }\nfn action(cell: Cell, choose: bool) -> Report {\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(61)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(42)) };\n        usize(513)\n    };\n    let converted = if (selected == usize(513)) { u8(29) } else { u8(33) };\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: converted, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn r9witness(choose: bool) -> Outer {\n    let original = Cell { live: u8(12), spare: u8(94) };\n    let report = action(original, choose);\n    Outer { report: report, original: original }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.answer",
+            "report.exit_tag",
+            "report.current",
+            "report.neighbor",
+            "report.saved",
+            "original.live",
+            "original.spare"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12,
+            12,
+            94
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "report.answer",
+            "report.exit_tag",
+            "report.current",
+            "report.neighbor",
+            "report.saved",
+            "original.live",
+            "original.spare"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12,
+            12,
+            94
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.answer",
+            "report.exit_tag",
+            "report.current",
+            "report.neighbor",
+            "report.saved",
+            "original.live",
+            "original.spare"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12,
+            12,
+            94
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N40",
+      "axes": {
+        "E": "else",
+        "V": "Return Report, normal bool",
+        "T": "u8/bool",
+        "F": 2,
+        "A": "loan/change/return",
+        "O": "by-value formal",
+        "K": "one/one + continuation",
+        "reorder": false
+      },
+      "source": "struct Cell { live: u8, spare: u8 }\nstruct Report { answer: u8, exit_tag: u8, current: u8, neighbor: u8, saved: u8 }\nstruct Outer { report: Report, original: Cell }\nfn action(cell: Cell, choose: bool) -> Report {\n    let saved = cell;\n    let selected = if (choose) {\n        loan_write(cell@live) { |w| replace(w, u8(42)) };\n        usize(2) < usize(9)\n    } else {\n        loan_write(cell@live) { |w| replace(w, u8(61)) };\n        return Report { answer: cell@live, exit_tag: u8(1), current: cell@live, neighbor: cell@spare, saved: saved@live };\n    };\n    let converted = if (selected) { u8(29) } else { u8(33) };\n    loan_write(cell@live) { |w| replace(w, u8(77)) };\n    Report { answer: converted, exit_tag: u8(2), current: cell@live, neighbor: cell@spare, saved: saved@live }\n}\nfn r9witness(choose: bool) -> Outer {\n    let original = Cell { live: u8(12), spare: u8(94) };\n    let report = action(original, choose);\n    Outer { report: report, original: original }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.answer",
+            "report.exit_tag",
+            "report.current",
+            "report.neighbor",
+            "report.saved",
+            "original.live",
+            "original.spare"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12,
+            12,
+            94
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "report.answer",
+            "report.exit_tag",
+            "report.current",
+            "report.neighbor",
+            "report.saved",
+            "original.live",
+            "original.spare"
+          ],
+          "expected": [
+            61,
+            1,
+            61,
+            94,
+            12,
+            12,
+            94
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "report.answer",
+            "report.exit_tag",
+            "report.current",
+            "report.neighbor",
+            "report.saved",
+            "original.live",
+            "original.spare"
+          ],
+          "expected": [
+            29,
+            2,
+            77,
+            94,
+            12,
+            12,
+            94
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N41",
+      "axes": {
+        "E": "normal",
+        "V": "u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      },
+      "source": "struct Cell { live: u8, neighbor: u8 }\nstruct Report { old: u8, current: u8, neighbor: u8 }\nfn action(slot: ref<write,u8>, choose: bool) -> u8 {\n    if (choose) {\n        replace(slot, u8(31))\n    } else {\n        replace(slot, u8(47))\n    }\n}\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(11), neighbor: u8(91) };\n    let received = loan_write(cell@live) { |w| action(w, choose) };\n    received;\n    Report { old: received, current: cell@live, neighbor: cell@neighbor }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            11,
+            31,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            11,
+            47,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            11,
+            31,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N42",
+      "axes": {
+        "E": "then",
+        "V": "u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      },
+      "source": "struct Cell { live: u8, neighbor: u8 }\nstruct Report { old: u8, current: u8, neighbor: u8 }\nfn action(slot: ref<write,u8>, choose: bool) -> u8 {\n    let selected = if (choose) {\n        return replace(slot, u8(31));\n    } else {\n        replace(slot, u8(47))\n    };\n    replace(slot, u8(73));\n    selected\n}\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(11), neighbor: u8(91) };\n    let received = loan_write(cell@live) { |w| action(w, choose) };\n    received;\n    Report { old: received, current: cell@live, neighbor: cell@neighbor }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            11,
+            31,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            11,
+            73,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            11,
+            31,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N43",
+      "axes": {
+        "E": "else",
+        "V": "usize",
+        "T": "usize/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      },
+      "source": "struct Cell { live: usize, neighbor: u8 }\nstruct Report { old: usize, current: usize, neighbor: u8 }\nfn action(slot: ref<write,usize>, choose: bool) -> usize {\n    let selected = if (choose) {\n        replace(slot, usize(316))\n    } else {\n        return replace(slot, usize(492));\n    };\n    replace(slot, usize(701));\n    selected\n}\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: usize(101), neighbor: u8(91) };\n    let received = loan_write(cell@live) { |w| action(w, choose) };\n    received;\n    Report { old: received, current: cell@live, neighbor: cell@neighbor }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            101,
+            701,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            101,
+            492,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            101,
+            701,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N44",
+      "axes": {
+        "E": "all",
+        "V": "u8",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      },
+      "source": "struct Cell { live: u8, neighbor: u8 }\nstruct Report { old: u8, current: u8, neighbor: u8 }\nfn action(slot: ref<write,u8>, choose: bool) -> u8 {\n    if (choose) {\n        replace(slot, u8(31));\n        return u8(31);\n    } else {\n        replace(slot, u8(47));\n        return u8(47);\n    }\n}\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(11), neighbor: u8(91) };\n    let received = loan_write(cell@live) { |w| action(w, choose) };\n    received;\n    Report { old: received, current: cell@live, neighbor: cell@neighbor }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            31,
+            31,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            47,
+            47,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "old",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            31,
+            31,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N45",
+      "axes": {
+        "E": "unit",
+        "V": "unit",
+        "T": "u8/u8",
+        "F": 2,
+        "A": "direct scalar-ref helper / caller field loan",
+        "O": "caller-visible",
+        "K": "1/1 + exit effects"
+      },
+      "source": "struct Cell { live: u8, neighbor: u8 }\nstruct Report { current: u8, neighbor: u8 }\nfn action(slot: ref<write,u8>, choose: bool) -> unit {\n    if (choose) {\n        replace(slot, u8(31));\n        return unit;\n    } else {\n        replace(slot, u8(47));\n        unit\n    }\n}\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { live: u8(11), neighbor: u8(91) };\n    let received = loan_write(cell@live) { |w| action(w, choose) };\n    received;\n    Report { current: cell@live, neighbor: cell@neighbor }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            31,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            47,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            31,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "N46",
+      "axes": {
+        "E": "condition exactly once / two normal",
+        "V": "scalar let",
+        "T": "usize/u8/bool",
+        "F": 2,
+        "A": "condition direct helper loan + two replace",
+        "O": "caller-visible",
+        "K": "condition twice distinguishable"
+      },
+      "source": "struct Cell { counter: usize, neighbor: u8 }\nstruct Report { selected: u8, current: usize, neighbor: u8 }\nfn condition(slot: ref<write,usize>, choose: bool) -> bool {\n    let old = replace(slot, usize(73));\n    if (old < usize(50)) {\n        replace(slot, usize(71));\n    } else {\n        replace(slot, usize(92));\n    };\n    choose\n}\nfn r9witness(choose: bool) -> Report {\n    let cell = Cell { counter: usize(11), neighbor: u8(91) };\n    let selected = if (loan_write(cell@counter) { |w| condition(w, choose) }) {\n        u8(41)\n    } else {\n        u8(59)\n    };\n    Report { selected: selected, current: cell@counter, neighbor: cell@neighbor }\n}\nfn main() -> unit {\n    let yes = usize(2) < usize(9);\n    let no = usize(9) < usize(2);\n    r9witness(yes);\n    r9witness(no);\n    r9witness(yes);\n    unit\n}\n",
+      "observations": [
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            41,
+            71,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            0
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            59,
+            71,
+            91
+          ]
+        },
+        {
+          "fn": "r9witness",
+          "args": [
+            1
+          ],
+          "fields": [
+            "selected",
+            "current",
+            "neighbor"
+          ],
+          "expected": [
+            41,
+            71,
+            91
+          ]
+        }
+      ]
+    }
+  ],
+  "legacy": [
+    {
+      "id": "M01",
+      "file": "two-normal.nl",
+      "observations": [
+        {
+          "fn": "both_paths",
+          "args": [
+            1
+          ],
+          "fields": [
+            "ticket.code",
+            "ticket.displaced.marker",
+            "ticket.displaced.amount",
+            "observed.marker",
+            "observed.amount",
+            "seal",
+            "archive.marker",
+            "archive.amount"
+          ],
+          "expected": [
+            41,
+            19,
+            513,
+            29,
+            701,
+            109,
+            19,
+            513
+          ]
+        },
+        {
+          "fn": "both_paths",
+          "args": [
+            0
+          ],
+          "fields": [
+            "ticket.code",
+            "ticket.displaced.marker",
+            "ticket.displaced.amount",
+            "observed.marker",
+            "observed.amount",
+            "seal",
+            "archive.marker",
+            "archive.amount"
+          ],
+          "expected": [
+            53,
+            19,
+            513,
+            31,
+            887,
+            109,
+            19,
+            513
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M02",
+      "file": "unilateral.nl",
+      "observations": [
+        {
+          "fn": "single_change",
+          "args": [
+            1
+          ],
+          "fields": [
+            "displaced",
+            "current",
+            "trace"
+          ],
+          "expected": [
+            16,
+            67,
+            91
+          ]
+        },
+        {
+          "fn": "single_change",
+          "args": [
+            0
+          ],
+          "fields": [
+            "displaced",
+            "current",
+            "trace"
+          ],
+          "expected": [
+            16,
+            16,
+            91
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M03",
+      "file": "unchanged.nl",
+      "observations": [
+        {
+          "fn": "stable_path",
+          "args": [
+            1
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            23
+          ]
+        },
+        {
+          "fn": "stable_path",
+          "args": [
+            0
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            23
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M04",
+      "file": "mixed-return.nl",
+      "observations": [
+        {
+          "fn": "return_then",
+          "args": [
+            1
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            61
+          ]
+        },
+        {
+          "fn": "return_then",
+          "args": [
+            0
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            47
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M05",
+      "file": "mixed-return.nl",
+      "observations": [
+        {
+          "fn": "return_else",
+          "args": [
+            1
+          ],
+          "fields": [
+            "position",
+            "serial"
+          ],
+          "expected": [
+            57,
+            17
+          ]
+        },
+        {
+          "fn": "return_else",
+          "args": [
+            0
+          ],
+          "fields": [
+            "position",
+            "serial"
+          ],
+          "expected": [
+            73,
+            94
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M06",
+      "file": "all-return.nl",
+      "observations": [
+        {
+          "fn": "closed_exit",
+          "args": [
+            1
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            79
+          ]
+        },
+        {
+          "fn": "closed_exit",
+          "args": [
+            0
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            88
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M07",
+      "file": "nested.nl",
+      "observations": [
+        {
+          "fn": "nested_path",
+          "args": [
+            1,
+            1
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            68
+          ]
+        },
+        {
+          "fn": "nested_path",
+          "args": [
+            1,
+            0
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            38
+          ]
+        },
+        {
+          "fn": "nested_path",
+          "args": [
+            0,
+            1
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            24
+          ]
+        },
+        {
+          "fn": "nested_path",
+          "args": [
+            0,
+            0
+          ],
+          "fields": [
+            ""
+          ],
+          "expected": [
+            24
+          ]
+        }
+      ]
+    }
+  ],
+  "legacy_native_control": "older-field.nl",
+  "negative": [
+    {
+      "id": "X1a",
+      "file": "nominal-mismatch.nl",
+      "diagnostic": "P13-IF-RESULT"
+    },
+    {
+      "id": "X1b",
+      "file": "return-type-mismatch.nl",
+      "diagnostic": "P9-RETURN-TYPE"
+    },
+    {
+      "id": "X1c",
+      "file": "ending-scope.nl",
+      "diagnostic": "P8-EXIT-DEPENDENCY"
+    }
+  ]
+}

@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -67,10 +68,15 @@ def exercise(compiler, probe, cc, sanitizer, folder):
     folder = Path(folder)
     frozen = json.loads((folder / 'freeze.json').read_text())
     result = {}
+    current = runpy.run_path(str(folder.parent / "p2177/if_coverage.py"))["observe"]
     for name, digest in frozen['sources'].items():
         source = folder / name
         require(hashlib.sha256(source.read_bytes()).hexdigest() == digest, name)
         want = frozen['expectations'][name]
+        if name == 'rich_body.nl':
+            with tempfile.TemporaryDirectory(prefix='p685-current-') as directory:
+                assert current('p685', source, Path(directory), compiler, cc, sanitizer)
+            continue
         check = run([compiler, '--check', source])
         emit = run([compiler, source])
         require(check.returncode == want['check'] and not check.stdout, check)

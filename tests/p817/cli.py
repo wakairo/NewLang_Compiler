@@ -1,13 +1,18 @@
-"""Frozen source hashes, semantic admission and unchanged C17 fail-closed."""
+"""Frozen source hashes, semantic admission, and C17 boundaries."""
 from pathlib import Path
 import hashlib
 import json
+import runpy
 import subprocess
 import sys
 import tempfile
 
-compiler, root = sys.argv[1:]
+compiler, root, *current_options = sys.argv[1:]
 root = Path(root)
+if current_options:
+    mode, cc, sanitizer = current_options
+    assert mode == "trial9"
+    current = runpy.run_path(str(root / "tests/p2177/if_coverage.py"))["observe"]
 old = json.loads((root / 'evidence/p814/freeze.json').read_text())
 fresh = json.loads((root / 'evidence/p817/freeze.json').read_text())
 
@@ -23,6 +28,10 @@ with tempfile.TemporaryDirectory(prefix='p817-cli-') as directory:
     assert hashlib.sha256(new.read_bytes()).hexdigest() == fresh['new_negative']['sha256']
     for name in ('pump_true', 'pump_false', 'charge_true', 'charge_false'):
         source = root / 'tests/p813/sources' / (name + '.nl')
+        if current_options:
+            with tempfile.TemporaryDirectory(prefix='p817-native-') as observations:
+                assert current("p817", source, Path(observations), compiler, cc, sanitizer)
+            continue
         checked = run('--check', source)
         assert checked.returncode == 0 and not checked.stdout and not checked.stderr
         emitted = run(source)

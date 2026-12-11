@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import sys
 from tempfile import TemporaryDirectory
 
@@ -11,6 +12,7 @@ from tempfile import TemporaryDirectory
 test_dir = Path(__file__).resolve().parent
 sys.path.insert(0, str(test_dir.parent / "p2143"))
 from field_branches import passive, require, run
+from c17_native_observation import CALL_OPERAND, source_expression
 named_condition = (
     "    let short = too_short(remaining, width);\n"
     "    let decision = short;\n"
@@ -26,14 +28,15 @@ write = "loan_write(destination@mode) { |slot| replace(slot, u8(173)) }"
 
 def comparison_observer(code, remaining, direct):
     calls = list(re.finditer(
-        r"const _Bool (nl_call_\d+) = nl_fn_\d+\((nl_local_\d+), (nl_local_\d+)\);",
+        rf"const _Bool (nl_call_\d+) = nl_fn_\d+\(({CALL_OPERAND}), ({CALL_OPERAND})\);",
         code,
     ))
     require(len(calls) == 1, "one real two-argument Bool call")
     call = calls[0]
     result, first, second = call.groups()
-    require(re.search(rf"const size_t {first} = \(nl_local_\d+ - nl_local_\d+\);",
-                      code[:call.start()]), "first actual is the evaluated residual")
+    require(re.fullmatch(r"\(?nl_local_\d+ - nl_local_\d+\)?",
+                         source_expression(code[:call.start()], first)),
+            "first actual is the evaluated residual")
     condition = result
     if not direct:
         copies = re.search(
@@ -146,7 +149,10 @@ def negative(compiler, source, check, diagnostic):
 
 
 def main():
-    compiler, probe, cc, sanitizer = sys.argv[1:]
+    compiler, probe, cc, sanitizer, *mode = sys.argv[1:]
+    assert mode in ([], ["trial9"])
+    current = (runpy.run_path(str(test_dir.parent / "p2177/if_coverage.py"))["observe"]
+               if mode else None)
     original = (test_dir / "decoder.nl").read_text()
     unsupported = b"[V1-BACKEND-UNSUPPORTED]"
     with TemporaryDirectory() as tmp:
@@ -237,7 +243,8 @@ def main():
         ):
             path = folder / f"{name}.nl"
             path.write_text(text)
-            negative(compiler, path, check, diagnostic)
+            if not current or not current("p2095", path, folder, compiler, cc, sanitizer):
+                negative(compiler, path, check, diagnostic)
 
         fit = original.replace("usize(203)", "usize(205)")
         for condition, source in (
@@ -261,7 +268,8 @@ def main():
                 path = folder / f"{condition}-{name}.nl"
                 require(source.count(operand) == 1, name)
                 path.write_text(source.replace(operand, replacement))
-                negative(compiler, path, 0, unsupported)
+                if not current or not current("p2095", path, folder, compiler, cc, sanitizer):
+                    negative(compiler, path, 0, unsupported)
 
 
 if __name__ == "__main__":
