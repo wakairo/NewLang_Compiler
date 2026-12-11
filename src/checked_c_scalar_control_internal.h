@@ -348,7 +348,7 @@ static bool scalar_comparison(Emit *e, Env *env, const NLCheckedNodeView *v,
 
 static bool scalar_control_preamble(Emit *e)
 {
-    return !e->scalar_control ||
+    return (!e->scalar_control && !e->transport_if) ||
            put(e,
                "_Static_assert(SIZE_MAX==UINTMAX_C(%zu),\"usize width\");\n"
                "#ifndef NL_SCALAR_BOOL_RESULT\n"

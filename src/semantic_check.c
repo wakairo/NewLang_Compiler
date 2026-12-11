@@ -7099,6 +7099,74 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
     return true;
 }
 
+/* Move one original in the common prefix only after both checked arms have
+ * shown that exact package and post-state. New arm-local placements never
+ * become evidence in the parent world. */
+static NLCheckedNodeId same_live_tail_if(Check *check, NLCheckedNodeId id,
+                                         NLCheckedResult result,
+                                         const NLCheckedFragment *arms[2],
+                                         NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLCheckedNodeView *producer =
+        nl_checked_node_view(check->artifact, check->artifact->producer_call);
+    if (!check->allocated_slice || check->allocation_depth != 2 ||
+        check->in_source_loan || check->loop || !producer ||
+        !producer->producer.return_proved || !result.value ||
+        result.value > c->value_count ||
+        producer->producer.result != result.value) {
+        if_precision(check, span);
+        return 0;
+    }
+    const NLSemanticValueView packet = c->values[result.value - 1];
+    if (packet.type != result.type || packet.carrier != NL_CARRIER_PLACE ||
+        packet.dependencies != NL_DEPENDENCY_FREE) {
+        if_precision(check, span);
+        return 0;
+    }
+    NLSymbolId donor = 0;
+    for (size_t i = 0; i < c->binding_count; ++i) {
+        const NLSemanticBindingView b = c->bindings[i].view;
+        if (b.place == packet.owner_place && b.value == result.value &&
+            b.availability == NL_AVAILABLE)
+            donor = i + 1;
+    }
+    if (!donor) {
+        if_precision(check, span);
+        return 0;
+    }
+    NLSemanticContext *expected = NULL;
+    if (!host(check, nl_sem_clone(c, &expected), span))
+        return 0;
+    NLCheckedFragment scratch = {.source = check->source, .context = expected};
+    Check goal = {
+        .context = expected, .artifact = &scratch, .source = check->source};
+    const bool move = binding_use(&goal, donor, span, span) != 0;
+    const NLCheckedNodeView frame = {.type = 1};
+    const bool valid =
+        move && nl_allocated_post_matches(expected, arms[0]->context, &frame) &&
+        nl_allocated_post_matches(expected, arms[1]->context, &frame);
+    free(scratch.nodes);
+    nl_semantic_destroy(expected);
+    if (!valid) {
+        if (goal.status != NL_CHECK_OK) {
+            check->status = goal.status;
+            check->diagnostic = goal.diagnostic;
+        } else {
+            if_precision(check, span);
+        }
+        return 0;
+    }
+    if (!binding_use(check, donor, span, span))
+        return 0;
+    NLCheckedNodeView *conditional = view(check, id);
+    conditional->type = result.type;
+    conditional->result_count = 1;
+    conditional->results[0] = result;
+    return host(check, nl_if_field_finish(check->artifact, id, c), span) ? id
+                                                                         : 0;
+}
+
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     if (check->branch_budget == NULL)
@@ -7308,6 +7376,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                  "outer non-Copy availability differs between normal arms");
             return 0;
         }
+    if (!returning && counts[0] == 1 &&
+        c->types[types[0] - 1].live_tail_target &&
+        results[0].value == results[1].value) {
+        const NLCheckedFragment *arms[2] = {evidence[0], evidence[1]};
+        return same_live_tail_if(check, id, results[0], arms, syntax->span);
+    }
     NLPlaceId field_join_root = 0;
     const bool product = !returning && counts[0] == 1 &&
                          nl_ordinary_copy_product_type(c, types[0]);
@@ -10505,6 +10579,70 @@ static bool allocated_unit_return(Check *branch,
 
 #include "allocated_current_check_internal.h"
 
+/* The first Some has already issued the whole grant. Build the same closed
+ * ancestor comparison that the typed capture builds, using raw release on a
+ * scratch copy. Actual arms must still prove their own cleanup. */
+static NLCheckStatus allocated_raw_prefix(Check *check, NLTypeId h,
+                                          NLSourceSpan span,
+                                          NLSemanticContext **out,
+                                          NLCheckedNodeView *certificate)
+{
+    NLSemanticContext *c = check->context;
+    NLSemanticBindingView original;
+    NLSemanticValueView package, allocation, raw;
+    if (c->region_count != 1 || c->domain_count ||
+        !nl_semantic_binding_view(c, check->allocation_bundle, &original) ||
+        c->types[original.type - 1].one_backing_target != h ||
+        !nl_semantic_value_view(c, original.value, &package) ||
+        package.field_count != 2 || package.carrier != NL_CARRIER_PLACE ||
+        !nl_semantic_value_view(c, package.fields[0], &allocation) ||
+        !nl_semantic_value_view(c, package.fields[1], &raw) ||
+        allocation.allocation_region != 1 || raw.occupancy.region != 1)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    NLSymbolId donor = 0;
+    for (size_t i = 0; i < c->binding_count; ++i) {
+        const NLSemanticBindingView b = c->bindings[i].view;
+        if (b.place == package.owner_place && b.value == original.value &&
+            b.availability == NL_AVAILABLE)
+            donor = i + 1;
+    }
+    if (!donor)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    NLSemanticContext *closed = NULL;
+    NLCheckStatus status = nl_sem_clone(c, &closed);
+    if (status != NL_CHECK_OK)
+        return status;
+    NLCheckedFragment scratch = {.source = check->source, .context = closed};
+    Check goal = {
+        .context = closed, .artifact = &scratch, .source = check->source};
+    const NLCheckedNodeId moved = binding_use(&goal, donor, span, span);
+    if (!moved) {
+        status = goal.status;
+    } else {
+        closed->values[original.value - 1].carrier = NL_CARRIER_ENDED;
+        for (size_t i = 0; i < 2; ++i) {
+            NLSemanticValueView *member =
+                &closed->values[package.fields[i] - 1];
+            member->carrier = NL_CARRIER_LOOSE;
+            member->aggregate_owner = 0;
+        }
+        const NLRawOperation release = {
+            .kind = NL_RAW_DEALLOCATE, .source = check->source, .span = span};
+        NLCheckedNodeView event = {.kind = NL_CHECKED_DEALLOCATE};
+        status = nl_raw_apply(closed, &release, package.fields, &event,
+                              &goal.diagnostic);
+    }
+    free(scratch.nodes);
+    if (status != NL_CHECK_OK) {
+        nl_semantic_destroy(closed);
+        return status;
+    }
+    certificate->captured_frame_closed = true;
+    certificate->captured_backing = allocation.allocation_region;
+    *out = closed;
+    return NL_CHECK_OK;
+}
+
 static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
 {
     const NLSyntaxView *trial =
@@ -10598,6 +10736,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     NLSemanticContext *closed_prefix = NULL;
     NLCheckedNodeView certificate = {0};
     NLCapturedClosure *closure = NULL;
+    bool raw_capture = false;
     if (certified) {
         if (!closure_status(check, nl_captured_closure_create(c, &closure),
                             trial->span))
@@ -10613,6 +10752,11 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     } else if (check->allocated_slice) {
         NLCheckStatus s =
             nl_allocated_closed_prefix(c, &closed_prefix, &certificate);
+        if (s == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
+            s = allocated_raw_prefix(check, h, trial->span, &closed_prefix,
+                                     &certificate);
+            raw_capture = s == NL_CHECK_OK;
+        }
         if (s != NL_CHECK_OK) {
             if (s == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
                 fail(check, s, trial->span, "ALLOCATED-CAPTURE-PRECISION",
@@ -10789,6 +10933,14 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             nl_semantic_destroy(branch.context);
         if (closure == NULL)
             nl_semantic_destroy(closed_prefix);
+        return 0;
+    }
+    if (raw_capture) {
+        /* The raw capture alone is not a proof of the selected IF flow. */
+        nl_semantic_destroy(closed_prefix);
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, trial->span,
+             "ALLOCATED-CHOICE-PRECISION",
+             "raw capture requires correlated whole-grant selection exits");
         return 0;
     }
     if (current.present) {

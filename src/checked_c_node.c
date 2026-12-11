@@ -109,6 +109,7 @@ typedef struct {
     bool three_lexical_links;
     bool two_heap, transport, transport_fork, relay_selected;
     size_t transport_rebindings;
+    bool transport_if;
     HeapLifecycle lifecycle[2]; /* backend-only carrier validation */
     bool heap_link;
     size_t projections, reads;
@@ -188,7 +189,7 @@ typedef struct Env {
     const NLCheckedNodeView *ptr_observation;
     const NLCheckedNodeView *producer_change;
     NLCheckedNodeId previous_item;
-    bool relay_body;
+    bool relay_body, transport_arm;
     const struct Env *parent;
     const NLCheckedFragment *artifact;
 } Env;
@@ -242,6 +243,14 @@ static bool inherited(const Env *env, NLSymbolId symbol, NLTypeId type)
 {
     if (env->parent == NULL || symbol == 0 || symbol > env->prefix)
         return false;
+    if (env->transport_arm) {
+        NLSemanticBindingView parent, arm;
+        return nl_semantic_binding_view(env->parent->artifact->context, symbol,
+                                        &parent) &&
+               nl_semantic_binding_view(env->artifact->context, symbol, &arm) &&
+               parent.type == type && arm.type == type &&
+               parent.value == arm.value && parent.place == arm.place;
+    }
     if (env->scalar_prefix) {
         NLSemanticBindingView a, b;
         const NLSemanticContext *c = nl_checked_context(env->artifact);
@@ -366,9 +375,9 @@ static const char *ctype(const Emit *e, const Env *env, NLTypeId type)
         return "const nl_node *";
     if (type == e->u8)
         return "uint8_t";
-    if (e->scalar_control && type == e->boolean)
+    if ((e->scalar_control || e->transport_if) && type == e->boolean)
         return "uint8_t";
-    if (e->scalar_control && type == e->usize)
+    if ((e->scalar_control || e->transport_if) && type == e->usize)
         return "size_t";
     if (e->qualified_unchecked && type == e->qualified_bool)
         return "uint8_t";
@@ -509,7 +518,8 @@ static bool transport_binding(Emit *e, Env *env, NLSymbolId symbol,
 {
     if (!init || init->result_count != 1)
         return reject(e);
-    if (!env->relay_body && init->kind == NL_CHECKED_IDENTIFIER) {
+    if (!env->relay_body && !env->transport_arm &&
+        init->kind == NL_CHECKED_IDENTIFIER) {
         const NLCheckedNodeView *prior = get(env, env->previous_item);
         const NLCheckedNodeView *detached =
             prior && prior->kind == NL_CHECKED_BINDING &&
@@ -637,6 +647,57 @@ static bool transport_relay(Emit *e, Env *env, NLCheckedNodeId id,
         !put(e, "nl_v_%zu = nl_v_%zu;\n}\n", result, returned.temp))
         return reject(e);
     *out = (Value){.type = v->type, .temp = result};
+    return true;
+}
+
+static bool allocated_body(Emit *, Env *, NLCheckedNodeId, Value *);
+
+static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
+{
+    const NLCheckedNodeView *choice = get(env, id);
+    if (!e->transport_if || !choice || choice->kind != NL_CHECKED_IF ||
+        choice->terminates || choice->item_count != 2 ||
+        choice->type != e->live_tail || choice->normal_arms != 2 ||
+        choice->result_count != 1)
+        return reject(e);
+    const NLCheckedResult result = choice->results[0];
+    Value condition = {0};
+    if (result.type != e->live_tail || !choice->initializer ||
+        choice->initializer >= id ||
+        !expr(e, env, choice->initializer, &condition) ||
+        condition.type != e->boolean || !condition.temp)
+        return reject(e);
+    const size_t slot = ++e->temp;
+    if (!put(e, "nl_live_tail nl_v_%zu;\nif (nl_v_%zu) {\n", slot,
+             condition.temp))
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_if_arm(env->artifact, id, i);
+        const NLCheckedNodeView *root =
+            nl_checked_node_view(arm, nl_checked_root(arm));
+        if (!arm || !root ||
+            !nl_h_custody_normal_if_edge(env->artifact, id, i, arm,
+                                         arm->context, result))
+            return reject(e);
+        const NLCheckedNodeView *body =
+            nl_checked_node_view(arm, root->initializer);
+        if (!body || body->result_count != 1 ||
+            body->results[0].value != result.value)
+            return reject(e);
+        Env branch = {.artifact = arm,
+                      .frame = ++e->frames,
+                      .depth = env->depth + 1,
+                      .prefix = env->artifact->context->binding_count,
+                      .parent = env,
+                      .transport_arm = true};
+        Value selected = {0};
+        if (!allocated_body(e, &branch, root->initializer, &selected) ||
+            selected.type != result.type || !selected.temp ||
+            !put(e, "nl_v_%zu = nl_v_%zu;\n", slot, selected.temp) ||
+            !put(e, i == 0 ? "} else {\n" : "}\n"))
+            return reject(e);
+    }
+    *out = (Value){.type = result.type, .temp = slot};
     return true;
 }
 
@@ -1428,6 +1489,8 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
     if (v == NULL || v->terminates || v->result_count > 1)
         return reject(e);
     *out = (Value){.type = v->type};
+    if (e->transport_if && v->kind == NL_CHECKED_IF && v->type == e->live_tail)
+        return transport_same_if(e, env, id, out);
     if (e->current && env->artifact == e->current->body && !env->parent &&
         (v->kind == NL_CHECKED_BINDING ||
          (v->kind == NL_CHECKED_STATEMENT && get(env, v->initializer) &&
@@ -1446,9 +1509,10 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
     if (e->scalar_control && v->kind == NL_CHECKED_IF &&
         scalar_result_type(e, v->type))
         return scalar_if(e, env, id, v, out);
-    if (e->scalar_control && (v->kind == NL_CHECKED_USIZE_LESS_THAN ||
-                              v->kind == NL_CHECKED_USIZE_EQUALITY ||
-                              v->kind == NL_CHECKED_USIZE_LITERAL))
+    if ((e->scalar_control || e->transport_if) &&
+        (v->kind == NL_CHECKED_USIZE_LESS_THAN ||
+         v->kind == NL_CHECKED_USIZE_EQUALITY ||
+         v->kind == NL_CHECKED_USIZE_LITERAL))
         return scalar_comparison(e, env, v, out);
     if (v->kind == NL_CHECKED_IF && v->type == e->ptr)
         return ptr_copy_if(e, env, id, v, out);
@@ -4266,6 +4330,24 @@ NLTypeId nl_checked_transport_entry(const NLCheckedFragment *entry)
     return packet && two_profile(body, 0) ? packet : 0;
 }
 
+static bool transport_has_if(const NLCheckedFragment *f, NLTypeId type,
+                             size_t depth)
+{
+    if (!f || depth == C_DEPTH)
+        return false;
+    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(f); ++id) {
+        const NLCheckedNodeView *n = nl_checked_node_view(f, id);
+        if (n->kind == NL_CHECKED_IF && n->type == type)
+            return true;
+        if (n->kind == NL_CHECKED_MATCH)
+            for (size_t arm = 0; arm < n->item_count; ++arm)
+                if (transport_has_if(nl_checked_match_arm(f, id, arm), type,
+                                     depth + 1))
+                    return true;
+    }
+    return false;
+}
+
 NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
                                 size_t *length)
 {
@@ -4335,6 +4417,7 @@ NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
         }
         e.transport = true;
         e.live_tail = packet;
+        e.transport_if = transport_has_if(body, packet, 0);
         for (NLTypeId type = 1; type <= c->type_count; ++type)
             if (c->types[type - 1].option_target == packet)
                 e.custody_type = type;
