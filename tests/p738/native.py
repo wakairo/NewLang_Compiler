@@ -90,6 +90,7 @@ with tempfile.TemporaryDirectory() as temp:
         print(case['name'],code.decode(),'refusal unchanged; zero C/named output preserved')
     for name,case in json.loads((root/'profile-freeze.json').read_text()).items():
         path=root/(name+'.nl');assert hashlib.sha256(path.read_bytes()).hexdigest()==case['sha256']
-        c=run([compiler,'--check',path]);r=run([compiler,path]);assert c.returncode==0 and r.returncode==4 and not r.stdout and b'V1-BACKEND-UNSUPPORTED' in r.stderr
-        named.write_bytes(b'previous-output');r=run([compiler,'--emit-c17-to',named,path]);assert r.returncode==4 and named.read_bytes()==b'previous-output'
-        print(name,'CHECK0; finite backend4 preserved; no C/named output overwrite')
+        checked=run([compiler,'--check',path]);emitted=run([compiler,path])
+        assert checked.returncode==emitted.returncode==0 and not checked.stdout and not checked.stderr and emitted.stdout and not emitted.stderr
+        named.write_bytes(b'previous-output');r=run([compiler,'--emit-c17-to',named,path]);assert r.returncode==0 and named.read_bytes()==emitted.stdout
+        print(name,'Draft17.48 CHECK/C17 and named output PASS; native covered by p2193')

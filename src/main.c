@@ -4,6 +4,7 @@
 #include "address_data_internal.h"
 #include "c17_local_field_internal.h"
 #include "checked_c_target.h"
+#include "checked_c_transport_internal.h"
 #include "copy_body_internal.h"
 #include "division_usize_internal.h"
 #include "h_origin_internal.h"
@@ -6652,6 +6653,31 @@ static int compile_v0_to(const char *path, bool check_only,
                 "mixed H plus T has no dual-carrier C17 proof", path, 4);
         }
         free(mixed_c);
+        goto cleanup;
+    }
+    if (!export_name && nl_checked_transport_entry(entry)) {
+        char *transport_c = NULL;
+        size_t transport_length = 0;
+        const NLNodeCStatus status =
+            nl_checked_c_node(entry, &transport_c, &transport_length);
+        if (status == NL_NODE_C_OK)
+            result = fwrite(transport_c, 1, transport_length, output) ==
+                                 transport_length &&
+                             fflush(output) == 0
+                         ? 0
+                         : report_error("V0-C-OUTPUT",
+                                        "failed to emit Checked-C", path, 1);
+        else if (status == NL_NODE_C_OUT_OF_MEMORY ||
+                 status == NL_NODE_C_RESOURCE_LIMIT)
+            result = report_error(
+                "NODE-C-RESOURCE",
+                "ownership transport emission resource failure", path, 1);
+        else
+            result = report_error(
+                "V1-BACKEND-UNSUPPORTED",
+                "checked ownership transport has no qualified C17 consumer",
+                path, 4);
+        free(transport_c);
         goto cleanup;
     }
     const NLCheckedNodeId root = nl_checked_root(entry);

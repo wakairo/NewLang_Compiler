@@ -30,7 +30,7 @@ static const unsigned payloads[2] = {EXPECT_HV, EXPECT_TV};
 #endif
 static const size_t scopes[6] = {EXPECT_S0, EXPECT_S1, EXPECT_S2,
                                  EXPECT_S3, EXPECT_S4, EXPECT_S5};
-static bool in_receiver, pending_handoff;
+static bool in_receiver, pending_handoff, in_producer;
 static size_t handoffs, receiver_entries, receiver_exits, returns,
     receiver_frees, donor_frees;
 static const nl_allocation *donor_allocation;
@@ -39,7 +39,8 @@ static uintptr_t addresses[2];
 static const nl_node *nodes[2];
 static unsigned phases[2];
 static size_t trials, arms, selected_region, link_phase, roots, fields, changes,
-    copies, copy_bindings, active_scope, scopes_ended, selected;
+    copies, copy_bindings, detached_bindings, active_scope, scopes_ended,
+    selected;
 static inline unsigned region_of(const void *p)
 {
     VERIFY(p != NULL);
@@ -105,8 +106,15 @@ static inline void binding(size_t frame, size_t symbol, size_t kind,
     }
     if (kind == 3) {
         const nl_node_option *v = p;
-        VERIFY(active_scope == 0 && ++copy_bindings == 1 && p != &nodes[0]->f0);
-        VERIFY(link_phase == 1 && v->tag == 0 && v->ptr == NULL);
+        siblings();
+        VERIFY(p != &nodes[0]->f0);
+        if (in_producer) {
+            VERIFY(active_scope == scopes[1] && ++detached_bindings == 1);
+            VERIFY(link_phase == 2 && v->tag == 1 && v->ptr == nodes[1]);
+        } else {
+            VERIFY(active_scope == 0 && ++copy_bindings == 1);
+            VERIFY(link_phase == 1 && v->tag == 0 && v->ptr == NULL);
+        }
     }
 }
 static inline void root_ref(const nl_node *p, size_t d, unsigned write,
@@ -318,7 +326,7 @@ static inline void finish(void)
 /* Independent read-only return observer extends the existing terminal gate.
  * Only observer bookkeeping changes. No heap byte write, free or authority. */
 
-static bool in_producer, pending_return;
+static bool pending_return;
 static size_t producer_entries, producer_returns, producer_receipts;
 static const nl_allocation *return_donor_allocation;
 static const nl_domain *return_donor_domain;
@@ -374,7 +382,8 @@ static inline void live_finish(void)
     VERIFY(!pending_return && !in_producer);
     VERIFY(producer_entries == (addresses[1] != 0) &&
            producer_returns == producer_entries &&
-           producer_receipts == producer_entries);
+           producer_receipts == producer_entries &&
+           detached_bindings == producer_entries);
     finish();
     printf("LIVE_RETURN producer=%zu returned=%zu received=%zu "
            "original_tail=%zx\n",

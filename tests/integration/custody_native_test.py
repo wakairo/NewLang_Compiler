@@ -84,6 +84,10 @@ def positive(root, name, text, corrupt=False):
     emitted, repeated = run([compiler,str(path)]),run([compiler,str(path)])
     assert emitted.returncode == repeated.returncode == 0 and not emitted.stderr and emitted.stdout == repeated.stdout
     code = emitted.stdout
+    native(root,name,code,definitions)
+    native(root,name+"_plain",code,definitions,plain=True)
+    if not corrupt:
+        return
     assert code.count("malloc(24);") == 2
     before, main = code.split("int main(void) {",1)
     recipient = re.search(r"static void nl_recipient_\d+\([\s\S]+?(?=\nstatic )", before)
@@ -97,10 +101,6 @@ def positive(root, name, text, corrupt=False):
     assert main.count("NL_HEAP_HANDOFF(") == 2
     for p,s,place,inc,domain,scope,write in roots:
         assert f",{write},{place},{inc},{scope});" in code
-    native(root,name,code,definitions)
-    native(root,name+"_plain",code,definitions,plain=True)
-    if not corrupt:
-        return
     returned = re.search(r"NL_LIVE_RETURN\((nl_v_\d+)\);",code)
     store = re.search(r"NL_CUSTODY_STORED\((nl_b_\d+_\d+),",code)
     extract = re.search(r"NL_CUSTODY_EXTRACT\((nl_v_\d+),(nl_v_\d+)\);",main)

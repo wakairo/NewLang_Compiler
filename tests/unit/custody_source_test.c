@@ -123,6 +123,19 @@ static bool poison(NLCheckedFragment *f)
                 CHECK(invalid_codegen(f, id));
                 *v = old;
                 ++faults;
+                CHECK(v->first_item > 0 && v->first_item <= suffix->count);
+                NLCheckedNodeView *edge = &suffix->nodes[v->first_item - 1];
+                CHECK(edge->kind == NL_CHECKED_MATCH_ARM);
+                const NLCheckedNodeView issued = *edge;
+                edge->symbol = v->match_binding_prefix;
+                const bool rejected_binder = invalid_codegen(f, id);
+                *edge = issued;
+                CHECK(rejected_binder);
+                edge->initializer = v->initializer;
+                const bool rejected_body = invalid_codegen(f, id);
+                *edge = issued;
+                CHECK(rejected_body);
+                faults += 2;
             }
         }
         const unsigned variant = arm->nodes[arm->root - 1].variant;

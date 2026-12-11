@@ -69,9 +69,8 @@ holds = {
         .replace("packet", "owner").replace("custody", "retained")
         .replace("sink", "slot"),
 }
-# Issue #219 existing-source prerequisite, without custody. Both arms now
-# receive the original qualified packet and prove common terminal closure.
-# This does NOT enable the distinct #217 custody path or native fork lowering.
+# Both checked arms receive the original qualified packet and prove
+# common terminal closure. Trial 11's selected fork now emits C17.
 old = (fixture.parent / "live_tail_return.nl").read_text()
 start = old.index("                    let LiveTail {")
 end = old.index("                    } = loan_read", start)
@@ -80,8 +79,8 @@ start = fork.index("                    loan_read(owned_domain)")
 end = fork.index("                    let empty_h =", start)
 consume = "let LiveTail{owned_ptr,owned_allocation,owned_domain}=packet;receive_and_release_tail(owned_ptr,owned_allocation,owned_domain);unit"
 fork = fork[:start] + "let policy=Option<ptr<Node>>::None;match policy {None=>{" + consume + "},Some(q)=>{" + consume + "}};\n" + fork[end:]
-precision = {"fork-origin-none": (fork, "V1-BACKEND-UNSUPPORTED"),
-             "fork-origin-some": (fork.replace("let policy=Option<ptr<Node>>::None;", "let policy=Option<ptr<Node>>::Some(ptr_h);"), "V1-BACKEND-UNSUPPORTED")}
+fork_variants = {"fork-origin-none": fork,
+                 "fork-origin-some": fork.replace("let policy=Option<ptr<Node>>::None;", "let policy=Option<ptr<Node>>::Some(ptr_h);")}
 existing_owner_rejections = {}
 for name, args, code in [
     ("wrong-root", "head_w2@next, ptr_h, allocation_t, life_t", "P193-CALL-DOMAIN"),
@@ -145,19 +144,19 @@ with tempfile.TemporaryDirectory() as directory:
         invoke(name, text, code)
     for name, text in holds.items():
         invoke(name, text)
-    for name, (text, code) in precision.items():
-        invoke(name, text, code)
+    for name, text in fork_variants.items():
+        invoke(name, text)
     for name, (text, code) in existing_owner_rejections.items():
         invoke(name, text, code)
     for name, (text, code) in preflight_rejections.items():
         invoke(name, text, code)
     for name, text in continuation_holds.items():
-        invoke(name, text, "V1-BACKEND-UNSUPPORTED")
+        invoke(name, text)
 
 print(f"{len(positives)} independently checked definition positives; "
       f"{len(negatives)} definition-shape negatives; {len(holds)} primary "
-      f"custody semantic admissions; {len(precision)} original-packet fork precision "
-      f"backend-unsupported witnesses; {len(existing_owner_rejections)} preserved producer-entry "
+      f"custody semantic admissions; {len(fork_variants)} original-packet fork C17 "
+      f"witnesses; {len(existing_owner_rejections)} preserved producer-entry "
       f"owner-rule rejections; {len(preflight_rejections)} read-only entry refusals; "
-      f"{len(continuation_holds)} retained-packet semantic continuations (backend unsupported; #222 evidence separately). "
+      f"{len(continuation_holds)} retained-packet C17 continuations (#222 evidence separately). "
       "Owned custody evidence tested separately; no native claim.")

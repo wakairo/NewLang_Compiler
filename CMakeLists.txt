@@ -2394,6 +2394,12 @@ include(tests/p1455/CMakeLists.txt)
         add_test(NAME live_tail_return_${group}.unit COMMAND live_tail_return_test ${group} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_return.nl)
     endforeach()
     add_test(NAME live_tail_return_source.integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/live_tail_return_test.py $<TARGET_FILE:newlangc> ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_return.nl $<TARGET_FILE:live_tail_return_test>)
+    add_executable(p2193_owned_probe tests/p2193/probe.c)
+    target_link_libraries(p2193_owned_probe PRIVATE newlang_checked_c_node newlang_parser)
+    add_test(NAME p2193_whole_transport_native.integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2193/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2193_owned_probe> "${CMAKE_C_COMPILER}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${NEWLANG_SANITIZER}")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

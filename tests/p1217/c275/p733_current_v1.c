@@ -3,6 +3,7 @@
 #define main p733_existing_backend_main
 #include "live_return_backend_current_v1.c"
 #undef main
+#include "../../../src/h_origin_internal.h"
 #include "../../../src/producer_local_internal.h"
 void *__real_calloc(size_t, size_t);
 void *__real_realloc(void *, size_t);
@@ -54,9 +55,11 @@ static bool local_controls(const char *path)
 #define REFUSE(change, restore)                                                \
     do {                                                                       \
         change;                                                                \
-        CHECK(!nl_checked_producer_local_return_valid(f, id, NULL));           \
-        CHECK(expect(&n, NL_NODE_C_UNSUPPORTED, baseline));                    \
+        const bool invalid =                                                   \
+            !nl_checked_producer_local_return_valid(f, id, NULL);              \
+        const bool empty = expect(&n, NL_NODE_C_UNSUPPORTED, baseline);        \
         restore;                                                               \
+        CHECK(invalid && empty);                                               \
         CHECK(nl_checked_producer_local_return_valid(f, id, &v));              \
         CHECK(expect(&n, NL_NODE_C_OK, baseline));                             \
         ++rejects;                                                             \
@@ -111,29 +114,94 @@ static bool local_controls(const char *path)
     const NLSource *source = body->source;
     REFUSE(body->source = otherbody->source, body->source = (NLSource *)source);
     NLProducerLocalProof *seal = body->producer_local;
-    printf("local-return issuer-seal bytes=%zu nodes=%zu "
-           "additional_semantic_worlds=0\n",
-           sizeof(*seal) + seal->count * sizeof(*seal->nodes), seal->count);
-    NLProducerLocalProof issued = *seal;
-    REFUSE(seal->caller = other, *seal = issued);
-    REFUSE(seal->body = otherbody, *seal = issued);
-    REFUSE(seal->source = otherbody->source, *seal = issued);
-    REFUSE(seal->plan = otherbody->body_owner, *seal = issued);
-    REFUSE(seal->context = otherbody->context, *seal = issued);
-    REFUSE(seal->call++, *seal = issued);
-    REFUSE(seal->count++, *seal = issued);
-    REFUSE(seal->root++, *seal = issued);
-    REFUSE(seal->origin = otherbody->nodes, *seal = issued);
-    REFUSE(seal->nodes = NULL, *seal = issued);
-    REFUSE(seal->issued.local++, *seal = issued);
-    REFUSE(seal->call_node.producer.root++, *seal = issued);
-    REFUSE(seal->exit_state = nl_control_exit_view(otherbody->exits, 0)->state,
-           *seal = issued);
-    NLCheckedNodeView consumed = body->nodes[v.consumer - 1];
-    REFUSE((body->nodes[v.consumer - 1].value_use = NL_VALUE_COPIED,
-            seal->nodes[v.consumer - 1] = body->nodes[v.consumer - 1]),
-           (body->nodes[v.consumer - 1] = consumed,
-            seal->nodes[v.consumer - 1] = consumed));
+    /* The mixed consumer still has the old profile receipt. Ordinary
+     * transport tests the same public contract above via the whole seal. */
+    if (seal) {
+        printf("local-return issuer-seal bytes=%zu nodes=%zu "
+               "additional_semantic_worlds=0\n",
+               sizeof(*seal) + seal->count * sizeof(*seal->nodes), seal->count);
+        NLProducerLocalProof issued = *seal;
+        REFUSE(seal->caller = other, *seal = issued);
+        REFUSE(seal->body = otherbody, *seal = issued);
+        REFUSE(seal->source = otherbody->source, *seal = issued);
+        REFUSE(seal->plan = otherbody->body_owner, *seal = issued);
+        REFUSE(seal->context = otherbody->context, *seal = issued);
+        REFUSE(seal->call++, *seal = issued);
+        REFUSE(seal->count++, *seal = issued);
+        REFUSE(seal->root++, *seal = issued);
+        REFUSE(seal->origin = otherbody->nodes, *seal = issued);
+        REFUSE(seal->nodes = NULL, *seal = issued);
+        REFUSE(seal->issued.local++, *seal = issued);
+        REFUSE(seal->call_node.producer.root++, *seal = issued);
+        REFUSE(seal->exit_state =
+                   nl_control_exit_view(otherbody->exits, 0)->state,
+               *seal = issued);
+        NLCheckedNodeView consumed = body->nodes[v.consumer - 1];
+        REFUSE((body->nodes[v.consumer - 1].value_use = NL_VALUE_COPIED,
+                seal->nodes[v.consumer - 1] = body->nodes[v.consumer - 1]),
+               (body->nodes[v.consumer - 1] = consumed,
+                seal->nodes[v.consumer - 1] = consumed));
+    } else {
+        CHECK(nl_h_custody_result_valid(f, id));
+        const size_t before = rejects;
+        size_t slot = 0;
+        while (slot < f->body_count && f->body_calls[slot] != id)
+            ++slot;
+        CHECK(slot < f->body_count && f->bodies[slot] == body);
+        struct NLHOriginOwner *origin = f->h_origin;
+        REFUSE(f->h_origin = other->h_origin, f->h_origin = origin);
+        REFUSE(f->bodies[slot] = otherbody, f->bodies[slot] = body);
+        REFUSE(f->bodies[slot] = NULL, f->bodies[slot] = body);
+        REFUSE(f->body_calls[slot] = 0, f->body_calls[slot] = id);
+
+        NLFunctionBody *plan = body->body_owner;
+        const NLSemanticContext *context = body->context;
+        NLSemanticContext *entry = f->producer_entry;
+        NLSemanticContext *returned = f->producer_return;
+        CHECK(entry && returned && other->producer_entry &&
+              other->producer_return && entry != other->producer_entry &&
+              returned != other->producer_return);
+        REFUSE(body->body_owner = otherbody->body_owner,
+               body->body_owner = plan);
+        REFUSE(body->context = otherbody->context, body->context = context);
+        REFUSE(f->producer_entry = other->producer_entry,
+               f->producer_entry = entry);
+        REFUSE(f->producer_return = other->producer_return,
+               f->producer_return = returned);
+        REFUSE(f->producer_return = NULL, f->producer_return = returned);
+
+        const size_t count = body->count;
+        const NLCheckedNodeId root = body->root;
+        REFUSE(body->count = count - 1, body->count = count);
+        REFUSE(body->root = v.construction, body->root = root);
+        NLCheckedNodeView *original = body->nodes;
+        NLCheckedNodeView *copied = malloc(count * sizeof(*copied));
+        CHECK(copied);
+        memcpy(copied, original, count * sizeof(*copied));
+        REFUSE(body->nodes = copied, body->nodes = original);
+        copied[v.consumer - 1].value_use = NL_VALUE_COPIED;
+        REFUSE(body->nodes = copied, body->nodes = original);
+        free(copied);
+        REFUSE(b->bindings[v.local - 1].view.value = 0,
+               b->bindings[v.local - 1] = binding);
+
+        NLCheckedNodeView *call = &f->nodes[id - 1];
+        const NLCheckedNodeView issued = *call;
+        REFUSE(call->producer.entry_proved = false, *call = issued);
+        REFUSE(call->producer.return_proved = false, *call = issued);
+        REFUSE(call->producer.inputs[2] = 0, *call = issued); /* Allocation */
+        REFUSE(call->producer.domain = 0, *call = issued);
+        REFUSE(call->producer.root = 0, *call = issued);
+        REFUSE(call->producer.range.region = 0, *call = issued);
+        REFUSE(call->results[0].value = 0, *call = issued);
+        const NLControlExitView *other_exit =
+            nl_control_exit_view(otherbody->exits, 0);
+        CHECK(other_exit);
+        REFUSE(edge->state = other_exit->state, *edge = edge_saved);
+        printf("whole-entry evidence rejects=%zu; public C17 out=NULL/length "
+               "preserved and valid retry identical\n",
+               rejects - before);
+    }
 #undef REFUSE
     TestState *current = malloc(sizeof(*current)),
               *returned = malloc(sizeof(*returned));
