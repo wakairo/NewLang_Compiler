@@ -1,0 +1,26 @@
+{
+  "positive": {
+    "entry": "Actual source-issued checked-owned fragment for this source, checked independently of its emitter output.",
+    "transfers": "For each executed ordinary value-use into a result, formal or local receiver, tie the source and fresh receiver to actual source span, function and world. Source ends and is Consumed, receiver starts fresh, full nominal carrier and its constituents preserve correspondence. Source placement is not a carrier constituent. Include all required branches and separate call instances.",
+    "LiveTail": "Retain the unique original tail ptr provenance, A, D and live O/R relationship through producer, every applicable move and terminal. Transfer starts or ends no heap root. Producer has four actual formals and exactly one head-link Change/Reset; producer and relay free zero. Check the head is independently live through terminal tail release.",
+    "OneBacking": "Preserve exact source-issued A, full raw Storage backing/range and applicable dependencies from the Some binder, through the selected relay calls, to whole decomposition and existing slot establishment. The H root does not yet exist at relay. Check head relay on second-None, and verify the other site never enters the relay.",
+    "accept": "At the actual call prove sink-current-None and consume the actual available packet. Observe Some of that same packet in caller memory after recipient return, and fresh scoped extraction to None. Recipient does not release tail.",
+    "refuse": "Same actual packet remains Available at the refusal decision before argument evaluation. Recipient is absent. Caller consumes once at the existing terminal use. Sink remains None.",
+    "retained": "Both Copy MATCH arms preserve Available packet and heap relation at the join. One subsequent terminal use consumes the identical packet.",
+    "fork": "Both normal arms consume the same incoming packet and each ends and releases the actual tail; verify equal post-states at the join, with no packet result. Head cleanup remains after the join."
+  },
+  "mutations": [
+    {"id":"wrong_ptr","row":"T13","control":"pairs-23-fork","select":"transfer result of an actual LiveTail relay call","change":"Replace only ptr provenance by the live original head pointer provenance."},
+    {"id":"wrong_root","row":"T13","control":"pairs-23-fork","select":"LiveTail dependent occupancy at actual terminal","change":"Substitute the original head O/R relation for the original tail while preserving ptr, A and D."},
+    {"id":"wrong_allocation","row":"T13","control":"pairs-23-fork","select":"LiveTail result of an actual relay call","change":"Substitute original head Allocation only."},
+    {"id":"wrong_domain","row":"T13","control":"pairs-23-fork","select":"LiveTail result of an actual relay call","change":"Substitute original head LifetimeDomain only."},
+    {"id":"wrong_raw_range","row":"T13","control":"pairs-30-accept","select":"OneBacking result from the first actual head relay call","change":"Shorten the actual full raw Storage range by one byte, preserving nominal, A and backing identity."},
+    {"id":"stale_root","row":"T13","control":"pairs-23-fork","select":"LiveTail result or terminal actual","change":"Use the original tail root in the normal post-EndRoot state in place of its live pre-state."},
+    {"id":"conflicting_loan","row":"T13","control":"pairs-23-fork","select":"actual packet transfer edge","change":"Keep a source-issued conflicting LifetimeDomain-dependent loan active across the edge."},
+    {"id":"foreign_world","row":"T13","control":"pairs-30-accept","select":"head relay transfer in second-None world","change":"Substitute the same site's authority from its distinct both-Some world, preserving local numeric ID coincidences where available."},
+    {"id":"partial_issue","row":"T13","control":"pairs-30-accept","select":"source-issued OneBacking whole-value destination","change":"Remove the full raw Storage claim or its issuer evidence, retaining Allocation and nominal type."},
+    {"id":"wrong_head_link","row":"T13","control":"custody-accept","select":"producer applicability before the head-link replacement","change":"Change the pre-state of the actual head link to None; leave the tail package and post-state unchanged."},
+    {"id":"occupied_sink","row":"T15","control":"custody-accept","select":"recipient preflight before actual packet value-use","change":"Change exact current None to occupied Some with a separately identified hypothetical prior owner in the candidate; leave incoming packet coherent. Require no published effects and original actual remains Available."},
+    {"id":"unknown_sink","row":"T15","control":"custody-accept","select":"recipient preflight before actual packet value-use","change":"Widen current sink from exact None to Unknown. Require no published effects and original actual remains Available."}
+  ]
+}

@@ -1,0 +1,1261 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "custody-accept",
+      "source": "cases/custody-accept.nl",
+      "sha256": "a30bbc37ff817020165d44a1436cb98ac934568f557068b378bf3118227d5644",
+      "rows": [
+        "T01",
+        "T02",
+        "T03",
+        "T10"
+      ],
+      "kind": "native",
+      "context": "accept",
+      "policy": "none",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": "recipient_adopt",
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "custody-preconsume-refusal",
+      "source": "cases/custody-preconsume-refusal.nl",
+      "sha256": "2c402f31919e206448714ca9f0845547dc726684454b70fbef332ce2d9ea1fb8",
+      "rows": [
+        "T04"
+      ],
+      "kind": "native",
+      "context": "refuse",
+      "policy": "some-head",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": "recipient_adopt",
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "retained-none",
+      "source": "cases/retained-none.nl",
+      "sha256": "357a0684d96aa6f15e8474ed9799e6764ebe0347f62f98e2f350a8fc2f4d0e5c",
+      "rows": [
+        "T05"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "none",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "retained-some-head",
+      "source": "cases/retained-some-head.nl",
+      "sha256": "1c4f5dbef3b74231600ff2a6a1eb0e396ced4dd6d4641f82248a892fa87704c8",
+      "rows": [
+        "T05"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "some-head",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "fork-none",
+      "source": "cases/fork-none.nl",
+      "sha256": "8c52ca27f08bdeaa9c21142e57084bfa9a81c205a489e69d36d8b8d36e1ee359",
+      "rows": [
+        "T12"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "none",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "fork-some-head",
+      "source": "cases/fork-some-head.nl",
+      "sha256": "91929a5f0a645e15ce5a869251a38468a6228bc923e1d59a042953a13a2fc139",
+      "rows": [
+        "T12"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "some-head",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "producer-existing-return",
+      "source": "cases/producer-existing-return.nl",
+      "sha256": "fe6671d59794d3c96b935c97cf30753dc49a83ed7c3b560b2715afc0e8ba5e4f",
+      "rows": [
+        "T06"
+      ],
+      "kind": "native",
+      "context": "direct",
+      "policy": "none",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "producer-p733-local-return",
+      "source": "cases/producer-p733-local-return.nl",
+      "sha256": "d72c3d40863ccf705fbbfba27fda8672ffe043cad82e439e7b02970e14aeb01f",
+      "rows": [
+        "T07"
+      ],
+      "kind": "native",
+      "context": "direct",
+      "policy": "none",
+      "transport": "none",
+      "ending": "local-return",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        29,
+        211
+      ],
+      "symbols": {
+        "producer": "unlink_segment",
+        "terminal": "release_segment",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Segment",
+        "link": "chain",
+        "payload": "marker"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-00-accept",
+      "source": "cases/pairs-00-accept.nl",
+      "sha256": "528267c974ebc9e37c48008f2d42a4e857e9a872a1c72337e1403e238373c588",
+      "rows": [
+        "T09a"
+      ],
+      "kind": "native",
+      "context": "accept",
+      "policy": "none",
+      "transport": "none",
+      "ending": "constructor-tail",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": "recipient_adopt",
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-01-refuse",
+      "source": "cases/pairs-01-refuse.nl",
+      "sha256": "4b95a40756e14dfb12781406c38be5faee9f947bd82ab7c352c99adfaabb74c5",
+      "rows": [
+        "T09a"
+      ],
+      "kind": "native",
+      "context": "refuse",
+      "policy": "some-head",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "renamed",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": "install_owner",
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-02-retained",
+      "source": "cases/pairs-02-retained.nl",
+      "sha256": "15e56b3910f6af91420ff5fae9e3c5c37456106bcef40142c114526961d5b7ad",
+      "rows": [
+        "T09a"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "none",
+      "transport": "none",
+      "ending": "local-tail",
+      "names": "base",
+      "order": "reordered",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-03-fork",
+      "source": "cases/pairs-03-fork.nl",
+      "sha256": "64da0cf99e57c8de6da4b366bf83daffa05fefd821006cf9d8a6f086765ce225",
+      "rows": [
+        "T09a"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "none",
+      "transport": "none",
+      "ending": "local-return",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": null,
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-10-accept",
+      "source": "cases/pairs-10-accept.nl",
+      "sha256": "cbd1b1963e998ac7522f75b4bed04c9acb479216c70d79d49dba90086f43c6a4",
+      "rows": [
+        "T09a",
+        "T08"
+      ],
+      "kind": "native",
+      "context": "accept",
+      "policy": "none",
+      "transport": "lexical",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "reordered",
+      "form": null,
+      "hops": 1,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": "recipient_adopt",
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-11-refuse",
+      "source": "cases/pairs-11-refuse.nl",
+      "sha256": "af819c29d9c6a284e6bf6c56718260bb7cc997d5137acc41301297df985dd243",
+      "rows": [
+        "T09a",
+        "T08"
+      ],
+      "kind": "native",
+      "context": "refuse",
+      "policy": "some-head",
+      "transport": "lexical",
+      "ending": "constructor-tail",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 2,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": "install_owner",
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-12-retained",
+      "source": "cases/pairs-12-retained.nl",
+      "sha256": "27f8fe8ccd37f8b1a0edf4b48b7a3127356882c579ca2a21cf80b4f63a500dff",
+      "rows": [
+        "T09a",
+        "T08"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "some-head",
+      "transport": "lexical",
+      "ending": "local-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 1,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-13-fork",
+      "source": "cases/pairs-13-fork.nl",
+      "sha256": "e466b283be11e96b48b13c11862d9a87a0ef26d313d99991975b2a8610c767cb",
+      "rows": [
+        "T09a",
+        "T08"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "some-head",
+      "transport": "lexical",
+      "ending": "local-tail",
+      "names": "renamed",
+      "order": "base",
+      "form": null,
+      "hops": 2,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": null,
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-20-accept",
+      "source": "cases/pairs-20-accept.nl",
+      "sha256": "a9e13bbd6d15943b48c6d2e4fce3e4a4bbad6a442d4cebed0aaeed3b92d049fe",
+      "rows": [
+        "T09a",
+        "T09b"
+      ],
+      "kind": "native",
+      "context": "accept",
+      "policy": "none",
+      "transport": "tail-relay",
+      "ending": "local-tail",
+      "names": "renamed",
+      "order": "reordered",
+      "form": "direct-tail",
+      "hops": 1,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": "forward_owner",
+        "recipient": "install_owner",
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-21-refuse",
+      "source": "cases/pairs-21-refuse.nl",
+      "sha256": "21892087078ad2e29cc40ff208e909124227c955ad6c5a0703815bf0279df907",
+      "rows": [
+        "T09a",
+        "T09b"
+      ],
+      "kind": "native",
+      "context": "refuse",
+      "policy": "some-head",
+      "transport": "tail-relay",
+      "ending": "local-return",
+      "names": "base",
+      "order": "reordered",
+      "form": "direct-return",
+      "hops": 2,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": "carry_original",
+        "recipient": "recipient_adopt",
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-22-retained",
+      "source": "cases/pairs-22-retained.nl",
+      "sha256": "88a5040e8a208250bf5be53ac91c992df4062c2d0ff62e544634eee91824c902",
+      "rows": [
+        "T09a",
+        "T09b"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "none",
+      "transport": "tail-relay",
+      "ending": "constructor-tail",
+      "names": "renamed",
+      "order": "base",
+      "form": "local-tail",
+      "hops": 1,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": "forward_owner",
+        "recipient": null,
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-23-fork",
+      "source": "cases/pairs-23-fork.nl",
+      "sha256": "19161c668613ccc33a04062a110e9f8ed2657d41934aa1ef27ab478c71b0aa78",
+      "rows": [
+        "T09a",
+        "T09b"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "none",
+      "transport": "tail-relay",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": "local-return",
+      "hops": 2,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": "carry_original",
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-30-accept",
+      "source": "cases/pairs-30-accept.nl",
+      "sha256": "18ff294dc6ce4367709ce327fe872fc408eff68dc748da56d6f9d31854f2b285",
+      "rows": [
+        "T09a",
+        "T11"
+      ],
+      "kind": "native",
+      "context": "accept",
+      "policy": "none",
+      "transport": "backing-relay",
+      "ending": "local-return",
+      "names": "renamed",
+      "order": "base",
+      "form": "direct-tail",
+      "hops": 1,
+      "site": "head",
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": "forward_owner",
+        "recipient": "install_owner",
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-31-refuse",
+      "source": "cases/pairs-31-refuse.nl",
+      "sha256": "7e3d0636847132a73e1fc0aa8c86532a20c4e995a947a19d20ec32ea35dbc94b",
+      "rows": [
+        "T09a",
+        "T11"
+      ],
+      "kind": "native",
+      "context": "refuse",
+      "policy": "some-head",
+      "transport": "backing-relay",
+      "ending": "local-tail",
+      "names": "base",
+      "order": "base",
+      "form": "direct-return",
+      "hops": 2,
+      "site": "tail",
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": "carry_original",
+        "recipient": "recipient_adopt",
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-32-retained",
+      "source": "cases/pairs-32-retained.nl",
+      "sha256": "03c37a499222b7891a41dc55afc613dd45d316dd821a72bdad72f6d083a04026",
+      "rows": [
+        "T09a",
+        "T11"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "some-head",
+      "transport": "backing-relay",
+      "ending": "constructor-return",
+      "names": "renamed",
+      "order": "reordered",
+      "form": "local-tail",
+      "hops": 1,
+      "site": "tail",
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": "forward_owner",
+        "recipient": null,
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "pairs-33-fork",
+      "source": "cases/pairs-33-fork.nl",
+      "sha256": "8e8da748d2d241e093d47c2474c6c255f9eff7b0ffc0029e1c12a59297aa461e",
+      "rows": [
+        "T09a",
+        "T11"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "some-head",
+      "transport": "backing-relay",
+      "ending": "constructor-tail",
+      "names": "base",
+      "order": "reordered",
+      "form": "local-return",
+      "hops": 2,
+      "site": "head",
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": "carry_original",
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "lexical-opposite-hop-accept",
+      "source": "cases/lexical-opposite-hop-accept.nl",
+      "sha256": "6b85aca3af501bd6d9dfe238c35fbf38a1c2763e0af76da2218f2c8ea7293417",
+      "rows": [
+        "T08"
+      ],
+      "kind": "native",
+      "context": "accept",
+      "policy": "none",
+      "transport": "lexical",
+      "ending": "constructor-return",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 2,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": "install_owner",
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "lexical-opposite-hop-refuse",
+      "source": "cases/lexical-opposite-hop-refuse.nl",
+      "sha256": "7d67b042cb862679001360081abfa307d4bf01c431a212e41492961bc97256db",
+      "rows": [
+        "T08"
+      ],
+      "kind": "native",
+      "context": "refuse",
+      "policy": "some-head",
+      "transport": "lexical",
+      "ending": "local-tail",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 1,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": "install_owner",
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "lexical-opposite-hop-retained",
+      "source": "cases/lexical-opposite-hop-retained.nl",
+      "sha256": "44f81c42bd24861cbc79fa0f70f89fac479de8c1fbaab17f455b6954ec0c2851",
+      "rows": [
+        "T08"
+      ],
+      "kind": "native",
+      "context": "retained",
+      "policy": "some-head",
+      "transport": "lexical",
+      "ending": "local-return",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 2,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": null,
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "lexical-opposite-hop-fork",
+      "source": "cases/lexical-opposite-hop-fork.nl",
+      "sha256": "da43b8819f025a4e71da32b7c5c437d8f6b66e58eea48315ca59bf3fce842e96",
+      "rows": [
+        "T08"
+      ],
+      "kind": "native",
+      "context": "fork",
+      "policy": "some-head",
+      "transport": "lexical",
+      "ending": "constructor-tail",
+      "names": "renamed",
+      "order": "reordered",
+      "form": null,
+      "hops": 1,
+      "site": null,
+      "payloads": [
+        37,
+        203
+      ],
+      "symbols": {
+        "producer": "unlink_original",
+        "terminal": "release_original",
+        "relay": null,
+        "recipient": null,
+        "nominal": "ParcelNode",
+        "link": "successor",
+        "payload": "codepoint"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    },
+    {
+      "id": "head-pointer-for-tail",
+      "source": "cases/head-pointer-for-tail.nl",
+      "sha256": "1b8e7acc34677a6483974e9c359ff06051d78aa62490ac254c2ec54bb3db76df",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "wrong ptr provenance / root",
+      "control": "retained-none"
+    },
+    {
+      "id": "head-allocation-for-tail",
+      "source": "cases/head-allocation-for-tail.nl",
+      "sha256": "8e1145d66db1841f1f10a08df119b4b70e2998f893e8c724caf726ca6390cd19",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "wrong Allocation / backing",
+      "control": "retained-none"
+    },
+    {
+      "id": "head-domain-for-tail",
+      "source": "cases/head-domain-for-tail.nl",
+      "sha256": "5f8707c5aa8935df777cd6cd05f7b9b13e95bbd812c8b92ac1374932a6376bda",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "wrong Domain",
+      "control": "retained-none"
+    },
+    {
+      "id": "unlinked-head",
+      "source": "cases/unlinked-head.nl",
+      "sha256": "2c1ad2f4fd63434c194456f1f550f3b082cd6aecd05112d9e37acdc0cc430964",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "producer head link does not hold Some(actual tail)",
+      "control": "retained-none"
+    },
+    {
+      "id": "foreign-world-tail",
+      "source": "cases/foreign-world-tail.nl",
+      "sha256": "ebcb9e092dce83ccc7fb30235d0aa2768daaba60f26b690743fea71aad52db36",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "first tail-success package is absent in the second-None world",
+      "control": "retained-none"
+    },
+    {
+      "id": "dead-tail-read",
+      "source": "cases/dead-tail-read.nl",
+      "sha256": "ac12c6ae91e79cbc4e8d86c8c6002739a231f512c9be4f32306500d094e9fddf",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "tail was released; head Domain cannot validate its stale Copy ptr",
+      "control": "retained-none"
+    },
+    {
+      "id": "active-domain-loan",
+      "source": "cases/active-domain-loan.nl",
+      "sha256": "1923419ec521301c7b4dd476fda56d36699dcb77bbbcdb12e77627acc0513d73",
+      "rows": [
+        "T13"
+      ],
+      "kind": "check-negative",
+      "rejection": "LifetimeDomain value-use conflicts with its live loan",
+      "control": "retained-none"
+    },
+    {
+      "id": "reuse-lexical-donor",
+      "source": "cases/reuse-lexical-donor.nl",
+      "sha256": "9cb80538893d2909c8ac64216a55d454b7e90f3c92e16515937b066a412a4e56",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "reuse of Consumed original packet",
+      "control": "lexical-opposite-hop-retained"
+    },
+    {
+      "id": "reuse-relay-local",
+      "source": "cases/reuse-relay-local.nl",
+      "sha256": "4942f9e93d6ad889bf0351590651f4f88337e6ee62a51acffd68bd94ddae285f",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "reuse of Consumed relay local",
+      "control": "pairs-23-fork"
+    },
+    {
+      "id": "reuse-relay-formal",
+      "source": "cases/reuse-relay-formal.nl",
+      "sha256": "bb6fce7e2783dd3f9e0f47ef46122a01a1ac01045608c13dfd429e9e4ed4f27c",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "reuse of Consumed relay formal",
+      "control": "pairs-23-fork"
+    },
+    {
+      "id": "reuse-backing-binder",
+      "source": "cases/reuse-backing-binder.nl",
+      "sha256": "f96e3832b73f581b93578ae996779afc92ef169d45206fbea615c03bb055f358",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "reuse of Consumed OneBacking Some binder",
+      "control": "pairs-30-accept"
+    },
+    {
+      "id": "reuse-consumed-field",
+      "source": "cases/reuse-consumed-field.nl",
+      "sha256": "0d88055b4bd7455867a14900f118f05bc92223bab87bd95bc043efbd8c9f81d6",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "second terminal call uses already Consumed Allocation/Domain fields",
+      "control": "retained-none"
+    },
+    {
+      "id": "partial-pattern",
+      "source": "cases/partial-pattern.nl",
+      "sha256": "8f2ce3208143adf9b96019089563f6a8702811cd6e866c97179a31628b13a0c9",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "partial LiveTail extraction",
+      "control": "retained-none"
+    },
+    {
+      "id": "discard-packet",
+      "source": "cases/discard-packet.nl",
+      "sha256": "3f2d53b0ee14ae383842dda0041e62d11fb097417fd775aac71241ecd03c1b8c",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "non-Discardable expression statement",
+      "control": "retained-none"
+    },
+    {
+      "id": "exit-with-live-packet",
+      "source": "cases/exit-with-live-packet.nl",
+      "sha256": "e1117a414da2027a77ab9c77b55b6b82835e60aadb8934957b6ff4c316611eb0",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "scope exit leaves tail package Available",
+      "control": "retained-none"
+    },
+    {
+      "id": "fork-consume-retain-mismatch",
+      "source": "cases/fork-consume-retain-mismatch.nl",
+      "sha256": "417b215a6a73bd81f919faec5e6814a67c353a061940eccf8e6fc21b8232479f",
+      "rows": [
+        "T14"
+      ],
+      "kind": "check-negative",
+      "rejection": "one normal policy arm consumes and the other retains",
+      "control": "fork-none"
+    },
+    {
+      "id": "recipient-read-only",
+      "source": "cases/recipient-read-only.nl",
+      "sha256": "e7cb082bdbecd8ab81dda880dab6164c26bfe34aa657674a5cdfffdd72d243d8",
+      "rows": [
+        "T15"
+      ],
+      "kind": "check-negative",
+      "rejection": "inapplicable recipient write access before admitting packet",
+      "control": "custody-accept"
+    },
+    {
+      "id": "recipient-current-some",
+      "source": "cases/recipient-current-some.nl",
+      "sha256": "efe79adcaba598d07f4ad37e42d670400976e488bb6f050f078ce9de1964cf88",
+      "rows": [
+        "T15"
+      ],
+      "kind": "check-negative",
+      "rejection": "invalid occupied sink and already consumed packet",
+      "control": "custody-accept"
+    },
+    {
+      "id": "extra-fork-copy-alias",
+      "source": "cases/extra-fork-copy-alias.nl",
+      "sha256": "5ff35554aa8f33a438c83e9fb4d4ae487580f7cdffe41fa0eec121236b550699",
+      "rows": [],
+      "kind": "native",
+      "supplemental": true,
+      "context": "fork",
+      "policy": "some-head",
+      "transport": "none",
+      "ending": "constructor-return",
+      "names": "base",
+      "order": "base",
+      "form": null,
+      "hops": 0,
+      "site": null,
+      "payloads": [
+        1,
+        2
+      ],
+      "symbols": {
+        "producer": "detach_and_return_tail",
+        "terminal": "receive_and_release_tail",
+        "relay": null,
+        "recipient": null,
+        "nominal": "Node",
+        "link": "next",
+        "payload": "payload"
+      },
+      "worlds": [
+        "first-none",
+        "second-none",
+        "both-some"
+      ]
+    }
+  ]
+}
