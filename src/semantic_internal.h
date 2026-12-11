@@ -435,6 +435,8 @@ NLTypeId nl_transport_target(const NLSemanticContext *, NLTypeId);
 NLTypeId nl_transport_entry(const NLSemanticContext *, size_t);
 bool nl_transport_relay_signature(const NLSemanticContext *, const NLTypeId *,
                                   size_t, NLTypeId);
+bool nl_owner_choice_signature(const NLSemanticContext *, const NLTypeId *,
+                               size_t, NLTypeId);
 /* Derive a CLOSED prefix from the incoming single live allocated H only.
  * This is a comparison target, never source cleanup or an arm import.
  * Success owns *out; failure leaves output/certificate untouched. */

@@ -42,6 +42,11 @@ typedef struct {
     size_t owner_frame, domain_frame;
     NLSymbolId owner_symbol, domain_symbol;
 } HeapLifecycle;
+/* Emit each CHECK-owned continuation separately up to the same predicate.
+ * The offset is in private generated text, never a semantic identity. */
+typedef struct {
+    size_t arm, offset, predicate;
+} OwnerSplit;
 typedef struct {
     char *text;
     char *receiver;
@@ -109,7 +114,8 @@ typedef struct {
     bool three_lexical_links;
     bool two_heap, transport, transport_fork, relay_selected;
     size_t transport_rebindings;
-    bool transport_if;
+    bool transport_if, owner_flow;
+    OwnerSplit *owner_split;
     HeapLifecycle lifecycle[2]; /* backend-only carrier validation */
     bool heap_link;
     size_t projections, reads;
@@ -189,7 +195,7 @@ typedef struct Env {
     const NLCheckedNodeView *ptr_observation;
     const NLCheckedNodeView *producer_change;
     NLCheckedNodeId previous_item;
-    bool relay_body, transport_arm;
+    bool relay_body, transport_arm, owner_prefix;
     const struct Env *parent;
     const NLCheckedFragment *artifact;
 } Env;
@@ -518,7 +524,7 @@ static bool transport_binding(Emit *e, Env *env, NLSymbolId symbol,
 {
     if (!init || init->result_count != 1)
         return reject(e);
-    if (!env->relay_body && !env->transport_arm &&
+    if (!e->owner_flow && !env->relay_body && !env->transport_arm &&
         init->kind == NL_CHECKED_IDENTIFIER) {
         const NLCheckedNodeView *prior = get(env, env->previous_item);
         const NLCheckedNodeView *detached =
@@ -651,6 +657,81 @@ static bool transport_relay(Emit *e, Env *env, NLCheckedNodeId id,
 }
 
 static bool allocated_body(Emit *, Env *, NLCheckedNodeId, Value *);
+static bool owner_body(Emit *, Env *, NLCheckedNodeId, Value *);
+
+static bool owner_if(Emit *e, Env *env, const NLCheckedNodeView *v, size_t arm,
+                     Value *out)
+{
+    OwnerSplit *split = e->owner_split;
+    const NLCheckedNodeView *replay = get(env, v->tail);
+    Value condition = {0};
+    if (!split || split->predicate || split->arm != arm ||
+        v->kind != NL_CHECKED_IF || !replay || replay->type != v->type ||
+        replay->terminates != v->terminates ||
+        !expr(e, env, v->initializer, &condition) ||
+        condition.type != e->boolean || !condition.temp)
+        return reject(e);
+    split->offset = e->used;
+    split->predicate = condition.temp;
+    return owner_body(e, env, v->tail, out);
+}
+
+/* Same source-issued body/formal custody as the one-package relay. The
+ * callee shares the caller's Open allocation case; its formals do not share
+ * the caller's lexical scope. Generated local names distinguish frames. */
+static bool owner_call_body(Emit *e, Env *env, NLCheckedNodeId id,
+                            const NLCheckedNodeView *v, Value *out)
+{
+    const NLCheckedFragment *body = nl_checked_call_body(env->artifact, id);
+    const NLSymbolId formal = nl_h_custody_exact_formals(env->artifact, id);
+    if (!e->owner_split || e->owner_split->predicate || !body || !formal ||
+        body->context != env->artifact->context || v->type != e->bundle ||
+        v->result_count != 1 || v->results[0].type != v->type ||
+        !v->results[0].value)
+        return reject(e);
+    const NLCheckedNodeId root = nl_checked_root(body);
+    const NLCheckedNodeView *completion = nl_checked_node_view(body, root);
+    if (!completion)
+        return reject(e);
+    const NLCheckedResult result =
+        completion->terminates ? completion->returned : completion->results[0];
+    if (result.type != v->type || result.value != v->results[0].value)
+        return reject(e);
+
+    Env callee = {.artifact = body,
+                  .parent = env,
+                  .frame = ++e->frames,
+                  .depth = env->depth + 1,
+                  .owner_prefix = true};
+    NLCheckedNodeId item = v->first_argument;
+    for (size_t i = 0; i < v->argument_count; ++i) {
+        const NLCheckedNodeView *actual = get(env, item);
+        Value incoming = {0};
+        NLSemanticBindingView binding;
+        if (!actual || actual->result_count != 1 ||
+            !expr(e, env, item, &incoming) || !incoming.temp ||
+            !nl_semantic_binding_view(body->context, formal + i, &binding) ||
+            binding.type != incoming.type ||
+            binding.value != actual->results[0].value)
+            return reject(e);
+        if (incoming.type == e->bundle) {
+            if (!consume_out(e, &callee, formal + i, actual->results[0],
+                             incoming.temp))
+                return false;
+        } else {
+            const char *type = ctype(e, &callee, incoming.type);
+            if (!type ||
+                !add_local(e, &callee, formal + i, incoming.type, false) ||
+                !put(e, "%s nl_b_%zu_%zu = nl_v_%zu;\n(void)nl_b_%zu_%zu;\n",
+                     type, callee.frame, formal + i, incoming.temp,
+                     callee.frame, formal + i))
+                return reject(e);
+        }
+        item = actual->next_argument;
+    }
+    return item == 0 && owner_body(e, &callee, root, out) &&
+           e->owner_split->predicate && out->type == v->type && out->temp;
+}
 
 static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
 {
@@ -1486,9 +1567,25 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
         e->status = NL_NODE_C_RESOURCE_LIMIT;
         return false;
     }
-    if (v == NULL || v->terminates || v->result_count > 1)
+    if (v == NULL || v->result_count > 1)
         return reject(e);
     *out = (Value){.type = v->type};
+    size_t owner_arm;
+    if (e->owner_split && nl_h_owner_selection(env->artifact, id, &owner_arm))
+        return owner_if(e, env, v, owner_arm, out);
+    if (e->owner_split && v->terminates) {
+        if (v->kind == NL_CHECKED_STATEMENT)
+            return expr(e, env, v->initializer, out);
+        if (v->kind == NL_CHECKED_RETURN && v->returned.type == e->bundle) {
+            const NLCheckedNodeView *operand = get(env, v->initializer);
+            if (operand && operand->result_count == 1 &&
+                operand->results[0].value == v->returned.value &&
+                operand->type == v->returned.type)
+                return expr(e, env, v->initializer, out);
+        }
+    }
+    if (v->terminates)
+        return reject(e);
     if (e->transport_if && v->kind == NL_CHECKED_IF && v->type == e->live_tail)
         return transport_same_if(e, env, id, out);
     if (e->current && env->artifact == e->current->body && !env->parent &&
@@ -1551,10 +1648,17 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
         v->function <= env->artifact->context->function_count) {
         const NLSemanticContext *c = env->artifact->context;
         const NLFunctionEntry *function = &c->functions[v->function - 1];
-        if (nl_transport_relay_signature(c, function->parameters,
+        if (e->owner_flow &&
+            nl_owner_choice_signature(c, function->parameters, function->count,
+                                      function->result))
+            return owner_call_body(e, env, id, v, out);
+        if (!e->owner_flow &&
+            nl_transport_relay_signature(c, function->parameters,
                                          function->count, function->result))
             return transport_relay(e, env, id, v, out);
     }
+    if (v->kind == NL_CHECKED_REGISTERED_CALL && e->owner_flow)
+        return reject(e);
     if (v->kind == NL_CHECKED_REGISTERED_CALL)
         return e->qualified_unchecked && env->artifact == e->qualified_owner &&
                        id == e->qualified_call
@@ -1839,11 +1943,12 @@ static bool range_value(const Env *env, NLBackingRegionId backing,
 }
 static bool heap_prefix(const Env *env)
 {
-    return env->parent && (env->artifact == env->parent->artifact ||
-                           (env->scalar_read_arm && env->scalar_prefix &&
-                            env->prefix == SIZE_MAX) ||
-                           (env->parent->heap_symbol &&
-                            env->parent->heap_symbol <= env->prefix));
+    return env->parent &&
+           (env->owner_prefix || env->artifact == env->parent->artifact ||
+            (env->scalar_read_arm && env->scalar_prefix &&
+             env->prefix == SIZE_MAX) ||
+            (env->parent->heap_symbol &&
+             env->parent->heap_symbol <= env->prefix));
 }
 static const Env *heap(const Env *env, const NLCheckedNodeView *v)
 {
@@ -1883,6 +1988,13 @@ static bool stage(Emit *e, const Env *env, unsigned before, unsigned after)
     e->lifecycle[env->region_slot].stage = after;
     return true;
 }
+static bool release_stage(Emit *e, const Env *env)
+{
+    const bool raw = e->owner_flow && env && env->region_slot < 2 &&
+                     e->lifecycle[env->region_slot].stage == 1;
+    return stage(e, env, raw ? 1u : 7u, 8);
+}
+
 /* Existing immutable captured-post certificate only. Closed claims select
  * ancestor carriers; they never generate implicit runtime cleanup. */
 static bool closed_capture(Emit *e, const Env *env, const NLCheckedNodeView *v,
@@ -1936,6 +2048,16 @@ static bool closed_capture(Emit *e, const Env *env, const NLCheckedNodeView *v,
            nl_semantic_value_view(post, life.value, &domain) &&
            domain.domain == h->heap_domain;
 }
+static bool closed_raw_capture(const NLCheckedNodeView *v,
+                               const NLSemanticContext *c)
+{
+    NLSemanticBackingView backing;
+    return v->captured_frame_closed && !v->captured_root &&
+           !v->captured_domain && !v->normal_frame_unchanged &&
+           nl_semantic_backing_view(c, v->captured_backing, &backing) &&
+           !backing.live;
+}
+
 static bool closed_arm(const NLCheckedNodeView *v, const NLSemanticContext *c)
 {
     NLSemanticBackingView r;
@@ -2231,11 +2353,115 @@ static bool allocated_body(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
     return item == 0 && expr(e, env, body->tail, out) &&
            out->type == body->type;
 }
+/* The normal replay is a block just like the raw or typed caller body.
+ * A terminal replay only emits its checked Return operand and never walks a
+ * normal tail. No generated C return exits the inlined caller. */
+static bool owner_body(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
+{
+    const NLCheckedNodeView *body = get(env, id);
+    if (!body || body->kind != NL_CHECKED_BLOCK || env->depth >= C_DEPTH)
+        return reject(e);
+    NLCheckedNodeId item = body->first_item;
+    ++env->depth;
+    for (size_t i = 0; i < body->item_count; ++i) {
+        const NLCheckedNodeView *op = get(env, item);
+        Value ignored = {0};
+        if (!op || !expr(e, env, item, &ignored))
+            return reject(e);
+        item = op->next_item;
+        if (op->terminates) {
+            --env->depth;
+            *out = ignored;
+            return i + 1 == body->item_count && !item && !body->tail &&
+                   body->terminates && ignored.type == body->returned.type;
+        }
+        if (ignored.temp && !put(e, "(void)nl_v_%zu;\n", ignored.temp))
+            return false;
+    }
+    --env->depth;
+    if (item)
+        return reject(e);
+    if (body->tail)
+        return expr(e, env, body->tail, out) &&
+               out->type ==
+                   (body->terminates ? body->returned.type : body->type);
+    *out = (Value){.type = e->unit};
+    return !body->terminates && body->type == e->unit && !body->result_count;
+}
+
+static bool owner_continuations(Emit *e, const Env *env, NLCheckedNodeId body,
+                                const NLCheckedFragment *alternate, Value *out)
+{
+    /* Both fragments are sealed descendants of the same successful grant.
+     * Render each using its own world. Share only the identical C prefix
+     * through evaluation of the predicate; after it all values are local to
+     * the chosen arm including the callee and the rest of the actual caller. */
+    OwnerSplit split[2] = {{.arm = 0}, {.arm = 1}};
+    Emit paths[2] = {*e, *e};
+    Env branches[2] = {*env, *env};
+    branches[1].artifact = alternate;
+    const NLCheckedNodeId blocks[2] = {body, nl_checked_root(alternate)};
+    for (size_t i = 0; i < 2; ++i) {
+        paths[i].text = NULL;
+        paths[i].used = 0;
+        paths[i].owner_split = &split[i];
+    }
+    bool ok = false;
+    for (size_t i = 0; i < 2; ++i) {
+        paths[i].text = malloc(C_BYTES);
+        if (!paths[i].text) {
+            e->status = NL_NODE_C_OUT_OF_MEMORY;
+            goto done;
+        }
+        if (!owner_body(&paths[i], &branches[i], blocks[i], out) ||
+            out->type != e->unit || out->temp || !split[i].predicate ||
+            paths[i].lifecycle[0].stage != 8 ||
+            paths[i].lifecycle[1].stage != 8) {
+            e->status = paths[i].status;
+            goto done;
+        }
+    }
+    if (split[0].predicate != split[1].predicate ||
+        split[0].offset != split[1].offset ||
+        memcmp(paths[0].text, paths[1].text, split[0].offset))
+        goto done;
+    ok = put(e, "%.*sif (nl_v_%zu) {\n%s} else {\n%s}\n", (int)split[0].offset,
+             paths[0].text, split[0].predicate, paths[0].text + split[0].offset,
+             paths[1].text + split[1].offset);
+    if (ok) {
+        const size_t max_temp =
+            paths[0].temp > paths[1].temp ? paths[0].temp : paths[1].temp;
+        const size_t max_frame = paths[0].frames > paths[1].frames
+                                     ? paths[0].frames
+                                     : paths[1].frames;
+        e->temp = max_temp;
+        e->frames = max_frame;
+        e->steps = paths[1].steps + (paths[0].steps - e->steps);
+        if (e->steps > C_STEPS) {
+            e->status = NL_NODE_C_RESOURCE_LIMIT;
+            ok = false;
+        }
+        /* Both paths have closed both original carriers. Nothing from the
+         * isolated worlds survives this enclosing unit allocation case. */
+        e->lifecycle[0] = (HeapLifecycle){.stage = 8};
+        e->lifecycle[1] = (HeapLifecycle){.stage = 8};
+    }
+done:
+    free(paths[0].text);
+    free(paths[1].text);
+    return ok;
+}
+
 static bool allocated_match(Emit *e, Env *env, NLCheckedNodeId id,
                             const NLCheckedNodeView *v, Value *out)
 {
     const NLCheckedNodeView *trial = get(env, v->initializer);
     const bool conditional = copy_conditional_at(e, env, id);
+    const bool raw_capture = e->owner_flow && e->allocations == 1;
+    const NLSemanticContext *captured =
+        e->two_heap && e->allocations == 1
+            ? nl_checked_captured_post(env->artifact, id)
+            : NULL;
     Local *carrier = NULL;
     Local incoming_current = {0};
     if (conditional) {
@@ -2253,8 +2479,9 @@ static bool allocated_match(Emit *e, Env *env, NLCheckedNodeId id,
         !shape(e, env, trial->allocation_target) || v->item_count != 2 ||
         (v->normal_arms != 2 && v->normal_arms != 1) ||
         (e->two_heap && e->allocations == 1
-             ? !closed_capture(e, env, v,
-                               nl_checked_captured_post(env->artifact, id))
+             ? (raw_capture ? (!closed_raw_capture(v, captured) ||
+                               env->backing != v->captured_backing)
+                            : !closed_capture(e, env, v, captured))
              : ((!v->normal_frame_unchanged && !conditional) ||
                 v->captured_frame_closed)) ||
         !match_result_shape(e, env->artifact, v))
@@ -2279,7 +2506,8 @@ static bool allocated_match(Emit *e, Env *env, NLCheckedNodeId id,
         return reject(e);
     if (e->two_heap &&
         ((site == 0 && incoming[0].stage != 0) ||
-         (site == 1 && (incoming[0].stage != 4 || incoming[1].stage != 0))))
+         (site == 1 && (incoming[0].stage != (raw_capture ? 1u : 4u) ||
+                        incoming[1].stage != 0))))
         return reject(e);
     size_t allocation = ++e->temp;
     if (!put(e,
@@ -2315,7 +2543,9 @@ static bool allocated_match(Emit *e, Env *env, NLCheckedNodeId id,
                          : (v->normal_frame_unchanged
                                 ? !a->normal_frame_unchanged
                                 : (a->normal_frame_unchanged ||
-                                   !closed_arm(v, nl_checked_context(arm))))))))
+                                   !(raw_capture
+                                         ? closed_raw_capture(v, arm->context)
+                                         : closed_arm(v, arm->context))))))))
             return reject(e);
         seen[a->variant - 1] = true;
         const NLCheckedNodeView *grant =
@@ -2335,6 +2565,7 @@ static bool allocated_match(Emit *e, Env *env, NLCheckedNodeId id,
                       .parent = env,
                       .prefix = v->match_binding_prefix,
                       .depth = env->depth + 1,
+                      .owner_prefix = raw_capture,
                       .unit_function_body =
                           terminal ? nl_checked_node_view(arm, a->tail) : NULL,
                       .backing =
@@ -2399,7 +2630,14 @@ static bool allocated_match(Emit *e, Env *env, NLCheckedNodeId id,
                    grant->storage_authority != 0)
             return reject(e);
         Value result = {0};
-        if (!block(e, &branch, a->tail, &result) ||
+        const NLCheckedFragment *alternate =
+            raw_capture && a->variant == 2 ? nl_h_owner_alternate(arm) : NULL;
+        const bool emitted =
+            raw_capture && a->variant == 2
+                ? (alternate && closed_raw_capture(v, alternate->context) &&
+                   owner_continuations(e, &branch, a->tail, alternate, &result))
+                : block(e, &branch, a->tail, &result);
+        if (!emitted ||
             (e->two_heap &&
              ((site == 1 && e->lifecycle[0].stage != 8) ||
               (a->variant == 2 && e->lifecycle[site].stage != 8))) ||
@@ -3011,9 +3249,15 @@ static bool allocated_expr(Emit *e, Env *env, const NLCheckedNodeView *v,
             !range_value(env, r->backing, a->results[0].value) ||
             !expr(e, env, v->first_argument, &raw))
             return reject(e);
-        if (v->kind == NL_CHECKED_INTO_SLOT)
+        if (v->kind == NL_CHECKED_INTO_SLOT) {
             ++e->slots;
-        else
+            if (e->owner_flow) {
+                /* The selected original may be the outer allocation. Its
+                 * checked raw operand supplies the carrier for typed use. */
+                env->backing = r->backing;
+                env->region_slot = r->region_slot;
+            }
+        } else
             ++e->erased;
         out->temp = ++e->temp;
         return put(e,
@@ -3048,7 +3292,7 @@ static bool allocated_expr(Emit *e, Env *env, const NLCheckedNodeView *v,
             region(env, owner.allocation_region) == NULL ||
             !range_value(env, owner.allocation_region, raw->results[0].value) ||
             (!e->two_heap && (e->destroys != 1 || e->releases != 0)) ||
-            !stage(e, region(env, owner.allocation_region), 7, 8) ||
+            !release_stage(e, region(env, owner.allocation_region)) ||
             !expr(e, env, v->first_argument, &allocation) ||
             !expr(e, env, a->next_argument, &storage))
             return reject(e);
@@ -4348,6 +4592,25 @@ static bool transport_has_if(const NLCheckedFragment *f, NLTypeId type,
     return false;
 }
 
+static bool owner_graph(const NLCheckedFragment *f, size_t depth)
+{
+    if (!f || depth >= C_DEPTH)
+        return false;
+    for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
+        const NLCheckedNodeView *v = nl_checked_node_view(f, i);
+        if (v->kind != NL_CHECKED_MATCH || v->item_count != 2)
+            continue;
+        for (size_t a = 0; a < v->item_count; ++a) {
+            const NLCheckedFragment *arm = nl_checked_match_arm(f, i, a);
+            if ((v->captured_frame_closed && !v->captured_root &&
+                 nl_h_owner_alternate(arm)) ||
+                owner_graph(arm, depth + 1))
+                return true;
+        }
+    }
+    return false;
+}
+
 NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
                                 size_t *length)
 {
@@ -4408,7 +4671,18 @@ NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
     Env env = {.artifact = body};
     e.two_heap = two_profile(body, 0);
     const NLTypeId packet = nl_checked_transport_entry(entry);
-    if (packet) {
+    if (e.two_heap && owner_graph(body, 0)) {
+        if (packet || proof_class != NL_CHECKED_MACHINE_PROVED ||
+            !e.scalar_issued ||
+            !nl_h_custody_result_world_present(entry, call) ||
+            !nl_h_origin_has_sites(entry)) {
+            free(e.text);
+            return NL_NODE_C_UNSUPPORTED;
+        }
+        e.owner_flow = true;
+        e.transport = true;
+        e.transport_if = true;
+    } else if (packet) {
         if (!e.scalar_issued ||
             !nl_h_custody_result_world_present(entry, call) ||
             !nl_h_origin_has_sites(entry)) {
@@ -4640,7 +4914,8 @@ NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
         !qualified_complete(&e) ||
         (e.current && (!e.current_h_closed || !e.current_emitted ||
                        e.current_post_used != e.current->post_count)) ||
-        e.roots != (e.three_lexical_links ? 3u : 2u) || result.type != e.unit ||
+        (!e.owner_flow && e.roots != (e.three_lexical_links ? 3u : 2u)) ||
+        result.type != e.unit ||
         (e.copy_type && (!e.copy_roots || e.copy_roots > 2 ||
                          e.copy_calls != e.copy_expected_calls)) ||
         (e.direct_h &&
@@ -4656,8 +4931,11 @@ NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
           e.copy_roots != (e.copy_prefix_call ? 1u : 2u))) ||
         (e.post_copy_issuer && e.copy_roots != 2) ||
         (e.no_pre_read && e.producer_calls != 1) ||
-        (e.transport && (e.allocations != 2 || e.producer_calls != 1 ||
-                         e.link_updates != 2 || e.transport_fork)) ||
+        (e.owner_flow && (e.allocations != 2 || e.producer_calls ||
+                          e.link_updates || e.transport_fork)) ||
+        (e.transport && !e.owner_flow &&
+         (e.allocations != 2 || e.producer_calls != 1 || e.link_updates != 2 ||
+          e.transport_fork)) ||
         (e.custody && (!e.custody_authorized || e.recipient_calls != 1)) ||
         (e.allocated && !e.transport &&
          (e.allocations != (e.two_heap ? 2u : 1u) ||

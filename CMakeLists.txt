@@ -2400,6 +2400,17 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2193/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2193_owned_probe> "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2199_owner_choice_native.integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2193_owned_probe> "${CMAKE_C_COMPILER}"
+        "${NEWLANG_SANITIZER}")
+    add_test(NAME p2199_owner_rejection_rollback.unit COMMAND p733_driver_test reject
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-JOIN.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-EXIT.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-RAW-inner-scope.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-REUSE.nl")
+    add_test(NAME p2199_owner_codegen_oom.unit COMMAND custody_source_test codegen-oom
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-true.nl")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

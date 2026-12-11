@@ -8,7 +8,8 @@
 typedef enum {
     NL_CUSTODY_ARM,
     NL_CUSTODY_BODY,
-    NL_CUSTODY_CONTINUATION
+    NL_CUSTODY_CONTINUATION,
+    NL_CUSTODY_OWNER_ALTERNATE
 } NLCustodyRole;
 NLCheckStatus nl_h_custody_attach(NLCheckedFragment *parent,
                                   NLCheckedFragment *child);
@@ -17,6 +18,11 @@ NLCheckStatus nl_h_custody_reserve(NLCheckedFragment *parent,
                                    NLCheckedNodeId site, size_t slot);
 void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
                          NLCustodyRole role, size_t slot);
+/* Two CHECK replays of one issued allocation success. The alternate owns a
+ * distinct world and borrows the already issued original grants. */
+const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);
+NLCheckStatus nl_h_owner_select(NLCheckedFragment *, NLCheckedNodeId, size_t);
+bool nl_h_owner_selection(const NLCheckedFragment *, NLCheckedNodeId, size_t *);
 /* CHECK-only result lineage. Seal records the actual call plus its complete
  * owned callee subtree before publication. Validation authenticates those
  * issued bytes; it never mints a value, owner, or source permission. A ptr IF
