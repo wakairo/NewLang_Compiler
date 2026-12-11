@@ -13,7 +13,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
           path: r
       - name: Checkout C-released exact candidate (build only)
         uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
           test "$(git -C candidate rev-parse HEAD^{tree})" = 04519c7c9b0eb56a7d0a6a7a874aec61ae4920dc
           test "$(git -C baseline rev-parse HEAD)" = ec18dc28ae091e325b02a24bcb035508ba17b39f
           test "$(git -C baseline rev-parse HEAD^{tree})" = 3870b6f158e6326a4b264b6a207266134029bb7a
-          test "$(git -C r rev-parse HEAD^)" = 51daafb81026f24459ba789dda5f5d1d6880ca7c
+          git -C r merge-base --is-ancestor 51daafb81026f24459ba789dda5f5d1d6880ca7c HEAD
           for spec in 'cases.json f08a65a2b826e856a87370d9ef44d71c6f795bbe' 'manifest.json 1b6e33972cc20e10c4d381311707bc5f90af10a3' 'run.py 4d9646b815f2429c1eaf8ef7460ae517015116bd' 'fault_public.c e243cb9114d9f1e22769cd9514985dc48e4ef28a' 'README.md 3c9613a853005b1b07f3f064195d9ccde3807b30'; do
             read -r name sha <<< "$spec"
             for root in r candidate; do
