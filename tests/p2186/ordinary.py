@@ -68,9 +68,12 @@ def main():
                        "    } else {\n" + then + "    }\n}\n" + suffix)
     reversed_branch = reversed_branch.replace(" < ", " >= ")
     outputs = {"small": 0, "large": 1, "equal": 1, "copy": 0}
+    route = Path(__file__).with_name("route.nl").read_text()
     with TemporaryDirectory(prefix="p2186-ordinary-") as directory:
         root = Path(directory)
         for name, source, expected in (
+            ("ordinary-route", route,
+             {"left": 23, "right": 4, "picked": 5, "reversed": 3, "copied": 5}),
             ("scalar", ARITHMETIC, amounts),
             ("product-present", product, dict(amounts, observed=91)),
             ("swapped-comparison", swapped, amounts),

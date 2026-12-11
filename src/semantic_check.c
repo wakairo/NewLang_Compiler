@@ -5689,14 +5689,6 @@ static void retain_entry_world(const Check *caller, bool *result_world)
     *result_world = true;
 }
 
-static bool ordinary_copy_field(const NLSemanticContext *world,
-                                const NLCheckedNodeView *node)
-{
-    const NLPlaceId parent = node->field.parent;
-    return node->field.present && parent && parent <= world->place_count &&
-           nl_ordinary_copy_product_type(world, world->places[parent - 1].type);
-}
-
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -6109,16 +6101,17 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     NLGuardedUsizePlan quantity_plan;
     NLDivisionUsizePlan division_plan;
     const bool entry_body = caller->artifact == caller->origin_root;
-    if (!result_world && entry_body && !body.definition &&
+    bool ordinary_control = false;
+    if (entry_body && !body.definition &&
         function->result == nl_semantic_unit_type(c)) {
         NLOrdinaryControlProfile profile;
         if (!host(&body, nl_control_profile(body.artifact, c, &profile),
                   call_span))
             goto failure;
-        result_world = nl_control_profile_needs_world(profile);
+        ordinary_control = nl_control_profile_needs_world(profile);
     }
     const bool quantity_result =
-        !body.definition &&
+        !ordinary_control && !body.definition &&
         (nl_guarded_usize_body_at(body.artifact, c, body.body_function,
                                   &quantity_plan) ||
          nl_quantity_usize_body_at(body.artifact, c, body.body_function,
@@ -6147,12 +6140,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         entry_body && !body.definition && c->nominal_family &&
         c->nominal_family->function == body.body_function;
     if ((predicate_result || widening_result || scalar_unit_result ||
-         scalar_h_read || current_result || result_world || quantity_result ||
-         nominal_result || five_tail_writer || array_update_result) &&
+         scalar_h_read || current_result || result_world || ordinary_control ||
+         quantity_result || nominal_result || five_tail_writer ||
+         array_update_result) &&
         !host(&body,
               nl_h_custody_seal_result(
                   caller->artifact, body.artifact, call_id,
-                  result_world || (quantity_result && entry_body) ||
+                  result_world || ordinary_control ||
+                          (quantity_result && entry_body) ||
                           array_update_result || nominal_result
                       ? c
                       : NULL),
@@ -6987,21 +6982,6 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
     return true;
 }
 
-/* The ordinary backend reads the actual field package in the fork world.
- * Retain that existing world even when neither arm writes the original. */
-static bool ordinary_field_in_arm(const NLCheckedFragment *arm)
-{
-    const NLSemanticContext *c = arm->context;
-    /* Recursive H and the selected H+T unit have their own retained worlds. */
-    for (size_t i = 0; i < c->type_count; ++i)
-        if (c->types[i].recursive_header)
-            return false;
-    for (size_t i = 0; i < arm->count; ++i)
-        if (ordinary_copy_field(c, &arm->nodes[i]))
-            return true;
-    return false;
-}
-
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     if (check->branch_budget == NULL)
@@ -7112,11 +7092,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             nl_semantic_destroy(branch.context);
         return 0;
     }
-    if (check->result_world && !check->definition && !check->allocated_slice &&
-        !check->loop && !nl_h_origin_has_sites(check->artifact) &&
-        (ordinary_field_in_arm(evidence[0]) ||
-         ordinary_field_in_arm(evidence[1])))
-        retain_entry_world(check, check->result_world);
     for (size_t i = 0; i < 2; ++i)
         if (!host(check,
                   nl_control_exits_union(&check->artifact->exits,

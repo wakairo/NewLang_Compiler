@@ -2,6 +2,7 @@
 #define NEWLANG_ORDINARY_CONTROL_INTERNAL_H
 
 #include "fixed_field_internal.h"
+#include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
 #include "scalar_comparison_internal.h"
@@ -24,8 +25,8 @@ static inline bool nl_ordinary_byte_producer(const NLSemanticContext *c,
            source->span.end_byte == node->span.end_byte;
 }
 
-/* CHECK owns retention. The same inventory guides lowering only after
- * backend admission has authenticated the published entry. */
+/* CHECK inventories the actual BODY for retention. C17 uses the same
+ * inventory after authenticating the published entry. */
 static inline NLCheckStatus nl_control_profile_tree(
     const NLCheckedFragment *f, const NLSemanticContext *destination,
     const NLSemanticContext *candidate, NLOrdinaryControlProfile *profile,
@@ -37,7 +38,7 @@ static inline NLCheckStatus nl_control_profile_tree(
         return NL_CHECK_RESOURCE_LIMIT;
     const NLSemanticContext *world =
         f->context == destination ? candidate : f->context;
-    profile->dedicated |= !!f->array4_read;
+    profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i];
         profile->selection |= node->kind == NL_CHECKED_IF;

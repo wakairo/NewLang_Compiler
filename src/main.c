@@ -6666,6 +6666,42 @@ static int compile_v0_to(const char *path, bool check_only,
                                     path, ferror(output) ? 1 : 4);
         goto cleanup;
     }
+    V0Program program = {.unit = nl_semantic_unit_type(context),
+                         .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
+                         .entry_function = root_view ? root_view->function : 0,
+                         .u8_export = export_name != NULL};
+    CopyCallPlan copy_calls = {0};
+    CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
+    const NLCheckedFragment *body =
+        !program.u8_export && root_view && root_view->type == program.unit
+            ? nl_checked_call_body(entry, root)
+            : NULL;
+    if (body) {
+        NLOrdinaryControlProfile profile;
+        const NLCheckStatus profile_status =
+            nl_control_profile(body, context, &profile);
+        if (profile_status == NL_CHECK_RESOURCE_LIMIT) {
+            result = report_error(
+                "V0-C-RESOURCE",
+                "checked control profile exceeds the depth limit", path, 1);
+            goto cleanup;
+        }
+        if (profile_status != NL_CHECK_OK)
+            goto invalid_evidence;
+        const bool ordinary_control = nl_control_profile_needs_world(profile);
+        const bool ordinary_values =
+            !profile.dedicated && !profile.selection &&
+            (profile.product_value || !profile.scalar_operation);
+        if (ordinary_control || ordinary_values)
+            admission = copy_call_prepare(&copy_calls, entry, evidence,
+                                          ordinary_control);
+        if (admission == COPY_CALL_INVALID)
+            goto invalid_evidence;
+        /* The ordinary IF and predicate profiles own the decision, including
+         * a refusal. Quantity and other dedicated consumers are disjoint. */
+        if (ordinary_control)
+            goto copy_call;
+    }
     if (!export_name) {
         char *quantity_c = NULL;
         size_t quantity_length = 0;
@@ -6698,10 +6734,6 @@ static int compile_v0_to(const char *path, bool check_only,
             goto cleanup;
         }
     }
-    V0Program program = {.unit = nl_semantic_unit_type(context),
-                         .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
-                         .entry_function = root_view ? root_view->function : 0,
-                         .u8_export = export_name != NULL};
     if (context->nominal_family && context->nominal_family->function) {
         if (!nominal_c17_main(entry, root, &program)) {
             result =
@@ -6723,39 +6755,6 @@ static int compile_v0_to(const char *path, bool check_only,
         }
         goto emit;
     }
-    /* A checked ordinary IF has one semantic preflight and one emitter.
-     * It never asks the old profile to provide a second admission. */
-    NLOrdinaryControlProfile profile;
-    const NLCheckStatus profile_status =
-        nl_control_profile(entry, context, &profile);
-    if (profile_status == NL_CHECK_RESOURCE_LIMIT) {
-        result = report_error("V0-C-RESOURCE",
-                              "checked control profile exceeds the depth limit",
-                              path, 1);
-        goto cleanup;
-    }
-    if (profile_status != NL_CHECK_OK)
-        goto invalid_evidence;
-    const bool ordinary_control = root_view &&
-                                  root_view->type == program.unit &&
-                                  nl_control_profile_needs_world(profile);
-    /* Standalone quantity and conversion profiles are separate consumers.
-     * Ordinary product values retain their by-value path whether or not an
-     * IF is present. No product is required for the ordinary control row. */
-    const bool ordinary_values =
-        profile.product_value ||
-        (!profile.selection && !profile.scalar_operation);
-    CopyCallPlan copy_calls = {0};
-    const CopyCallAdmission admission =
-        ordinary_control || ordinary_values
-            ? copy_call_prepare(&copy_calls, entry, evidence, ordinary_control)
-            : COPY_CALL_UNSUPPORTED;
-    if (admission == COPY_CALL_INVALID)
-        goto invalid_evidence;
-    const bool copy_call_ready = admission == COPY_CALL_READY;
-    if (ordinary_control || (copy_call_ready && profile.selection &&
-                             evidence == NL_ENTRY_EVIDENCE_WORLD))
-        goto copy_call;
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
      * support does not select a process-entry/result transport contract. */
     if (root_view == NULL || root_view->type != program.unit ||
@@ -6819,7 +6818,7 @@ emit:
     goto cleanup;
 
 copy_call:
-    if (copy_call_ready) {
+    if (admission == COPY_CALL_READY) {
         result =
             copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
                     fflush(output) == 0

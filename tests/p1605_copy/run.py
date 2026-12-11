@@ -16,6 +16,7 @@ HARNESS = importlib.util.spec_from_file_location(
 )
 harness = importlib.util.module_from_spec(HARNESS)
 HARNESS.loader.exec_module(harness)
+TRACE = harness.TRACE
 
 
 def checked_records(proof, oracle):
@@ -51,33 +52,34 @@ def observe(pristine, functions, bindings, layout, trace):
     reads = iter(())
     current = None
     for i, line in enumerate(lines):
-        definition = re.fullmatch(
-            r"static (?:void|size_t) nl_qty_fn_(\d+)\((?:void|size_t nl_local_(\d+))\)\n",
-            line,
-        )
+        definition = TRACE["FUNCTION"].fullmatch(line)
         if definition:
             assert next(reads, None) is None
             current = functions[definition[1]]
             reads = iter(layout[definition[1]])
-            if definition[2]:
+            parameters = TRACE["parameters"](definition[2])
+            if parameters:
+                (kind, parameter), = parameters
+                assert kind == "size_t"
                 assert lines[i + 1] == "{\n"
                 insertions[i + 2] = (
-                    f'    printf("CALL {current} %zu\\n", nl_local_{definition[2]});\n'
+                    f'    printf("CALL {current} %zu\\n", {parameter});\n'
                 )
-        copied = re.fullmatch(r"( +)\(void\)\(nl_local_(\d+)\);\n", line)
+        copied = TRACE["discard"](lines, i)
         if copied:
             symbol, name = next(reads)
-            assert copied[2] == symbol
+            assert copied[2] == f"nl_local_{symbol}"
             insertions[i + 1] = f'{copied[1]}printf("READ {name} %zu\\n", nl_local_{symbol});\n'
-        condition = re.fullmatch(r"( +)_Bool (nl_condition_\d+) = .*;\n", line)
+        condition = TRACE["BRANCH"].fullmatch(line)
         if condition:
-            insertions[i + 1] = (
+            insertions[i] = insertions.get(i, "") + (
                 f'{condition[1]}printf("COND %u\\n", (unsigned){condition[2]});\n'
             )
-        binding = re.fullmatch(r"    size_t nl_local_(\d+) = .*;\n", line)
-        if current == "main" and binding and bindings.get(binding[1]) in observed_bindings:
-            name = bindings[binding[1]]
-            insertions[i + 1] = f'    printf("BIND {name} %zu\\n", nl_local_{binding[1]});\n'
+        binding = TRACE["LOCAL"].fullmatch(line)
+        if binding and current == "main" and bindings.get(binding[4]) in observed_bindings:
+            name = bindings[binding[4]]
+            assert binding[2] == "size_t"
+            insertions[i + 1] = f'    printf("BIND {name} %zu\\n", {binding[3]});\n'
     assert next(reads, None) is None
 
     observed, added = [], set()

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parent
+TRACE = runpy.run_path(str(ROOT.parent / "support" / "c17_quantity_trace.py"))
 MODE, CLI, PROBE, OUTPUT = sys.argv[1:]
 RAW = Path(OUTPUT) / str(time.time_ns())
 RAW.mkdir(parents=True)
@@ -78,48 +80,45 @@ def observe_c(pristine, checked, name):
     original = pristine.decode().splitlines(keepends=True)
     additions = {0: ["#include <stdio.h>\n"]}
     seen_functions = set()
-    condition_sites, assignment_sites, tests = Counter(), Counter(), Counter()
+    condition_sites, assignment_sites = Counter(), Counter()
     for index, line in enumerate(original, 1):
-        function = re.fullmatch(
-            r"static (?:size_t|void) nl_qty_fn_(\d+)\((?:size_t nl_local_(\d+)|void)\)\n", line
-        )
+        function = TRACE["FUNCTION"].fullmatch(line)
         if function:
-            code, parameter = function.groups()
+            code, declaration = function.groups()
+            parameters = TRACE["parameters"](declaration)
             function_name = functions[code]
             assert code not in seen_functions and original[index] == "{\n"
             seen_functions.add(code)
-            if parameter:
+            if parameters:
+                (kind, parameter), = parameters
+                assert kind == "size_t"
                 additions[index + 1] = [
-                    f'    printf("CALL {function_name} %zu\\n", nl_local_{parameter});\n'
+                    f'    printf("CALL {function_name} %zu\\n", {parameter});\n'
                 ]
             else:
                 assert function_name == "main"
             continue
-        condition = re.fullmatch(r"    _Bool nl_condition_(\d+) = .*;\n", line)
-        selection = re.fullmatch(r"    if \(nl_condition_(\d+)\) \{\n", line)
-        assignment = re.fullmatch(r"        nl_if_(\d+) = .*;\n", line)
-        binding = re.fullmatch(r"    size_t nl_local_(\d+) = .*;\n", line)
+        condition = TRACE["BRANCH"].fullmatch(line)
+        assignment = re.fullmatch(r"        (nl_if_(?:value_\d+_)?\d+) = .*;\n", line)
+        binding = TRACE["LOCAL"].fullmatch(line)
         if condition:
-            key = (function_name, condition[1])
-            condition_sites[key] += 1
-            additions[index] = [
-                f'    printf("COND %u\\n", (unsigned)nl_condition_{condition[1]});\n'
-            ]
-        elif selection:
-            tests[(function_name, selection[1])] += 1
+            condition_sites[function_name] += 1
+            additions.setdefault(index - 1, []).append(
+                f'{condition[1]}printf("COND %u\\n", (unsigned){condition[2]});\n'
+            )
         elif assignment:
             key = (function_name, assignment[1])
             arm = assignment_sites[key]
             assignment_sites[key] += 1
             additions[index] = [
-                f'        printf("ARM {arm} %zu\\n", nl_if_{assignment[1]});\n'
+                f'        printf("ARM {arm} %zu\\n", {assignment[1]});\n'
             ]
-        elif binding and function_name == "main" and binding[1] in bindings:
-            label = bindings[binding[1]]
-            additions[index] = [f'    printf("BIND {label} %zu\\n", nl_local_{binding[1]});\n']
+        elif (binding and binding[1] == "    " and binding[2] == "size_t" and
+              function_name == "main" and binding[4] in bindings):
+            label = bindings[binding[4]]
+            additions[index] = [f'    printf("BIND {label} %zu\\n", {binding[3]});\n']
     assert seen_functions == set(functions)
-    assert condition_sites == tests and all(count == 1 for count in tests.values())
-    assert condition_sites.keys() == assignment_sites.keys()
+    assert condition_sites == Counter(name for name, _ in assignment_sites)
     assert all(count == 2 for count in assignment_sites.values())
 
     observed = []

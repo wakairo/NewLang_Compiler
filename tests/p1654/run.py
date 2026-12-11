@@ -13,6 +13,8 @@ import tempfile
 
 current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
                              "p2186" / "current_native.py"))["observe"]
+instrument = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                "p2177" / "run.py"))["instrument"]
 CURRENT = {
     "local-numerator": (11, 19, 0),
     "mixed-arm-operators": (6, 16, 0),
@@ -39,43 +41,23 @@ def run(raw, name, command, expected):
     return result
 
 
-def observe(c, discard):
-    helper = re.search(rb"static size_t (nl_qty_fn_\d+)\(_Bool (nl_local_\d+)\)", c)
-    entry = re.search(rb"^static void nl_qty_fn_\d+\(void\)\n\{\n", c, re.MULTILINE)
+def verify_actuals(c, discard):
+    helper = re.search(rb"^static size_t (nl_fn_\d+)\(const _Bool (nl_local_\d+)\)\n\{",
+                       c, re.M)
+    entry = re.search(rb"^static void nl_fn_\d+\(void\)\n\{\n", c, re.M)
     assert helper and entry and helper.end() < entry.start()
-    assert re.search(rb"_Bool nl_condition_\d+ = " + helper[2] + rb";", c)
-    prefix, main = c[:entry.end()], c[entry.end():]
-    assert main.count(helper[1] + b"(") == 2
-    flags = re.findall(rb"^    _Bool (nl_local_\d+) = ", main, re.MULTILINE)
-    marker = b"#include <stdint.h>\n"
-    assert prefix.count(marker) == 1
-    prefix = prefix.replace(marker, marker + b"#include <stdio.h>\n")
+    assert b"if (" + helper[2] + b") {" in c[helper.end():entry.start()]
+    main = c[entry.end():]
+    flags = re.findall(rb"^    const _Bool (nl_local_\d+) = ", main, re.M)
+    actuals = re.findall(rb"^    const _Bool (nl_actual_\d+_0) = (nl_local_\d+);$",
+                         main, re.M)
+    calls = re.findall(rb"^    const size_t (nl_call_\d+) = " + helper[1] +
+                       rb"\((nl_actual_\d+_0)\);$", main, re.M)
+    assert len(calls) == len(actuals) == len(flags) == 2
+    assert [arg for _, arg in calls] == [actual for actual, _ in actuals]
+    assert [source for _, source in actuals] == flags
     if discard:
-        actuals = re.findall(
-            rb"^    \(void\)\(" + helper[1] + rb"\((nl_local_\d+)\)\);$",
-            main, re.MULTILINE,
-        )
-        assert len(actuals) == 2 and actuals == flags
-        # Observe the result held in the existing IF temporary. Leave both
-        # call sites and their discarded results untouched.
-        prefix, count = re.subn(
-            rb"^(    return (nl_if_\d+);)$",
-            rb'    printf("%zu\\n", \2);\n\1', prefix, flags=re.MULTILINE,
-        )
-        assert count == 1
-        return prefix + main
-    calls = re.findall(
-        rb"^    size_t (nl_local_\d+) = " + helper[1] + rb"\((nl_local_\d+)\);$",
-        main, re.MULTILINE,
-    )
-    assert len(calls) == len(flags) == 2
-    assert [arg for _, arg in calls] == flags
-    observed, count = re.subn(
-        rb"^(    size_t (nl_local_\d+) = " + helper[1] + rb"\(nl_local_\d+\);)\n",
-        rb'\1\n    printf("%zu\\n", \2);\n', main, flags=re.MULTILINE,
-    )
-    assert count == 2
-    return prefix + observed
+        assert all(b"(void)" + value + b";" in main for value, _ in calls)
 
 
 def native(cli, source, raw, *, discard=False, fixed=None, values=None):
@@ -84,10 +66,12 @@ def native(cli, source, raw, *, discard=False, fixed=None, values=None):
     pristine = raw / "pristine.c"
     named = run(raw, "named-c17", [cli, "--emit-c17-to", pristine, source], 0)
     assert not named.stdout and not named.stderr and pristine.read_bytes() == c.stdout
+    verify_actuals(c.stdout, discard)
     if fixed:
         number, operator, divisors = fixed
         if number is None:
-            numerator = re.search(rb"size_t (nl_local_\d+) = (nl_if_\d+);", c.stdout)
+            numerator = re.search(rb"size_t (nl_local_\d+) = (nl_if_value_\d+_\d+);",
+                                  c.stdout)
             assert numerator
             first_join = c.stdout[:numerator.start()]
             assert first_join.count(numerator[2] + b" = ") == 2
@@ -105,14 +89,16 @@ def native(cli, source, raw, *, discard=False, fixed=None, values=None):
         )
         assert actual == list(zip(operator, divisors, strict=True))
     observed = raw / "observed.c"
-    observed.write_bytes(observe(c.stdout, discard))
     compilers = (shutil.which("gcc"), shutil.which("clang-23") or shutil.which("clang"))
     assert all(compilers), compilers
     if values is None:
         values = b"23\n41\n" if discard else b"11\n19\n"
+    first, second = map(int, values.splitlines())
+    observed.write_bytes(instrument(c.stdout, source.read_text(), 0, 0,
+                                    {"@0": first, "@1": second}))
     for compiler in compilers:
         for opt in ("O0", "O2"):
-            for unit, stdout in ((pristine, b""), (observed, values)):
+            for unit in (pristine, observed):
                 label = f"{Path(compiler).name}-{opt}-{unit.stem}"
                 binary = raw / label
                 run(raw, label + "-compile", [
@@ -120,8 +106,7 @@ def native(cli, source, raw, *, discard=False, fixed=None, values=None):
                     "-Werror", "-" + opt, unit, "-o", binary,
                 ], 0)
                 result = run(raw, label + "-native", [binary], 0)
-                assert result.stdout == stdout and not result.stderr, label
-    first, second = values.decode().splitlines()
+                assert not result.stdout and not result.stderr, label
     print(f"{raw.name} strict native {first} then {second}; named C17 identical")
 
 

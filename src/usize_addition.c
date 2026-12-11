@@ -1104,6 +1104,14 @@ NLCheckStatus nl_guarded_usize_capture(NLCheckedFragment *f, NLCheckedNodeId id,
     f->destroy_usize_additions = destroy;
     return NL_CHECK_OK;
 }
+bool nl_usize_has_guarded_arithmetic(const NLCheckedFragment *f)
+{
+    for (const NLUsizeAdditionProof *p = f->usize_additions; p; p = p->next)
+        if (p->guarded)
+            return true;
+    return false;
+}
+
 static bool guarded_event(const NLCheckedFragment *f, NLCheckedNodeId id,
                           size_t function, NLSymbolId formal,
                           NLUsizeOperation operation, NLGuardedUsizePlan *out)

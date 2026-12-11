@@ -24,7 +24,8 @@ def observe_arms(original):
     for line in original.decode().splitlines(keepends=True):
         lines.append(line)
         result = re.fullmatch(
-            r"( {8,})(?:size_t )?(nl_(?:if|local)_\d+) = .* ([/%]) .*;\n", line
+            r"( {8,})(?:const )?(?:size_t )?(nl_(?:if|local|binary)_\d+) = .* ([/%]) .*;\n",
+            line,
         )
         if result:
             indent, variable, operator = result.groups()

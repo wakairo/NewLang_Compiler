@@ -17,6 +17,7 @@ P1623 = importlib.util.spec_from_file_location(
 typed = importlib.util.module_from_spec(P1623)
 P1623.loader.exec_module(typed)
 harness = typed.harness
+TRACE = harness.TRACE
 
 
 CALLER = {
@@ -113,15 +114,13 @@ def observe(pristine, functions, signatures, locals_by_function, observed_names)
     current = None
     types = {}
     for index, line in enumerate(lines):
-        definition = re.fullmatch(
-            r"static (?:void|size_t) nl_qty_fn_(\d+)\((.*)\)\n", line
-        )
+        definition = TRACE["FUNCTION"].fullmatch(line)
         if definition:
             current = functions[definition[1]]
             types.clear()
             if definition[2] == "void":
                 continue
-            params = [arg.split() for arg in definition[2].split(", ")]
+            params = TRACE["parameters"](definition[2])
             assert [typed.C_TYPES[t] for t, _ in params] == signatures.get(current, ["usize"])
             types.update({symbol: c_type for c_type, symbol in params})
             formats, values = zip(*(typed.typed_print(t, v) for t, v in params), strict=True)
@@ -131,7 +130,7 @@ def observe(pristine, functions, signatures, locals_by_function, observed_names)
                 f'{", ".join(values)});\n'
             )
             continue
-        local = re.fullmatch(r"( +)(_Bool|size_t) (nl_local_(\d+)) = .*;\n", line)
+        local = TRACE["LOCAL"].fullmatch(line)
         if local:
             indent, c_type, symbol, key = local.groups()
             types[symbol] = c_type
@@ -140,7 +139,7 @@ def observe(pristine, functions, signatures, locals_by_function, observed_names)
                 fmt, expression = typed.typed_print(c_type, symbol)
                 additions[index + 1] = f'{indent}printf("LOCAL {name} {fmt}\\n", {expression});\n'
             continue
-        discard = re.fullmatch(r"( +)\(void\)\((nl_local_\d+)\);\n", line)
+        discard = TRACE["discard"](lines, index)
         if discard:
             indent, symbol = discard.groups()
             c_type = types[symbol]
@@ -149,18 +148,20 @@ def observe(pristine, functions, signatures, locals_by_function, observed_names)
                 f'{indent}printf("DISCARD {typed.C_TYPES[c_type]} {fmt}\\n", {expression});\n'
             )
             continue
-        actual = re.fullmatch(r"( +)(_Bool|size_t) (nl_actual_\d+_([01])) = .*;\n", line)
+        actual = TRACE["paired_actual"](lines, index)
         if actual:
-            indent, c_type, symbol, rank = actual.groups()
+            indent, c_type, symbol, _, rank = actual.groups()
             fmt, expression = typed.typed_print(c_type, symbol)
             additions[index + 1] = (
                 f'{indent}printf("ARG {rank} {typed.C_TYPES[c_type]} {fmt}\\n", {expression});\n'
             )
             continue
-        condition = re.fullmatch(r"( +)_Bool (nl_condition_\d+) = .*;\n", line)
+        condition = TRACE["BRANCH"].fullmatch(line)
         if condition:
             indent, symbol = condition.groups()
-            additions[index + 1] = f'{indent}printf("COND %u\\n", (unsigned){symbol});\n'
+            additions[index] = additions.get(index, "") + (
+                f'{indent}printf("COND %u\\n", (unsigned){symbol});\n'
+            )
 
     output, added = [], set()
     for index, line in enumerate(lines):

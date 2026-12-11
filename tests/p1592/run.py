@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from time import time_ns
 CLI, PROBE, OUTPUT, *MODE = sys.argv[1:]
 assert MODE in ([], ["trial9"])
 FIRST = Path(__file__).resolve().parent
+TRACE = runpy.run_path(str(FIRST.parent / "support" / "c17_quantity_trace.py"))
 RAW = Path(OUTPUT) / str(time_ns())
 RAW.mkdir(parents=True)
 ORACLE = json.loads((FIRST / "oracle.json").read_bytes())
@@ -57,30 +59,31 @@ def observed_c(original, graph):
     function_names = set()
     function = None
     for index, line in enumerate(lines, 1):
-        definition = re.fullmatch(
-            r"static (?:void|size_t) nl_qty_fn_(\d+)\((?:void|size_t nl_local_(\d+))\)\n",
-            line,
-        )
+        definition = TRACE["FUNCTION"].fullmatch(line)
         if definition:
-            symbol, parameter = definition.groups()
+            symbol, declaration = definition.groups()
+            parameters = TRACE["parameters"](declaration)
             assert symbol in functions and symbol not in function_names
             function_names.add(symbol)
             function = functions[symbol]
             assert lines[index] == "{\n"
-            if parameter:
+            if parameters:
+                (kind, parameter), = parameters
+                assert kind == "size_t"
                 additions[index + 1] = [
-                    f'    printf("CALL {function} %zu\\n", nl_local_{parameter});\n'
+                    f'    printf("CALL {function} %zu\\n", {parameter});\n'
                 ]
             continue
-        condition = re.fullmatch(r"    _Bool nl_condition_(\d+) = .*;\n", line)
+        condition = TRACE["BRANCH"].fullmatch(line)
         if condition:
+            additions.setdefault(index - 1, []).append(
+                f'{condition[1]}printf("COND %u\\n", (unsigned){condition[2]});\n'
+            )
+        binding = TRACE["LOCAL"].fullmatch(line)
+        if (binding and binding[1] == "    " and binding[2] == "size_t" and
+                function == "main" and binding[4] in bindings):
             additions[index] = [
-                f'    printf("COND %u\\n", (unsigned)nl_condition_{condition[1]});\n'
-            ]
-        binding = re.fullmatch(r"    size_t nl_local_(\d+) = .*;\n", line)
-        if function == "main" and binding and binding[1] in bindings:
-            additions[index] = [
-                f'    printf("BIND {bindings[binding[1]]} %zu\\n", nl_local_{binding[1]});\n'
+                f'    printf("BIND {bindings[binding[4]]} %zu\\n", {binding[3]});\n'
             ]
     assert function_names == set(functions)
 

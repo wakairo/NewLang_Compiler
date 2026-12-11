@@ -344,7 +344,8 @@ include(tests/p1455/CMakeLists.txt)
     target_compile_options(p2186_entry_gate PRIVATE -UNDEBUG)
     target_link_options(p2186_entry_gate PRIVATE
         -Wl,--wrap=nl_semantic_check_expression -Wl,--wrap=nl_checked_destroy
-        -Wl,--wrap=nl_division_usize_c17)
+        -Wl,--wrap=nl_quantity_usize_body_at -Wl,--wrap=nl_division_usize_c17
+        -Wl,--wrap=nl_remainder_usize_c17 -Wl,--wrap=nl_quantity_usize_c17)
     add_test(NAME p2186_entry_evidence.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry_gate.py"
         "$<TARGET_FILE:p2186_entry_gate>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/entry.nl")

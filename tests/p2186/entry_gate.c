@@ -8,7 +8,8 @@ static const char *scenario;
 static NLCheckedFragment *entry;
 static NLCheckedNodeView *changed;
 static NLCheckedNodeView saved;
-static size_t quantity_probes;
+static size_t quantity_plans, quantity_probes;
+static bool world;
 
 NLCheckStatus __real_nl_semantic_check_expression(NLSemanticContext *,
                                                   const NLSyntaxTree *,
@@ -26,6 +27,10 @@ NLCheckStatus __wrap_nl_semantic_check_expression(NLSemanticContext *context,
         return status;
 
     entry = *out;
+    world = nl_h_custody_entry_evidence(entry) == NL_ENTRY_EVIDENCE_WORLD;
+    if (strcmp(scenario, "observe") == 0)
+        return status;
+
     assert(nl_h_custody_result_world_present(entry, entry->root));
     assert(nl_h_custody_result_valid(entry, entry->root));
     if (strcmp(scenario, "root") == 0) {
@@ -55,15 +60,31 @@ void __wrap_nl_checked_destroy(NLCheckedFragment *fragment)
     __real_nl_checked_destroy(fragment);
 }
 
-NLCheckStatus __real_nl_division_usize_c17(const NLCheckedFragment *, char **,
-                                           size_t *);
-
-NLCheckStatus __wrap_nl_division_usize_c17(const NLCheckedFragment *fragment,
-                                           char **out, size_t *length)
+bool __real_nl_quantity_usize_body_at(const NLCheckedFragment *,
+                                      const NLSemanticContext *, size_t, bool,
+                                      NLDivisionUsizePlan *);
+bool __wrap_nl_quantity_usize_body_at(const NLCheckedFragment *fragment,
+                                      const NLSemanticContext *context,
+                                      size_t function, bool actual_entry,
+                                      NLDivisionUsizePlan *plan)
 {
-    quantity_probes++;
-    return __real_nl_division_usize_c17(fragment, out, length);
+    quantity_plans += actual_entry;
+    return __real_nl_quantity_usize_body_at(fragment, context, function,
+                                            actual_entry, plan);
 }
+
+#define COUNT_QUANTITY_EMITTER(name)                                           \
+    NLCheckStatus __real_##name(const NLCheckedFragment *, char **, size_t *); \
+    NLCheckStatus __wrap_##name(const NLCheckedFragment *fragment, char **out, \
+                                size_t *length)                                \
+    {                                                                          \
+        ++quantity_probes;                                                     \
+        return __real_##name(fragment, out, length);                           \
+    }
+
+COUNT_QUANTITY_EMITTER(nl_division_usize_c17)
+COUNT_QUANTITY_EMITTER(nl_remainder_usize_c17)
+COUNT_QUANTITY_EMITTER(nl_quantity_usize_c17)
 
 int main(int argc, char **argv)
 {
@@ -73,6 +94,9 @@ int main(int argc, char **argv)
                                  : compile_v0(argv[2], false, NULL);
     if (strcmp(scenario, "valid") != 0) {
         assert(entry && !changed);
+        fprintf(stderr, "entry world: %d\n", world);
+        fprintf(stderr, "quantity entry plans after CHECK: %zu\n",
+                quantity_plans);
         fprintf(stderr, "quantity probes after CHECK: %zu\n", quantity_probes);
     }
     return status;

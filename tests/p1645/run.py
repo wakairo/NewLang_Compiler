@@ -11,6 +11,8 @@ import tempfile
 
 current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
                              "p2186" / "current_native.py"))["observe"]
+instrument = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                "p2177" / "run.py"))["instrument"]
 
 def run(raw, name, command, expected):
     args = list(map(str, command))
@@ -30,39 +32,30 @@ def check(cli, source, raw):
 
 def verify_arm_order(c, divisors, direct_actuals, operator=b"/"):
     branches = re.findall(
-        rb"    _Bool nl_condition_(\d+) = [^\n]+;\n"
-        rb"    if \(nl_condition_\1\) \{\n(.*?)"
+        rb"    if \(nl_\w+\) \{\n(.*?)"
         rb"    \} else \{\n(.*?)    \}\n",
         c,
         re.DOTALL,
     )
     assert len(branches) == 1
-    _, *arms = branches[0]
+    arms = branches[0]
     token = b" " + operator + b" "
     for arm, expected_divisors, direct in zip(arms, divisors, direct_actuals, strict=True):
-        occurrences = re.findall(re.escape(token) + rb"\(\(size_t\)UINTMAX_C\((\d+)\)\)", arm)
-        assert tuple(map(int, occurrences)) == expected_divisors
-        calls = re.findall(rb"        nl_if_\d+ = nl_qty_fn_\d+\((.+)\);\n", arm)
-        assert len(calls) == 1 and (token in calls[0]) == direct
-        assert arm.count(b"nl_qty_fn_") == 1
-        if expected_divisors and not direct:
-            assert arm.find(token) < arm.find(b"nl_qty_fn_")
-
-
-def observe_main(c):
-    match = re.search(rb"^static void nl_qty_fn_\d+\(void\)\n\{\n", c, re.MULTILINE)
-    assert match
-    prefix, main_and_wrapper = c[:match.end()], c[match.end():]
-    observed, count = re.subn(
-        rb"^(    size_t (nl_local_\d+) = nl_qty_fn_\d+\([^\n]+\);)\n",
-        rb'\1\n    printf("%zu\\n", \2);\n',
-        main_and_wrapper,
-        flags=re.MULTILINE,
-    )
-    assert count == 2
-    marker = b"#include <stdint.h>\n"
-    assert prefix.count(marker) == 1
-    return prefix.replace(marker, marker + b"#include <stdio.h>\n") + observed
+        operations = list(re.finditer(
+            rb"const size_t (nl_binary_\d+) = [^;\n]+" + re.escape(token) +
+            rb"\(\(size_t\)UINTMAX_C\((\d+)\)\);", arm))
+        assert tuple(int(op[2]) for op in operations) == expected_divisors
+        call, = re.finditer(rb"nl_fn_\d+\((nl_actual_\d+_0)\);", arm)
+        actual = re.search(rb"const size_t " + call[1] + rb" = (nl_\w+);",
+                           arm[:call.start()])
+        assert actual
+        if direct:
+            assert actual[1] == operations[-1][1] and operations[-1].end() < actual.start()
+        else:
+            assert actual[1].startswith(b"nl_local_")
+            if operations:
+                copied = rb"const size_t " + actual[1] + rb" = " + operations[-1][1] + rb";"
+                assert re.search(copied, arm[operations[-1].end():actual.start()])
 
 
 def native_case(cli, source, work, divisors, direct, values, operator=b"/"):
@@ -77,10 +70,12 @@ def native_case(cli, source, work, divisors, direct, values, operator=b"/"):
     assert pristine.read_bytes() == emitted.stdout
     verify_arm_order(emitted.stdout, divisors, direct, operator)
     observed = work / "observed.c"
-    observed.write_bytes(observe_main(emitted.stdout))
+    first, second = map(int, values.splitlines())
+    observed.write_bytes(instrument(emitted.stdout, source.read_text(), 0, 0,
+                                    {"@0": first, "@1": second}))
     for cc in compilers:
         for level in ("-O0", "-O2"):
-            for program, output in ((pristine, b""), (observed, values)):
+            for program in (pristine, observed):
                 label = f"{program.stem}-{Path(cc).name}-{level[1:]}"
                 binary = work / label
                 built = run(work, f"{label}-compile",
@@ -88,8 +83,7 @@ def native_case(cli, source, work, divisors, direct, values, operator=b"/"):
                              "-Wextra", "-Werror", level, program, "-o", binary], 0)
                 assert not built.stdout and not built.stderr
                 executed = run(work, f"{label}-native", [binary], 0)
-                assert executed.stdout == output and not executed.stderr
-    first, second = values.decode().splitlines()
+                assert not executed.stdout and not executed.stderr
     print(f"{source.stem} strict native true={first} false={second}, order and named=PASS")
 
 
