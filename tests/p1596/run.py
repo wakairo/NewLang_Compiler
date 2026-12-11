@@ -5,11 +5,15 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 
+
+TRACE = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                           "support" / "c17_quantity_trace.py"))
 
 # P1645 selects this exact frozen source's normal arm tail call.
 # Keep the original refusal and all other P1596 cases in oracle.json.
@@ -65,27 +69,28 @@ def observed_c(original, graph, expected):
     inserted = {0: "#include <stdio.h>\n"}
     current = None
     for index, line in enumerate(lines):
-        definition = re.fullmatch(
-            r"static (?:void|size_t) nl_qty_fn_(\d+)\((?:void|size_t nl_local_(\d+))\)\n",
-            line,
-        )
+        definition = TRACE["FUNCTION"].fullmatch(line)
         if definition:
             current = functions[definition[1]]
             assert lines[index + 1] == "{\n"
-            if definition[2]:
+            parameters = TRACE["parameters"](definition[2])
+            if parameters:
+                (kind, parameter), = parameters
+                assert kind == "size_t"
                 inserted[index + 2] = (
-                    f'    printf("CALL {current} %zu\\n", nl_local_{definition[2]});\n'
+                    f'    printf("CALL {current} %zu\\n", {parameter});\n'
                 )
-        condition = re.fullmatch(r"    _Bool nl_condition_(\d+) = .*;\n", line)
+        condition = TRACE["BRANCH"].fullmatch(line)
         if condition:
-            inserted[index + 1] = (
-                f'    printf("COND %u\\n", (unsigned)nl_condition_{condition[1]});\n'
+            inserted[index] = inserted.get(index, "") + (
+                f'{condition[1]}printf("COND %u\\n", (unsigned){condition[2]});\n'
             )
-        binding = re.fullmatch(r"    size_t nl_local_(\d+) = .*;\n", line)
-        if current == "main" and binding and binding[1] in bindings:
-            name = bindings[binding[1]]
+        binding = TRACE["LOCAL"].fullmatch(line)
+        if (binding and binding[1] == "    " and binding[2] == "size_t" and
+                current == "main" and binding[4] in bindings):
+            name = bindings[binding[4]]
             if name in expected["bindings"]:
-                inserted[index + 1] = f'    printf("BIND {name} %zu\\n", nl_local_{binding[1]});\n'
+                inserted[index + 1] = f'    printf("BIND {name} %zu\\n", {binding[3]});\n'
     copy, added = [], set()
     for index, line in enumerate(lines):
         if index in inserted:

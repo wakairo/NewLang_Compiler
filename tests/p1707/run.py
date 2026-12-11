@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1682" / "run.py"))
 run, state = support["run"], support["state"]
+ordinary_observer = runpy.run_path(str(here.parent / "p2177" / "run.py"))["instrument"]
 
 admitted = {
     "nested-7": (3584, 9),
@@ -30,35 +31,34 @@ refused = {
 }
 
 
-def observe(c, name):
+def observe_guarded(c):
     decision = re.search(
         rb"^    \(void\)\((nl_local_\d+)\);\n    return;$", c, re.M
     )
     assert decision, c
     at = decision.start()
     c = c[:at] + b'    printf("mode=%zu\\n", ' + decision[1] + b");\n" + c[at:]
-    if name != "fixed-divisor":
-        assignment = re.search(
-            rb"^    size_t (nl_local_\d+) = (nl_qty_fn_\d+)\(nl_local_\d+\);\n"
-            rb"    \(void\)\1;\n    size_t nl_if_\d+;\n"
-            rb"    _Bool nl_condition_\d+ = \1 < ", c, re.M,
-        )
-        assert assignment, c
-        product = re.search(
-            rb"^static size_t " + assignment[2] + rb"\(size_t (nl_local_\d+)\)\n"
-            rb"\{\n    size_t (nl_if_\d+);\n"
-            rb"    _Bool (nl_condition_\d+) = \1 < [^;]+;\n"
-            rb"    if \(\3\) \{\n"
-            rb"        const size_t nl_product_left = \1;\n"
-            rb"        const size_t nl_product_right = [^;]+;\n"
-            rb"        \2 = nl_product_left \* nl_product_right;\n"
-            rb"    \} else \{\n"
-            rb"        \2 = \(\(size_t\)UINTMAX_C\(0\)\);\n"
-            rb"    \}\n    return \2;\n\}", c, re.M,
-        )
-        assert product, c
-        at = assignment.start(0) + assignment[0].index(b"\n") + 1
-        c = c[:at] + b'    printf("bytes=%zu\\n", ' + assignment[1] + b");\n" + c[at:]
+    assignment = re.search(
+        rb"^    size_t (nl_local_\d+) = (nl_qty_fn_\d+)\(nl_local_\d+\);\n"
+        rb"    \(void\)\1;\n    size_t nl_if_\d+;\n"
+        rb"    _Bool nl_condition_\d+ = \1 < ", c, re.M,
+    )
+    assert assignment, c
+    product = re.search(
+        rb"^static size_t " + assignment[2] + rb"\(size_t (nl_local_\d+)\)\n"
+        rb"\{\n    size_t (nl_if_\d+);\n"
+        rb"    _Bool (nl_condition_\d+) = \1 < [^;]+;\n"
+        rb"    if \(\3\) \{\n"
+        rb"        const size_t nl_product_left = \1;\n"
+        rb"        const size_t nl_product_right = [^;]+;\n"
+        rb"        \2 = nl_product_left \* nl_product_right;\n"
+        rb"    \} else \{\n"
+        rb"        \2 = \(\(size_t\)UINTMAX_C\(0\)\);\n"
+        rb"    \}\n    return \2;\n\}", c, re.M,
+    )
+    assert product, c
+    at = assignment.start(0) + assignment[0].index(b"\n") + 1
+    c = c[:at] + b'    printf("bytes=%zu\\n", ' + assignment[1] + b");\n" + c[at:]
     return b"#include <stdio.h>\n" + c
 
 
@@ -96,15 +96,21 @@ def verify(compiler, sources, raw):
             assert not any(result.stderr for result in (check, emit, existing, created))
             assert emit.stdout == target.read_bytes() == absent.read_bytes()
             observed = work / "observed.c"
-            observed.write_bytes(observe(emit.stdout, name))
             byte_count, mode = admitted[name]
             output = f"mode={mode}\n".encode()
-            if byte_count is not None:
+            if byte_count is None:
+                observed.write_bytes(ordinary_observer(
+                    emit.stdout, source.read_text(), 0, 0,
+                    {"selected": mode, "snapshot": mode}))
+                observed_output = b""
+            else:
+                observed.write_bytes(observe_guarded(emit.stdout))
                 output = f"bytes={byte_count}\n".encode() + output
+                observed_output = output
             for label, host in (("gcc", gcc), ("clang", clang)):
                 support["native"](work, host, [
                     (label + "-original", target, b""),
-                    (label + "-observed", observed, output),
+                    (label + "-observed", observed, observed_output),
                 ])
             print(f"{name} CHECK=0 C17=0 {output.decode().strip().replace(chr(10), ' ')}")
         if status:

@@ -101,8 +101,13 @@ def main(compiler, host, sanitizer):
                      "#else\n#undef SIZE_MAX\n"
                      "#define SIZE_MAX UINTMAX_C(65535)\n#endif\n",
                      b"NewLang usize target mismatch")
-        negative(compiler, root, QUANTITY / "terminating-arm.nl", 0, 4,
-                 b"V1-BACKEND-UNSUPPORTED")
+        terminating = QUANTITY / "terminating-arm.nl"
+        positive(compiler, host, flags, root, terminating, ("main", "choose"),
+                 ["call main", "call choose 704", "return choose 704", "local 704"])
+        normal = root / "terminating-arm-normal.nl"
+        normal.write_text(terminating.read_text().replace("usize(704)", "usize(27)"))
+        positive(compiler, host, flags, root, normal, ("main", "choose"),
+                 ["call main", "call choose 27", "return choose 57", "local 57"])
         for name, (functions, expected_trace) in P1654_COPY.items():
             positive(compiler, host, flags, root, HERE / (name + ".nl"),
                      functions, expected_trace)

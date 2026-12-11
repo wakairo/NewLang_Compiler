@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import runpy
 import shutil
 import sys
 import tempfile
@@ -16,6 +17,7 @@ P1623_SPEC = importlib.util.spec_from_file_location(
 p1623 = importlib.util.module_from_spec(P1623_SPEC)
 P1623_SPEC.loader.exec_module(p1623)
 harness = p1623.harness
+observe = runpy.run_path(str(FIXTURES.parent / "p1623" / "current_native.py"))["observe"]
 
 
 def strict_plain(case, source, compilers):
@@ -86,7 +88,7 @@ def main():
         functions, signatures = p1623.checked_facts(proof.stdout, expected)
         observed = case / "observed.c"
         observed.write_bytes(
-            p1623.observe(pristine.read_bytes(), functions, signatures)
+            observe(pristine.read_bytes(), functions, signatures)
         )
         p1623.native(case, (pristine, observed), compilers, expected["trace"])
         print(f"{name}: source-owned unit completion / C17 / native PASS")

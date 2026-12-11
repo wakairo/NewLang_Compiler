@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1682" / "run.py"))
 run, state = support["run"], support["state"]
+ordinary_observer = runpy.run_path(str(here.parent / "p2177" / "run.py"))["instrument"]
 accepted = {
     "long-queue": b"size=512 queue=9\n",
     "short-queue": b"size=497 queue=7\n",
@@ -89,7 +90,15 @@ def verify(compiler, sources, raw):
             assert emit.stdout == target.read_bytes() == absent.read_bytes()
             assert not any(r.stderr for r in (check, emit, existing, created))
             observed = work / "observed.c"
-            observed.write_bytes(observe(emit.stdout, name))
+            output = accepted[name]
+            if name == "no-overhead":
+                size, queue = map(int, re.findall(rb"\d+", output))
+                observed.write_bytes(ordinary_observer(
+                    emit.stdout, source.read_text(), 0, 0,
+                    {"size": size, "queue": queue, "selected": queue}))
+                output = b""
+            else:
+                observed.write_bytes(observe(emit.stdout, name))
             for label, cc in (("gcc", gcc), ("clang", clang)):
                 for opt in ("O0", "O2"):
                     for variant, path in (("original", target), ("observed", observed)):
@@ -99,9 +108,9 @@ def verify(compiler, sources, raw):
                             cc, "-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
                             "-" + opt, path, "-o", binary,
                         ], 0)
-                        output = run(work, tag + "-native", [binary], 0)
-                        assert output.stdout == (accepted[name] if variant == "observed" else b"")
-                        assert not output.stderr
+                        execution = run(work, tag + "-native", [binary], 0)
+                        assert execution.stdout == (output if variant == "observed" else b"")
+                        assert not execution.stderr
         print(f"{name} CHECK={check.returncode} C17={emit.returncode} named verified")
 
 

@@ -11,6 +11,8 @@ typedef struct {
     NLCheckedNodeId conditional, addition, call;
     size_t limit, step;
 } NLGuardedUsizePlan;
+/* Routing information only. A consumer must validate the retained guard. */
+bool nl_usize_has_guarded_arithmetic(const NLCheckedFragment *);
 bool nl_guarded_usize_same_current(const NLSemanticContext *,
                                    const NLSemanticContext *, NLSymbolId);
 /* The u8 consumers separately validate the exact normal true-arm use. */

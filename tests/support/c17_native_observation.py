@@ -1,6 +1,5 @@
 """Locate live C carriers for passive observations across emitter versions."""
 
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -80,6 +79,48 @@ def value_branches(code, destination, values):
     swapped = (f"    if ({condition}) {{\n        {value} = {values[1]};\n"
                f"    }} else {{\n        {value} = {values[0]};\n    }}")
     return selected, block, swapped
+
+
+def observe_scalar_selection(code, evidence, bindings, operator, opposite):
+    """Observe both operand origin and the selected Copy in structured IF C."""
+    by_symbol = {}
+    for local in re.finditer(r"const (size_t|_Bool|uint8_t) (nl_local_(\d+)) = ([^;]+);", code):
+        symbol = int(local[3])
+        assert symbol in bindings and symbol not in by_symbol
+        assert local[1] == {"usize": "size_t", "bool": "_Bool", "u8": "uint8_t"}[bindings[symbol][0]]
+        by_symbol[symbol] = local
+    assert by_symbol.keys() == bindings.keys()
+    test = by_symbol[evidence["equal_symbol"]]
+    left, right = evidence["operand_symbols"]
+    expression = f"nl_local_{left} {operator} nl_local_{right}"
+    binary = re.search(rf"const _Bool {test[4]} = {re.escape(expression)};", code)
+    assert binary and max(by_symbol[left].end(), by_symbol[right].end()) < binary.start() < test.start()
+    operands = [f"nl_local_{symbol}" if symbol else str(value)
+                for symbol, value in zip(evidence["arm_symbols"], evidence["arms"], strict=True)]
+    choice = by_symbol[evidence["selected_symbol"]]
+    _, branch, _ = value_branches(code, choice[2], operands)
+    condition = f"nl_local_{evidence['condition_symbol']}"
+    assert branch[1] == condition
+    copied = by_symbol[evidence["copied_symbol"]]
+    assert copied[4] == choice[2] and choice.end() < copied.start()
+
+    observed = "#include <stdlib.h>\n" + code
+    for key, local in by_symbol.items():
+        statement = local[0]
+        assert observed.count(statement) == 1
+        observed = observed.replace(statement, statement +
+                                    f"\n    if ({local[2]} != {bindings[key][1]}) exit(91);", 1)
+    opposite_value = evidence["arms"][evidence["bool"]]
+    chosen_assignment = f"        {choice[4]} = {operands[0 if evidence['bool'] else 1]};"
+    mutants = {
+        "wrong_comparison": observed.replace(expression, expression.replace(f" {operator} ", f" {opposite} "), 1),
+        "wrong_direction": observed.replace(f"if ({condition})", f"if (!{condition})", 1),
+        "wrong_selected": observed.replace(chosen_assignment,
+                                           f"        {choice[4]} = {opposite_value};", 1),
+        "wrong_copy": observed.replace(copied[0], copied[0].replace(copied[4], "((uint8_t)99)"), 1),
+    }
+    assert all(mutant != observed for mutant in mutants.values())
+    return observed, mutants
 
 
 def observe_field_selection(code, evidence, oracle, operator="=="):
@@ -203,18 +244,15 @@ def observe_copy_if(code, expected):
     )
 
 
-def check_preserved_behavior(source, historical_sha, emitted, host, sanitizer):
-    """Replay retired P1020 C spellings using their original state oracle."""
-    if hashlib.sha256(emitted).hexdigest() == historical_sha:
-        return
+def check_current_native(source, emitted, host, sanitizer):
+    """Run the current C and use the frozen state oracle for P1020 sources."""
     tests = Path(__file__).resolve().parents[1]
     p1020 = tests / "p1020"
-    assert source.resolve().parent == p1020 / "sources", source
-    oracle = json.loads((p1020 / "oracle-v1.json").read_bytes())["positive"]
-    assert source.name in oracle, source
     native = runpy.run_path(str(tests / "p2177/run.py"))["native"]
-    with TemporaryDirectory(prefix="p1020-forward-") as directory:
+    with TemporaryDirectory(prefix="current-native-") as directory:
         folder = Path(directory)
         native(folder, host, sanitizer, emitted, "plain")
-        observed = observe_copy_if(emitted.decode(), oracle[source.name])
-        native(folder, host, sanitizer, observed.encode(), "observed")
+        if source.resolve().parent == p1020 / "sources":
+            oracle = json.loads((p1020 / "oracle-v1.json").read_bytes())["positive"]
+            observed = observe_copy_if(emitted.decode(), oracle[source.name])
+            native(folder, host, sanitizer, observed.encode(), "observed")

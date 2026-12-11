@@ -408,6 +408,26 @@ bool nl_h_custody_result_world_present(const NLCheckedFragment *parent,
             return world_bytes_present(o, e->child);
     return false;
 }
+NLEntryEvidence nl_h_custody_entry_evidence(const NLCheckedFragment *root)
+{
+    if (!nl_h_custody_validate(root) || !root->h_origin->published ||
+        root->h_origin->aborted)
+        return NL_ENTRY_EVIDENCE_INVALID;
+    const struct NLHOriginOwner *o = root->h_origin;
+    const CustodyParent *p = custody_parent(o, root);
+    for (const CustodyEdge *e = p->edges; e; e = e->next) {
+        if (e->role != NL_CUSTODY_BODY || !e->result_sealed)
+            continue;
+        if (e->site != root->root || !same_node(root, e->site, &e->call_view) ||
+            !sealed_tree_valid(o, e->child))
+            return NL_ENTRY_EVIDENCE_INVALID;
+        if (!e->call_nodes)
+            return NL_ENTRY_EVIDENCE_NODES;
+        return world_bytes_present(o, e->child) ? NL_ENTRY_EVIDENCE_WORLD
+                                                : NL_ENTRY_EVIDENCE_INVALID;
+    }
+    return NL_ENTRY_EVIDENCE_UNSEALED;
+}
 static bool observed_arm(const struct NLHOriginOwner *o, const CustodyEdge *e,
                          const NLCheckedFragment *view)
 {

@@ -34,6 +34,7 @@
 | Ring `head/len`、Vec `len` の metadata SSOT と局所的な claim transfer | 現行 Draft §15（[CURRENT_SPEC](reference/CURRENT_SPEC.md) から移動） |
 | 過去案の位置付けと source/semantic 変更前の確認 | [Design Decision Procedure](NewLang_Design_Decision_Procedure.md)、[Design-Intent Ledger](NewLang_Design_Intent_Ledger.md) |
 | Track、Issue、レビュー、独立 R、Goal Alignment、停止確認 | [Development Process](NewLang_Project_Development_Process.md) §§3–4,7 |
+| v0 の合格範囲、旧拒否・生成 C の比較、履歴証拠の保全 | [CURRENT_SPEC](reference/CURRENT_SPEC.md) と C の固定行列、[Development Process §4.1.3](NewLang_Project_Development_Process.md#413-v0-compiler-first-の-git-native-証拠管理と安全性中心の-ci-c293--2026-11-08) |
 | 再利用可能なcompiler能力の投資、探索投資と製品化投資、Exploration GO / Product GO、予測→実測→地図の更新 | [Development Process §4.3.1](NewLang_Project_Development_Process.md#431-exploration-go-and-product-go) |
 | 現v0の出力backend運用方針（direct C17継続）、歴史的LLVM intent、Track B0/B1の検証済み／未採用境界 | [Backend 実行方針とアーキテクチャ裁定](NewLang_Backend_Execution_Policy.md)（Coordination-adopted operational policy。言語正本やBackend Contract v0.4を置換しない） |
 | Track Bの役割、P機長／B副操縦士／C裁定、研究成果の採用・安全性finding手順 | [Track B Backend Architecture Advisory Charter](NewLang_Track_B_Architecture_Advisory_Charter.md)（Processに従う運用Charter。言語正本ではない） |

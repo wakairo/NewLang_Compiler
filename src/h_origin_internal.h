@@ -40,6 +40,15 @@ bool nl_h_custody_result_valid(const NLCheckedFragment *parent,
  * existing result validator; a legacy node-only receipt is insufficient. */
 bool nl_h_custody_result_world_present(const NLCheckedFragment *parent,
                                        NLCheckedNodeId call);
+typedef enum {
+    NL_ENTRY_EVIDENCE_INVALID,
+    NL_ENTRY_EVIDENCE_UNSEALED,
+    NL_ENTRY_EVIDENCE_NODES,
+    NL_ENTRY_EVIDENCE_WORLD
+} NLEntryEvidence;
+/* An absent optional CLI entry seal is distinct from a damaged issued seal.
+ * This authenticates the actual published entry before backend selection. */
+NLEntryEvidence nl_h_custody_entry_evidence(const NLCheckedFragment *);
 /* Historical observation only. The actual parent and recorded call select a
  * live COMMITTED BODY; current world/view integrity is not authenticated. */
 const NLCheckedFragment *nl_h_custody_observe_body(const NLCheckedFragment *,

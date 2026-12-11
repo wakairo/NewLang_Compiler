@@ -11,6 +11,7 @@ from cases import cases, refusals
 
 SUPPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1923" / "run.py"))
 caller_locals, run, state = (SUPPORT[name] for name in ("caller_locals", "run", "state"))
+NATIVE = SUPPORT["NATIVE"]
 
 
 def trace(label, symbols):
@@ -29,12 +30,14 @@ def observe(data, source, oracle):
     selected, actual, later, original = (
         names[key.encode()] for key in (oracle["selected"], oracle["passed"], "later", "original")
     )
-    sites = list(re.finditer(rb"^    (nl_fn_\d+)\((nl_local_\d+)\);$", body[1], re.M))
+    sites = list(re.finditer(
+        rb"^    (nl_fn_\d+)\((nl_(?:local_|actual_\d+_)\d+)\);$", body[1], re.M))
     writes = [(body.start(1) + before_return(body[1]),
                trace(b"caller", [selected, actual, later, original]))]
     if oracle["case"] != "if-only":
         (site,) = sites
-        assert site[2] == actual
+        staged = NATIVE["call_operand"](body[1][:site.start()].decode(), site[2].decode())
+        assert staged.encode() == actual
 
         def declaration(local):
             return body[1].index(b"const uint8_t " + local + b" = ")
@@ -42,7 +45,7 @@ def observe(data, source, oracle):
         assert declaration(selected) <= declaration(actual) < site.start()
         assert site.end() < declaration(later) < declaration(original)
         callee = re.search(
-            rb"^static void " + site[1] + rb"\(uint8_t (nl_local_\d+)\)\n\{\n(.*?)^\}",
+            rb"^static void " + site[1] + rb"\((?:const )?uint8_t (nl_local_\d+)\)\n\{\n(.*?)^\}",
             data, re.M | re.S,
         )
         assert callee

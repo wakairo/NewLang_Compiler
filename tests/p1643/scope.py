@@ -1,9 +1,8 @@
 """Check fail-closed scope around the private one-Return receipt."""
 
 import hashlib
-import json
 from pathlib import Path
-import subprocess
+import runpy
 import sys
 import tempfile
 
@@ -16,71 +15,8 @@ EXPECTED = {
         "159ffca652ad4acce4e3b085de0b04b3015a26493dfb52956c062c1811fc0c10"
     ),
 }
-
-
-def run(command, expected, evidence):
-    result = subprocess.run(command, capture_output=True, check=False)
-    evidence.with_suffix(".command").write_text(
-        "\n".join(map(str, command)) + "\n", encoding="utf-8"
-    )
-    evidence.with_suffix(".stdout").write_bytes(result.stdout)
-    evidence.with_suffix(".stderr").write_bytes(result.stderr)
-    evidence.with_suffix(".status").write_text(
-        f"{result.returncode}\n", encoding="ascii"
-    )
-    assert result.returncode == expected, (command, result.returncode, result.stderr)
-    return result
-
-
-def identity(path):
-    info = path.stat()
-    return {
-        "device": info.st_dev,
-        "inode": info.st_ino,
-        "mode": info.st_mode,
-        "size": info.st_size,
-        "mtime_ns": info.st_mtime_ns,
-    }
-
-
-def reject(cli, source, raw):
-    source_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-    assert source_hash == EXPECTED[source.name]
-    checked = run([cli, "--check", source], 0, raw / f"{source.stem}-check")
-    assert not checked.stdout and not checked.stderr
-
-    diagnostic = b"error(cli)[V1-BACKEND-UNSUPPORTED]:"
-    standard = run([cli, source], 4, raw / f"{source.stem}-stdout")
-    assert not standard.stdout and standard.stderr.startswith(diagnostic)
-
-    output_dir = raw / source.stem
-    output_dir.mkdir()
-    target = output_dir / "keep.c"
-    sentinel = b"keep p1643 output\n\x00untouched\n"
-    target.write_bytes(sentinel)
-    before = identity(target)
-    (raw / f"{source.stem}-before.bin").write_bytes(sentinel)
-    (raw / f"{source.stem}-before.json").write_text(
-        json.dumps(before), encoding="ascii"
-    )
-    named = run(
-        [cli, "--emit-c17-to", target, source],
-        4,
-        raw / f"{source.stem}-named",
-    )
-    after = identity(target)
-    actual = target.read_bytes()
-    (raw / f"{source.stem}-after.bin").write_bytes(actual)
-    (raw / f"{source.stem}-after.json").write_text(
-        json.dumps(after), encoding="ascii"
-    )
-    assert not named.stdout and named.stderr.startswith(diagnostic)
-    assert actual == sentinel and before == after
-    assert list(output_dir.iterdir()) == [target]
-    print(
-        f"{source.name} sha256={source_hash} CHECK=0 C17=4 "
-        "stdout=0 named=no-clobber PASS"
-    )
+current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                             "p2186" / "current_native.py"))["observe"]
 
 
 def main():
@@ -90,7 +26,11 @@ def main():
     raw = Path(tempfile.mkdtemp(dir=root))
     print(f"evidence={raw}", flush=True)
     for source in map(Path, sources):
-        reject(cli, source, raw)
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == EXPECTED[source.name]
+        folder = raw / source.stem
+        folder.mkdir()
+        first = 12 if source.name == "reversed-early-return.nl" else 9
+        current(cli, folder, source, {"first": first, "second": 5}, returns=1)
 
 
 if __name__ == "__main__":

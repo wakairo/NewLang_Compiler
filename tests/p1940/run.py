@@ -11,7 +11,9 @@ from cases import cases, refusals
 
 SUPPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1923" / "run.py"))
 run, state = (SUPPORT[name] for name in ("run", "state"))
+NATIVE = SUPPORT["NATIVE"]
 LOCAL = rb"nl_local_\d+"
+ACTUAL = rb"nl_(?:local_|actual_\d+_)\d+"
 FUNCTION = rb"nl_fn_\d+"
 BYTE = rb"uint8_t"
 
@@ -62,21 +64,21 @@ def observe(data, source, oracle):
         if actual is not chosen:
             assert actual[3] == chosen[2] and chosen.start() < actual.start()
         if kind == "unit":
-            (site,) = re.finditer(rb"^    (" + FUNCTION + rb")\((" + LOCAL + rb")\);$",
+            (site,) = re.finditer(rb"^    (" + FUNCTION + rb")\((" + ACTUAL + rb")\);$",
                                   body[1], re.M)
-            assert site[2] == actual[2]
             callee, observations = observe_callee(data, site[1], b"void", False)
         else:
             bound, copied = names[b"returned"], names[b"returned_copy"]
             assert bound[1] == copied[1] == BYTE and copied[3] == bound[2]
             assert re.fullmatch(rb"nl_call_\d+", bound[3])
             (site,) = re.finditer(rb"^    const uint8_t " + bound[3] + rb" = (" +
-                                  FUNCTION + rb")\((" + LOCAL + rb")\);$", body[1], re.M)
-            assert site[2] == actual[2]
+                                  FUNCTION + rb")\((" + ACTUAL + rb")\);$", body[1], re.M)
             assert site.end() < bound.start() < min(copied.start(), original.start())
             assert len({chosen[2], bound[2], copied[2], original[2]}) == 4
             callee, observations = observe_callee(data, site[1], BYTE, oracle["distinct"])
             variables = [chosen[2], actual[2], bound[2], copied[2], original[2]]
+        staged = NATIVE["call_operand"](body[1][:site.start()].decode(), site[2].decode())
+        assert staged.encode() == actual[2]
         assert body[1].count(site[1] + b"(") == 1
         assert actual.start() < site.start() < original.start()
         writes.append((callee.start(1) + observations[0], trace(b"callee", observations[1])))
@@ -87,7 +89,7 @@ def observe(data, source, oracle):
 
 
 def observe_callee(data, name, result, distinct):
-    callee = function(data, result, name, rb"uint8_t " + LOCAL)
+    callee = function(data, result, name, rb"(?:const )?uint8_t " + LOCAL)
     signature = callee[0].split(b"\n", 1)[0]
     (formal,) = re.findall(LOCAL, signature)
     (copy,) = re.findall(rb"^    const uint8_t (" + LOCAL + rb") = " + formal + rb";$",

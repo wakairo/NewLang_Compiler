@@ -144,7 +144,7 @@ def size_literals(body):
 
 def observe(code, form, operation, join_type=b"uint8_t", arms=b"173 : 48", *,
             operand_decls=None, residual_values=(), retained_residual=None):
-    if join_type == b"size_t":
+    if join_type == b"size_t" or b"nl_if_value_" in code:
         called = form.endswith("-call")
         indices = (0, 1, -3, -2, -1) if called else (0, 1, -2, -1)
         return observe_join(code, indices, int(called))
@@ -221,10 +221,11 @@ def expected(form, left, right, predicate, selected, extra=()):
 
 def observe_residual(code, form, op, join_type=b"uint8_t", arms=b"173 : 48", *,
                      reverse=False, alias=False, literal_operands=False):
-    if join_type == b"size_t":
+    if join_type == b"size_t" or b"nl_if_value_" in code:
         called = form.endswith("-call")
-        indices = ((2, 3, 7, 8, -1, 0, 1, 2, -2) if called else
-                   (2, 3, 4, 5, 0, 1, 2, -1))
+        operands = (4, 3) if reverse else (2, 3)
+        result = (-4, -3, -1) if called else (-3, -2)
+        indices = (*operands, *result, 0, 1, 2, -2 if called else -1)
         return observe_join(code, indices, int(called))
     body = entry_body(code)[1]
     subtraction = rb"^    const size_t " + LOCAL + rb" = \("
@@ -369,6 +370,13 @@ def observe_two_quantity(code, branch, *, direct=False, residual=False, named_re
     if join_type == b"size_t":
         assert branch and direct and residual
         return observe_join(code, (4, 5, 0, 1, 2, 6), 2)
+    if re.search(rb"static _Bool nl_fn_\d+\(const size_t", code):
+        end = -1 if residual else 0
+        count = 2 * (int(not direct) + int(branch))
+        indices = list(range(end - count, end))
+        if residual:
+            indices.extend((0, 1, 2, -1))
+        return observe_join(code, indices, 2)
     entry = entry_body(code)
     caller = entry[1]
     call = one(rb"^    const _Bool (nl_call_\d+) = (nl_fn_\d+)\(" +
@@ -493,21 +501,24 @@ def check_two_quantity_calls(compiler, host, sanitizer, root):
 
     plain = two_quantity_source(14, 15)
     terminal = two_quantity_source(14, 15, terminal_return=True)
-    for name, text in (
-        ("inline-actual", plain.replace("available, width", "available, usize(15)")),
-        ("reversed-formals", plain.replace("free < width", "width < free")),
-        ("different-comparison", plain.replace("free < width", "free == width")),
-        ("terminal-reversed", terminal.replace("free < width", "width < free")),
-        ("terminal-equality", terminal.replace("free < width", "free == width")),
-        ("terminal-inline-actual", terminal.replace("available, width", "available, usize(15)")),
+    for name, text, predicate in (
+        ("inline-actual", plain.replace("available, width", "available, usize(15)"), 1),
+        ("reversed-formals", plain.replace("free < width", "width < free"), 0),
+        ("different-comparison", plain.replace("free < width", "free == width"), 0),
+        ("terminal-reversed", terminal.replace("free < width", "width < free"), 0),
+        ("terminal-equality", terminal.replace("free < width", "free == width"), 0),
+        ("terminal-inline-actual", terminal.replace("available, width", "available, usize(15)"), 1),
         ("terminal-local-prefix", terminal.replace("    return free < width;",
-                                                    "    let copied = free;\n    return copied < width;")),
+                                                    "    let copied = free;\n    return copied < width;"), 1),
         ("terminal-unreachable-item", terminal.replace("    return free < width;",
-                                                       "    return free < width;\n    unit;")),
+                                                       "    return free < width;\n    unit;"), 1),
     ):
         folder = root / name
         folder.mkdir()
-        emit(compiler, folder, text, False)
+        code = emit(compiler, folder, text, True)
+        native(folder, host, sanitizer, code, b"")
+        native(folder, host, sanitizer, observe_two_quantity(code, False),
+               expected_two_quantity(14, 15, predicate, False))
     unknown = plain.replace(
         "let available = usize(14);", "let seed = usize(83);\n"
         "    let available = if (seed < usize(90)) { usize(14) } else { usize(2) };")

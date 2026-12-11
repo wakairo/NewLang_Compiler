@@ -2,6 +2,7 @@
 #define NEWLANG_SCALAR_COMPARISON_INTERNAL_H
 
 #include "newlang/checked.h"
+#include "newlang/semantic.h"
 #include <string.h>
 
 typedef enum {
@@ -91,6 +92,51 @@ nl_checked_usize_comparison(const NLSource *source,
           op == NL_COMPARE_GREATER || op == NL_COMPARE_GREATER_EQUAL)))
         return op;
     return NL_COMPARE_INVALID;
+}
+
+typedef struct {
+    const NLCheckedNodeView *left, *right;
+} NLCheckedUsizeOperands;
+
+static inline bool nl_checked_usize_operands(const NLCheckedFragment *f,
+                                             NLCheckedNodeId id,
+                                             const NLCheckedNodeView *node,
+                                             NLTypeId usize,
+                                             NLCheckedUsizeOperands *operands)
+{
+    const NLCheckedNodeId left = node->first_argument;
+    operands->left = nl_checked_node_view(f, left);
+    const NLCheckedNodeId right =
+        operands->left ? operands->left->next_argument : 0;
+    operands->right = nl_checked_node_view(f, right);
+    return node->argument_count == 2 && operands->left && operands->right &&
+           left < right && right < id && !operands->right->next_argument &&
+           operands->left->type == usize && operands->right->type == usize;
+}
+
+/* The caller authenticates the packages and walks each operand in its own
+ * lexical/loan context. The checked operator and result must agree in both
+ * the node and the actual value package. */
+static inline bool nl_checked_usize_comparison_result(
+    const NLSource *source, const NLCheckedNodeView *node,
+    NLCheckedUsizeOperands operands, NLTypeId boolean,
+    const NLSemanticValueView *left, const NLSemanticValueView *right,
+    const NLSemanticValueView *result)
+{
+    const NLScalarComparison op = nl_checked_usize_comparison(source, node);
+    const bool known = left->scalar_known && right->scalar_known;
+    const size_t truth = known && nl_comparison_truth(op, left->scalar_value,
+                                                      right->scalar_value);
+    return op != NL_COMPARE_INVALID && node->type == boolean &&
+           node->value_use == NL_VALUE_USE_NONE && node->has_scalar_result &&
+           node->scalar_result.type == boolean &&
+           node->scalar_result.known == known &&
+           node->scalar_result.value == truth &&
+           result->scalar_known == known && result->scalar_value == truth &&
+           operands.left->span.start_byte == node->span.start_byte &&
+           operands.right->span.end_byte == node->span.end_byte &&
+           operands.left->span.end_byte <= node->name.start_byte &&
+           node->name.end_byte <= operands.right->span.start_byte;
 }
 
 #endif

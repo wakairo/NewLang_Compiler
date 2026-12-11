@@ -14,6 +14,7 @@
 #include "newlang/array4.h"
 #include "newlang/parser.h"
 #include "numeric_conversion_internal.h"
+#include "ordinary_control_internal.h"
 #include "producer_local_internal.h"
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
@@ -5688,65 +5689,6 @@ static void retain_entry_world(const Check *caller, bool *result_world)
     *result_world = true;
 }
 
-static bool ordinary_copy_field(const NLSemanticContext *world,
-                                const NLCheckedNodeView *node)
-{
-    const NLPlaceId parent = node->field.parent;
-    return node->field.present && parent && parent <= world->place_count &&
-           nl_ordinary_copy_product_type(world, world->places[parent - 1].type);
-}
-
-typedef struct {
-    const NLSemanticContext *destination, *candidate;
-    bool selection, product;
-} OrdinaryControlEvidence;
-
-/* Ordinary product operations can surround a control edge or live in an
- * actual called body. Capture their completed entry world for lowering.
- * Loop, sum and Array profiles carry their own evidence. */
-static bool ordinary_product_control_tree(const NLCheckedFragment *f,
-                                          OrdinaryControlEvidence *evidence,
-                                          size_t depth)
-{
-    if (depth >= NL_SEMANTIC_MAX_DEPTH || f->array4_read)
-        return false;
-    const NLSemanticContext *world =
-        f->context == evidence->destination ? evidence->candidate : f->context;
-    for (size_t i = 0; i < f->count; ++i) {
-        const NLCheckedNodeView *n = &f->nodes[i];
-        if (n->kind == NL_CHECKED_LOOP || n->kind == NL_CHECKED_MATCH ||
-            n->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR)
-            return false;
-        evidence->selection |= n->kind == NL_CHECKED_IF;
-        evidence->product |= ordinary_copy_field(world, n) ||
-                             (n->kind == NL_CHECKED_AGGREGATE &&
-                              nl_ordinary_copy_product_type(world, n->type));
-    }
-    for (size_t i = 0; i < f->arm_count; ++i)
-        if (!ordinary_product_control_tree(f->arms[i].artifact, evidence,
-                                           depth + 1))
-            return false;
-    for (size_t i = 0; i < f->body_count; ++i)
-        if (!ordinary_product_control_tree(f->bodies[i], evidence, depth + 1))
-            return false;
-    return true;
-}
-
-static bool ordinary_product_control_world(const NLCheckedFragment *f,
-                                           const NLSemanticContext *c)
-{
-    if (c->domain_count || c->region_count || c->occurrence_count ||
-        nl_h_origin_has_sites(f))
-        return false;
-    for (size_t i = 0; i < c->type_count; ++i)
-        if (c->types[i].recursive_header)
-            return false;
-    OrdinaryControlEvidence evidence = {.destination = f->context,
-                                        .candidate = c};
-    return ordinary_product_control_tree(f, &evidence, 0) &&
-           evidence.selection && evidence.product;
-}
-
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -6159,12 +6101,17 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     NLGuardedUsizePlan quantity_plan;
     NLDivisionUsizePlan division_plan;
     const bool entry_body = caller->artifact == caller->origin_root;
-    if (!result_world && entry_body && !body.definition &&
-        function->result == nl_semantic_unit_type(c) &&
-        ordinary_product_control_world(body.artifact, c))
-        result_world = true;
+    bool ordinary_control = false;
+    if (entry_body && !body.definition &&
+        function->result == nl_semantic_unit_type(c)) {
+        NLOrdinaryControlProfile profile;
+        if (!host(&body, nl_control_profile(body.artifact, c, &profile),
+                  call_span))
+            goto failure;
+        ordinary_control = nl_control_profile_needs_world(profile);
+    }
     const bool quantity_result =
-        !body.definition &&
+        !ordinary_control && !body.definition &&
         (nl_guarded_usize_body_at(body.artifact, c, body.body_function,
                                   &quantity_plan) ||
          nl_quantity_usize_body_at(body.artifact, c, body.body_function,
@@ -6193,12 +6140,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         entry_body && !body.definition && c->nominal_family &&
         c->nominal_family->function == body.body_function;
     if ((predicate_result || widening_result || scalar_unit_result ||
-         scalar_h_read || current_result || result_world || quantity_result ||
-         nominal_result || five_tail_writer || array_update_result) &&
+         scalar_h_read || current_result || result_world || ordinary_control ||
+         quantity_result || nominal_result || five_tail_writer ||
+         array_update_result) &&
         !host(&body,
               nl_h_custody_seal_result(
                   caller->artifact, body.artifact, call_id,
-                  result_world || (quantity_result && entry_body) ||
+                  result_world || ordinary_control ||
+                          (quantity_result && entry_body) ||
                           array_update_result || nominal_result
                       ? c
                       : NULL),
@@ -7033,21 +6982,6 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
     return true;
 }
 
-/* The ordinary backend reads the actual field package in the fork world.
- * Retain that existing world even when neither arm writes the original. */
-static bool ordinary_field_in_arm(const NLCheckedFragment *arm)
-{
-    const NLSemanticContext *c = arm->context;
-    /* Recursive H and the selected H+T unit have their own retained worlds. */
-    for (size_t i = 0; i < c->type_count; ++i)
-        if (c->types[i].recursive_header)
-            return false;
-    for (size_t i = 0; i < arm->count; ++i)
-        if (ordinary_copy_field(c, &arm->nodes[i]))
-            return true;
-    return false;
-}
-
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     if (check->branch_budget == NULL)
@@ -7158,11 +7092,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             nl_semantic_destroy(branch.context);
         return 0;
     }
-    if (check->result_world && !check->definition && !check->allocated_slice &&
-        !check->loop && !nl_h_origin_has_sites(check->artifact) &&
-        (ordinary_field_in_arm(evidence[0]) ||
-         ordinary_field_in_arm(evidence[1])))
-        retain_entry_world(check, check->result_world);
     for (size_t i = 0; i < 2; ++i)
         if (!host(check,
                   nl_control_exits_union(&check->artifact->exits,

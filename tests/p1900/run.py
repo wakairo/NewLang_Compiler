@@ -12,6 +12,7 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent / "p2143"))
 from scalar_native import positive as trace_native
 support = runpy.run_path(str(here.parent / "p1882" / "run.py"))
+native_support = runpy.run_path(str(here.parent / "support" / "c17_native_observation.py"))
 run, refusal, state = (support[name] for name in ("run", "refusal", "state"))
 seeds = (0, 1, 17, 63, 64, 68, 255)
 
@@ -46,19 +47,22 @@ def observe(raw, initial, ending):
         for index, row in enumerate(bindings)
     ]
     if ending:
-        helper = one(rb"^static void (nl_fn_\d+)\(uint8_t (nl_local_\d+)\)\n\{\n"
+        helper = one(rb"^static void (nl_fn_\d+)\((?:const )?uint8_t (nl_local_\d+)\)\n\{\n"
                      rb"((?:[^\n]*\n)*?)^\}", raw)
         local = one(rb"^    const uint8_t (nl_local_\d+) = " + helper[2] + rb";$", helper[3])
-        assert (b"    return;\n" in helper[3]) == (ending == "return")
-        assert (b"    (void)0;\n" in helper[3]) == (ending != "empty")
+        if b"nl_actual_" not in body:
+            assert (b"    return;\n" in helper[3]) == (ending == "return")
+            assert (b"    (void)0;\n" in helper[3]) == (ending != "empty")
         edits.append((helper.start(3) + local.end(), helper.start(3) + local.end(),
                       print_event(b"call", helper[2], local[1])))
-        calls = matches(rb"^    " + helper[1] + rb"\((nl_local_\d+)\);$", body)
+        calls = matches(rb"^    " + helper[1] + rb"\((nl_(?:local_|actual_\d+_)\d+)\);$", body)
         assert len(calls) == max(1, len(initial))
         previous = 0
         for call in calls:
-            actual = one(rb"^    const uint8_t " + call[1] + rb" = (nl_call_\d+|239);$", body)
-            copied = one(rb"^    const uint8_t (nl_local_\d+) = " + call[1] + rb";$", body)
+            original = native_support["call_operand"](
+                body[:call.start()].decode(), call[1].decode()).encode()
+            actual = one(rb"^    const uint8_t " + original + rb" = (nl_call_\d+|239);$", body)
+            copied = one(rb"^    const uint8_t (nl_local_\d+) = " + original + rb";$", body)
             assert previous <= actual.start() < call.start() < copied.start()
             previous = copied.end()
             edits.append((entry.start(1) + copied.end(), entry.start(1) + copied.end(),

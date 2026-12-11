@@ -22,6 +22,7 @@
 #include "newlang/usize_addition.h"
 #include "newlang/usize_subtraction.h"
 #include "numeric_conversion_internal.h"
+#include "ordinary_control_internal.h"
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
@@ -6465,35 +6466,6 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
 
 #include "c17_copy_call_internal.h"
 
-typedef struct {
-    bool selection, product, conversion, specialized;
-} V0ControlProfiles;
-
-/* The legacy consumers have independent loop, array, sum, and scalar
- * conversion contracts. This identifies those operations in the checked
- * entry; their own validators still decide if the profiles can emit. */
-static void v0_control_profiles(const NLCheckedFragment *f,
-                                V0ControlProfiles *profiles, size_t depth)
-{
-    if (depth >= NL_SEMANTIC_MAX_DEPTH)
-        return;
-    for (size_t i = 0; i < f->count; ++i) {
-        const NLCheckedNodeView *node = &f->nodes[i];
-        profiles->selection |= node->kind == NL_CHECKED_IF;
-        profiles->product |=
-            node->field.present ||
-            (node->kind == NL_CHECKED_AGGREGATE &&
-             nl_ordinary_copy_product_type(f->context, node->type));
-        profiles->conversion |= node->kind == NL_CHECKED_NUMERIC_CONVERSION;
-        profiles->specialized |= node->kind == NL_CHECKED_LOOP ||
-                                 node->kind == NL_CHECKED_MATCH ||
-                                 node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR;
-    }
-    for (size_t i = 0; i < f->arm_count; ++i)
-        v0_control_profiles(f->arms[i].artifact, profiles, depth + 1);
-    for (size_t i = 0; i < f->body_count; ++i)
-        v0_control_profiles(f->bodies[i], profiles, depth + 1);
-}
 #include "c17_guarded_usize_internal.h"
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -6610,7 +6582,13 @@ static int compile_v0_to(const char *path, bool check_only,
         goto cleanup;
     }
 
-    if (nl_checked_proof_class(entry) == NL_CHECKED_AUTHOR_PREMISE) {
+    const NLEntryEvidence evidence = nl_h_custody_entry_evidence(entry);
+    if (evidence == NL_ENTRY_EVIDENCE_INVALID ||
+        (evidence == NL_ENTRY_EVIDENCE_UNSEALED &&
+         !nl_h_unchecked_machine_only(entry)))
+        goto invalid_evidence;
+
+    if (!nl_h_unchecked_machine_only(entry)) {
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and
          * fails closed for every other author-premise graph. */
@@ -6688,6 +6666,42 @@ static int compile_v0_to(const char *path, bool check_only,
                                     path, ferror(output) ? 1 : 4);
         goto cleanup;
     }
+    V0Program program = {.unit = nl_semantic_unit_type(context),
+                         .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
+                         .entry_function = root_view ? root_view->function : 0,
+                         .u8_export = export_name != NULL};
+    CopyCallPlan copy_calls = {0};
+    CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
+    const NLCheckedFragment *body =
+        !program.u8_export && root_view && root_view->type == program.unit
+            ? nl_checked_call_body(entry, root)
+            : NULL;
+    if (body) {
+        NLOrdinaryControlProfile profile;
+        const NLCheckStatus profile_status =
+            nl_control_profile(body, context, &profile);
+        if (profile_status == NL_CHECK_RESOURCE_LIMIT) {
+            result = report_error(
+                "V0-C-RESOURCE",
+                "checked control profile exceeds the depth limit", path, 1);
+            goto cleanup;
+        }
+        if (profile_status != NL_CHECK_OK)
+            goto invalid_evidence;
+        const bool ordinary_control = nl_control_profile_needs_world(profile);
+        const bool ordinary_values =
+            !profile.dedicated && !profile.selection &&
+            (profile.product_value || !profile.scalar_operation);
+        if (ordinary_control || ordinary_values)
+            admission = copy_call_prepare(&copy_calls, entry, evidence,
+                                          ordinary_control);
+        if (admission == COPY_CALL_INVALID)
+            goto invalid_evidence;
+        /* The ordinary IF and predicate profiles own the decision, including
+         * a refusal. Quantity and other dedicated consumers are disjoint. */
+        if (ordinary_control)
+            goto copy_call;
+    }
     if (!export_name) {
         char *quantity_c = NULL;
         size_t quantity_length = 0;
@@ -6720,10 +6734,6 @@ static int compile_v0_to(const char *path, bool check_only,
             goto cleanup;
         }
     }
-    V0Program program = {.unit = nl_semantic_unit_type(context),
-                         .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
-                         .entry_function = root_view ? root_view->function : 0,
-                         .u8_export = export_name != NULL};
     if (context->nominal_family && context->nominal_family->function) {
         if (!nominal_c17_main(entry, root, &program)) {
             result =
@@ -6745,22 +6755,6 @@ static int compile_v0_to(const char *path, bool check_only,
         }
         goto emit;
     }
-    /* A checked ordinary IF has one semantic preflight and one emitter.
-     * It never asks the old profile to provide a second admission. */
-    CopyCallPlan copy_calls = {0};
-    const bool copy_call_ready = copy_call_prepare(&copy_calls, entry);
-    if (copy_call_ready && copy_calls.has_selection && copy_calls.world_sealed)
-        goto copy_call;
-    V0ControlProfiles profiles = {0};
-    v0_control_profiles(entry, &profiles, 0);
-    /* The older unsealed scalar/field frame, the independent conversions,
-     * and the loop/aggregate-specific backends still own their obligations. */
-    const bool dedicated_profile =
-        has_h || profiles.specialized ||
-        (profiles.conversion && !profiles.product) ||
-        !nl_h_custody_result_world_present(entry, root);
-    if (profiles.selection && !dedicated_profile)
-        goto copy_call;
     /* Preserve the existing unit-only CLI entry. Ordinary helper return
      * support does not select a process-entry/result transport contract. */
     if (root_view == NULL || root_view->type != program.unit ||
@@ -6824,7 +6818,7 @@ emit:
     goto cleanup;
 
 copy_call:
-    if (copy_call_ready) {
+    if (admission == COPY_CALL_READY) {
         result =
             copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
                     fflush(output) == 0
@@ -6837,7 +6831,11 @@ copy_call:
                               "V0/V1 Checked-C spine",
                               path, 4);
     }
+    goto cleanup;
 
+invalid_evidence:
+    result = report_error("V0-C-EVIDENCE", "invalid checked entry evidence",
+                          path, 1);
 cleanup:
     free(export_call);
     nl_checked_destroy(entry);

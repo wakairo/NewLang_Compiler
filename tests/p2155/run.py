@@ -102,7 +102,10 @@ def main(compiler, owned, host, sanitizer):
             native(folder, host, sanitizer, observed, trace.encode())
         scalar = root / "predicate-only"
         scalar.mkdir()
-        emit(compiler, scalar, (here / "source" / "predicate-only.nl").read_text(), False)
+        current = runpy.run_path(str(tests / "p2186" / "current_native.py"))["observe"]
+        current(compiler, scalar, here / "source" / "predicate-only.nl",
+                {"before": 1, "after": 0, "copy_before": 1, "copy_after": 0},
+                hosts=(host,), sanitizer=sanitizer)
 
         for name in ("unused-library", "byte-library",
                      "ptr-selected", "ref-selected"):

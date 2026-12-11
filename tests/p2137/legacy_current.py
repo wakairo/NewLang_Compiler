@@ -1,6 +1,7 @@
 """Run the frozen regressions with the newly supported Copy call cases."""
 import hashlib
 from pathlib import Path
+import runpy
 import sys
 
 import run as copy_call
@@ -90,9 +91,14 @@ def main():
         raise SystemExit(f"Expected exactly one historical case loop: {relative}")
     sys.argv = [str(original), *sys.argv[2:]]
     sys.path.insert(0, str(original.parent))
-    exec(compile(text.replace(before, after, 1), str(original), "exec"),
-         {"__file__": str(original), "__name__": "__main__",
-          "check_direct_call": check_direct_call})
+    scope = {"__file__": str(original), "__name__": "__main__",
+             "check_direct_call": check_direct_call}
+    if suite == "p1615":
+        scope["__name__"] = "p1615_current"
+    exec(compile(text.replace(before, after, 1), str(original), "exec"), scope)
+    if suite == "p1615":
+        scope["observe"] = runpy.run_path(str(original.with_name("current_native.py")))["observe"]
+        scope["main"]()
 
 
 if __name__ == "__main__":

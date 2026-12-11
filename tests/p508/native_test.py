@@ -36,6 +36,10 @@ def execute(root, cc, name, text, expected, sanitizer):
 
 
 def observe(text, evidence, bindings):
+    if "nl_if_value_" in text:
+        current = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                    "support" / "c17_native_observation.py"))
+        return current["observe_scalar_selection"](text, evidence, bindings, "==", "!=")
     pattern = r"const (size_t|_Bool|uint8_t) (nl_local_(\d+)) = ([^\n;]+);"
     declarations = list(re.finditer(pattern, text))
     require(len(declarations) == len(bindings), "missing real scalar carrier")

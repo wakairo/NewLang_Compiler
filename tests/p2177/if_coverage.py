@@ -137,9 +137,13 @@ ROWS = {
         "extra-change": tag_finish(old=146, changes=2),
         "unit-outer-write": tag_finish(),
     },
-    "p508": {"field_roots": finish(0, selected=7, copied=7, **{
-        "p.f0": 7, "p.f1": 9, "q.f0": 8, "q.f1": 9,
-    })},
+    "p508": {
+        "field_roots": finish(0, selected=7, copied=7, **{
+            "p.f0": 7, "p.f1": 9, "q.f0": 8, "q.f1": 9,
+        }),
+        "renamed_true": finish(0, equal=1, selected=7, copied=7),
+    },
+    "p626": {"fits_true": finish(0, fits=1, choice=42, observed=42)},
     "p701": {"richer_if": finish(2, got=86, old=3, seen=86, **{
         "dst.f0": 86, "dst.f1": 4,
     })},

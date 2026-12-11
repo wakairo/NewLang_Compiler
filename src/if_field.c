@@ -788,39 +788,25 @@ static bool replay_usize_operation(Replay *r, NLCheckedNodeId id,
         return false;
     const NLSemanticContext *c = r->world;
     const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
-    const NLCheckedNodeId lhs = node->first_argument;
-    const NLCheckedNodeView *left = nl_checked_node_view(r->f, lhs);
-    const NLCheckedNodeId rhs = left ? left->next_argument : 0;
-    const NLCheckedNodeView *right = nl_checked_node_view(r->f, rhs);
-    if (!scalar(r, node) || node->argument_count != 2 || lhs >= rhs ||
-        rhs >= id || !scalar(r, left) || !scalar(r, right) ||
-        left->type != usize || right->type != usize || right->next_argument ||
+    NLCheckedUsizeOperands operands;
+    if (!scalar(r, node) ||
+        !nl_checked_usize_operands(r->f, id, node, usize, &operands))
+        return false;
+    const NLCheckedNodeView *left = operands.left, *right = operands.right;
+    if (!scalar(r, left) || !scalar(r, right) ||
         node->results[0].value <= left->results[0].value ||
         node->results[0].value <= right->results[0].value ||
-        !walk(r, lhs, loan) || !walk(r, rhs, loan))
+        !walk(r, node->first_argument, loan) ||
+        !walk(r, left->next_argument, loan))
         return false;
     if (!nl_checked_usize_comparison_kind(node->kind))
         return nl_usize_replay_arithmetic_valid(r->f, id, c, r->p->owner);
 
-    const NLScalarComparison op =
-        nl_checked_usize_comparison(r->f->source, node);
-    const NLSemanticValueView a = c->values[left->results[0].value - 1];
-    const NLSemanticValueView b = c->values[right->results[0].value - 1];
-    const NLSemanticValueView result = c->values[node->results[0].value - 1];
-    const bool known = a.scalar_known && b.scalar_known;
-    const size_t truth =
-        known && nl_comparison_truth(op, a.scalar_value, b.scalar_value);
-    return op != NL_COMPARE_INVALID &&
-           node->type == nl_semantic_core_type(c, NL_TYPE_BOOL) &&
-           node->value_use == NL_VALUE_USE_NONE && node->has_scalar_result &&
-           node->scalar_result.type == node->type &&
-           node->scalar_result.known == known &&
-           node->scalar_result.value == truth && result.scalar_known == known &&
-           result.scalar_value == truth &&
-           left->span.start_byte == node->span.start_byte &&
-           right->span.end_byte == node->span.end_byte &&
-           left->span.end_byte <= node->name.start_byte &&
-           node->name.end_byte <= right->span.start_byte;
+    return nl_checked_usize_comparison_result(
+        r->f->source, node, operands, nl_semantic_core_type(c, NL_TYPE_BOOL),
+        &c->values[left->results[0].value - 1],
+        &c->values[right->results[0].value - 1],
+        &c->values[node->results[0].value - 1]);
 }
 
 static bool walk(Replay *r, NLCheckedNodeId id, const NLCheckedNodeView *loan)

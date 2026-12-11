@@ -1,0 +1,102 @@
+#ifndef NEWLANG_ORDINARY_CONTROL_INTERNAL_H
+#define NEWLANG_ORDINARY_CONTROL_INTERNAL_H
+
+#include "fixed_field_internal.h"
+#include "guarded_usize_internal.h"
+#include "h_origin_internal.h"
+#include "if_field_internal.h"
+#include "scalar_comparison_internal.h"
+#include "semantic_internal.h"
+#include "unchecked_ref_internal.h"
+
+typedef struct {
+    bool selection, predicate_call, scalar_operation, product_value, dedicated;
+} NLOrdinaryControlProfile;
+
+/* Describe the producer's operation. Its source owner, activation and
+ * operand still need the existing conversion gate. */
+static inline bool nl_ordinary_byte_producer(const NLSemanticContext *c,
+                                             const NLCheckedNodeView *node)
+{
+    const NLSyntaxView *source =
+        c->nominal_family ? c->nominal_family->producer : NULL;
+    return source && node->type == nl_semantic_core_type(c, NL_TYPE_BYTE) &&
+           source->span.start_byte == node->span.start_byte &&
+           source->span.end_byte == node->span.end_byte;
+}
+
+/* CHECK inventories the actual BODY for retention. C17 uses the same
+ * inventory after authenticating the published entry. */
+static inline NLCheckStatus nl_control_profile_tree(
+    const NLCheckedFragment *f, const NLSemanticContext *destination,
+    const NLSemanticContext *candidate, NLOrdinaryControlProfile *profile,
+    bool predicate_body, size_t depth)
+{
+    if (!f || !f->context)
+        return NL_CHECK_INTERNAL_ERROR;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return NL_CHECK_RESOURCE_LIMIT;
+    const NLSemanticContext *world =
+        f->context == destination ? candidate : f->context;
+    profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedNodeView *node = &f->nodes[i];
+        profile->selection |= node->kind == NL_CHECKED_IF;
+        profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
+        profile->product_value |=
+            nl_ordinary_copy_product_type(world, node->type);
+        profile->predicate_call |=
+            predicate_body && nl_checked_usize_comparison_kind(node->kind);
+        profile->dedicated |=
+            node->kind == NL_CHECKED_LOOP || node->kind == NL_CHECKED_MATCH ||
+            node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR ||
+            node->kind == NL_CHECKED_ADDR_FROM_PTR ||
+            node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
+            (node->kind == NL_CHECKED_NUMERIC_CONVERSION &&
+             !nl_ordinary_byte_producer(world, node));
+    }
+    for (size_t i = 0; i < f->arm_count; ++i) {
+        const NLCheckStatus status =
+            nl_control_profile_tree(f->arms[i].artifact, destination, candidate,
+                                    profile, predicate_body, depth + 1);
+        if (status != NL_CHECK_OK)
+            return status;
+    }
+    for (size_t i = 0; i < f->body_count; ++i) {
+        const NLCheckedNodeView *call =
+            nl_checked_node_view(f, f->body_calls[i]);
+        if (!call)
+            return NL_CHECK_INTERNAL_ERROR;
+        const bool predicate =
+            call->kind == NL_CHECKED_REGISTERED_CALL &&
+            call->type == nl_semantic_core_type(world, NL_TYPE_BOOL);
+        const NLCheckStatus status =
+            nl_control_profile_tree(f->bodies[i], destination, candidate,
+                                    profile, predicate, depth + 1);
+        if (status != NL_CHECK_OK)
+            return status;
+    }
+    return NL_CHECK_OK;
+}
+
+static inline NLCheckStatus
+nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
+                   NLOrdinaryControlProfile *profile)
+{
+    *profile = (NLOrdinaryControlProfile){
+        .dedicated = c->domain_count || c->region_count ||
+                     c->occurrence_count || nl_h_origin_has_sites(f) ||
+                     nl_h_unchecked_present(f)};
+    for (size_t i = 0; i < c->type_count; ++i)
+        profile->dedicated |= c->types[i].recursive_header;
+    if (profile->dedicated)
+        return NL_CHECK_OK;
+    return nl_control_profile_tree(f, f->context, c, profile, false, 0);
+}
+
+static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
+{
+    return !p.dedicated && (p.selection || p.predicate_call);
+}
+
+#endif

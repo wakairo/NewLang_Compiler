@@ -24,7 +24,7 @@ def observe(code):
     def function(match):
         body = match[3]
         if match[1] == b"_Bool":
-            parameter = re.fullmatch(rb"(?:_Bool|size_t) (nl_local_\d+)", match[2])
+            parameter = re.fullmatch(rb"(?:const )?(?:_Bool|size_t) (nl_local_\d+)", match[2])
             assert parameter, match[0]
             body, returns = re.subn(rb"^    return ([^;]+);$",
                                    rb"    return observe_result(\1);", body, flags=re.M)
@@ -34,7 +34,7 @@ def observe(code):
             body, choices = re.subn(rb"\? (164) : (53)\)",
                                    rb"? observe_arm(\1) : observe_arm(\2))", body)
             if not choices:
-                body, choices = re.subn(rb"^(        nl_if_result_\d+ = )([^;]+);$",
+                body, choices = re.subn(rb"^(        nl_if_(?:result_\d+|value_\d+_\d+) = )([^;]+);$",
                                        rb"\1observe_arm(\2);", body, flags=re.M)
                 assert choices == 2, body
             else:
@@ -43,8 +43,11 @@ def observe(code):
             original = re.findall(rb"^    const (?:_Bool|size_t) (nl_local_\d+) = ",
                                   body, re.M)[-1]
             assert len(copies) == 2, body
-            body += (b'    printf("caller %u %u %zu\\n", (unsigned)' + copies[0] +
-                     b", (unsigned)" + copies[1] + b", (size_t)" + original + b");\n")
+            observation = (b'    printf("caller %u %u %zu\\n", (unsigned)' + copies[0] +
+                           b", (unsigned)" + copies[1] + b", (size_t)" + original + b");\n")
+            end = body.rfind(b"    return;\n")
+            end = end if end >= 0 else len(body)
+            body = body[:end] + observation + body[end:]
         return match[0][:match.start(3) - match.start()] + body + b"}\n"
 
     code, count = functions.subn(function, code)
@@ -164,8 +167,13 @@ def main(compiler, host, sanitizer):
                           *(f"local {value}" for value in locals_after)])
         outside = root / "conditional-comparator"
         outside.mkdir()
-        emit(compiler, outside, computed.replace("    retained\n",
-             "    if (retained) { retained } else { retained }\n"), False)
+        path = outside / "input.nl"
+        path.write_text(computed.replace(
+            "    retained\n", "    if (retained) { retained } else { retained }\n"))
+        trace_native(compiler, host, flags, outside, path, ("main", "quota_ready"),
+                     ["call main", "local 7", "call quota_ready 7",
+                      "return quota_ready 1", "local 1", "local 164",
+                      "local 164", "local 7"])
 
         for name, text, diagnostic in (
             ("wrong-actual", source.replace("retain_ready(ready);", "retain_ready(u8(7));"),
