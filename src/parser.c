@@ -311,6 +311,18 @@ static NLSyntaxNode *type_application(NLParser *parser, NLSourceSpan name,
     return result;
 }
 
+/* The selected constructor syntax is a closed instance of the ordinary sum
+ * form. Keep the old source rejection for other Result applications. */
+static bool result_constructor_argument(const NLParser *parser,
+                                        const NLSyntaxNode *argument)
+{
+    NLSourceView name;
+    return argument && argument->view.kind == NL_SYNTAX_TYPE_NAME &&
+           nl_source_view(parser->source, argument->view.data.name, &name) &&
+           ((name.length == 2 && memcmp(name.bytes, "u8", 2) == 0) ||
+            (name.length == 5 && memcmp(name.bytes, "usize", 5) == 0));
+}
+
 static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
 {
     if (!enter(parser)) {
@@ -1389,10 +1401,10 @@ ordinary_name:
         applied ? nominal_type_list(parser, false) : NULL;
     if (applied && type_arguments == NULL)
         goto done;
-    NLSyntaxNode *option_type = NULL;
+    NLSyntaxNode *qualified_type = NULL;
     if (!applied && exact_option && punct(parser, '<')) {
-        option_type = option_ptr(parser, name);
-        if (option_type == NULL)
+        qualified_type = option_ptr(parser, name);
+        if (qualified_type == NULL)
             goto done;
         if (!punct(parser, ':') && !punct(parser, '.')) {
             fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
@@ -1407,7 +1419,7 @@ ordinary_name:
              ". is reserved; use bounded local@field or SumType::Variant");
         goto done;
     }
-    if (option_type == NULL && punct(parser, '@')) {
+    if (qualified_type == NULL && punct(parser, '@')) {
         consume(parser);
         NLSyntaxNode *field = source_name(parser, NL_SYNTAX_RECEIVER, false);
         if (field == NULL)
@@ -1421,8 +1433,19 @@ ordinary_name:
         result->view.data.field_designator.field = field->view.data.name;
     } else if (punct(parser, ':')) {
         if (type_arguments) {
-            option_type = type_application(parser, name, type_arguments);
-            if (!option_type)
+            const NLSyntaxNode *second =
+                nl_syntax_next_argument(type_arguments);
+            if (!result_constructor_argument(parser, type_arguments) ||
+                !result_constructor_argument(parser, second) ||
+                nl_syntax_next_argument(second)) {
+                fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, name,
+                     "RESULT-CONSTRUCTOR-TYPE-PROFILE",
+                     "Result constructor requires two u8 or usize payload "
+                     "types");
+                goto done;
+            }
+            qualified_type = type_application(parser, name, type_arguments);
+            if (!qualified_type)
                 goto done;
         }
         const size_t first_end = parser->token.span.end_byte;
@@ -1440,7 +1463,7 @@ ordinary_name:
         result = node(parser, NL_SYNTAX_SUM_CONSTRUCTOR, name);
         if (result == NULL)
             goto done;
-        result->view.data.constructor.type = option_type;
+        result->view.data.constructor.type = qualified_type;
         result->view.data.constructor.qualifier = name;
         result->view.data.constructor.variant = variant->view.data.name;
         result->view.span.end_byte = variant->view.span.end_byte;
