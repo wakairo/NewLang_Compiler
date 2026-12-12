@@ -3189,11 +3189,20 @@ static bool v1_composed_body(const NLCheckedFragment *f, V0Program *p,
         if (init->kind == NL_CHECKED_LOAN_HEADER) {
             const NLCheckedNodeView *loan_body =
                 nl_checked_node_view(f, init->initializer);
-            const NLCheckedNodeView *call =
-                loan_body ? nl_checked_node_view(f, loan_body->tail) : NULL;
+            const NLCheckedNodeId producer =
+                loan_body ? copy_origin(f, loan_body->tail) : 0;
+            const NLCheckedNodeView *call = nl_checked_node_view(f, producer);
             if (!init->field.present || init->loan.access != NL_ACCESS_WRITE ||
                 init->type != p->u8 || init->result_count != 1 || !call ||
                 call->kind != NL_CHECKED_REGISTERED_CALL)
+                return false;
+            /* A bound old value must reach the helper's normal result from
+             * the same completed loan. The node gate validates the loan and
+             * its call where each executes. */
+            if (producer != loan_body->tail &&
+                (f->body_count != 1 || producer != anchor->call ||
+                 n->initializer != anchor->parameters.loan ||
+                 copy_origin(f, root->tail) != n->initializer))
                 return false;
         }
         if (!v0_validate_node(f, id, p))

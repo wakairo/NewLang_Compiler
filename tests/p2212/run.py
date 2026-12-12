@@ -1,0 +1,134 @@
+"""Observe the actual retired loan, original field, and outer caller value."""
+
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import sys
+from tempfile import TemporaryDirectory
+
+
+here = Path(__file__).resolve().parent
+support = runpy.run_path(str(here.parent / "p2208" / "run.py"))
+emit, invoke, check_refusal, rewrite_body, verify_native = (
+    support[name]
+    for name in ("emit", "invoke", "check_refusal", "rewrite_body", "verify_native")
+)
+
+
+def instrument(code, ids):
+    entry, helper, writer, ref, root, index, current, sibling, received, copied = ids
+    ref = f"nl_local_{ref}".encode()
+    target = f"nl_local_{root}.f{index}"
+    neighbor = f"nl_local_{root}.f{1 - index}"
+
+    def writer_body(body):
+        store = rb"^    \*" + ref + rb" = [^;\n]+;\n"
+        body, count = re.subn(
+            store,
+            lambda match: b"    if (" + ref + b" != p2212_target) abort();\n"
+            + match[0] + b"    ++p2212_changes;\n",
+            body,
+            flags=re.M,
+        )
+        assert count == 1, body
+        return body
+
+    def helper_body(body):
+        anchor = f"    (void)nl_local_{root};\n".encode()
+        assert body.count(anchor) == 1 and body.count(b"    return ") == 1
+        reads = (f'    printf("%u %u %u %u %u\\n", (unsigned)nl_local_{current}, '
+                 f'(unsigned)nl_local_{sibling}, (unsigned){target}, '
+                 f'(unsigned){neighbor}, p2212_changes);\n')
+        return body.replace(anchor, anchor + f"    p2212_target = &{target};\n".encode()).replace(
+            b"    return ", reads.encode() + b"    p2212_target = NULL;\n    return "
+        )
+
+    def entry_body(body):
+        assert body.count(b"    return;\n") == 1
+        trace = (f'    printf("%u %u %u\\n", (unsigned)nl_local_{received}, '
+                 f'(unsigned)nl_local_{copied}, p2212_changes);\n')
+        return body.replace(b"    return;\n", trace.encode() + b"    return;\n")
+
+    code = rewrite_body(code, writer, writer_body)
+    code = rewrite_body(code, helper, helper_body)
+    code = rewrite_body(code, entry, entry_body)
+    return (b"#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\n"
+            b"static uint8_t *p2212_target;\nstatic unsigned p2212_changes;\n" + code)
+
+
+def positive(compiler, probe, host, sanitizer, opt, folder, source, index, values):
+    code = emit(compiler, folder, source, True)
+    observed = invoke(probe, folder / "input.nl")
+    assert observed.returncode == 0 and not observed.stderr, observed
+    ids = tuple(int(value) for value in observed.stdout.split())
+    assert len(ids) == 13 and ids[5] == index and ids[-3:] == values, ids
+    verify_native(folder, host, sanitizer, opt, code, b"")
+    old, current, sibling = values
+    expected = f"{current} {sibling} {current} {sibling} 1\n{old} {old} 1\n".encode()
+    verify_native(folder, host, sanitizer, opt, instrument(code, ids[:-3]), expected)
+    print(folder.name, hashlib.sha256(source.encode()).hexdigest(),
+          f"index={index} old={old} current={current} sibling={sibling} "
+          "one-change scope-closed helper-exit caller-copy")
+    return code
+
+
+def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
+    inputs = {path.stem: path.read_text() for path in sorted(here.glob("*.nl"))}
+    bound = inputs["helper-bound-0"]
+    chain = bound.replace(
+        "        displaced\n", "        let old = displaced;\n        // Copy the old value.\n        old\n"
+    ).replace("    result\n", "    let relayed = result;\n    relayed\n")
+    assert chain != bound
+    inputs["copy-chain"] = chain
+    with TemporaryDirectory(prefix="p2212-writer-helper-") as temp:
+        root = Path(temp)
+        for name, text in inputs.items():
+            folder = root / name
+            folder.mkdir()
+            index = int(name.endswith("-1"))
+            oracle = ((61, 143, 211), (83, 9, 174))[index]
+            code = positive(compiler, probe, host, sanitizer, opt, folder, text, index, oracle)
+            if name == "helper-bound-0":
+                target = b"_Static_assert(UINT8_MAX == 255"
+                assert code.count(target) == 1
+                incompatible = folder / "incompatible-width.c"
+                incompatible.write_bytes(code.replace(
+                    target, b"#undef UINT8_MAX\n#define UINT8_MAX 127\n" + target
+                ))
+                rejected = invoke(host, "-std=c17", "-pedantic-errors",
+                                  "-fsyntax-only", incompatible)
+                assert rejected.returncode and b"NewLang C17 requires exact 8-bit uint8_t" in rejected.stderr
+                print("incompatible-width rejected")
+
+        negatives = (
+            ("escaping-loan-binding", bound.replace("        displaced\n",
+                                                    "        permit\n"),
+             "P8-EXIT-DEPENDENCY"),
+            ("wrong-writer-actual", bound.replace("let desired = u8(143)",
+                                                  "let desired = usize(143)"),
+             "P3-TYPE-MISMATCH"),
+        )
+        for name, text, diagnostic in negatives:
+            assert text != bound
+            folder = root / name
+            folder.mkdir()
+            check_refusal(folder, compiler, text, diagnostic)
+            checked = invoke(rollback, "reject", folder / "input.nl")
+            assert checked.returncode == 0 and b"rollback=PASS artifact=NULL" in checked.stdout, checked
+            print(name, diagnostic, checked.stdout.decode().strip(), "no-clobber=PASS")
+
+        for name, text in (
+            ("unrelated-equal-helper", bound.replace("let result = prior",
+                                                     "let result = u8(61)")),
+            ("unrelated-equal-loan", bound.replace("        displaced\n", "        u8(61)\n")),
+        ):
+            assert text != bound
+            folder = root / name
+            folder.mkdir()
+            emit(compiler, folder, text, False)
+            print(name, "V1-BACKEND-UNSUPPORTED no-clobber=PASS")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
