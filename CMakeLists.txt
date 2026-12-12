@@ -2411,6 +2411,17 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/NEG-REUSE.nl")
     add_test(NAME p2199_owner_codegen_oom.unit COMMAND custody_source_test codegen-oom
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-true.nl")
+    add_executable(p2199_owned_view tests/p2199/owned_view.c)
+    target_link_libraries(p2199_owned_view PRIVATE newlang_semantic newlang_parser)
+    add_test(NAME p2199_owner_view.unit COMMAND p2199_owned_view
+        1 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-true.nl"
+        1 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-then-false.nl"
+        2 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-else-true.nl"
+        2 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R1-else-false.nl"
+        3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-true.nl"
+        3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-false.nl"
+        0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-true.nl"
+        0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-false.nl")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

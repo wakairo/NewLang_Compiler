@@ -665,21 +665,18 @@ static bool transport_relay(Emit *e, Env *env, NLCheckedNodeId id,
 static bool allocated_body(Emit *, Env *, NLCheckedNodeId, Value *);
 static bool owner_body(Emit *, Env *, NLCheckedNodeId, Value *);
 
-static bool owner_if(Emit *e, Env *env, const NLCheckedNodeView *v, size_t arm,
-                     Value *out)
+static bool owner_if(Emit *e, Env *env, const NLCheckedNodeView *v,
+                     NLOwnerReplay replay, Value *out)
 {
     OwnerSplit *split = e->owner_split;
-    const NLCheckedNodeView *replay = get(env, v->tail);
     Value condition = {0};
-    if (!split || split->predicate || split->arm != arm ||
-        v->kind != NL_CHECKED_IF || !replay || replay->type != v->type ||
-        replay->terminates != v->terminates ||
-        !expr(e, env, v->initializer, &condition) ||
+    if (!split || split->predicate || split->arm != replay.arm ||
+        v->kind != NL_CHECKED_IF || !expr(e, env, v->initializer, &condition) ||
         condition.type != e->boolean || !condition.temp)
         return reject(e);
     split->offset = e->used;
     split->predicate = condition.temp;
-    return owner_body(e, env, v->tail, out);
+    return owner_body(e, env, replay.body, out);
 }
 
 /* Same source-issued body/formal custody as the one-package relay. The
@@ -1583,9 +1580,9 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
     if (v == NULL || v->result_count > 1)
         return reject(e);
     *out = (Value){.type = v->type};
-    size_t owner_arm;
-    if (e->owner_split && nl_h_owner_selection(env->artifact, id, &owner_arm))
-        return owner_if(e, env, v, owner_arm, out);
+    NLOwnerReplay replay;
+    if (e->owner_split && nl_h_owner_replay(env->artifact, id, &replay))
+        return owner_if(e, env, v, replay, out);
     if (e->owner_split && v->terminates) {
         if (v->kind == NL_CHECKED_STATEMENT)
             return expr(e, env, v->initializer, out);
@@ -2383,8 +2380,15 @@ static bool owner_body(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
         Value ignored = {0};
         if (!op || !expr(e, env, item, &ignored))
             return reject(e);
+        NLOwnerReplay replay;
+        const NLCheckedNodeView *step =
+            nl_h_owner_replay(env->artifact, item, &replay)
+                ? get(env, replay.body)
+                : op;
+        if (!step)
+            return reject(e);
         item = op->next_item;
-        if (op->terminates) {
+        if (step->terminates) {
             --env->depth;
             *out = ignored;
             return i + 1 == body->item_count && !item && !body->tail &&

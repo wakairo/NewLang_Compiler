@@ -63,7 +63,7 @@ typedef struct CustodyParent {
     size_t issued_node_count, issued_node_capacity;
     NLCheckedNodeId issued_root;
     NLCheckedNodeId owner_if;
-    size_t owner_arm;
+    NLOwnerReplay owner_replay;
     NLSymbolId exact_formal_base; /* checked at BODY entry before any Change */
     bool nodes_sealed;
     unsigned char *issued_state; /* same result receipt, CHECK-issued bytes */
@@ -230,27 +230,30 @@ void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
 }
 
 NLCheckStatus nl_h_owner_select(NLCheckedFragment *f, NLCheckedNodeId id,
-                                size_t arm)
+                                NLOwnerReplay replay)
 {
     CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
-    if (!p || p->nodes_sealed || p->owner_if || !id || arm >= 2)
+    if (!p || p->nodes_sealed || p->owner_if || !id || replay.arm >= 2)
         return NL_CHECK_INTERNAL_ERROR;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    if (!node || node->kind != NL_CHECKED_IF || !node->tail ||
-        !nl_checked_if_arm(f, id, 0) || !nl_checked_if_arm(f, id, 1))
+    const NLCheckedNodeView *body = nl_checked_node_view(f, replay.body);
+    if (!node || node->kind != NL_CHECKED_IF || node->tail || !body ||
+        body->kind != NL_CHECKED_BLOCK || !nl_checked_if_arm(f, id, 0) ||
+        !nl_checked_if_arm(f, id, 1))
         return NL_CHECK_INTERNAL_ERROR;
     p->owner_if = id;
-    p->owner_arm = arm;
+    p->owner_replay = replay;
     return NL_CHECK_OK;
 }
 
-bool nl_h_owner_selection(const NLCheckedFragment *f, NLCheckedNodeId id,
-                          size_t *arm)
+bool nl_h_owner_replay(const NLCheckedFragment *f, NLCheckedNodeId id,
+                       NLOwnerReplay *out)
 {
     const CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
-    if (!p || !id || !arm || p->owner_if != id)
+    if (!p || !id || p->owner_if != id)
         return false;
-    *arm = p->owner_arm;
+    if (out)
+        *out = p->owner_replay;
     return true;
 }
 

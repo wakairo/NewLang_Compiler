@@ -7287,10 +7287,13 @@ static NLCheckedNodeId source_owner_choice(Check *check, NLCheckedNodeId id,
     OwnerChoice *choice = check->owner_choice;
     NLSemanticContext *c = check->context;
     NLCheckedResult result[2];
+    size_t normal_result_arm = choice->arm;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedNodeView *edge =
             nl_checked_node_view(edges[i], edges[i]->root);
         result[i] = edge->terminates ? edge->returned : edge->results[0];
+        if (normal == 1 && !edge->terminates)
+            normal_result_arm = i;
         const NLControlExits *exits = edges[i]->exits;
         if (!result[i].type || result[i].type > c->type_count ||
             !c->types[result[i].type - 1].one_backing_target ||
@@ -7352,13 +7355,19 @@ static NLCheckedNodeId source_owner_choice(Check *check, NLCheckedNodeId id,
     }
     NLCheckedNodeView *conditional = view(check, id);
     conditional->normal_arms = normal;
-    conditional->tail = replay;
-    conditional->type = body.type;
-    conditional->terminates = body.terminates;
-    conditional->returned = body.returned;
-    conditional->result_count = body.result_count;
-    memcpy(conditional->results, body.results, sizeof(conditional->results));
-    return host(check, nl_h_owner_select(check->artifact, id, choice->arm),
+    conditional->terminates = normal == 0;
+    if (normal) {
+        /* In a mixed IF the result belongs to its sole normal edge, even
+         * when this caller world takes the Return. The owned edge exposes
+         * the corresponding post-world. With two normal edges this caller
+         * world has the checked result of its selected edge. */
+        conditional->type = result[normal_result_arm].type;
+        conditional->result_count = 1;
+        conditional->results[0] = result[normal_result_arm];
+    }
+    return host(check,
+                nl_h_owner_select(check->artifact, id,
+                                  (NLOwnerReplay){choice->arm, replay}),
                 span)
                ? id
                : 0;
@@ -7895,8 +7904,7 @@ static bool if_exit_evidence(Check *check, const NLCheckedFragment *artifact,
             nl_checked_node_view(artifact, artifact->arms[i].match);
         if (parent->kind != NL_CHECKED_IF)
             continue;
-        size_t owner_arm;
-        if (nl_h_owner_selection(artifact, artifact->arms[i].match, &owner_arm))
+        if (nl_h_owner_replay(artifact, artifact->arms[i].match, NULL))
             continue;
         const NLCheckedFragment *arm = artifact->arms[i].artifact;
         const NLCheckedNodeView *result = nl_checked_node_view(arm, arm->root);
