@@ -2428,7 +2428,7 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2204/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2204_result_probe>
         $<TARGET_FILE:p733_driver_test> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    foreach(case IN ITEMS u8-ok usize-err)
+    foreach(case IN ITEMS u8-ok usize-err direct-result-err known-ok)
         add_test(NAME p2204_result_${case}_oom.unit COMMAND p733_driver_test oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2204/${case}.nl")
     endforeach()

@@ -10392,6 +10392,41 @@ static bool normal_scalar_result(const NLSemanticContext *c,
            !v.field_count && !v.variant && !v.sum_payload && !v.sum_owner;
 }
 
+/* A normal Result match arm may carry a scalar or an ordinary Result by
+ * value. The frame check separately accounts for the scrutinee and locals. */
+static bool normal_match_value(const NLSemanticContext *c,
+                               const NLCheckedNodeView *result)
+{
+    const NLTypeId type = result->type;
+    if (type == nl_semantic_unit_type(c))
+        return true;
+    if (!nl_ordinary_result_type(c, type))
+        return nl_ordinary_copy_member_type(c, type) &&
+               normal_scalar_result(c, result, c->types[type - 1].view.kind);
+    const NLCheckedResult output = result->results[0];
+    NLSemanticValueView value;
+    if (result->result_count != 1 || output.type != type ||
+        !nl_semantic_value_view(c, output.value, &value) || value.variant > 2 ||
+        !nl_node_value_same(
+            value, (NLSemanticValueView){.type = type,
+                                         .carrier = NL_CARRIER_LOOSE,
+                                         .variant = value.variant,
+                                         .sum_payload = value.sum_payload}))
+        return false;
+    if (!value.variant)
+        return nl_sum_unknown_result(c, value);
+    NLSemanticValueView payload;
+    return nl_semantic_value_view(c, value.sum_payload, &payload) &&
+           nl_node_value_same(
+               payload,
+               (NLSemanticValueView){
+                   .type = c->types[type - 1].variant_types[value.variant - 1],
+                   .carrier = NL_CARRIER_SUM,
+                   .sum_owner = output.value,
+                   .scalar_known = payload.scalar_known,
+                   .scalar_value = payload.scalar_value});
+}
+
 static bool normal_u8_result(const NLSemanticContext *c,
                              const NLCheckedNodeView *result)
 {
@@ -11725,11 +11760,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         if (result_match && !branch.terminated &&
             ((normal_type && normal_type != result.type) ||
              !closed_copy_arm_frame(c, branch.context, input, NULL) ||
-             (result.type != 1 &&
-              (!nl_ordinary_copy_member_type(branch.context, result.type) ||
-               !normal_scalar_result(
-                   branch.context, &result,
-                   branch.context->types[result.type - 1].view.kind))))) {
+             !normal_match_value(branch.context, &result))) {
             fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
                  "RESULT-MATCH-CONTINUATION",
                  "normal Result arm requires a plain Copy result and an "
@@ -11927,8 +11958,17 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     chosen.in_match_arm = true;
     chosen.binding_floor = chosen.arm_floor = c->binding_count;
     chosen.has_arm_floor = true;
+    NLValueId replay_input = input;
+    if (result_match && value.variant == variants[chosen_index]) {
+        /* Replay consumes a Copy of the known package. Ending the input
+         * keeps its original constructor/payload evidence in this world. */
+        if (!host(&chosen, nl_sem_copy_value(c, input, &replay_input),
+                  chosen_arm->span))
+            goto chosen_failure;
+        end_temporary(&chosen, input);
+    }
     NLSymbolId binder = 0;
-    if (!function_arm(&chosen, chosen_arm, input, variants[chosen_index],
+    if (!function_arm(&chosen, chosen_arm, replay_input, variants[chosen_index],
                       normal_replay, array_update ? &binder : NULL))
         goto chosen_failure;
     NLCheckedNodeId body = expression(&chosen, chosen_arm->data.arm.body);

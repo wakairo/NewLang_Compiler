@@ -11,6 +11,8 @@ compiler, probe, rollback, cc, sanitizer, *optimization = sys.argv[1:]
 here = Path(__file__).resolve().parent
 u8 = (here / "u8-ok.nl").read_text()
 wide = (here / "usize-err.nl").read_text()
+rewrapped = (here / "direct-result-err.nl").read_text()
+known = (here / "known-ok.nl").read_text()
 sentinel = b"preserve this named output\n"
 
 
@@ -33,8 +35,9 @@ def with_body(c, function, change):
     return altered
 
 
-def instrument(c, caller, ack, received, observations):
+def instrument(c, caller, ack, producer, received, observations):
     c = with_body(c, ack, lambda body: '    puts("ack");\n' + body)
+    c = with_body(c, producer, lambda body: '    puts("producer");\n' + body)
 
     def observe(body):
         needle = f"    (void)nl_local_{received};\n"
@@ -65,8 +68,8 @@ def positive(root, name, text, tag, payload):
     assert not success(compiler, "--check", source)
     c = success(compiler, source)
     ids = list(map(int, success(probe, source).split()))
-    assert len(ids) == 7
-    caller, ack, received, first, first_value, second, second_value = ids
+    assert len(ids) == 8
+    caller, ack, producer, received, first, first_value, second, second_value = ids
     assert {first, second} == {1, 2}
     output = root / "output.c"
     output.write_bytes(sentinel)
@@ -74,10 +77,10 @@ def positive(root, name, text, tag, payload):
     assert output.read_bytes() == c
     observed = root / "observed.c"
     observed.write_text(instrument(
-        c.decode(), caller, ack, received,
+        c.decode(), caller, ack, producer, received,
         [(first, first_value), (second, second_value)]
     ))
-    expected = ((b"ack\n" if tag == 1 else b"") +
+    expected = (b"producer\n" + (b"ack\n" if tag == 1 else b"") +
                 f"received {tag} {payload}\ncaller {tag} {payload}\n".encode())
     flags = [
         cc, "-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
@@ -129,6 +132,21 @@ with tempfile.TemporaryDirectory(prefix="p2204-") as directory:
     renamed = re.sub(r"\b\w+\b", lambda token: names.get(token[0], token[0]), wide)
     renamed = renamed.replace("let completed =", "let unrelated = u8(59);\n    let completed =")
     positive(root, "renamed-with-copy", renamed.replace("usize(4) <", "usize(1) <"), 1, 301)
+    positive(root, "direct-result-err", rewrapped, 2, 47)
+    positive(root, "direct-result-ok", rewrapped.replace("usize(4) <", "usize(1) <"), 1, 613)
+    positive(root, "known-ok", known, 1, 613)
+    positive(root, "known-err", known.replace("::Ok(good)", "::Err(bad)"), 2, 47)
+    producer, _ = known.split("\n\n", 1)
+    known_result = producer + "\n\n" + rewrapped.split("\n\n", 1)[1]
+    positive(root, "known-result-ok", known_result.replace("usize(4) <", "usize(1) <"), 1, 613)
+    known_same = (
+        known.replace("Result<usize, u8>", "Result<u8, u8>")
+        .replace("good: usize", "good: u8").replace("first: usize", "first: u8")
+        .replace("payload: usize) -> usize", "payload: u8) -> u8")
+        .replace("usize(613)", "u8(53)").replace("u8(47)", "u8(53)")
+    )
+    positive(root, "known-same-ok", known_same, 1, 53)
+    positive(root, "known-same-err", known_same.replace("::Ok(good)", "::Err(bad)"), 2, 53)
     err = "        Err(failure) => { return Result<u8, u8>::Err(failure); },\n"
     assert u8.count(err) == 1
     for name, text, diagnostic in (
@@ -140,5 +158,8 @@ with tempfile.TemporaryDirectory(prefix="p2204-") as directory:
         ("wrong-instantiation", u8.replace("return Result<u8, u8>::Err(failure);",
                                            "return Result<usize, u8>::Err(failure);"),
          b"P9-RETURN-TYPE"),
+        ("different-normal-result", rewrapped.replace(
+            "return Result<usize, u8>::Err(saved);", "Result<u8, usize>::Ok(saved)"
+        ), b"RESULT-MATCH-CONTINUATION"),
     ):
         reject(root, name, text, diagnostic)
