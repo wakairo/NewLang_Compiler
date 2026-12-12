@@ -1793,12 +1793,6 @@ static bool gate_replace(const NLCheckedFragment *f, NLCheckedNodeId id,
            gate_ref_type(f, ref->type, NL_ACCESS_WRITE, p) &&
            gate_identifier(f, ref, p) && v1_scalar(f, ref->next_argument, p);
 }
-static bool write_loan_tail_supported(const NLCheckedNodeView *tail)
-{
-    return tail && (tail->kind == NL_CHECKED_REPLACE ||
-                    tail->kind == NL_CHECKED_REGISTERED_CALL);
-}
-
 static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
                       V0Program *p)
 {
@@ -1828,25 +1822,36 @@ static bool gate_loan(const NLCheckedFragment *f, const NLCheckedNodeView *v,
         if (v->results[0].value != body->results[0].value)
             return false;
         if (write) {
-            if (!write_loan_tail_supported(tail))
+            if (!tail)
                 return false;
-            if (tail->kind == NL_CHECKED_REGISTERED_CALL) {
+            const bool forwarded = tail->kind == NL_CHECKED_IDENTIFIER;
+            if (forwarded &&
+                (!v->field.present || !v1_scalar(f, body->tail, p)))
+                return false;
+            const NLCheckedNodeId producer =
+                forwarded ? copy_origin(f, body->tail) : body->tail;
+            const NLCheckedNodeView *value = nl_checked_node_view(f, producer);
+            if (!value)
+                return false;
+            if (value->kind == NL_CHECKED_REGISTERED_CALL) {
                 NLCopyBodyParameters parameters;
-                if (!nl_checked_copy_body_parameters(f, body->tail,
+                if (!nl_checked_copy_body_parameters(f, producer,
                                                      &parameters) ||
                     nl_checked_node_view(f, parameters.loan) != v ||
-                    parameters.field.child != v->loan.place ||
-                    !v0_validate_call(f, body->tail, p))
+                    parameters.field.child != v->loan.place)
                     return false;
-                /* The writer's replay checked the complete prefix when
-                 * the actual was a named Copy of the loan binder. */
                 const NLCheckedNodeView *actual =
                     nl_checked_node_view(f, parameters.arguments[0]);
                 if (!actual)
                     return false;
+                /* Only the legacy direct-tail path admits a Copy of the
+                 * ref binder. Its replay checks that entire prefix. */
                 if (actual->symbol != v->loan.ref_symbol)
-                    return true;
-            } else if (!gate_replace(f, body->tail, p, v->loan.ref_symbol))
+                    return !forwarded && v0_validate_call(f, producer, p);
+                /* The block validates the call where it executes, as a
+                 * binding initializer or an immediate tail. */
+            } else if (forwarded ||
+                       !gate_replace(f, body->tail, p, v->loan.ref_symbol))
                 return false;
         } else if (!gate_ptr(f, body->tail, p) || tail == NULL ||
                    !tail->has_reference_result ||
@@ -5012,18 +5017,28 @@ static bool gate_emit_loan(FILE *stream, const NLCheckedFragment *f,
     if (v->result_count == 1) {
         if (write) {
             const NLCheckedNodeView *tail = nl_checked_node_view(f, body->tail);
-            if (!write_loan_tail_supported(tail))
+            if (!tail)
                 return false;
-            const bool call = tail->kind == NL_CHECKED_REGISTERED_CALL;
-            if (!(call ? v1_emit_call(stream, f, body->tail, depth + 1)
-                       : gate_emit_replace(stream, f, body->tail, depth + 1,
-                                           false)) ||
-                !v0_indent(stream, depth + 1) ||
-                fprintf(stream,
-                        call ? "nl_loan_result_%zu = nl_call_%zu;\n"
-                             : "nl_loan_result_%zu = nl_replace_old_%zu;\n",
-                        v->loan.scope, body->tail) < 0)
-                return false;
+            if (tail->kind == NL_CHECKED_IDENTIFIER) {
+                /* The binding's producer was emitted in block-item order. */
+                if (!v0_indent(stream, depth + 1) ||
+                    fprintf(stream, "nl_loan_result_%zu = ", v->loan.scope) <
+                        0 ||
+                    !v1_emit_scalar(stream, tail) || fputs(";\n", stream) < 0)
+                    return false;
+            } else {
+                const bool call = tail->kind == NL_CHECKED_REGISTERED_CALL;
+                if ((!call && tail->kind != NL_CHECKED_REPLACE) ||
+                    !(call ? v1_emit_call(stream, f, body->tail, depth + 1)
+                           : gate_emit_replace(stream, f, body->tail, depth + 1,
+                                               false)) ||
+                    !v0_indent(stream, depth + 1) ||
+                    fprintf(stream,
+                            call ? "nl_loan_result_%zu = nl_call_%zu;\n"
+                                 : "nl_loan_result_%zu = nl_replace_old_%zu;\n",
+                            v->loan.scope, body->tail) < 0)
+                    return false;
+            }
         } else {
             if (!v0_indent(stream, depth + 1))
                 return false;
