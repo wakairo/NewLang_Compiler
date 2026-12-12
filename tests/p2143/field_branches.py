@@ -90,6 +90,12 @@ def one(compiler,probe,cc,sanitizer,source,oracle):
     require(emitted.returncode==0 and emitted.stdout and not emitted.stderr,emitted)
     require(public.returncode==0 and not public.stderr,public)
     evidence=json.loads(public.stdout);code=emitted.stdout.decode();observed=passive(code,evidence,oracle)
+    normal_stream = evidence["streams"][oracle["normal_arm"]]
+    replay = evidence["streams"][2]
+    require(evidence["return_node"] and normal_stream["changes"] == replay["changes"] == 1,
+            "the continuation replays only the normal Change")
+    require([r["index"] for r in evidence["reads"]] == [oracle["index"], 1 - oracle["index"]],
+            "post-loan current and sibling reads")
     [(_, lhs, rhs)] = list(comparison_headers(code))
     mutants = {'wrong_condition': observed.replace(f'{lhs} < {rhs}', f'{lhs} >= {rhs}', 1)}
     normal=oracle['taken']==oracle['normal_arm']
@@ -156,6 +162,13 @@ def check_source(source, digest):
     require(hashlib.sha256(source.read_bytes()).hexdigest() == digest, source)
 
 
+def reject_and_rollback(compiler, source, status, diagnostic):
+    reject(compiler, source, status, diagnostic)
+    rollback = run([Path(compiler).parent / "p718_gate_test", "reject", source])
+    require(rollback.returncode == 0 and
+            b"rollback=PASS artifact=NULL" in rollback.stdout, rollback)
+
+
 def field_returns(compiler, probe, cc, sanitizer):
     folder = TESTS / "p718"
     manifest = json.loads((folder / "freeze.json").read_text())
@@ -171,10 +184,7 @@ def field_returns(compiler, probe, cc, sanitizer):
         check_source(source, oracle["sha256"])
         original = original_results[name]
         diagnostic = original["diagnostic"].split("error(", 1)[1].split(":", 1)[0]
-        reject(compiler, source, original["exit"], diagnostic.encode())
-        rollback = run([Path(compiler).parent / "p718_gate_test", "reject", source])
-        require(rollback.returncode == 0 and
-                b"rollback=PASS artifact=NULL" in rollback.stdout, rollback)
+        reject_and_rollback(compiler, source, original["exit"], diagnostic.encode())
     old = TESTS / "p713/sole_normal.nl"
     check_source(old, "f3bc52b1631e791351c6324a51285f20bb79472a78040f4dfa817e955364ec2b")
     rows.append(one(compiler, probe, cc, sanitizer, old, {
@@ -184,30 +194,54 @@ def field_returns(compiler, probe, cc, sanitizer):
     return rows
 
 
-def terminal_tail_containment(compiler, probe, cc, sanitizer):
+def terminal_blocks(compiler, probe, cc, sanitizer):
+    # "unrendered" records the original failure. A block tail, a block
+    # item and a direct Return now share the same observable contract.
     folder = TESTS / "p2099"
     freeze = json.loads((folder / "freeze.json").read_text())
     rows = []
-    rejects = 0
     for name, case in freeze.items():
         source = folder / (name + ".nl")
         check_source(source, case["source_sha256"])
-        if case["form"] == "unrendered":
-            reject(compiler, source, 0, b"V1-BACKEND-UNSUPPORTED")
-            rejects += 1
-        else:
-            rows.append(one(compiler, probe, cc, sanitizer, source, {
-                "normal_arm": case["normal_arm"], "taken": case["taken"],
-                "index": 0, "old": 43, "normal_post": [173, 219],
-                "initial": [43, 219], "terminal_store": None,
+        oracle = {
+            "normal_arm": case["normal_arm"], "taken": case["taken"],
+            "index": 0, "old": 43, "normal_post": [173, 219],
+            "initial": [43, 219], "terminal_store": None,
+        }
+        rows.append(one(compiler, probe, cc, sanitizer, source, oracle))
+        if case["form"] != "unrendered":
+            continue
+        # Cross the extra lexical scope with the other physical child.
+        with tempfile.TemporaryDirectory() as tmp:
+            deeper = Path(tmp) / (name.replace("unrendered", "deep") + ".nl")
+            deeper.write_text(source.read_text()
+                              .replace("{ return unit; }", "{ { return unit; } }")
+                              .replace("DecoderCell", "Route")
+                              .replace("value: u8, neighbour: u8", "neighbour: u8, value: u8")
+                              .replace("value: u8(43), neighbour: u8(219)",
+                                       "neighbour: u8(211), value: u8(67)")
+                              .replace("u8(173)", "u8(181)"))
+            rows.append(one(compiler, probe, cc, sanitizer, deeper, {
+                **oracle, "index": 1, "old": 67, "initial": [211, 67],
+                "normal_post": [211, 181],
             }))
-    require((len(rows), rejects) == (8, 4), "terminal-tail coverage drift")
+    require(len(rows) == 16, "terminal coverage drift")
+    original = (folder / "then-unrendered-29.nl").read_text()
+    with tempfile.TemporaryDirectory() as tmp:
+        for old, new, diagnostic in (
+            ("return unit;", "return u8(11);", "P9-RETURN-TYPE"),
+            ("|target| replace", "|target| return unit; replace", "P9-RETURN-CONTEXT"),
+        ):
+            source = Path(tmp) / (diagnostic + ".nl")
+            require(original.count(old) == 1, old)
+            source.write_text(original.replace(old, new))
+            reject_and_rollback(compiler, source, 3, diagnostic.encode())
     return rows
 
 
 def main(compiler, probe, cc, sanitizer):
     rows = field_returns(compiler, probe, cc, sanitizer)
-    rows += terminal_tail_containment(compiler, probe, cc, sanitizer)
+    rows += terminal_blocks(compiler, probe, cc, sanitizer)
     print(json.dumps(rows, sort_keys=True))
 
 

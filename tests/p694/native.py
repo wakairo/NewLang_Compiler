@@ -92,7 +92,15 @@ def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
                 # and the actual still-unsupported output shape independently.
                 current = runpy.run_path(str(root/'tests/p2177/if_coverage.py'))['observe']
                 require(current('p685', root/name, d, compiler, cc, sanitizer), name)
-                source = root/'tests/p2099/then-unrendered-27.nl'
+                # A lexical Return tail is supported. Keep the backend
+                # refusal at the distinct, value-producing Replace operand.
+                source = d/'block-operand.nl'
+                direct = (root/'tests/p2099/then-direct-27.nl').read_text()
+                source.write_text(direct.replace('replace(target, u8(173))',
+                                                 'replace(target, { u8(173) })'))
+                checked = run([compiler, '--check', source])
+                require(checked.returncode == 0 and not checked.stdout and
+                        not checked.stderr, checked)
                 refused = run([compiler, source])
                 require(refused.returncode == status and not refused.stdout and
                         b'V1-BACKEND-UNSUPPORTED' in refused.stderr, refused)

@@ -115,6 +115,9 @@ ROWS = {
         "same-field-twice": decoder_leave(),
         "second-read-missing": decoder_leave(),
         "reads-before-terminal-write": decoder_leave(77, 1),
+        "reads-before-unsupported-tail": decoder_leave(),
+        "registered-terminal-block": decoder_finish(),
+        "comparison-terminal-block": decoder_finish(),
         "reads-transposed": decoder_leave(),
         "comparison-named-displaced": decoder_finish(),
         "comparison-separate-value": decoder_finish(39),
@@ -129,6 +132,7 @@ ROWS = {
         "read-inside-loan": parcel_finish(),
         "read-after-loan": parcel_finish(),
         "two-writes": parcel_finish(old=132, changes=2),
+        "terminal-tail": parcel_finish(),
         "unit-outer-write": parcel_finish(),
     },
     "p2106": {
@@ -195,7 +199,10 @@ OTHER_BRANCH = {
     ("p1734", "independent-old"): (
         "mode: u8(11)", "mode: u8(15)", descriptor()),
     **{("p2095", name): ("usize(203)", "usize(205)", decoder_finish())
-       for name in ("unit-guard-registered", "unit-guard-inline")},
+       for name in ("unit-guard-registered", "unit-guard-inline",
+                    "reads-before-unsupported-tail")},
+    **{("p2095", name): ("usize(205)", "usize(203)", decoder_leave())
+       for name in ("registered-terminal-block", "comparison-terminal-block")},
     ("p508", "field_roots"): ("let b=usize(2)", "let b=usize(3)",
                               finish(0, selected=8, copied=8, **{
                                   "p.f0": 7, "p.f1": 9, "q.f0": 8, "q.f1": 9,
@@ -205,6 +212,8 @@ OTHER_BRANCH = {
                                    **{"dst.f0": 7, "dst.f1": 4})),
     ("p2103", "unit-outer-write"): ("extent = usize(276)", "extent = usize(274)",
                                    leave(0, **{"parcel.f0": 57, "parcel.f1": 218})),
+    ("p2103", "terminal-tail"): ("extent = usize(276)", "extent = usize(274)",
+                                leave(0, **{"parcel.f0": 57, "parcel.f1": 218})),
     ("p2106", "unit-outer-write"): ("input_end = usize(146)", "input_end = usize(144)",
                                    leave(0, **{"tag.f0": 41, "tag.f1": 207})),
 }
