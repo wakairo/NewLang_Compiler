@@ -2432,6 +2432,16 @@ include(tests/p1455/CMakeLists.txt)
         add_test(NAME p2204_result_${case}_oom.unit COMMAND p733_driver_test oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2204/${case}.nl")
     endforeach()
+    add_executable(p2208_writer_result_probe tests/p2208/probe.c)
+    target_link_libraries(p2208_writer_result_probe PRIVATE newlang_semantic newlang_parser)
+    add_test(NAME p2208_writer_result_native.integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2208_writer_result_probe>
+        $<TARGET_FILE:p733_driver_test> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(case IN ITEMS bound-0 bound-1)
+        add_test(NAME p2208_writer_result_${case}_oom.unit COMMAND p733_driver_test oom
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/${case}.nl")
+    endforeach()
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

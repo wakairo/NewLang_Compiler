@@ -11,6 +11,7 @@
  * The completed graph seal authenticates identity, not lost lifetime state:
  * those facts are captured independently while the original is still live. */
 #include "copy_body_internal.h"
+#include "copy_old_result_internal.h"
 #include "if_field_internal.h"
 #include "linear_break_internal.h"
 #include "numeric_conversion_internal.h"
@@ -1841,6 +1842,91 @@ static bool caller_ref_copies(const NLCopyBodyProof *p,
            write_ref_copy(entry, arg, ref);
 }
 
+static NLSymbolId caller_u8_copy(const NLSemanticContext *c,
+                                 const NLCheckedNodeView *use, NLTypeId u8)
+{
+    NLSemanticBindingView source;
+    if (!use || use->kind != NL_CHECKED_IDENTIFIER ||
+        use->value_use != NL_VALUE_COPIED || use->terminates ||
+        use->type != u8 || use->result_count != 1 ||
+        use->results[0].type != u8 ||
+        !nl_semantic_binding_view(c, use->symbol, &source) ||
+        source.type != u8 || source.value == use->results[0].value ||
+        !nl_copy_plain(c, source.value, u8) ||
+        !nl_copy_plain(c, use->results[0].value, u8) ||
+        !intrinsic(&c->values[source.value - 1],
+                   &c->values[use->results[0].value - 1]))
+        return 0;
+    return use->symbol;
+}
+
+/* Link the finished loan result to the actual old value in the sealed
+ * caller graph. The callee and its sole Change still undergo normal replay.
+ * Matching scalar values alone do not identify the writer's result. */
+static bool caller_old_copy_link(const NLCopyBodyProof *p,
+                                 const NLCheckedFragment *caller,
+                                 const NLCheckedNodeView *loan,
+                                 const NLCheckedNodeView *block)
+{
+    const NLSemanticContext *c = nl_checked_context(caller);
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    NLSemanticScopeView scope;
+    if (policy_writer(p) || !loan->field.present || loan->type != u8 ||
+        block->type != u8 || !block->item_count ||
+        block->item_count > caller->count ||
+        !nl_semantic_scope_view(c, loan->loan.scope, &scope) || scope.active ||
+        p->view.event_count != 1 || !p->first ||
+        p->first->view.kind != NL_COPY_BODY_CHANGE ||
+        !copy_old_result(&p->view, &p->first->view, u8))
+        return false;
+
+    bool from_writer[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
+    bool seen_writer = false;
+    size_t count = 0;
+    for (NLCheckedNodeId i = block->first_item; i;) {
+        const NLCheckedNodeView *item = nl_checked_node_view(caller, i);
+        if (!item || ++count > block->item_count || i >= block->tail ||
+            item->kind != NL_CHECKED_BINDING || item->terminates ||
+            item->argument_count != 1 || !item->symbol ||
+            item->symbol > NL_SEMANTIC_MAX_ENTRIES || item->initializer >= i ||
+            (item->next_item && item->next_item <= i))
+            return false;
+        const NLCheckedNodeView *init =
+            nl_checked_node_view(caller, item->initializer);
+        const NLCheckedNodeView *receiver =
+            nl_checked_node_view(caller, item->first_argument);
+        NLSemanticBindingView binding;
+        if (!receiver || receiver->kind != NL_CHECKED_RECEIVER ||
+            receiver->symbol != item->symbol || receiver->type != u8 ||
+            receiver->next_argument || !init || init->terminates ||
+            init->type != u8 || init->result_count != 1 ||
+            init->results[0].type != u8 ||
+            !nl_semantic_binding_view(c, item->symbol, &binding) ||
+            binding.type != u8 || binding.value != init->results[0].value ||
+            !nl_copy_plain(c, binding.value, u8))
+            return false;
+        if (item->initializer == p->call) {
+            if (seen_writer)
+                return false;
+            seen_writer = true;
+            from_writer[item->symbol] = true;
+        } else if (init->kind != NL_CHECKED_U8_LITERAL) {
+            const NLSymbolId source = caller_u8_copy(c, init, u8);
+            if (!source || source > NL_SEMANTIC_MAX_ENTRIES)
+                return false;
+            from_writer[item->symbol] = from_writer[source];
+        }
+        i = item->next_item;
+    }
+    const NLCheckedNodeView *tail = nl_checked_node_view(caller, block->tail);
+    const NLSymbolId selected = caller_u8_copy(c, tail, u8);
+    return count == block->item_count && seen_writer && selected &&
+           selected <= NL_SEMANTIC_MAX_ENTRIES && from_writer[selected] &&
+           block->results[0].type == u8 && loan->results[0].type == u8 &&
+           block->results[0].value == tail->results[0].value &&
+           loan->results[0].value == tail->results[0].value;
+}
+
 static bool parameter_entry(const NLCopyBodyProof *p,
                             const NLCheckedFragment *caller,
                             const NLCheckedNodeView *call)
@@ -1932,17 +2018,21 @@ static bool parameter_entry(const NLCopyBodyProof *p,
         if (uses != 1)
             return false;
     }
-    /* Keep the original direct-tail contract. The separate unit-statement
-     * route proves its wrapper and complete scoped effect boundary. */
-    if (!block || block->kind != NL_CHECKED_BLOCK ||
-        (block->tail != p->call &&
-         !unit_statement_link(p, caller, block, call)) ||
-        block->terminates || block->result_count != (p->unit_call ? 0U : 1U) ||
-        loan->result_count != block->result_count ||
-        (p->unit_call ? (block->type != 1 || loan->type != 1 ||
-                         call->type != 1 || call->result_count)
-                      : (block->results[0].value != call->results[0].value ||
-                         loan->results[0].value != call->results[0].value)))
+    if (!block || block->kind != NL_CHECKED_BLOCK || block->terminates ||
+        block->result_count != (p->unit_call ? 0U : 1U) ||
+        loan->result_count != block->result_count)
+        return false;
+    if (p->unit_call) {
+        if (block->type != 1 || loan->type != 1 || call->type != 1 ||
+            call->result_count ||
+            (block->tail != p->call &&
+             !unit_statement_link(p, caller, block, call)))
+            return false;
+    } else if (block->tail == p->call) {
+        if (block->results[0].value != call->results[0].value ||
+            loan->results[0].value != call->results[0].value)
+            return false;
+    } else if (!caller_old_copy_link(p, caller, loan, block))
         return false;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedNodeView *arg =
