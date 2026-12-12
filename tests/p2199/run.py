@@ -98,6 +98,31 @@ with tempfile.TemporaryDirectory(prefix="p2199-") as directory:
             source = FIXTURES / f"{row}-{condition}.nl"
             native(source, output, exe, row != "N2-raw", selected,
                    control=row == "LT-same")
+            if row == "LT-same":
+                text = source.read_text()
+                destructure = "                    let LiveTail{owned_ptr,owned_allocation,owned_domain}=selected;"
+                assert text.count(destructure) == 1
+                move = "                    let forwarded = selected;\n"
+                one = root / f"{source.stem}-one-rebind.nl"
+                one.write_text(text.replace(
+                    destructure, move + destructure.replace("=selected;", "=forwarded;")
+                ))
+                native(one, output, exe, True, selected, control=True)
+                interleaved = root / f"{source.stem}-interleaved-rebinds.nl"
+                interleaved.write_text(text.replace(
+                    destructure,
+                    "                    let independent = u8(73);\n" + move +
+                    "                    let another = forwarded;\n"
+                    "                    let result = another;\n" +
+                    destructure.replace("=selected;", "=result;")
+                ))
+                native(interleaved, output, exe, True, selected, control=True)
+                if condition == "true":
+                    reused = root / "LT-NEG-reuse-after-forward.nl"
+                    reused.write_text(one.read_text().replace(
+                        move, move + "                    let duplicate = selected;\n"
+                    ))
+                    rejected(reused, output, b"P3-USE-AFTER-CONSUME")
             if row.startswith("R1"):
                 marker = "    let selected_again = chosen;"
                 text = source.read_text()

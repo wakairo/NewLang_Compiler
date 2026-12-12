@@ -195,6 +195,8 @@ typedef struct Env {
     const NLCheckedNodeView *ptr_observation;
     const NLCheckedNodeView *producer_change;
     NLCheckedNodeId previous_item;
+    /* Whole IF result authenticated in this world. */
+    NLValueId live_tail_if_result;
     bool relay_body, transport_arm, owner_prefix;
     const struct Env *parent;
     const NLCheckedFragment *artifact;
@@ -517,15 +519,19 @@ static const char *transport_field(const Emit *e, NLTypeId type, size_t index)
     return NULL;
 }
 
-/* The only added lexical chain is the consecutive one/two whole receivers
- * after the producer loan closes. Its bounded length is a source choice. */
+/* A checked IF result can keep moving through fresh receivers in its world.
+ * The earlier producer forwarding profile still has its own source limits. */
 static bool transport_binding(Emit *e, Env *env, NLSymbolId symbol,
                               const NLCheckedNodeView *init, size_t temp)
 {
     if (!init || init->result_count != 1)
         return reject(e);
-    if (!e->owner_flow && !env->relay_body && !env->transport_arm &&
-        init->kind == NL_CHECKED_IDENTIFIER) {
+    const NLCheckedResult result = init->results[0];
+    const bool checked_if_transfer =
+        env->artifact == e->producer_issuer && result.type == e->live_tail &&
+        result.value && result.value == env->live_tail_if_result;
+    if (!checked_if_transfer && !e->owner_flow && !env->relay_body &&
+        !env->transport_arm && init->kind == NL_CHECKED_IDENTIFIER) {
         const NLCheckedNodeView *prior = get(env, env->previous_item);
         const NLCheckedNodeView *detached =
             prior && prior->kind == NL_CHECKED_BINDING &&
@@ -542,7 +548,7 @@ static bool transport_binding(Emit *e, Env *env, NLSymbolId symbol,
             return reject(e);
         ++e->transport_rebindings;
     }
-    return consume_out(e, env, symbol, init->results[0], temp);
+    return consume_out(e, env, symbol, result, temp);
 }
 
 static bool transport_receive(Emit *e, Env *env, const NLCheckedNodeView *v,
@@ -742,8 +748,11 @@ static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
         choice->result_count != 1)
         return reject(e);
     const NLCheckedResult result = choice->results[0];
+    const NLCheckedNodeView *producer = get(env, e->producer_node);
     Value condition = {0};
-    if (result.type != e->live_tail || !choice->initializer ||
+    if (env->artifact != e->producer_issuer || !producer ||
+        !producer->producer.return_proved || result.type != e->live_tail ||
+        result.value != producer->producer.result || !choice->initializer ||
         choice->initializer >= id ||
         !expr(e, env, choice->initializer, &condition) ||
         condition.type != e->boolean || !condition.temp)
@@ -778,6 +787,10 @@ static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
             !put(e, i == 0 ? "} else {\n" : "}\n"))
             return reject(e);
     }
+    /* The arm checks above authenticate the actual common producer package.
+     * Later identifier emission checks the consumed binding and old place;
+     * consume_out checks the fresh receiver for this same value. */
+    env->live_tail_if_result = result.value;
     *out = (Value){.type = result.type, .temp = slot};
     return true;
 }
@@ -1717,6 +1730,8 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
             return reject(e);
         if (transport_type(e, env, r->type)) {
             const NLCheckedNodeView *initial = get(env, v->initializer);
+            if (r->value_use != NL_VALUE_RECEIVED)
+                return reject(e);
             out->type = e->unit;
             return transport_binding(e, env, r->symbol, initial, value.temp);
         }
