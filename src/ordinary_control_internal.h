@@ -10,7 +10,8 @@
 #include "unchecked_ref_internal.h"
 
 typedef struct {
-    bool selection, predicate_call, scalar_operation, product_value, dedicated;
+    bool selection, predicate_call, scalar_operation, product_value,
+        result_value, dedicated;
 } NLOrdinaryControlProfile;
 
 /* Describe the producer's operation. Its source owner, activation and
@@ -41,14 +42,23 @@ static inline NLCheckStatus nl_control_profile_tree(
     profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i];
+        const NLCheckedNodeView *matched =
+            node->kind == NL_CHECKED_MATCH
+                ? nl_checked_node_view(f, node->initializer)
+                : NULL;
+        const bool result_match = matched && !node->borrowed_match &&
+                                  nl_ordinary_result_type(world, matched->type);
         profile->selection |= node->kind == NL_CHECKED_IF;
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
+        profile->result_value |=
+            result_match || nl_ordinary_result_type(world, node->type);
         profile->predicate_call |=
             predicate_body && nl_checked_usize_comparison_kind(node->kind);
         profile->dedicated |=
-            node->kind == NL_CHECKED_LOOP || node->kind == NL_CHECKED_MATCH ||
+            node->kind == NL_CHECKED_LOOP ||
+            (node->kind == NL_CHECKED_MATCH && !result_match) ||
             node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR ||
             node->kind == NL_CHECKED_ADDR_FROM_PTR ||
             node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
@@ -85,8 +95,13 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 {
     *profile = (NLOrdinaryControlProfile){
         .dedicated = c->domain_count || c->region_count ||
-                     c->occurrence_count || nl_h_origin_has_sites(f) ||
-                     nl_h_unchecked_present(f)};
+                     nl_h_origin_has_sites(f) || nl_h_unchecked_present(f)};
+    for (size_t i = 0; i < c->occurrence_count; ++i) {
+        const NLPlaceId root = c->occurrences[i].root;
+        profile->dedicated |=
+            !root || root > c->place_count ||
+            !nl_ordinary_result_type(c, c->places[root - 1].type);
+    }
     for (size_t i = 0; i < c->type_count; ++i)
         profile->dedicated |= c->types[i].recursive_header;
     if (profile->dedicated)
@@ -96,7 +111,7 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
-    return !p.dedicated && (p.selection || p.predicate_call);
+    return !p.dedicated && (p.selection || p.predicate_call || p.result_value);
 }
 
 #endif

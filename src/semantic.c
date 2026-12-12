@@ -126,6 +126,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 .nominal_argument = source->types[i].nominal_argument,
                 .incomplete = source->types[i].incomplete,
                 .recursive_header = source->types[i].recursive_header,
+                .ordinary_result = source->types[i].ordinary_result,
                 .option_target = source->types[i].option_target,
                 .allocated_target = source->types[i].allocated_target,
                 .one_backing_target = source->types[i].one_backing_target,
@@ -1443,6 +1444,60 @@ NLCheckStatus nl_semantic_seed_scalar(NLSemanticContext *c, const char *name,
         *out = symbol;
     }
     return status;
+}
+
+static bool result_scalar(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && (type == nl_semantic_core_type(c, NL_TYPE_U8) ||
+                    type == nl_semantic_core_type(c, NL_TYPE_USIZE));
+}
+
+bool nl_ordinary_result_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!c || !type || type > c->type_count)
+        return false;
+    const NLTypeEntry *entry = &c->types[type - 1];
+    return entry->ordinary_result && entry->view.kind == NL_TYPE_SUM &&
+           entry->view.is_copy && entry->view.is_discardable &&
+           entry->view.variant_count == 2 &&
+           result_scalar(c, entry->variant_types[0]) &&
+           result_scalar(c, entry->variant_types[1]);
+}
+
+NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *c, NLTypeId ok,
+                                          NLTypeId err, NLTypeId *out)
+{
+    if (!result_scalar(c, ok) || !result_scalar(c, err))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    /* Intern by the ordered pair. Equal payload types still have two tags. */
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].ordinary_result && c->types[i].variant_types[0] == ok &&
+            c->types[i].variant_types[1] == err) {
+            *out = i + 1;
+            return NL_CHECK_OK;
+        }
+    NLTypeEntry type = {.ordinary_result = true,
+                        .view = {.kind = NL_TYPE_SUM,
+                                 .is_copy = true,
+                                 .is_discardable = true,
+                                 .variant_count = 2},
+                        .variant_types = {ok, err}};
+    NLCheckStatus status = copy_name("Ok", &type.variant_names[0]);
+    if (status == NL_CHECK_OK)
+        status = copy_name("Err", &type.variant_names[1]);
+    void *storage = NULL;
+    if (status == NL_CHECK_OK)
+        status = append_storage(c->types, c->type_count, sizeof(*c->types),
+                                &storage);
+    if (status != NL_CHECK_OK) {
+        free(type.variant_names[0]);
+        free(type.variant_names[1]);
+        return status;
+    }
+    c->types = storage;
+    c->types[c->type_count++] = type;
+    *out = c->type_count;
+    return NL_CHECK_OK;
 }
 
 NLCheckStatus nl_semantic_register_sum(NLSemanticContext *c, const char *name,

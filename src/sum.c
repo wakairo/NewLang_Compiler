@@ -20,21 +20,29 @@ bool nl_sum_authority(const NLSemanticContext *c, NLTypeId type)
     return false;
 }
 
+static bool unknown_sum(NLSemanticValueView v)
+{
+    return !v.variant && !v.sum_payload &&
+           v.dependencies == NL_DEPENDENCY_FREE && !v.value_dependency_count &&
+           !v.reference_count && !v.reference.place &&
+           !v.reference.incarnation && !v.reference.scope &&
+           v.reference.provenance == NL_PROVENANCE_UNKNOWN &&
+           !v.reference.readable && !v.reference.writable &&
+           !v.reference.occurrence_dependency && !v.field_count &&
+           !v.scalar_known && !v.scalar_value && !v.domain && !v.slot_place &&
+           !v.allocation_region && !v.occupancy.region && !v.occupancy.start &&
+           !v.occupancy.length;
+}
+
+bool nl_sum_unknown_result(const NLSemanticContext *c, NLSemanticValueView v)
+{
+    return nl_ordinary_result_type(c, v.type) && unknown_sum(v);
+}
+
 bool nl_sum_unknown_node_option(const NLSemanticContext *c,
                                 NLSemanticValueView v)
 {
-    if (v.type == 0 || v.type > c->type_count || v.variant != 0 ||
-        v.sum_payload != 0 || v.dependencies != NL_DEPENDENCY_FREE ||
-        v.value_dependency_count != 0 || v.reference_count != 0 ||
-        v.reference.place != 0 || v.reference.incarnation != 0 ||
-        v.reference.scope != 0 ||
-        v.reference.provenance != NL_PROVENANCE_UNKNOWN ||
-        v.reference.readable || v.reference.writable ||
-        v.reference.occurrence_dependency != 0 || v.field_count != 0 ||
-        v.scalar_known || v.scalar_value != 0 || v.domain != 0 ||
-        v.slot_place != 0 || v.allocation_region != 0 ||
-        v.occupancy.region != 0 || v.occupancy.start != 0 ||
-        v.occupancy.length != 0)
+    if (!v.type || v.type > c->type_count || !unknown_sum(v))
         return false;
     const NLTypeEntry *t = &c->types[v.type - 1];
     const NLTypeId pointer = t->option_target;
@@ -53,7 +61,7 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *c, NLPlaceId root)
         return NL_CHECK_OK;
     const NLSemanticValueView v = c->values[r.current_value - 1];
     if (v.variant == 0)
-        return nl_sum_unknown_node_option(c, v)
+        return (nl_sum_unknown_node_option(c, v) || nl_sum_unknown_result(c, v))
                    ? NL_CHECK_OK /* no unconditionally present occurrence */
                    : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (v.sum_payload == 0)
@@ -134,7 +142,7 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         const NLTypeEntry *t = &c->types[v.type - 1];
         if (v.carrier == NL_CARRIER_ENDED || t->view.kind != NL_TYPE_SUM)
             continue;
-        if (nl_sum_unknown_node_option(c, v))
+        if (nl_sum_unknown_node_option(c, v) || nl_sum_unknown_result(c, v))
             continue;
         if (v.variant == 0 || v.variant > t->view.variant_count)
             return NL_CHECK_INTERNAL_ERROR;

@@ -2422,6 +2422,16 @@ include(tests/p1455/CMakeLists.txt)
         3 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/R0-false.nl"
         0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-true.nl"
         0 "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2199/fixtures/N2-typed-false.nl")
+    add_executable(p2204_result_probe tests/p2204/probe.c)
+    target_link_libraries(p2204_result_probe PRIVATE newlang_semantic newlang_parser)
+    add_test(NAME p2204_result_native.integration
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2204/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2204_result_probe>
+        $<TARGET_FILE:p733_driver_test> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(case IN ITEMS u8-ok usize-err direct-result-err known-ok)
+        add_test(NAME p2204_result_${case}_oom.unit COMMAND p733_driver_test oom
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2204/${case}.nl")
+    endforeach()
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
