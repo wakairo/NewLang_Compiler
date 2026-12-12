@@ -90,9 +90,20 @@ def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
     discard = inputs["helper-discard-0"]
     bound_writer = "        let previous = change_mode(cell, u8(149));\n        previous\n"
     assert discard.count(bound_writer) == 1
-    inputs["helper-discard-direct-0"] = discard.replace(
-        bound_writer, "        change_mode(cell, u8(149))\n"
+    direct_writer = "        change_mode(cell, u8(149))\n"
+    direct = discard.replace(bound_writer, direct_writer)
+    inputs["helper-discard-direct-0"] = direct
+    discard_copy = inputs["helper-discard-copy-1"]
+    bound_copy = "        let displaced = update_slot(permit, desired);\n        displaced\n"
+    assert discard_copy.count(bound_copy) == 1
+    inputs["helper-discard-direct-1"] = discard_copy.replace(
+        bound_copy, "        update_slot(permit, desired)\n"
     )
+    other_helper = "    let substitute = u8(37);\n    substitute\n"
+    other_writer = "    let displaced = replace(cell, incoming);\n    u8(37)\n"
+    direct_other_helper = direct.replace("    displaced\n", other_helper)
+    direct_other_writer = direct.replace("    replace(cell, incoming)\n", other_writer)
+    assert direct_other_helper != direct and direct_other_writer != direct
     chain = bound.replace(
         "        displaced\n", "        let old = displaced;\n        // Copy the old value.\n        old\n"
     ).replace("    result\n", "    let relayed = result;\n    relayed\n")
@@ -142,12 +153,29 @@ def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
                                                      "let result = u8(61)")),
             ("unrelated-equal-loan", bound.replace("        displaced\n", "        u8(61)\n")),
             ("discard-equal-other", discard.replace("    displaced\n", "    u8(37)\n")),
+            ("direct-unrelated-helper", direct_other_helper),
+            ("direct-unrelated-writer", direct_other_writer),
+            ("bound-unrelated-writer", discard.replace("    replace(cell, incoming)\n", other_writer)),
+            ("direct-extra-change", direct.replace(
+                direct_writer, "        replace(cell, u8(37));\n" + direct_writer
+            )),
         ):
-            assert text not in (bound, discard)
+            assert text not in (bound, discard, direct)
             folder = root / name
             folder.mkdir()
             emit(compiler, folder, text, False)
             print(name, "V1-BACKEND-UNSUPPORTED no-clobber=PASS")
+
+        # The earlier direct helper profile has no discard statements.
+        for name, text in (("legacy-unrelated-helper", direct_other_helper),
+                           ("legacy-unrelated-writer", direct_other_writer)):
+            legacy = text.replace("    latch@mode;\n    latch@mask;\n", "")
+            assert legacy != text
+            folder = root / name
+            folder.mkdir()
+            code = emit(compiler, folder, legacy, True)
+            verify_native(folder, host, sanitizer, opt, code, b"")
+            print(name, "legacy direct native PASS")
 
 
 if __name__ == "__main__":
