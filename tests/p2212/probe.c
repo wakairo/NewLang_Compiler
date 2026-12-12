@@ -29,6 +29,30 @@ static const NLCheckedNodeView *binding_for(const NLCheckedFragment *fragment,
     return NULL;
 }
 
+static const NLCheckedNodeView *
+field_observation(const NLCheckedFragment *fragment, NLCheckedNodeId item,
+                  NLPlaceId child, NLSymbolId *binding)
+{
+    for (; item;) {
+        const NLCheckedNodeView *statement =
+            nl_checked_node_view(fragment, item);
+        if (!statement)
+            return NULL;
+        const NLCheckedNodeView *value =
+            nl_checked_node_view(fragment, statement->initializer);
+        if ((statement->kind == NL_CHECKED_BINDING ||
+             statement->kind == NL_CHECKED_STATEMENT) &&
+            value && value->kind == NL_CHECKED_FIELD_READ &&
+            value->field.child == child) {
+            *binding =
+                statement->kind == NL_CHECKED_BINDING ? statement->symbol : 0;
+            return value;
+        }
+        item = statement->next_item;
+    }
+    return NULL;
+}
+
 static NLCheckedNodeId origin(const NLCheckedFragment *fragment,
                               NLCheckedNodeId id)
 {
@@ -168,21 +192,6 @@ static bool observe(const TestNode *test)
     const NLCheckedNodeView *incoming =
         nl_checked_node_view(helper, parameters.arguments[1]);
     const NLCheckedNodeView *loan_binding = binding_for(helper, loan_id);
-    const NLCheckedNodeView *current_binding =
-        loan_binding ? nl_checked_node_view(helper, loan_binding->next_item)
-                     : NULL;
-    const NLCheckedNodeView *sibling_binding =
-        current_binding
-            ? nl_checked_node_view(helper, current_binding->next_item)
-            : NULL;
-    const NLCheckedNodeView *current_read =
-        current_binding
-            ? nl_checked_node_view(helper, current_binding->initializer)
-            : NULL;
-    const NLCheckedNodeView *sibling_read =
-        sibling_binding
-            ? nl_checked_node_view(helper, sibling_binding->initializer)
-            : NULL;
     size_t requested, old, current, sibling, delivered, copy;
     CHECK(
         incoming && incoming->result_count == 1 &&
@@ -201,20 +210,23 @@ static bool observe(const TestNode *test)
         requested == current);
     size_t current_copy, sibling_copy;
     NLSemanticPlaceView original, neighbor;
-    CHECK(nl_semantic_place_view(change.after, loan->field.parent, &original) &&
-          nl_semantic_place_view(change.after,
-                                 original.fixed_fields[1 - loan->field.index],
-                                 &neighbor) &&
-          current_read && current_read->kind == NL_CHECKED_FIELD_READ &&
-          current_read->field.child == change.field.child &&
+    CHECK(loan_binding &&
+          nl_semantic_place_view(change.after, loan->field.parent, &original));
+    const NLPlaceId neighbor_place =
+        original.fixed_fields[1 - loan->field.index];
+    NLSymbolId current_binding = 0, sibling_binding = 0;
+    const NLCheckedNodeView *current_read = field_observation(
+        helper, loan_binding->next_item, change.field.child, &current_binding);
+    const NLCheckedNodeView *sibling_read = field_observation(
+        helper, loan_binding->next_item, neighbor_place, &sibling_binding);
+    CHECK(nl_semantic_place_view(change.after, neighbor_place, &neighbor) &&
+          current_read && current_read->value_use == NL_VALUE_COPIED &&
           current_read->field.child_incarnation ==
               change.field.child_incarnation &&
           current_read->field.child_fact == change.field.child_post_fact &&
           u8_value(world, current_read->results[0].value, &current_copy) &&
           current_copy == current && sibling_read &&
-          sibling_read->kind == NL_CHECKED_FIELD_READ &&
-          sibling_read->field.child ==
-              original.fixed_fields[1 - loan->field.index] &&
+          sibling_read->value_use == NL_VALUE_COPIED &&
           sibling_read->field.child_incarnation == neighbor.incarnation &&
           sibling_read->field.child_fact == neighbor.current_fact &&
           u8_value(world, sibling_read->results[0].value, &sibling_copy) &&
@@ -236,8 +248,8 @@ static bool observe(const TestNode *test)
     printf("%zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu %zu\n",
            main_call->function, helper_call->function, writer->function,
            parameters.parameters[0], loan->field.base, loan->field.index,
-           current_binding->symbol, sibling_binding->symbol, received->symbol,
-           report->symbol, old, current, sibling);
+           current_binding, sibling_binding, received->symbol, report->symbol,
+           old, current, sibling);
     return true;
 }
 

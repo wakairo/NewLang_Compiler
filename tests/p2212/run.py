@@ -37,8 +37,19 @@ def instrument(code, ids):
     def helper_body(body):
         anchor = f"    (void)nl_local_{root};\n".encode()
         assert body.count(anchor) == 1 and body.count(b"    return ") == 1
-        reads = (f'    printf("%u %u %u %u %u\\n", (unsigned)nl_local_{current}, '
-                 f'(unsigned)nl_local_{sibling}, (unsigned){target}, '
+
+        def observe_read(code, symbol, field, name):
+            if symbol:
+                return code, f"nl_local_{symbol}"
+            statement = f"    (void){field};\n".encode()
+            assert code.count(statement) == 1, (statement, code)
+            capture = f"    const uint8_t {name} = {field};\n".encode()
+            return code.replace(statement, capture), name
+
+        body, current_read = observe_read(body, current, target, "p2212_current")
+        body, sibling_read = observe_read(body, sibling, neighbor, "p2212_sibling")
+        reads = (f'    printf("%u %u %u %u %u\\n", (unsigned){current_read}, '
+                 f'(unsigned){sibling_read}, (unsigned){target}, '
                  f'(unsigned){neighbor}, p2212_changes);\n')
         return body.replace(anchor, anchor + f"    p2212_target = &{target};\n".encode()).replace(
             b"    return ", reads.encode() + b"    p2212_target = NULL;\n    return "
@@ -76,6 +87,12 @@ def positive(compiler, probe, host, sanitizer, opt, folder, source, index, value
 def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
     inputs = {path.stem: path.read_text() for path in sorted(here.glob("*.nl"))}
     bound = inputs["helper-bound-0"]
+    discard = inputs["helper-discard-0"]
+    bound_writer = "        let previous = change_mode(cell, u8(149));\n        previous\n"
+    assert discard.count(bound_writer) == 1
+    inputs["helper-discard-direct-0"] = discard.replace(
+        bound_writer, "        change_mode(cell, u8(149))\n"
+    )
     chain = bound.replace(
         "        displaced\n", "        let old = displaced;\n        // Copy the old value.\n        old\n"
     ).replace("    result\n", "    let relayed = result;\n    relayed\n")
@@ -88,6 +105,8 @@ def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
             folder.mkdir()
             index = int(name.endswith("-1"))
             oracle = ((61, 143, 211), (83, 9, 174))[index]
+            if name in ("helper-discard-0", "helper-discard-direct-0"):
+                oracle = (37, 149, 202)
             code = positive(compiler, probe, host, sanitizer, opt, folder, text, index, oracle)
             if name == "helper-bound-0":
                 target = b"_Static_assert(UINT8_MAX == 255"
@@ -122,8 +141,9 @@ def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
             ("unrelated-equal-helper", bound.replace("let result = prior",
                                                      "let result = u8(61)")),
             ("unrelated-equal-loan", bound.replace("        displaced\n", "        u8(61)\n")),
+            ("discard-equal-other", discard.replace("    displaced\n", "    u8(37)\n")),
         ):
-            assert text != bound
+            assert text not in (bound, discard)
             folder = root / name
             folder.mkdir()
             emit(compiler, folder, text, False)

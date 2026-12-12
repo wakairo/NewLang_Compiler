@@ -3177,7 +3177,17 @@ static bool v1_composed_body(const NLCheckedFragment *f, V0Program *p,
     size_t count = 0;
     for (NLCheckedNodeId id = root->first_item; id;) {
         const NLCheckedNodeView *n = nl_checked_node_view(f, id);
-        if (!n || ++count > f->count || n->kind != NL_CHECKED_BINDING)
+        if (!n || ++count > f->count)
+            return false;
+        /* A checked u8 discard uses the ordinary statement emitter and
+         * leaves the authenticated writer as the sole effect. */
+        if (n->kind == NL_CHECKED_STATEMENT && n->type == p->unit &&
+            !n->terminates && !n->result_count &&
+            v1_scalar(f, n->initializer, p)) {
+            id = n->next_item;
+            continue;
+        }
+        if (n->kind != NL_CHECKED_BINDING)
             return false;
         const NLCheckedNodeView *init = nl_checked_node_view(f, n->initializer);
         if (!init || (init->kind != NL_CHECKED_U8_LITERAL &&
