@@ -61,6 +61,7 @@ typedef struct {
     NLValueId returned_members[3];
     const NLCheckedFragment *producer_issuer;
     NLCheckedNodeId producer_node;
+    NLCheckedResult same_live_tail; /* same producer on both sealed IF edges */
     NLSymbolId pending_live;
     size_t pending_frame;
     NLValueId pending_value;
@@ -195,8 +196,6 @@ typedef struct Env {
     const NLCheckedNodeView *ptr_observation;
     const NLCheckedNodeView *producer_change;
     NLCheckedNodeId previous_item;
-    /* Whole IF result authenticated in this world. */
-    NLValueId live_tail_if_result;
     bool relay_body, transport_arm, owner_prefix;
     const struct Env *parent;
     const NLCheckedFragment *artifact;
@@ -519,7 +518,8 @@ static const char *transport_field(const Emit *e, NLTypeId type, size_t index)
     return NULL;
 }
 
-/* A checked IF result can keep moving through fresh receivers in its world.
+/* The producer package on both checked IF edges can move through fresh
+ * receivers in its issuing world before and after the IF.
  * The earlier producer forwarding profile still has its own source limits. */
 static bool transport_binding(Emit *e, Env *env, NLSymbolId symbol,
                               const NLCheckedNodeView *init, size_t temp)
@@ -527,9 +527,10 @@ static bool transport_binding(Emit *e, Env *env, NLSymbolId symbol,
     if (!init || init->result_count != 1)
         return reject(e);
     const NLCheckedResult result = init->results[0];
-    const bool checked_if_transfer =
-        env->artifact == e->producer_issuer && result.type == e->live_tail &&
-        result.value && result.value == env->live_tail_if_result;
+    const bool checked_if_transfer = env->artifact == e->producer_issuer &&
+                                     result.value &&
+                                     result.type == e->same_live_tail.type &&
+                                     result.value == e->same_live_tail.value;
     if (!checked_if_transfer && !e->owner_flow && !env->relay_body &&
         !env->transport_arm && init->kind == NL_CHECKED_IDENTIFIER) {
         const NLCheckedNodeView *prior = get(env, env->previous_item);
@@ -736,21 +737,33 @@ static bool owner_call_body(Emit *e, Env *env, NLCheckedNodeId id,
            e->owner_split->predicate && out->type == v->type && out->temp;
 }
 
+static bool same_live_tail_edges(const Env *env, NLCheckedNodeId id,
+                                 const NLCheckedNodeView *choice,
+                                 NLCheckedResult producer)
+{
+    if (!producer.value || !choice || choice->kind != NL_CHECKED_IF ||
+        choice->terminates || choice->item_count != 2 ||
+        choice->type != producer.type || choice->normal_arms != 2 ||
+        choice->result_count != 1 || choice->results[0].type != producer.type ||
+        choice->results[0].value != producer.value)
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_if_arm(env->artifact, id, i);
+        if (!arm || !nl_h_custody_normal_if_edge(env->artifact, id, i, arm,
+                                                 arm->context, producer))
+            return false;
+    }
+    return true;
+}
+
 static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
 {
     const NLCheckedNodeView *choice = get(env, id);
-    if (!e->transport_if || !choice || choice->kind != NL_CHECKED_IF ||
-        choice->terminates || choice->item_count != 2 ||
-        choice->type != e->live_tail || choice->normal_arms != 2 ||
-        choice->result_count != 1)
-        return reject(e);
-    const NLCheckedResult result = choice->results[0];
-    const NLCheckedNodeView *producer = get(env, e->producer_node);
+    const NLCheckedResult result = e->same_live_tail;
     Value condition = {0};
-    if (env->artifact != e->producer_issuer || !producer ||
-        !producer->producer.return_proved || result.type != e->live_tail ||
-        result.value != producer->producer.result || !choice->initializer ||
-        choice->initializer >= id ||
+    if (env->artifact != e->producer_issuer ||
+        !same_live_tail_edges(env, id, choice, result) ||
+        !choice->initializer || choice->initializer >= id ||
         !expr(e, env, choice->initializer, &condition) ||
         condition.type != e->boolean || !condition.temp)
         return reject(e);
@@ -762,10 +775,6 @@ static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
         const NLCheckedFragment *arm = nl_checked_if_arm(env->artifact, id, i);
         const NLCheckedNodeView *root =
             nl_checked_node_view(arm, nl_checked_root(arm));
-        if (!arm || !root ||
-            !nl_h_custody_normal_if_edge(env->artifact, id, i, arm,
-                                         arm->context, result))
-            return reject(e);
         const NLCheckedNodeView *body =
             nl_checked_node_view(arm, root->initializer);
         if (!body || body->result_count != 1 ||
@@ -784,10 +793,6 @@ static bool transport_same_if(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
             !put(e, i == 0 ? "} else {\n" : "}\n"))
             return reject(e);
     }
-    /* The arm checks above authenticate the actual common producer package.
-     * Later identifier emission checks the consumed binding and old place;
-     * consume_out checks the fresh receiver for this same value. */
-    env->live_tail_if_result = result.value;
     *out = (Value){.type = result.type, .temp = slot};
     return true;
 }
@@ -1830,7 +1835,8 @@ static bool expr(Emit *e, Env *env, NLCheckedNodeId id, Value *out)
             return reject(e);
         if (transport_type(e, env, v->type)) {
             NLSemanticPlaceView place;
-            if (!l->transported || l->transported != binding.value ||
+            if (v->result_count != 1 || v->results[0].type != v->type ||
+                !l->transported || l->transported != binding.value ||
                 l->place != binding.place ||
                 binding.availability != NL_CONSUMED ||
                 v->value_use != NL_VALUE_CONSUMED ||
@@ -3546,6 +3552,17 @@ static bool transport_producer(Emit *e, Env *env, NLCheckedNodeId id,
         e->returned_members[i] = package.fields[i];
     e->producer_issuer = env->artifact;
     e->producer_node = id;
+    /* Discover the same-original profile in the producer's sealed fragment
+     * before emitting its receivers. Each move still checks the consumed
+     * donor place and its fresh receiver in this world. */
+    if (e->transport_if)
+        for (NLCheckedNodeId site = 1;
+             site <= nl_checked_node_count(env->artifact); ++site)
+            if (same_live_tail_edges(env, site, get(env, site),
+                                     v->results[0])) {
+                e->same_live_tail = v->results[0];
+                break;
+            }
     return producer_invoke(e, v, args, donors, out);
 }
 

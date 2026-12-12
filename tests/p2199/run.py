@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -90,6 +91,35 @@ def rejected(source, output, message):
     print(source.stem, message.decode(), "stdout=0 named unchanged")
 
 
+def live_tail_entry_rebindings(text, source, root, output, exe, selected):
+    start = text.index("                    let selected = if (keep_first)")
+    end = text.index("                    let LiveTail{")
+    prefix, choice, suffix = text[:start], text[start:end], text[end:]
+    assert len(re.findall(r"\bpacket\b", choice)) == 2
+    forward = "                    let forwarded = packet;\n"
+    entry = root / f"{source.stem}-entry-rebind.nl"
+    entry.write_text(prefix + forward + re.sub(r"\bpacket\b", "forwarded", choice) + suffix)
+    native(entry, output, exe, True, selected, control=True)
+    through = root / f"{source.stem}-entry-exit-rebinds.nl"
+    through.write_text(
+        prefix + forward
+        + "                    let entry_copy = u8(73);\n"
+        "                    let second_receiver = forwarded;\n"
+        "                    let third_receiver = second_receiver;\n"
+        + re.sub(r"\bpacket\b", "third_receiver", choice)
+        + "                    let exit_copy = u8(91);\n"
+        "                    let final_receiver = selected;\n"
+        + suffix.replace("=selected;", "=final_receiver;", 1)
+    )
+    native(through, output, exe, True, selected, control=True)
+    if selected == 0:
+        reused = root / "LT-NEG-reuse-before-if.nl"
+        reused.write_text(entry.read_text().replace(
+            forward, forward + "                    let duplicate = packet;\n", 1
+        ))
+        rejected(reused, output, b"P3-USE-AFTER-CONSUME")
+
+
 with tempfile.TemporaryDirectory(prefix="p2199-") as directory:
     root = Path(directory)
     output, exe = root / "current.c", root / "native"
@@ -100,6 +130,7 @@ with tempfile.TemporaryDirectory(prefix="p2199-") as directory:
                    control=row == "LT-same")
             if row == "LT-same":
                 text = source.read_text()
+                live_tail_entry_rebindings(text, source, root, output, exe, selected)
                 destructure = "                    let LiveTail{owned_ptr,owned_allocation,owned_domain}=selected;"
                 assert text.count(destructure) == 1
                 move = "                    let forwarded = selected;\n"
