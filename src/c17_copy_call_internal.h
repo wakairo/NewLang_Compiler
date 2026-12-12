@@ -374,6 +374,23 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
     return true;
 }
 
+static bool copy_call_block(CopyCallPlan *, CopyCallFrame *,
+                            const NLCheckedNodeView *, size_t);
+
+/* A lexical scope hides its locals on exit but shares the enclosing
+ * function's Return target and exit ordinal. It produces no C value. */
+static bool copy_call_nested_block(CopyCallPlan *plan, CopyCallFrame *frame,
+                                   const NLCheckedNodeView *block, size_t depth)
+{
+    if (!plan->world_sealed || depth >= NL_SEMANTIC_MAX_DEPTH ||
+        (!block->terminates && block->type != plan->unit))
+        return false;
+    const size_t visible = plan->visible_count;
+    const bool valid = copy_call_block(plan, frame, block, depth + 1);
+    plan->visible_count = visible;
+    return valid;
+}
+
 /* An explicit Return and a terminating nested expression both end the block.
  * A normal tail is evaluated in this frame. An IF's sole-normal replay is
  * not an executable tail and is never walked as part of its parent. */
@@ -409,13 +426,8 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         if (block_item || (item->kind == NL_CHECKED_STATEMENT &&
                            value->kind == NL_CHECKED_BLOCK)) {
-            const size_t visible = plan->visible_count;
-            if (!plan->world_sealed ||
-                (!value->terminates && value->type != plan->unit) ||
-                depth >= NL_SEMANTIC_MAX_DEPTH ||
-                !copy_call_block(plan, frame, value, depth + 1))
+            if (!copy_call_nested_block(plan, frame, value, depth))
                 return false;
-            plan->visible_count = visible;
             terminates = value->terminates;
         } else if (item->kind == NL_CHECKED_RETURN) {
             if (!copy_call_return(plan, frame, item, depth))
@@ -439,9 +451,19 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
     if (seen != root->item_count)
         return false;
     if (root->tail) {
-        if (terminates || !copy_call_expression(plan, frame, root->tail, depth))
-            return false;
         const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
+        if (terminates || !tail)
+            return false;
+        if (tail->kind == NL_CHECKED_BLOCK) {
+            /* The terminating IF arm has no result to transport. Walk its
+             * actual tail through to the checked exit, just as for an item. */
+            const NLCheckedNodeView *arm = nl_checked_node_view(f, f->root);
+            return arm && arm->kind == NL_CHECKED_IF_ARM && arm->terminates &&
+                   root->terminates && tail->terminates && !frame->loan &&
+                   copy_call_nested_block(plan, frame, tail, depth);
+        }
+        if (!copy_call_expression(plan, frame, root->tail, depth))
+            return false;
         if (!tail->terminates && tail->type != root->type)
             return false;
         terminates = tail->terminates;
@@ -1193,6 +1215,16 @@ static bool copy_call_emit_return(FILE *stream, const NLCheckedFragment *f,
 static bool copy_call_emit_block(FILE *, const NLCheckedFragment *,
                                  const NLCheckedNodeView *, size_t, NLTypeId);
 
+static bool copy_call_emit_nested_block(FILE *stream,
+                                        const NLCheckedFragment *f,
+                                        const NLCheckedNodeView *block,
+                                        size_t depth, NLTypeId unit)
+{
+    return v0_indent(stream, depth) && fputs("{\n", stream) >= 0 &&
+           copy_call_emit_block(stream, f, block, depth + 1, unit) &&
+           v0_indent(stream, depth) && fputs("}\n", stream) >= 0;
+}
+
 static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
                                  const NLCheckedNodeView *block, size_t depth,
                                  NLTypeId unit)
@@ -1207,9 +1239,7 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
                                              ? item
                                              : nl_checked_node_view(f, init);
         if (value->kind == NL_CHECKED_BLOCK) {
-            if (!v0_indent(stream, depth) || fputs("{\n", stream) < 0 ||
-                !copy_call_emit_block(stream, f, value, depth + 1, unit) ||
-                !v0_indent(stream, depth) || fputs("}\n", stream) < 0)
+            if (!copy_call_emit_nested_block(stream, f, value, depth, unit))
                 return false;
         } else if (!copy_call_emit_expression(stream, f, init, depth, unit))
             return false;
@@ -1245,9 +1275,14 @@ static bool copy_call_emit_block(FILE *stream, const NLCheckedFragment *f,
                                  const NLCheckedNodeView *block, size_t depth,
                                  NLTypeId unit)
 {
-    return copy_call_emit_items(stream, f, block, depth, unit) &&
-           (!block->tail ||
-            copy_call_emit_expression(stream, f, block->tail, depth, unit));
+    if (!copy_call_emit_items(stream, f, block, depth, unit))
+        return false;
+    if (!block->tail)
+        return true;
+    const NLCheckedNodeView *tail = nl_checked_node_view(f, block->tail);
+    if (tail->kind == NL_CHECKED_BLOCK)
+        return copy_call_emit_nested_block(stream, f, tail, depth, unit);
+    return copy_call_emit_expression(stream, f, block->tail, depth, unit);
 }
 
 static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,

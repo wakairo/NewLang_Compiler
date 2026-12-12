@@ -2452,6 +2452,10 @@ include(tests/p1455/CMakeLists.txt)
         add_test(NAME p2212_writer_${case}_oom.unit COMMAND p733_driver_test oom
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2212/${case}.nl")
     endforeach()
+    add_test(NAME p2218_terminal_block_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099/then-unrendered-27.nl")
+    add_test(NAME p2218_terminal_block_oom.unit COMMAND p733_driver_test oom
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099/else-unrendered-29.nl")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
