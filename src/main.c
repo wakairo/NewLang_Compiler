@@ -6,6 +6,7 @@
 #include "checked_c_target.h"
 #include "checked_c_transport_internal.h"
 #include "copy_body_internal.h"
+#include "copy_old_result_internal.h"
 #include "division_usize_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
@@ -3128,6 +3129,34 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
                                               p)));
 }
 
+/* The writer and caller graph have already passed their existing validation.
+ * Follow the same loan and Change from either writer-tail form to the normal
+ * helper result. */
+static bool v1_composed_old_result(const NLCheckedFragment *f,
+                                   const NLCheckedNodeView *root,
+                                   const NLCopyBodyProof *writer, NLTypeId u8)
+{
+    const NLCheckedNodeId loan_id = writer->parameters.loan;
+    const NLCheckedNodeView *loan = nl_checked_node_view(f, loan_id);
+    NLSemanticScopeView scope;
+    if (f->body_count != 1 || !loan || copy_origin(f, root->tail) != loan_id ||
+        !nl_semantic_scope_view(nl_checked_context(f), loan->loan.scope,
+                                &scope) ||
+        scope.active || writer->view.event_count != 1 || !writer->first ||
+        writer->first->view.kind != NL_COPY_BODY_CHANGE ||
+        !copy_old_result(&writer->view, &writer->first->view, u8))
+        return false;
+
+    /* The sole Change lives in the writer's separate owned body. */
+    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
+        const NLCheckedKind kind = nl_checked_node_view(f, id)->kind;
+        if (kind == NL_CHECKED_REPLACE ||
+            (kind == NL_CHECKED_LOAN_HEADER && id != loan_id))
+            return false;
+    }
+    return true;
+}
+
 /* A nested write-u8 call already retains the complete CHECK-issued caller
  * graph. Borrow that snapshot before any node-array read, then require its
  * existing CURRENT validation. This admits no new proof or caller role. */
@@ -3175,9 +3204,21 @@ static bool v1_composed_body(const NLCheckedFragment *f, V0Program *p,
         root->results[0].type != p->u8)
         return false;
     size_t count = 0;
+    bool requires_old_result = false;
     for (NLCheckedNodeId id = root->first_item; id;) {
         const NLCheckedNodeView *n = nl_checked_node_view(f, id);
-        if (!n || ++count > f->count || n->kind != NL_CHECKED_BINDING)
+        if (!n || ++count > f->count)
+            return false;
+        /* A checked u8 discard uses the ordinary statement emitter and
+         * leaves the authenticated writer as the sole effect. */
+        if (n->kind == NL_CHECKED_STATEMENT && n->type == p->unit &&
+            !n->terminates && !n->result_count &&
+            v1_scalar(f, n->initializer, p)) {
+            requires_old_result = true;
+            id = n->next_item;
+            continue;
+        }
+        if (n->kind != NL_CHECKED_BINDING)
             return false;
         const NLCheckedNodeView *init = nl_checked_node_view(f, n->initializer);
         if (!init || (init->kind != NL_CHECKED_U8_LITERAL &&
@@ -3189,12 +3230,14 @@ static bool v1_composed_body(const NLCheckedFragment *f, V0Program *p,
         if (init->kind == NL_CHECKED_LOAN_HEADER) {
             const NLCheckedNodeView *loan_body =
                 nl_checked_node_view(f, init->initializer);
-            const NLCheckedNodeView *call =
-                loan_body ? nl_checked_node_view(f, loan_body->tail) : NULL;
+            const NLCheckedNodeId producer =
+                loan_body ? copy_origin(f, loan_body->tail) : 0;
+            const NLCheckedNodeView *call = nl_checked_node_view(f, producer);
             if (!init->field.present || init->loan.access != NL_ACCESS_WRITE ||
                 init->type != p->u8 || init->result_count != 1 || !call ||
                 call->kind != NL_CHECKED_REGISTERED_CALL)
                 return false;
+            requires_old_result |= producer != loan_body->tail;
         }
         if (!v0_validate_node(f, id, p))
             return false;
@@ -3202,7 +3245,9 @@ static bool v1_composed_body(const NLCheckedFragment *f, V0Program *p,
     }
     const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
     if (count != root->item_count || !tail || !v1_scalar(f, root->tail, p) ||
-        root->results[0].value != tail->results[0].value)
+        root->results[0].value != tail->results[0].value ||
+        (requires_old_result &&
+         !v1_composed_old_result(f, root, anchor, p->u8)))
         return false;
     *result = root->tail;
     return true;
