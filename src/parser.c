@@ -298,6 +298,19 @@ unsupported:
 
 static NLSyntaxNode *nominal_type_list(NLParser *parser, bool formals);
 
+static NLSyntaxNode *type_application(NLParser *parser, NLSourceSpan name,
+                                      const NLSyntaxNode *arguments)
+{
+    if (!arguments)
+        return NULL;
+    NLSyntaxNode *result = node(parser, NL_SYNTAX_TYPE_APPLICATION, name);
+    if (result) {
+        result->view.data.aggregate.type_name = name;
+        result->view.data.aggregate.type_arguments = arguments;
+    }
+    return result;
+}
+
 static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
 {
     if (!enter(parser)) {
@@ -332,6 +345,7 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
     const bool is_array =
         NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE && word(parser, "Array");
     const bool is_option = word(parser, "Option");
+    const bool is_result = word(parser, "Result");
     const bool is_ptr = word(parser, "ptr");
     const bool is_ref = word(parser, "ref");
     consume(parser);
@@ -346,16 +360,10 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
         result = option_ptr(parser, name_span);
         goto done;
     }
-    if (nominal_position && !is_exclusive && !is_ptr && !is_ref &&
-        punct(parser, '<')) {
+    if ((nominal_position || is_result) && !is_exclusive && !is_ptr &&
+        !is_ref && punct(parser, '<')) {
         const NLSyntaxNode *arguments = nominal_type_list(parser, false);
-        if (arguments != NULL) {
-            result = node(parser, NL_SYNTAX_TYPE_APPLICATION, name_span);
-            if (result != NULL) {
-                result->view.data.aggregate.type_name = name_span;
-                result->view.data.aggregate.type_arguments = arguments;
-            }
-        }
+        result = type_application(parser, name_span, arguments);
         goto done;
     }
     if (!is_ptr && !is_ref && punct(parser, '<')) {
@@ -1163,12 +1171,12 @@ static NLSyntaxNode *allocated_call(NLParser *parser, NLSourceSpan name,
     return result;
 }
 
-/* After a name, look for a complete type argument list followed by {. A
+/* After a name, look for a type argument list followed by { or Result's ::. A
  * comparison keeps the existing expression path, including comparisons in
  * an IF condition. Retained-body parsing uses the same token lookahead. */
-static bool applied_constructor(NLParser *parser)
+static bool applied_constructor(NLParser *parser, bool result_type)
 {
-    if (parser->match_scrutinee || !punct(parser, '<'))
+    if (!punct(parser, '<') || (parser->match_scrutinee && !result_type))
         return false;
     NLLexer look = parser->lexer;
     NLToken token;
@@ -1186,11 +1194,14 @@ static bool applied_constructor(NLParser *parser)
                 return false;
             break;
         case '>':
-            if (--depth == 0)
-                return nl_lexer_next(&look, &token) == NL_LEX_TOKEN &&
-                       token.kind == NL_TOKEN_PUNCTUATION &&
-                       nl_source_view(parser->source, token.span, &spelling) &&
-                       spelling.bytes[0] == '{';
+            if (--depth == 0) {
+                if (nl_lexer_next(&look, &token) != NL_LEX_TOKEN ||
+                    token.kind != NL_TOKEN_PUNCTUATION ||
+                    !nl_source_view(parser->source, token.span, &spelling))
+                    return false;
+                return (spelling.bytes[0] == '{' && !parser->match_scrutinee) ||
+                       (result_type && spelling.bytes[0] == ':');
+            }
             break;
         case ',':
             break;
@@ -1302,6 +1313,7 @@ ordinary_name:
     }
     const bool exact_array = !ordinary_unchecked && word(parser, "Array");
     const bool exact_option = !ordinary_unchecked && word(parser, "Option");
+    const bool exact_result = !ordinary_unchecked && word(parser, "Result");
     const bool u8_literal = !ordinary_unchecked && word(parser, "u8");
     const bool usize_literal = !ordinary_unchecked && word(parser, "usize");
     const bool read_loan = !ordinary_unchecked && word(parser, "loan_read");
@@ -1318,7 +1330,7 @@ ordinary_name:
         ordinary_unchecked ? unchecked_name : parser->token.span;
     if (!ordinary_unchecked)
         consume(parser);
-    const bool applied = applied_constructor(parser);
+    const bool applied = applied_constructor(parser, exact_result);
     if (exact_array && !applied && punct(parser, '<')) {
         parser->array4_initializer = true;
         NLSyntaxNode *t = array4_type(parser, name);
@@ -1408,6 +1420,11 @@ ordinary_name:
         result->view.data.field_designator.base = name;
         result->view.data.field_designator.field = field->view.data.name;
     } else if (punct(parser, ':')) {
+        if (type_arguments) {
+            option_type = type_application(parser, name, type_arguments);
+            if (!option_type)
+                goto done;
+        }
         const size_t first_end = parser->token.span.end_byte;
         consume(parser);
         if (!punct(parser, ':') || parser->token.span.start_byte != first_end) {
@@ -2104,6 +2121,12 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     if (!families)
         for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next)
             if (n->view.kind == NL_SYNTAX_TYPE_APPLICATION) {
+                NLSourceView name;
+                if (nl_source_view(parser->source,
+                                   n->view.data.aggregate.type_name, &name) &&
+                    name.length == sizeof("Result") - 1 &&
+                    memcmp(name.bytes, "Result", name.length) == 0)
+                    continue;
                 fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, n->view.span,
                      "P2-SYNTAX-UNSUPPORTED",
                      "explicit application needs a declared nominal family");

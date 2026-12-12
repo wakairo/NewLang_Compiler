@@ -33,6 +33,7 @@ static bool same_types(const NLSemanticContext *issued,
             x.variant_count > NL_SEMANTIC_MAX_VARIANTS ||
             a->incomplete != b->incomplete ||
             a->recursive_header != b->recursive_header ||
+            a->ordinary_result != b->ordinary_result ||
             a->option_target != b->option_target ||
             a->allocated_target != b->allocated_target ||
             a->one_backing_target != b->one_backing_target ||

@@ -50,7 +50,7 @@ typedef struct {
     char *name;
     const NLNominalFamily *nominal_family; /* borrowed from owning context */
     NLTypeId nominal_argument;
-    bool incomplete, recursive_header;
+    bool incomplete, recursive_header, ordinary_result;
     NLTypeId allocated_target, one_backing_target,
         live_tail_target; /* closed allocation/result registry */
     NLTypeId
@@ -401,6 +401,10 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *, NLPlaceId);
 void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
+bool nl_ordinary_result_type(const NLSemanticContext *, NLTypeId);
+bool nl_sum_unknown_result(const NLSemanticContext *, NLSemanticValueView);
+NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *, NLTypeId,
+                                          NLTypeId, NLTypeId *);
 
 void nl_raw_dispose(NLSemanticContext *);
 NLCheckStatus nl_raw_clone(const NLSemanticContext *, NLSemanticContext *);
