@@ -1187,8 +1187,10 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
         return NL_CHECK_SEMANTIC_ERROR;
     const bool relay =
         body && nl_transport_relay_signature(c, parameters, count, result);
+    const bool choice =
+        body && nl_owner_choice_signature(c, parameters, count, result);
     if (c->types[result - 1].view.field_count != 0 &&
-        c->types[result - 1].live_tail_target == 0 && !relay &&
+        c->types[result - 1].live_tail_target == 0 && !relay && !choice &&
         (!body || !nl_ordinary_copy_product_type(c, result))) {
         return NL_CHECK_SEMANTIC_UNSUPPORTED; /* no opaque aggregate result mint
                                                */

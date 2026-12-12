@@ -157,6 +157,8 @@ negatives = [
          "LiveTail", False, True), 3),
     ("fence", "relay-extra-statement", add_relay(packet_suffix(retained, 1, relay=True),
          "LiveTail", False, False).replace("{ operand }", "{ unit; operand }"), 3),
+    ("fence", "lexical-copy-between", packet_suffix(retained, 1, relay=False).replace(
+         "let receiver_0 = packet;", "let independent = u8(73);\nlet receiver_0 = packet;", 1), 4),
     ("fence", "combined-site", add_relay(backing_prefix(packet_suffix(retained, 1, False),
          "head", 1), "OneBacking", False, False), 4),
 ]

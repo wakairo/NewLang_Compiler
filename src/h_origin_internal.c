@@ -62,6 +62,8 @@ typedef struct CustodyParent {
     const NLFunctionBody *issued_body_owner;
     size_t issued_node_count, issued_node_capacity;
     NLCheckedNodeId issued_root;
+    NLCheckedNodeId owner_if;
+    NLOwnerReplay owner_replay;
     NLSymbolId exact_formal_base; /* checked at BODY entry before any Change */
     bool nodes_sealed;
     unsigned char *issued_state; /* same result receipt, CHECK-issued bytes */
@@ -164,7 +166,8 @@ NLCheckStatus nl_h_custody_reserve(NLCheckedFragment *parent,
         !custody_parent(parent->h_origin, child) ||
         (role == NL_CUSTODY_ARM && slot != p->arm_count) ||
         (role == NL_CUSTODY_BODY && slot != p->body_count) ||
-        (role == NL_CUSTODY_CONTINUATION && slot >= 2))
+        (role == NL_CUSTODY_CONTINUATION && slot >= 2) ||
+        (role == NL_CUSTODY_OWNER_ALTERNATE && (site || slot)))
         return NL_CHECK_INTERNAL_ERROR;
     for (CustodyEdge *e = p->edges; e; e = e->next)
         if (e->child == child || (e->role == role && e->slot == slot))
@@ -218,12 +221,49 @@ void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
                 p->bodies[slot] = child;
                 p->calls[slot] = e->site;
                 parent->body_count = ++p->body_count;
-            } else {
+            } else if (role == NL_CUSTODY_CONTINUATION) {
                 parent->custody_continuations[slot] = child;
             }
             e->state = COMMITTED;
             return;
         }
+}
+
+NLCheckStatus nl_h_owner_select(NLCheckedFragment *f, NLCheckedNodeId id,
+                                NLOwnerReplay replay)
+{
+    CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
+    if (!p || p->nodes_sealed || p->owner_if || !id || replay.arm >= 2)
+        return NL_CHECK_INTERNAL_ERROR;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *body = nl_checked_node_view(f, replay.body);
+    if (!node || node->kind != NL_CHECKED_IF || node->tail || !body ||
+        body->kind != NL_CHECKED_BLOCK || !nl_checked_if_arm(f, id, 0) ||
+        !nl_checked_if_arm(f, id, 1))
+        return NL_CHECK_INTERNAL_ERROR;
+    p->owner_if = id;
+    p->owner_replay = replay;
+    return NL_CHECK_OK;
+}
+
+bool nl_h_owner_replay(const NLCheckedFragment *f, NLCheckedNodeId id,
+                       NLOwnerReplay *out)
+{
+    const CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
+    if (!p || !id || p->owner_if != id)
+        return false;
+    if (out)
+        *out = p->owner_replay;
+    return true;
+}
+
+const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *f)
+{
+    const CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
+    for (const CustodyEdge *e = p ? p->edges : NULL; e; e = e->next)
+        if (e->role == NL_CUSTODY_OWNER_ALTERNATE && e->state == COMMITTED)
+            return e->child;
+    return NULL;
 }
 static bool issued_nodes_valid(const CustodyParent *p)
 {
@@ -569,11 +609,15 @@ static bool validate_custody(const NLCheckedFragment *root, bool observation,
                     (!observation && !call_nodes_valid(f, e)))
                     return false;
                 ++bodies;
-            } else {
+            } else if (e->role == NL_CUSTODY_CONTINUATION) {
                 if (e->slot >= 2 || continuation[e->slot] ||
                     f->custody_continuations[e->slot] != e->child)
                     return false;
                 continuation[e->slot] = true;
+            } else if (e->role != NL_CUSTODY_OWNER_ALTERNATE || e->slot ||
+                       e->site || e->world == p->world ||
+                       e->child->source != f->source) {
+                return false;
             }
             if (e->child->context != e->world)
                 return false;

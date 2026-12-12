@@ -8,7 +8,8 @@
 typedef enum {
     NL_CUSTODY_ARM,
     NL_CUSTODY_BODY,
-    NL_CUSTODY_CONTINUATION
+    NL_CUSTODY_CONTINUATION,
+    NL_CUSTODY_OWNER_ALTERNATE
 } NLCustodyRole;
 NLCheckStatus nl_h_custody_attach(NLCheckedFragment *parent,
                                   NLCheckedFragment *child);
@@ -17,6 +18,19 @@ NLCheckStatus nl_h_custody_reserve(NLCheckedFragment *parent,
                                    NLCheckedNodeId site, size_t slot);
 void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
                          NLCustodyRole role, size_t slot);
+/* Two CHECK replays of one issued allocation success. The alternate owns a
+ * distinct world and borrows the already issued original grants. */
+const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);
+typedef struct {
+    size_t arm;
+    NLCheckedNodeId body;
+} NLOwnerReplay;
+/* The original IF owns its actual edges. C17 follows this private replay
+ * within the individual caller world. */
+NLCheckStatus nl_h_owner_select(NLCheckedFragment *, NLCheckedNodeId,
+                                NLOwnerReplay);
+bool nl_h_owner_replay(const NLCheckedFragment *, NLCheckedNodeId,
+                       NLOwnerReplay *);
 /* CHECK-only result lineage. Seal records the actual call plus its complete
  * owned callee subtree before publication. Validation authenticates those
  * issued bytes; it never mints a value, owner, or source permission. A ptr IF
