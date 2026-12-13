@@ -20,6 +20,7 @@ typedef struct {
     size_t count, entry_function;
     NLTypeId unit, u8, u16, byte, usize, boolean;
     bool uses_usize, uses_product, uses_result, uses_bool_layout, world_sealed;
+    bool scoped_field_write;
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -288,11 +289,12 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
                                  &after) &&
                copy_call_same_package(c, original, node->results[0].value, 0);
     NLSemanticPlaceView root, declared_root;
-    if (plan->world_sealed && copy_call_written(owner, symbol) &&
+    if (plan->scoped_field_write && plan->world_sealed &&
         copy_call_scalar_local(c, symbol, node->type, &root) &&
         copy_call_scalar_local(owner->context, symbol, node->type,
                                &declared_root) &&
-        root.incarnation == declared_root.incarnation)
+        root.incarnation == declared_root.incarnation &&
+        copy_call_written(owner, symbol))
         /* The sealed Copy belongs to this read, possibly before a later
          * write. The final binding's number is not its value at that point. */
         return copy_call_scalar_value(f, node, &after);
@@ -325,7 +327,7 @@ static bool copy_call_receive(CopyCallPlan *plan, const CopyCallFrame *frame,
     if (!binding->hidden || binding->view.type != type ||
         (binding->view.value != value &&
          ((!nl_ordinary_copy_product_type(f->context, type) &&
-           (!plan->world_sealed ||
+           (!plan->scoped_field_write || !plan->world_sealed ||
             !copy_call_scalar_local(f->context, symbol, type, &root))) ||
           !copy_call_written(f, symbol))) ||
         copy_call_visible(plan, frame, symbol) ||
@@ -1063,12 +1065,15 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         plan->uses_product = true;
     } else {
+        /* This compatibility path composes with the existing scoped field
+         * Change profile, which is selected for the whole checked entry. */
         const NLCheckedFragment *owner =
             copy_call_visible(plan, frame, loan->source);
         const NLCheckedNodeView *tail = nl_checked_node_view(f, body->tail);
         NLSemanticBindingView binding, declared;
         NLSemanticPlaceView root;
-        if (!owner || !loan->prevent_lifetime_end || scope.parent ||
+        if (!plan->scoped_field_write || !owner ||
+            !loan->prevent_lifetime_end || scope.parent ||
             scope.parent_authority ||
             !nl_semantic_binding_view(f->context, loan->source, &binding) ||
             !nl_semantic_binding_view(owner->context, loan->source,

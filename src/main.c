@@ -6639,6 +6639,7 @@ static int compile_v0_to(const char *path, bool check_only,
         const bool ordinary_values =
             !profile.dedicated && !profile.selection &&
             (profile.product_value || !profile.scalar_operation);
+        copy_calls.scoped_field_write = profile.scoped_write;
         if (ordinary_control || ordinary_values)
             admission = copy_call_prepare(&copy_calls, entry, evidence,
                                           ordinary_control);
