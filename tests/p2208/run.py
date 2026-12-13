@@ -119,18 +119,8 @@ def main(compiler, probe, rollback, host, sanitizer, opt="-O2"):
             checked = invoke(rollback, "reject", folder / "input.nl")
             assert checked.returncode == 0 and b"rollback=PASS artifact=NULL" in checked.stdout, checked
             print(name, diagnostic, checked.stdout.decode().strip(), "no-clobber=PASS")
-        for name, text in (
-            ("replace-bound-control", texts["replace-bound-control"]),
-            ("unrelated-equal-caller-value",
-             bound.replace("\n        prior\n", "\n        let unrelated = u8(39);\n        unrelated\n")),
-            ("unrelated-equal-writer-result",
-             bound.replace("    replace(target, next)\n", "    let prior = replace(target, next);\n    u8(39)\n")),
-        ):
-            assert text != bound
-            folder = root / name
-            folder.mkdir()
-            emit(compiler, folder, text, False)
-            print(name, "V1-BACKEND-UNSUPPORTED no-clobber=PASS")
+        # Trial 18 observes the bound direct replace and the independent
+        # Copy results on the shared lowering (tests/p2227).
 
 
 if __name__ == "__main__":

@@ -1680,7 +1680,7 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1146_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)
     endforeach()
     add_test(NAME p1146_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/native_current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1146_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1146-native")
@@ -2456,6 +2456,14 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099/then-unrendered-27.nl")
     add_test(NAME p2218_terminal_block_oom.unit COMMAND p733_driver_test oom
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099/else-unrendered-29.nl")
+    add_executable(p2227_observe tests/p2227/observe.c)
+    target_link_libraries(p2227_observe PRIVATE newlang_semantic newlang_parser)
+    add_test(NAME p2227_route7.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2227/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2227_direct_bound_oom.unit COMMAND p733_driver_test oom
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/replace-bound-control.nl")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
@@ -2836,6 +2844,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2175_ordinary_if_edges.integration
         p2177_frozen_if_native.integration p2177_stdout_oom.unit
         PROPERTIES TIMEOUT 480)
+    set_tests_properties(p2227_route7.integration PROPERTIES TIMEOUT 240)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host
     # ASan checks thousands of independent retries. Keep every location and

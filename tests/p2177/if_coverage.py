@@ -123,6 +123,10 @@ ROWS = {
         "comparison-separate-value": decoder_finish(39),
         "registered-named-displaced": decoder_finish(),
         "registered-separate-value": decoder_finish(39),
+        **{f"{kind}-{form}": decoder_finish()
+           for kind in ("registered", "comparison")
+           for form in ("incoming-block", "loan-binding-block",
+                        "arm-binding-block", "arm-result-block")},
         "unit-guard-registered": decoder_leave(),
         "unit-guard-inline": decoder_leave(),
     },
@@ -131,6 +135,7 @@ ROWS = {
         "two-reads": parcel_finish(),
         "read-inside-loan": parcel_finish(),
         "read-after-loan": parcel_finish(),
+        "read-through-block": parcel_finish(),
         "two-writes": parcel_finish(old=132, changes=2),
         "terminal-tail": parcel_finish(),
         "unit-outer-write": parcel_finish(),

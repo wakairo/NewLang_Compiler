@@ -3,9 +3,15 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
+
+
+observation = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                 / "support/c17_native_observation.py"))
+record_declaration, store_from = (observation[k] for k in ("record_declaration", "store_from"))
 
 
 def run(args):
@@ -37,7 +43,8 @@ def observe(compiler, probe, cc, sanitizer, source, manifest, comparison):
         found = list(re.finditer(pattern, text))
         require(len(found) == 1, ('expected one generated operation', pattern, len(found)))
         return found[0]
-    ctor = one(rf'nl_type_{e["nominal"]} {root} = \{{[^}}]+\}};')
+    ctor = one(record_declaration(e["root_symbol"]))
+    require(ctor[0].startswith(f'nl_type_{e["nominal"]} '), ctor[0])
     saved = one(rf'const uint8_t {reads[0]} = {root}\.f0;')
     pointers, captures, writes, returns, bindings = [], [], [], [], []
     for i, field in enumerate([1, 0]):
@@ -46,7 +53,7 @@ def observe(compiler, probe, cc, sanitizer, source, manifest, comparison):
         # source binding/ref mapping, never a guessed address or injected value.
         captures.append(one(rf'const uint8_t (\w+) = \*{refs[i]};'))
         input_name = reads[0] if i == 0 else olds[0]
-        writes.append(one(rf'\*{refs[i]} = {input_name};'))
+        writes.append(store_from(text, refs[i], input_name))
         bindings.append(one(rf'const uint8_t {olds[i]} = (\w+);'))
         returns.append(one(rf'{bindings[i][1]} = {captures[i][1]};'))
     positions = [ctor.start(), saved.start()]

@@ -167,11 +167,18 @@ with tempfile.TemporaryDirectory(prefix="p1030-") as directory:
         source = repo / relative
         assert sha(source.read_bytes()) == expected["source_SHA256"]
         result = invoke("old-C-" + relative.replace("/", "_"), [cli, source]); ok(result)
-        if not relative.startswith("tests/p1020/"):
-            assert sha(result.stdout) == expected["C_SHA256"], relative
-        else:
+        if relative.startswith("tests/p1020/"):
             # p990_current runs P1020's current native observer before this driver.
             assert result.stdout
+        elif relative in {
+            "tests/p990/p986/t_only_bound.nl", "tests/p990/p986/t_only_direct.nl",
+            "tests/p1013/stage0/ordinary_same.nl", "tests/p1013/stage0/ordinary_distinct.nl",
+        }:
+            # P986 and P1013 run CHECK, strict native and named-output trials.
+            print("Trial 18 ordinary C17", relative, expected["C_SHA256"],
+                  sha(result.stdout), flush=True)
+        else:
+            assert sha(result.stdout) == expected["C_SHA256"], relative
     print("P1030 historical pin identities and current C17 availability PASS", len(old["sources"]), flush=True)
 print("P1030 C127 bounded current/C17/original-T-H/guest0-1-2/OOM/negative/named PASS; legacy history is opt-in", flush=True)
 

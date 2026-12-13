@@ -11,7 +11,7 @@
 
 typedef struct {
     bool selection, predicate_call, scalar_operation, product_value,
-        result_value, dedicated;
+        result_value, scoped_write, dedicated;
 } NLOrdinaryControlProfile;
 
 /* Describe the producer's operation. Its source owner, activation and
@@ -56,6 +56,11 @@ static inline NLCheckStatus nl_control_profile_tree(
             result_match || nl_ordinary_result_type(world, node->type);
         profile->predicate_call |=
             predicate_body && nl_checked_usize_comparison_kind(node->kind);
+        profile->scoped_write |=
+            node->kind == NL_CHECKED_LOAN_HEADER &&
+            node->loan.access == NL_ACCESS_WRITE && node->loan.implicit_local &&
+            node->field.present &&
+            nl_ordinary_copy_product_type(world, node->field.nominal);
         profile->dedicated |=
             node->kind == NL_CHECKED_LOOP ||
             (node->kind == NL_CHECKED_MATCH && !result_match) ||
@@ -111,7 +116,8 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
-    return !p.dedicated && (p.selection || p.predicate_call || p.result_value);
+    return !p.dedicated && (p.selection || p.predicate_call || p.result_value ||
+                            p.scoped_write);
 }
 
 #endif

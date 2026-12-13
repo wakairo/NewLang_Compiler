@@ -9,6 +9,11 @@ import sys
 import tempfile
 
 
+observation = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                 / "support/c17_native_observation.py"))
+record_declaration, store_from = (observation[k] for k in ("record_declaration", "store_from"))
+
+
 def run(args):
     return subprocess.run(list(map(str, args)), capture_output=True)
 
@@ -38,7 +43,7 @@ def passive(text, evidence, oracle):
          [3, 4] if oracle['caller_index'] == 0 else [4, 3]),
     ]:
         root = f'nl_local_{symbol}'
-        ctor = find(rf'(?:const )?nl_type_\d+ {root} = \{{[^;]+;')
+        ctor = find(record_declaration(symbol))
         extra = ''.join(f'\n    const volatile uint8_t *const obs_{label}_{i} = &{root}.f{i};'
                         for i in range(2))
         extra += f'\n    if ({state("obs_" + label, initial)}) abort();'
@@ -53,9 +58,10 @@ def passive(text, evidence, oracle):
                 e['child_fact'] != e['child_post'], 'actual Change/Reset')
         ref = f'nl_local_{e["ref"]}'
         capture = find(rf'const uint8_t nl_replace_old_{e["node"]} = \*{ref};')
-        store = find(rf'\*{ref} = ([^;]+);')
         if e['incoming_symbol']:
-            require(store[1] == f'nl_local_{e["incoming_symbol"]}', 'old Copy forwarding')
+            store = store_from(text, ref, f'nl_local_{e["incoming_symbol"]}')
+        else:
+            store = store_from(text, ref, str(new))
         after(capture, f'\n        if ({ref} != obs_body_{index} || '
               f'nl_replace_old_{e["node"]} != {old} || {state("obs_body", current)}) abort();')
         current[index] = new
@@ -67,7 +73,7 @@ def passive(text, evidence, oracle):
     ref = f'nl_local_{evidence["caller_ref"]}'
     old_name = f'nl_replace_old_{evidence["caller_change"]}'
     capture = find(rf'const uint8_t {old_name} = \*{ref};')
-    store = find(rf'\*{ref} = nl_local_{evidence["caller_incoming"]};')
+    store = store_from(text, ref, f'nl_local_{evidence["caller_incoming"]}')
     before = [3, 4] if index == 0 else [4, 3]
     final = list(before)
     final[index] = oracle['returned']

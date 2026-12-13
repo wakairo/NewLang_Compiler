@@ -1327,6 +1327,7 @@ ordinary_name:
     const bool exact_option = !ordinary_unchecked && word(parser, "Option");
     const bool exact_result = !ordinary_unchecked && word(parser, "Result");
     const bool u8_literal = !ordinary_unchecked && word(parser, "u8");
+    const bool u16_literal = !ordinary_unchecked && word(parser, "u16");
     const bool usize_literal = !ordinary_unchecked && word(parser, "usize");
     const bool read_loan = !ordinary_unchecked && word(parser, "loan_read");
     const bool ending_loan =
@@ -1551,16 +1552,19 @@ ordinary_name:
         /* Recognize only the authorized positive-DIGITS profile. Other
          * operands keep the existing call path; negative spelling is Deferred.
          */
-        if ((u8_literal || usize_literal) && peek(parser) &&
+        if ((u8_literal || u16_literal || usize_literal) && peek(parser) &&
             parser->token.kind == NL_TOKEN_DIGITS) {
             result = node(parser,
-                          u8_literal ? NL_SYNTAX_U8_LITERAL
-                                     : NL_SYNTAX_USIZE_LITERAL,
+                          u8_literal    ? NL_SYNTAX_U8_LITERAL
+                          : u16_literal ? NL_SYNTAX_U16_LITERAL
+                                        : NL_SYNTAX_USIZE_LITERAL,
                           name);
             if (result == NULL)
                 goto done;
             if (u8_literal)
                 result->view.data.u8_digits = parser->token.span;
+            else if (u16_literal)
+                result->view.data.u16_digits = parser->token.span;
             else
                 result->view.data.usize_digits = parser->token.span;
             consume(parser);
@@ -1568,8 +1572,9 @@ ordinary_name:
                 goto done;
             const size_t end = parser->token.span.end_byte;
             if (!expect_punct(parser, ')',
-                              u8_literal ? "V1-U8-LITERAL-END"
-                                         : "USIZE-LITERAL-END",
+                              u8_literal    ? "V1-U8-LITERAL-END"
+                              : u16_literal ? "U16-LITERAL-END"
+                                            : "USIZE-LITERAL-END",
                               "expected ) after typed decimal payload"))
                 goto done;
             result->view.span.end_byte = end;

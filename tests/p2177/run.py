@@ -243,11 +243,11 @@ def legacy(folder, compiler, host, sanitizer):
     code = emit(compiler, folder, text, True)
     native(folder, host, sanitizer, code, "plain")
     fields = re.findall(rb"^    const uint8_t (nl_local_\d+) = nl_local_\d+\.f[01];$", code, re.M)
-    assert len(fields) == 2 and code.count(b"    (void)0;\n}") == 1
+    assert len(fields) == 2
     observation = (b'    printf("%u,%u\\n", (unsigned)' + fields[0]
                    + b", (unsigned)" + fields[1] + b");\n")
-    instrumented = b"#include <stdio.h>\n" + code.replace(
-        b"    (void)0;\n}", observation + b"    (void)0;\n}")
+    end = runpy.run_path(str(TESTS / "support/c17_native_observation.py"))["unit_exit"](code)
+    instrumented = b"#include <stdio.h>\n" + code[:end] + observation + code[end:]
     native(folder, host, sanitizer, instrumented, "observed", b"71,13\n")
 
 

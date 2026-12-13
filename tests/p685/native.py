@@ -9,6 +9,11 @@ import sys
 import tempfile
 
 
+observation = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                 / "support/c17_native_observation.py"))
+record_declaration, store_from = (observation[k] for k in ("record_declaration", "store_from"))
+
+
 def run(args):
     return subprocess.run(list(map(str, args)), capture_output=True)
 
@@ -29,12 +34,12 @@ def passive(text, e, oracle):
     old = f'nl_local_{e["old_symbol"]}'
     call = f'nl_call_{e["call"]}'
     idx = e['field_index']
-    ctor = one(rf'nl_type_\d+ {root} = \{{[^;]+;')
+    ctor = one(record_declaration(e["root_symbol"]))
     actual_call = one(rf'const uint8_t {call} = nl_fn_{e["function"]}\(\);')
     receiver = one(rf'const uint8_t {incoming} = {call};')
     pointer = one(rf'uint8_t \*const {ref} = &{root}\.f{idx};')
     capture = one(rf'const uint8_t (\w+) = \*{ref};')
-    store = one(rf'\*{ref} = {incoming};')
+    store = store_from(text, ref, incoming)
     prior = one(rf'const uint8_t {old} = (\w+);')
     forwarded = one(rf'{prior[1]} = {capture[1]};')
     reads = [one(rf'const uint8_t nl_local_{sym} = {root}\.f{field};')
@@ -95,9 +100,11 @@ def exercise(compiler, probe, cc, sanitizer, folder):
         text = emit.stdout.decode()
         observed = passive(text, e, oracle)
         # Reject equal-valued textual substitutions: provenance is not equality.
+        ref = f'nl_local_{e["ref_symbol"]}'
+        store = store_from(text, ref, f'nl_local_{e["incoming_symbol"]}')
         for mutant in [text.replace(f'nl_fn_{e["function"]}();', str(oracle['value'])+';', 1),
-                       text.replace(f'*nl_local_{e["ref_symbol"]} = nl_local_{e["incoming_symbol"]};',
-                                    f'*nl_local_{e["ref_symbol"]} = {oracle["value"]};', 1)]:
+                       text[:store.start(1)] + str(oracle["value"]) + text[store.end(1):]]:
+            assert mutant != text
             try:
                 passive(mutant, e, oracle)
             except AssertionError:

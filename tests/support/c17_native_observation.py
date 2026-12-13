@@ -27,6 +27,52 @@ def call_operand(code, operand):
     return operand
 
 
+def store_from(code, ref, source):
+    """Locate the single observed store and follow its evaluated operand."""
+    stores = list(re.finditer(rf"^ +\*{ref} = ([^;\n]+);$", code, re.M))
+    assert len(stores) == 1, (ref, stores)
+    store = stores[0]
+    assert call_operand(code[:store.start()], store[1]) == source, (ref, store[1], source)
+    return store
+
+
+def unit_exit(code):
+    """Find the outer unit body exit in either spelling."""
+    ends = list(re.finditer(rb"^    (?:\(void\)0|return);\n\}", code, re.M))
+    assert len(ends) == 1, ends
+    return ends[0].start()
+
+
+def observe_record_writes(code, initial, changes):
+    """Watch the live two-field record at each direct replace."""
+    text = code.decode()
+    [record] = re.finditer(record_declaration(r"(\d+)"), text)
+    root = f"nl_local_{record[1]}"
+    stores = list(re.finditer(r"^ +\*(nl_local_\d+) = [^;\n]+;$", text, re.M))
+    assert len(stores) == len(changes)
+    current = list(initial)
+
+    def state():
+        return " || ".join(f"{root}.f{i} != {value}" for i, value in enumerate(current))
+
+    edits = {record.end(): f"\n    if ({state()}) abort();"}
+    start = record.end()
+    for store, (index, value) in zip(stores, changes, strict=True):
+        pointer = store[1]
+        prefix = text[start:store.start()]
+        [read] = re.findall(rf"\b(nl_replace_old_\d+) = \*{pointer};", prefix)
+        assert f"{pointer} = &{root}.f{index};" in prefix
+        edits[store.start()] = (
+            f"        if ({pointer} != &{root}.f{index} || "
+            f"{read} != {current[index]} || {state()}) abort();\n")
+        current[index] = value
+        edits[store.end()] = f"\n        if ({state()}) abort();"
+        start = store.end()
+    for at, check in sorted(edits.items(), reverse=True):
+        text = text[:at] + check + text[at:]
+    return ("#include <stdlib.h>\n" + text).encode()
+
+
 def source_expression(code, operand):
     """Follow value aliases up to the operation that supplies the use."""
     seen = set()

@@ -7,9 +7,17 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
+
+
+observation = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                 / "support/c17_native_observation.py"))
+record_declaration, store_from, call_operand, unit_exit, CALL_OPERAND = (
+    observation[k] for k in ("record_declaration", "store_from", "call_operand",
+                             "unit_exit", "CALL_OPERAND"))
 
 
 def run(args):
@@ -52,7 +60,7 @@ def passive(text, evidence, oracle):
                            for symbol, pair in values.items() for i, v in enumerate(pair))
 
     for symbol, pair in initial.items():
-        ctor = find(rf'(?:const )?nl_type_\d+ nl_local_{symbol} = \{{[^;]+;')
+        ctor = find(record_declaration(symbol))
         extra = ''.join(f'\n    obs_{symbol}_{i} = &nl_local_{symbol}.f{i};' for i in range(2))
         extra += '\n    if (' + ' || '.join(f'*obs_{symbol}_{i} != {v}' for i, v in enumerate(pair)) + ') abort();'
         after(ctor, extra)
@@ -60,7 +68,7 @@ def passive(text, evidence, oracle):
     ref = f'nl_local_{representative["ref_formal"]}'
     value = f'nl_local_{representative["value_formal"]}'
     function = representative['function']
-    entry = find(rf'static uint8_t nl_fn_{function}\(uint8_t \*{ref}, uint8_t {value}\)\n\{{')
+    entry = find(rf'static uint8_t nl_fn_{function}\(uint8_t \*(?:const )?{ref}, (?:const )?uint8_t {value}\)\n\{{')
     entry_checks = []
     capture_checks = []
     store_checks = []
@@ -79,29 +87,33 @@ def passive(text, evidence, oracle):
                               f'nl_replace_old_{change_id} != {step["old"]}) abort();')
         before[symbol] = list(step['post'])
         store_checks.append(f'if (obs_calls == {index+1} && ({state(before)})) abort();')
-        actual = find(rf'const uint8_t nl_call_{call["call"]} = nl_fn_{function}\(nl_local_{call["caller_ref"]}, [^;]+;')
+        actual = find(rf'const uint8_t nl_call_{call["call"]} = nl_fn_{function}\(({CALL_OPERAND}), ([^;)]+)\);')
+        require(call_operand(text[:actual.start()], actual[1]) ==
+                f'nl_local_{call["caller_ref"]}', 'actual source ref argument')
         if call['incoming_symbol']:
-            require(actual[0].endswith(f'nl_local_{call["incoming_symbol"]});'), 'actual Copy argument forwarding')
+            require(call_operand(text[:actual.start()], actual[2]) ==
+                    f'nl_local_{call["incoming_symbol"]}', 'actual Copy argument forwarding')
         after(actual, f'\n        if (obs_calls != {index+1} || '
               f'nl_call_{call["call"]} != {step["old"]} || {state(before)}) abort();')
     after(entry, '\n    ++obs_calls;\n    ' + '\n    '.join(entry_checks))
     capture = find(rf'const uint8_t nl_replace_old_{change_id} = \*{ref};')
-    store = find(rf'\*{ref} = {value};')
+    store = store_from(text, ref, value)
     after(capture, '\n    ' + '\n    '.join(capture_checks))
     after(store, '\n    ' + '\n    '.join(store_checks))
     write = direct[0]
     require(write['index'] == last['index'] and
             before[write['symbol']][write['index']] == last['old'], 'receiver original')
     capture = find(rf'const uint8_t nl_replace_old_{write["node"]} = \*nl_local_{write["ref"]};')
-    store = find(rf'\*nl_local_{write["ref"]} = nl_local_{write["incoming_symbol"]};')
+    store = store_from(text, f'nl_local_{write["ref"]}', f'nl_local_{write["incoming_symbol"]}')
     after(capture, f'\n        if (nl_local_{write["ref"]} != obs_{write["symbol"]}_{write["index"]} || '
           f'nl_replace_old_{write["node"]} != {last["old"]}) abort();')
     before[write['symbol']] = list(last['post'])
     after(store, f'\n        if ({state(before)}) abort();')
     # End the observer's borrowed pointers before the real caller locals end.
     # This also keeps strict GCC13 dangling-pointer diagnostics enabled.
-    after(find(r'\(void\)0;'), '\n    ' + ' '.join(
-        f'obs_{symbol}_{i} = NULL;' for symbol in initial for i in range(2)))
+    end = unit_exit(text.encode())
+    additions[end] = '    ' + ' '.join(
+        f'obs_{symbol}_{i} = NULL;' for symbol in initial for i in range(2)) + '\n'
     for position in sorted(additions, reverse=True):
         text = text[:position] + additions[position] + text[position:]
     globals_ = '\n'.join(f'static const volatile uint8_t *obs_{symbol}_{i};'
@@ -131,7 +143,9 @@ def exercise(compiler, probe, cc, sanitizer, folder):
             code = emitted.stdout.decode()
             observed = passive(code, evidence, oracle)
             first = evidence['calls'][0]
-            fake = re.sub(rf'nl_fn_{first["function"]}\(nl_local_{first["caller_ref"]}, [^;]+;', '0;', code, count=1)
+            fake = re.sub(rf'= nl_fn_{first["function"]}\({CALL_OPERAND}, [^;]+;',
+                          '= 0;', code, count=1)
+            require(fake != code, 'missing call contrast')
             try:
                 passive(fake, evidence, oracle)
             except AssertionError:
