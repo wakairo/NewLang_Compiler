@@ -53,16 +53,32 @@ static bool observe_change(Observation *o, Frame *frame,
         nl_checked_node_view(f, actual->next_argument);
     CHECK(incoming && observe_node(o, frame, actual->next_argument));
     NLSemanticValueView capability;
-    CHECK(replace->argument_count == 2 && field->present &&
-          field->access == NL_ACCESS_WRITE && field->dependency_compatible &&
+    CHECK(replace->argument_count == 2 &&
           nl_semantic_value_view(c, actual->results[0].value, &capability) &&
           !capability.reference_count && capability.reference.writable &&
-          field->child == capability.reference.place &&
-          field->child_incarnation == capability.reference.incarnation);
+          capability.reference.provenance == NL_PROVENANCE_VALID);
     const Loan *active = frame->loan;
     while (active && active->node->loan.scope != capability.reference.scope)
         active = active->outer;
-    CHECK(active && active->node->field.child == field->child &&
+    CHECK(active && active->node->loan.place == capability.reference.place &&
+          active->node->loan.incarnation == capability.reference.incarnation);
+    if (!field->present) {
+        CHECK(!active->node->field.present &&
+              actual->symbol == active->node->loan.ref_symbol &&
+              replace->type == nl_semantic_core_type(c, NL_TYPE_U8) &&
+              replace->result_count == 1 && incoming->result_count == 1 &&
+              incoming->type == replace->type);
+        if (frame->executing) {
+            size_t old, next;
+            const char *base = symbol(active->world, active->node->loan.source);
+            CHECK(base && known(c, replace->results[0].value, &old) &&
+                  known(c, incoming->results[0].value, &next));
+            printf("root-write %s %zu %zu\n", base, old, next);
+        }
+        return true;
+    }
+    CHECK(field->access == NL_ACCESS_WRITE && field->dependency_compatible &&
+          active->node->field.child == field->child &&
           active->node->field.parent == field->parent &&
           active->node->field.index == field->index &&
           active->node->field.child_incarnation == field->child_incarnation &&
@@ -107,13 +123,22 @@ static bool observe_call(Observation *o, Frame *frame, NLCheckedNodeId id,
         const NLCheckedNodeView *value = nl_checked_node_view(f, arg);
         NLSemanticBindingView formal;
         NLSemanticTypeView type;
-        CHECK(value && first && value->result_count == 1 &&
+        CHECK(value && first &&
               value->parameter_type == function->parameters[i] &&
               value->type == function->parameters[i] &&
               nl_semantic_binding_view(c, first + i, &formal) && formal.place &&
               formal.type == value->type &&
               nl_semantic_type_view(c, formal.type, &type));
-        if (type.kind == NL_TYPE_NOMINAL && type.field_count) {
+        if (type.kind == NL_TYPE_UNIT && !value->result_count) {
+            NLSemanticValueView package;
+            CHECK(!value->results[0].value && !value->terminates &&
+                  nl_semantic_value_view(c, formal.value, &package) &&
+                  package.type == formal.type && !package.field_count &&
+                  !package.reference_count &&
+                  package.dependencies == NL_DEPENDENCY_FREE &&
+                  !package.value_dependency_count && !package.scalar_known);
+        } else if (type.kind == NL_TYPE_NOMINAL && type.field_count) {
+            CHECK(value->result_count == 1);
             if (value->kind == NL_CHECKED_IDENTIFIER) {
                 NLSemanticBindingView original;
                 CHECK(nl_semantic_binding_view(c, value->symbol, &original) &&
@@ -121,8 +146,13 @@ static bool observe_call(Observation *o, Frame *frame, NLCheckedNodeId id,
             }
             for (size_t j = 0; j < i; ++j)
                 CHECK(places[j] != formal.place);
-        } else
-            CHECK(formal.value == value->results[0].value);
+        } else {
+            CHECK(value->result_count == 1 &&
+                  formal.value == value->results[0].value);
+        }
+        if (frame->executing && type.kind == NL_TYPE_UNIT)
+            printf("unit-actual %s %zu %zu\n", function->name, i,
+                   value->result_count);
         places[i] = formal.place;
         CHECK(observe_node(o, frame, arg));
         arg = value->next_argument;
@@ -233,8 +263,21 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
             body->result_count == n->result_count &&
             body->results[0].value == n->results[0].value &&
             n->loan.normal_result_forwarded && n->loan.body_nonescape_proved &&
-            n->field.child == n->loan.place &&
             nl_semantic_scope_view(c, n->loan.scope, &scope) && !scope.active);
+        if (n->field.present) {
+            CHECK(n->field.child == n->loan.place);
+        } else {
+            NLSemanticPlaceView root;
+            NLSemanticBindingView original;
+            CHECK(n->loan.implicit_local && !n->loan.from_ptr &&
+                  n->loan.access == NL_ACCESS_WRITE &&
+                  nl_semantic_binding_view(c, n->loan.source, &original) &&
+                  original.place == n->loan.place &&
+                  nl_semantic_place_view(c, original.place, &root) &&
+                  root.type == nl_semantic_core_type(c, NL_TYPE_U8) &&
+                  root.independent_root && root.implicit_local &&
+                  root.incarnation == n->loan.incarnation);
+        }
         const Loan active = {n, c, frame->loan};
         frame->loan = &active;
         CHECK(observe_node(o, frame, n->initializer));

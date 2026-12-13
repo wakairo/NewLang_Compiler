@@ -314,4 +314,44 @@ fn main() -> unit {
     freeze("unit-copy-result", "regression", unit_value,
            changes=[change(0,61,143,"original"),change(0,61,19,"original")],
            values={"refresh_channel":[{"current":143,"sibling":211},{"current":19,"sibling":211}]})
+
+    direct = (tests / "p2227/direct-unit-actual.nl").read_text()
+    effects = (tests / "p2227/effectful-unit-actual.nl").read_text()
+    bound = adapt(direct, "        let incoming = consume(unit, u8(171));",
+                  "        let token = unit;\n        let incoming = consume(token, u8(171));")
+    for name, text, packages in (("rework-unit-direct", direct, 0),
+                                 ("rework-unit-bound", bound, 1),
+                                 ("rework-unit-effects", effects, 0)):
+        observed = {"old_copy": 39, "current": 171, "sibling": 226}
+        changes = [change(0, 39, 171, "dial")]
+        if name == "rework-unit-effects":
+            observed.update(old_copy=77, first=39)
+            changes = [change(0, 39, 77, "dial"), change(0, 77, 171, "dial")]
+        freeze(name, "regression", text, changes=changes, values={"main": observed})
+        oracle[name]["unit_actuals"] = [["consume", 0, packages]]
+    freeze("reject-rework-unit-actual", "regression",
+           adapt(direct, "consume(unit, u8(171))", "consume(u8(1), u8(171))"),
+           diagnostic="P3-TYPE-MISMATCH")
+    collision = (tests / "p2227/unused-u16-collision.nl").read_text()
+    freeze("reject-u16-unused-collision", "regression", collision,
+           diagnostic="AVS-DECL-REGISTRATION")
+    freeze("reject-u16-used-collision", "regression",
+           collision + "fn use_width(arg: u16) -> u16 { arg }\n",
+           diagnostic="AVS-DECL-REGISTRATION")
+
+    composition = (tests / "p2227/scalar-and-field-loans.nl").read_text()
+    opening, operations = composition.split("    let scalar = ", 1)
+    scalar, field = ("    let scalar = " + operations).split("    let dial = ", 1)
+    field, tail = ("    let dial = " + field).rsplit("    unit", 1)
+    ending = "    unit" + tail
+    effects = [change("root", 17, 73, "scalar"), change(0, 39, 171, "dial")]
+    readings = {"scalar_old": 17, "scalar_current": 73, "old_copy": 39,
+                "current": 171, "sibling": 226}
+    freeze("compat-scalar-field", "regression", composition,
+           changes=effects, values={"main": readings})
+    freeze("compat-field-scalar", "regression", opening + field + scalar + ending,
+           changes=effects[::-1], values={"main": readings})
+    freeze("compat-scalar-before-after", "regression",
+           adapt(composition, "    let scalar_old =", "    let before = scalar;\n    let scalar_old ="),
+           changes=effects, values={"main": dict(readings, before=17)})
     return oracle

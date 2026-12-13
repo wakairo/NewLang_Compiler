@@ -10,7 +10,7 @@ from cases import materialize
 
 
 FUNCTION = re.compile(r"^static \w+ nl_fn_(\d+)\([^\n]*\)\n\{\n(.*?)^\}\n", re.M | re.S)
-LOAN = re.compile(r"^( +)\w+ \*const (nl_local_\d+) = &(nl_local_(\d+))\.f(\d+);$")
+LOAN = re.compile(r"^( +)\w+ \*const (nl_local_\d+) = &nl_local_(\d+)(?:\.f(\d+))?;$")
 STORE = re.compile(r"^( +)\*(nl_local_\d+) = nl_incoming_(\d+);$")
 LOCAL = re.compile(r"^ +(?:const )?\w+ (nl_local_(\d+)) = ")
 RETURN = re.compile(r"^( +)return(?: .*?)?;$")
@@ -25,6 +25,7 @@ def observe(probe, source, expected):
     assert measured.returncode == 0 and not measured.stderr, measured
     functions, locals_, values = {}, defaultdict(dict), defaultdict(list)
     writes = []
+    unit_actuals = []
     last = {}
     for line in measured.stdout.decode().splitlines():
         kind, *fields = line.split()
@@ -37,6 +38,12 @@ def observe(probe, source, expected):
         elif kind == "value":
             function, activation, name, bits, value = fields
             values[function, name].append((int(bits), int(value)))
+        elif kind == "unit-actual":
+            function, position, packages = fields
+            unit_actuals.append([function, int(position), int(packages)])
+        elif kind == "root-write":
+            base, old, new = fields
+            writes.append([base, "root", int(old), int(new)])
         elif kind == "write":
             base, index, old, new, child, before, after, old_value = fields
             writes.append([base, int(index), int(old), int(new)])
@@ -47,6 +54,7 @@ def observe(probe, source, expected):
         else:
             raise AssertionError(line)
     assert writes == list(expected["changes"]), (source, writes, expected["changes"])
+    assert unit_actuals == expected.get("unit_actuals", []), (source, unit_actuals)
     if source.stem in ("b-independent", "b-equal-independent"):
         old = values["refresh_channel", "prior"][0]
         separate = values["refresh_channel", "separate"][0]
@@ -88,7 +96,7 @@ def instrument(code, functions, locals_, oracle):
     # Index uses of a native carrier by their actual declaration. Stop counting
     # a loan at its lexical closing brace, before its local pointer ends.
     names = sorted({base for base, _, _, _ in oracle["changes"]})
-    write_rows = ", ".join(f"{{{names.index(base)+1}, {index}, {old}, {next_}}}"
+    write_rows = ", ".join(f"{{{names.index(base)+1}, {0 if index == 'root' else index+1}, {old}, {next_}}}"
                            for base, index, old, next_ in oracle["changes"])
     descriptors = len(expected)
 
@@ -118,10 +126,11 @@ def instrument(code, functions, locals_, oracle):
                         output.append(f"    if (nl_local_{carrier}.{member} != {value}) abort();")
             output.append(line)
             if loan:
-                pad, ref, _, base, index = loan.groups()
+                pad, ref, base, index = loan.groups()
                 name = symbol[base]
                 tag = names.index(name) + 1 if name in names else 0
-                output.append(f"{pad}begin_loan({ref}, {tag}, {index});")
+                field = 0 if index is None else int(index) + 1
+                output.append(f"{pad}begin_loan({ref}, {tag}, {field});")
                 scopes.append((pad[:-4], ref))
             if local:
                 label = (key, symbol.get(local[2]))

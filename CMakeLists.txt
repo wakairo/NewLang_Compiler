@@ -2464,6 +2464,8 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2227_direct_bound_oom.unit COMMAND p733_driver_test oom
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2208/replace-bound-control.nl")
+    add_test(NAME p2227_u16_namespace_rollback.unit COMMAND p733_driver_test reject
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2227/unused-u16-collision.nl")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

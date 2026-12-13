@@ -6037,12 +6037,17 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         unit_actual->value_use == NL_VALUE_COPIED;
     NLSymbolId copy_parameters[2] = {0};
     bool exact_formals = !body.definition && function->count != 0;
+    const NLTypeId unit = nl_semantic_unit_type(c);
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView argument = *view(caller, arguments[i]);
+        const bool materialized_unit =
+            !argument.result_count && !argument.terminates &&
+            !argument.results[0].value && argument.type == unit &&
+            argument.parameter_type == unit && function->parameters[i] == unit;
         NLValueId value =
             argument.result_count == 1 ? argument.results[0].value : 0;
         if (value == 0) {
-            value = new_value(&body, (NLSemanticValueView){.type = 1},
+            value = new_value(&body, (NLSemanticValueView){.type = unit},
                               (NLSourceSpan){0});
             if (value == 0)
                 goto failure;
@@ -6062,10 +6067,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                                        value, binding_floor, &symbol),
                   (NLSourceSpan){0}))
             goto failure;
-        exact_formals &= argument.result_count == 1 &&
-                         argument.results[0].value == value &&
-                         argument.results[0].type == function->parameters[i] &&
-                         symbol == binding_floor + i + 1;
+        /* A zero-result unit expression gets its package here, at the exact
+         * formal position, while a value actual keeps its checked package. */
+        exact_formals &=
+            symbol == binding_floor + i + 1 &&
+            (materialized_unit ||
+             (argument.result_count == 1 &&
+              argument.results[0].value == value &&
+              argument.results[0].type == function->parameters[i]));
         if (nl_ordinary_copy_product_type(c, argument.type)) {
             c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
                 true;
@@ -15747,9 +15756,17 @@ register_function_unit(NLSemanticContext *context,
             for (const NLSyntaxNode *n = inputs[input]->nodes; n;
                  n = n->owned_next) {
                 const NLSyntaxView *v = nl_syntax_node_view(n);
+                const bool nominal_declaration =
+                    v->kind == NL_SYNTAX_AVS_STRUCT ||
+                    v->kind == NL_SYNTAX_RECURSIVE_STRUCT ||
+                    v->kind == NL_SYNTAX_NOMINAL_FAMILY;
+                /* Give the existing namespace checks the core identity even
+                 * when its only use is an attempted nominal declaration. */
                 if (v->kind == NL_SYNTAX_U16_LITERAL ||
                     (v->kind == NL_SYNTAX_TYPE_NAME &&
-                     equal_name(&check, v->data.name, "u16"))) {
+                     equal_name(&check, v->data.name, "u16")) ||
+                    (nominal_declaration &&
+                     equal_name(&check, v->data.avs_struct.name, "u16"))) {
                     if (!u16_type(&check, v->span))
                         goto failure;
                     break;
