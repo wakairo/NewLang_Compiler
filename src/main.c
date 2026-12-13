@@ -6,7 +6,6 @@
 #include "checked_c_target.h"
 #include "checked_c_transport_internal.h"
 #include "copy_body_internal.h"
-#include "copy_old_result_internal.h"
 #include "division_usize_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
@@ -3129,130 +3128,6 @@ static bool v1_copy_body(const NLCheckedFragment *f, V0Program *p,
                                               p)));
 }
 
-/* The writer and caller graph have already passed their existing validation.
- * Follow the same loan and Change from either writer-tail form to the normal
- * helper result. */
-static bool v1_composed_old_result(const NLCheckedFragment *f,
-                                   const NLCheckedNodeView *root,
-                                   const NLCopyBodyProof *writer, NLTypeId u8)
-{
-    const NLCheckedNodeId loan_id = writer->parameters.loan;
-    const NLCheckedNodeView *loan = nl_checked_node_view(f, loan_id);
-    NLSemanticScopeView scope;
-    if (f->body_count != 1 || !loan || copy_origin(f, root->tail) != loan_id ||
-        !nl_semantic_scope_view(nl_checked_context(f), loan->loan.scope,
-                                &scope) ||
-        scope.active || writer->view.event_count != 1 || !writer->first ||
-        writer->first->view.kind != NL_COPY_BODY_CHANGE ||
-        !copy_old_result(&writer->view, &writer->first->view, u8))
-        return false;
-
-    /* The sole Change lives in the writer's separate owned body. */
-    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
-        const NLCheckedKind kind = nl_checked_node_view(f, id)->kind;
-        if (kind == NL_CHECKED_REPLACE ||
-            (kind == NL_CHECKED_LOAN_HEADER && id != loan_id))
-            return false;
-    }
-    return true;
-}
-
-/* A nested write-u8 call already retains the complete CHECK-issued caller
- * graph. Borrow that snapshot before any node-array read, then require its
- * existing CURRENT validation. This admits no new proof or caller role. */
-static bool v1_composed_body(const NLCheckedFragment *f, V0Program *p,
-                             NLCheckedNodeId *result, bool *selected)
-{
-    *selected = false;
-    if (p->u8_export || p->scalar_depth != 1)
-        return false;
-    if (!f->h_origin || !nl_h_custody_borrow_valid(f)) {
-        *selected = true;
-        return false;
-    }
-    const NLCopyBodyProof *anchor = NULL;
-    for (size_t i = 0; i < f->body_count; ++i) {
-        const NLCheckedFragment *child =
-            nl_checked_call_body(f, f->body_calls[i]);
-        const NLCopyBodyProof *a = child ? child->copy_body : NULL;
-        if (a && a->formal_write && !a->unit_call && a->sealed &&
-            a->owner == child && a->caller == f && a->caller_nodes) {
-            anchor = a;
-            break;
-        }
-    }
-    if (!anchor)
-        return false; /* Existing pure/flat callers keep their old path. */
-    *selected = true;
-    if (f->source != anchor->caller_source ||
-        f->body_owner != anchor->caller_body ||
-        f->nodes != anchor->caller_nodes_origin ||
-        f->count != anchor->caller_count || f->capacity < f->count ||
-        f->count > NL_SEMANTIC_MAX_ENTRIES || f->root != anchor->caller_root ||
-        memcmp(f->nodes, anchor->caller_nodes, f->count * sizeof(*f->nodes)))
-        return false;
-    const NLCheckStatus status = nl_checked_copy_body_parameters_validate(
-        f, anchor->call, &anchor->parameters);
-    if (status == NL_CHECK_OUT_OF_MEMORY || status == NL_CHECK_RESOURCE_LIMIT)
-        p->copy_body_status = status;
-    if (status != NL_CHECK_OK || f->arm_count ||
-        nl_control_exits_count(nl_checked_control_exits(f)))
-        return false;
-    const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
-    if (!root || root->kind != NL_CHECKED_BLOCK || root->terminates ||
-        root->type != p->u8 || root->result_count != 1 ||
-        root->results[0].type != p->u8)
-        return false;
-    size_t count = 0;
-    bool requires_old_result = false;
-    for (NLCheckedNodeId id = root->first_item; id;) {
-        const NLCheckedNodeView *n = nl_checked_node_view(f, id);
-        if (!n || ++count > f->count)
-            return false;
-        /* A checked u8 discard uses the ordinary statement emitter and
-         * leaves the authenticated writer as the sole effect. */
-        if (n->kind == NL_CHECKED_STATEMENT && n->type == p->unit &&
-            !n->terminates && !n->result_count &&
-            v1_scalar(f, n->initializer, p)) {
-            requires_old_result = true;
-            id = n->next_item;
-            continue;
-        }
-        if (n->kind != NL_CHECKED_BINDING)
-            return false;
-        const NLCheckedNodeView *init = nl_checked_node_view(f, n->initializer);
-        if (!init || (init->kind != NL_CHECKED_U8_LITERAL &&
-                      init->kind != NL_CHECKED_IDENTIFIER &&
-                      init->kind != NL_CHECKED_FIELD_READ &&
-                      init->kind != NL_CHECKED_AGGREGATE &&
-                      init->kind != NL_CHECKED_LOAN_HEADER))
-            return false;
-        if (init->kind == NL_CHECKED_LOAN_HEADER) {
-            const NLCheckedNodeView *loan_body =
-                nl_checked_node_view(f, init->initializer);
-            const NLCheckedNodeId producer =
-                loan_body ? copy_origin(f, loan_body->tail) : 0;
-            const NLCheckedNodeView *call = nl_checked_node_view(f, producer);
-            if (!init->field.present || init->loan.access != NL_ACCESS_WRITE ||
-                init->type != p->u8 || init->result_count != 1 || !call ||
-                call->kind != NL_CHECKED_REGISTERED_CALL)
-                return false;
-            requires_old_result |= producer != loan_body->tail;
-        }
-        if (!v0_validate_node(f, id, p))
-            return false;
-        id = n->next_item;
-    }
-    const NLCheckedNodeView *tail = nl_checked_node_view(f, root->tail);
-    if (count != root->item_count || !tail || !v1_scalar(f, root->tail, p) ||
-        root->results[0].value != tail->results[0].value ||
-        (requires_old_result &&
-         !v1_composed_old_result(f, root, anchor, p->u8)))
-        return false;
-    *result = root->tail;
-    return true;
-}
-
 static bool v0_record_function(V0Program *p, const V0Function *function)
 {
     const V0Function *prior = v0_find_function(p, function->function);
@@ -3780,36 +3655,20 @@ static bool v0_validate_call(const NLCheckedFragment *fragment,
         NLCheckedNodeId returned = 0;
         NLCopyBodyView proof;
         const bool temporal = nl_checked_copy_body_view(fragment, id, &proof);
-        bool composed = false;
-        bool valid = v1_composed_body(body, program, &returned, &composed);
-        if (composed) {
-            valid = valid &&
-                    call->results[0].value ==
-                        nl_checked_node_view(body, returned)->results[0].value;
-        } else {
-            valid = !temporal &&
-                    v1_copy_body(body, program, program->u8, &returned,
-                                 fragment, id) &&
-                    call->results[0].value ==
-                        nl_checked_node_view(body, returned)->results[0].value;
-        }
-        /* Borrow the retained Copy history for internal calls. The foreign
-         * export profile keeps its separate scalar-body gate. */
+        bool valid =
+            !temporal &&
+            v1_copy_body(body, program, program->u8, &returned, fragment, id) &&
+            call->results[0].value ==
+                nl_checked_node_view(body, returned)->results[0].value;
+        /* Borrow the retained Copy history for the remaining dedicated
+         * callers. Ordinary scoped Changes use the common Copy plan. */
         NLCopyBodyParameters parameters;
         const bool write_formals =
             nl_checked_copy_body_parameters(fragment, id, &parameters);
-        /* The direct-writer replay owns the Copy path for any aliased
-         * reference actual. It cannot be replaced by a nested-body plan. */
-        if (composed && write_formals) {
-            const NLCheckedNodeView *loan =
-                nl_checked_node_view(fragment, parameters.loan);
-            if (!actual || !loan || actual->symbol != loan->loan.ref_symbol)
-                valid = false;
-        }
         const bool readonly_formal =
             body->copy_body && !body->copy_body->formal_write && parameter &&
             body->copy_body->readonly_parameter == parameter;
-        if (!composed && temporal && !program->u8_export &&
+        if (temporal && !program->u8_export &&
             (parameter == 0 || write_formals || readonly_formal)) {
             const NLSemanticContext *context = nl_checked_context(fragment);
             const bool direct =
@@ -5150,6 +5009,8 @@ static const char *v1_c_scalar_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (type == nl_semantic_core_type(c, NL_TYPE_BOOL))
         return "_Bool";
+    if (type && type == nl_semantic_core_type(c, NL_TYPE_U16))
+        return "uint16_t";
     return type == nl_semantic_core_type(c, NL_TYPE_USIZE) ? "size_t"
                                                            : "uint8_t";
 }
@@ -6778,13 +6639,14 @@ static int compile_v0_to(const char *path, bool check_only,
         const bool ordinary_values =
             !profile.dedicated && !profile.selection &&
             (profile.product_value || !profile.scalar_operation);
+        copy_calls.scoped_field_write = profile.scoped_write;
         if (ordinary_control || ordinary_values)
             admission = copy_call_prepare(&copy_calls, entry, evidence,
                                           ordinary_control);
         if (admission == COPY_CALL_INVALID)
             goto invalid_evidence;
-        /* The ordinary IF and predicate profiles own the decision, including
-         * a refusal. Quantity and other dedicated consumers are disjoint. */
+        /* The shared ordinary control and scoped Change profile owns the
+         * decision. Quantity and other dedicated consumers are disjoint. */
         if (ordinary_control)
             goto copy_call;
     }

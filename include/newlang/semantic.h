@@ -55,7 +55,8 @@ typedef enum {
     NL_TYPE_SUM,
     NL_TYPE_BOOL,
     NL_TYPE_ARRAY, /* structural builtin, never a user nominal */
-    NL_TYPE_UINTPTR
+    NL_TYPE_UINTPTR,
+    NL_TYPE_U16
 } NLSemanticTypeKind;
 typedef struct {
     NLSemanticTypeKind kind;

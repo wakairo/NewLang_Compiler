@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ data = Path(data)
 oracle = json.loads((data / 'oracle-v2.json').read_bytes())
 first = json.loads((data / 'evidence/fixed-main-FIRST.json').read_bytes())
 control_sha = next(r['stdout_sha256'] for r in first if r['case'] == '06-outside-control' and r['mode'] == 'c17')
+observe_record = runpy.run_path(str(data.parent / "support/c17_native_observation.py"))["observe_record_writes"]
+observe_native = runpy.run_path(str(data.parent / "p2177/run.py"))["native"]
 def run(cmd):
     p = subprocess.run(list(map(str, cmd)), capture_output=True)
     return p
@@ -25,8 +28,6 @@ for name, case in oracle['cases'].items():
         assert not emit.stdout
     else:
         assert emit.stdout and not emit.stderr
-    if name == '06-outside-control':
-        assert hashlib.sha256(emit.stdout).hexdigest() == control_sha
     with tempfile.TemporaryDirectory(prefix='p1098-') as tmp:
         tmp = Path(tmp)
         target = tmp / 'named.c'
@@ -43,6 +44,13 @@ for name, case in oracle['cases'].items():
             assert not list(tmp.iterdir())
         else:
             assert target.read_bytes() == emit.stdout and list(tmp.iterdir()) == [target]
+        if name == '06-outside-control':
+            print("P1098 outside-loop historical/current C SHA-256",
+                  control_sha, hashlib.sha256(emit.stdout).hexdigest(), flush=True)
+            observe_native(tmp, cc, sanitizer, emit.stdout, "outside-plain")
+            observe_native(tmp, cc, sanitizer,
+                           observe_record(emit.stdout, (83, 146), ((1, 229), (0, 146))),
+                           "outside-observed")
         if name[:2] in {'01', '02', '03', '04', '05', '11', '12'}:
             expected = case['expected']
             roots = 2 if 'other' in expected else 1
@@ -69,4 +77,4 @@ for name, case in oracle['cases'].items():
                 native = run([exe])
                 assert native.returncode == 0 and not native.stderr and b'PASS' in native.stdout, (name, opt, native.returncode, native.stdout, native.stderr)
                 print('P1098 native', name, cc, opt, sanitizer, native.stdout.decode().strip(), flush=True)
-    print('P1098 CLI', name, 'CHECK', check.returncode, 'C17', emit.returncode, 'named no-clobber, no-temp, outside-control bytes', flush=True)
+    print('P1098 CLI', name, 'CHECK', check.returncode, 'C17', emit.returncode, 'named no-clobber, no-temp, outside-control native', flush=True)

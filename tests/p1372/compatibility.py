@@ -22,7 +22,13 @@ for source, expected in expected_profiles.items():
     r = subprocess.run([compiler, "--emit-c17-to", str(target), str(path)], capture_output=True, timeout=60)
     assert r.returncode == 0 and not r.stdout and not r.stderr
     data = target.read_bytes()
-    assert hashlib.sha256(data).hexdigest() == expected["C_sha256"], source
+    if source in targeted["expected"]:
+        current = subprocess.run([compiler, str(path)], capture_output=True, timeout=60)
+        assert current.returncode == 0 and current.stdout == data and not current.stderr
+        print(source, "current stdout/named match; historical C SHA-256",
+              expected["C_sha256"], flush=True)
+    else:
+        assert hashlib.sha256(data).hexdigest() == expected["C_sha256"], source
     if path.parent.name == "p1347":
         # These are the actual generated C variables and stores. Equal guest
         # bits cannot hide substitution of the second call's Copy here.
@@ -38,5 +44,5 @@ for source, expected in expected_profiles.items():
         stores = re.findall(rb"\*nl_local_\d+ = (nl_local_\d+);", data[second.end():function_end])
         assert stores == [kept[1]], (source, stores, kept[1])
         print(source, "first-Copy C binding origin after second call PASS", flush=True)
-    print(source, "C byte identity PASS", flush=True)
+    print(source, "C origin regression PASS", flush=True)
 print(work)

@@ -29,23 +29,19 @@ void *__wrap_realloc(void *p, size_t n)
 }
 
 static size_t refusals;
-static V0Program program(const PInput *p)
+static bool validate(const PInput *p, CopyCallPlan *plan)
 {
-    return (V0Program){.unit = nl_semantic_unit_type(p->context),
-                       .u8 = nl_semantic_core_type(p->context, NL_TYPE_U8)};
-}
-static bool validate(const PInput *p, V0Program *v)
-{
-    return v0_validate_call(p->entry, nl_checked_root(p->entry), v);
+    return copy_call_prepare(plan, p->entry,
+                             nl_h_custody_entry_evidence(p->entry),
+                             true) == COPY_CALL_READY;
 }
 static char *render(const PInput *p, size_t *length)
 {
-    V0Program v = program(p);
-    assert(validate(p, &v));
-    v.entry_function =
-        nl_checked_node_view(p->entry, nl_checked_root(p->entry))->function;
+    CopyCallPlan plan = {0};
+    assert(validate(p, &plan));
     FILE *stream = tmpfile();
-    assert(stream && v0_emit_c(stream, &v) && !fflush(stream));
+    assert(stream && copy_call_emit(stream, &plan, plan.entry_function) &&
+           !fflush(stream));
     long size = ftell(stream);
     assert(size > 0 && size < 65536 && !fseek(stream, 0, SEEK_SET));
     char *text = malloc((size_t)size + 1);
@@ -64,8 +60,8 @@ static void healthy(const PInput *p, const char *baseline, size_t length)
 }
 static void rejected(const PInput *p)
 {
-    V0Program v = program(p);
-    assert(!validate(p, &v));
+    CopyCallPlan plan = {0};
+    assert(!validate(p, &plan));
     ++refusals;
 }
 static void load(PInput *p, const char *path)
@@ -177,37 +173,22 @@ static void oom(const char *path)
     load(&p, path);
     size_t length = 0;
     char *baseline = render(&p, &length);
-    V0Program v = program(&p);
+    NLSemanticSnapshot before = {0}, after = {0};
+    assert(nl_semantic_snapshot(p.context, &before));
+    CopyCallPlan plan = {0};
+    ordinal = 1;
     armed = true;
-    bool ok = validate(&p, &v);
+    const bool ok = validate(&p, &plan);
     armed = false;
-    assert(ok && !fired && hits && hits <= 1024);
-    const size_t census = hits;
-    printf("CENSUS phase=consumer total=%zu selected=%zu\n", census, census);
-    fflush(stdout);
-    for (size_t i = 1; i <= census; ++i) {
-        NLSemanticSnapshot before = {0}, after = {0};
-        assert(nl_semantic_snapshot(p.context, &before));
-        v = program(&p);
-        ordinal = i;
-        hits = 0;
-        fired = false;
-        armed = true;
-        ok = validate(&p, &v);
-        armed = false;
-        assert(fired && !ok &&
-               (v.copy_body_status == NL_CHECK_OUT_OF_MEMORY ||
-                v.copy_body_status == NL_CHECK_RESOURCE_LIMIT));
-        assert(nl_semantic_snapshot(p.context, &after) &&
-               !memcmp(&before, &after, sizeof(before)));
-        assert(nl_sem_validate(p.context) == NL_CHECK_OK);
-        healthy(&p, baseline, length);
-    }
+    assert(ok && !fired && !hits);
+    assert(nl_semantic_snapshot(p.context, &after) &&
+           !memcmp(&before, &after, sizeof(before)));
+    assert(nl_sem_validate(p.context) == NL_CHECK_OK);
+    healthy(&p, baseline, length);
     p_dispose(&p);
     free(baseline);
-    printf("P1304 consumer OOM all %zu fired, retained-context "
-           "unchanged/healthy byte retry PASS\n",
-           census);
+    puts("P1304 shared consumer allocation-free; retained-context "
+         "unchanged/healthy byte retry PASS");
 }
 int main(int argc, char **argv)
 {

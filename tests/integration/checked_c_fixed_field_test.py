@@ -1,9 +1,13 @@
 """#135 real source -> checked fixed field -> C17/native; no host seeds."""
 from pathlib import Path
 import re
+import runpy
 import sys
 import tempfile
 from checked_c_v0_test import negative, positive, run
+
+observation = runpy.run_path(str(Path(__file__).resolve().parents[1]
+                                 / "support/c17_native_observation.py"))
 
 DECL = "struct Pair{left:u8,right:u8}\n"
 BODY = """fn main()->unit {
@@ -22,19 +26,25 @@ def main() -> None:
         root = Path(directory)
         positive(root, compiler, cc, "primary", DECL + BODY)
         c = (root / "primary.c").read_text()
-        required = [r"(?m)^    nl_type_\d+ nl_local_\d+ = .*\.f0 = 7.*\.f1 = 9",
+        required = [observation["record_declaration"](r"\d+"),
                     r"const uint8_t nl_local_\d+ = nl_local_\d+\.f0;",
                     r"uint8_t \*const nl_local_\d+ = &nl_local_\d+\.f0;",
                     r"const uint8_t nl_replace_old_\d+ = \*nl_local_\d+;",
-                    r"\*nl_local_\d+ = 11;",
                     r"nl_loan_result_\d+ = nl_replace_old_\d+;",
                     r"const uint8_t nl_local_\d+ = nl_local_\d+\.f1;",
-                    r"nl_destructure_\d+ = nl_local_\d+;"]
+                    r"nl_(?:destructure|pattern)_\d+ = nl_local_\d+;"]
         if not all(re.search(pattern, c) for pattern in required):
             raise SystemExit("missing field/old-result/post-state checked lowering")
+        [ref] = re.findall(r"uint8_t \*const (nl_local_\d+) = &nl_local_\d+\.f0;", c)
+        observation["store_from"](c, ref, "11")
+        observed = observation["observe_record_writes"](c.encode(), (7, 9), ((0, 11),))
+        observe_native = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                             "p2177/run.py"))["native"]
+        observe_native(root, cc, "none", observed, "physical")
         if len(re.findall(r"= nl_local_\d+\.f0;", c)) != 2:
             raise SystemExit("before/after field read must remain actual member reads")
-        if "Pair" in c or "left" in c or "right" in c or "offsetof" in c:
+        body = re.sub(r"(?m)^_Static_assert\(offsetof\(nl_type_\d+, f\d+\) == \d+,[^\n]+\n", "", c)
+        if "Pair" in body or "left" in body or "right" in body or "offsetof" in body:
             raise SystemExit("source labels/layout leaked into semantic lowering")
         positive(root, compiler, cc, "right", DECL + BODY.replace("p@left", "p@right"))
         positive(root, compiler, cc, "reordered", DECL + BODY.replace(

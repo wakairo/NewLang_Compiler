@@ -276,6 +276,23 @@ static bool enter(Check *check, NLSourceSpan span)
 static NLTypeId nominal_application(Check *, const NLSyntaxView *, bool);
 static NLTypeId result_application(Check *, const NLSyntaxView *);
 
+/* Exact builtin type registration is part of the unpublished CHECK world.
+ * Source units reserve it before resolving dependent product layouts. */
+static NLTypeId u16_type(Check *check, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    NLTypeId type = nl_semantic_core_type(c, NL_TYPE_U16);
+    if (type)
+        return type;
+    if (!host(check, nl_sem_nominal(c, "u16", true, true, &type), span))
+        return 0;
+    c->types[type - 1].view.kind = NL_TYPE_U16;
+    c->types[type - 1].view.layout_known = true;
+    c->types[type - 1].view.size = sizeof(uint16_t);
+    c->types[type - 1].view.alignment = _Alignof(uint16_t);
+    return type;
+}
+
 static bool predefined_result_application(Check *check, const NLSyntaxView *s)
 {
     const NLNominalFamily *family = check->context->nominal_family;
@@ -304,7 +321,9 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
                      ? result_application(check, node)
                      : nominal_application(check, node, false);
     } else if (node->kind == NL_SYNTAX_TYPE_NAME) {
-        for (size_t i = 0; i < check->context->type_count; ++i) {
+        if (equal_name(check, node->data.name, "u16"))
+            result = u16_type(check, node->span);
+        for (size_t i = 0; !result && i < check->context->type_count; ++i) {
             const char *const name = check->context->types[i].name;
             if (name != NULL && equal_name(check, node->data.name, name)) {
                 result = i + 1;
@@ -988,8 +1007,9 @@ static bool scalar_root_type(Check *check, NLTypeId type, NLSourceSpan span)
     if (check->context->types[type - 1].view.field_count != 0 ||
         ((kind != NL_TYPE_NOMINAL || type == 2) && kind != NL_TYPE_STORAGE &&
          kind != NL_TYPE_ALLOCATION && kind != NL_TYPE_BOOL &&
-         kind != NL_TYPE_BYTE && kind != NL_TYPE_U8 && kind != NL_TYPE_USIZE &&
-         kind != NL_TYPE_ADDR && kind != NL_TYPE_SUM)) {
+         kind != NL_TYPE_BYTE && kind != NL_TYPE_U8 && kind != NL_TYPE_U16 &&
+         kind != NL_TYPE_USIZE && kind != NL_TYPE_ADDR &&
+         kind != NL_TYPE_SUM)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
              "P3-ROOT-PAYLOAD-UNSUPPORTED",
              "root transitions support flat payloads; nested ref/slot/domain "
@@ -3697,15 +3717,16 @@ static NLCheckedNodeId field_read(Check *check, const NLSyntaxView *s)
     return id;
 }
 
-/* The source payload is decimal mathematical-integer evidence, not a C
- * conversion. Bound by 255 or the native target SIZE_MAX: long payloads
- * cannot overflow the host, truncate, or wrap. No signed/general numeric IR. */
+/* Parse the mathematical decimal payload against its exact type's range
+ * before multiplying or adding. */
 static NLCheckedNodeId typed_literal(Check *check, const NLSyntaxView *syntax)
 {
     const bool quantity = syntax->kind == NL_SYNTAX_USIZE_LITERAL;
-    const size_t maximum = quantity ? SIZE_MAX : 255;
-    const NLSourceSpan payload =
-        quantity ? syntax->data.usize_digits : syntax->data.u8_digits;
+    const bool wide = syntax->kind == NL_SYNTAX_U16_LITERAL;
+    const size_t maximum = quantity ? SIZE_MAX : wide ? UINT16_MAX : UINT8_MAX;
+    const NLSourceSpan payload = quantity ? syntax->data.usize_digits
+                                 : wide   ? syntax->data.u16_digits
+                                          : syntax->data.u8_digits;
     NLSourceView digits;
     if (!nl_source_view(check->source, payload, &digits) ||
         digits.length == 0) {
@@ -3724,15 +3745,22 @@ static NLCheckedNodeId typed_literal(Check *check, const NLSyntaxView *syntax)
         const size_t n = digit - '0';
         if (value > (maximum - n) / 10) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
-                 quantity ? "USIZE-LITERAL-RANGE" : "V1-U8-LITERAL-RANGE",
+                 quantity ? "USIZE-LITERAL-RANGE"
+                 : wide   ? "U16-LITERAL-RANGE"
+                          : "V1-U8-LITERAL-RANGE",
                  quantity ? "usize literal is outside native target range"
+                 : wide   ? "u16 literal is outside 0..65535"
                           : "u8 literal is outside 0..255");
             return 0;
         }
         value = value * 10 + n;
     }
-    const NLTypeId type = nl_semantic_core_type(
-        check->context, quantity ? NL_TYPE_USIZE : NL_TYPE_U8);
+    const NLTypeId type =
+        wide ? u16_type(check, syntax->span)
+             : nl_semantic_core_type(check->context,
+                                     quantity ? NL_TYPE_USIZE : NL_TYPE_U8);
+    if (!type)
+        return 0;
     const NLValueId package = new_value(
         check,
         (NLSemanticValueView){
@@ -3742,6 +3770,7 @@ static NLCheckedNodeId typed_literal(Check *check, const NLSyntaxView *syntax)
         return 0;
     return add(check,
                (NLCheckedNodeView){.kind = quantity ? NL_CHECKED_USIZE_LITERAL
+                                           : wide   ? NL_CHECKED_U16_LITERAL
                                                     : NL_CHECKED_U8_LITERAL,
                                    .span = syntax->span,
                                    .type = type,
@@ -4359,6 +4388,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         node->kind != NL_SYNTAX_FIELD_DESIGNATOR &&
         node->kind != NL_SYNTAX_MATCH && node->kind != NL_SYNTAX_IF &&
         node->kind != NL_SYNTAX_LOOP && node->kind != NL_SYNTAX_U8_LITERAL &&
+        node->kind != NL_SYNTAX_U16_LITERAL &&
         node->kind != NL_SYNTAX_USIZE_LITERAL &&
         node->kind != NL_SYNTAX_USIZE_EQUALITY &&
         node->kind != NL_SYNTAX_ADDR_INEQUALITY &&
@@ -4417,6 +4447,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
                node->kind == NL_SYNTAX_USIZE_MULTIPLICATION) {
         result = usize_arithmetic(check, syntax);
     } else if (node->kind == NL_SYNTAX_U8_LITERAL ||
+               node->kind == NL_SYNTAX_U16_LITERAL ||
                node->kind == NL_SYNTAX_USIZE_LITERAL) {
         result = typed_literal(check, node);
     } else if (node->kind == NL_SYNTAX_ALLOCATED_INTO_SLOT ||
@@ -6006,12 +6037,17 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         unit_actual->value_use == NL_VALUE_COPIED;
     NLSymbolId copy_parameters[2] = {0};
     bool exact_formals = !body.definition && function->count != 0;
+    const NLTypeId unit = nl_semantic_unit_type(c);
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView argument = *view(caller, arguments[i]);
+        const bool materialized_unit =
+            !argument.result_count && !argument.terminates &&
+            !argument.results[0].value && argument.type == unit &&
+            argument.parameter_type == unit && function->parameters[i] == unit;
         NLValueId value =
             argument.result_count == 1 ? argument.results[0].value : 0;
         if (value == 0) {
-            value = new_value(&body, (NLSemanticValueView){.type = 1},
+            value = new_value(&body, (NLSemanticValueView){.type = unit},
                               (NLSourceSpan){0});
             if (value == 0)
                 goto failure;
@@ -6031,10 +6067,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                                        value, binding_floor, &symbol),
                   (NLSourceSpan){0}))
             goto failure;
-        exact_formals &= argument.result_count == 1 &&
-                         argument.results[0].value == value &&
-                         argument.results[0].type == function->parameters[i] &&
-                         symbol == binding_floor + i + 1;
+        /* A zero-result unit expression gets its package here, at the exact
+         * formal position, while a value actual keeps its checked package. */
+        exact_formals &=
+            symbol == binding_floor + i + 1 &&
+            (materialized_unit ||
+             (argument.result_count == 1 &&
+              argument.results[0].value == value &&
+              argument.results[0].type == function->parameters[i]));
         if (nl_ordinary_copy_product_type(c, argument.type)) {
             c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
                 true;
@@ -6653,8 +6693,8 @@ static bool flat_copy(const NLSemanticContext *c, NLTypeId type)
     return t.is_copy && t.field_count == 0 &&
            (t.kind == NL_TYPE_NOMINAL || t.kind == NL_TYPE_BOOL ||
             t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_BYTE ||
-            t.kind == NL_TYPE_U8 || t.kind == NL_TYPE_USIZE ||
-            t.kind == NL_TYPE_ADDR);
+            t.kind == NL_TYPE_U8 || t.kind == NL_TYPE_U16 ||
+            t.kind == NL_TYPE_USIZE || t.kind == NL_TYPE_ADDR);
 }
 
 static void match_precision(Check *check, NLSourceSpan span)
@@ -14694,8 +14734,8 @@ static bool body_plain_type(const NLSemanticContext *c, NLTypeId type)
     return t.field_count == 0 && type != 2 &&
            (t.kind == NL_TYPE_NOMINAL || t.kind == NL_TYPE_BOOL ||
             t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_BYTE ||
-            t.kind == NL_TYPE_U8 || t.kind == NL_TYPE_USIZE ||
-            t.kind == NL_TYPE_ADDR);
+            t.kind == NL_TYPE_U8 || t.kind == NL_TYPE_U16 ||
+            t.kind == NL_TYPE_USIZE || t.kind == NL_TYPE_ADDR);
 }
 static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
                                 bool parameter)
@@ -15712,6 +15752,27 @@ register_function_unit(NLSemanticContext *context,
         goto failure;
     for (input = 0; input < count; ++input) {
         check.source = nl_syntax_tree_source(inputs[input]);
+        if (!nl_semantic_core_type(check.context, NL_TYPE_U16)) {
+            for (const NLSyntaxNode *n = inputs[input]->nodes; n;
+                 n = n->owned_next) {
+                const NLSyntaxView *v = nl_syntax_node_view(n);
+                const bool nominal_declaration =
+                    v->kind == NL_SYNTAX_AVS_STRUCT ||
+                    v->kind == NL_SYNTAX_RECURSIVE_STRUCT ||
+                    v->kind == NL_SYNTAX_NOMINAL_FAMILY;
+                /* Give the existing namespace checks the core identity even
+                 * when its only use is an attempted nominal declaration. */
+                if (v->kind == NL_SYNTAX_U16_LITERAL ||
+                    (v->kind == NL_SYNTAX_TYPE_NAME &&
+                     equal_name(&check, v->data.name, "u16")) ||
+                    (nominal_declaration &&
+                     equal_name(&check, v->data.avs_struct.name, "u16"))) {
+                    if (!u16_type(&check, v->span))
+                        goto failure;
+                    break;
+                }
+            }
+        }
         const NLSyntaxView *root =
             nl_syntax_node_view(nl_syntax_tree_root(inputs[input]));
         for (const NLSyntaxNode *n = root->data.function_unit.declarations;

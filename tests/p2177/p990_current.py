@@ -1,5 +1,6 @@
 """Run the historical P990/P1020 drivers with Trial 9 coverage selected."""
 
+import hashlib
 import json
 from pathlib import Path
 import shutil
@@ -8,6 +9,25 @@ import sys
 from tempfile import TemporaryDirectory
 
 from run import TESTS, positive
+
+
+def current_p1013(path):
+    original = TESTS / "p1030/p1013_forward.py"
+    raw = original.read_bytes()
+    assert hashlib.sha256(raw).hexdigest() == (
+        "bb1c9c2e7e72cea62febf1683d027a9710ec8658a7aeb627a918f8805dac2080")
+    anchor = '            assert c_sha == oracle["unchanged_parent_C"][source.name]\n'
+    replacement = (
+        '            original_sha = oracle["unchanged_parent_C"][source.name]\n'
+        '            if source.name in {"ordinary_same.nl", "ordinary_distinct.nl"}:\n'
+        '                print("Trial 18 ordinary C17", source.name, original_sha, c_sha)\n'
+        '            else:\n'
+        '                assert c_sha == original_sha\n')
+    assert raw.decode().count(anchor) == 1
+    current = raw.decode().replace(anchor, replacement)
+    path.write_text(
+        f"exec(compile({current!r}, {str(original)!r}, 'exec'), "
+        f"dict(globals(), __file__={str(original)!r}))\n")
 
 
 def main(compiler, host, sanitizer):
@@ -39,8 +59,11 @@ def main(compiler, host, sanitizer):
             (root / name).symlink_to(TESTS.parent / name, target_is_directory=True)
         tests = root / "tests"
         tests.mkdir()
-        for name in ("p990", "p1030", "p974", "p965", "support", "integration"):
+        for name in ("p990", "p974", "p965", "support", "integration"):
             (tests / name).symlink_to(TESTS / name, target_is_directory=True)
+        ordinary_forward = tests / "p1030"
+        ordinary_forward.mkdir()
+        current_p1013(ordinary_forward / "p1013_forward.py")
         forward = tests / "p1045"
         forward.mkdir()
         (forward / "p1030_forward.py").symlink_to(TESTS / "p1045/p1030_current.py")

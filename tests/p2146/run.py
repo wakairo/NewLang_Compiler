@@ -14,6 +14,7 @@ invoke, emit, native, check_refusal = (
     support[key] for key in ("invoke", "emit", "native", "check_refusal")
 )
 annotated = runpy.run_path(str(tests / "p2032" / "observer.py"))["annotated"]
+observation = runpy.run_path(str(tests / "support/c17_native_observation.py"))
 VALUES = ((46, 179, 233), (91, 0, 219))
 
 
@@ -58,36 +59,45 @@ def rejected():
         "    let current =", "    let escaped = tune(previous, request);\n    let current =",
     ).replace("let previous_copy = previous;", "let previous_copy = escaped;"), "P8-EXIT-DEPENDENCY"
     yield "read-as-write", same.replace("loan_write(gauge@limit)", "loan_read(request)"), "P3-TYPE-MISMATCH"
+
+
+def composed():
+    same = source(0, 1, 1)
     yield "second-change", same.replace(
         "    displaced\n", "    let again = replace(target, value);\n    displaced\n",
-    ), None
-    yield "same-number-unrelated-return", same.replace("    displaced\n", "    u8(46)\n"), None
+    ), (46, 179), b"179,46,179\n"
+    yield "same-number-unrelated-return", same.replace(
+        "    displaced\n", "    u8(46)\n",
+    ), (46,), b"179,46\n"
     yield "unrelated-loan-item", same.replace(
         "        tune(access, request)", "        let other = request;\n        tune(access, other)",
-    ), None
+    ), (46,), b"179,46\n"
 
 
-def observe_target(code, index):
+def observe_target(code, index, old_values=None):
     """Observe the physical address at the call and at the replacement."""
     origin, = re.findall(
         rb"^        uint8_t \*const nl_local_\d+ = (&nl_local_\d+\.f[01]);$", code, re.M,
     )
     assert origin.endswith(f".f{index}".encode())
     call = re.search(
-        rb"^        const uint8_t nl_call_\d+ = (nl_fn_\d+)\((nl_local_\d+), nl_local_\d+\);$",
-        code, re.M,
+        rb"^        const uint8_t nl_call_\d+ = (nl_fn_\d+)\((" +
+        observation["CALL_OPERAND"].encode() + rb"), [^;]+\);$", code, re.M,
     )
     assert call
     formal, = re.findall(
-        rb"^static uint8_t " + call[1] + rb"\(uint8_t \*(nl_local_\d+), [^\n]+\)\n\{",
+        rb"^static uint8_t " + call[1] + rb"\(uint8_t \*(?:const )?(nl_local_\d+), [^\n]+\)\n\{",
         code, re.M,
     )
-    old = re.search(rb"^    const uint8_t nl_replace_old_\d+ = \*(nl_local_\d+);$", code, re.M)
-    assert old and code.count(b"    *" + old[1] + b" = ") == 1
-    for at, test in sorted((
-        (call.start(), b"        assert(" + call[2] + b" == " + origin + b");\n"),
-        (old.start(), b"    assert(" + old[1] + b" == " + formal + b");\n"),
-    ), reverse=True):
+    loads = list(re.finditer(rb"^    const uint8_t nl_replace_old_\d+ = \*(nl_local_\d+);$", code, re.M))
+    expected = old_values or (VALUES[index][0],)
+    assert len(loads) == len(expected)
+    edits = [(call.start(), b"        assert(" + call[2] + b" == " + origin + b");\n")]
+    for load, bits in zip(loads, expected, strict=True):
+        assert code.count(b"    *" + load[1] + b" = ") == len(loads)
+        check = f"    assert({load[1].decode()} == {formal.decode()} && *{formal.decode()} == {bits});\n"
+        edits.append((load.start(), check.encode()))
+    for at, test in sorted(edits, reverse=True):
         code = code[:at] + test + code[at:]
     return b"#include <assert.h>\n" + annotated(code)
 
@@ -110,14 +120,20 @@ def main(compiler, proof, host, sanitizer):
             native(folder, host, sanitizer, code, b"")
             trace = f"{new},{old}\n{new},{old},{new},{sibling},{old}\n"
             native(folder, host, sanitizer, observe_target(code, index), trace.encode())
+        for name, text, values, helper in composed():
+            folder = root / name
+            folder.mkdir()
+            code = emit(compiler, folder, text, True)
+            if name == "same-number-unrelated-return":
+                assert code.count(b"    return 46;\n") == 1
+            native(folder, host, sanitizer, code, b"")
+            native(folder, host, sanitizer, observe_target(code, 0, values),
+                   helper + b"179,46,179,233,46\n")
         for name, text, diagnostic in rejected():
             folder = root / name
             folder.mkdir()
-            if diagnostic:
-                check_refusal(folder, compiler, text, diagnostic)
-            else:
-                emit(compiler, folder, text, False)
-    print(f"{len(partitions)} owned one-Change/native Copy paths and reached OOM/retry; 5 refusals preserved output")
+            check_refusal(folder, compiler, text, diagnostic)
+    print(f"{len(partitions)} owned one-Change paths; 3 composed cases; 2 semantic refusals preserved output")
 
 
 if __name__ == "__main__":
