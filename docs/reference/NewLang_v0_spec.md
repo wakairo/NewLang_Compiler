@@ -725,11 +725,11 @@ No frozen cJSON/preregistration/oracle change or next-track start.
 
 | ソース | 実行に必要な対応と結果 |
 | --- | --- |
-| `try_allocate_one<T>()` | target の `sizeof(T)` と `alignof(T)` で失敗可能な確保を行い、`Option<OneBacking>` を返す。実際に成功した場合にだけ、別の live backing と重ならない fresh な BackingRegion に対する一つの `Allocation` と、同じ元の公開範囲全体の raw `Storage` を返す。 |
-| `let OneBacking { allocation, raw } = grant;` | 実際の `Some(grant)` から得た全体を一度消費し、同じ元の `Allocation` と raw `Storage` を別々の束縛に受ける。 |
-| `into_slot<T>(raw)`／`erase_slot<T>(empty)` | 変換時に §3.4 の exact range、alignment、空状態を確認する。空 slot から同じ範囲の raw claim を返す。 |
+| `try_allocate_one<T>()` | target の `sizeof(T)` と `alignof(T)` で失敗可能な確保を行い、`Option<OneBacking>` を返す。実際に成功した場合にだけ、別の live backing と重ならない fresh な BackingRegion に対する一つの `Allocation` と、同じ元の公開範囲全体の raw `Storage` を返す。この成功境界が、その論理範囲の target 上での ordinary read/write access を成立させる。型が分かるだけではこのアクセス権限を得ない。 |
+| `let OneBacking { allocation, raw } = grant;` | 実際の `Some` が渡した全体を一度消費し、同じ元の `Allocation` と raw `Storage` を別々の束縛に受ける。§18.1d–e で認める再束縛、relay、IF／Return を経た同じ全体も受け取れる。 |
+| `into_slot<T>(raw)`／`erase_slot<T>(empty)` | `into_slot` は §3.4 の exact range、alignment、raw occupancy を確認して空 slot を返す。`erase_slot` は実際に得た空 slot を全体で消費し、同じ範囲の raw claim を返す。 |
 | `lifetime_domain()`／`finalize_domain(life)` | fresh な Domain を得る。終了時は実 Domain に属する live root や依存する live capability が無いことを確認して、その Domain を消費する。 |
-| `initialize(empty, value, stable)` | 当該 `slot<T>` と実値を消費し、`stable` が貸す実 Domain の下で fresh な root を開始して `ptr<T>` を返す。§14.1 の target write access を要する。 |
+| `initialize(empty, value, stable)` | 当該 `slot<T>` を消費し、実値を通常の value-use で受け取る。`stable` が貸す実 Domain の下で fresh な root を開始して `ptr<T>` を返す。§14.1 の target write access を要する。 |
 | `destroy(p, ending)` | `p` が指す live root と同じ実 Domain の排他的 read capability を用いて §14.3 の EndRoot を行い、同じ置き場所の空 slot を返す。 |
 | `deallocate(allocation, raw)` | 実 `Allocation` と、同じ live BackingRegion を全て覆う raw `Storage` を一度ずつ消費する。live root、空 slot、重なる claim や競合する依存が残る範囲は解放できない。 |
 
@@ -739,9 +739,13 @@ No frozen cJSON/preregistration/oracle change or next-track start.
 
 ### 既存の名前解決と貸出
 
-`try_allocate_one<T>`、`into_slot<T>`、`erase_slot<T>` の明示した型引数つき形はこの経路の primitive operands を解決する。`T` の選択は ordinary 型名と既存の型適用規則に従う。普通の call に見える `lifetime_domain`、`initialize`、`destroy`、`finalize_domain`、`deallocate`、`ref_from_ptr`、`ptr_from_ref` は同じ名前に見える lexical binding があれば §21.8 に従って解決する。それが無い位置で、ここで選択された名前・引数形を core operation に解決する。どちらの経路でも、解決後の applicability や権限の失敗により別の callable へ読み替えない。`ref_from_ptr` の core mode はその引数位置の `read` 又は `write`。この判断による名前の全域予約は行わない。core の `OneBacking` の nominal type と whole pattern は実際の primitive の結果の型に従い、同じ綴りの別の lexical 型・同じラベルの積から core result の意味を得ない。
+`try_allocate_one<T>`、`into_slot<T>`、`erase_slot<T>` の明示した型引数つき形はこの経路の primitive operands を解決する。`T` の選択は ordinary 型名と既存の型適用規則に従う。普通の call に見える `lifetime_domain`、`initialize`、`destroy`、`finalize_domain`、`deallocate`、`ref_from_ptr`、`ptr_from_ref`、`read`、`replace` は同じ名前に見える lexical binding があれば §21.8 に従って解決する。それが無い位置で、ここで選択された名前・引数形を core operation に解決する。どちらの経路でも、解決後の applicability や権限の失敗により別の callable へ読み替えない。`ref_from_ptr` の core mode はその引数位置の `read` 又は `write`。失敗した write を read に弱めて受理しない。この判断による名前の全域予約は行わない。
+
+whole pattern は RHS の型を独立に解決してから選ぶ。RHS が実 core 型の `OneBacking` なら既存の core whole pattern を使い、他の RHS の型は §16.1 と ordinary 型名の照合に従う。同じ綴りの lexical 型や同じラベルの積は core 型と区別する。RHS の評価は一度であり、core 型の一致も、個々の grant に対する元の権限の証明を置き換えない。
 
 この経路の貸出は §13.8 の exactly-once lexical body を使う。初期化の root を支配する Domain は、その場所の既存の普通の read loan から受け取る。既存の live typed root を `ref_from_ptr(read,p,stable)` 又は `ref_from_ptr(write,p,stable)` で借りるには、§10.1 の actual ptr provenance、current incarnation、同じ実 Domain の stability、scope、表現、範囲、各 mode の access を確認する。write 用 ptr 再貸出の結果は ordinary `ref<write,T>` であり、排他的終了の権限を持たない。正当な checked write loan での root の置換には §17.4 の `replace` を使い、実旧値の返却、root incarnation の保存、更新に依存する current facts と貸出の検査を行う。通常の合法な同じ値の Copy 別束縛でも、root と Domain の対応を失わない。
+
+この経路で開始された live typed root 全体を指す scoped ordinary ref `r` に、適用可能な read access があり、かつ `T` が Copy のとき、その current package を `read(r)` で普通に Copy できる。依存関係をコピーに保ち、変更や lifetime transition は生じない。他の place や投影の read は、それぞれの既存の source 適格性に従う。
 
 EndRoot には `loan_exclusive_read(life) { |ending| … }` が与える同一 Domain の排他的 read loan を使う。終了を妨げる live ref や surviving dependency があれば拒否する。`destroy` へ既存の排他的 ref を渡す場合は §12.1 の操作内 reborrow とし、外側の束縛そのものを消費しない。§14.3 の Discardable 判定と、旧値を実際に読み出す `take` との適用条件の違いを保つ。Domain の値の移送とその Domain の終了は §14.5–6 の別の操作である。
 
@@ -767,6 +771,10 @@ fn main() -> unit {
                 let actual = ref_from_ptr(write, q, stable);
                 replace(actual, Counter { amount: u8(2) })
             };
+            let observed = loan_read(life) { |stable|
+                let actual = ref_from_ptr(read, q, stable);
+                read(actual)
+            };
             let empty_again = loan_exclusive_read(life) { |ending|
                 destroy(q, ending)
             };
@@ -779,7 +787,7 @@ fn main() -> unit {
 }
 ```
 
-この例では初期化時の ordinary loan の終了後に同じ root の ptr を受け取る。write ref は置換の後にその scope を終える。EndRoot 以後も `p` や `q` の値が残り得るが、前の root を再貸出する根拠にはならない。あらためて別の root を同じ場所に開始してもその ptr の target incarnation は変わらない。
+この例では初期化時の ordinary loan の終了後に同じ root の ptr を受け取る。write ref は置換の後にその scope を終え、次の read は実際に更新された `Counter` を `observed` にコピーする。EndRoot 以後も `p` や `q` の値が残り得るが、前の root を再貸出する根拠にはならない。あらためて別の root を同じ場所に開始してもその ptr の target incarnation は変わらない。
 
 ## 3.2b Draft 17.30 — exact five original heap H roots and three fixed pointer-field source substrate
 
@@ -2749,6 +2757,8 @@ implicit-local caseでは対応するhidden stability loanにscope-dependentで�
 さらにconditional subobject等、root stabilityだけでは存在継続を保証できない対象では、型固有のsemantic dependencyを追加する。
 `ref<read,LifetimeDomain>`だけでconditional payload occurrenceの継続まで保証されるわけではない。
 
+§3.2a の経路で実際に開始した current live root には、`ref_from_ptr(read, p, stable)` と `ref_from_ptr(write, p, stable)` の checked source を適用する。この経路での root 型の適格性は §3.2a に従う。後述する従来の §3.2 H 経路の適格性はその経路に適用する。どの場合も本節の access、provenance、currentness、同一 Domain、scope の条件を満たすことを要する。他の subobject や foreign backing の source、および `unchecked` の適用範囲は各既存規則に従う。
+
 ### Draft 17.25 bounded explicit-domain write-root reloan source
 
 Draft 17.24 §3.2の`explicit_domain_read_reloan`に加え、
@@ -4452,13 +4462,15 @@ local から ref が作られている間、その local を consume / transfer 
 
 | 認識する source | capability の条件 |
 | --- | --- |
-| `loan_read(place) { |r| … }`／`loan_write(place) { |w| … }` | 実際に Available で live な直接 lexical local、又は既選択の一段の固定 `@field` を、それぞれ選択済みの mode で貸す。適法な place の型に従って ref の型が決まる。Domain の ordinary read は root への stability の前提にできる。 |
-| `loan_read_ptr(p) { |r| … }` | §13.7 の hidden stability を証明できる既存の lexical-local-derived ptr 経路。実 Domain を要する heap root は §3.2a の `ref_from_ptr` を使う。 |
-| `loan_exclusive_read(life) { |ending| … }` | 実際の direct local Domain を §12–13 の排他条件で貸す。競合状態が live な間は生成できない。 |
+| `loan_read(place) { \|r\| … }`／`loan_write(place) { \|w\| … }` | 実際に Available で live な直接 lexical local、又は既選択の一段の固定 `@field` を、それぞれ選択済みの mode で貸す。適法な place の型に従って ref の型が決まる。Domain の ordinary read は root への stability の前提にできる。 |
+| `loan_read_ptr(p) { \|r\| … }` | §13.7 の hidden stability を証明できる既存の lexical-local-derived ptr 経路。実 Domain を要する heap root は §3.2a の `ref_from_ptr` を使う。 |
+| `loan_exclusive_read(life) { \|ending\| … }` | 実際の direct local Domain を §12–13 の排他条件で貸す。競合状態が live な間は生成できない。 |
 
 表の `{ |binder| … }` は一度だけ評価する lexical block。ordinary 0..N callable の引数ではない。fresh binder の mode と有効な scope を決め、§19.1 のブロック項目と正常結果の規則を適用する。認識した貸出の不正な mode・place・body を、同綴りの ordinary call の成功へ読み替えない。貸出の body を伴わない同綴りの通常呼出しとその名前解決は §21.8 に従う。新しい全域予約語は加えない。
 
-普通の write loan は read loan より書込 capability を要求するが、それ自体で排他性や終了の権限を得ない。同時に生きる普通の ref がある場合は実操作との競合を検査する。戻り値だけでなく body 後に残る current state の依存も、loan を閉じる前に検査する。実 loan に依存しない同じ result だけを、正常完了と貸出終了の後に渡せる。例えば provenance を保持する ptr は、終わる scope の blocking dependency が残らない場合に受け取れる。外側への Return・break・continue は §19.1 の貸出境界を越えない。内側の貸出の mode を外側より強くせず、live outer binder には既存の scope と依存の条件を適用する。
+普通の write loan は read loan より書込 capability を要求するが、それ自体で排他性や終了の権限を得ない。同時に生きる普通の ref がある場合は実操作との競合を検査する。戻り値だけでなく body 後に残る current state の依存も、loan を閉じる前に検査する。実 loan に依存しない同じ result だけを、正常完了と貸出終了の後に渡せる。例えば provenance を保持する ptr は、終わる scope の blocking dependency が残らない場合に受け取れる。外側への Return・break・continue は §19.1 の貸出境界を越えない。
+
+既存の貸出 capability から projection や reborrow を派生させるときは、その place に対する元の mode を強めない。実 Domain の ordinary read は root に対する stability の根拠になる。root の write access は §10.1 の ptr と backing の条件で別に証明する。別の local の貸出はその place の権限と競合から mode を決める。内側の操作で live outer binder を使うときも、実際の scope と依存関係の条件を保つ。
 
 ### Draft 17.18 bounded local-root source / result profile
 
@@ -5592,7 +5604,7 @@ bounded_ref_link_write_destination
   `r.link`、`r::link`、nested/other-field/general memberも未許可。
 - `read` built-inはこのresult type/candidate fieldに**限定**する。
   general `read(ref<T>)`、arbitrary ref field syntax、generic/read API、
-  copy-if-Copy over all typesのsource designは別途裁定を要する。
+  copy-if-Copy over all typesのsource designは別途裁定を要する。§3.2a で開始した Copy root 全体の ordinary `read` は同節の条件に従う。
 
 #### Minimal heap-head / lexical-tail witness (future P contract only)
 
@@ -7869,7 +7881,7 @@ nonescaping callable blockまたはloan bodyへ入ると、
 そのcontext内の `return expression;` は本closed profileではsource-admissibleとしない。
 これはfuture callable/loanのnon-local return policyを恒久的に禁止する決定ではない。
 callable invocation自身のterminatorは引き続き§19.4の `leave` であり、
-loanのfinal source surfaceは§13.8どおりProvisionalである。
+ordinary exact-layout 経路の貸出の source は §13.8 に従う。
 
 ### loop-control source context
 
@@ -11533,7 +11545,7 @@ target layout の compiler-provided `Layout<T>` 等への具体化、layout quer
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足 |
 | --- | --- | --- | --- | --- |
 | 型を指定した exact grant と失敗 | 成功時だけ一つの元の raw grant が生じる。slot と raw の往復は同じ全範囲と責務を使う。 | source で成立する完成型と target layout、実 grant の範囲・整列、live occupancy と元の対、各正常出口の責務を確認する。 | 確定した型の layout と actual Option success binder から、有限の lexical 移送と明示分岐を通じて同じ grant を追う。複数の独立した成功を別の元として扱い、失敗辺では先に得た各 grant の状態を保持する。 | layout、元の対、状態または退出を証明できない operation は ordinary safe で拒否する。 |
-| typed lifetime と lexical loan | 初期化は fresh な root を作り、貸出は同じ live root を scope と mode の範囲で借りる。終了は同じ Domain と live root に対応する。 | 同じ実 Domain と incarnation、実 access、排他・非逃避、surviving current state、依存を確認する。 | 有限の明示分岐と字句的な nested loan で実際の root・Domain・貸出の対応を追う。Copy ptr の不変な別束縛でも値の同一性を保ち、終了した元と新しい incarnation を区別する。 | 以前の lifetime や同じ数値の住所から現在の stability を得ない。証明のない checked call は拒否する。既に選択された author-qualified H read の範囲は §8.2／§10.1 に従う。 |
+| typed lifetime と lexical loan | 初期化は fresh な root を作り、貸出は同じ live root を scope と mode の範囲で借りる。終了は同じ Domain と live root に対応する。 | 同じ実 Domain と incarnation、実 access、排他・非逃避、surviving current state、依存を確認する。 | 有限の明示分岐と字句的な nested loan で実際の root・Domain・貸出の対応を追う。Copy ptr の不変な別束縛でも値の同一性を保ち、終了した元と新しい incarnation を区別する。whole root の Copy read は、実際の初期化や置換が残した current package と依存を使う。 | 以前の lifetime や同じ数値の住所から現在の stability を得ない。証明のない checked call は拒否する。既に選択された author-qualified H read の範囲は §8.2／§10.1 に従う。 |
 
 [完成判定の設計](../NewLang_v0_Completion_Design.md#第三束の解析拡張と観測) に段階的な拡張と証拠を示す。
 
