@@ -36,6 +36,19 @@
 
 [旧 Draft の固定例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L7481-L7596) は T08–T12 と、二つの raw grant の選択・0／1／2 解放の比較元。候補の代表 source と oracle の固定・実測は未実施。
 
+## 第三束の解析拡張と観測
+
+[§34.3](reference/NewLang_v0_spec.md#343-第三束の-v0-解析能力) の下限では、実 success binder の元と target layout を slot と root の開始・終了・回収に結びつける。各 loan は元の incarnation、Domain、scope、mode とその終了点を証拠に持つ。最初に lexical scope と Copy 別束縛を追い、次に finite な分岐と nested loan で memory と依存の退出を照合する。その後、relative な direct-call の貸出・各出口の要約、loop invariant、選択された範囲付き貸出の証拠を順に検討する。差し替え可能な allocator や外部 backing にはその発行境界の別証拠を要する。
+
+| 観点 | 第三束の観測候補 |
+| --- | --- |
+| 規則単体 | 異なる既存の完成型で正しい型・サイズ・整列の ordinary grant と、実 value と同じ元の解放を照合する。旧 H も同じ契約で観測する。 |
+| 規則の合成 | live outer binder と nested loan、同じ Copy ptr の別束縛、write 後の正常結果、独立した複数の成功と後続失敗を組み合わせる。選んだ Domain 粒度と適法な解放の順を変えても元の責務が合うことを確認する。 |
+| 安全性 | wrong layout／A／D、live slot／root、EndRoot 後の ptr と同じ場所での fresh incarnation、scope 逃避、ordinary write による終了、Option の責務の破棄・重複を拒否する。 |
+| 利用可能性 | 独立作者による allocation→開始→貸出→終了→解放と、失敗前の権限を明示的に処理する通常の source を、CHECK、真正な証拠、C17/native に分けて観測する。 |
+
+この候補の独立 source／oracle と compiler 実測は未固定。
+
 ## 過去の観測と追加保証
 
 - [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。

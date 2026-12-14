@@ -576,3 +576,11 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **DEFER**。任意の異なる live typed root を合流後も追う分析。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。
 - **DEFER**。general MATCH／loop result、間接・再帰 relay、新しい構成・issuer、consume 後の refund。利用者が選ぶ allocation と失敗・解放方針は、成立済みの allocation と direct-call／正常出口の経路で明示する。再帰・動的呼出し・loop をまたぐ相関と、consume 後に責務を戻す新しい protocol は範囲外。
 - 旧 §§18.1b–c の carrier 発行・custody の source は現行規範を参照する。旧 Surface/M9 原資料全体と、候補の compiler conformance は未照合。Product GO #624 PAUSED／H1 HOLD。
+
+### DI-037 — exact-layout root の ordinary source（Issue #2245）
+
+- **PROPOSED (unmerged)**。protected main `61e6e706fdf2401929615cf1b2927cdeb2305524`／`spec-v0-draft17.50` と、第二束 #2244 の固定候補 `baf70068b2266f9a1f6ff0420bf171624819dbfc` を照合した。[着手前の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2245) · [先行候補](https://github.com/wakairo/NewLang_Compiler/pull/2244)
+- **KEEP**。DI-006/007 の既存 function-shaped lexical loan、同じ実 place／scope、write と exclusive の区別、checked ptr への stability。DI-009/010 の元の matching exact grant、Option、明示 Domain の開始終了、既存の H source の成立条件。#153 の試作 `loan … as …` 四 mode と、旧 layout 値を引数とする success-only の `heap_allocate(size,align)`／`into_storage` と比較した。現行の形なら既存の body／lookup と genuine None／Some を使い、実装に公開 size/align 値や新しい lifetime 構文を要求しない。[旧 loan 監査](https://github.com/wakairo/NewLang_Compiler/issues/153) · [旧 allocation 裁定](https://github.com/wakairo/NewLang_Compiler/issues/169)
+- **INTENTIONALLY REPLACE**。§3.2a の経路で、H の名前・構造、確保位置の数や固定順の条件を、既に適格な nonempty Sized／Discardable 型と、実 grant・slot・root・Domain・正常出口の条件に置き換える。ABI、target-private layout、proof の表現は指定しない。各成功の元の責務は source の explicit Option で利用者が受け取り、実際の関係が証明できる限り配置・Domain 粒度・更新や解放の順を選べる。
+- **DEFER**。source で allocator を差し替える一般 interface、公開 size/alignment または外部 backing の adoption。利用者は同じ typed grant の配置・受取り順・Domain を決められる。allocator の差し替えや任意の外部領域を取得する表層は保留する。
+- **DEFER**。general sum declaration、新しい ptr/ref projection、任意の exclusive-write／span acquisition、非 Discardable な stored value の新しい受取り。書き手は既に選択された Option/Result、typed loan、既存 take をそれぞれの規則で使える。新しい variant を利用者が宣言する表層と、新しい package を伴う終了経路は後続裁定。旧 Surface 原本全体と実 compiler conformance は未確認。安全性観測と Product 採否は実装・検証工程に残す。
