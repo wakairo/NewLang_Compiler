@@ -19,14 +19,16 @@ EXPECTED = {
         'modular_overflow': 2, 'modular_equal': 1,
     },
     'copy': {'share': 4, 'zero': 0, 'empty': 0, 'residual': 5,
-             'no_residual': 0, 'compound': 3},
+             'no_residual': 0, 'compound': 3, 'compared': 1},
     'field': {'current': 18, 'sibling': 43, 'previous': 17},
+    'fresh-numerator': {'value': 2},
 }
 
 
 def exercise(raw, name, expected, compiler, observer, cc, sanitizer):
     raw.mkdir()
-    source = HERE / (name + '.pank')
+    source = (HERE.parent / 'p1596' / 'source' / 'fresh-numerator.nl'
+              if name == 'fresh-numerator' else HERE / (name + '.pank'))
     assert not success(raw, 'check', compiler, '--check', source)
     emitted = success(raw, 'emit', compiler, source)
     named = raw / 'named.c'

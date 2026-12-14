@@ -214,9 +214,9 @@ def positive():
 def negative():
     for name in ("equal-helper", "divisor-zero", "operand-type", "dynamic-divisor", "invalid-return"):
         case = ORACLE[name]
-        # The unchanged parser refuses a legal named divisor before the
-        # semantic precision diagnostic predicted in the frozen FIRST.
-        diagnostic = "USIZE-REMAINDER-SOURCE-PRECISION" if name == "dynamic-divisor" else case["check"]
+        # Preserve the frozen observation. The ordinary remainder now checks
+        # the named divisor's nonzero evidence at semantic CHECK.
+        diagnostic = "USIZE-DIVISION-NONZERO" if name == "dynamic-divisor" else case["check"]
         checked = run([CLI, "--check", source(name)], success=diagnostic == "PASS")
         assert not checked.stdout
         if "helper" in case:

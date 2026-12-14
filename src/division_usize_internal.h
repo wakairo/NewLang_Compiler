@@ -32,6 +32,7 @@ typedef struct {
 } NLDivisionUsizePlan;
 /* Known multiplication shares the existing usize arithmetic receipt. */
 bool nl_usize_product_fits(size_t lhs, size_t rhs);
+bool nl_usize_has_ordinary_divrem(const NLCheckedFragment *);
 bool nl_usize_multiplication_valid(const NLCheckedFragment *, NLCheckedNodeId);
 /* Borrow the operation receipt inside an already authenticated IF replay.
  * The caller selects the issued normal or Return world. */

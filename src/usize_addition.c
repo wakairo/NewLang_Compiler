@@ -1331,6 +1331,14 @@ NLCheckStatus nl_guarded_usize_capture(NLCheckedFragment *f, NLCheckedNodeId id,
     f->destroy_usize_additions = destroy;
     return NL_CHECK_OK;
 }
+bool nl_usize_has_ordinary_divrem(const NLCheckedFragment *f)
+{
+    for (const NLUsizeAdditionProof *p = f->usize_additions; p; p = p->next)
+        if (p->ordinary_division)
+            return true;
+    return false;
+}
+
 bool nl_usize_has_guarded_arithmetic(const NLCheckedFragment *f)
 {
     for (const NLUsizeAdditionProof *p = f->usize_additions; p; p = p->next)

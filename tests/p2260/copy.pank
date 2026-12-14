@@ -22,11 +22,13 @@ fn main() -> unit {
     let residual = remainder(usize(29), usize(6));
     let no_residual = remainder(usize(29), usize(0));
     let compound = pass(usize(1)) + usize(2);
+    let compared = pass(usize(1)) < pass(usize(2));
     share;
     zero;
     empty;
     residual;
     no_residual;
     compound;
+    compared;
     unit
 }

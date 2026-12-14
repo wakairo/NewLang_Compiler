@@ -1,6 +1,7 @@
 #ifndef NEWLANG_ORDINARY_CONTROL_INTERNAL_H
 #define NEWLANG_ORDINARY_CONTROL_INTERNAL_H
 
+#include "division_usize_internal.h"
 #include "fixed_field_internal.h"
 #include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
@@ -40,6 +41,7 @@ static inline NLCheckStatus nl_control_profile_tree(
     const NLSemanticContext *world =
         f->context == destination ? candidate : f->context;
     profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
+    profile->integer_expression |= nl_usize_has_ordinary_divrem(f);
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i];
         const NLCheckedNodeView *matched =

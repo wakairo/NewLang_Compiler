@@ -1654,8 +1654,12 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeId rhs = left->next_argument;
     if (!op || !copy_call_emit_expression(stream, f, lhs, depth, unit))
         return false;
-    /* An inline place read must precede evaluation of the right operand. */
-    const bool capture_left = left->kind == NL_CHECKED_FIELD_READ;
+    /* Stage the evaluated left value before the right operand can run work
+     * of its own. A right name or literal has no effects. */
+    const NLCheckedNodeView *right = nl_checked_node_view(f, rhs);
+    const bool capture_left = left->kind == NL_CHECKED_FIELD_READ ||
+                              (right->kind != NL_CHECKED_IDENTIFIER &&
+                               right->kind != NL_CHECKED_USIZE_LITERAL);
     if (capture_left &&
         (!v0_indent(stream, depth) ||
          fprintf(stream, "const size_t nl_left_%zu = ", id) < 0 ||

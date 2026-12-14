@@ -45,10 +45,19 @@ def replace_exact(text, old, new):
 def migrate(text, family):
     if family == "p603":
         old = "        for mode, args in (('check', ['--check']), ('c17', [])):"
-        return replace_exact(text, old, """        if path == 'tests/p504/unknown.nl':
+        text = replace_exact(text, old, """        if path == 'tests/p504/unknown.nl':
             observe_unknown(compiler, cc, sanitizer, source)
             continue
 """ + old)
+        old = "                    if oracle['stage'] == 'source':"
+        return replace_exact(text, old, """                    if name in ('call.nl', 'loan.nl', 'field.nl'):
+                        phase = {
+                            'call.nl': 'error(semantic)[P3-UNKNOWN-CALLEE]',
+                            'loan.nl': 'error(semantic)[P3-UNKNOWN-BINDING]',
+                            'field.nl': 'error(unsupported)[FIELD-PROFILE]',
+                        }[name]
+                        require(phase in result.stderr, f'operand boundary {name}: {result.stderr}')
+                    elif oracle['stage'] == 'source':""")
     start = text.index('            elif name in ("if_true.nl", "if_false.nl"):')
     end = text.index("            else:\n                status, category, code", start)
     return text[:start] + """            elif name in ("if_true.nl", "if_false.nl"):

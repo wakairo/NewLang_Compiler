@@ -3800,10 +3800,20 @@ static const NLIntegerType *checked_integer(const NLSemanticContext *c,
     return nl_semantic_type_view(c, type, &t) ? nl_integer_kind(t.kind) : NULL;
 }
 
-static bool fixed_width_integer(const NLSemanticContext *c, NLTypeId type)
+/* The older quantity consumers share the usize diagnostics and receipts.
+ * Fixed-width operators have their own exact-type check. */
+static bool fixed_width_operands(const NLSemanticContext *c, NLTypeId left,
+                                 NLTypeId right)
 {
-    const NLIntegerType *integer = checked_integer(c, type);
-    return integer && integer->kind != NL_TYPE_USIZE;
+    const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    return left != quantity && right != quantity &&
+           (checked_integer(c, left) || checked_integer(c, right));
+}
+
+static bool quantity_atom(const NLCheckedNodeView *value)
+{
+    return value->kind == NL_CHECKED_IDENTIFIER ||
+           value->kind == NL_CHECKED_USIZE_LITERAL;
 }
 
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
@@ -3845,8 +3855,14 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
              : result == NL_INTEGER_UNPROVEN ? "INTEGER-ARITHMETIC-PRECISION"
              : result == NL_INTEGER_ZERO_DIVISOR ? "INTEGER-DIVISOR-ZERO"
                                                  : "INTEGER-ARITHMETIC-RANGE",
-             "operation is unavailable or its integer precondition is not "
-             "satisfied");
+             result == NL_INTEGER_FORBIDDEN
+                 ? "operation is not selected for this integer type"
+             : result == NL_INTEGER_UNPROVEN
+                 ? "the integer arithmetic precondition cannot be proved"
+             : result == NL_INTEGER_ZERO_DIVISOR
+                 ? "the divisor must be nonzero"
+                 : "the mathematical result is outside the integer type's "
+                   "range");
         return 0;
     }
     const NLTypeId type = nl_integer_comparison(op)
@@ -3907,9 +3923,12 @@ static NLCheckedNodeId scalar_comparison(Check *check,
         return 0;
     const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
     NLSemanticContext *const c = check->context;
-    if (fixed_width_integer(c, lhs.type) || fixed_width_integer(c, rhs.type))
+    if (fixed_width_operands(c, lhs.type, rhs.type))
         return integer_binary(check, syntax, left, right);
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    if (lhs.type == quantity && rhs.type == quantity &&
+        (!quantity_atom(&lhs) || !quantity_atom(&rhs)))
+        return integer_binary(check, syntax, left, right);
     const NLTypeId addr = nl_semantic_core_type(c, NL_TYPE_ADDR);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
     const bool point = coordinate != 0 && (equal || unequal) &&
@@ -4073,7 +4092,7 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
         return 0;
     const NLCheckedNodeView a = *view(check, left), b = *view(check, right);
     NLSemanticContext *c = check->context;
-    if (fixed_width_integer(c, a.type) || fixed_width_integer(c, b.type))
+    if (fixed_width_operands(c, a.type, b.type))
         return integer_binary(check, s, left, right);
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
@@ -4198,21 +4217,12 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
         return 0;
     const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
     NLSemanticContext *const c = check->context;
-    if (fixed_width_integer(c, lhs.type) || fixed_width_integer(c, rhs.type))
+    if (fixed_width_operands(c, lhs.type, rhs.type))
         return integer_binary(check, syntax, left, right);
-    const NLSyntaxKind left_kind =
-        nl_syntax_node_view(syntax->data.equality.left)->kind;
-    const NLSyntaxKind right_kind =
-        nl_syntax_node_view(syntax->data.equality.right)->kind;
-    if ((left_kind != NL_SYNTAX_EXPR_NAME &&
-         left_kind != NL_SYNTAX_USIZE_LITERAL) ||
-        (right_kind != NL_SYNTAX_EXPR_NAME &&
-         right_kind != NL_SYNTAX_USIZE_LITERAL)) {
-        const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
-        if (lhs.type == quantity && rhs.type == quantity)
-            return integer_binary(check, syntax, left, right);
-    }
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    if (lhs.type == quantity && rhs.type == quantity &&
+        (!quantity_atom(&lhs) || !quantity_atom(&rhs)))
+        return integer_binary(check, syntax, left, right);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
     if (!multiplication && coordinate != 0 && lhs.type == coordinate &&
         local_address_context(check))

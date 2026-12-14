@@ -28,8 +28,7 @@ def main() -> None:
         "escape": ("fn main()->unit{let x=u8(7);"
                    "let bad=loan_write(x){|w|w};unit}\n", 3,
                    "P8-EXIT-DEPENDENCY"),
-        "plus": ("fn main()->unit{let x=u8(7)+u8(2);unit}\n", 3,
-                 "USIZE-ADDITION-TYPE"),
+        "plus": ("fn main()->unit{let x=u8(7)+u8(2);unit}\n", 0, ""),
         "missing_main": ("fn other()->unit{unit}\n", 3, "P3-UNKNOWN-CALLEE"),
     }
     with tempfile.TemporaryDirectory(prefix="newlang-check-") as temp:
@@ -55,7 +54,7 @@ def main() -> None:
             if name == "backend":
                 assert ordinary.returncode == 4 and not ordinary.stdout
                 assert b"[V1-BACKEND-UNSUPPORTED]" in ordinary.stderr
-            elif name in ("u8", "node"):
+            elif name in ("u8", "node", "plus"):
                 assert ordinary.returncode == 0 and not ordinary.stderr
                 assert b"int main(void)" in ordinary.stdout
             else:

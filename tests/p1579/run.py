@@ -230,7 +230,8 @@ def positive():
 def negative():
     for name in ("equal-unrelated", "unknown-plus", "zero-inner", "named-divisor", "recursive-call"):
         case = ORACLE[name]
-        diagnostic = case["check"]
+        diagnostic = ("USIZE-DIVISION-NONZERO" if name == "named-divisor"
+                      else case["check"])
         checked = run([CLI, "--check", source(name)], success=diagnostic == "PASS")
         assert not checked.stdout
         if diagnostic == "PASS":

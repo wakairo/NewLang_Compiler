@@ -131,8 +131,7 @@ def refused():
             ("wrong-widening-copy", "usize(saved)", "usize(returned)", REJECT),
             ("backwards-limit", "expanded < usize(156)", "usize(156) < expanded", REJECT),
             ("fallback-from-peer", "else { u8(69) };", "else { neighbor };", REJECT),
-            ("inline-conversion", "expanded < usize(156)", "usize(saved) < usize(156)",
-             (3, 3, "P5-EXPRESSION-UNSUPPORTED")),
+            ("inline-conversion", "expanded < usize(156)", "usize(saved) < usize(156)", REJECT),
             ("same-byte-unrelated-reader", "let copied = input;", "let copied = u8(160);",
              (0, 4, "V1-BACKEND-UNSUPPORTED")),
         ):
