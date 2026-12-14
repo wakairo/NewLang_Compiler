@@ -119,10 +119,14 @@
 | [§34.11 固定 Array と非逃避の反復処理](reference/NewLang_v0_spec.md#3411-固定-array-と非逃避の反復処理) | 実初期化順、consumer の呼出し順と回数、元 Copy の可用性 | outer Copy alias と状態変化・実要素の使用を組み合わせる | escape、captured affine availability の変化、要素の不正 discard を区別 | 選んだ producer の普通の source を実行する。producer がない場合は capability の意味条件を独立して照合 |
 | [§34.12 型・値・状態の共通操作](reference/NewLang_v0_spec.md#3412-型値状態の共通操作) | 型・値・評価順、実 old value と place | 更新の前後で同一 child と sibling、実配置と Copy 別束縛を比較する | 不正な利用、重なる依存、mode や lifetime の違反を拒否 | 選択済み source と target で実値と no-output を照合 |
 
+§34.12 の `assert(P)` には、真の値域 assertion、check mode の false 診断 trap、assume mode の真の入力での同じ結果を区別する。assume mode の false は実行しない。表現の異なる同じ Copy 値で前提が保持される場合と、alias による更新後に古い memory version の前提を使えない場合を対照にする。checked evidence では assertion の由来と、実権限を生じないことも照合する。
+
+§34.12 の `take` では実旧値・元の範囲に対応する空 slot の両方と後続の解放を確認する。間違った arity・順序、片方だけの部分的な受取り、競合と Domain の不一致を、それぞれの実証拠／診断層で確認する。
+
 ### 仕様全体との対応
 
 - §§3、9–17、23 は backing、layout、寿命、投影、値の移転、更新を §§34.1–3、34.5、34.10、34.12 で観測する。§15 の動的 claim は Deferred。一般の FFI、並行性、利用者定義 allocator の公開拡張を必要としない。
-- §§4–8 は §§34.1、34.7、34.12 で型・値・評価順を観測する。§8.2 の author obligation と §20 の ordinary-safe caller の責任は §§34.3、34.5 で確認する。一般の requires function は Deferred。
+- §§4–8 は §§34.1、34.7、34.12 で型・値・評価順を観測する。§8.2・§8.4 の author obligation と §20 の ordinary-safe caller の責任は §§34.3、34.5、34.12 で確認する。一般の requires function は Deferred。
 - §§18–19、26–28 は §§34.2、34.4–5、34.8–12 で通常の関数・sum・制御と実証拠まで照合する。nested loop の production、一般の callable や module／separate compilation は Deferred。
 - §§21–22 の選択済み名義型と core operation は §§34.3–4、34.10–11 で照合する。generic 関数、追加の型式、汎用コンテナの surface、dependent lookup は完成分母に入れない。
 - §§24–25 の raw／Array／span の選択は §§34.1、34.6、34.11–12。§§29–33 の failure、UB、対象の範囲は各行の正負、no-output、資源失敗時の証拠に適用する。C interoperability・concurrency の将来規則は Deferred。§§1–2 と §35 は目的と完成判定の関係を定める。

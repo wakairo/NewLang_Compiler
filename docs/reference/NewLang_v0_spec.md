@@ -314,7 +314,7 @@ source で表現でき、対象上で完全な storable layout と正のサイ�
 
 `None` は新しい root、BackingRegion の責務、Slot、Domain を呼出側へ渡さない。boundary の途中で取得した resources はその boundary が戻る前に回収し、すでに呼出側が持つ責務は caller に残る。通常の `try_allocate_one<T>()` の失敗は trap ではない。生じた grant は既存の §26 の exhaustive な by-value MATCH で取り扱う。実 `Some` の `OneBacking` は当該 unit 内で同じ core nominal identity を持つ、`allocation: Allocation` と `raw: Storage` の二項からなる non-Copy／non-Discardable package とする。Some の型付き成功は、まだ実 `T` が live であることを示さない。`Some(_)` で責務を破棄できない。
 
-正確な `slot<T>` への変換は実 claim の範囲・配置で決まる。確保時に型引数を使ったことだけで別の claim や型の適合を仮定しない。公開範囲の外側の allocator private capacity、header、rounding は target 側の契約に従う。利用者は各 grant の使用・分岐、Domain の粒度、適法な解放の順を選ぶ。型付き初期化前の whole raw grant は該当権限でそのまま解放できる。型付き開始後に解放するときは、実その root を終了して同じ全範囲を回収する。ある root の終了、別個の Domain の終了及び対応する backing の解放の順は、各実際の依存で判断する。非 Discardable な型の `take` とその既選択の受取りは §14.2／§27.1a に従う。新しい take の貸出外への複数結果受取りはここで選択しない。
+正確な `slot<T>` への変換は実 claim の範囲・配置で決まる。確保時に型引数を使ったことだけで別の claim や型の適合を仮定しない。公開範囲の外側の allocator private capacity、header、rounding は target 側の契約に従う。利用者は各 grant の使用・分岐、Domain の粒度、適法な解放の順を選ぶ。型付き初期化前の whole raw grant は該当権限でそのまま解放できる。型付き開始後に解放するときは、実その root を終了して同じ全範囲を回収する。ある root の終了、別個の Domain の終了及び対応する backing の解放の順は、各実際の依存で判断する。§14.2 の `take` は同じ実 root の値と空 slot を取り出す。該当する排他貸出の body で §27.1a の二結果を受け取る。この受取りは §3.2a の確保・初期化で選ぶ型を広げず、貸出外への複数結果受取りも追加しない。
 
 ### 既存の名前解決と貸出
 
@@ -623,9 +623,7 @@ fixed subobject のlifetimeは原則としてenclosing root lifetimeに従う。
 `Pair` をpartially-live stateにしてはならない。
 
 root statusは `ptr<T>` のsource-level type parameterには含めない。
-compilerが証明できない場合、root requirementを持つoperationには
-`unchecked` が必要になり得る。
-preconditionが実際にはfalseならNewLang UBである。
+compiler が root 条件と実権限を証明できない場合は EndRoot を拒否する。§8.2 が許す利用者による前提の引受けは、そこで選ぶ read 再貸出に限る。
 
 projected field ptr等についてcompilerがnon-rootであることを知っている場合は、
 safe `take` / `destroy` を拒否する。
@@ -869,7 +867,7 @@ nondiscardable struct FileOwner {
 }
 ```
 
-surface syntax は Provisional。
+利用者が指定する `noncopy`／`nondiscardable` の公開宣言構文は Deferred。以下は意味上の制約である。
 
 規則:
 
@@ -1310,7 +1308,7 @@ compiler はこの操作の位置と引き受けた条件を、compiler 自身�
 
 ## 8.4 assert
 
-`assert(P)` は、
+`assert(P)` は一つの `bool` 式を取る core operation で、結果は `unit`。名前は通常どおり先に字句束縛を解決する。core operation が選ばれた場合に、
 
 > programmer がこの地点で P が真であると宣言する
 
@@ -1331,7 +1329,7 @@ assert 自身も通常 operation の precondition に従う。
 
 assert から得た fact は textual expression ではなく value / memory-location version に紐づく。
 
-依存する mutation / call / alias effect が発生した場合、fact は conservative に invalidate される。
+依存する mutation / call / alias effect が発生した場合、fact は conservative に invalidate される。assertion は author の前提として位置・実値又は memory version に結びつける。真正な source issuer・権限、scope、non-Discardable な値を処理した証拠にはならない。§20.4 の ordinary API では到達し得る全合法呼出しでその前提が真になる責務がある。
 
 ---
 
@@ -3404,7 +3402,7 @@ returned semantic value `T` へtransferされない。
 - target / overlapping stateの終了によりinvalidになるdependencyを持ち、かつ`take` result等としてtransition後へsurviveするconflicting capability/valueがない
 - その他operationに必要なprovenance / representation条件が成立する
 
-take には上記の条件を compiler が確認する。§8.2 の局所構文は take に適用しない。
+take には上記の条件を compiler が確認する。§8.2 の局所構文は take に適用しない。実 source では、選択済み経路で初期化した実 root に対し、§3.2a の同一 Domain の排他貸出内で `let (value, empty) = take(p, ending);` を使える。lookup は §3.2a と同じ字句優先とする。各結果を独立に通常の scope・責務規則で処理する。初期化できる型や place の範囲は、この操作から広がらない。
 
 ### compiler-managed local
 
@@ -4774,8 +4772,7 @@ nonescaping callable blockまたはloan bodyへ入ると、
 本revisionのreturn-enabled source profileはそこで継承を停止する。
 そのcontext内の `return expression;` は本closed profileではsource-admissibleとしない。
 これはfuture callable/loanのnon-local return policyを恒久的に禁止する決定ではない。
-callable invocation自身のterminatorは引き続き§19.4の `leave` であり、
-ordinary exact-layout 経路の貸出の source は §13.8 に従う。
+inline callable は §19.4 の正常な末尾で invocation を終了する。専用の `leave` は Deferred。ordinary exact-layout 経路の貸出の source は §13.8 に従う。
 
 ### loop-control source context
 
@@ -5255,7 +5252,7 @@ future separate compilationではbody / typed semantic IR / equivalent semantic 
 
 # 22. generic container と non-Discardable
 
-v0 の generic container は、element が non-Discardable でも成立する API を優先する。
+ここでは将来の generic container の設計条件を示す。現行の公開 source は §25 の固定 Array、各選択済みの core 型と操作に従う。利用者定義の generic container 操作、下記の汎用 insert・remove・drain・refund は Deferred。
 
 原則:
 
@@ -5312,54 +5309,11 @@ sizeof(T) >= 1
 ```
 を保証する。
 
-### compiler-provided generic layout knowledge
+### target layout の内部証拠
 
-opaque generic `T` をraw storage上へ配置するlibrary codeのために、
-compilerはtarget-dependentなlayout factsをsymbolically提供し、concrete instantiation後に確定してよい。
+compiler は、完結した実型の size・alignment・stride を target 上で確定する。固定 Array の隣接要素の stride は同じ実型の `sizeof(T)` とする。exact grant と slot 化では、その対象上の量を実 backing の範囲・整列と照合する。§3.2a の operation が公開する情報・権限は同節に従う。将来の `Layout<T>` 等の公開 witness は Deferred。
 
-最低限必要なknowledgeはconceptually:
-
-```text
-size(T)
-alignment(T)
-element stride(T)
-```
-
-である。
-v0 native arrayではadjacent element strideは既存ruleどおり`sizeof(T)`である。
-
-このknowledgeをsource/API上で:
-
-```text
-Layout<T>
-```
-
-等のopaque witnessへpackageすることを許すが、exact spelling / runtime representationはProvisionalである。
-compilerはwitnessをruntime materializeせずcompile-time eraseしてもよい。
-
-layout knowledgeは:
-
-- `Allocation` authorityではない
-- `Storage` / `slot<T>` occupancy responsibilityではない
-- ptr provenanceではない
-- particular value / loanへのsemantic dependencyではない
-
-従って、witnessをCopy可能に実装してもmemory authorityは複製されない。
-
-ordinary opaque nominal `T`についてlayout knowledgeを提供しても、次を公開したことにはならない。
-
-- field offset
-- padding location/map
-- field order
-- C-compatible aggregate layout
-- cross-compiler / cross-version stable ABI
-
-sourceがopaque aggregate layoutを数値で推測して`Storage -> slot<T>`を行ってはならないが、
-compiler-provided layout knowledgeを使ってsize/alignmentを満たしたstorageを準備しtyped placementへ接続することは許される。
-
-§23.1の`sizeof(T) >= 1`をDraft 17.3でも維持する。
-zero-sized semantic valueの存在とは別に、zero byte extentへ複数のindependent storable object responsibilitiesを重ねる一般mechanismはv0 raw-storage coreへ導入しない。
-future zero-sized storable typeを導入する場合はbyte extentとlogical object multiplicityを別に定義しなければならない。
+内部の layout 情報から Allocation、Storage、slot、ptr provenance 又は特定値の貸出は得られない。フィールドの offset や記憶順は公開しない。対象の storable size は正とする。zero-sized storable root は Deferred。
 
 ## 23.2 padding
 
@@ -5521,9 +5475,7 @@ DefinedByte(b)
 
 `Unspecified` byteに対するordinary-safe scalar readは **not applicable** とする。
 `Unspecified`をarbitrary semantic byteへ変換してはならない。
-compilerがDefined preconditionを証明できなければ§8に従いcompile errorとし、
-programmer / platform contractが成立を保証できる場合だけexplicit `unchecked`でproof responsibilityを引き受けられる。
-falseなDefined assumptionはprecondition violationである。 v0 のここで選ぶ ordinary source は checked であり、この意味条件から raw 操作への author-qualified 構文は得られない。
+ordinary checked な scalar read は、compiler が Defined を証明できない場合に拒否する。§8.2 の局所構文は raw byte read に使えない。
 
 read は raw representation を変更せず、Storage 値を消費または置換しない。
 
@@ -6392,7 +6344,7 @@ ordinary local の current live sum は、この節の source 経路で §13.8 �
 
 これらの core `read`／`replace` に見える call は §3.2a と同じ lexical-first の解決に従い、lexical candidate が無い場合に、ここで選択した core operation を解決する。型、mode、scope、現在性又は実権限の失敗で別の call に読み替えない。依存する payload capability が live の間、同じ occurrence を終了し得る alias 書込み・whole 更新を拒否する。借用 match の `Variant(_)` と payloadless arm 自体は payload capability を作らないため、これらの場合も他の live dependency を実際に調べて親の操作を判定する。
 
-この節のすべての match は §26.11 の exhaustive 判定に従う。payload が non-Discardable なら `Variant(_)` による値の破棄は成立せず、受け取った実値を消費、移転又は明示して返す。payload の無い variant を構築した場合でも、sum 全体の Copy／Discardable は §26.4 の型特性である。従来の §18.1c にある二つの source-proven `None` のみの消費 match は、同節で既に選んだ位置・実 current state・call の条件でのみ成立する。
+この節のすべての match は §26.11 の exhaustive 判定に従う。payload が non-Discardable なら `Variant(_)` による値の破棄は成立せず、受け取った実値を消費、移転又は明示して返す。payload の無い variant を構築した場合でも、sum 全体の Copy／Discardable は §26.4 の型特性である。
 
 ### source 契約例
 
@@ -7881,6 +7833,10 @@ file path / input orderもlanguage semanticsへ使用しない。
 
 source locationはdiagnostic / tooling metadataとして保持してよい。
 
+### 普通の実行 entry
+
+実行する unit の入口は、unit 内で一意に解決する普通の非 generic 宣言 `fn main() -> unit` とする。普通の呼出しと同じ型・本体・各退出を検査する。正常完了で unit を返す。その他の型・引数形を入口にしない。入口のない unit も型・定義を検査できる。定義の検査と実行可能成果物の発行は別の判定とする。
+
 ## 28.2 single lexical namespace
 
 **Provisional**
@@ -8376,6 +8332,8 @@ module、import、visibility、別コンパイル、安定した semantic artifa
 | --- | --- | --- | --- | --- |
 | 値使用・型・評価順（§§4、6–7、16、19.1、28） | Copy と move、明示 discard、型・宣言の同一性、演算と条件の評価順は各節に従う。 | 各 operand の型・可用性、Discardable と明示的な責務処理、同一の source 順序と失敗時の部分登録の取消しを照合する。 | 実型と評価された値、明示された有限の字句経路と lazy 評価で到達しない辺を区別する。 | 静的証明。型・値の使用や明示条件を適格な形で記す。破棄できない値に暗黙 cleanup を与える手段はない。 |
 | typed location と状態の更新（§§10–14、16–17、24） | 既にある値の read、replace、store、swap は選択済み source の各条件に従う。状態の更新と root の開始・終了を分ける。 | actual place と mode、実旧値・元の責務・競合・影響を受ける依存を確認する。 | 同一 place と別 place、固定された子、実値の依存と sibling の状態を、有限の更新と正常退出で分けて追う。未選択の操作は概念記法から公開されない。 | 静的証明。実 access と元の対応を操作の位置で再確立する。効果を追えない place に対する一般的な抜け道は無く、手段なし。 |
+| assert と前提の失効（§§8.4、20.4） | 副作用のない実 bool による author の前提。check mode は false で診断 trap、assume mode は検査を省略できる。 | 型、前提の origin・実値／version、mutation・call・alias による失効を保持する。assert で実権限は得られない。 | 選んだ比較から得る値の事実を通常の実値・依存と対応させ、同じ値の Copy で保持し、依存先の変更時は失効させる。 | 静的証明。実値を比較して分岐する。真の前提を §8.4 の条件で assert できるが、不足する権限や寿命に使う手段はない。 |
+| take の二結果（§§14.2、27.1a） | 実旧値と同じ placement の空 slot を順に別の fresh binding に移す。 | 実 matching root と排他的 Domain、read access、受取りの個数・順序・一括登録、各非破棄責務を検査する。 | 選択済みの `take` の二結果を実旧値と元の範囲に対応づけ、scope と競合を検査する。不正な受取りで部分状態を公開しない。 | 静的証明で実元と排他的貸出を揃え、両方の結果を明示的に処理する。条件を満たせない EndRoot に代替手段はない。 |
 
 <a id="35-v0-draft-173-の判断基準"></a>
 
