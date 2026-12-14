@@ -23,6 +23,19 @@
 | raw scalar と raw copy | 一意に定まる範囲のsnapshot転送を下限とし、まず一意に定まらないが範囲が分かる場合への区間転送を広げる。次に直接呼出しの read/write 要約、続いて明示した prefix の loop invariant を加える。証拠は backing、current claim、対象範囲、Defined の出所と失効に結び付ける。 | 同じ値の別束縛の offset で write と read を結ぶ。同一 claim の重なりと二つの独立 backing 間の転送を照合し、Unspecified のまま転送された byte の scalar read と、claim 変更後の古い範囲証明を負例にする。 |
 | 固定 Array 由来 scoped span | まず subspan 合成の長さ・範囲と同じ value fact を伝える。次に direct-known call と loop の範囲要約。source Array、実 projection、scope、mode と範囲の証拠を参照する。 | live な外側の貸出を内側の分岐で使い、合法な要素変更・範囲の使用・scope 終了を含める。bounds、mode の強化、逃避、空範囲での要素アクセスを負例にする。 |
 
+## 第二束の解析拡張と観測
+
+[v0 の解析の下限](reference/NewLang_v0_spec.md#342-第二束の-v0-解析能力) に対し、まず同じ元の package を有限の lexical transfer と透明 relay で追う。証拠は actual／formal／result、元の Allocation・BackingRegion・Storage claim 又は live root と Domain、移転元・先の place と依存関係を対応づける。次に選択と明示解放の edge 要約を合成し、各結果と cleanup／caller-visible memory の相関を保つ。範囲を広げるときは、まず非透明な known-direct call の相対効果と出口要約、次に distinct live root／MATCH の相関、最後に loop invariant の形を検討する。各拡張で対応する正負と証拠の失効を検証する。
+
+| 観点 | 第二束の代表観測の候補 |
+| --- | --- |
+| 規則単体 | 元の full raw grant 又は live root の whole move、各枝の tail／Return、元の権限と旧 place の終了を照合する。 |
+| 規則の合成 | 三回以上の再束縛と透明 direct relay を組み合わせる。live な外側の束縛を内側の IF で使い、別名の Copy の選択値、片腕 Return と他腕の正常継続、変化した責務を組み合わせる。 |
+| 安全性 | use-after-consume、部分取り出し、別 origin・別 edge の権限、live loan と scope 逃避、可用性不一致、責務の消失・重複を拒否する。相関を証明できない安全な入力の保守的拒否は別に記録する。 |
+| 利用可能性 | 独立作者の通常 source で、既存の live-root の同一元への分岐と、成功した異なる raw grants の選択、最初または後続 allocation の失敗を観測する。真の result と release を CHECK、必要な真正な証拠、C17/native の別の層で記録する。 |
+
+[旧 Draft の固定例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L7481-L7596) は T08–T12 と、二つの raw grant の選択・0／1／2 解放の比較元。候補の代表 source と oracle の固定・実測は未実施。
+
 ## 過去の観測と追加保証
 
 - [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。

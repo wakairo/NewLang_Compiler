@@ -7476,124 +7476,27 @@ Issue #213 five-root feasibility is product pressure, not
 authorization. The complete older M9 conversation is not assumed
 exhaustively audited.
 
-**Draft17.48 signpost.** When independently reviewed protected main selects Draft17.48, the bounded additions and clarifications in §18.1d apply to the stated §§18.1b–c and §3.2 source positions. Earlier source limits and historical decisions remain in force outside those exceptions; the original closed forms are not withdrawn.
+## 18.1d 既存の non-Copy package の全体移転
 
-## 18.1d Draft17.48 — bounded ordinary non-Copy whole-value transport in the selected two-H unit
+この節は、§3.2 と §§18.1a–c の既存の source 経路が与える、完結した non-Copy package の受取り・移転・使用を定める。対象は、その元の Allocation に対応する全範囲の raw Storage を型付き初期化前に保持する package と、既存の producer が返した、live typed root の元の ptr・Allocation・Domain の関係を保持する package である。後者は、元の head 側の貸出を閉じて既存の caller が結果を受け取ってから移転できる。移転の入口は、既存の発行経路から実際に得た全体が Available であることと、置き場所の終了・開始と退出の証明が成立すること。型の綴り、フィールド数、アドレスの一致、移転回数はその証明にならない。allocation、root の開始、custody、terminal の各操作には、それぞれの既存の適用条件を用いる。
 
-**Status and precedence.** PROPOSED (unmerged) until independent review, protected-main adoption and explicit CURRENT_SPEC selection of Draft17.48. On selection, this subsection is an additive exception to the earlier closed source/use-context fences of §§3.2, 18.1b and 18.1c for the precise positions below. It does not extend §16.4's structurally Copy ordinary product source to authority-bearing products, or open arbitrary non-Copy function signatures. Existing complete selected source alternatives remain valid. The underlying value-use, source-order, scope, normal-exit, authority and target rules are unchanged. These bounded source choices do not define the implementation algorithm or prescribe a separate transport rule for each carrier.
+既存 producer の正当な本体は、同じ実引数から同じ全体を構築し、tail expression 又は明示した Return で結果にできる。その全体を fresh local に移してから結果にすることもできる。どの場合も元の Change と Reset の効果、退出時の成立条件が同じである。
 
-### Existing carriers and applicable unit
+ordinary binding への移転と、独立に検査した ordinary non-generic な direct relay を、有限で循環のない値の流れで合成できる。relay は解決済みの同じ具体型の実引数を値で一つ受け取り、実際の formal の全体を tail expression 又は Return で結果にする。途中で全体を ordinary local に移してよい。relay 内の効果はその全体の移転に限る。定義では symbolic formal を用い、型から発行済みの権限を仮定しない。各実 call では定義の証明を actual、formal、結果、caller に対応させ、同じ元の package の移転を確認する。引数の評価順序、普通の同一型の照合、明示的な whole destructuring と後続操作の適用条件に従う。実引数が既に Consumed、別の package、又は確定していない対応であるときは、その実引数に対する義務を満たさない。
 
-Use the same selected one-link H, the two static nested fallible allocation sites and the independently checked producer, terminal and (where present) custody recipient of §§3.2 and 18.1a–c. Preserve both allocation failure arms, original head/tail topology operations and their existing applicability, and the complete matching releases. Only the already registered concrete, non-Copy/non-Discardable nominal packages LiveTail (the complete live-tail ptr/Allocation/Domain relation under §18.1b) and OneBacking (the original matching Allocation and full raw Storage of §3.2, before typed initialization of that allocation) are eligible for the additional transparent transport. Their nominal identities and complete field identities remain distinct. Neither type's spelling or static type confers a proof of its current authority.
+各値使用は §§4.7、13.5a–c、14.5、16.1、18.2–8 に従う。source の binding を消費し、移転元の value-place の生存を終了して、移転先に新しい placement を開始する。値に属する Allocation、Storage、Domain、ptr provenance と依存関係は一緒に移る。値が指す別個の backing や root の生存・governing Domain はその操作では変わらない。移転元の place 自身を指す ptr は付け替わらない。終了する place、Domain 値の移転又は lexical scope と競合する live loan や、終了する scope に依存する結果は拒否する。普通の exclusive reborrow と lifetime-preserving replace はそれぞれの既存規則に従う。
 
-### Producer normal completion (T09a)
+既存の retained terminal 経路の Copy-policy MATCH では、すべての正常辺で同じ available package を保持して合流後に全体を消費する構成と、各正常辺が同じ incoming package を全体で消費して元の責務を既存 terminal で一度解消する unit の構成が使える。後者では実行される辺だけが実際に消費する。双方とも正常辺の可用性は一致し、別個の元の head の責務は残る。Copy-policy の payload を owner の証明に使うことはできない。§18.1c の custody 経路は replace が実際に返した旧値、元の相関、consume 前の拒否と cleanup の条件に従う。
 
-Keep the existing independently checked four-argument producer, with the same one authentic head-link replacement and actual complete LiveTail constructor under §18.1b.1–3. Its normal result may be the complete constructor as the body tail expression, or the existing explicit `return LiveTail {...};`. It may instead bind that complete constructor once to a fresh ordinary local and use that actual local as the body tail expression or as `return local;`. All forms have the exact LiveTail result type, the same actual constructor inputs, one head Change/Reset and zero frees. The constructor tail has no semicolon; the explicit Return is the terminating item of §27.9. In the local form the local's ordinary non-Copy value-use consumes the actual local at the function result. No extra producer behavior, early alternative exit, result type, additional owner constructor or forwarding from unmatched parameters is selected by this clause. The earlier explicit Return and ordinary selected aliases, result placement and optional same-D caller read remain valid; they are not special backend profiles.
+## 18.1e non-Copy の IF 結果と Return
 
-For example, after the actual existing replace, either of the following endings uses the same original fields:
-~~~newlang
-LiveTail { owned_ptr: p, owned_allocation: a, owned_domain: d }
-~~~
-~~~newlang
-let produced = LiveTail { owned_ptr: p, owned_allocation: a, owned_domain: d };
-return produced;
-~~~
-Replacing the latter Return by the tail expression `produced` is the corresponding normal-completion form. Ordinary declaration, type, field, lookup and freshness rules apply to all these forms.
+§18.1d の同じ live root を指す完結した package を各正常辺から全体で返す ordinary IF と、実際に成功した互いに素な全範囲の pre-slot grant のうち一つを選ぶ ordinary IF に適用する。raw grant の選択は lexical IF 内、又は同じ具体型の実 grant を値で受け取る independently checked な ordinary non-generic direct helper 内で行える。helper の他の入力は選択に使う eligible Copy 値であり、caller に見える lifecycle の効果は、選んだ元の grant の移転と、選ばなかった元の grant の明示的な解放に限る。定義は symbolic packages と相対条件で検査し、実 call で actual binding、別個の backing、元の権限、各効果と実結果を対応づける。同じ live root の IF では、どの到達辺にもその同じ元の live root と対応する権限が必要で、元の head の責務は別に扱う。
 
-### Lexical transport of the returned packet (T08)
+条件と実行する腕は §27.4 に従う。正常に終わる腕は実際に Available な全体を IF の新しい置き場所へ移す。§19.1 の許す `return expression;` は enclosing function の実結果に全体を移し、退出する lexical construct の正常結果・可用性・memory の合流には入らない。正常辺が一つならその辺の状態で続き、ゼロなら正常結果も継続も存在しない。Return と通常の tail completion の両方で §§18.5–8、27.9 の退出責務を確認する。貸出と nonescaping callable の Return 境界には既存の規則を適用する。
 
-In the selected both-Some donor, after the actual producer's result has been received into the fresh local packet and the entire head-loan scope has closed, and before the existing custody policy/recipient/pre-consume refusal or the existing retained policy/terminal continuation, admit one or two consecutive fresh simple local whole rebindings by ordinary `let destination = source;`. The first source is the actual returned packet; a second source is its immediate fresh receiver. For example:
-~~~newlang
-let moved = packet;
-let final_packet = moved;
-~~~
-Use the last receiver (or moved in the one-hop case) in place of the original packet at its existing complete consumption sites, including both policy arms where applicable. This does not add a new consumer or change the policy/custody logic. No borrow, ref escape, whole reconstruction, new owner, hidden cleanup or new control-flow construct occurs. Each earlier binding is Consumed; the final packet is still the same original full owner package. Names, static counts used in later tests, and field order are not transfer semantics. Additional local rebindings outside this context remain separate source selections. The old zero-hop route remains valid.
+各正常辺で外側の non-Copy 束縛の可用性を一致させる。result と package の由来、依存関係、lifecycle と caller-visible memory は同じ incoming edge に対応づけ、実 call の結果と post-state に対しても同じ対応を保つ。後続操作は到達可能な全 world で、それぞれの実際の元の権限を用いて成立させる。§13.5a の合流を近似する場合、別辺の事実・同じ型・数値アドレス又は相関を失った `Unknown` から、現在の権限の証明を得ることはできない。
 
-### Transparent ordinary by-value relay (T09b and T11)
-
-Allow one additional top-level ordinary non-generic known direct function in an otherwise selected unit, with exactly one by-value parameter and an explicit result of that same resolved nominal type: either LiveTail or OneBacking. No new generic function, overload, receiver, associated lookup or type registration is selected. Its straight-line body returns the actual formal by ordinary value-use, either as the body tail expression or the explicit Return item, or transfers it once into a fresh simple local and uses that actual local in one of those two result forms. It has no other operation: no projection, destructure, reconstruction, ref/loan acquisition, call, branch, external effect, allocation, initialization, EndRoot, release, custody mutation, failure or additional owner. Independently check the definition using a fresh symbolic formal package, without manufacturing any constituent identity or assuming an actual caller. The result is the identical incoming complete semantic package transported by ordinary consume-out and exit rules. Example bodies (in separate source units):
-~~~newlang
-fn relay(packet: LiveTail) -> LiveTail {
-    let moved = packet;
-    moved
-}
-~~~
-~~~newlang
-fn relay(bundle: OneBacking) -> OneBacking {
-    let moved = bundle;
-    return moved;
-}
-~~~
-An otherwise identical body with the other termination form is eligible. An ordinary parameter or local binding is not a privileged spelling; ordinary lookup and exact signature/type checks determine the call. All actual argument evaluation and result handling are ordinary value-use, not implicit borrow. An invalid ordinary call has no fallback to a builtin producer or terminal.
-
-For a LiveTail relay, in the same both-Some scope and position as the lexical transport above (after the head loan closes, before any selected policy/recipient/terminal use), admit one or two sequential calls of the same independently checked relay using the actual packet and then, for a second call, its fresh actual returned binding. Receive each result in a fresh ordinary local of that exact type. For example:
-~~~newlang
-let moved = relay(packet);
-let final_packet = relay(moved);
-~~~
-Use the last actual packet in the existing custody/retained/terminal continuation. A one-call variant is obtained by omitting the second line and using moved. Do not substitute a cached ptr, an earlier Consumed local or a reconstructed package for the actual result. The lexical transport and relay alternatives are separate newly selected transport sites; this subsection does not require or select concatenation of their additional chains.
-
-For a OneBacking relay, at either one of the existing allocation sites' actual successful Some arm entries, and before that actual original OneBacking is wholly destructured, admit one or two consecutive direct calls of the same OneBacking relay and fresh result bindings. Then wholly destructure the final returned bundle instead of the original Some binder, under the existing complete pattern with allocation and raw fields. For example, at the head success arm:
-~~~newlang
-let moved = relay(head_bundle);
-let OneBacking { allocation, raw } = moved;
-~~~
-or insert `let final_bundle = relay(moved);` and destructure that final binding instead. The tail-success alternative acts on its own actual bundle, not the head's. The success arm's original Allocation and full raw Storage are preserved, without any typed root for that allocation having been started yet. Do not add a new allocation site, a raw-only shortcut, a helper call on a None or a second chosen allocation site in that unit. Existing slot/domain/initialize and eventual EndRoot/full raw recovery/finalize/deallocate sequence follows unchanged. With the head-success relay, the subsequent second allocation may fail: the head's complete original responsibility is still discharged exactly once; the relay does not require the second allocation to succeed.
-
-Select at most one of the added lexical or relay transport alternatives in a unit. The two carriers' relay witnesses use separate units. Producer ending and the existing custody/retained/fork alternatives are compatible with these selected positions; no arbitrary combinations, general relay graph, recursion, indirect call, arbitrary non-Copy type or user-defined non-Copy product is selected. The one/two-hop limit is a bounded source eligibility decision, not a semantic hop limit or an implementation whitelist.
-
-### Same-packet terminal fork (T12) and retained policy
-
-Confirm the existing exact packet fork sibling of the selected two-H producer/terminal route. After head-loan closure and receipt of the actual packet (or the final receiver of the transport selected above), an ordinary exhaustive by-value MATCH on the existing Copy `Option<ptr<H>>` policy value has two ordinary normal unit arms. Each arm wholly destructures that same incoming available packet once and invokes the existing exact terminal receiver on its own three actual received fields. Both arms discharge the same original tail responsibility; no arm yields a non-Copy result, manufactures a different owner, changes custody, or selects a different lifecycle. Example policy and continuation, using the actual packet:
-~~~newlang
-let policy = Option<ptr<Node>>::None;
-match policy {
-    None => {
-        let LiveTail { owned_ptr, owned_allocation, owned_domain } = packet;
-        receive_and_release_tail(owned_ptr, owned_allocation, owned_domain);
-        unit
-    },
-    Some(q) => {
-        let LiveTail { owned_ptr, owned_allocation, owned_domain } = packet;
-        receive_and_release_tail(owned_ptr, owned_allocation, owned_domain);
-        unit
-    },
-};
-~~~
-The existing separate Some(ptr_h) policy witness, ordinary alpha-renaming, reversed arm order and one actual Copy ptr alias for the terminal argument preserve the same contract; the policy payload is not tail ownership evidence. Both arms are checked independently even if one is not executed by a given literal policy. Only the actual selected arm consumes the incoming packet at runtime. Their normal join has the packet Consumed and the tail ended/released in both worlds; the original head remains available for its independent cleanup. A normal arm retaining the packet and another consuming it cannot be accepted as this fork. The earlier retained sibling instead has both policy arms preserve the same packet and the single complete consumption after the normal join. Do not conflate these two contracts. The custody accept/refuse and extraction paths retain their existing precise availability, occurrence, current-value and two known-None obligations under §18.1c.
-
-No general non-Copy IF/MATCH result join of different packages, new Return-in-arm shape, new Result/failure value, dynamic policy contract or post-consume owner refund is selected. Those are separate route 3/4 source and proof decisions. The exact same-packet fork is an eligible route 2 terminal-use contrast, not completion of those other routes.
-
-### Common transfer and exit obligations (all selected forms)
-
-For every ordinary non-Copy value-use into a destination, apply §§4.7, 7, 13.5a–c, 14.5, 16.1 and 18.2–8. The source binding is Consumed and its ordinary source value-place incarnation ends, while the destination starts its fresh placement/incarnation and governing relation. For temporaries/function results require the actual source/destination identities and lifetime transitions; do not require the same named-binding ID representation for every temporary. The complete incoming semantic package, including value-owned Allocation, Domain identity, Storage claim/backing/range where present, ptr provenance and dependencies, is transferred exactly once. The independent original heap O_t/R_t and its governing D_t relation and occupancy are not moved, ended or minted by this transfer. The source object's own placement relation is not a constituent transferred with the value; an old ptr to that source place is not retargeted. Ordinary exclusive-ref reborrow and lifetime-preserving replace remain different operations. The actual former binding cannot be used again. Any live capability/dependency conflicting with its ending place, domain-value transfer or ending scope must reject. No dependency is removed merely by the call, new placement or result.
-
-Independently check every relay definition and every actual call (including all applicable branches and repeated calls), using symbolic packages and relative entry requirements for the already selected operation only. For a transparent relay the body does not establish CarriesLiveH or a full raw claim from its type, nor add a lifecycle precondition that its body does not perform. At its actual selected site require the intact current existing source-issued package and ordinary transfer/exit compatibility, preserve all its genuine correlations and actual caller state by substitution, and require the existing producer/recipient/terminal/slot operations' own independent applicability proof at each actual use. A LifeTail-like type name, a numeric ID/address, a different call or another world, or a may-only/Unknown relation does not discharge an actual obligation. For OneBacking authenticate the existing matched Allocation and full raw range in the success world; for LiveTail preserve its existing live-root relation. A callee ending scope may not survive in the returned package or caller memory. The direct relay neither allocates nor frees and has no other caller-visible change except ordinary actual/formal/result responsibility transfer. Require exact source-order evaluation and each actual argument/result mapping; no detached reconstruction from expected output values.
-
-Normal tail completion and explicit Return have the same §18.3/18.8 normal-exit responsibility and dependency obligations; Return is a terminator and does not join as a normal block result. All reachable normal exits have every nonDiscardable responsibility consumed, explicitly transferred to a live receiver or returned as the actual complete result; no hidden discard. The producer, relay and recipient each free zero; a terminal receiver and the independent donor cleanup perform the existing matching EndRoot, full raw recovery, Domain finalize and Allocation deallocate exactly once for each actual live original they own. For the pre-slot OneBacking transport no H exists for that claim until the existing initialize. First allocation failure has zero user-owned originals/frees, second failure one matching head release, both successes exactly one original tail and one original head release. The legal pre-consume policy refusal in §18.1c chooses the explicit cleanup before evaluating the recipient's non-Copy actual. It is not a failed ordinary call or an automatic rollback after consumption. No post-consume bool/unit failure/refund, exception or implicit cleanup; static applicability failure, runtime allocation None, legal policy refusal and compiler-resource failure are distinct.
-
-### Validation, no foreclosure and independent review
-
-Verify the actual source-to-checked/owned package flow, exact type and actual source/destination transitions and worlds, current original backing/occupancy/authority and applicable exit/post-state relations. Transport itself shall be reusable across the eligible carriers without a semantic rule keyed to the name LiveTail, field count, source shape count, number of hops or a physical byte copy; typed field identities and layout and selected operation applicability remain necessary. Preserve the previous source validation, corruption/rollback/no-clobber conditions and the true negative controls: use-after-consume, partial extraction, lost/duplicate obligations, stale origin, wrong A/D/backing, invalid current sink, dependency escape and forged cross-world relations reject at their actual layer. The physical C mapping under §23 must retain actual values and original lifecycle operations; a valid optimization may omit a physical copy, not a semantic transfer or required release. Distinguish true semantic/owned rejection, unselected source, and selected-but-unsupported backend. Later native observations verify actual value/state/exit and per-original 0/1/2 releases with no observer repairing the source. Historical emitted bytes or historical unsupported diagnostic are not language oracles. No exact runtime address equates ghost identity. Freeze source variants/oracles separately by C before P/R; no general proof or implementation result is claimed by this candidate.
-
-KEEP earlier bounded source/authority rules in DI-009–013, DI-008 whole consumption, DI-001/006/007 syntax and loan decisions and DI-032 structurally Copy source; extend only the stated transport/normal-completion and same-packet terminal-use positions. General user-defined non-Copy product, generic/associated/indirect/recursive relay, more source forms and allocations, caller ownership/refund API, ABI/FFI, general IF/Return/MATCH/Result and new trusted issuer are DEFERRED. If actual source or evidence requires new authority, incompatible rules or missing transfer/exit proof, HOLD for C, not a source-specific bypass or retroactive change of the frozen denominator. Product GO #624 PAUSED / H1 and #2116 HOLD.
-
-
-## 18.1e Draft17.49 — bounded ordinary non-Copy IF results and Return
-
-On reviewed protected-main CURRENT_SPEC selection of this Draft, this subsection adds a source alternative to §§3.2 and 18.1b–d. Use the existing completed one-link H and exactly the two statically nested `try_allocate_one<H>()` sites of §3.2. In this alternative, a successful OneBacking may remain whole through the second allocation attempt and through the selection, before starting any typed occupancy for its BackingRegion. Each reachable Some contributes only its actual original, unique Allocation and matching full-range raw Storage. A first None contributes no original, and a second None leaves the actual first original with its live full raw claim for explicit cleanup. Both success grants are distinct and disjoint under §3.2.
-
-An ordinary lexical IF in the successful selection, or in an independently checked ordinary non-generic known-direct helper for it, may transfer a whole current OneBacking to its normal result or to the enclosing function's actual result. A helper may take the actual whole grants by value and return one original grant by value. Its other inputs are eligible Copy data for selection. Its caller-visible effects in this alternative are transfer of the selected original and matching explicit pre-slot release of the other original. Check the definition with symbolic formal packages and relative obligations, then prove the actual input, distinctness, authority, effects and result relation at every call. The helper must return the actual selected original. Qualification follows the issued package and checked edge/binding/result; names, counts of forwarding steps, physical equality and the shapes of downstream consumers carry no evidence. Ordinary whole rebindings that preserve these obligations may connect the issuances, control edges and receivers within this source alternative.
-
-Evaluate the condition once and execute only the chosen arm. On a reachable normal arm, the tail transfers its actual available package into a fresh IF result placement using §§18.6 and 27.4. An explicit `return expression;` in a §19.1 return-enabled context transfers its actual result to the enclosing function exit under §§18.5–8 and 27.9. It skips subsequent execution and contributes no normal result, availability, dependency or memory state to any exited lexical construct. One normal edge alone determines the normal continuation. With zero normal edges there is no normal result or post-state. Tail completion and Return each enforce all function-exit obligations. Return eligibility stops at the existing loan and nonescaping callable boundaries.
-
-For every statically reachable edge, end the source value-place incarnation and start the actual destination placement for each non-Copy transfer. Preserve the exact whole dynamic package, including its value-owned authority, backing, range, provenance and dependencies where applicable. The independent carried backing or heap incarnation and governing relation persist through the transfer. Require exact outer non-Copy availability agreement across normal edges. The visible result, package, dependencies, and current memory and lifecycle state must stay correlated to the same incoming edge, also when the helper maps a function exit to its caller result and post-state. A subsequent operation must establish its preconditions in every reaching world with the corresponding actual original. Same static type, address, a fact from a different edge, or an unresolved approximation cannot establish an authority obligation. Apply the ordinary ending-scope, loan, and caller-state checks to every surviving result and state.
-
-In each successful selection exit one original continues as the whole result. Explicitly consume the other original exactly once by whole-destructuring it and calling the existing `deallocate(allocation, raw)`. This pre-slot source position is eligible only for that actual original Allocation and full raw Storage of the same live BackingRegion, with no slot, typed root, overlapping claim or conflicting dependency and with all other §3.2 conditions. The second-None arm uses the same rule on its lone original. At the receiver of the actual selected result, the whole-destructured package may enter the existing §3.2 `into_slot<H>` and typed initialization, committed H use under the matching scoped loan, and explicit matching EndRoot, erase, Domain finalize and deallocate sequence. A receiver may instead perform the same proved pre-slot raw release. The enclosing allocation execution discharges zero, one, or both original regions exactly once according to its actual failure or success world. All surviving current authority and memory must satisfy ordinary scope and exit checks. Reject lost, duplicated, partially extracted, already consumed, stale, cross-origin, cross-edge, mismatched, or escaping responsibilities.
-
-As a same-original control within the existing §18.1b/§18.1d LiveTail retained terminal route, after the actual producer result is received and the head loan closes, an ordinary IF may yield that same whole incoming LiveTail on each normal edge, with any intervening whole transfers satisfying the rules above. The actual IF result goes to the existing whole destructure and independently checked terminal receiver. The original live tail's O/R/A/D, separate original head release, and nonescape, scope and applicability conditions apply. This exception selects one original LiveTail throughout the IF; selection between different LiveTail originals and new LiveTail helper signatures remain deferred.
-
-This selection uses ordinary IF and Return in a finite acyclic ownership flow. General MATCH/loop joins, new carrier construction or issuers, general allocation surfaces, owner/refund APIs and dependent ABI/visibility decisions remain deferred. Implementation representation and the number of ordinary moves are independent of source eligibility.
+元の raw grant を選ぶ場合、各該当出口で実際に選んだ元の全体が続き、他の実 grant は正しい元の Allocation と全範囲の Storage を用いて明示的に解放する。pre-slot 解放は §3.2 の live BackingRegion、全範囲の一致、有効な slot・typed root・競合する claim や依存関係の不在を要する。最初の失敗で grant は生じず、後続 allocation の失敗では、それまでに成功した grant の責務が残る。既存の二箇所の allocation では 0／1／2 個の実 grant をそれぞれ一度解消する。選んだ全体を受け取った側は、既存の exact slot から初期化して終端まで責務を果たすか、上記の pre-slot 解放を行う。異なる live typed root の選択、general MATCH／loop の ownership result、新しい package の構成・issuer、consume 後の refund は Deferred。
 
 ## 18.2 argument passing
 
@@ -11555,6 +11458,15 @@ target layout の compiler-provided `Layout<T>` 等への具体化、layout quer
 | 固定 Array 由来の scoped span（§25.5–25.11） | live Array の ref から同じ mode と scope の span を得る。範囲内の element/subspan を選び、終端の空範囲も表せる。 | 実際の Array と scope の依存、mode、範囲、無効化や逃避を検査する。 | Array の長さと proven subspan の長さ、定数・不変値・明示 guard が与える同じ添字や範囲を扱い、字句 scope と実際の projection に結び付ける。 | 実測可能な bounds は guard で補える。証明のない ordinary safe projection は拒否する。一般の disjointness 推論はこの範囲に含めない。 |
 
 `unchecked` は、既に当該 operation で選択された表層と §8.2 の条件に従い、真の前提の証明責務を局所的に引き受けるために用いる。明示的に引き受けた前提はコンパイラが証明した事実と区別して保持する。権限の発行、消費・解放責務の免除、scope の延長や Deferred な入口の選択には使えない。raw 操作や span にどの author-qualified 表層を選ぶかは、それぞれの source／証拠の裁定で扱う。
+
+## 34.2 第二束の v0 解析能力
+
+| 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足 |
+| --- | --- | --- | --- | --- |
+| 完結した non-Copy package の全体移転 | 移転元の value-place が終了し、値に属する元の責務を実際の移転先へ一度渡す。 | 値の同一性、元の権限、依存関係、可用性と置き場所の生存を確認する。 | 既存の発行経路から得た実 whole value を、有限の lexical flow と独立に検査した transparent direct relay の actual、formal、結果に対応させる。同じ Copy 値の不変な別束縛は、その同値が成立する間、選択に使う事実を保つ。 | 元の package、依存関係又は退出を証明できない操作は ordinary safe で拒否する。 |
+| 既存 package の IF と Return | 実際に通る辺で一つの元を返し、走った辺で生じた他の責務を解消する。Return は function exit になる。 | normal edge の可用性、実際の元と result／post-state の相関、各正常出口の責務を確認する。 | 有限の非循環な reachable edges と実 call に対し、同じ live original を伝える経路、又は互いに素な既存 pre-slot grants を選択・明示解放する経路の相関を追う。 | 近似で相関が失われた場合は後続の権限使用を拒否する。既存の限定的な `unchecked` の適用範囲は §8.2 に従い、元の責務や issuer を作らない。 |
+
+解析の拡張順と代表観測は [v0 完成判定の設計](../NewLang_v0_Completion_Design.md#第二束の解析拡張と観測) を参照する。
 
 ### v0 に残る事項
 

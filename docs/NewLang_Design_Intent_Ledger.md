@@ -567,3 +567,12 @@ ledgerのstatusが古い・不明な場合は`main`のcanonical Draftへ戻っ�
 allocator の具体的な選択を ordinary source で表せる範囲は表層の裁定事項。Domain 粒度、正当な解放順、失敗時の処理と移転先は利用者の方針とする。[§34.1](reference/NewLang_v0_spec.md#341-第一束の-v0-解析能力) · [拡張順と観測設計](NewLang_v0_Completion_Design.md)
 
 - **残す検証と no-foreclosure。** 各 allocation 失敗の original 責務、exact size/alignment、異 origin、active loan／stale ptr、raw の Defined／Unspecified・重なり・bounds、fixed span の scope／mode、metadata からの claim 偽造を確認する。後の partition／region API は一意の origin・outstanding claim・失敗時の責務を保つ。一般 allocator/loan/sum surface、stale ptr からの新しい観測、H の個別 source fence の裁定は別工程。Gate E と採用は C。source/CHECK/native の実行検証は未実施。
+
+### DI-036 — 既存の non-Copy 全体移転と IF／Return（Issue #2243）
+
+- **PROPOSED (unmerged)**。protected main `61e6e706fdf2401929615cf1b2927cdeb2305524`／`spec-v0-draft17.50` から §§18.1d–e を整理する。[C の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2243) · [従来の条文と正負例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L7481-L7596)
+- **KEEP**。DI-008 の whole consume、DI-009/010 の元の exact grant と失敗、DI-011 の独立定義検査と実 call、DI-012/013 の元の live root・custody・pre-consume refusal、DI-032 の ordinary Copy product の境界。DI-033 の producer の tail/Return と同一 packet の unit MATCH、DI-034 の同じ live root と異なる pre-slot grants の IF に課された元の権限と出口の責務を保持する。[旧 source 裁定 #2190](https://github.com/wakairo/NewLang_Compiler/issues/2190#issuecomment-7614576076) · [旧 source 裁定 #2198](https://github.com/wakairo/NewLang_Compiler/issues/2198)
+- **INTENTIONALLY REPLACE**。既存 package の移転には実 whole value-use、独立に検査した direct relay、各出口の責務と元の相関を用いる。LiveTail や OneBacking の名前、連続した一回・二回の転送、又は二種類の転送の選択を合格条件に置く案は、同じ責務が保たれる経路にも個別の source 裁定を必要とした。旧 carrier の構成・発行と実測の来歴は既存の固定記録を参照する。ABI、physical copy、証明のデータ構造はこの裁定で指定しない。
+- **DEFER**。任意の異なる live typed root を合流後も追う分析。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。
+- **DEFER**。general MATCH／loop result、間接・再帰 relay、新しい構成・issuer、consume 後の refund。利用者が選ぶ allocation と失敗・解放方針は、成立済みの allocation と direct-call／正常出口の経路で明示する。再帰・動的呼出し・loop をまたぐ相関と、consume 後に責務を戻す新しい protocol は範囲外。
+- 旧 §§18.1b–c の carrier 発行・custody の source は現行規範を参照する。旧 Surface/M9 原資料全体と、候補の compiler conformance は未照合。Product GO #624 PAUSED／H1 HOLD。
