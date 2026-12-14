@@ -576,3 +576,66 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **DEFER**。任意の異なる live typed root を合流後も追う分析。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。
 - **DEFER**。general MATCH／loop result、間接・再帰 relay、新しい構成・issuer、consume 後の refund。利用者が選ぶ allocation と失敗・解放方針は、成立済みの allocation と direct-call／正常出口の経路で明示する。再帰・動的呼出し・loop をまたぐ相関と、consume 後に責務を戻す新しい protocol は範囲外。
 - 旧 §§18.1b–c の carrier 発行・custody の source は現行規範を参照する。旧 Surface/M9 原資料全体と、候補の compiler conformance は未照合。Product GO #624 PAUSED／H1 HOLD。
+
+### DI-037 — exact-layout root の ordinary source（Issue #2245）
+
+- **PROPOSED (unmerged)**。protected main `61e6e706fdf2401929615cf1b2927cdeb2305524`／`spec-v0-draft17.50` と、第二束 #2244 の固定候補 `baf70068b2266f9a1f6ff0420bf171624819dbfc` を照合した。[着手前の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2245) · [先行候補](https://github.com/wakairo/NewLang_Compiler/pull/2244)
+- **KEEP**。DI-006/007 の既存 function-shaped lexical loan、同じ実 place／scope、write と exclusive の区別、checked ptr への stability。DI-009/010 の元の matching exact grant、Option、明示 Domain の開始終了、既存の H source の成立条件。#153 の試作 `loan … as …` 四 mode と、旧 layout 値を引数とする success-only の `heap_allocate(size,align)`／`into_storage` と比較した。現行の形なら既存の body／lookup と genuine None／Some を使い、実装に公開 size/align 値や新しい lifetime 構文を要求しない。[旧 loan 監査](https://github.com/wakairo/NewLang_Compiler/issues/153) · [旧 allocation 裁定](https://github.com/wakairo/NewLang_Compiler/issues/169)
+- **INTENTIONALLY REPLACE**。§3.2a の経路で、H の名前・構造、確保位置の数や固定順の条件を、既に適格な nonempty Sized／Discardable 型と、実 grant・slot・root・Domain・正常出口の条件に置き換える。ABI、target-private layout、proof の表現は指定しない。各成功の元の責務は source の explicit Option で利用者が受け取り、実際の関係が証明できる限り配置・Domain 粒度・更新や解放の順を選べる。
+- **DEFER**。source で allocator を差し替える一般 interface、公開 size/alignment または外部 backing の adoption。利用者は同じ typed grant の配置・受取り順・Domain を決められる。allocator の差し替えや任意の外部領域を取得する表層は保留する。
+- **DEFER**。general sum declaration、新しい ptr/ref projection、任意の exclusive-write／span acquisition、非 Discardable な stored value の新しい受取り。書き手は既に選択された Option/Result、typed loan、既存 take をそれぞれの規則で使える。新しい variant を利用者が宣言する表層と、新しい package を伴う終了経路は後続裁定。旧 Surface 原本全体と実 compiler conformance は未確認。安全性観測と Product 採否は実装・検証工程に残す。
+
+### DI-038 — 利用者定義の concrete closed sum と payload occurrence（Issue #2247）
+
+- **PROPOSED (unmerged)**。採用済み `61e6e706fdf2401929615cf1b2927cdeb2305524` の §26 と第三束 #2246 固定候補 `5a33828171d43c926ce10f50047fc607cc810d79` の貸出・名前解決を照合した。[着手前の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2247) · [第三束](https://github.com/wakairo/NewLang_Compiler/pull/2246)
+- **KEEP**。DI-001/#150 の `Type::Variant`、§26 の nominal／closed、通常の Copy／whole consume、明示 ref の mode と actual occurrence の依存、親 root と payload の区別、旧 `Option`／`Result` の選択済み source。DI-002 の future visibility と DI-013 の二つの厳密な known-None 例外を、それぞれの成立範囲で保持する。§16.4 の積が許す member 型の範囲と、専用 carrier の元権限を作る境界を保存する。
+- **INTENTIONALLY REPLACE**。旧 §26.1 の概念 `sum Option<T>`／`sum Result<T,E>` を一般宣言として黙示する案と known sum に限る選択の間で、まず concrete non-generic `sum Name { Empty, Data(Type), }` を選ぶ。既存の型・値・分岐規則を利用し、同じ payload 型でも解決済みの名義型と variant を識別する。旧 dotted constructor は receiver／field の区別を阻むため再選択しない。 [#150](https://github.com/wakairo/NewLang_Compiler/issues/150) · [旧 source の採用 #151](https://github.com/wakairo/NewLang_Compiler/pull/151)
+- **DEFER**。利用者定義の generic sum は保留し、利用者は具体 payload ごとの型と variant を宣言できる。直接の多 payload と積 member への新しい sum の組合せは保留し、既に選ばれた積を payload に使う配置は可能。広い pattern と implicit borrow は保留し、利用者は明示した loan と exhaustiveness を使って失敗時の処理や権限の行き先を選べる。module／variant visibility と ABI は保留し、同じ unit の内部で opaque な表現の sum を構成できる。
+- 旧 Draft と DI、#150、#151、#214 を照合した。旧 M9 の原資料全文、候補の compiler conformance と製品価値は未確認。Product GO #624 PAUSED／H1 HOLD。
+
+### DI-039 — H の固定フィールド・実 root・所有権移転の一般則（Issue #2249）
+
+- **PROPOSED (unmerged)**。規範 `spec-v0-draft17.50` と第四束 #2248 の固定候補 `d2b8cdc4e2e17a5921b9e475870287bdcda0e2aa` に基づく。[着手前の条件](https://github.com/wakairo/NewLang_Compiler/issues/2249) · [従来の採用済み本文と旧 witness](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md)
+- **KEEP**。DI-007/009–010/017–019 の mode と fixed ProjectionId、実 O/R/D/A、exact grant と failure、read/write と現在値、型の transactional completion。DI-011–013 の独立定義と actual call、legacy LiveTail の core issuer と custody での旧 None 証明。旧 H+T が成立する組合せを残す。 [H+T 実採用 #751](https://github.com/wakairo/NewLang_Compiler/pull/751) · [旧 LiveTail #207](https://github.com/wakairo/NewLang_Compiler/pull/207) · [旧 custody #215](https://github.com/wakairo/NewLang_Compiler/pull/215)
+- **INTENTIONALLY REPLACE**。DI-014、DI-020、DI-021、DI-024、DI-025 の型名・field 数・確保数・Change 順による正例個別の入口を、actual scoped field、実現在値、適格な explicit EndRoot と matching cleanup に置き換える。DI-024 と DI-025 の PROPOSED は古い来歴で、実際に採用された。過去の H scalar payload に対する狭い保留は、当時の別個の profile 範囲と証拠として保持する。今回の source 適格性は実 Copy field の証明による。採用済み原本、最後の C の早期終了と retained-live の両方、共有 writer の比較を固定版に残す。 [DI-024 採用記録](https://github.com/wakairo/NewLang_Compiler/issues/1840#issuecomment-7189849981) · [DI-025 採用記録](https://github.com/wakairo/NewLang_Compiler/issues/1860#issuecomment-7196342761)
+- **選ぶ通常経路**。有限な自己 pointer 型と separately issued authority を使う monomorphic product、actual scope を保つ直接呼出し、明示の displaced value と exhaustive match。型の並びやリンクによって owner trait／new issuer を得ない。C の処理時点、field の名前・本数、配置及び合法な cleanup の順は利用者が選べる。
+- **DEFER**。任意の graph membership や owner 推論、相互 pointer recursion、一般の循環的な合流、並行／再入による publication、公開 issuer と新しい unchecked。利用者は有効なポインタのつなぎ直しと明示した責務を選べる。現在の証明を越える関係を言語が自動発行する仕組みは保留する。DI-023 の author-qualified H read は従来の正確な適用位置に限る。 [旧 unchecked 裁定 #1407](https://github.com/wakairo/NewLang_Compiler/issues/1407)
+- 旧 Surface/M9 の原資料全文、現行 compiler での新しい一般則の conformance、製品価値は未確認。
+
+### DI-040 — whole raw・固定 Array/span・全体消費の公開 source（Issue #2251）
+
+- **PROPOSED**。正本 `spec-v0-draft17.50` と第6ステップ #2250 の固定候補 `7d5ca2525336a2b850f64c67e619073e851e7f89` に基づく。 [事前に固定した能力と範囲](https://github.com/wakairo/NewLang_Compiler/issues/2251)
+- **KEEP**。DI-008 の全体消費、DI-009/035/037 の実 grant と元の backing・raw authority、§24 の read/write access・範囲・Defined／Unspecified、§25 の fixed child と scope。固定 Array の既採用経路 #533／#2042／#2053／#2060 は §25.2b で規範へ再接続する。固定パス移行で本文の §17.32.5 の参照が切れていた。元の適用範囲、ordinary lookup、実 original／child／arm／Change の証拠を保持する。 [凍結した旧規則](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L175-L451) · [raw scalar の旧採用 #7](https://github.com/wakairo/NewLang_Compiler/pull/7)
+- **SOURCE を選ぶ**。既存の lexical loan と位置引数を用い、whole raw の現在の claim、実 fixed Array の span と element／subspan、既に得た Array 値と inline nonescaping consumer をつなぐ。§3.2a の実 raw grant を使う。named arguments、専用 loan、暗黙の Array decay、一般 callable API は採らない。`consume_array` は各 index の実値を一度受け渡し、各 invocation と正常出口で責務を処理する。元の非 Copy 要素についての動機は live な Option の envelope を暗黙に捨てずに閉じることだった。 [保存された全体消費の動機 #537](https://github.com/wakairo/NewLang_Compiler/issues/537)
+- **DEFER と投資範囲**。§34.6 で public raw observer・追加の authority 経路・FFI・追加 lifecycle を既選択 source と区別する。#2110 で保留した raw helper の formal／call とコンパイラ実装・探索をこの候補では再開しない。旧比較どおり、実 raw backing の保持が不要なら typed 値や固定 Array が候補に残る。 [旧 C 裁定 #2110](https://github.com/wakairo/NewLang_Compiler/issues/2110#issuecomment-7404061454) · [製品評価の正本](NewLang_Product_Value_Strategy.md#11-ub-prevention-audit-locality-value-hypothesis)
+
+### DI-041 — v0 規範の日本語化・数値の解析下限・凍結候補（Issue #2253）
+
+- **PROPOSED**。第7ステップ固定候補 `70b66f4c0155a8606d9e101597244a3dbbb38378` が比較元。§§3.2、16.4、21.4a–b の旧例と経緯は固定参照で保ち、既存の狭い source 条件を適用する。旧 CURRENT_SPEC が Draft file を選ぶことを要求していた文面は、採用済みの意味と現在の固定パスに合わせる。 [scope #2253](https://github.com/wakairo/NewLang_Compiler/issues/2253) · [C832 採用](https://github.com/wakairo/NewLang_Compiler/issues/1407#issuecomment-6870140584) · [17.45 採用](https://github.com/wakairo/NewLang_Compiler/issues/2117#issuecomment-7410354562) · [17.46 採用](https://github.com/wakairo/NewLang_Compiler/issues/2124#issuecomment-7431302235)
+- **KEEP**。通常算術の数学値と値域、非ゼロ、signed の商と余りの差、§6 の literal、値保持変換と `byte`／`u8` の全単射。完成規則の解析下限を actual value、比較から得た範囲と非ゼロ、同じ値の Copy、到達辺と失効で決める。旧 #2236 の限定成功と #2235 の二つの未達を保つ。§5.5 の既存 unsigned shift では左の型と `n < N` を維持する。 [旧数値規則](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L1487-L1650) · [独立の旧実測](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) · [四層のユーザー裁定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7688098818)
+- **SOURCE を選ぶ**。旧 §5.5 は shift の右引数型を固定していなかった。§5.1 が回数を表す `usize` を、ここで右引数の型として選ぶ。同じ `uN` を両側に要求して左の幅に回数を結び付ける案や、複数型を暗黙変換する案は採用しない。回数を保持・比較する既存の quantity 操作と同じ型で、上限は実際の左 operand の幅から決める。 [旧 §5.5](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L1572-L1583)
+- **DEFER**。`char` の公開表現と同幅整数の再解釈の公開 source、数値専用 `unchecked`、一般の `requires fn`／dependent registration は今ある公開範囲に追加しない。利用者は既選択の数値型と値保持変換による算術・guard、`byte` の明示 codec を選べる。文字表現の policy や整数の公開 memory layout をここで固定しない。
+- **完成の観測**。仕様候補のテキスト検査と独立審査、保護 main／版 tag での採用、凍結後の独立 source/oracle、compiler 実測、製品価値の判断は、それぞれの実施条件と証拠による。 [完成判定](NewLang_v0_Completion_Design.md)
+
+### DI-042 — Pank V-1.0 の凍結に向けた経路整理と完成分母
+
+整理元は #2254 の `39e28726944a1d6044d8360937585b49336e98ca`。以下の過去版・採用記録は履歴証拠。現行の適用条件は [Pank V-1.0](reference/NewLang_v0_spec.md) の本文による。 [C scope](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7694865176)
+
+| 旧経路 | 裁定 | 普通の経路と残す観測 |
+| --- | --- | --- |
+| §3.2 の H 一回確保 | 一般則に包含 | §3.2a の成功 grant、実元と同じ Domain・解放。別 origin／終了済み root は拒否。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L429-L549) |
+| §3.2 の H 二回確保 | 一般則に包含 | 後続失敗時も、先行の実元を一度処理する。独立した backing・Domain の混同を拒否。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L550-L717) |
+| §3.2b の 5 root・6 設定、全 live unlink、early end、retained live、同じ writer への二呼出し | 一般則に包含 | §§3.2b、16.3、17、18.1a、26 が各元、actual child、実旧値、Change・Reset、各正常出口を判定。回数や順序だけを理由とした拒否を取り除く。生きている別 membership は library の責務。 [固定例の一覧](https://github.com/wakairo/NewLang_Compiler/blob/39e28726944a1d6044d8360937585b49336e98ca/docs/reference/NewLang_v0_spec.md#L524-L534) |
+| §10.1 の H 限定 checked 再貸出 | 一般則に包含 | 実 root、同一 Domain、各 mode の access、scope。write に必要な access を stability で代用できない。 |
+| §16.1／§17.1 の登録済み Pair・二 u8・H+T の field 制限 | 一般則に包含 | 実 fixed child と strict type、Copy、貸出の scope と mode。ptr base・連鎖・partial move に拡張しない。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L5468-L5956) |
+| §18.1b.1 の LiveTail 専用発行 | 一般則に包含、専用 issuer は Deferred | §16.3.7 の通常 carrier は正当に取得した実値を全体移転する。unlink 後も別の実 root と元の責務を維持する。 [旧 producer](https://github.com/wakairo/NewLang_Compiler/pull/207) |
+| §18.1c.1 の known-empty adopter と take-back | 一般則に包含、専用 adopter は Deferred | 普通の closed sum の actual whole replace と displaced value の exhaustive match。新旧の実元、消費前の拒否、未処理の owner を照合する。 [旧 custody](https://github.com/wakairo/NewLang_Compiler/pull/215) |
+| §18.1c.2 の adopter の実置換後に known None を消費する一腕 match | Deferred | 旧値を全体で受け、全 variant を覆う。実状態が Empty でも static non-Discardable は変わらない。 |
+| §18.1c.2 の take-back 後に local known None を消費する一腕 match | Deferred | local の更新後も通常の exhaustive match と各正常出口の責務を適用する。 |
+| §21.4a の一／二 original、単一 pattern、単一 byte producer、main 相対位置 | 一般則に包含 | 完結した明示適用型に対し、適格な式・全体分解・ordinary value-use を使う。厳密型・実名義 identity・実値・layout を保存。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L5699-L5774) |
+| §21.4b の usize literal と配置数の特例 | 一般則に包含 | 同じ明示適用、実 usize 型と値域で検査する。切詰めや表現による同一視は拒否。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L5811-L5882) |
+| §25.2b の一／二 Array・一箇所 Some の literal 構築 | 必要な公開構築を補う | 固定長・厳密な各要素型・記述順を条件に構築する。選んだ具体型を保持し、配列数・variant 数・producer の形を条件にしない。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L181-L222) |
+| §25.2b の coupled read と Some-arm update | 一般則に包含、coupled spelling は Deferred | §25.9 の scoped span と actual bounds（この型では添字 4 未満）、Copy 後の §26 の match、§17 の ordinary state change。scope・元・状態を照合。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L229-L450) |
+| C832 H read-root の contextual unchecked | 必要な局所前提を一般化 | §8.2 は実 exact-layout root の read に限る。真だが未証明の current root／Domain の対応を局所的に委ねる。実権限、access、scope、明示した責務は必須。 [旧裁定](https://github.com/wakairo/NewLang_Compiler/issues/1407#issuecomment-6870140584) |
+
+既存の正負の観測は変更しない。#2201 は元の12件の `NOT_RUN` を保持したうえで、旧戦略のみに依存する exact fixture を完成分母から除き、残る責務の検証手段を完成判定に記録する。 [旧観測](https://github.com/wakairo/NewLang_Compiler/issues/2201#issuecomment-7684449834)

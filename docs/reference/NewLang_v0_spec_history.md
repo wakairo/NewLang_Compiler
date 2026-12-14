@@ -1,5 +1,7 @@
 # NewLang v0 仕様の変更履歴
 
+Pank V-1.0 の整理裁定と旧経路・固定例の対応は [DI-042](../NewLang_Design_Intent_Ledger.md#di-042--pank-v-10-の凍結に向けた経路整理と完成分母) を参照する。
+
 固定パスへ移行する直前の Draft 17.49 に含まれていた前付けを、当時の表記のまま収録します。
 現行の規範は [v0 仕様書](NewLang_v0_spec.md) で確認できます。
 旧版と行参照は [Draft 17.49 の元ファイル](NewLang_v0_spec_Draft17_49.md) で参照できます。
