@@ -62,6 +62,19 @@
 
 上記は source 契約に対する観測案。独立 source／oracle と compiler 実測は未固定。
 
+## 第6ステップの解析拡張と観測
+
+[§34.5](reference/NewLang_v0_spec.md#345-第6ステップの-v0-解析能力) の下限では、先に exact field identity と mode、現実の各 root／Domain／BackingRegion、実 old value を証明する。次に各 call の argument と Change／Reset、返された package、各正常出口の元の cleanup を同じ reaching world で対応づける。次段を選ぶ場合は、多数の可変 state をまたぐ relative effect／alias 要約、次に明示した loop invariant と current occurrence の更新を検討する。その時も library の membership と実メモリの安全性を区別する。
+
+| 観点 | 代表観測 |
+| --- | --- |
+| 規則単体 | finite recursive pointer product の完結と distinct sibling、mode を保つ actual child、same-type whole replace の実旧値を観測する。 |
+| 規則の合成 | 実 root と Domain の違う複数の成功と途中失敗、同じ writer に渡す二つの actual ref と実旧値、outer scope と Copy ptr の別束縛、carrier／sum に移した責務の caller 側処理を組み合わせる。 |
+| 安全性 | 独立した権限の取り違え、by-value cycle、終了済み root に対する再貸出、old payload occurrence に依存する live ref と Change、non-Discardable payload の破棄を拒否する。生きている非メンバーの違反は別の library policy として記録する。 |
+| 利用可能性 | 旧六回設定、all-live unlink、C 早期解放、retained-live、共有 writer、H+T を固定版で照合する。別に、型名・フィールドラベル・ノード数に依存しない新しい独立 source で配列外の固定 field link と所有権の受け渡しを通常の CLI で実行する。 |
+
+旧 witness の採用記録は §3.2b の対応表と DI-039 に残す。今回の一般化した source の compiler 実測と独立 oracle は未固定。
+
 ## 過去の観測と追加保証
 
 - [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。
