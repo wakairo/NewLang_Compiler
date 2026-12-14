@@ -1,4 +1,4 @@
-# Pank Minus 0.9 完成判定の設計
+# Pank Minus 0.8 完成判定の設計
 
 縮約・確定した [v0 仕様](reference/NewLang_v0_spec.md) を実装したかを、次の四観点で判定する。個別の検証手段と段階的な解析の拡張をここに記録する。仕様の記述を短くした量や、テスト件数を完成度に換算しない。
 
@@ -104,7 +104,7 @@
 
 | 観点 | 代表観測 |
 | --- | --- |
-| 規則単体 | 型付き literal、同型 `iN`／`uN`／`usize` の比較、範囲内の値保持変換、符号付き商と余り、modular wrap、許された固定幅の shift。正しく定義される `MIN % -1` の結果0は、C17 で未定義の演算を評価せずに観測する。 |
+| 規則単体 | 型付き literal、同型 `iN`／`uN`／`usize` の比較と二項算術、範囲内の値保持変換、符号付き商と余り、modular wrap、許された固定幅の shift。正しく定義される `MIN % -1` の結果0は、C17 で未定義の演算を評価せずに観測する。 |
 | 規則の合成 | 非ゼロを確かめた除数を別の不変 Copy 束縛から使う。live な外側の束縛を内側で読み、商の実値を通常の直接引数に渡す。変更された place の旧 fact と、新しい実値を別に確かめる。 |
 | 安全性 | 0 除算、`MIN / -1`、overflow、範囲外の変換、shift の上限、到達辺の一つだけにある事実の誤用を拒否する。証明精度の不足は意味上の違反と区別する。 |
 | 利用可能性 | 独立 source で合法な組合せを通常 CLI から CHECK、必要な checked evidence、厳格 C17/native まで追う。過去の同じ束縛の成功を、別束縛や直接引数の成功に繰り上げない。 |
@@ -119,7 +119,9 @@
 | [§34.11 固定 Array と非逃避の反復処理](reference/NewLang_v0_spec.md#3411-固定-array-と非逃避の反復処理) | 実初期化順、consumer の呼出し順と回数、元 Copy の可用性 | outer Copy alias と状態変化・実要素の使用を組み合わせる | escape、captured affine availability の変化、要素の不正 discard を区別 | 選んだ producer の普通の source を実行する。producer がない場合は capability の意味条件を独立して照合 |
 | [§34.12 型・値・状態の共通操作](reference/NewLang_v0_spec.md#3412-型値状態の共通操作) | 型・値・評価順、実 old value と place | 更新の前後で同一 child と sibling、実配置と Copy 別束縛を比較する | 不正な利用、重なる依存、mode や lifetime の違反を拒否 | 選択済み source と target で実値と no-output を照合 |
 
-§§34.1、34.7、34.12 の `assert(P)` には、同じ実 operand の除数・範囲・添字の真の前提、check mode の false 診断 trap、assume mode の真の入力での同じ結果を区別する。assume mode の false は実行しない。表現の異なる同じ Copy 値で前提が保持される場合と、alias による更新後に古い memory version の前提を使えない場合を対照にする。checked evidence では assertion の由来を照合し、権限・解放・scope・Defined・EndRoot の検査が依然として必要なことを対照にする。
+§§34.1、34.7、34.12 の `assert(P)` は選択済みの比較・論理・literal・局所 Copy 値で観測する。同じ実 operand の除数・範囲・添字の真の前提、check mode の false 診断 trap、assume mode の真の入力での同じ結果を区別する。assume mode の false は実行しない。表現の異なる同じ Copy 値で前提が保持される場合と、alias による更新後に古い memory version の前提を使えない場合を対照にする。checked evidence では assertion の由来を照合し、権限・解放・scope・Defined・EndRoot の検査が依然として必要なことを対照にする。
+
+§17.4 の `read`、`replace`、`store`、`swap` は、§34.12 で同じ ordinary ref の条件を使って観測する。Copy と依存、実旧値の返却、旧値を返さない Discardable な置換、同じ place の no-op と異なる place の交換を区別する。旧値・新値・scope に surviving conflict がある場合と、place の lifetime が続く場合を照合する。§13.8 の排他的 read loan は実 `LifetimeDomain` の局所束縛の正例と、暗黙 Domain を指名できない負例を対応づける。
 
 §34.12 の `take` では実旧値・元の範囲に対応する空 slot の両方と後続の解放を確認する。間違った arity・順序、片方だけの部分的な受取り、競合と Domain の不一致を、それぞれの実証拠／診断層で確認する。
 
