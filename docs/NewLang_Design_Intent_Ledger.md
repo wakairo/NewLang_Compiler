@@ -584,3 +584,11 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **INTENTIONALLY REPLACE**。§3.2a の経路で、H の名前・構造、確保位置の数や固定順の条件を、既に適格な nonempty Sized／Discardable 型と、実 grant・slot・root・Domain・正常出口の条件に置き換える。ABI、target-private layout、proof の表現は指定しない。各成功の元の責務は source の explicit Option で利用者が受け取り、実際の関係が証明できる限り配置・Domain 粒度・更新や解放の順を選べる。
 - **DEFER**。source で allocator を差し替える一般 interface、公開 size/alignment または外部 backing の adoption。利用者は同じ typed grant の配置・受取り順・Domain を決められる。allocator の差し替えや任意の外部領域を取得する表層は保留する。
 - **DEFER**。general sum declaration、新しい ptr/ref projection、任意の exclusive-write／span acquisition、非 Discardable な stored value の新しい受取り。書き手は既に選択された Option/Result、typed loan、既存 take をそれぞれの規則で使える。新しい variant を利用者が宣言する表層と、新しい package を伴う終了経路は後続裁定。旧 Surface 原本全体と実 compiler conformance は未確認。安全性観測と Product 採否は実装・検証工程に残す。
+
+### DI-038 — 利用者定義の concrete closed sum と payload occurrence（Issue #2247）
+
+- **PROPOSED (unmerged)**。採用済み `61e6e706fdf2401929615cf1b2927cdeb2305524` の §26 と第三束 #2246 固定候補 `5a33828171d43c926ce10f50047fc607cc810d79` の貸出・名前解決を照合した。[着手前の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2247) · [第三束](https://github.com/wakairo/NewLang_Compiler/pull/2246)
+- **KEEP**。DI-001/#150 の `Type::Variant`、§26 の nominal／closed、通常の Copy／whole consume、明示 ref の mode と actual occurrence の依存、親 root と payload の区別、旧 `Option`／`Result` の選択済み source。DI-002 の future visibility と DI-013 の二つの厳密な known-None 例外を、それぞれの成立範囲で保持する。§16.4 の積が許す member 型の範囲と、専用 carrier の元権限を作る境界を保存する。
+- **INTENTIONALLY REPLACE**。旧 §26.1 の概念 `sum Option<T>`／`sum Result<T,E>` を一般宣言として黙示する案と known sum に限る選択の間で、まず concrete non-generic `sum Name { Empty, Data(Type), }` を選ぶ。既存の型・値・分岐規則を利用し、同じ payload 型でも解決済みの名義型と variant を識別する。旧 dotted constructor は receiver／field の区別を阻むため再選択しない。 [#150](https://github.com/wakairo/NewLang_Compiler/issues/150) · [旧 source の採用 #151](https://github.com/wakairo/NewLang_Compiler/pull/151)
+- **DEFER**。利用者定義の generic sum、直接の多 payload、積 member への新しい sum 組合せ、広い pattern、implicit borrow、module／variant visibility／ABI。利用者は既知の具象 payload と選択済みの積を使う具体 variant、および自分の失敗時の処理と元の authority の行き先を選べる。型引数で利用者の variant を抽象化する surface やタグの物理表現の固定は保留する。
+- 旧 Draft と DI、#150、#151、#214 を照合した。旧 M9 の原資料全文、候補の compiler conformance と製品価値は未確認。Product GO #624 PAUSED／H1 HOLD。

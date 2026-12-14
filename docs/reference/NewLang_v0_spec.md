@@ -9677,8 +9677,6 @@ C compatibilityを理由にnative spanへpersistent pointer-range semanticsを�
 
 # 26. sum type / Option / Result / match
 
-**Provisional**
-
 v0 のsum typeは **nominal / closed / payload-carrying value type** とする。
 
 sum typeをC `switch`用tagged unionの特殊機構としてではなく、
@@ -9687,40 +9685,94 @@ sum typeをC `switch`用tagged unionの特殊機構としてではなく、
 
 として扱う。
 
-## 26.1 declaration model
+## 26.1 利用者が宣言する具体的な closed sum
 
-general sum declaration source syntaxは引き続き **Provisional** とする。
-
-conceptual declaration shape:
+一つの semantic compilation unit のトップレベルに、型引数を持たない名義 sum を宣言できる。
 
 ```text
-sum Option<T> {
-    None,
-    Some(T),
+sum_declaration :=
+    'sum' nominal_name '{' variant_decl (',' variant_decl)* [','] '}'
+
+variant_decl :=
+    variant_name
+  | variant_name '(' payload_type ')'
+```
+
+`sum` はこの declaration の導入部で認識する。他の位置での ordinary identifier は §21.8 に従う。closing brace の後に declaration の semicolon は置かない。空の variant 集合、重複した variant label、不適格な名義宣言名、重複する型宣言は拒否する。`_` は新しい sum の variant label に使わない。他の label は ordinary binding とは別の namespace で判定する。payload を受け取る match binding は ordinary binding の名前規則に従う。
+
+payload 型には、値として既に選択された concrete scalar、`ptr<T>`、完成した積、既知の concrete sum、または `Allocation`、`Storage`、`LifetimeDomain` の既存の concrete authority を使える。本節で宣言する別の具体 sum も、同じ unit で完結できる payload 型として参照できる。payload は target 上で整合する layout を持つ complete storable type とする。複数の値を一つの variant に直接宣言する形式は設けず、既存の積を一つの payload として使う。型が source で表せることは構成時に実値や権限を得た証明にはならない。将来の visibility の余地は §28.6 を保ち、§16.4 の積の member 適格性や既存の専用キャリアの発行・利用制限には各節を適用する。
+
+名前の登録と衝突は shared lexical unit の規則に従う。型の宣言 identity を集めて payload 型を解決し、値として内包する依存が有限かつ非循環であることを確認する。既に許された ptr を通じた参照は値の内包とは区別する。型が未解決、不完全又は by-value cycle に入る場合は、未使用の宣言でも拒否する。型と layout を完結させた後、署名と本体を検査する。登録・完結に失敗した unit は不完全な nominal identity、署名又は source-issued value を公開しない。異なる名義型は variant 名、payload 型、layout が同じでも別の型である。
+
+### 通常の source で使う位置
+
+§26.3 の qualified constructor で payloadless variant 又は実 payload を一つ持つ variant を構築し、ordinary local に受け取れる。これらの具体 sum は、§18.1 の ordinary non-generic direct function で by-value の parameter と result に使える。定義は独立に検査し、各 actual を正しい型の formal に対応づけ、通常の value-use と全退出の責務を確認する。通常の値渡しでは Copy 又は whole consume を適用する。結果は実際に返された whole value とその依存であり、callee-local scope の capability や失われた権限を持ち越せない。新しい sum の承認により別の閉じた profile にあるより広いリレー、再帰呼出しや source-issued authority の新設を許可することはない。
+
+ordinary local の current live sum は、この節の source 経路で §13.8 の direct local `loan_read`／`loan_write` により借りられる。§26.9–16 を適用し、値による match と、明示的な current ref の borrowed match を使える。borrowed match は実 parent の現在の variant を読むアクセスと、実 occurrence に必要な mode・scope を確認する。選んだ arm と payload の関連はその実 parent に結び付き、match で別の場所を借りたり親の lifetime を延ばしたりしない。Copy した sum から作る新しい place の occurrence は、その Copy 元の借用 capability と区別する。
+
+### payload の読取り・置換と責務
+
+この節で宣言する sum の borrowed match から得た、current な payload occurrence の ordinary ref `p` に actual read access があり、payload 型が Copy のとき、`read(p)` はその current package を依存ごと Copy する。正当な ordinary write ref と必要なアクセスが揃うとき、`replace(p, new_payload)` は実旧値を返して同じ occurrence を維持する。親 sum の実 write ref に対する `replace(parent, new_sum)` は §26.7 の whole 更新である。親 root は保つが、旧 occurrence は同じ variant への更新でも終了する。以前の payload token は新しい occurrence の証拠にならない。両方の置換とも、返された旧値を通常の Copy／Discardable と各出口の規則で処理する。
+
+これらの core `read`／`replace` に見える call は §3.2a と同じ lexical-first の解決に従い、lexical candidate が無い場合に、ここで選択した core operation を解決する。型、mode、scope、現在性又は実権限の失敗で別の call に読み替えない。依存する payload capability が live の間、同じ occurrence を終了し得る alias 書込み・whole 更新を拒否する。借用 match の `Variant(_)` と payloadless arm 自体は payload capability を作らないため、これらの場合も他の live dependency を実際に調べて親の操作を判定する。
+
+この節のすべての match は §26.11 の exhaustive 判定に従う。payload が non-Discardable なら `Variant(_)` による値の破棄は成立せず、受け取った実値を消費、移転又は明示して返す。payload の無い variant を構築した場合でも、sum 全体の Copy／Discardable は §26.4 の型特性である。従来の §18.1c にある二つの source-proven `None` のみの消費 match は、同節で既に選んだ位置・実 current state・call の条件でのみ成立する。
+
+### source 契約例
+
+この例は payload 付きの二つの variant が同じ積の型を持つ場合を示す。構築後の値渡し、payload の更新、親の同一 variant への更新を一つの source 上で区別する。
+
+```newlang
+struct Sample { count: u8 }
+sum Reading { Empty, Ready(Sample), Cached(Sample), }
+
+fn sample(n: u8) -> Reading {
+    Reading::Ready(Sample { count: n })
 }
 
-sum Result<T, E> {
-    Ok(T),
-    Err(E),
+fn process(value: Reading) -> u8 {
+    let previous = loan_write(value) { |parent|
+        match parent {
+            Empty => { u8(0) },
+            Ready(payload) => {
+                let old = replace(payload, Sample { count: u8(3) });
+                old@count
+            },
+            Cached(payload) => {
+                let current = read(payload);
+                current@count
+            },
+        }
+    };
+    let displaced = loan_write(value) { |parent|
+        replace(parent, Reading::Ready(Sample { count: u8(4) }))
+    };
+    previous
 }
 ```
 
-v0 の各variantはsemanticに:
+`process(sample(u8(2)))` は初回の payload-only 更新の実旧値 `2` を返す。次の whole replacement はその時の `Ready` を返して、新しい `Ready` の occurrence を開始する。この時点で初回の payload loan は終了している。
 
-```text
-Variant
-Variant(T)
+実際に作った Domain を持つ non-Discardable な sum も、同じ by-value の構築、call、match を使う。
+
+```newlang
+sum Ticket { Vacant, Held(LifetimeDomain), }
+
+fn close(ticket: Ticket) -> unit {
+    match ticket {
+        Vacant => { unit },
+        Held(life) => { finalize_domain(life) },
+    }
+}
+
+fn example() -> unit {
+    let life = lifetime_domain();
+    close(Ticket::Held(life));
+    close(Ticket::Vacant)
+}
 ```
 
-のいずれかとする。
-
-一variantが複数fieldを直接持つmodelはv0に入れない。必要ならaggregateをpayload valueにする。
-
-variant名はdefining sum type内で一意でなければならない。
-
-M9.1 / Draft 17.10 は**general declaration grammarを固定しない**。
-ただしsemantic contextで既知のclosed nominal sumに対する§26.3 constructorと§26.9–26.10 match/pattern source profileは、
-本節のconceptual declaration spellingから独立してexact closed source formとして固定する。
+両方の call で `Ticket` 全体は通常の value-use で消費される。最初の call は実 Domain を一度終了し、後の call は Domain を取得も終了もしない。これは source 契約であり、対象の実装と各経路の実行は別に検証する。
 
 ## 26.2 Option / Result
 
@@ -10012,7 +10064,7 @@ exact spelling `unit` / `fn` / `let` / `return` / `match` / `if` / `else` / `loo
 
 exact spelling `_` はこのclosed profileでは `Variant(_)` のpayload-discard markerとしてだけ特別扱いする。
 standalone `_` armはgeneral wildcard patternではなく、このgrammarに含まれない。
-general sum declaration syntaxが未固定なので、`_` をvariant declaration名として扱うpolicyも本節では固定しない。
+§26.1 で宣言する新しい sum の variant label には `_` を使わない。
 
 例:
 
@@ -10279,6 +10331,8 @@ same physical locationでもold occurrence終了 + fresh occurrence開始とす�
 whole-sum same-variant replaceでも同様。
 
 ## 26.29 generic sum
+
+利用者による generic sum declaration は Deferred。既に選択した `Option` と `Result` の型と使用位置は各適用規則に従う。
 
 generic payload `T`について通常のgeneric ruleを適用する。
 
@@ -11549,6 +11603,15 @@ target layout の compiler-provided `Layout<T>` 等への具体化、layout quer
 
 [完成判定の設計](../NewLang_v0_Completion_Design.md#第三束の解析拡張と観測) に段階的な拡張と証拠を示す。
 
+## 34.4 第四束の v0 解析能力
+
+| 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足 |
+| --- | --- | --- | --- | --- |
+| concrete nominal sum の宣言と流通 | 型と variant は名義 identity で決まり、実 payload package を ordinary value-use で受け渡す。 | 型の完結、target layout、完全な variant 解決、exact 型の call／result、Copy／Discardable、各出口への責務の保存を検査する。 | 一つの unit の有限な非循環 by-value 型依存、明示した exact な nominal constructor と direct-call の actual／formal／result を追う。 | 未完成の型、layout の不確実性、証明できない元の権限・依存を持つ出力は拒否する。 |
+| consuming／borrowed match と occurrence | 実 variant を一度選び、値なら全体を使い、借用なら parent と actual occurrence に依存する ref を得る。 | 網羅性、各 arm の exact 型、mode と scope、consuming discharge、current occurrence と更新の競合を確認する。 | 有限な arm／loan とその入れ子、known direct call で、実 scrutinee、parent／payload occurrence、Change／Reset と生存後の依存を追う。関連する変更で current variant の保証を失効させる。 | current occurrence の維持又は別名との非競合を証明できない場合は操作を拒否する。variant 名や同じ tag だけで元の値・権限を復元しない。 |
+
+[完成判定の設計](../NewLang_v0_Completion_Design.md#第四束の解析拡張と観測) に必要な証拠と拡張順を示す。
+
 ### v0 に残る事項
 
 1. `storage_len` / `storage_read_byte` / `storage_write_byte` / `copy_raw_bytes` の最終 surface。
@@ -11563,9 +11626,7 @@ target layout の compiler-provided `Layout<T>` 等への具体化、layout quer
    - shared / aliased / device viewをsafe `BackingRegion`へpromotionしないruleもnormative
    - v0 target validationではminimal experimental platform / unchecked hookを使用してよい
    - general ergonomic import/adoption API、multi-view model、device/MMIO semanticsはfuture workとする
-7. general sum declaration の最終surface spelling
-   - Draft 17.10でknown closed sumに対するqualified constructor + match exact source profileは固定した
-   - general sum declaration grammar自体は引き続きProvisional
+7. §26.1 で固定した具体的な closed sum の外にある追加の宣言・型引数・使用位置。利用者が宣言する generic sum は Deferred。
 8. `consume_array` の最終surface spelling
    - whole-value / exact-once / no-partial-move semanticsは§25.2aでDraft 17.2 closure
 9. explicit trap / abort / halt primitive

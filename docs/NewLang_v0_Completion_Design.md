@@ -49,6 +49,19 @@
 
 この候補の独立 source／oracle と compiler 実測は未固定。
 
+## 第四束の解析拡張と観測
+
+[§34.4](reference/NewLang_v0_spec.md#344-第四束の-v0-解析能力) では、型・variant・実 payload と、whole value または parent place／incarnation・actual payload occurrence・貸出を対応づける。dependent な payload capability が生きる期間を、通常の lexical scope・実 edge・direct-call の相対効果に結びつける。最初に型ごとの完結と lexical match、次に同じ親への alias と入れ子の occurrence、次に分岐と caller-visible state change を合成する。今後の拡張では、明示仕様に採用した型引数と実 substitution の layout・property、より強い alias／call の preservation、loop をまたぐ occurrence の失効を順に扱う。
+
+| 観点 | 第四束の観測候補 |
+| --- | --- |
+| 規則単体 | payloadless と unary payload の普通の構築・網羅的な match、異なる名義型や同じ payload 型の別 variant を区別する。 |
+| 規則の合成 | 既存の complete product と concrete sum を payload として使い、whole by-value call・入れ子の borrowed match・live outer loan・同値な Copy 別束縛・状態変更の流れを組み合わせる。実 Domain を移す arm と空 branch の責務を照合する。 |
+| 安全性 | wrong nominal、未完／循環／重複、missing／duplicate arm、消費時の non-Discardable `_`、read mode の強化、live payload ref がある親への同一 variant replacement、loan escape を拒否する。payload-only update と借用 `_` の正例も観測する。 |
+| 利用可能性 | 利用者が宣言する通常の unit で、独立作者が構築・値渡し・match・更新・失敗責務を使う。実 variant と値・状態・各出口を CHECK、真正な証拠、C17／native に分けて観測する。 |
+
+上記は source 契約に対する観測案。独立 source／oracle と compiler 実測は未固定。
+
 ## 過去の観測と追加保証
 
 - [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。
