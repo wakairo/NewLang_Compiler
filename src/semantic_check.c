@@ -4132,20 +4132,13 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
         return 0;
     }
     const NLUsizeNonzeroGuard *guard = NULL;
-    if (named) {
+    if (named && check->in_function_body && !check->loop &&
+        !check->allocated_slice) {
         for (const NonzeroPath *p = check->nonzero_path; p; p = p->outer)
             if (nl_usize_nonzero_operand(check->artifact, c, &b, &p->guard)) {
                 guard = &p->guard;
                 break;
             }
-        if (!guard || !check->in_function_body || check->loop ||
-            check->allocated_slice) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-                 s->data.equality.operator_span, "USIZE-DIVISION-NONZERO",
-                 "this current divisor requires a nonzero guard on the "
-                 "continuing path");
-            return 0;
-        }
     }
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
@@ -4220,9 +4213,6 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
     if (fixed_width_operands(c, lhs.type, rhs.type))
         return integer_binary(check, syntax, left, right);
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
-    if (lhs.type == quantity && rhs.type == quantity &&
-        (!quantity_atom(&lhs) || !quantity_atom(&rhs)))
-        return integer_binary(check, syntax, left, right);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
     if (!multiplication && coordinate != 0 && lhs.type == coordinate &&
         local_address_context(check))
@@ -4254,13 +4244,29 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
         nl_guarded_usize_permitted(check->artifact, c, check->guard_entry,
                                    check->body_function, formal, source, left,
                                    right);
+    const bool dependent = a.dependencies != NL_DEPENDENCY_FREE ||
+                           b.dependencies != NL_DEPENDENCY_FREE ||
+                           a.value_dependency_count || b.value_dependency_count;
     const bool known = !guarded && a.scalar_known && b.scalar_known;
-    if (a.dependencies != NL_DEPENDENCY_FREE ||
-        b.dependencies != NL_DEPENDENCY_FREE || a.value_dependency_count != 0 ||
-        b.value_dependency_count != 0 ||
-        (!known && !guarded &&
-         (multiplication || (!stutter_quantity(check, source, left, right) &&
-                             !current_quantity(check, source, left, right))))) {
+    const bool legacy_operands = quantity_atom(&lhs) && quantity_atom(&rhs);
+    if (!guarded && !legacy_operands)
+        return integer_binary(check, syntax, left, right);
+    const bool loop_proof = !dependent && !known && !guarded &&
+                            !multiplication &&
+                            (stutter_quantity(check, source, left, right) ||
+                             current_quantity(check, source, left, right));
+    if (!dependent && !known && !guarded && !loop_proof) {
+        const NLIntegerType *integer = nl_integer_kind(NL_TYPE_USIZE);
+        bool known_result;
+        size_t bits;
+        const NLIntegerOp op = multiplication ? NL_INTEGER_MUL
+                               : subtraction  ? NL_INTEGER_SUB
+                                              : NL_INTEGER_ADD;
+        if (nl_integer_eval(integer, op, a, b, &known_result, &bits) ==
+            NL_INTEGER_PROVEN)
+            return integer_binary(check, syntax, left, right);
+    }
+    if (dependent || (!known && !guarded && !loop_proof)) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
              syntax->data.equality.operator_span,
              multiplication ? "USIZE-MULTIPLICATION-PRECISION"
@@ -4335,7 +4341,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                                        formal),
               syntax->span))
         return 0;
-    if (id && !known && !guarded) {
+    if (id && loop_proof) {
         if (check->loop && check->loop->current)
             current_quantity_record(check, id);
         else

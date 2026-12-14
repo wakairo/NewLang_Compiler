@@ -37,7 +37,7 @@ def success(raw, label, *command):
     return p.stdout
 
 
-def check_refusal(raw, compiler, source):
+def check_refusal(raw, compiler, source, diagnostic):
     existing = raw / "existing.c"
     absent = raw / "absent.c"
     sentinel = b"complete prior C output\x00\xff\n"
@@ -48,7 +48,7 @@ def check_refusal(raw, compiler, source):
                         ("absent", ("--emit-c17-to", absent))):
         p = run(raw, label, compiler, *args, source)
         assert p.returncode == 3 and not p.stdout, p
-        assert b"[USIZE-DIVISION-NONZERO]" in p.stderr, p
+        assert b"[" + diagnostic + b"]" in p.stderr, p
     end = existing.stat()
     assert (start.st_ino, start.st_mtime_ns, start.st_ctime_ns) == (
         end.st_ino, end.st_mtime_ns, end.st_ctime_ns)
@@ -214,7 +214,9 @@ def main(compiler, observer, receipt, cc, sanitizer, *raw_path):
             if source.stem in positives:
                 accept(folder, source, compiler, observer, receipt, cc, sanitizer)
             else:
-                check_refusal(folder, compiler, source)
+                diagnostic = (b"USIZE-DIVISION-NONZERO" if source.stem == "all-actuals-nonzero"
+                              else b"USIZE-DIVISION-ZERO")
+                check_refusal(folder, compiler, source, diagnostic)
             print(source.stem, "PASS", flush=True)
 
 

@@ -228,10 +228,10 @@ def positive():
 
 
 def negative():
-    for name in ("equal-unrelated", "unknown-plus", "zero-inner", "named-divisor", "recursive-call"):
+    # P2260 observes the original named-divisor input with its known divisor.
+    for name in ("equal-unrelated", "unknown-plus", "zero-inner", "recursive-call"):
         case = ORACLE[name]
-        diagnostic = ("USIZE-DIVISION-NONZERO" if name == "named-divisor"
-                      else case["check"])
+        diagnostic = case["check"]
         checked = run([CLI, "--check", source(name)], success=diagnostic == "PASS")
         assert not checked.stdout
         if diagnostic == "PASS":
