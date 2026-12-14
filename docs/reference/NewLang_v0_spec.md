@@ -1749,14 +1749,15 @@ runtime objectごとのoccupancy bitを要求しない。
 典型例:
 
 - lexical local のcomplete object
-- complete `slot<T>` から `initialize` されたobject
-- container backing region中で、独立slotから個別にlifetime開始されたelement
+- 独立した BackingRegion の exact `slot<T>` から `initialize` で開始した complete object（§3.4、§14.1）
 
 lifetime rootではない典型例:
 
 - live ordinary struct のfixed field
-- live native array のelement
+- 完成した live `Array<T,N>` の fixed element
 - enclosing rootの一部としてlifetimeを持つfixed subobject
+
+同一 backing 内の動的な subrange から独立 slot を取得する公開操作は §15 の **Deferred** とする。
 
 fixed subobject のlifetimeは原則としてenclosing root lifetimeに従う。
 
@@ -4359,6 +4360,7 @@ domain の粒度は library / abstraction policy である。
 - pool: pool 全体
 
 coarse domain は unrelated object の lifetime end まで保守的に禁止し得るが、v0 では許容する。
+ここでの例は Domain の粒度を示す。動的な backing の subclaim や custom backing からの span の公開操作は §15・§25.10 の **Deferred** に従う。
 
 ## 13.7 implicit local lifetime authority
 
@@ -4557,9 +4559,9 @@ Issue #108のbounded product profileでのみsource meaningを固定する。
 same-spelling ordinary declarationとのlanguage-wide parser/name policyは引き続きProvisionalであり、
 profile外入力を本revisionだけでlanguage-invalidとは決めない。
 
-Draft 10以降のdynamic-container span materializationも、§25.10に従い、
-このexactly-once lexical loan-body mechanismを再利用してよい。
-spanのために別種のescaping lifetime mechanismは追加しない。
+v0 では、live 固定 Array 由来の scoped span を §25.9 に従って exactly-once lexical loan body 内で使える。
+動的な claim や custom backing からの span materialization は §25.10 の **Deferred** とする。
+将来この materialization を公開する場合も、同じ lexical loan-body mechanism を再利用できる。
 
 ---
 
@@ -9662,7 +9664,8 @@ start
 count
 ```
 
-等を保持し、利用時にscoped spanを再取得する設計を検討する。
+等を保持し、利用時に現に live な固定 Array の ref から §25.9 の scoped span を取得する設計を検討する。
+動的な claim や custom backing からの span materialization は §25.10 の **Deferred** に従う。
 
 persistent range tokenは実コードで繰り返し必要性が確認された場合に再検討する。
 
@@ -11676,7 +11679,7 @@ future semantic-interface freedomはDraft 9でFixした。
 - callable block capture restriction
 - source-level `move` keyword 不在の diagnostics
 - borrowed spanをreturnできないことによるAPI friction
-- coarse LifetimeDomainがspan外のcontainer operationまで止める頻度
+- 固定 Array 由来の span が live な間、coarse LifetimeDomain が他の root の終了も止める頻度
 - coarse range effect summaryによるfalse positive
 - current-value dependency state数 / max dependency-set size
 - body-sensitive call analysisのcompile time / peak memory
@@ -11755,7 +11758,7 @@ v0 compiler を作りながら、以下を観測する。
 - persistent range token無しでもreal systems APIを自然に書けるか
 - borrowed span return不可がparser / range library等で過度なboilerplateを生まないか
 - Array -> span / subspan / element projectionだけでfixed-array codeが自然か
-- common/coarse LifetimeDomainによるspan stabilityがcontainer操作を過度に止めないか
+- 固定 Array 由来の span を安定させる common/coarse LifetimeDomain が、他の root の終了を過度に制約しないか
 - overlapping write spansを許す`write != exclusive`がsingle-thread systems codeで自然か
 - zero-length spanがpointer sentinel無しで自然に実装できるか
 - coarse range effect summaryが実用コードを過度にrejectしないか
