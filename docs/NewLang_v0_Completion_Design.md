@@ -1,4 +1,4 @@
-# NewLang v0 完成判定の設計
+# Pank V-1.0 完成判定の設計
 
 縮約・確定した [v0 仕様](reference/NewLang_v0_spec.md) を実装したかを、次の四観点で判定する。個別の検証手段と段階的な解析の拡張をここに記録する。仕様の記述を短くした量や、テスト件数を完成度に換算しない。
 
@@ -13,21 +13,24 @@
 
 規範と必要な表層の確定後に、P/S/C から独立した作者が代表プログラムを作る。期待結果と拒否理由を先に固定し、その入力と既存の証拠を観測に用いる。約束した規則と観点を行にし、最初に止まる層、理由、根拠、実行済みかどうかを記録する。観測済みの規則単体の成功を、合成・安全性・通常利用の成功として繰り上げない。
 
-## 第一束の解析拡張と観測
+<a id="第一束の解析拡張と観測"></a>
+
+## raw bytes と範囲の観測
 
 [v0 の解析の下限](reference/NewLang_v0_spec.md#341-第一束の-v0-解析能力) から、下表の順で検討する。拡張を採用する場合は証拠の出所・対応先・失効条件を定め、ordinary safe な検査で引き受けられる範囲を広げる。将来案の実装状況は未計測。
 
 | 規則 | 拡張の順と必要な証拠 | 代表観測の設計 |
 | --- | --- | --- |
-| exact grant／解放、typed lifetime、Domain・貸出 | まず direct-known call を越える元の grant／root／scope と退出辺の要約。次に明示した loop invariant と失敗状態を伝える。実際の元権限と source-issued な貸出の対応を確認し、author assumption は別に保持する。 | 確保が成功した後の失敗側と成功側で、利用者が選んだ解放順と同じ元権限を照合する。貸出中の終了と別 origin での解放を負例にする。 |
 | raw scalar と raw copy | 一意に定まる範囲のsnapshot転送を下限とし、まず一意に定まらないが範囲が分かる場合への区間転送を広げる。次に直接呼出しの read/write 要約、続いて明示した prefix の loop invariant を加える。証拠は backing、current claim、対象範囲、Defined の出所と失効に結び付ける。 | 同じ値の別束縛の offset で write と read を結ぶ。同一 claim の重なりと二つの独立 backing 間の転送を照合し、Unspecified のまま転送された byte の scalar read と、claim 変更後の古い範囲証明を負例にする。 |
 | 固定 Array 由来 scoped span | まず subspan 合成の長さ・範囲と同じ value fact を伝える。次に direct-known call と loop の範囲要約。source Array、実 projection、scope、mode と範囲の証拠を参照する。 | live な外側の貸出を内側の分岐で使い、合法な要素変更・範囲の使用・scope 終了を含める。bounds、mode の強化、逃避、空範囲での要素アクセスを負例にする。 |
 
-## 第二束の解析拡張と観測
+<a id="第二束の解析拡張と観測"></a>
+
+## 全体値の移転と退出の観測
 
 [v0 の解析の下限](reference/NewLang_v0_spec.md#342-第二束の-v0-解析能力) に対し、まず同じ元の package を有限の lexical transfer と透明 relay で追う。証拠は actual／formal／result、元の Allocation・BackingRegion・Storage claim 又は live root と Domain、移転元・先の place と依存関係を対応づける。次に既存の raw grant 選択 helper の実 call と明示解放の edge 要約を合成し、各結果と cleanup／caller-visible memory の相関を保つ。範囲を広げるときは、まずこの選択 helper の効果を越える known-direct call の相対効果と出口要約、次に distinct live root／MATCH の相関、最後に loop invariant の形を検討する。各拡張で対応する正負と証拠の失効を検証する。
 
-| 観点 | 第二束の代表観測の候補 |
+| 観点 | 全体値の代表観測の候補 |
 | --- | --- |
 | 規則単体 | 元の full raw grant 又は live root の whole move、各枝の tail／Return、元の権限と旧 place の終了を照合する。 |
 | 規則の合成 | 三回以上の再束縛と透明 direct relay を組み合わせる。live な外側の束縛を内側の IF で使い、別名の Copy の選択値、片腕 Return と他腕の正常継続、変化した責務を組み合わせる。 |
@@ -36,7 +39,104 @@
 
 [旧 Draft の固定例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L7481-L7596) は T08–T12 と、二つの raw grant の選択・0／1／2 解放の比較元。候補の代表 source と oracle の固定・実測は未実施。
 
+<a id="第三束の解析拡張と観測"></a>
+
+## backing・型付き寿命・貸出の観測
+
+[§34.3](reference/NewLang_v0_spec.md#343-第三束の-v0-解析能力) の下限では、実 success binder の元と target layout を slot と root の開始・終了・回収に結びつける。各 loan は元の incarnation、Domain、scope、mode とその終了点を証拠に持つ。最初に lexical scope と Copy 別束縛を追い、次に finite な分岐と nested loan で memory と依存の退出を照合する。その後、relative な direct-call の貸出・各出口の要約、loop invariant、選択された範囲付き貸出の証拠を順に検討する。差し替え可能な allocator や外部 backing にはその発行境界の別証拠を要する。
+
+| 観点 | 型付き寿命の観測候補 |
+| --- | --- |
+| 規則単体 | 異なる既存の完成型で正しい型・サイズ・整列の ordinary grant と、実 value と同じ元の解放を照合する。リンクを持つ型にも同じ契約を適用する。 |
+| 規則の合成 | live outer binder と nested loan、同じ Copy ptr の別束縛、write 後の正常結果、独立した複数の成功と後続失敗を組み合わせる。選んだ Domain 粒度と適法な解放の順を変えても元の責務が合うことを確認する。 |
+| 安全性 | wrong layout／A／D、live slot／root、EndRoot 後の ptr と同じ場所での fresh incarnation、scope 逃避、ordinary write による終了、Option の責務の破棄・重複を拒否する。 |
+| 利用可能性 | 独立作者による allocation→開始→貸出→終了→解放と、失敗前の権限を明示的に処理する通常の source を、CHECK、真正な証拠、C17/native に分けて観測する。 |
+
+この候補の独立 source／oracle と compiler 実測は未固定。
+
+<a id="第四束の解析拡張と観測"></a>
+
+## 直和型と payload の観測
+
+[§34.4](reference/NewLang_v0_spec.md#344-第四束の-v0-解析能力) では、型・variant・実 payload と、whole value または parent place／incarnation・actual payload occurrence・貸出を対応づける。dependent な payload capability が生きる期間を、通常の lexical scope・実 edge・direct-call の相対効果に結びつける。最初に型ごとの完結と lexical match、次に同じ親への alias と入れ子の occurrence、次に分岐と caller-visible state change を合成する。今後の拡張では、明示仕様に採用した型引数と実 substitution の layout・property、より強い alias／call の preservation、loop をまたぐ occurrence の失効を順に扱う。
+
+| 観点 | 直和型の観測候補 |
+| --- | --- |
+| 規則単体 | payloadless と unary payload の普通の構築・網羅的な match、異なる名義型や同じ payload 型の別 variant を区別する。 |
+| 規則の合成 | 既存の complete product と concrete sum を payload として使い、whole by-value call・入れ子の borrowed match・live outer loan・同値な Copy 別束縛・状態変更の流れを組み合わせる。実 Domain を移す arm と空 branch の責務を照合する。 |
+| 安全性 | wrong nominal、未完／循環／重複、missing／duplicate arm、消費時の non-Discardable `_`、read mode の強化、live payload ref がある親への同一 variant replacement、loan escape を拒否する。payload-only update と借用 `_` の正例も観測する。 |
+| 利用可能性 | 利用者が宣言する通常の unit で、独立作者が構築・値渡し・match・更新・失敗責務を使う。実 variant と値・状態・各出口を CHECK、真正な証拠、C17／native に分けて観測する。 |
+
+上記は source 契約に対する観測案。独立 source／oracle と compiler 実測は未固定。
+
+<a id="第6ステップの解析拡張と観測"></a>
+
+## 固定フィールド・リンク・保管の観測
+
+[§34.5](reference/NewLang_v0_spec.md#345-第6ステップの-v0-解析能力) の下限では、先に exact field identity と mode、現実の各 root／Domain／BackingRegion、実 old value を証明する。次に各 call の argument と Change／Reset、返された package、各正常出口の元の cleanup を同じ reaching world で対応づける。次段を選ぶ場合は、多数の可変 state をまたぐ relative effect／alias 要約、次に明示した loop invariant と current occurrence の更新を検討する。その時も library の membership と実メモリの安全性を区別する。
+
+| 観点 | 代表観測 |
+| --- | --- |
+| 規則単体 | finite recursive pointer product の完結と distinct sibling、mode を保つ actual child、same-type whole replace の実旧値を観測する。 |
+| 規則の合成 | 実 root と Domain の違う複数の成功と途中失敗、同じ writer に渡す二つの actual ref と実旧値、outer scope と Copy ptr の別束縛、carrier／sum に移した責務の caller 側処理を組み合わせる。 |
+| 安全性 | 独立した権限の取り違え、by-value cycle、終了済み root に対する再貸出、old payload occurrence に依存する live ref と Change、non-Discardable payload の破棄を拒否する。生きている非メンバーの違反は別の library policy として記録する。 |
+| 利用可能性 | 型名・フィールドラベル・ノード数に依存しない独立 source で固定 field link と caller の所有権の受渡しを観測する。普通の保管先へ移して displaced value を全 variant に分ける。author-qualified read は実 access などを保ったまま特定の前提だけに印が付き、write・EndRoot・scope に権限が漏れないことを照合する。 |
+
+旧 witness と現行の対応は DI-039 と DI-042 に残す。今回の一般化した source の compiler 実測と独立 oracle は未固定。
+
+<a id="第7ステップの解析拡張と観測"></a>
+
+## 固定領域の公開操作の観測
+
+[§34.6](reference/NewLang_v0_spec.md#346-固定領域の公開操作と-v0-の境界) の選択に従い、actual claim と bounds、実際の書込み・読み取り、fixed Array の root・index と scope、Array 全体の受渡しと各 invocation の正常出口をソースから対応づける。常に同じ取得元・境界・実 current package で照合する。一般の alias／range solver、runtime shadow bitmap、汎用 callable 機構は前提にしない。
+
+| 観点 | 代表観測 |
+| --- | --- |
+| raw 操作 | 同じ claim で write 後の Defined read と overlapping copy、独立した claim 間の copy、両端の zero-count を確認する。未定義 byte の scalar read、範囲外・権限不足、別 claim の Defined／bounds の流用を拒否する。raw local の whole replace を使う置換前の fact の誤用は checker／validator の対照とする。未定義状態が移った場合も独立 oracle の対象とし、未定義の native read は実行しない。 |
+| 固定 Array と span | 複数の Some を含む固定 Array、実 span、計算した index、書込後の同じ child の状態、終端空範囲を確認する。逆の mode conversion、scope escape、範囲外、固定 child の単独終了を拒否する。 |
+| 全体消費 | 構成可能な正例で Copy 入力が usable なまま、要素の順と invocation 回数を観測する。非 Copy 要素の元の責務、不正 discard、N=0、scope escape、捕獲した外側の affine availability は、適格な producer がある範囲を通常 CLI で、残りを意味条件と既存 checker/validator の証拠で照合する。未対応の構成を native PASS に数えない。 |
+
+旧固定例・新しい組合せ・方式固有の未実行を区別して記録する。新しい正負の source と oracle は独立に固定してから実測する。
+
+## 数値と値の流れ
+
+[§34.7](reference/NewLang_v0_spec.md#347-数値と値の事実の解析能力) の下限は、型・定数・明示比較による事実を、実に同じ評価済み値の Copy と到達する辺へ運ぶこと。直接 call の要約でこの値の対応を保つところから拡張し、次に guard から得た値域の合成、最後に明示された loop 上の条件を検討する。どの値・到達辺に基づく fact かと、値の置換・効果で失効する条件を証拠に含める。target 側の値域と演算の対応を別に照合する。
+
+| 観点 | 代表観測 |
+| --- | --- |
+| 規則単体 | 型付き literal、範囲内の値保持変換、符号付き商と余り、modular wrap、許された固定幅の shift。正しく定義される `MIN % -1` の結果0は、C17 で未定義の演算を評価せずに観測する。 |
+| 規則の合成 | 非ゼロを確かめた除数を別の不変 Copy 束縛から使う。live な外側の束縛を内側で読み、商の実値を通常の直接引数に渡す。変更された place の旧 fact と、新しい実値を別に確かめる。 |
+| 安全性 | 0 除算、`MIN / -1`、overflow、範囲外の変換、shift の上限、到達辺の一つだけにある事実の誤用を拒否する。証明精度の不足は意味上の違反と区別する。 |
+| 利用可能性 | 独立 source で合法な組合せを通常 CLI から CHECK、必要な checked evidence、厳格 C17/native まで追う。過去の同じ束縛の成功を、別束縛や直接引数の成功に繰り上げない。 |
+
+## 通常の source と組合せの観測
+
+| 規則 | 規則単体 | 規則の合成 | 安全性 | 利用可能性 |
+| --- | --- | --- | --- | --- |
+| [§34.8 ブロックと通常の関数](reference/NewLang_v0_spec.md#348-ブロックと通常の関数) | 記述順、後方宣言の call、tail と return | live outer と別 Copy を入れ子の IF／MATCH で使い、片腕 Return と継続側の状態変更を照合 | wrong type、affine の二重消費、終了 scope の escape を拒否。同じ actual の alias と独立した actual の効果を区別 | ordinary CLI で実際の各退出の値・状態を確認 |
+| [§34.9 反復と制御の退出](reference/NewLang_v0_spec.md#349-反復と制御の退出) | 型の合う carry、複数 continue、break と return の分離 | 一つの active loop に既存の call と制御を組み合わせ、後退辺の状態と数回後の退出を照合 | later iteration で不成立の条件、型・個数不一致、外側 availability 不一致、iteration-local escape を拒否 | 停止する正例を strict C17/native で照合。正常退出のない例は CHECK と制御の証拠を確認 |
+| [§34.10 名義型の完結と明示適用](reference/NewLang_v0_spec.md#3410-名義型の完結と明示適用) | 同じ型の reuse、同幅別型、幅の異なる usize | 明示適用の複数元値を別の積、scope、普通の値渡しへ流す | 別 nominal の pattern、wrong arity、未使用の不完全定義を拒否 | 普通の CLI で実 field と幅を切り詰めない値を照合 |
+| [§34.11 固定 Array と非逃避の反復処理](reference/NewLang_v0_spec.md#3411-固定-array-と非逃避の反復処理) | 実初期化順、consumer の呼出し順と回数、元 Copy の可用性 | outer Copy alias と状態変化・実要素の使用を組み合わせる | escape、captured affine availability の変化、要素の不正 discard を区別 | 選んだ producer の普通の source を実行する。producer がない場合は capability の意味条件を独立して照合 |
+| [§34.12 型・値・状態の共通操作](reference/NewLang_v0_spec.md#3412-型値状態の共通操作) | 型・値・評価順、実 old value と place | 更新の前後で同一 child と sibling、実配置と Copy 別束縛を比較する | 不正な利用、重なる依存、mode や lifetime の違反を拒否 | 選択済み source と target で実値と no-output を照合 |
+
+### 仕様全体との対応
+
+- §§3、9–17、23 は backing、layout、寿命、投影、値の移転、更新を §§34.1–3、34.5、34.10、34.12 で観測する。§15 の動的 claim は Deferred。一般の FFI、並行性、利用者定義 allocator の公開拡張を必要としない。
+- §§4–8 は §§34.1、34.7、34.12 で型・値・評価順を観測する。§8.2 の author obligation と §20 の ordinary-safe caller の責任は §§34.3、34.5 で確認する。一般の requires function は Deferred。
+- §§18–19、26–28 は §§34.2、34.4–5、34.8–12 で通常の関数・sum・制御と実証拠まで照合する。nested loop の production、一般の callable や module／separate compilation は Deferred。
+- §§21–22 の選択済み名義型と core operation は §§34.3–4、34.10–11 で照合する。generic 関数、追加の型式、汎用コンテナの surface、dependent lookup は完成分母に入れない。
+- §§24–25 の raw／Array／span の選択は §§34.1、34.6、34.11–12。§§29–33 の failure、UB、対象の範囲は各行の正負、no-output、資源失敗時の証拠に適用する。C interoperability・concurrency の将来規則は Deferred。§§1–2 と §35 は目的と完成判定の関係を定める。
+
+## 凍結後の観測の引継ぎ
+
+独立作者は確定した commit／tag と公開規則を参照して入力と期待を先に固定する。各行は扱う規則、正負の入力と期待する実値・状態・出口又は拒否理由、最初に止まった層、証拠を対応づける。到達は「届く」「仕様どおり拒否」「未実装の拒否」「C17 未対応」の四区分とする。未実行には実測分類を付けず、未観測の層を示す。§34.1–12 の各範囲を、上記の観測表から使う。既存の固定例は規則と実績の校正に使い、新規独立例の結果や範囲外の操作と混ぜない。#2235 の別 Copy 除数は選択した解析下限の未実装。#2255 の timeout 変更は原因確定までの暫定措置であり、CI 環境の観測として追跡する。採用時は規範本文、Ledger、完成観測を含む同じ tree を照合する。性能・資源・旧設計に関する観測項目は固定資料に残す。 [旧観測一覧](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L9301-L9394)
+
 ## 過去の観測と追加保証
 
-- [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。
+- [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。新たに選んだ解析下限は上の数値の表に示す。過去の結果はそのときの観測のまま保持する。
 - [#2201](https://github.com/wakairo/NewLang_Compiler/issues/2201) の12件はすべて NOT_RUN として保持する。Deferred に対応する実装や旧ガードを整理するときに、F/T が対象機構の残存を確認する。残る機構では、型表現や閉じた正規構築経路で誤状態が成立しないという構造的な根拠を、独立に照合する。内部状態が生じ得て既存の独立検証で責務を確認できない箇所は、専用の内部検証基盤を用意するか、別の独立した保証手段を選ぶ。根拠が揃うまでは対象を未保証とし、通常 CLI の負例はそこで観測した範囲の証拠として扱う。
+
+
+### #2201 の旧固定観測の扱い
+
+旧 producer の `wrong_head_link` と特別な adopter の `occupied_sink`／`unknown_sink` は、その形固有の拒否を現行の分母から外す。旧 LiveTail issuer の三つの relay 入力も exact fixture のまま現行の分母へ移さない。実 ptr・Allocation・Domain の相関は ordinary carrier と直接 call の検証で維持する。 `wrong_root`／`stale_root`／`conflicting_loan` と `wrong_raw_range`／`foreign_world`／`partial_issue` は、現行の実 root・grant・証拠の責務に照合する。source から表現できるものは独立 source、内部だけの条件は型・閉じた発行経路の点検、又は既存の checker／validator を使う。元の12件は履歴上 `NOT_RUN`。 [固定入力一覧](https://github.com/wakairo/NewLang_Compiler/blob/3ea9bc3ee4fdb58bef9f80f38451399e6b7dd50b/tests/track_r/trial11/owned_oracle.json#L11-L24)
