@@ -2910,3 +2910,7 @@ include(tests/p1368/CMakeLists.txt)
 include(tests/p1372/CMakeLists.txt)
 
 include(tests/p1375/CMakeLists.txt)
+
+if(BUILD_TESTING)
+    include(cmake/ctest-timeout-budgets.cmake)
+endif()
