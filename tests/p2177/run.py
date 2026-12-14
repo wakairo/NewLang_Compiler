@@ -447,11 +447,11 @@ def negatives(root, compiler):
         ("ending-scope", b"P8-EXIT-DEPENDENCY"),
     ):
         rejection(root / name, compiler, (R / f"{name}.nl").read_text(), 3, marker)
-    # Proof zero is distinct from a dynamic divisor that is unselected here.
+    # A proved zero is distinct from a dynamic divisor without a nonzero edge.
     for index, (expression, diagnostic) in enumerate((
         ("usize(17) / usize(0)", b"USIZE-DIVISION-ZERO"),
         ("usize(17) % usize(0)", b"USIZE-REMAINDER-ZERO"),
-        ("usize(17) / divisor", b"USIZE-DIVISION-SOURCE-PRECISION"),
+        ("usize(17) / divisor", b"USIZE-DIVISION-NONZERO"),
         ("usize(17) % divisor", b"USIZE-REMAINDER-SOURCE-PRECISION"),
         ("usize(17) != u8(17)", b"ADDR-COMPARISON-TYPE"),
     )):

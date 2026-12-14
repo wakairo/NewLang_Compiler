@@ -1,0 +1,7 @@
+struct Rate { clock: usize, divider: usize }
+fn main() -> unit {
+    let request = Rate{clock: usize(62400), divider: usize(200)};
+    let quotient = request@clock / usize(200);
+    quotient;
+    unit
+}

@@ -67,6 +67,11 @@ typedef struct {
     NLValueId selected;
 } OwnerChoice;
 
+typedef struct NonzeroPath {
+    NLUsizeNonzeroGuard guard;
+    struct NonzeroPath *outer;
+} NonzeroPath;
+
 typedef struct Check {
     NLCheckedFragment *origin_root, *origin_invocation;
     NLCheckedNodeId origin_call;
@@ -76,6 +81,9 @@ typedef struct Check {
     NLCheckedFragment *artifact;
     const NLSource *source;
     const NLSemanticContext *guard_entry; /* synchronous actual IF prefix */
+    NonzeroPath *nonzero_path; /* borrowed through the current lexical walk */
+    const NLSyntaxView *nonzero_item;
+    NLUsizeNonzeroGuard *normal_nonzero; /* current block item's output */
     OwnerChoice *owner_choice;
     size_t depth;
     size_t binding_floor, namespace_floor;
@@ -3962,10 +3970,9 @@ static NLCheckedNodeId local_coordinate_arithmetic(Check *check,
     return local_scalar_result(check, syntax->span, left, right, kind, result);
 }
 
-/* Division and remainder by a nonzero literal work for Unknown numerators.
- * The Known-only +/- rules are separate. */
-static NLCheckedNodeId usize_literal_divisor(Check *check,
-                                             const NLSyntaxNode *source)
+/* The fixed-divisor receipts and the ordinary guarded quotient share the
+ * checked arithmetic result. Remainder retains its fixed-divisor contract. */
+static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
 {
     const NLSyntaxView *s = nl_syntax_node_view(source);
     const bool remainder = s->kind == NL_SYNTAX_USIZE_REMAINDER;
@@ -3992,32 +3999,59 @@ static NLCheckedNodeId usize_literal_divisor(Check *check,
                        : "/ requires exact core usize operands");
         return 0;
     }
-    const bool valid = remainder
-                           ? nl_usize_remainder_operands(check->artifact, c,
-                                                         source, left, right)
-                           : nl_usize_division_operands(check->artifact, c,
-                                                        source, left, right);
+    const bool named = b.kind == NL_CHECKED_IDENTIFIER;
+    const bool ordinary =
+        !remainder && (named || a.kind == NL_CHECKED_FIELD_READ);
+    const bool valid =
+        remainder  ? nl_usize_remainder_operands(check->artifact, c, source,
+                                                 left, right)
+        : ordinary ? nl_ordinary_division_operands(check->artifact, c, source,
+                                                   left, right)
+                   : nl_usize_division_operands(check->artifact, c, source,
+                                                left, right);
     if (!valid) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
              s->data.equality.operator_span,
              remainder ? "USIZE-REMAINDER-PRECISION"
                        : "USIZE-DIVISION-PRECISION",
-             "operation requires a dependency-free usize Copy or literal "
-             "numerator and a typed literal divisor");
+             ordinary ? "quotient operands need exact dependency-free usize "
+                        "values"
+                      : "operation requires a dependency-free usize Copy or "
+                        "literal numerator and a typed literal divisor");
         return 0;
     }
+    const NLUsizeNonzeroGuard *guard = NULL;
+    if (named) {
+        for (const NonzeroPath *p = check->nonzero_path; p; p = p->outer)
+            if (nl_usize_nonzero_operand(c, &b, &p->guard)) {
+                guard = &p->guard;
+                break;
+            }
+        if (!guard || !check->in_function_body || check->loop ||
+            check->allocated_slice) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+                 s->data.equality.operator_span, "USIZE-DIVISION-NONZERO",
+                 "this current divisor requires a nonzero guard on the "
+                 "continuing path");
+            return 0;
+        }
+    }
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
-    const size_t divisor = c->values[b.results[0].value - 1].scalar_value;
-    if (!divisor) {
+    const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
+    if (!guard && !divisor.scalar_value) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, s->data.equality.operator_span,
              remainder ? "USIZE-REMAINDER-ZERO" : "USIZE-DIVISION-ZERO",
              "usize divisor must be nonzero");
         return 0;
     }
-    const bool known = numerator.scalar_known;
-    const size_t answer = !known      ? 0
-                          : remainder ? numerator.scalar_value % divisor
-                                      : numerator.scalar_value / divisor;
+    /* A concrete zero caller can still have a hypothetical normal edge. Its
+     * quotient has no concrete value in that world. */
+    const bool known = numerator.scalar_known && divisor.scalar_known &&
+                       divisor.scalar_value != 0;
+    const size_t answer = !known ? 0
+                          : remainder
+                              ? numerator.scalar_value % divisor.scalar_value
+                              : numerator.scalar_value / divisor.scalar_value;
     const NLValueId value = new_value(
         check,
         (NLSemanticValueView){
@@ -4042,15 +4076,13 @@ static NLCheckedNodeId usize_literal_divisor(Check *check,
                                 .has_scalar_result = true,
                                 .scalar_result = {type, known, answer}});
     if (id && !host(check,
-                    nl_usize_arithmetic_capture(check->artifact, id, source, c),
+                    ordinary ? nl_ordinary_division_capture(check->artifact, id,
+                                                            source, c, guard)
+                             : nl_usize_arithmetic_capture(check->artifact, id,
+                                                           source, c),
                     s->span))
         return 0;
     return id;
-}
-
-static NLCheckedNodeId usize_division(Check *check, const NLSyntaxNode *source)
-{
-    return usize_literal_divisor(check, source);
 }
 
 static NLCheckedNodeId usize_arithmetic(Check *check,
@@ -4438,10 +4470,9 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
                node->kind == NL_SYNTAX_USIZE_LESS_THAN ||
                node->kind == NL_SYNTAX_USIZE_ORDERING) {
         result = scalar_comparison(check, node);
-    } else if (node->kind == NL_SYNTAX_USIZE_DIVISION) {
-        result = usize_division(check, syntax);
-    } else if (node->kind == NL_SYNTAX_USIZE_REMAINDER) {
-        result = usize_literal_divisor(check, syntax);
+    } else if (node->kind == NL_SYNTAX_USIZE_DIVISION ||
+               node->kind == NL_SYNTAX_USIZE_REMAINDER) {
+        result = usize_divisor(check, syntax);
     } else if (node->kind == NL_SYNTAX_USIZE_ADDITION ||
                node->kind == NL_SYNTAX_USIZE_SUBTRACTION ||
                node->kind == NL_SYNTAX_USIZE_MULTIPLICATION) {
@@ -5435,8 +5466,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
     const size_t previous_floor = check->binding_floor;
     const NLSyntaxView *saved_block = check->current_block;
     const NLCheckedNodeId saved_previous = check->block_previous;
+    NonzeroPath *const saved_nonzero = check->nonzero_path;
+    const NLSyntaxView *const saved_item = check->nonzero_item;
+    NLUsizeNonzeroGuard *const saved_normal = check->normal_nonzero;
     check->current_block = syntax;
     check->block_previous = 0;
+    check->nonzero_item = NULL;
+    check->normal_nonzero = NULL;
     const size_t floor =
         check->has_arm_floor ? check->arm_floor : c->binding_count;
     check->has_arm_floor = false;
@@ -5468,6 +5504,14 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                                    &v->data.binding.name, 1, 0))
             check->ptr_value_demand =
                 nl_syntax_node_view(v->data.binding.initializer);
+        NLUsizeNonzeroGuard guard = {0};
+        check->nonzero_item =
+            v->kind == NL_SYNTAX_BINDING
+                ? nl_syntax_node_view(v->data.binding.initializer)
+            : v->kind == NL_SYNTAX_STATEMENT
+                ? nl_syntax_node_view(v->data.statement.expression)
+                : NULL;
+        check->normal_nonzero = &guard;
         const NLCheckedNodeId child =
             v->kind == NL_SYNTAX_CONTINUE || v->kind == NL_SYNTAX_BREAK
                 ? source_control(check, v)
@@ -5475,6 +5519,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
             : v->kind == NL_SYNTAX_STATEMENT ? source_statement(check, v)
                                              : source_binding(check, v);
         check->ptr_value_demand = saved_demand;
+        check->nonzero_item = NULL;
+        check->normal_nonzero = NULL;
         if (child == 0)
             goto cleanup;
         if (previous == 0)
@@ -5484,6 +5530,16 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         previous = child;
         check->block_previous = child;
         ++view(check, id)->item_count;
+        if (guard.owner) {
+            NonzeroPath *path = malloc(sizeof(*path));
+            if (!path) {
+                (void)host(check, NL_CHECK_OUT_OF_MEMORY, v->span);
+                goto cleanup;
+            }
+            guard.continuation_block = id;
+            *path = (NonzeroPath){guard, check->nonzero_path};
+            check->nonzero_path = path;
+        }
         if (check->custody_pending != 0) {
             if (!custody_continue_block(
                     check, syntax, nl_syntax_next_argument(item), floor, id))
@@ -5522,6 +5578,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         view(check, id)->returned = check->returned;
     }
 cleanup:
+    while (check->nonzero_path != saved_nonzero) {
+        NonzeroPath *path = check->nonzero_path;
+        check->nonzero_path = path->outer;
+        free(path);
+    }
+    check->nonzero_item = saved_item;
+    check->normal_nonzero = saved_normal;
     check->binding_floor = previous_floor;
     check->current_block = saved_block;
     check->block_previous = saved_previous;
@@ -7556,6 +7619,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (id == 0)
         return 0;
     NLSemanticContext *c = check->context;
+    NonzeroPath nonzero = {.outer = check->nonzero_path};
+    (void)nl_usize_nonzero_guard(check->artifact, c, id, &nonzero.guard);
     if (!host(check, nl_if_field_prepare(check->artifact, id, c), syntax->span))
         return 0;
     const NLSyntaxNode *arms[] = {syntax->data.conditional.then_block,
@@ -7567,6 +7632,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         Check branch = *check;
         branch.owner_choice = NULL;
         branch.guard_entry = c;
+        if (nonzero.guard.owner && i == nonzero.guard.arm)
+            branch.nonzero_path = &nonzero;
         branch.context = NULL;
         branch.artifact = NULL;
         if (!host(&branch, nl_sem_clone(c, &branch.context), syntax->span))
@@ -7686,7 +7753,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             return 0;
         check->artifact->exits = NULL;
         check->artifact->loop_returns = NULL;
+        const bool guarded = nonzero.guard.owner && sole == nonzero.guard.arm;
+        if (guarded)
+            check->nonzero_path = &nonzero;
         NLCheckedNodeId body = expression(check, arms[sole]);
+        check->nonzero_path = nonzero.outer;
         nl_control_exits_destroy(check->artifact->exits);
         check->artifact->exits = proof;
         nl_control_exits_destroy(check->artifact->loop_returns);
@@ -7702,6 +7773,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (!host(check, nl_if_return_finish(check->artifact, id, c),
                   syntax->span))
             return 0;
+        if (guarded && check->normal_nonzero && check->nonzero_item == syntax &&
+            nl_control_exits_only_return(evidence[1 - sole]->exits,
+                                         check->function_target))
+            *check->normal_nonzero = nonzero.guard;
         if (check->result_world &&
             (product_exit || nl_ordinary_copy_product_type(c, result.type) ||
              nl_if_return_caller_change(check->artifact)))
