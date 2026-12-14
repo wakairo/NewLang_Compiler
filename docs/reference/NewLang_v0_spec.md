@@ -6263,7 +6263,7 @@ typed field projection を使用する。
 
 位置引数の `storage_len(s)`、`storage_read_byte(s, offset)`、`storage_write_byte(s, offset, value)`、`copy_raw_bytes(dst, dst_offset, src, src_offset, count)` を公開操作とする。§3.2a と同じ lexical-first lookup を使う。ordinary binding が見つからず、選んだ名前と位置引数形が一致する場合に限り core operation に解決する。解決後の型・bounds・権限の失敗で他方の解釈へ戻らない。新しい予約語、名前付き引数、raw 専用の貸出構文は加えない。
 
-checked call の検査対象は call entry の実 claim、実 backing の access、選んだ範囲と、scalar read の Defined である。Storage place の read mode と backing の raw write permission は別に検査する。一般の raw Storage formal／call、関数引数による新しい貸出、raw 操作用の新しい `unchecked` source はここでは選ばない。
+`storage_len` は live な現 claim の長さを観測する total operation であり、backing byte の read/write permission は不要。byte read/write/copy は call entry の実 claim、実 backing の対応する access と選んだ範囲を、scalar read ではさらに Defined を確認する。Storage place の read mode と backing の raw write permission は別に検査する。一般の raw Storage formal／call、関数引数による新しい貸出、raw 操作用の新しい `unchecked` source はここでは選ばない。
 
 byte storage は latent typed object ではない。
 
@@ -6399,7 +6399,7 @@ DefinedByte(b)
 `Unspecified`をarbitrary semantic byteへ変換してはならない。
 compilerがDefined preconditionを証明できなければ§8に従いcompile errorとし、
 programmer / platform contractが成立を保証できる場合だけexplicit `unchecked`でproof responsibilityを引き受けられる。
-falseなDefined assumptionはprecondition violationである。
+falseなDefined assumptionはprecondition violationである。 v0 のここで選ぶ ordinary source は checked であり、この意味条件から raw 操作への author-qualified 構文は得られない。
 
 read は raw representation を変更せず、Storage 値を消費または置換しない。
 
@@ -6593,7 +6593,7 @@ offset == storage_len(storage)
 
 をvalid end anchorとしてよい。
 
-dynamic valueからpreconditionをestablishする場合は§8のordinary checked API / `unchecked` ruleに従う。
+動的な値を使う ordinary call も §8 の checked 条件に従う。本節は raw copy の `unchecked` source を追加しない。
 
 ### semantic result
 
@@ -6665,6 +6665,8 @@ live read refが存在していても実行できる。
 したがって、old claimに対して成立したboundsをnew claimへ無条件に使い回してはならない。
 `copy_raw_bytes` のpreconditionはcall entry時のcurrent claimについて成立しなければならない。
 
+この source 選択は raw local の write loan や `Storage` 全体の `replace` を追加しない。別途選ばれた source で置換に到達する場合にもこの規則を適用する。今回の範囲で source にない置換後の負例は checker／validator の境界で照合する。
+
 一方、Storage 値の移送等が referent の lifetime 終了を伴う場合は、
 ordinary live refが存在する限り既存reference lifetime ruleによりそのlifetime end自体が禁止される。
 
@@ -6724,7 +6726,7 @@ v0はこのために:
 
 # 25. arrays / span
 
-**Provisional**
+固定 Array の source は §25.2a–b と §25.9 に従う。その他の概念操作の公開範囲は各節に定める。
 
 Draft 10以降ではnative arrayとcontiguous range accessを、
 C pointer arithmetic / one-past modelから独立に定義する。
@@ -6860,6 +6862,7 @@ source programは途中の:
 received zero-element Array value自体はこのexplicit consuming operationにより処理される。
 
 consumerはexisting nonescaping callable ruleに従う。
+§19.4 の invocation-local な正常完了は、その一回の呼出しだけを閉じる。実 package と依存の検査を済ませ、残る index の処理に進む。
 concrete `N == 1` 等を理由にouter captured non-Copy bindingを恒久consumeできる
 special cardinality ruleは追加しない。
 
@@ -6872,7 +6875,7 @@ v0ではrecoverable mid-decomposition failure protocolを導入しない。
 
 同じ単位における一つの実 original への一つの `loan_read(array) { |r| … }` の中で、現 child を一度 `read(array_element(r, usize(k)))` で Copy できる。解決した実 binder、明示の有効な `usize` decimal literal と `k < 4` を要する。利用位置は同じ body の exhaustive by-value match の直接の scrutinee、又は明示 discard の expression item に限る。内外の call 名をそれぞれ ordinary lookup し、どちらかに binding が見つかれば coupled core に fallback しない。候補の構文認識と、型・literal・bounds・source 適格性の検査を区別する。投影した ref の単独受取りはこの互換経路で許可しない。以前の実 root／child/current package と read の対応を維持する。 [正確な既選択 read](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L229-L319)
 
-元 Array が一つで、別の二項 u8 名義積の direct local が同じ ordinary ゼロ引数 `unit` body で実初期化されている既選択例では、上の read の実 Some arm 内で実 payload `v` を使い、一つの `loan_write(dst@F) { |w| replace(w, v); unit }` ができる。None arm は destination に Change を起こさない。§13.8 の二つの scope exit、実 arm と実旧値・sibling・post-state を通常の規則で追う。旧例の細部は固定した source 条件のまま適用し、§25.9 の新しい独立した経路に old witness の要素数や literal の条件を移さない。 [正確な Some-arm 更新の既選択範囲](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L381-L416)
+元 Array が一つで、別の二項 u8 名義積の direct local が同じ ordinary ゼロ引数 `unit` body で実初期化されている既選択例では、上の read の実 Some arm 内で実 payload `v` を使い、一つの `loan_write(dst@F) { |w| replace(w, v); unit }` ができる。両 arm は ordinary `u8` を結果とし、Some arm は inner loan を閉じた後に `v`、None arm は Change を起こさず scalar fallback を返す。match 結果は outer read loan の内側に留める。§13.8 の二つの scope exit と、実 Some／None の同じ incoming edge 上の scalar・実旧値・sibling・destination post-state の対応を維持する。旧例の細部は固定した source 条件のまま適用し、§25.9 の新しい独立した経路に old witness の要素数や literal の条件を移さない。 [正確な Some-arm 更新の既選択範囲と例](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L381-L450)
 
 ## 25.3 span type
 
@@ -9193,7 +9196,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。Array の採用済み構築・Copy read（§25.2b）、固定 Array 由来の lexical span と element／subspan（§25.9）、既に得た Array 値の `consume_array`（§25.2a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
 | Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、他の lexical loan／一般 Array 構築・span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
-| Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
+| Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 
 この裁定は §24 の call entry の範囲・effect、§25 の nonescape、通常の Copy／move と各正常出口での non-Discardable package の処理を検査対象とする。証明の下限と観測は [完成判定の設計](../NewLang_v0_Completion_Design.md#第7ステップの解析拡張と観測) に示す。現在選ばない対象の調査経緯は固定版を参照する。 [従来の未決一覧](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec.md#L9186-L9220)

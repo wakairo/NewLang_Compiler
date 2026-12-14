@@ -81,7 +81,7 @@
 
 | 観点 | 代表観測 |
 | --- | --- |
-| raw 操作 | 同じ claim で write 後の Defined read と overlapping copy、独立した claim 間の copy、両端の zero-count を確認する。未定義 byte の scalar read、範囲外・権限不足、別 claim 又は置換前の Defined／bounds の流用を拒否する。未定義状態が移った場合も独立 oracle の対象とし、未定義の native read は実行しない。 |
+| raw 操作 | 同じ claim で write 後の Defined read と overlapping copy、独立した claim 間の copy、両端の zero-count を確認する。未定義 byte の scalar read、範囲外・権限不足、別 claim の Defined／bounds の流用を拒否する。raw local の whole replace を使う置換前の fact の誤用は checker／validator の対照とする。未定義状態が移った場合も独立 oracle の対象とし、未定義の native read は実行しない。 |
 | 固定 Array と span | 旧 all-None／一つの Some と Some 分岐の destination 更新を再照合する。新経路では固定 Array の実 span、計算した index、書込後の同じ child の状態、終端空範囲を確認する。逆の mode conversion、scope escape、範囲外、固定 child の単独終了を拒否する。 |
 | 全体消費 | 構成可能な正例で Copy 入力が usable なまま、要素の順と invocation 回数を観測する。非 Copy 要素の元の責務、不正 discard、N=0、scope escape、捕獲した外側の affine availability は、適格な producer がある範囲を通常 CLI で、残りを意味条件と既存 checker/validator の証拠で照合する。未対応の構成を native PASS に数えない。 |
 
