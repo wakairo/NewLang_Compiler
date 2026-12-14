@@ -1,8 +1,8 @@
-# Pank Minus 0.9 仕様書
+# Pank Minus 0.8 仕様書
 
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
-> Pank Minus 0.9 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
+> Pank Minus 0.8 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
 > ISO 規格相当の網羅性・厳密性・用語整備を目標としない。
 >
 > v0 で最も重要なのは、**実装可能な意味論の核を明示し、設計上の仮定を検証可能にすること**である。
@@ -324,7 +324,7 @@ whole pattern は RHS の型を独立に解決してから選ぶ。RHS が実 co
 
 この経路の貸出は §13.8 の exactly-once lexical body を使う。初期化の root を支配する Domain は、その場所の既存の普通の read loan から受け取る。既存の live typed root を `ref_from_ptr(read,p,stable)` 又は `ref_from_ptr(write,p,stable)` で借りるには、§10.1 の actual ptr provenance、current incarnation、同じ実 Domain の stability、scope、表現、範囲、各 mode の access を確認する。write 用 ptr 再貸出の結果は ordinary `ref<write,T>` であり、排他的終了の権限を持たない。正当な checked write loan での root の置換には §17.4 の `replace` を使い、実旧値の返却、root incarnation の保存、更新に依存する current facts と貸出の検査を行う。通常の合法な同じ値の Copy 別束縛でも、root と Domain の対応を失わない。
 
-この経路で開始された live typed root 全体を指す scoped ordinary ref `r` に、適用可能な read access があり、かつ `T` が Copy のとき、その current package を `read(r)` で普通に Copy できる。依存関係をコピーに保ち、変更や lifetime transition は生じない。他の place や投影の read は、それぞれの既存の source 適格性に従う。
+この経路で得た live typed root の scoped ordinary ref に対する `read`／`replace`／`store`／`swap` の公開適格性は §17.4 に従う。
 
 EndRoot には `loan_exclusive_read(life) { |ending| … }` が与える同一 Domain の排他的 read loan を使う。終了を妨げる live ref や surviving dependency があれば拒否する。`destroy` へ既存の排他的 ref を渡す場合は §12.1 の操作内 reborrow とし、外側の束縛そのものを消費しない。§14.3 の Discardable 判定と、旧値を実際に読み出す `take` との適用条件の違いを保つ。Domain の値の移送とその Domain の終了は §14.5–6 の別の操作である。
 
@@ -1057,6 +1057,18 @@ raw representation stateから`byte` valueを得る条件は§24で定義する�
 precondition をコンパイラが証明できなければ compile error。
 真の値の前提は §8.4 の `assert` により利用者が引き受けられる。数値専用の `unchecked` は Deferred。
 
+同じ `iN` 型どうし、又は同じ `uN` 型どうしの二項算術は次のとおり。下の `T` は operand の同じ厳密型を表す。
+
+```text
+T + T -> T
+T - T -> T
+T * T -> T
+T / T -> T
+T % T -> T
+```
+
+商と余りは §5.4 の前提・結果に従う。`iN`／`uN`／`usize` の単項 `-` の公開演算は Deferred。型付き負数 literal は §6、`mN` の単項 `-` は §5.3 に従う。
+
 `usize` は v0 で少なくとも:
 
 ```text
@@ -1323,9 +1335,7 @@ P が false なら contract violation / NewLang UB である。
 - `contracts=check`: P を評価し、false なら diagnostic trap
 - `contracts=assume`: runtime check を省略でき、compiler は P を仮定する
 
-assert expression は observable side effect を持ってはならない。
-
-assert 自身も通常 operation の precondition に従う。
+公開 source の `P` は、既に選択済みの比較・論理演算・literal と、直接 lexical local の Copy 値の読出しから構成する。§17.1 が既に選ぶ直接 local の固定 Copy field の値を含む。関数呼出しを含む `P` は Deferred。各 operand は observable side effect を持たず、各演算の通常の precondition を満たす。
 
 ### fact propagation
 
@@ -1875,7 +1885,7 @@ capability C
 
 dependencyはscope dependencyと同様にtransitiveである。
 
-Draft 12ではhidden dependencyをtransient value-flow nodeだけのpropertyとはみなさない。
+hidden dependency を transient value-flow node だけの property として扱わない。
 semantic valueはconceptually:
 
 ```text
@@ -2538,7 +2548,7 @@ Projection ::= .field(ProjectionId)
 `Referent(...)` はparameter value自身ではなく、
 そのparameterまたはparameter内fieldが保持する ref / ptr / capability が指すplaceを表す。
 
-Draft 10以降の`span<...,T>` parameterについては、`Referent(...)` が
+`span<...,T>` parameter については、`Referent(...)` が
 そのspanがcoverするtyped contiguous interval全体を表してよい。
 このrange-placeのcoarse effect semanticsは§25.12で定義する。
 
@@ -3121,7 +3131,9 @@ local から ref が作られている間、その local を consume / transfer 
 | --- | --- |
 | `loan_read(place) { \|r\| … }`／`loan_write(place) { \|w\| … }` | Available で live な直接 lexical local、又は §17.1 の一段の固定 `local@field` を、実際のアクセス権限に従って貸す。place の厳密な型と mode が scoped ordinary ref の型を決める。直接 lexical local の貸出は、その型について実 access と他の意味条件が成立する限り、例えば `usize` にも使える。 |
 | `loan_read_ptr(p) { \|r\| … }` | 字句束縛 `p` の `ptr<T>` が、実際に生きている lexical local root の current incarnation と implicit governing identity を指すことを確認する。§§10.1、13.7 の hidden stability、整列・範囲・有効表現・read access・occurrence・依存を検査し、対応する scoped read ref を貸す。heap root の再貸出は §§3.2a、10.1 の実 Domain を使う。 |
-| `loan_exclusive_read(life) { \|ending\| … }` | 直接 lexical local の実 Domain を §§12–13 の排他条件で貸す。競合が残る間は排他的 ref を発行できない。 |
+| `loan_exclusive_read(life) { \|ending\| … }` | `LifetimeDomain` 型の Available で live な直接 lexical local の束縛 `life` だけを、§§12–13 の排他条件で貸す。競合が残る間は排他的 ref を発行できない。 |
+
+§13.7 の暗黙の local lifetime authority は compiler が管理する。source からその Domain を指名して `loan_exclusive_read` の operand にすることはできない。
 
 各形式の body は `{ |binder| … }` で、fresh binder はその scope 内だけで有効。body を一度だけ評価し、§19.1 の字句 block と正常結果の規則を適用する。貸出の不正な mode・place・body は拒否する。同じ綴りの通常呼出しとその名前解決は §21.8 に従う。一般の place 式・ptr 式・暗黙借用・範囲貸出・exclusive write の公開形式は Deferred。
 
@@ -3596,7 +3608,7 @@ future module / visibility mechanismで field access / destructuring を制限�
 no-foreclosure design directionとして明示するが、
 現在のone visibility domainへ新しいprivate access enforcementを導入しない。
 
-Draft 12 v0 はone visibility domainなので、
+この版は一つの visibility domain を持つため、
 representation hidingに依存するabstraction enforcementまでは提供しない。
 
 これはv0 prototypeの既知の制限であり、
@@ -3694,7 +3706,7 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 ### 16.3.7 実責務を運ぶ monomorphic product
 
-既に正当に得た concrete `Allocation`、`Storage`、`LifetimeDomain` と、既に source で適格な完成した storable Copy 型を field に持つ nonrecursive named product を宣言できる。実際の初期化子を一回ずつ通常の value-use で用い、全ラベルを一回ずつ指定して §16.2 の完成した全体を作る。constructor で元の Allocation と ptr が同じ root の責務であると推定せず、その関係が必要な操作で、実現した世界の事実を §18.1a に従って証明する。
+既に正当に得た concrete `Allocation`、`Storage`、`LifetimeDomain` と、§16.4 で field として適格な完成済み storable Copy 型を持つ nonrecursive named product を宣言できる。加えて、実 root の locator を運ぶ carrier では、§18.1c の `Owner.original` のように、既に source に適格な型の実 `ptr<T>` を field として保持できる。この locator は Copy 積の型の選択とは別で、元の権限との対応を新たに発行しない。実際の初期化子を一回ずつ通常の value-use で用い、全ラベルを一回ずつ指定して §16.2 の完成した全体を作る。constructor で元の Allocation と ptr が同じ root の責務であると推定せず、その関係が必要な操作で、実現した世界の事実を §18.1a に従って証明する。
 
 §16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` の発行は §3.2a に従う。
 
@@ -3719,7 +3731,7 @@ member_decl := field_name ':' member_type
 
 §28 の同じ意味的単位に関連する名を集め、重複を検査してからフィールド型と関数署名を解決する。同じ単位の後方の宣言を参照できる。フィールド型は宣言の型環境で解決する。値渡しの内包関係は有限で閉路がなく、積の定義と使う具象 family は、署名と各本体の独立検査に先立ち完結している必要がある。未使用でも、不正な型適用、未解決名、重複宣言・ラベル、閉路、不完全な定義を拒否する。整合した型とフィールドは一度だけ登録する。失敗時は部分的な型、関数、発行済み値を公開しない。前方宣言構文は要らない。
 
-フィールドには、既に source に適格な storable scalar（signed、unsigned、modular、`usize`、`bool`、`byte`、`unit`）か、適格で完結した普通の積を使う。積は具体的な普通の積又は既存 family の明示適用である。family は未使用でも定義を検査し、具象化では §21.4a の実引数を登録済みフィールド型に代入して、各型と target layout を確かめる。宣言と順序付き実型引数が型を識別する。記憶表現や等しい値から型を同一視しない。積と構成要素は §§4.2、4.5–8、21、23 の Sized・Copy を満たす。Copy は Discardable を含み、適用される名義型の強い制約を保つ。無制約の Sized 仮引数の Copy を仮定しない。フィールドは実型と宣言 index で識別する。
+フィールドには、既に source に適格な storable scalar（signed、unsigned、modular、`usize`、`bool`、`byte`、`unit`）か、適格で完結した普通の積を使う。積は具体的な普通の積又は既存 family の明示適用である。ここで選ぶ Copy 積の field に sum、`ptr`、Array を置く形式は Deferred。family は未使用でも定義を検査し、具象化では §21.4a の実引数を登録済みフィールド型に代入して、各型と target layout を確かめる。宣言と順序付き実型引数が型を識別する。記憶表現や等しい値から型を同一視しない。積と構成要素は §§4.2、4.5–8、21、23 の Sized・Copy を満たす。Copy は Discardable を含み、適用される名義型の強い制約を保つ。無制約の Sized 仮引数の Copy を仮定しない。フィールドは実型と宣言 index で識別する。
 
 ### source と値の操作
 
@@ -3752,9 +3764,9 @@ checked artifact の証拠では、単位、型、実フィールド、実 sourc
 | `local@label` | live な direct lexical local 又は by-value formal から、actual fixed child の Copy current package を得る。親の available な値と依存を維持する。 |
 | `loan_read(local@label) { \|r\| … }`／`loan_write(local@label) { \|w\| … }` | §13.8 の適格な lexical place について、使う mode に必要な actual access がある場合に、その fixed child の scoped ordinary ref を得る。 |
 | `r@label` | scoped ordinary ref の binding 又は formal `r` から、実際の fixed child に同じ mode の ordinary ref を導出する。parent loan、governing lifetime と actual field の依存を保持する。 |
-| `read(actual_child_ref)`／`replace(actual_child_ref, value)` | 実際に得た ref を使い、§17.4 と下記の Copy 値の規則を適用する。direct の `r@label` を実参照の引数に書ける。 |
+| §17.4 の ordinary ref 操作 | 実際に得た fixed child の ref に §17.4 を適用する。direct の `r@label` を実参照の引数に書ける。 |
 
-この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。ordinary read は実 read access、ordinary replace は実 write capability と、その旧値を安全に返すための read access を要する。actual child を値で読むときは copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core `read`／`replace` に見える綴りは §3.2a の lexical-first の解決に従い、失敗した primitive を別の候補に読み替えない。
+この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
 
 `replace` は actual 旧値を返し、固定フィールドと enclosing root の incarnation を保つ。Change の対象は選んだ child と必要な祖先の current fact。sum field の全体を置換した場合には §26.7 に従い旧 occurrence を終了して該当する新しい occurrence を開始する。既に別であると証明した sibling の値と occurrence は保つ。効果を受ける place への依存を持つ capability が live な場合は、通常の競合条件で拒否する。caller-visible ref を受け取る known direct helper でも actual projection・mode・caller scope と effect を各 call で照合する。
 
@@ -3784,7 +3796,7 @@ fixed field / native-array elementへのprojectionは、そのsubobjectを独立
 v0 safe coreでは、uninitialized `slot<Pair>` からfield `slot<A>`等をprojectionして
 fieldだけを`initialize`するoperationを提供しない。
 
-特にDraft 15までのconceptual:
+たとえば、次のような部分初期化は考えられるが、
 
 ```text
 pair_slot.with_field(.a) { |a_slot|
@@ -3792,7 +3804,7 @@ pair_slot.with_field(.a) { |a_slot|
 }
 ```
 
-はv0 core semanticsから削除する。
+は v0 の公開操作として選ばない。
 
 理由は、`initialize` がfresh lifetime-rootを開始するという§14の意味と、
 完成後のfixed fieldがindependent lifetime rootではないという§3.6 / §14.4の意味を
@@ -3805,15 +3817,24 @@ FFI / localized `unchecked` codeがuninitialized aggregate storageの一部bytes
 field subobject lifetime-startまたは`PartiallyLiveAggregate` stateを意味しない。
 §14.1のfuture extension pointでcomplete typed rootを開始する条件が成立するまでは、safe coreから見たtyped occupancyはemptyのままである。
 
-## 17.4 replace / store / swap
+## 17.4 read / replace / store / swap
 
 **Provisional**
 
-`ref<write,T>` を通じてlive objectの **current semantic value package** を更新できる。
+### ordinary ref で使う公開 source
 
-Draft 9以降の `replace` / `store` をobject lifetime-ending operationではない
-**lifetime-preserving value transition** とする判断は維持する。Draft 12ではvisible valueだけでなく、
-§13.5aのhidden dependencyもcurrent semantic value packageの一部としてtransitionする。
+§§3.2a、13.8、17.1、25.9、26.1 と、選択済み関数の仮引数から得た実 ordinary ref に、以下の同じ規則を適用する。ref は、その型・place・元の access に対して current で scope 内にあることを確認する。実引数は §18.2 に従って記述順に一度ずつ評価する。名前は字句優先で解決し、その名前の字句束縛がない場合に表の core operation を選ぶ。型・権限・競合・依存の検査に失敗した呼出しは拒否し、別の解決に戻さない。
+
+| 公開 source | 条件 | 結果と状態 |
+| --- | --- | --- |
+| `read(r)` | 実 referent に ordinary read access があり、実型 `T` が Copy である。 | current value package を依存ごと Copy して返す。元の状態を保つ。 |
+| `replace(w, v)` | 実 `ref<write,T>` の write capability と実 access、旧値を返すための read access がある。`v` は厳密に `T` の適格な新値。 | 同じ place に新値を置き、実旧値を返す。 |
+| `store(w, v)` | 実 `ref<write,T>` の write capability と実 write access があり、`Discardable(T)` が成立する。`v` は厳密に `T` の適格な新値。 | 実旧値を返さず一つの更新として処理し、`unit` を返す。 |
+| `swap(a, b)` | 同じ厳密型 `T` の current live place に対する二つの実 `ref<write,T>`。異なる place では実値の受渡しに必要な read／write access がある。 | 異なる place では両値を一つの遷移で交換する。同じ place なら実引数の評価後、状態を変えない。`unit` を返す。 |
+
+各操作の競合・依存の保存と失効は §§13.5a、13.5b に従う。ref の入手経路ごとに read／write の mode や実 access を再確認する。この表から新しい ref の発行・scope の延長・EndRoot は生じない。raw backing の byte 操作は §24 の規則に従う。
+
+`replace` と `store` は **lifetime-preserving value transition** であり、§13.5a の hidden dependency を含む current semantic value package に対して行う。
 
 target object incarnationとgoverning `LifetimeDomain` は維持する。
 fixed-shape aggregateではfixed field/subobject incarnationも維持する。
@@ -5084,7 +5105,7 @@ module::f(x)
 ```
 
 等のqualified ordinary lookupを追加してよい。
-これはfuture qualificationの概念例であり、現revisionは
+これはfuture qualificationの概念例であり、この版は
 §26のclosed sum constructor以外の`::` source lookupをadmitしない。
 
 ただしqualification / importはordinary lexical lookupの機構であり、
@@ -5483,7 +5504,7 @@ RawDefined(destination, [usize(0), count))
 実際にbytesを書いた、または同等のboundary contractを満たしたoperationのsemantic postconditionでなければならない。
 
 `RawDefined`成立はStorage authority、typed lifetime、ValuePackage、ptr provenanceを生成しない。
-general I/O / FFI source API自体はこのrevisionでは定義しない。
+general I/O / FFI source API自体はこの版では定義しない。
 
 ## 24.2 overlap-safe raw byte copy
 
@@ -5720,7 +5741,7 @@ v0はこのために:
 
 固定 Array の source は §25.2a–b と §25.9 に従う。その他の概念操作の公開範囲は各節に定める。
 
-Draft 10以降ではnative arrayとcontiguous range accessを、
+native array と contiguous range access を、
 C pointer arithmetic / one-past modelから独立に定義する。
 
 中心原則は:
@@ -6079,7 +6100,7 @@ Array から span への変換は、次に選ぶ明示的な typed operation と
 
 - 既に source で利用できる、完成した live 固定 Array が Available な直接 lexical local にあるとき、§13.8 の `loan_read(array) { |r| … }` 又は実 write access のある `loan_write(array) { |r| … }` を使える。`array_span(r)` はこの binder の実 Array と同じ mode・長さ・scope・依存をもつ span を返す。この経路だけで Array 構築や貸出 place の文法は広がらない。
 - 同じ loan body 内に、実 span を local に受けるか、`len(s)`、`element(s, i)`、`subspan(s, start, count)` の位置引数に渡せる。添字と部分範囲は `usize` 値と実際の bounds の証明で決める。§25.6–8 の mode と scope を保存する。長さゼロの span も元の lexical scope を越えない。
-- `element` が返した実 ref から、Copy 型の current package は `read(e)` で依存とともに Copy できる。実 write mode、元の実 read/write access と §17.4 の競合条件を満たせば、`replace(e, value)` は同じ fixed child の current package を置き換え、実旧値を通常どおり返す。型と値の適格性は実 child と中身で決める。どちらの操作も独立した element lifetime を始めたり終えたりしない。
+- `element` が返した実 child ref に対する公開操作は §17.4 に従う。各操作は scope と実 mode を保ち、独立した element lifetime を始めたり終えたりしない。
 - 各 call は §24 冒頭の lexical-first lookup に従う。ユーザー関数の同じ綴りや同じ数値が、実 span 由来の mode、bounds 又は actual child の証拠になることはない。ref／span とそれに依存する値・状態は body 終了前に §13.8 の scope 検査を受ける。一般の span formal や function result の source、custom backing、暗黙の貸出や `unchecked` の新形式は追加しない。
 
 ## 25.10 dynamic container / custom backing bridge
@@ -6257,9 +6278,9 @@ ordinary local の current live sum は、この節の source 経路で §13.8 �
 
 ### payload の読取り・置換と責務
 
-この節で宣言する sum の borrowed match から得た、current な payload occurrence の ordinary ref `p` に actual read access があり、payload 型が Copy のとき、`read(p)` はその current package を依存ごと Copy する。正当な ordinary write ref と必要なアクセスが揃うとき、`replace(p, new_payload)` は実旧値を返して同じ occurrence を維持する。親 sum の実 write ref に対する `replace(parent, new_sum)` は §26.7 の whole 更新である。親 root は保つが、旧 occurrence は同じ variant への更新でも終了する。以前の payload token は新しい occurrence の証拠にならない。両方の置換とも、返された旧値を通常の Copy／Discardable と各出口の規則で処理する。
+この節で宣言する sum の borrowed match から得た、current な payload occurrence の ordinary ref に対する公開操作は §17.4 に従う。payload の型と実 occurrence が同じままの更新ではその occurrence を維持する。親 sum の実 write ref に対する `replace(parent, new_sum)` は §26.7 の whole 更新である。親 root は保つが、旧 occurrence は同じ variant への更新でも終了する。以前の payload token は新しい occurrence の証拠にならない。両方の置換とも、返された旧値を通常の Copy／Discardable と各出口の規則で処理する。
 
-これらの core `read`／`replace` に見える call は §3.2a と同じ lexical-first の解決に従い、lexical candidate が無い場合に、ここで選択した core operation を解決する。型、mode、scope、現在性又は実権限の失敗で別の call に読み替えない。依存する payload capability が live の間、同じ occurrence を終了し得る alias 書込み・whole 更新を拒否する。借用 match の `Variant(_)` と payloadless arm 自体は payload capability を作らないため、これらの場合も他の live dependency を実際に調べて親の操作を判定する。
+core call の解決と適格性は §17.4 に従う。依存する payload capability が live の間、同じ occurrence を終了し得る alias 書込み・whole 更新を拒否する。借用 match の `Variant(_)` と payloadless arm 自体は payload capability を作らないため、これらの場合も他の live dependency を実際に調べて親の操作を判定する。
 
 この節のすべての match は §26.11 の exhaustive 判定に従う。payload が non-Discardable なら `Variant(_)` による値の破棄は成立せず、受け取った実値を消費、移転又は明示して返す。payload の無い variant を構築した場合でも、sum 全体の Copy／Discardable は §26.4 の型特性である。
 
@@ -6964,8 +6985,7 @@ v0 sum/match coreには少なくとも以下を含めない。
 
 **Provisional**
 
-Draft 9 では ordinary binding の definite-initialization subsystem を可能な限り削り、
-single-assignment + value flow + non-Copy availability analysis で置き換える。
+ordinary binding は single-assignment、value flow、non-Copy availability analysis に従う。
 
 ## 27.1 ordinary binding
 
@@ -8264,7 +8284,7 @@ let q = n / d;
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
 | 値使用・型・評価順（§§4、6–7、16、19.1、28） | Copy と move、明示 discard、型・宣言の同一性、演算と条件の評価順は各節に従う。 | 各 operand の型・可用性、Discardable と明示的な責務処理、同一の source 順序と失敗時の部分登録の取消しを照合する。 | 実型と評価された値、明示された有限の字句経路と lazy 評価で到達しない辺を区別する。 | 静的証明。型・値の使用や明示条件を適格な形で記す。破棄できない値に暗黙 cleanup を与える手段はない。 |
-| typed location と状態の更新（§§10–14、16–17、24） | 既にある値の read、replace、store、swap は選択済み source の各条件に従う。状態の更新と root の開始・終了を分ける。 | actual place と mode、実旧値・元の責務・競合・影響を受ける依存を確認する。 | 同一 place と別 place、固定された子、実値の依存と sibling の状態を、有限の更新と正常退出で分けて追う。未選択の操作は概念記法から公開されない。 | 静的証明。実 access と元の対応を操作の位置で再確立する。効果を追えない place に対する一般的な抜け道は無く、手段なし。 |
+| typed location と状態の更新（§§10–14、16–17、24） | 適格な ordinary ref に対する read、replace、store、swap の公開条件と状態遷移は §17.4 に従う。状態の更新と root の開始・終了を分ける。 | actual place と mode、実旧値・元の責務・競合・影響を受ける依存を確認する。 | 同一 place と別 place、固定された子、実値の依存と sibling の状態を、有限の更新と正常退出で分けて追う。未選択の操作は概念記法から公開されない。 | 静的証明。実 access と元の対応を操作の位置で再確立する。効果を追えない place に対する一般的な抜け道は無く、手段なし。 |
 | assert と前提の失効（§§8.4、20.4） | 副作用のない実 bool による author の前提。check mode は false で診断 trap、assume mode は検査を省略できる。 | 型、前提の origin・実値／version、mutation・call・alias による失効を保持する。assert で実権限は得られない。 | 選んだ比較から得る値の事実を通常の実値・依存と対応させ、同じ値の Copy で保持し、依存先の変更時は失効させる。 | 静的証明。実値を比較して分岐する。真の前提を §8.4 の条件で assert できるが、不足する権限や寿命に使う手段はない。 |
 | take の二結果（§§14.2、27.1a） | 実旧値と同じ placement の空 slot を順に別の fresh binding に移す。 | 実 matching root と排他的 Domain、read access、受取りの個数・順序・一括登録、各非破棄責務を検査する。 | 選択済みの `take` の二結果を実旧値と元の範囲に対応づけ、scope と競合を検査する。不正な受取りで部分状態を公開しない。 | 静的証明で実元と排他的貸出を揃え、両方の結果を明示的に処理する。条件を満たせない EndRoot に代替手段はない。 |
 
