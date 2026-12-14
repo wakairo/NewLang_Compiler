@@ -87,6 +87,11 @@ def positive(name):
 
 
 def negative(name, diagnostic):
+    # The frozen source has an unguarded current divisor. Its refusal now
+    # belongs to semantic CHECK, after parsing the flat quotient.
+    if name == "N-dynamic.nl":
+        assert diagnostic == "SOURCE"
+        diagnostic = "USIZE-DIVISION-NONZERO"
     result = run([CLI, "--check", source(name)], expect=1, selected=True)
     assert not result.stdout
     if diagnostic != "SOURCE":
