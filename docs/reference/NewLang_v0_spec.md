@@ -7478,9 +7478,11 @@ exhaustively audited.
 
 ## 18.1d 既存の non-Copy package の全体移転
 
-この節は、§3.2 と §§18.1a–c の既存の source 経路が与える、完結した non-Copy package の受取り・移転・使用を定める。対象は、その元の Allocation に対応する全範囲の raw Storage を型付き初期化前に保持する package と、既存の producer が返した、live typed root の元の ptr・Allocation・Domain の関係を保持する package である。後者は、元の head 側の貸出を閉じて既存の caller が結果を受け取ってから移転できる。移転の入口は、既存の発行経路から実際に得た全体が Available であることと、置き場所の終了・開始と退出の証明が成立すること。型の綴り、フィールド数、アドレスの一致、移転回数はその証明にならない。allocation、root の開始、custody、terminal の各操作には、それぞれの既存の適用条件を用いる。
+この節は、§3.2 と §§18.1a–c の既存の source 経路が与える、完結した non-Copy package の受取り・移転・使用を定める。本節と §18.1e が明示する位置では、移転・relay・IF／Return の適格性を本節と §18.1e で判断する。§3.2 と §§18.1b–c の closed な source 記述にある該当位置の制限に優先する。この適用範囲の外では各節の source 制限を適用する。既存の source 経路も引き続き選択される。
 
-既存 producer の正当な本体は、同じ実引数から同じ全体を構築し、tail expression 又は明示した Return で結果にできる。その全体を fresh local に移してから結果にすることもできる。どの場合も元の Change と Reset の効果、退出時の成立条件が同じである。
+対象は、その元の Allocation に対応する全範囲の raw Storage を型付き初期化前に保持する package と、既存の producer が返した、live typed root の元の ptr・Allocation・Domain の関係を保持する package である。後者を caller がその次の binding や relay に移すには、元の head 側の貸出が閉じ、caller が実結果を受け取っていることを要する。移転の入口は、既存の発行経路から実際に得た全体が Available であることと、置き場所の終了・開始と退出の証明が成立すること。型の綴り、フィールド数、アドレスの一致、移転回数はその証明にならない。allocation、root の開始、custody、terminal の各操作には、それぞれの既存の適用条件を用いる。
+
+既存 producer の正当な本体は、同じ実引数から同じ全体を構築し、tail expression 又は明示した Return で結果にできる。その全体を fresh local に移してから結果にすることもできる。この処理は producer の実行中に行う。caller 側の後続移転に必要な head 側の貸出終了を、producer 内部の戻り方の前提にはしない。どの場合も元の Change と Reset の効果、退出時の成立条件が同じである。
 
 ordinary binding への移転と、独立に検査した ordinary non-generic な direct relay を、有限で循環のない値の流れで合成できる。relay は解決済みの同じ具体型の実引数を値で一つ受け取り、実際の formal の全体を tail expression 又は Return で結果にする。途中で全体を ordinary local に移してよい。relay 内の効果はその全体の移転に限る。定義では symbolic formal を用い、型から発行済みの権限を仮定しない。各実 call では定義の証明を actual、formal、結果、caller に対応させ、同じ元の package の移転を確認する。引数の評価順序、普通の同一型の照合、明示的な whole destructuring と後続操作の適用条件に従う。実引数が既に Consumed、別の package、又は確定していない対応であるときは、その実引数に対する義務を満たさない。
 
@@ -7490,7 +7492,11 @@ ordinary binding への移転と、独立に検査した ordinary non-generic �
 
 ## 18.1e non-Copy の IF 結果と Return
 
-§18.1d の同じ live root を指す完結した package を各正常辺から全体で返す ordinary IF と、実際に成功した互いに素な全範囲の pre-slot grant のうち一つを選ぶ ordinary IF に適用する。raw grant の選択は lexical IF 内、又は同じ具体型の実 grant を値で受け取る independently checked な ordinary non-generic direct helper 内で行える。helper の他の入力は選択に使う eligible Copy 値であり、caller に見える lifecycle の効果は、選んだ元の grant の移転と、選ばなかった元の grant の明示的な解放に限る。定義は symbolic packages と相対条件で検査し、実 call で actual binding、別個の backing、元の権限、各効果と実結果を対応づける。同じ live root の IF では、どの到達辺にもその同じ元の live root と対応する権限が必要で、元の head の責務は別に扱う。
+§18.1d の同じ live root を指す完結した package を各正常辺から全体で返す ordinary IF と、実際に成功した互いに素な全範囲の pre-slot grant のうち一つを選ぶ ordinary IF に適用する。§3.2 の既存の二箇所の allocation では、先に得た full raw grant を、slot や typed root を開始せずに、後続の allocation と選択を通じて全体で保持できる。後続の allocation が失敗した辺では、同じ先行 grant を pre-slot で明示的に解放できる。
+
+raw grant の選択は lexical IF 内、又は同じ具体型の実 grant を値で受け取る independently checked な ordinary non-generic direct helper 内で行える。helper の他の入力は選択に使う eligible Copy 値であり、caller に見えるすべての効果は、選んだ元の grant の移転と、選ばなかった元の grant の明示的な解放に限る。定義は symbolic packages と相対条件で検査し、実 call で actual binding、別個の backing、元の権限、各効果と実結果を対応づける。
+
+同じ live root の IF は、元の head 側の貸出が閉じて caller が実結果を受け取った後、既存の retained terminal 経路にある lexical IF で行う。どの到達辺にもその同じ元の live root と対応する権限が必要で、元の head の責務は別に扱う。IF の実結果は既存の whole destructuring と terminal に渡す。この IF を行うための新しい helper signature は Deferred。§18.1d の一引数をそのまま運ぶ transparent relay は使用できる。
 
 条件と実行する腕は §27.4 に従う。正常に終わる腕は実際に Available な全体を IF の新しい置き場所へ移す。§19.1 の許す `return expression;` は enclosing function の実結果に全体を移し、退出する lexical construct の正常結果・可用性・memory の合流には入らない。正常辺が一つならその辺の状態で続き、ゼロなら正常結果も継続も存在しない。Return と通常の tail completion の両方で §§18.5–8、27.9 の退出責務を確認する。貸出と nonescaping callable の Return 境界には既存の規則を適用する。
 

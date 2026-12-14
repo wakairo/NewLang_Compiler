@@ -25,7 +25,7 @@
 
 ## 第二束の解析拡張と観測
 
-[v0 の解析の下限](reference/NewLang_v0_spec.md#342-第二束の-v0-解析能力) に対し、まず同じ元の package を有限の lexical transfer と透明 relay で追う。証拠は actual／formal／result、元の Allocation・BackingRegion・Storage claim 又は live root と Domain、移転元・先の place と依存関係を対応づける。次に選択と明示解放の edge 要約を合成し、各結果と cleanup／caller-visible memory の相関を保つ。範囲を広げるときは、まず非透明な known-direct call の相対効果と出口要約、次に distinct live root／MATCH の相関、最後に loop invariant の形を検討する。各拡張で対応する正負と証拠の失効を検証する。
+[v0 の解析の下限](reference/NewLang_v0_spec.md#342-第二束の-v0-解析能力) に対し、まず同じ元の package を有限の lexical transfer と透明 relay で追う。証拠は actual／formal／result、元の Allocation・BackingRegion・Storage claim 又は live root と Domain、移転元・先の place と依存関係を対応づける。次に既存の raw grant 選択 helper の実 call と明示解放の edge 要約を合成し、各結果と cleanup／caller-visible memory の相関を保つ。範囲を広げるときは、まずこの選択 helper の効果を越える known-direct call の相対効果と出口要約、次に distinct live root／MATCH の相関、最後に loop invariant の形を検討する。各拡張で対応する正負と証拠の失効を検証する。
 
 | 観点 | 第二束の代表観測の候補 |
 | --- | --- |
