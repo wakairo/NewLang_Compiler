@@ -39,6 +39,11 @@ EXPECTED = {
     'combined-continuation': {'result': 4, 'zero_edge': 17},
     'result-arm': {'result': 4, 'residual': 5, 'error': 17},
     'result-arm-guard': {'result': 5, 'zero_edge': 17, 'error': 23},
+    'gt-true-quotient': {'good': 4, 'zero_edge': 17},
+    'lt-true-remainder': {'good': 5, 'zero_edge': 17},
+    'le-false-quotient': {'good': 4, 'zero_edge': 17},
+    'ge-false-remainder': {'good': 5, 'zero_edge': 17},
+    'result-arm-positive': {'result': 5, 'zero_edge': 17, 'error': 23},
 }
 
 
@@ -119,6 +124,10 @@ def main(compiler, observer, host, sanitizer, *raw_path):
                 'fn main() -> unit { bad(u8(2), u8(3)); unit }\n',
                 'INTEGER-ARITHMETIC-PRECISION', compiler)
         for name in ('different-value-after-copy', 'normal-join-after-copy', 'replaced-field'):
+            refusal(root / name, (HERE / (name + '.pank')).read_text(),
+                    'USIZE-DIVISION-NONZERO', compiler)
+        for name in ('different-value-positive', 'false-edge-positive',
+                     'join-after-positive', 'replaced-field-positive'):
             refusal(root / name, (HERE / (name + '.pank')).read_text(),
                     'USIZE-DIVISION-NONZERO', compiler)
 

@@ -1774,8 +1774,9 @@ static bool division_operands(const NLCheckedFragment *f,
            literal(f, c, y, b, &number);
 }
 
-/* A known zero may have been forwarded through a Copy. In a hypothetical
- * continuation both operands can be zero, so keep the fact for either side. */
+/* A known zero may have been forwarded through a Copy. The checked unsigned
+ * operator and the actual IF arm determine which evaluated value is nonzero.
+ * Equality can qualify either operand when both are known zero. */
 bool nl_usize_nonzero_guard(const NLCheckedFragment *f,
                             const NLSemanticContext *c, NLCheckedNodeId site,
                             NLUsizeNonzeroGuard *out)
@@ -1794,8 +1795,7 @@ bool nl_usize_nonzero_guard(const NLCheckedFragment *f,
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
     NLCheckedUsizeOperands x;
-    if ((op != NL_COMPARE_EQUAL && op != NL_COMPARE_UNEQUAL) ||
-        !nl_checked_usize_operands(f, choice->initializer, test, type, &x))
+    if (!nl_checked_usize_operands(f, choice->initializer, test, type, &x))
         return false;
     NLSemanticValueView a, b, result;
     if (x.left->result_count != 1 || x.right->result_count != 1 ||
@@ -1809,16 +1809,39 @@ bool nl_usize_nonzero_guard(const NLCheckedFragment *f,
         result.type != boolean ||
         !nl_checked_comparison_result(op, test, x, boolean, &a, &b, &result))
         return false;
-    const NLValueId left =
-        b.scalar_known && !b.scalar_value ? x.left->results[0].value : 0;
-    const NLValueId right =
-        a.scalar_known && !a.scalar_value ? x.right->results[0].value : 0;
-    if (!left && !right)
+    bool left = b.scalar_known && !b.scalar_value;
+    bool right = a.scalar_known && !a.scalar_value;
+    size_t nonzero_arm;
+    switch (op) {
+    case NL_COMPARE_EQUAL:
+        nonzero_arm = 1;
+        break;
+    case NL_COMPARE_UNEQUAL:
+        nonzero_arm = 0;
+        break;
+    /* For unsigned values, x > 0 and !(x <= 0) prove x != 0. */
+    case NL_COMPARE_GREATER:
+    case NL_COMPARE_LESS_EQUAL:
+        right = false;
+        nonzero_arm = op == NL_COMPARE_GREATER ? 0 : 1;
+        break;
+    /* The same implication holds for 0 < x and !(0 >= x). */
+    case NL_COMPARE_LESS:
+    case NL_COMPARE_GREATER_EQUAL:
+        left = false;
+        nonzero_arm = op == NL_COMPARE_LESS ? 0 : 1;
+        break;
+    default:
+        return false;
+    }
+    const NLValueId values[2] = {left ? x.left->results[0].value : 0,
+                                 right ? x.right->results[0].value : 0};
+    if (!values[0] && !values[1])
         return false;
     *out = (NLUsizeNonzeroGuard){.owner = f,
                                  .conditional = site,
-                                 .arm = op == NL_COMPARE_EQUAL ? 1 : 0,
-                                 .values = {left, right}};
+                                 .arm = nonzero_arm,
+                                 .values = {values[0], values[1]}};
     return true;
 }
 

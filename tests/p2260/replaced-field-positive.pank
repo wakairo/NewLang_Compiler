@@ -1,0 +1,14 @@
+struct Limits { width: usize, marker: u8 }
+fn divide(amount: usize, limits: Limits, replacement: usize) -> usize {
+    let saved = limits@width;
+    if (saved > usize(0)) {
+        loan_write(limits@width) { |w| replace(w, replacement); unit };
+        let current = limits@width;
+        amount / { current }
+    } else { usize(17) }
+}
+fn main() -> unit {
+    let input = Limits { width: usize(6), marker: u8(43) };
+    let result = divide(usize(29), input, usize(6));
+    result; unit
+}

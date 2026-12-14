@@ -1,0 +1,10 @@
+fn quotient(amount: usize, divisor: usize) -> usize {
+    let saved = divisor;
+    let zero = usize(0);
+    if (saved > zero) { amount / divisor } else { usize(17) }
+}
+fn main() -> unit {
+    let good = quotient(usize(29), usize(6));
+    let zero_edge = quotient(usize(29), usize(0));
+    good; zero_edge; unit
+}
