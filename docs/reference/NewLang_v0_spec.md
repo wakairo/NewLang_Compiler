@@ -425,13 +425,15 @@ dependencyがあればrejectする。non-Discardable ownerを捨ててのcleanup
 exactly once consumeする。ptr tokenはdanglingとして残り得るが、
 safe reloanは失敗する。
 
+<a id="draft-1726-closed-nested-two-allocation-h-source-profile"></a>
+
 #### 旧 H source の一回・二回確保との互換性
 
-§3.2a–b が選ぶ経路で適格性が成立する。以前に採用した H 専用経路も、次の固定条件で有効とする。単一確保と、実際に一回目が成功した arm で同じ完結した H を確保する二回方式では、実 grant ごとに独立した BackingRegion、Allocation、raw Storage、root incarnation、Domain を追う。失敗した確保では責務を発行しない。二回目が失敗した arm でも一回目の実所有権を保持し、各経路で解放する。
+§3.2a–b が選ぶ経路で適格性が成立する。以前に採用した H 専用経路も、次の固定条件で有効とする。一回方式では一つの確保を、旧二回方式では一つの `fn main() -> unit` 内で同じ完結済み H に対する二つの別個の確保箇所を使う。第二の箇所を第一の `Some` arm に入れる。実 grant ごとに独立した BackingRegion、Allocation、raw Storage、root incarnation、Domain を追い、並存した場合には二つの実元を同一視しない。失敗した確保では責務を発行しない。二回目が失敗した arm でも一回目の実所有権を保持し、各経路で解放する。
 
 head の更新や link の Copy は root の生存や tail の解放権限を変えない。head と tail の root と Domain は別々に照合する。tail の貸し直しには実 tail の Domain からの貸出を用いる。unlink による Change／Reset は tail の EndRoot とは別の遷移である。EndRoot を妨げる live な参照を閉じ、実 ptr・Domain と、解放する元の Allocation・全 raw 範囲を照合する。同じ数値や再利用されたアドレスは元の生存の根拠にならない。
 
-旧互換 source の構築位置、貸出・失敗辺・終了の詳細は固定選択に従う。成功・失敗の旧用例と予定した検証は参照先で確認できる。 [一回確保の source と対照](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L429-L559) · [二回確保の固定 source](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L561-L717)
+旧互換 source の構築位置、貸出・失敗辺・終了の詳細は固定選択に従う。成功・失敗の旧用例と予定した検証は参照先で確認できる。 [一回確保の source と対照](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L429-L549) · [二回確保の固定 source](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L550-L717)
 
 ## 3.2a exact-layout root の ordinary source
 
@@ -1164,6 +1166,8 @@ alignment
 
 `bool` と `byte` はこれらの数値型と別型とする。`char` は別型として区別し、値域・構築・対象 layout の公開 source は Deferred とする。
 
+<a id="51a-byte--ordinary-raw-representation-octet-scalar"></a>
+
 ## 5.1a バイト表現を表す `byte`
 
 `byte` は integer family とは別のsemantic scalar typeであり、v0では:
@@ -1437,6 +1441,8 @@ Debug build では runtime で確認可能な unchecked precondition に diagnos
 Debug build がすべての UB を検出することは保証しない。
 
 Release build では check を省略でき、compiler は precondition 成立を optimization に利用してよい。
+
+<a id="draft-1738-c832--one-contextual-h-read-root-unchecked-source-current_spec選択時の限定source採用"></a>
 
 ### C832 の H read-root に限る contextual unchecked
 
@@ -5322,11 +5328,11 @@ applied_whole_binding :=
 
 ### 採用済みの限定 source と普通の値渡し
 
-旧経路では、同じ物理入力と意味的単位で family を普通の非 generic なゼロ引数 `fn main() -> unit` の本体より前に宣言する。適格で未使用の family と空の unit 本体も検査する。実型引数の `u8` と `byte` に、§21.4b の `usize` を加える。§16.4 の source 位置に該当する場合、同節の普通の値渡しが優先する。旧経路で引き続き適用する条件は次のとおり。
+旧経路では、同じ物理入力と意味的単位で family を普通の非 generic なゼロ引数 `fn main() -> unit` の本体より前に宣言する。適格で未使用の family と空の unit 本体も検査する。実型引数の `u8` と `byte` に、§21.4b の `usize` を加える。§16.4 の source 位置に該当する場合、同節の普通の値渡しが優先する。旧経路では `byte` の有無を問わず、その単位に追加の宣言、関数本体、producer／consumer 用の別 scope を持ち込まない。旧経路で引き続き適用する条件は次のとおり。
 
 - `main` の同じ字句 scope 内で、一つ又は二つの独立した local original を、実明示型の位置で全体構築する。各ラベルは一度、初期化子は書かれた順に一度ずつ評価する。対象の `u8`／`byte` フィールドには、既選択の型付き `u8` literal 又は厳密に型の合う Available な named scalar を使う。
 - 具象 `byte` がある場合、構築前に同じ body の `let raw = u8(n); let octet = byte(raw);` で得た実 named `byte` を使用する。§5.6 の値を保つ変換と ordinary lookup に従う。どの有効な octet 値でもよく、binding 名に意味はない。producer は一つ。byte literal、暗黙変換、その場の任意の変換、構築後の producer、別 helper や追加 block はこの旧経路で選ばない。
-- 構築後、同じ scope の実 simple local を右辺とし、厳密に同じ明示適用型で §16.1 の省略形を一度だけ用いる。全フィールドを一度ずつ、新しい名前に受ける。右辺は一度評価し、Copy した実 field package と依存を一緒に受ける。元値は Available のまま。選んだ scalar をその型のまま named local Copy に使い、正常に unit で終える。入れ子・rest・renaming pattern、親の partial move、追加の projection、call、loan、整形目的の cast はこの旧経路から生じない。
+- 構築後、同じ scope の実 simple local を右辺とし、厳密に同じ明示適用型で §16.1 の省略形を用いる。全体パターンは元値や具象型の数にかかわらず単位全体で一つ。全フィールドを一度ずつ、新しい名前に受ける。右辺は一度評価し、Copy した実 field package と依存を一緒に受ける。元値は Available のまま。選んだ scalar をその型のまま named local Copy に使い、正常に unit で終える。入れ子・rest・renaming pattern、親の partial move、追加の projection、call、loan、整形目的の cast はこの旧経路から生じない。
 
 不正な宣言、個数、実型、フィールドと未選択の適格性はそれぞれの層で診断する。構築／パターンの解決失敗で別の型へ戻らず、部分的に束縛を登録しない。同一辞書項目の型 reuse と実配置・子を区別する。checked evidence は実 family、解決済み型と型式、実初期化子と named producer、配置・子・値・依存、全体 Copy とその受取り、target layout を同じ issuer と world で対応づける。登録・代入・成果物発行の失敗で部分公開や既存出力の上書きを起こさない。新しい root や権限発行、generic body、関連登録、型推論・trait、module／privacy／ABI、Array・ref・span・raw への型適用はこの経路に含めない。
 
@@ -5470,6 +5476,8 @@ core singleton type/valueを直接表すdistinguished core spellingであり、r
 本区別により、狭い文法位置だけで意味を持つtype/modifier-like wordまで自動的にordinary-name reservationへ昇格させない。
 例えばcurrent frontendでtype/loan syntaxに現れる `ptr` / `ref` / `read` / `write` / `exclusive` / `using` 等は、
 それぞれのclosed grammatical positionのruleに従い、本structural setへ自動追加しない。
+
+<a id="draft-1738-c832--contextual-unchecked-without-global-name-reservation-current_spec選択時の限定source採用"></a>
 
 ### C832 の contextual `unchecked` と名前解決
 
@@ -8673,7 +8681,7 @@ module、import、visibility、別コンパイル、安定した semantic artifa
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足 |
 | --- | --- | --- | --- | --- |
 | 型付き literal と値を保つ変換（§§5.1、5.6、6） | 数学値を対象の範囲に入れる。`byte` と `u8` の対応は全256値で定義する。 | 実型、対象の範囲、元の値の事実を確認する。整数と住所・権限を別に扱う。 | 範囲が分かる実型、定数、明示比較による上下限、既に評価した同値の不変 Copy を扱う。 | 型・範囲を証明できない普通の変換は拒否する。切捨てや丸めで通さない。 |
-| 算術と shift（§§5.2–5.5） | 通常算術は表現可能な数学値を返す。modular 算術の該当操作は剰余環に従う。除数は非ゼロで、signed の商には `MIN / -1` の除外がある。同じ値の signed の余りは0。shift は §5.5 の型と回数に従う。 | 該当する各前提を到達可能な実行辺について確認する。checked output では target 上でも同じ演算結果と前提を保つ。 | 定数、実型の範囲、明示比較で分岐ごとに確かな非ゼロ・範囲・除外値を使う。Copy や不変束縛が同じ評価済み値を運ぶなら同じ事実を使う。既知の上下限から局所の結果範囲を確認し、普通の実引数等へ値を渡す際にも対応を保つ。到達する各辺で成立する共通の事実を使い、新しい値や失効した memory の事実は再証明する。 | ordinary checked operation で該当前提を証明できなければ拒否する。一般の等価式推論、任意の path solver や新しい数値 `unchecked` を要件にしない。 |
+| 算術と shift（§§5.2–5.5） | 通常算術は表現可能な数学値を返す。modular 算術の該当操作は剰余環に従う。除数は非ゼロで、signed の商には `MIN / -1` の除外がある。同じ組合せ `MIN % -1` の結果は0。shift は §5.5 の型と回数に従う。 | 該当する各前提を到達可能な実行辺について確認する。checked output では target 上でも同じ演算結果と前提を保つ。 | 定数、実型の範囲、明示比較で分岐ごとに確かな非ゼロ・範囲・除外値を使う。Copy や不変束縛が同じ評価済み値を運ぶなら同じ事実を使う。既知の上下限から局所の結果範囲を確認し、普通の実引数等へ値を渡す際にも対応を保つ。到達する各辺で成立する共通の事実を使い、新しい値や失効した memory の事実は再証明する。 | ordinary checked operation で該当前提を証明できなければ拒否する。一般の等価式推論、任意の path solver や新しい数値 `unchecked` を要件にしない。 |
 
 `char` の公開値・構築と同幅ビット再解釈の公開 source は Deferred。意味条件を定めた操作でも、選んでいない宣言・lookup・貸出・authority を使う形は v0 の普通の source の分母へ入らない。 [完成判定と解析拡張の順序](../NewLang_v0_Completion_Design.md#数値と値の流れ)
 
