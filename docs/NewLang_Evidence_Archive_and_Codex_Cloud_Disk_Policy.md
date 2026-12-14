@@ -118,7 +118,7 @@ cohort branchを限定数に保つ方式は取得単位を絞れる一方、bran
 
 Codex Cloud では、検証用 clone・build・test・一時出力を承認済みの独立した一時領域に置く。共有 overlay は作業指示など小さなファイルに限る。開始前に `df -P` と `df -Pi` で選んだ領域と共有 overlay の空き bytes・inodes を確認し、clone、toolchain、build、ログの見積りに余裕を足す。承認や容量が足りなければ対象の実行を止め、共有 overlay へ切り替えない。
 
-Cloud の既定経路は [検証済みランチャーと棚卸しツール](https://github.com/wakairo/NewLang_Evidence/tree/41d8ffa89ad18ae608dcb00950badcfdc02e9c71/t2231) の組み合わせとする。固定 manifest を確認した `fresh-run.py` に承認済み領域・必要な空き bytes/inodes・toolchain PATH を渡し、そこで clone と試験を実行する。実行後の容量確認には所有者の run に対する `cleanup-run.py --root ... --run ... --eligible build --eligible tmp` の読み取り専用棚卸しを入れる。空きを回収する場合は、対象と所有者を確認し、必要な原証拠の復元と本方針の削除条件を満たしたものから扱う。実行中の run や他の所有領域を対象にしない。
+Cloud の既定経路は [検証済みランチャーと棚卸しツール](https://github.com/wakairo/NewLang_Evidence/tree/41d8ffa89ad18ae608dcb00950badcfdc02e9c71/t2231) の組み合わせとする。固定 manifest を確認した `fresh-run.py` に承認済み領域・必要な空き bytes/inodes・toolchain PATH を渡し、そこで clone と試験を実行する。実行後の容量確認には所有者の run に対する `cleanup-run.py --root ... --run ... --eligible build --eligible tmp` の読み取り専用棚卸しを入れる。実行後にも `df -P` と `df -Pi` で空き容量を記録し、棚卸しの論理サイズと実際の空きを区別する。空きを回収する場合は、対象と所有者を確認し、必要な原証拠の復元と本方針の削除条件を満たしたものから扱う。実行中の run や他の所有領域を対象にしない。
 
 大きいsanitizer/full buildの前、主要な生成後、DRAFT PRの区切りで、
 **空きbytesと空きinodesの両方**を確認する。必要量は現物のbuild/ELF、

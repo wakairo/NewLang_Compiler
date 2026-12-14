@@ -20,10 +20,10 @@
 | 規則 | 拡張の順と必要な証拠 | 代表観測の設計 |
 | --- | --- | --- |
 | exact grant／解放、typed lifetime、Domain・貸出 | まず direct-known call を越える元の grant／root／scope と退出辺の要約。次に明示した loop invariant と失敗状態を伝える。実際の元権限と source-issued な貸出の対応を確認し、author assumption は別に保持する。 | 確保が成功した後の失敗側と成功側で、利用者が選んだ解放順と同じ元権限を照合する。貸出中の終了と別 origin での解放を負例にする。 |
-| raw scalar と raw copy | まず直線的な区間とsnapshotの転送、次に直接呼出しのread/write 要約、続いて明示した prefix の loop invariant。証拠は backing、current claim、対象範囲、Defined の出所と失効に結び付ける。 | 同じ値の別束縛の offset で write と read を結ぶ。同一 claim の重なりと二つの独立 backing 間の転送を照合し、Unspecified のまま転送された byte の scalar read と、claim 変更後の古い範囲証明を負例にする。 |
+| raw scalar と raw copy | 一意に定まる範囲のsnapshot転送を下限とし、まず一意に定まらないが範囲が分かる場合への区間転送を広げる。次に直接呼出しの read/write 要約、続いて明示した prefix の loop invariant を加える。証拠は backing、current claim、対象範囲、Defined の出所と失効に結び付ける。 | 同じ値の別束縛の offset で write と read を結ぶ。同一 claim の重なりと二つの独立 backing 間の転送を照合し、Unspecified のまま転送された byte の scalar read と、claim 変更後の古い範囲証明を負例にする。 |
 | 固定 Array 由来 scoped span | まず subspan 合成の長さ・範囲と同じ value fact を伝える。次に direct-known call と loop の範囲要約。source Array、実 projection、scope、mode と範囲の証拠を参照する。 | live な外側の貸出を内側の分岐で使い、合法な要素変更・範囲の使用・scope 終了を含める。bounds、mode の強化、逃避、空範囲での要素アクセスを負例にする。 |
 
 ## 過去の観測と追加保証
 
 - [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。
-- [#2201](https://github.com/wakairo/NewLang_Compiler/issues/2201) の12件はすべて NOT_RUN として保持する。Deferred に対応する実装や旧ガードを整理するときに、F/T が対象機構の残存を確認する。残る機構では、型表現や閉じた正規構築経路で誤状態が成立しないという構造的な根拠か、独立に検査できる既存の境界を明示して選ぶ。根拠が不足する箇所は未保証として記録し、通常 CLI の負例だけで内部状態の保証を代用しない。
+- [#2201](https://github.com/wakairo/NewLang_Compiler/issues/2201) の12件はすべて NOT_RUN として保持する。Deferred に対応する実装や旧ガードを整理するときに、F/T が対象機構の残存を確認する。残る機構では、型表現や閉じた正規構築経路で誤状態が成立しないという構造的な根拠を、独立に照合する。内部状態が生じ得て既存の独立検証で責務を確認できない箇所は、専用の内部検証基盤を用意するか、別の独立した保証手段を選ぶ。根拠が揃うまでは対象を未保証とし、通常 CLI の負例はそこで観測した範囲の証拠として扱う。
