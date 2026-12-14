@@ -12,12 +12,11 @@
 
 この仕様書では、項目を次の状態で扱う。
 
-- **Fix**: v0 の意味論として採用する。
-- **Provisional**: v0 実装で試すが、実装経験により変更してよい。
-- **Deferred**: v0 の対象外。将来仕様で検討する。
-- **Open**: v0 コンパイラの実装前または実装中に詰める必要がある。
+- **Fix** は v0 で採用した規則。
+- **Provisional** は v0 で採用し、将来の版で再検討し得る規則。この版では本文の条件に従う。
+- **Deferred** は v0 の公開範囲から外し、将来の仕様で検討する事項。
 
-コード例は原則として概念記法であり、最終構文を固定しない。
+型や操作の意味条件を示す概念記法と、本文が選んだ実 source の形を区別する。source 例は該当する規則で読む。過去の裁定・例・compiler の観測は、[変更履歴](NewLang_v0_spec_history.md) と [設計台帳](../NewLang_Design_Intent_Ledger.md) から固定版を参照する。
 
 v0 の各規則では、正当な実行を定める**意味論**、ordinary safe な経路に対してコンパイラが保つ**静的保証**、保証に必要な事実のうち v0 で扱う**解析能力**、および**精度不足の扱い**を区別する。既に評価した Copy 値を別の不変束縛で使う場合など、解析能力は構文名ではなく、値・状態・権限の対応で定義する。証明範囲を段階的に広げる順序と証拠、実測した到達範囲は [v0 完成判定の設計](../NewLang_v0_Completion_Design.md) に記録する。
 
@@ -109,10 +108,10 @@ NewLang v0 の中心原則は次である。
 - general representation transmute
 - general pointer arithmetic
 - nullable pointer as primitive
-- arbitrary integer-width literal arithmetic beyond v0 needs
+- v0 の用途を越える任意幅の整数 literal 算術
 - Pin / Unpin 型system
 - relocation trait / destructive-move trait
-- automatic repair of self/interior pointers during move or replace
+- move や replace に伴う自己 pointer・内部 pointer の自動修正
 
 ---
 
@@ -426,294 +425,13 @@ dependencyがあればrejectする。non-Discardable ownerを捨ててのcleanup
 exactly once consumeする。ptr tokenはdanglingとして残り得るが、
 safe reloanは失敗する。
 
-#### Actual-source schematic success/failure witness
+#### 旧 H source の一回・二回確保との互換性
 
-```newlang
-struct Node {
-    next: Option<ptr<Node>>,
-    payload: u8,
-}
+§3.2a–b が選ぶ経路で適格性が成立する。以前に採用した H 専用経路も、次の固定条件で有効とする。単一確保と、実際に一回目が成功した arm で同じ完結した H を確保する二回方式では、実 grant ごとに独立した BackingRegion、Allocation、raw Storage、root incarnation、Domain を追う。失敗した確保では責務を発行しない。二回目が失敗した arm でも一回目の実所有権を保持し、各経路で解放する。
 
-match try_allocate_one<Node>() {
-    None => {
-        unit
-    },
-    Some(bundle) => {
-        let OneBacking { allocation, raw } = bundle;
-        let empty = into_slot<Node>(raw);
-        let life = lifetime_domain();
-        let tail = loan_read(life) { |stable|
-            initialize(
-                empty,
-                Node { next: Option<ptr<Node>>::None, payload: u8(2) },
-                stable
-            )
-        };
+head の更新や link の Copy は root の生存や tail の解放権限を変えない。head と tail の root と Domain は別々に照合する。tail の貸し直しには実 tail の Domain からの貸出を用いる。unlink による Change／Reset は tail の EndRoot とは別の遷移である。EndRoot を妨げる live な参照を閉じ、実 ptr・Domain と、解放する元の Allocation・全 raw 範囲を照合する。同じ数値や再利用されたアドレスは元の生存の根拠にならない。
 
-        let head = Node {
-            next: Option<ptr<Node>>::None,
-            payload: u8(1)
-        };
-
-        let old_none = loan_write(head@next) { |w|
-            replace(w, Option<ptr<Node>>::Some(tail))
-        };
-
-        let observed = head@next;
-        match observed {
-            None => { unit },
-            Some(q) => {
-                loan_read(life) { |stable|
-                    let access = ref_from_ptr(read, q, stable);
-                    unit
-                }
-            },
-        };
-
-        let old_some = loan_write(head@next) { |w|
-            replace(w, Option<ptr<Node>>::None)
-        };
-
-        let empty_again = loan_exclusive_read(life) { |ending|
-            destroy(tail, ending)
-        };
-        let full_raw = erase_slot<Node>(empty_again);
-        finalize_domain(life);
-        deallocate(allocation, full_raw);
-        unit
-    },
-}
-```
-
-**This is a candidate source contract, not evidence that the current production
-frontend/backend executes the witness.** The exact `H` may be renamed with
-its committed link/payload field labels without changing the semantic rule;
-the example's `Node` / `next` / `payload` are not privileged spellings.
-
-- `None` branch creates no user-owned authority, ends with`unit`.
-- `Some` is a non-Copy/non-Discardable aggregate obligation.
-  Its field whole-destructuring moves **both** claims.
-  No early return/branch exit may abandon either, the domain, or slot.
-- All operations after `Some` in the closed witness are safe deterministic
-  checked transitions with known preconditions; only allocation can fail
-  recoverably in this first gate. Later independently fallible initialization
-  or custom allocator/retry is **not** admitted.
-- `old_none`, `old_some` and copied `Option<ptr<H>>` may contain
-  persistent ptr tokens, but these are Copy/Discardable and do not themselves
-  prolong tail root lifetime. Unlink makes head link`None` before `EndRoot`.
-  Conditional`Some` occurrence Reset remains governed by §26.
-- The order destroy → erase_slot → finalize_domain → matching deallocate
-  leaves no live typed occupancy/slot/Storage/Allocation/domain responsibility.
-  Same-address fresh reuse never makes an old`ptr<H>` current.
-
-#### Falsifiable later-P obligations (NOT authorized here)
-
-Positive native observer must record a real target/native allocator event
-(not lexical substitution), actual typed H occupying that allocated region,
-the same H address stored as the lexical head link and safely reloaned
-**before EndRoot**, actual unlink, root lifetime end,
-exactly one same-backing matching deallocation, and no observer cleanup.
-This source/checked artifact must be the authority for native behavior,
-not source-text parse, C policy or host-seeded tokens.
-
-Required negative/control matrix, with checker rejection where the selected
-source profile can express the case:
-
-| Input/control | Required evidence |
-| --- | --- |
-| `None` on failing allocation | branch consumes no responsibility; no hidden allocation leak/trap |
-| `Some` bundle dropped, `Some(_)`, missing raw/allocation/domain/slot cleanup | non-Discardable rejection |
-| live `ref<read,H>` at `destroy` or live ordinary`life` loan | exclusive ending authority unavailable, reject |
-| stale `tail` ptr reloan after `destroy`, after deallocate, or fresh same address | liveness/provenance check reject |
-| second destroy/finalize/deallocate | non-Copy consumed/root ended, reject |
-| `into_slot` with wrong size/alignment or live occupancy | reject, no forged/partial occupancy |
-| wrong BackingRegion / non-full Storage with`deallocate` | reject if provably wrong; unproved matching cannot be accepted as safe |
-| `deallocate` with live root, slot or raw fragment | full raw occupancy unavailable, reject |
-| `head@payload`, ptr/ref-base `@field`, general/unbounded additional heap node | Draft17.24 one-root source baselineではoutside; Draft17.26は上記の静的second same-H allocation **だけ**を別途admit。payload/ptr-fieldやunbounded/third allocationは依然outside |
-| still-linked head ptr at tail EndRoot | ptr is nonblocking; unlink is product witness obligation, **not** invented lifetime-safety error |
-| arbitrary `Result` / general `Layout<T>`, external allocator, FFI | separate source decision remains Deferred |
-| allocation internal failure with partial resource | no partially published authority or raw claim; atomic `None` contract |
-| positive that only a host hook allocates/frees | anti-gaming FAIL, not evidence of NewLang source responsibility |
-
-Draft17.24's one-root source profile **did not license multiple live allocated
-nodes**. Draft17.26 above admits **only** a separately specified finite
-two-trial/same-H/nested-match, maximum two simultaneous allocated root
-composition. This does **not** license arbitrary/more live roots, a
-general allocator, pointer ownership policy, detach, traversal,
-recursive deletion, concurrency, general pointer arithmetic,
-C ABI/FFI or cJSON.
-If implementation later proves this closed mapping requires changing
-BackingRegion disjointness, occupancy conservation, ptr incarnation,
-domain ending, full-range deallocation or hidden dependencies, this candidate
-must be returned to independent M/Coordination rather than weakened.
-
-### Draft 17.26 closed nested two-allocation H source profile
-
-This **source-only cardinality/lexical nesting extension** admits one complete
-`fn main() -> unit` using **two and only two distinct syntactic
-`try_allocate_one<H>()` sites**, the second under the first
-`Some` arm. Both invoke the *same* already registered closed builtin for the
-*same completed nominal H*. All existing §§3.1–3.4,10–14,16.1/16.3,17.1,19.1,
-26 and 27 rules are reused unchanged. No general factory, new pattern/tuple,
-generic allocator, destructor, loop or implicit placement operation.
-
-- Each success creates one **fresh** `BackingRegion` `R`,
-  `Allocation(R)`, exactly matching full-range `Storage(R)`, and after
-  `into_slot<H>` / `lifetime_domain()` / `initialize` a **fresh**
-  typed root incarnation `O` and governing `D`. Two overlapping
-  successes satisfy `R_h != R_t`, `O_h != O_t`, `D_h != D_t`,
-  disjoint live abstract backing bytes and no cross-owner substitution.
-  Numeric temporary IDs from different conditional worlds are not
-  identity equalities; preserve origin/path/world qualification.
-- The outer `Some(head_bundle)` destructures `OneBacking` into unique
-  `Allocation_h` and full raw_h. Moving the `allocation` binding to
-  `allocation_h` keeps the original owner available in the nested branches,
-  while a nested `Some(tail_bundle)` may bind the same exact
-  `OneBacking { allocation, raw }` field-name shorthand in a **new lexical
-  scope**, then move to `allocation_t`.
-  Each owner/slot/domain is consumed **exactly once in every normal arm in
-  which that owner exists**. A branch that leaves a non-Discardable owner
-  live/unused at scope exit is invalid; if outer non-Copy availability
-  differs across join edges, §27.3 rejects the join.
-- Both `None` cases are **failure-atomic**: first None creates neither R;
-  second None creates no tail grant while head's `Allocation_h`,
-  governed live root, and D_h remain available for explicit cleanup.
-  A failing allocation may not silently consume any preexisting head owner.
-- Head's `ptr_h` is reacquired under `loan_read(life_h)` using
-  `ref_from_ptr(write,ptr_h,stable_h)`, then committed `w@next`
-  `ref<write,Option<ptr<H>>>` through §17.1 exact ProjectionId.
-  `replace` maps to `Change(L_h)` and conditional `Reset`.
-  Link Copy `read(r@next)` keeps value/provenance/dependencies; its
-  `Some(q)` is a `ptr<H>`, not a tail claim.
-  `ref_from_ptr(read,q,stable_t)` MUST be nested in an
-  ordinary `loan_read(life_t)` with matching D_t, never D_h.
-  Pointer read/write/provenance/current-incarnation rules are unmodified.
-- No root or independent fixed-child lifetime is ended by field write/unlink.
-  All projected and root/tail refs end before their corresponding
-  exclusive D loan. After `Some -> None`, the tail root is still live.
-  Explicit matching `destroy` / `erase_slot` / `finalize_domain` /
-  `deallocate` is required separately for each live root.
-  Old ptr tokens can dangle after EndRoot but cannot become safely reloaned.
-
-#### Complete three-path admitted-source candidate
-
-```newlang
-struct Node { next: Option<ptr<Node>>, payload: u8, }
-
-fn main() -> unit {
-    match try_allocate_one<Node>() {
-        None => { unit },
-        Some(head_bundle) => {
-            let OneBacking { allocation, raw } = head_bundle;
-            let allocation_h = allocation;
-            let vacant_h = into_slot<Node>(raw);
-            let life_h = lifetime_domain();
-            let ptr_h = loan_read(life_h) { |stable_h|
-                initialize(
-                    vacant_h,
-                    Node { next: Option<ptr<Node>>::None, payload: u8(1) },
-                    stable_h
-                )
-            };
-
-            match try_allocate_one<Node>() {
-                None => {
-                    let empty_h = loan_exclusive_read(life_h) { |ending_h|
-                        destroy(ptr_h, ending_h)
-                    };
-                    let full_h = erase_slot<Node>(empty_h);
-                    finalize_domain(life_h);
-                    deallocate(allocation_h, full_h);
-                    unit
-                },
-                Some(tail_bundle) => {
-                    let OneBacking { allocation, raw } = tail_bundle;
-                    let allocation_t = allocation;
-                    let vacant_t = into_slot<Node>(raw);
-                    let life_t = lifetime_domain();
-                    let ptr_t = loan_read(life_t) { |stable_t|
-                        initialize(
-                            vacant_t,
-                            Node { next: Option<ptr<Node>>::None, payload: u8(2) },
-                            stable_t
-                        )
-                    };
-
-                    let old_none = loan_read(life_h) { |stable_h|
-                        let head_w = ref_from_ptr(write, ptr_h, stable_h);
-                        replace(head_w@next, Option<ptr<Node>>::Some(ptr_t))
-                    };
-                    let observed = loan_read(life_h) { |stable_h|
-                        let head_r = ref_from_ptr(read, ptr_h, stable_h);
-                        read(head_r@next)
-                    };
-                    match observed {
-                        None => { unit },
-                        Some(q) => {
-                            loan_read(life_t) { |stable_t|
-                                let tail_r = ref_from_ptr(read, q, stable_t);
-                                unit
-                            }
-                        },
-                    };
-                    let old_some = loan_read(life_h) { |stable_h|
-                        let head_w2 = ref_from_ptr(write, ptr_h, stable_h);
-                        replace(head_w2@next, Option<ptr<Node>>::None)
-                    };
-
-                    let empty_t = loan_exclusive_read(life_t) { |ending_t|
-                        destroy(ptr_t, ending_t)
-                    };
-                    let full_t = erase_slot<Node>(empty_t);
-                    finalize_domain(life_t);
-                    deallocate(allocation_t, full_t);
-
-                    let empty_h = loan_exclusive_read(life_h) { |ending_h|
-                        destroy(ptr_h, ending_h)
-                    };
-                    let full_h = erase_slot<Node>(empty_h);
-                    finalize_domain(life_h);
-                    deallocate(allocation_h, full_h);
-                    unit
-                },
-            }
-        },
-    }
-}
-```
-
-This is a **newly proposed spec-source witness, NOT current
-production/native execution evidence**. Its `Option<OneBacking>`
-consuming match returns unit on every normal edge; both nested
-arms consume first-success responsibility, and the second Some
-also consumes second-success responsibility. The same nominal H
-is used twice, without register/completion duplication.
-The only change from Draft17.25 is bounded second-allocation
-**source eligibility**.
-
-#### Future falsification/control matrix — NOT test/CI implementation
-
-| Case | Normative/source expectation or future evidence |
-| --- | --- |
-| first `None` | no second allocation/typed roots/domain/free |
-| second `None` | one first-root EndRoot, one exactly matched free, no tail owner |
-| both `Some` | two disjoint simultaneous R/D/root identities, heap head link holds actual heap-tail ptr; two matched frees |
-| duplicate, omit or cross-use A_h/A_t/Storage | nonCopy availability / full-range / BackingRegion mismatch reject |
-| use wrong D_h for tail reloan/destroy | same-governing-domain rule reject |
-| first-None path fabricates head claims | reject, no success grant |
-| one normal nested branch consumes head owner, other does not | §27.3 outer availability join mismatch reject |
-| read-only head ref used for write | §11 mode amplification reject |
-| head link Copy treated as tail owner/deref | invalid authority; ptr token alone carries no release or safe ref |
-| live ref at EndRoot; stale q reloan after tail EndRoot | scope/ending or §10.1 current-liveness violation reject |
-| `Some -> None` link write | root/field incarnation preserved, conditional occurrence Reset and Change(L_h), no tail EndRoot |
-| accidentally equal numeric IDs across nested worlds | no equality proof; preserve world-qualified semantic identities |
-| two-H source accepted by future checker but backend unsupported | implementation coverage limitation, not new core law |
-| arbitrary third heap root/unbounded allocations | outside this bounded source profile, not generally an unsafe language operation |
-| observer injects authority or repairs native link | anti-gaming FAIL; only checked source-backed runtime work counts |
-
-Separate actual-source negative diagnostics from checked-only/programmatic
-identity attacks and generated-C corruption controls.
-No frozen cJSON/preregistration/oracle change or next-track start.
+旧互換 source の構築位置、貸出・失敗辺・終了の詳細は固定選択に従う。成功・失敗の旧用例と予定した検証は参照先で確認できる。 [一回確保の source と対照](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L429-L559) · [二回確保の固定 source](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L561-L717)
 
 ## 3.2a exact-layout root の ordinary source
 
@@ -1444,9 +1162,9 @@ alignment
 
 を表すためのcore quantity typeである。
 
-`bool`, `byte`, `char` はこれらの数値型と別型とする。
+`bool` と `byte` はこれらの数値型と別型とする。`char` は別型として区別し、値域・構築・対象 layout の公開 source は Deferred とする。
 
-## 5.1a `byte` = ordinary raw representation octet scalar
+## 5.1a バイト表現を表す `byte`
 
 `byte` は integer family とは別のsemantic scalar typeであり、v0では:
 
@@ -1490,7 +1208,7 @@ raw representation stateから`byte` valueを得る条件は§24で定義する�
 結果がその型の表現可能範囲に入ることを precondition とする。
 
 precondition をコンパイラが証明できなければ compile error。
-programmer が保証できる場合は `unchecked` を使用できる。
+author が証明責務を引き受ける場合も §8.2 に従う。数値規則から新しい `unchecked` の source 形は生じない。
 
 `usize` は v0 で少なくとも:
 
@@ -1571,11 +1289,7 @@ b != 0
 
 ## 5.5 shift
 
-v0 の shift は `uN` のみに提供する。
-
-- `uN << n`: high bits discard
-- `uN >> n`: zero fill
-- precondition: `n < N`
+v0 の shift は左引数が `uN`、右引数 `n` が `usize` の `<<` と `>>` に限り、結果は同じ `uN` とする。`n < N` を確認する。`<<` は上位桁を捨て、`>>` は上位桁をゼロで埋める。右引数は shift の回数であり、被演算子の型の値へ暗黙変換しない。
 
 signed shift は v0 では提供しない。
 
@@ -1621,9 +1335,7 @@ let b2 = byte(n)
 reinterpret_bits<T>(x)
 ```
 
-は same-width integer 間の bit pattern reinterpretation に限定する。
-
-v0 では general transmute として使用しない。
+は同幅整数のビット列再解釈を表す概念記法。v0 での公開 source は Deferred とする。§5.6 の値を保つ変換に再解釈を含めない。
 
 ---
 
@@ -1640,7 +1352,7 @@ usize(3)
 m32(10)
 ```
 
-literal は数学的整数として解釈し、target type range に対して range-check する。
+整数 literal は解決した整数型を指定した形で用い、明示した数を数学的整数として対象型の範囲と照合する。Array の型引数の定数は通常の値式としての bare literal ではない。literal・値変換・普通の呼出しは既に選択した字句 lookup と各引数形に従う。型・値域の失敗で別の構築や呼出しへ読み替えない。
 
 wrap / saturate / modulo は行わない。
 
@@ -1726,11 +1438,11 @@ Debug build がすべての UB を検出することは保証しない。
 
 Release build では check を省略でき、compiler は precondition 成立を optimization に利用してよい。
 
-### Draft 17.38 C832 — one contextual H read-root unchecked source (CURRENT_SPEC選択時の限定SOURCE採用)
+### C832 の H read-root に限る contextual unchecked
 
 既にsource-admittedなexact completed allocated H rootの
 `ref_from_ptr(read,p,stable)` operationに限り、次の一つの
-**operation-local contextual** source formを、CURRENT_SPECが本Draftを選択したbranchに限って認める。
+この操作に限る contextual source form として認める。
 
 ~~~text
 operation_local_unchecked_h_read_root :=
@@ -1782,7 +1494,7 @@ obligationを消してordinary safe provenanceとして洗い替えてはなら�
 現在のchecker/owned/validator/C17がこれを正当に表せないなら
 実装はfail closedし、別途source/TCB reviewへ戻す。
 §20.3/.4のrequires body/ordinary safe API責任は不変。
-本節はCURRENT_SPECが本Draftを選択したbranchに限るSOURCE文法であり、
+本節は選択済みの H read-root に限る source 文法であり、
 true-but-unproved sourceの実CHECK/native成功や一般soundnessを宣言しない。
 
 ## 8.3 total checked API
@@ -1932,14 +1644,14 @@ unchecked ref_from_ptr(p, stable)
 
 上記の二引数形は、programmer-visible `LifetimeDomain` を用いる場合の代表形である。
 
-**Draft 17.38 C832 contextual H read-root source (CURRENT_SPEC選択時の限定SOURCE):**
+**C832 で採用した H read-root の限定 source**
 前記`unchecked ref_from_ptr(p, stable)` はstabilityが必須であることを
 示した**概念例**であり、selected H sourceでの新しい
 二引数`ref_from_ptr` overload/source productionを作らない。
 modeを明示するactual H read-root sourceは従来どおり
 `ref_from_ptr(read, p, stable)`であり、これを単一operation-localに
 author-qualifiedとする構文だけを§8.2に
-`unchecked ref_from_ptr(read, p, stable)`として、CURRENT_SPECが本Draftを選択したbranchに限って認める。
+`unchecked ref_from_ptr(read, p, stable)` として、§8.2 の既選択位置に限り認める。
 一般`ref_from_ptr(write,...)`へのunchecked拡張、stable省略、
 未発行`ptr/Domain/owner`の生成を認めない。
 target current lifetime/provenanceと本物のgoverning Dの関係を
@@ -1947,7 +1659,7 @@ compilerが証明できず実際に真なら、その**局所preconditionの証�
 authorが引き受けられる。ただし実在のcorrect-D stability loanと
 scope/permission/original ownerの必要条件は残り、author-assumed factを
 machine-proved factとして無印の公開証拠へ流してはならない。
-本Draftがreview済みmergeでprotected mainのCURRENT_SPECに選択されるまでは、この限定SOURCE規則は未採用である。
+この限定 source の採用経緯は [C832 の採用記録](https://github.com/wakairo/NewLang_Compiler/issues/1407#issuecomment-6870140584) にある。
 
 対象が§13.7のcompiler-managed implicit local governing identityに属することをcompilerが証明できる場合は、
 そのlocalのimplicit lifetime-stability loanを、同じ意味の **hidden stability evidence** として用いてよい。
@@ -2160,7 +1872,7 @@ P ends
 
 従って:
 
-> **write authority may change dependent subobject state, but does not end the enclosing lifetime root.**
+> **write authority で従属する subobject の状態を変えても、親の lifetime root は終了しない。**
 
 とする。
 
@@ -4184,11 +3896,11 @@ let Pair { a, b } = pair;
 
 これはtuple patternではなくnominal aggregateのfield-name based whole-value destructuringである。
 
-Draft17.45のCURRENT_SPEC選択時に限り、§21.4aの明示的なapplied nominal typeを用いる限定whole-value bindingも許可する。上記一般whole-value規則は維持し、任意のtype applicationや他のpatternを本節だけでadmitしない。
+§21.4aの明示的なapplied nominal typeを用いる限定whole-value bindingも許可する。上記一般whole-value規則は維持し、任意のtype applicationや他のpatternを本節だけでadmitしない。
 
-Draft17.46のCURRENT_SPEC選択時には、同じwhole-value binding規則を§21.4bが追加する具象型にも適用する。新しいpattern grammarや一般source拡張は行わない。
+同じwhole-value binding規則を§21.4bが追加する具象型にも適用する。新しいpattern grammarや一般source拡張は行わない。
 
-In the ordinary product category of §16.4, the same whole-value rule also allows an eligible plain or explicitly applied nominal pattern over its exactly typed RHS. The earlier closed envelopes still apply to their separate profiles.
+§16.4 の普通の積では、厳密に型が一致する右辺に適格な名義型又は明示適用型の全体パターンを使える。以前の限定経路にはそれぞれの適格性を適用する。
 
 `pair` が non-Copy ならこの destructuring は `pair` 全体を consume し、
 fresh bindings `a`, `b` を生成する。
@@ -4286,9 +3998,9 @@ field_init     := field_name ':' expression
 - constructionはcomplete semantic aggregate valueを一度に成立させ、target storage上のpartially-live aggregateを公開しない。
 - aggregate declaration syntax、field shorthand construction、functional updateはこのclosed formに含めない。
 
-Draft17.45のCURRENT_SPEC選択時に限り、§21.4aで選択するexplicit applied nominal constructionにも同じwhole-value規則を適用する。他の型適用、構築や宣言sourceの一般化はこの例外に含めない。
+§21.4aで選択するexplicit applied nominal constructionにも同じwhole-value規則を適用する。他の型適用、構築や宣言sourceの一般化はこの例外に含めない。
 
-In the ordinary product category of §16.4, apply these complete named construction rules to eligible plain or explicitly applied nominal products in their specified expression positions.
+§16.4 の普通の積では、同節が選んだ式の位置で適格な名義型又は明示適用型に、名付き全体構築の規則を適用する。
 
 例:
 
@@ -4361,11 +4073,11 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 同じ unit の recursive product・Copy product・ordinary function の混在は §16.3.6 に従う。以前に選んだ H+T の source も引き続き適格であり、二つの実 original の型・field・場所を別々に解決する。H と T の綴りや declaration order はその証明にならない。
 
-## 16.4 Draft17.47 — ordinary by-value Copy nominal products
+<a id="164-draft1747--ordinary-by-value-copy-nominal-products"></a>
 
-**Status and precedence.** This subsection takes effect after independent review and protected-main selection of Draft17.47. It provides the ordinary product source category defined below. Where this category applies, it replaces the ordinary-only one-leading-declaration/two-`u8` limits of §17.1 and the use-context limits of §§21.4a–b for the specified positions. The earlier forms remain valid under their applicable rules. §16.3 governs the selected recursive products and the explicit authority-bearing products as separate source categories. Mixing these categories in a unit retains each category's member, property and effect rules. A failed ordinary eligibility check cannot reinterpret a source as an alternative privileged operation.
+## 16.4 普通の Copy 名義積の値渡し
 
-### Product declarations, completion and eligible members
+### 宣言・完結と適格な型
 
 ```text
 ordinary_product_decl :=
@@ -4374,85 +4086,30 @@ ordinary_product_decl :=
 member_decl := field_name ':' member_type
 ```
 
-A product declaration has one or more distinctly named fixed fields. Field labels use the existing field-name convention, which permits ordinary-reserved spellings as labels where the base field grammar does. A whole-pattern shorthand would introduce an ordinary local with that spelling and must pass §16.1's distinct binding-name check. An ordinary product source unit can contain any finite number of such declarations and ordinary non-generic functions, including functions before, between or after the plain product declarations. The unit may also contain the existing single family declaration of §§21.4a–b with its existing schema and type-argument source eligibility. If the unit contains ordinary `main`, its optional family declaration precedes the body of `main` in the same physical input. A unit without `main` may be admitted and checked under this category when it otherwise satisfies its rules. This category uses §28's one semantic compilation unit, ordinary lexical namespace and declaration identities. Executable entry validation and the original closed §§21.4a–b profile retain their existing entry-point requirements.
+固定フィールドを一つ以上、重複しないラベルで宣言する。ラベルの規則は従来どおり。全体パターンの省略形で同じ綴りの局所束縛を作るときは、§16.1 の束縛名の規則も満たす。単位には、適格な普通の積と non-generic 関数を任意の有限個置ける。積と関数の宣言順は問わない。§§21.4a–b の適格な family 宣言を一つ含められる。普通の `main` のある単位では、その family は同じ物理入力で `main` の本体より前に宣言する。適格な単位は `main` を持たなくても検査できる。実行 entry と §§21.4a–b の旧限定経路は従来の entry 条件を保つ。
 
-Collect the relevant names and check collisions in the shared unit before resolving product fields and function signatures. Ordinary product definitions and used concrete family instances must be semantically complete before checking signatures and independently checking function bodies. A member name may resolve to a later product declaration of the same unit. Resolve field types in the declaration's type context, without consulting actual values. The by-value product dependency graph must be finite and acyclic. An unresolved type, illegal or duplicate ordinary declaration, duplicate field label, invalid type application, cyclic by-value containment, or inconsistent or incomplete definition is an error even without a value use. Commit each coherent field set and its types exactly once. If checks or resources fail during registration, the unit publishes neither an incomplete definition nor partial type, function or issued-value state. This category defines no source-visible forward declaration.
+§28 の同じ意味的単位に関連する名を集め、重複を検査してからフィールド型と関数署名を解決する。同じ単位の後方の宣言を参照できる。フィールド型は宣言の型環境で解決する。値渡しの内包関係は有限で閉路がなく、積の定義と使う具象 family は、署名と各本体の独立検査に先立ち完結している必要がある。未使用でも、不正な型適用、未解決名、重複宣言・ラベル、閉路、不完全な定義を拒否する。整合した型とフィールドは一度だけ登録する。失敗時は部分的な型、関数、発行済み値を公開しない。前方宣言構文は要らない。
 
-An eligible member type is either an ordinary, already source-admitted storable value scalar of the signed, unsigned, modular, `usize`, `bool`, `byte`, `char` or `unit` categories, or an eligible completed product. The scalar's own exact type and target constraints apply. A product within this category may be plain or an explicit concrete instance of the existing family schema. Check the family definition even if no instance is used. For each concrete instance resolve every actual type argument under §§21.4a–b, substitute the actual type into the registered field types, and validate the concrete members and layout by the same rule. An instance is identified by the declaration and ordered resolved arguments. Equal scalar widths, layouts, labels or representations never identify distinct nominal declarations or distinct resolved arguments.
+フィールドには、既に source に適格な storable scalar（signed、unsigned、modular、`usize`、`bool`、`byte`、`char`、`unit`）か、適格で完結した普通の積を使う。積は具体的な普通の積又は既存 family の明示適用である。family は未使用でも定義を検査し、具象化では §§21.4a–b の実引数を登録済みフィールド型に代入して、各型と target layout を確かめる。宣言と順序付き実型引数が型を識別する。記憶表現や等しい値から型を同一視しない。積と構成要素は §§4.2、4.5–8、21、23 の Sized・Copy を満たす。Copy は Discardable を含み、適用される名義型の強い制約を保つ。無制約の Sized 仮引数の Copy を仮定しない。フィールドは実型と宣言 index で識別する。
 
-The resulting complete product and all its constituents must be Sized and Copy under §§4.2, 4.5–8, 21.1–4 and 23. Copy implies Discardable. An already applicable stronger nominal property restriction continues to apply. This rule introduces no property declaration syntax, positive Copy override, new family schema or argument category, inference, constraint, or assumption that an unconstrained Sized formal is Copy. Field count, label spelling, member width, function placement and example shape are not additional eligibility predicates. A field's semantic identity is the exact nominal type plus its declaration index, established during completion. The declaration-indexed member types are the inputs to checked layout, with the implementation's private order and mapping governed by §23.
+### source と値の操作
 
-### Ordinary source positions and value operations
+適格な普通の積又は明示適用 `F<A>` は、別の普通の積のフィールド、名付き全体構築・全体パターン、普通の non-generic 関数の値渡し引数・戻り値に使える。各 initializer は、その source 位置で独立に適格な式であり、対応する実フィールド型と厳密に一致する必要がある。この source 位置では、§§21.4a–b の旧限定経路の `main` 内・元配置数・初期化子・パターンの制約や、§17.1 の旧一宣言・二つの `u8` の制限に本節が優先する。既存の family と型引数、局所型注釈、数値変換、関連名の登録規則はそれぞれの選択に従う。
 
-An eligible plain type or an explicit eligible application `F<A>` can occur as a member type in a plain product, as the type of a named aggregate construction or whole-value pattern, or as an exact by-value parameter or result of an ordinary non-generic function. The existing generic-family definition and type-argument rules still govern `F<A>`.
+- §16.2 の全体構築は全ラベルを一度ずつ指定し、初期化子を記述順に一度ずつ評価する。値を名前で実フィールドへ対応づけ、完結した値を作る。
+- §16.1 の全体パターンは厳密に同じ名義型の右辺を一度評価し、通常の Copy を行う。全ラベルを一度ずつ指定し、新しい束縛をまとめて登録する。
+- 生きていて Available な局所束縛又は値渡しの仮引数 `local` では、`local@field` で実子の現在の package を Copy できる。`loan_write(local@field) { |w| … }` は、元の配置、実子、incarnation、現在値、権限、依存を確認して、字句 scope 内に非排他的な write ref を作る。合法な `replace` は実旧値を返し、固定 incarnation と影響のない sibling を保ち、子と親の現在値を更新する。子の値を先に局所へ Copy 又は全体分解してから、その局所を投影できる。連鎖投影や任意の式、ref 又は ptr を基にする新しい投影は加えない。
+- Copy は元の値の可用性と依存を保つ。新しい配置の root と子は新しい incarnation を持つ。型、値、layout が同じでも元の配置の権限は得られない。
 
-Within this source unit an eligible constructor or whole pattern is available in each otherwise eligible ordinary expression or binding context. The old §21.4a–b restrictions to the main lexical scope, one/two original constructions, one whole pattern with a simple local RHS, and profile-specific initializer forms do not constrain these eligible ordinary contexts. An initializer still has to be an independently admitted expression with exactly the resolved field type, including any producer's own lexical and operation rules. This clause does not authorize new numeric/byte conversions or inference, ordinary local type annotations not otherwise admitted, associated registration or generic calls.
+### 直接呼出し・対象・証拠
 
-- Use the complete named constructor under §16.2, with each declared label exactly once. Evaluate initializers once each in written left-to-right order. Associate their values with the resolved fields by label. The result is a complete semantic value.
-- Use the exact whole pattern under §16.1, with each declared label exactly once and an exactly matching nominal RHS. Evaluate the RHS once and apply ordinary Copy. Each shorthand creates a fresh ordinary binding under the existing name rules. Install all bindings together.
-- In an otherwise legal current, available, in-scope lexical binding or by-value formal `local`, including an applied product local or formal, `local@field` reads a Copy of that exact declared child's actual current package. Under the existing lexical-loan rules, `loan_write(local@field){|w| … }` provides scoped ordinary nonexclusive write access to that child. The operation uses the original placement and actual fixed child projection, incarnation, currentness, permissions and dependencies under §§11–14 and 17. A legal `replace` returns the actual displaced package, updates affected child and ancestor current facts, and preserves the fixed incarnations and unaffected sibling facts under §17.4. A nested member value can first be copied or extracted by a whole pattern into a lexical binding for a later direct projection. This clause adds neither a chained projection nor an arbitrary-expression, ref-base or ptr-base projection.
-- Copy preserves the source's availability and applicable dependencies. A copied value in a new placement has its own root and dependent fixed child incarnations. Neither a nominal identity, a typed value nor a layout fact supplies the source placement's authority to the new placement.
+§§13.5c、18、19 の選択済み直接呼出しに適用する。適格な値渡し位置に任意個の厳密な積型を置ける。戻り値にも適格な積を選べる。他の位置と権限を運ぶ値との合成は既存の各規則による。実引数を記述順に一度ずつ評価し、実型に一致する仮引数に Copy を新しい局所として渡す。正常な末尾値と `return` は厳密な結果型を満たす。呼出し元の元値は Available のままであり、各呼出しには実 activation と配置がある。使用されない本体も型付きの記号的仮引数で独立に検査する。実呼出しでは、実 package・依存、仮引数、効果、結果、各出口の状態を対応づける。Copy の子の書換えで元の値は変わらない。貸出や返却は依存の検査を省けない。
 
-### Ordinary by-value calls and results
+実 target と宣言 index のある実構成要素から、有効な size、alignment、範囲、非重複とフィールドの対応を求める。§23 は検証された対応表の下で実装による記憶順の選択を許す。padding は意味値の一部ではない。直接 C17 では、`usize` を担う `size_t` などについて実 target の範囲・size・alignment を確認し、実フィールドとコンテナの配置を確認する。仮定が欠ける又は矛盾する場合は checked output を発行しない。これらは対象側の条件であり、公開 offset、記憶順、ABI、FFI の選択は行わない。
 
-Apply §§13.5c, 18 and 19 to an otherwise eligible ordinary known direct call. Any number of exact product formals may occur at any position among otherwise eligible by-value formals. An eligible product may be its exact result type independently of the formals. Other signature positions remain governed by their already selected rules. This clause does not select a new composition with an authority-bearing route. Evaluate actual expressions once each in written left-to-right order. Match the actual's nominal type to its formal position and bind the actual Copy as a fresh callee local with its own fixed child identities. Match each normal tail value or explicit `return expr;` to the exact result type using ordinary value-use. The caller's original remains Available. Distinct invocations and repeated uses of the same value have their own genuine activation and placement.
+checked artifact の証拠では、単位、型、実フィールド、実 source の値、元の配置と子、初期化と呼出し順、仮引数・結果、scope と効果を、同じ issuer と world に対応づける。既往の rollback を保ち、未検証の source／backend 対応を、実際の規則違反と区別する。§16.3 の再帰積・実権限を運ぶ積とは、同じ単位でも各カテゴリの意味と適格性を保つ。失敗した普通の構築を別の特権操作へ読むことはできない。新しい Array／sum／pointer／ref／span、住所 token、affine member、generic call、部分 move、field-by-field 初期化や別コンパイルの source はこの選択から生じない。
 
-Check every definition independently using typed symbolic formals with unknown packages where required, including unused functions. At each call relate the actual packages and dependencies to the corresponding formals, the checked body effects, and its actual result and post-state. A change to a copied formal's child affects that copy and its dependent facts. The caller's original and other unaffected state keep their actual packages. Existing checks for all exit paths, closed scopes, applicable dependencies and unresolved state still apply. A call, a local write loan and a return cannot launder scope or dependency. This reuse of ordinary calling rules adds no control-flow construct, alias rule or recursion policy.
-
-### Target, evidence and boundary
-
-Require a complete, coherent storable layout for the actual target. Derive size, alignment, range and non-overlap obligations from the resolved, declaration-indexed constituents and the chosen aggregate placement. §23 allows a private representation with a verified mapping, including a physical field order different from the declared field order. Padding is outside the semantic value. A direct C17 implementation must bind its assumptions to the emitted configuration, check the actual scalar carrier facts including the range, size and alignment of `size_t` when it represents `usize`, and verify the aggregate size/alignment and field correspondence. A value range or an unrelated host fact is insufficient to establish target alignment. Missing or inconsistent facts prevent checked output. These are target-private checks and confer no source-visible offsets, representation query, fixed memory order, stable ABI or FFI contract.
-
-A downstream checked artifact must authenticate the unit/type/field, source value, original place/incarnation and child, ordered initializer and call actual, formal, result, scope and relevant effect in the correct issuer and world. Use the existing source-issued relations and preserve their failure and rollback rules. Layout equality, numerical identifier reuse, equal values and an emitted C declaration do not establish these relations. Reject an actual violation, and refuse checked output when required proof or target facts cannot be established. A compiler may report an unsupported source-implementation or backend path separately from a source-law rejection.
-
-This ordinary category does not admit any new Array/sum, recursive H, ptr/ref/span, address-token, or affine-authority member or source composition. Existing lifetimes, loans, nonescape rules and issuer requirements carry forward. Generic functions, new generic type applications beyond the existing family and arguments, partial moves, field-by-field initialization, separate compilation, new representation or ownership authority and unrelated source profiles are outside this change.
-
-### Representative source and refusals
-
-The following is a prediction under §16.4 for a target that can represent the literals. The field counts, labels, widths, positions and literal values illustrate the rule.
-
-```newlang
-struct Counter { amount: usize }
-struct Mark<A> { flag: u8, item: A }
-
-fn keep(report: Report) -> Report {
-    report
-}
-
-fn relay(record: Report, choice: Mark<usize>, accept: bool) -> Envelope {
-    let incoming = choice@item;
-    let previous = loan_write(record@total) { |w| replace(w, incoming) };
-    let old_choice = loan_write(choice@item) { |w| replace(w, previous) };
-    let reused = choice@item;
-    return Envelope {
-        code: Counter { amount: reused },
-        packet: choice,
-        data: Report { valid: accept, total: record@total, tag: record@tag }
-    };
-}
-
-struct Report { tag: u8, total: usize, valid: bool }
-struct Envelope { data: Report, packet: Mark<usize>, code: Counter }
-
-fn main() -> unit {
-    let low = usize(1);
-    let high = usize(2);
-    let accept = low < high;
-    let report = Report { valid: accept, total: usize(513), tag: u8(201) };
-    let input = Mark<usize> { item: usize(759), flag: u8(19) };
-    let result = relay(keep(report), input, accept);
-    let Envelope { packet, code, data } = result;
-    let Mark<usize> { item, flag } = packet;
-    let caller_total = report@total;
-    let caller_item = input@item;
-    unit
-}
-```
-
-The first field replacement returns 513 and the second returns 759. The result retains the updated `data.total` of 759, `packet.item` and `code.amount` of 513, and the exact untouched flags and tag. The caller's `report.total` and `input.item` stay 513 and 759. The exact whole binding copies the result, with fresh bindings. These expected values do not establish runtime execution.
-
-Empty products, duplicate fields, missing/unknown/duplicate initializers or whole-pattern labels, unresolved member types and unused direct or indirect by-value cycles reject. A different same-layout nominal, or `Mark<byte>` where an exact `Mark<u8>` is required, rejects as a type mismatch. An unadmitted argument, an authority-bearing member, or a chained projection is outside this source category. Returning a loan or using a stale child, wrong field index, foreign original or expired scope cannot yield checked evidence. Resource or target-binding failure cannot leave a partially registered unit or a successful checked output. Compiler SOURCE, CHECK, owned validation, C17 and native execution for this candidate are **NOT_RUN** in this source decision. Independent verification of the exact Draft and implementation requires separate evidence.
-
+[固定した正負と実値の期待](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L4410-L4454)
 
 ---
 
@@ -4954,7 +4611,7 @@ ordinary function declarationは§28.2のsingle ordinary lexical namespaceに属
 implementationは一つまたは複数のphysical source inputからtop-level ordinary function declarationsを収集してよい。
 semantic unitへの所属とvisibilityは§28に従う。
 
-Within the ordinary product source category, §16.4 supplies the exact by-value parameter/result type positions for eligible plain or concrete applied products. Existing ordinary evaluation, fresh formal and scope/exit semantics apply.
+普通の積では、適格な名義型・明示適用型を値渡しの引数・結果の型に使える位置を §16.4 で定める。普通の評価、新しい仮引数束縛、scope と退出の規則を適用する。
 
 §26.1 で選ぶ concrete closed sum は同節に従い、この ordinary function の by-value parameter と result に使える。既存の評価順、formal、通常の scope と退出の規則を適用する。
 
@@ -5539,6 +5196,8 @@ loan は lexical block を一度評価する primitive とする。
 
 # 20. requires function
 
+追加の caller obligation を扱う意味条件を示す。一般の `requires fn` 宣言や呼出しの公開 source は Deferred。ordinary safe API の責任と、§8.2 で選択済みの操作の局所条件は適用する。
+
 ## 20.1 定義
 
 `requires fn` は、ordinary type checking / value semantics だけでは表現されない追加の caller obligation を持つ function である。
@@ -5638,15 +5297,11 @@ generic body は definition-time に可能な限り type-check する。
 
 を definition-time に検査する。
 
-## 21.4a Draft17.45 — first explicit nominal-family construction and whole-value use
+<a id="214a-draft1745--first-explicit-nominal-family-construction-and-whole-value-use"></a>
 
-**Status and scope.** PROPOSED (unmerged) until independently reviewed protected-main adoption and explicit CURRENT_SPEC selection of Draft17.45. Upon selection this subsection adds the bounded source envelope below to the existing rules of §§4.6–8, 16.1–2, 18.1, 19.1, 21.1–4, 23 and 28. It does not replace the closed builtin Array/Option or previously selected non-generic, recursive H or other ordinary source profiles. The grammar, type model and first source envelope below are distinct: a limit of the initial envelope is not a general semantic restriction on nominal generics.
+## 21.4a 名義 family の明示適用と全体値
 
-Draft17.47 §16.4 provides an explicit alternative for eligible concrete instances of this family in specified ordinary product positions. The family schema and argument admission remain governed by this section and §21.4b. The closed use-context rules below govern the original profile and do not exclude the eligible §16.4 sites.
-
-### Declaration, explicit type application and definition-time checking
-
-Conceptual grammar for the new bounded source positions (existing token, lexical name, field-list and block rules apply):
+### 宣言と型の完結
 
 ```text
 generic_nominal_decl :=
@@ -5659,228 +5314,35 @@ applied_whole_binding :=
     'let' applied_nominal_type '{' field_name_list '}' '=' expression
 ```
 
-The nonempty parameter and argument lists use comma-separated names and type-denoting operands respectively; arity and source eligibility are semantic checks after recognizing a well-formed list. Retain the existing field declaration, initializer and whole-pattern list punctuation and ordinary syntax errors. In the initial envelope, there is exactly one family declaration, one formal type parameter and no recursive field path. The declaration precedes the ordinary main body in the same physical input and semantic unit. It has exactly two distinct named fields, one of the resolved core type `u8` and one of that formal parameter type, in either declaration order. Family, formal, field and local names are ordinary names, not the example spellings or privileged labels. The underlying parametric model is not tied to that field pair. A valid but wider family shape, more formals, more declarations, recursive or nested generic type forms are not selected by this first source envelope.
+非空のリストは既存の comma 区切りを用いる。個数・型・source 適格性は構文を認識した後に検査する。選択済みの family は一単位に一宣言で、Sized な型仮引数を一つ持つ。自己再帰を含まず、異なる名前の固定 `u8` フィールドと仮引数型のフィールドを一つずつ、任意の順で宣言する。既存の §28 の字句型環境に宣言 F と仮引数 P を別々に登録する。非依存フィールドは定義の環境で解決し、仮引数への参照は同じ P に結び付ける。P は宣言外へ流出しない。初期化子や最初の実引数で定義中の型は解決しない。
 
-Resolve the family declaration in the existing single semantic compilation unit and lexical namespace (§28.1–3). Do not add overloading, a module/home determined by a source file or a new reserved-name list. Register one actual semantic declaration identity F and one formal type-parameter identity P in its declaration's type scope. A use of P in a field type refers to that lexical formal, not to a second nominal declaration, value, storage location or owner. Ordinary name-admissibility and duplicate-name rules continue to apply. The formal scope does not extend into main or another declaration. Resolve non-dependent field types in the definition environment and preserve the resolved type expression, including the formal identity; do not resolve field types from concrete initializer values or the first successful instantiation. Recognize explicit application in the newly selected type-denoting construction and whole-pattern positions, not as a new arbitrary expression or generic named function call. This clause does not select applied nominal types in ordinary function parameter/result declarations, general type annotations, type aliases or other source contexts.
+使用がなくても定義の構文・型・束縛・重複・個数と、有限で非再帰の Sized 構造を検査する。仮引数が提供するのは §21.1–2 の移送・消費と記号的な size／alignment である。無制約な仮引数に Copy／Discardable、比較、serialization を仮定しない。既存の §4.7 と §21.4 の定義時検査を保ち、実引数の Copy で不正な定義を補えない。型注釈、型別名、任意の generic function call や型適用位置は本節だけでは加わらない。
 
-Validate the declaration **even if no instantiation is used**: syntactic completeness, lexical name and field-type resolution, duplicate fields, type-parameter binding and arity, and a well-formed finite nonrecursive Sized aggregate schema. Check the definition before concrete use. An unresolved field type or duplicate field is an error even if every actual use would be absent or Copy. Valid but non-selected source shapes are distinguished from invalid declarations. No instantiation-time field-name search or structural duck typing. The formal is Sized under §21.1 and admits the transfer/consume and symbolic size/alignment knowledge of §21.2. It supplies neither Copy nor Discardable, equality, ordering, serialization, nor any other capability not guaranteed by that section. No explicit constraint syntax or generic function declaration/body is added. Existing definition-time obligations of §21.4 and consuming treatment of unconstrained value-use in §4.7 remain unchanged; a concrete Copy type cannot retroactively make an invalid generic body valid.
+具体型の同一性は `(F, 順序付きの解決済み型引数)`。登録済みの型式へ実引数の型を代入して各実フィールド型を求め、§4 の性質と §23 の target layout を導出する。仮引数に対する性質は代入前の式として保つ。同じ具象型を使う別の構築で型 ID を増やさない。異なる宣言・型引数（例 `u8` と `byte`）は、幅・配置・表現・値が同じでも別の型。実型と宣言 index がフィールドを識別し、実配置・現在値・由来・Allocation・Domain は値と実権限から別に確かめる。monomorphization と物理 carrier の共有は、型と必要な検査を保存する場合に許される。構造や表現からの fallback、暗黙の数値変換、固定 ABI はない。
 
-### Canonical concrete type and layout (type-driven model)
+### 採用済みの限定 source と普通の値渡し
 
-After ordinary name resolution and exact argument arity/type validation, substitute the **resolved actual type identity** for P in the registered family field-type expressions. Conceptually:
+旧経路では、同じ物理入力と意味的単位で family を普通の非 generic なゼロ引数 `fn main() -> unit` の本体より前に宣言する。適格で未使用の family と空の unit 本体も検査する。実型引数の `u8` と `byte` に、§21.4b の `usize` を加える。§16.4 の source 位置に該当する場合、同節の普通の値渡しが優先する。旧経路で引き続き適用する条件は次のとおり。
 
-```text
-instance identity = (F, ordered tuple of resolved actual TypeIds)
-concrete fields   = substitute(formal -> actual, resolved family fields)
-```
+- `main` の同じ字句 scope 内で、一つ又は二つの独立した local original を、実明示型の位置で全体構築する。各ラベルは一度、初期化子は書かれた順に一度ずつ評価する。対象の `u8`／`byte` フィールドには、既選択の型付き `u8` literal 又は厳密に型の合う Available な named scalar を使う。
+- 具象 `byte` がある場合、構築前に同じ body の `let raw = u8(n); let octet = byte(raw);` で得た実 named `byte` を使用する。§5.6 の値を保つ変換と ordinary lookup に従う。どの有効な octet 値でもよく、binding 名に意味はない。producer は一つ。byte literal、暗黙変換、その場の任意の変換、構築後の producer、別 helper や追加 block はこの旧経路で選ばない。
+- 構築後、同じ scope の実 simple local を右辺とし、厳密に同じ明示適用型で §16.1 の省略形を一度だけ用いる。全フィールドを一度ずつ、新しい名前に受ける。右辺は一度評価し、Copy した実 field package と依存を一緒に受ける。元値は Available のまま。選んだ scalar をその型のまま named local Copy に使い、正常に unit で終える。入れ子・rest・renaming pattern、親の partial move、追加の projection、call、loan、整形目的の cast はこの旧経路から生じない。
 
-Within the semantic unit all occurrences of the same declaration F and the same resolved actual arguments denote the same nominal concrete type. Distinct family declarations and different resolved argument identities remain distinct nominal types, even if fields, sizes, alignments or representations coincide. This includes `Reading<u8>` and `Reading<byte>` (§5.1a distinguishes the raw octet scalar from the integer family). A constructor or whole pattern does not mint a new instance identity just by being another source occurrence. Source names, textual type spelling, file path/offset, generated C names, incidental type-table numbers, structural field similarity and physical layout are not semantic type equality. There is no structural cast, implicit numeric conversion, or fallback from an ill-typed application to a same-shaped nominal type.
+不正な宣言、個数、実型、フィールドと未選択の適格性はそれぞれの層で診断する。構築／パターンの解決失敗で別の型へ戻らず、部分的に束縛を登録しない。同一辞書項目の型 reuse と実配置・子を区別する。checked evidence は実 family、解決済み型と型式、実初期化子と named producer、配置・子・値・依存、全体 Copy とその受取り、target layout を同じ issuer と world で対応づける。登録・代入・成果物発行の失敗で部分公開や既存出力の上書きを起こさない。新しい root や権限発行、generic body、関連登録、型推論・trait、module／privacy／ABI、Array・ref・span・raw への型適用はこの経路に含めない。
 
-Compute concrete field types and ordinary Copy/Discardable properties from the substituted fields under §§4.6–8, including Copy implies Discardable and no positive property override. Preserve the parametric property expression before substitution. For the representative two fields `u8` and P, the properties are conjunctions of the corresponding field properties. The first two instances both have Copy and Discardable fields. Neither this fact nor the initial source eligibility permits a generic definition to assume those capabilities for an unconstrained parameter. A later legal non-Copy argument changes the properties by the same rules; it does not acquire a different type-identity scheme.
+[固定した u8／byte の実 source と型・由来の対照](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L5699-L5774)
 
-Derive the target's ordinary native layout from the actual substituted field types under §23, using actual type size/alignment and non-overlap. Each complete concrete instance has a valid storable layout, not a generic `uint8_t[2]` assumption. The implementation may monomorphize and share physical representations where semantic identity and all checks are preserved. Native struct field order, offsets, padding, representation of the whole aggregate and cross-version/foreign ABI remain opaque; do not promise identical aggregate layout merely because two actual arguments have the same scalar width. Field identity follows the actual concrete type and resolved declaration index/field, not the spelling of a generated field or its offset. Instance identity is a type fact, not a live original placement, current value, backing, Allocation, Domain, or authority.
+<a id="214b-draft1746--one-additional-usize-argument-in-the-nominal-family-source-envelope"></a>
 
-A future independently admitted `usize` argument, for example, uses the same family substitution, identity and property rules, but requires the actual target size/alignment/layout and ordinary `usize` producer/receiver/lowering rather than truncation to an octet. A later non-Copy argument requires whole-value transfer, exact consumption and the resulting field obligations under §§4 and 16.1; the present Copy-only end-to-end slice does not establish that implementation. Neither a Layout<T> source witness nor an additional layout query, non-Copy source eligibility or arbitrary new type argument is added by these extension examples.
+## 21.4b 幅の異なる `usize` の明示適用
 
-### Exact initial source envelope and actual byte producer
+§21.4a と同じ一仮引数 family に、解決済み core 型 `usize` を使える。旧限定経路の依存フィールドには、表現範囲内の明示 decimal `usize(n)` を直に渡す。型付き literal は実数学値を表し、255 を超えることを資格にしない。切捨て、wrap、飽和、octet の再解釈、変換や非 literal の式はこの位置では許さない。固定 `u8` の条件と `byte` producer は従来どおり。元の配置は三つの型引数すべてを合わせて一つ又は二つで、一つの全体パターンが実右辺と型を一致させる。別の型引数や追加の producer／consumer を旧経路へ足さない。§16.4 の適格な通常位置では同節に従う。
 
-This bounded ordinary source unit has the one family above and one ordinary registered non-generic zero-parameter `fn main() -> unit`. A valid unused family with the ordinary empty/unit main is permitted and still definition-checked. For the first concrete value-use route, the two selected argument choices are the existing core types `u8` and `byte`. This is the first admission/validation boundary, not the definition of the instance model; do not encode the family, concrete type pair, or fixed sizes in the general substitution/identity/property/layout algorithm. Other well-formed Sized arguments, including `usize`, remain separate source admission decisions. Preserve the old builtin concrete type categories and ordinary scalar rules.
+実 `usize` 型を代入し、同じ family identity／Copy／Discardable の規則を適用する。取得した scalar は、値を8 bitに切り詰めず、実 `usize` の値・型と依存を保持する。同じ具象型による複数の original の実値や子を取り違えない。型・フィールド・範囲はそれぞれを検査し、同じ表現へ読み替えない。
 
-In a single main-body lexical scope, admit one or two independent ordinary live local originals of that family by the explicit `Name<Arg>{...}` whole construction. Each constructor has all declared fields exactly once; named initializer order is ordinary source order, not forced declaration order. Initializers in this first profile are existing explicitly typed `u8` literals or actual available named `u8`/ `byte` local values of the exact substituted field type. A `byte` field must receive a genuinely source-produced `byte`, not a `u8` with matching bits, a new literal spelling, an observer-injected value or a type assertion.
+実 target の scalar と aggregate の size・alignment・範囲・padding・非重複・実フィールド対応を §23 に従い確認する。直接 C17 の `size_t` では、その target・設定に適用される値域、size と alignment を証明する。発行する C17 で scalar のこれらの事実と aggregate carrier の size・alignment・実フィールド offset を照合する。内部 `sizeof`、`_Alignof`、`offsetof`、`_Static_assert` 等はこの検証に利用できる。値域、幅又は host の観測だけから alignment を導かない。検査できなければ checked output を拒否する。言語の固定 size・alignment・公開 layout query、C ABI 又は宣言順の記憶配置を決めるものではない。その他の actual value／証拠／rollback は §21.4a に従う。
 
-For that purpose this subsection explicitly admits the following **input-side composition** in the same main body, before the constructors and the whole pattern: an ordinary `let raw = u8(n);` followed by `let octet = byte(raw);`, using the existing explicit total `u8` to `byte` conversion of §5.6 with the actual preceding live typed `u8` binding (any valid value 0 through 255, ordinary names). When a selected `byte` instance is present, require that real named producer and use its actual `byte` result as the appropriate initializer. If no such instance is present, the `u8`-only profile needs no octet producer. This explicit composition is a source selection in this subsection, not an assertion that the old compiler's bounded octet selector already supports a whole-pattern body. No new byte literal, implicit conversion, arbitrary inline conversion, dependent call, second conversion, conversion after destructuring, additional helper or nested block is required or selected here. Preserve existing ordinary lookup and conversion applicability; do not take a failed ordinary call as permission to fall back to a privileged conversion. The source is straight-line with the existing unit normal completion.
-
-After the constructors, admit one whole-value binding with an explicitly applied nominal type and a simple live local original of that exact type as RHS, in the **same** lexical scope. Use §16.1's whole-field shorthand, all declared fields exactly once, fresh distinct ordinary local names, no nested/rest/renaming patterns and RHS evaluated once. No second whole pattern in that scope (or another scope) is selected by this first envelope. Require the actual RHS semantic type to equal the pattern's resolved concrete nominal type, including its resolved argument. Do not infer the pattern type from the RHS or from the spelling or layout of the fields. Check type and field validity before successful fresh binding installation; an ill-typed pattern must not partially bind fields or redirect to another type. This first slice needs no generalized projected field read, ref operand, write loan, partial move, generic function or extra result context.
-
-The whole destructuring uses the existing ordinary value-use semantics. With Copy instances the RHS value is copied and the actual original remains Available. All actual field packages, including dependencies, follow the whole Copy into their fresh receivers. A later admitted non-Copy whole binding would consume the actual whole original and transfer each constituent exactly once, with each resulting responsibility checked; no partial moved binding, hidden Drop, or relaxation of scope/availability is introduced. A local placement/child is an actual fresh original/derived place under ordinary rules, never a copy of root or backing authority. A type registration does not mint any such authority.
-
-Use the actual resulting scalar binding(s) as ordinary typed local Copy initializers (one named Copy per field suffices), and end normally with unit. Copy type follows the resolved actual field, not an implicit cast or a required output annotation. No subsequent conversion, call, extra loan, output, ABI or mixed control-flow profile is needed in this slice. The actual source-produced field values and their typed Copy def-use are the discriminating observation, not successful declaration alone.
-
-### Representative sources and exact coexistence scope
-
-The following are proposed source witnesses after selection; no current implementation or native result is claimed. Names, literals and field order are examples, not admission criteria.
-
-One concrete `u8` instance:
-
-```newlang
-struct Reading<T> {
-    reserve: u8,
-    active: T,
-}
-
-fn main() -> unit {
-    let r = Reading<u8>{reserve: u8(11), active: u8(67)};
-    let Reading<u8>{reserve, active} = r;
-    let saved_reserve = reserve;
-    let delivered = active;
-    unit
-}
-```
-
-The actual Copy receivers have types `u8` and `u8` and values 11 and 67. One concrete `byte` instance:
-
-```newlang
-struct Reading<T> {
-    reserve: u8,
-    active: T,
-}
-
-fn main() -> unit {
-    let raw = u8(143);
-    let octet = byte(raw);
-    let s = Reading<byte>{active: octet, reserve: u8(29)};
-    let Reading<byte>{reserve, active} = s;
-    let saved_reserve = reserve;
-    let delivered = active;
-    unit
-}
-```
-
-The actual source conversion produces a `byte` of value 143, then the actual named initializer, whole pattern and named Copy retain the `byte` type and value. The reserve is a distinct `u8` with value 29. The reversed initializer order still resolves the fields by declaration identity.
-
-One exact same-unit coexistence witness:
-
-```newlang
-struct Reading<T> {
-    reserve: u8,
-    active: T,
-}
-
-fn main() -> unit {
-    let raw = u8(143);
-    let octet = byte(raw);
-    let r = Reading<u8>{reserve: u8(11), active: u8(67)};
-    let s = Reading<byte>{active: octet, reserve: u8(29)};
-    let Reading<byte>{reserve, active} = s;
-    let saved_reserve = reserve;
-    let delivered = active;
-    unit
-}
-```
-
-Both concrete originals are live in the same ordinary main lexical scope, of distinct concrete nominal types; both constructors are checked and evaluated in source order. There is only **one** whole pattern introducing `reserve` and `active` in any such program. In a separate otherwise identical source replace that entire binding by `let Reading<u8>{reserve, active} = r;` to consume the other instance's actual field values (11 and 67) in the same scope. In each positive the matched original remains Available under Copy. This yields separate end-to-end observations of both concrete types in the same-unit environment without a second pattern, duplicate shorthand names, a special shadowing policy, an extra function or sibling block composition. A separate same-argument two-original variant checks canonical type reuse with distinct real placements. End of scope uses ordinary Discardable semantics, with no implicit resource cleanup rule.
-
-### Validation layers, evidence and stopping boundary
-
-Retain the separation of syntactically well-formed candidate recognition, definition-time validation, name/type/arity resolution and source eligibility. A valid unused declaration, resolved matching whole pattern and actual typed named Copy are not interchangeable checkpoints. For otherwise eligible single-fault controls:
-- unresolved formal/field type, duplicate field, and ill-formed definition are rejected at definition checking even without use; a malformed token/delimiter may be a syntax error;
-- wrong arity of a well-formed type application (e.g. a two-argument application of the one-parameter family), unresolved argument type, or a wrong actual field type is a semantic error, with no structural or alternate interpretation fallback;
-- constructor and pattern missing/duplicate/unknown field names are rejected by the existing field rules; the normal fresh-binding rules are retained;
-- in the coexistence witness, change **only** the whole pattern's applied type from `Reading<byte>` to `Reading<u8>` while keeping RHS `s`. The names are fresh because there is no earlier pattern. Reject at semantic exact-type checking, even for equal field values and same-layout instances. A refusal solely from a duplicate binding or the initial generic syntax fence is not that identity test;
-- a well-formed application to a further Sized argument not selected here is a source-eligibility limit, not a declaration that the type is generally unsound. No new diagnostic order is required for compound errors.
-
-The source-issued evidence must relate the actual family/formal and resolved concrete instance, its exact fields/types/properties and layout, original placement and fixed child identities, ordered actual initializer packages (including the named octet producer), whole value-use and actual fresh field bindings and named scalar Copy. Reuse the existing ordinary nominal, aggregate and checked value-flow rules. Do not promote equal bits, a printed TypeId, host-seeded instance or C representation into proof of nominal identity or original provenance. Wrong instance/field/original/package substitution, missing source relationships and unavailable or ended dependencies must fail closed before C17. No new trusted root/Allocation/Domain/authority issuer is authorized. Resource/registration/substitution failure and rollback must not leave a partly published type or artifact or overwrite an existing named output. Exact C carrier/field correspondence follows the target layout of the concrete types; using a shared scalar C representation for the two core octet types must not erase the NewLang types. Preserve separate unmodified C17/native and passive observation evidence, observe actual typed producer, initializer, whole value, Copy field receivers and later Copy where possible, and record observation limits rather than synthetic expected values. Later implementation and independent validation need separate authorization.
-
-**Non-admissions/no foreclosure.** No generic function body, dependent associated lookup/registration syntax, `Self<T>`, receiver/module/privacy, type inference, specialization, trait or constraint, generic raw Storage/Array/span/ref/ptr or owner mechanism, separate compilation or ABI is selected here. In particular, ordinary concrete source uses do not create an associated-function set entry by matching a name; §§21.5–8 remain as before. The earlier generic property, definition-time, ownership, layout and existing source-profile rules remain unchanged. If the selected source needs a new trusted issuer, an incompatible lookup/authority change, or a materially separate producer/consumer capability that cannot be kept within the explicit named-input and typed Copy envelope, HOLD for Coordination. The next admission may choose a different-layout argument using the same type-driven model, or a later post-pattern conversion, rather than accumulating per-example special cases.
-
-
-**Draft17.46 signpost.** Upon reviewed protected-main CURRENT_SPEC selection of Draft17.46, §21.4b extends the initial §21.4a argument and initializer eligibility by one concrete argument, within the same source envelope. The historical initial choices and examples above are preserved; the additional `usize` route is not a general instantiation or source-admission rule.
-
-## 21.4b Draft17.46 — one additional usize argument in the nominal-family source envelope
-
-**Status and scope.** PROPOSED (unmerged) until independently reviewed protected-main adoption and explicit CURRENT_SPEC selection of Draft17.46. Upon selection this subsection is the sole additive extension to §21.4a's initial argument and initializer eligibility. All its declaration/definition-time checking, lexical type application, exact field resolution, whole construction, whole-value pattern, actual typed scalar Copy, scope and responsibility rules continue to apply. In particular, the historical §21.4a statements about the initial two arguments describe that initial selection, not an exclusion overriding this subsection.
-
-Draft17.47 §16.4 also applies to otherwise eligible concrete instances with the additional resolved `usize` argument. This subsection's narrower literal and placement requirements continue to govern its original profile. §16.4 supplies the wider ordinary use positions and retains all existing type and target checks.
-
-### Additional concrete argument and exact source boundary
-
-Admit the already existing resolved core type `usize` as one additional actual type argument of the same one-parameter nonrecursive family. The declaration is still exactly the §21.4a family with one formal (implicitly Sized), one fixed resolved core `u8` field and one field of that formal, in either declaration order, in the same single physical input and semantic unit with the ordinary registered zero-parameter `fn main() -> unit`. A valid unused family must still be checked at definition time. No declaration, name, type application, property or layout rule is replaced.
-
-The newly admitted dependent field of an instance with resolved argument `usize` must be initialized by a **direct ordinary explicit typed decimal `usize(n)` literal expression**. Its mathematical nonnegative value must be representable in that actual target's `usize` range under §6. No truncation, wrapping, saturation, reinterpretation of a `u8`/ `byte`, or conversion from a different scalar is admitted in this route. Use the existing literal and lexical applicability rules; neither the literal value nor the family/formal/field/local name nor field position is a selector. The literal is a value operand, not a type argument or a layout witness. A value greater than 255 is an important validation discriminator, not an admission minimum. No target-independent larger minimum range is added.
-
-Retain the §21.4a fixed `u8` field initializer rules and all original `u8` and `byte` argument/initializer forms. For `byte`, require the same actual named input producer `let raw = u8(n); let octet = byte(raw);` before construction, with its actual result supplying the dependent byte field. No conversion is introduced for `usize`; no octet producer is required for a unit with only `u8`/ `usize` instances. Do not extend `byte` input to direct byte literals, or allow a named `usize` initializer, conversion, arithmetic, call or block merely because it would have the correct type. Well-typed but nonliteral `usize` producers remain outside this source envelope.
-
-The bound on original placements is unchanged: one or two independent direct whole constructions of **the same family in total**, in the single main lexical scope. Each resolved argument may independently be `u8`, `byte` or `usize`, including two constructions with the same argument. There is no per-argument allowance and no three-original or third-instance coexistence extension. If any `byte` construction is present, the previous single named octet producer requirement applies to the entire unit, and its ordinary Copy may supply the eligible byte fields under §21.4a. No second conversion, additional declaration/body or producer context is selected. Existing one/two-original `u8`/ `byte` sources are not narrowed.
-
-For each constructor use all declared fields exactly once and evaluate the actual initializer expressions once in written source order (§7, §16.2). After the constructions, use one whole binding `let Name<Arg>{fields} = original;` of the exact resolved type of its actual live simple RHS local, all fields exactly once and fresh ordinary shorthand names, in that same scope. At most one whole pattern in the unit, not one per concrete type or per original. Use the resulting actual scalar bindings as the existing ordinary typed local Copy initializers (including the `usize` receiver when the selected original has that argument). No downstream conversion, arithmetic, helper, extra block, projection, write/loan or additional value-use context is newly selected.
-
-### Reuse of type identity, field substitution and value semantics
-
-Resolve the argument in the ordinary type-denoting context and use the §21.4a canonical identity (actual family declaration F, ordered tuple of resolved argument identities). A `usize` instance is not a new family, a separate hard-coded record, a scalar alias or a distinct instance at each constructor. Different arguments remain different nominal types regardless of their runtime representation or equal scalar values. Same argument reuse shares the concrete semantic type, never the original value, placement, fixed child identity or owner authority. Resolve the fixed field type and formal once in the declaration environment, substitute the actual argument in the formal-dependent field, and derive Copy/Discardable from the actual constituents under §§4.6–8. Both actual constituents here are Copy and Discardable; this does not establish those properties for an unconstrained formal at definition time. Under §§4.7 and 16.1 the exact whole pattern copies the actual whole value and installs all actual field packages into fresh bindings, preserving the original's availability, field correspondence, dependencies and values. The subsequent local Copy of a `usize` field has static type `usize` and its actual mathematical value, not `u8`, `byte` or a value masked to eight bits.
-
-### Target-associated layout requirements (reuse §23, not a new ABI)
-
-The concrete instance layout uses the actual substituted field types, their target-dependent sizes and alignments, valid typed placement, non-overlap and aggregate padding/alignment under §23. An actual argument's representable range is not its size or alignment. In particular neither a `SIZE_MAX`/width fact nor the compiler host's layout is sufficient evidence of the selected execution target's `usize` size and alignment. Derive the concrete aggregate layout using the existing target model and type-driven field layout computation, for both declaration orders, retaining exact declaration-field identity and the actual target-private representation mapping. No assumption that the fields have a common width, no octet-pair layout template for the wider type, and no per-family or per-example layout special case.
-
-For the selected direct C17 backend using its existing `size_t` representation of `usize`, establish sound target-associated size, alignment and value-range facts for that carrier, applicable to the actual emitted and executed C target/configuration, before certifying the instance layout. Use the actual concrete field types to compute the aggregate size, alignment and field-offset mapping of the chosen C carrier. The generated C17 must check those assumptions, including the scalar carrier size/alignment and value-range compatibility and each relevant concrete carrier's size/alignment and actual field offsets (e.g. internal C `sizeof`, `_Alignof`, `offsetof` and `_Static_assert` checks against the target-bound facts and emitted field mapping). A numeric bound alone cannot establish alignment, and target selection must not silently import unrelated host facts. A mismatch must not yield a successful executable certification. Fail closed if the necessary facts or their binding to the actual C target cannot be established. The method and cost of obtaining and retaining those facts in the existing compiler target model belong to separately coordinated implementation; a new ABI, layout authority, or a materially different target contract requires C reconsideration. No source-visible fixed offsets or required declaration-order memory layout: §23 allows implementation layout choices with correct correspondence. No fixed 8-byte size/8-byte alignment, 16-byte aggregate or other measured host constants become a language requirement. Padding is not a semantic value and the Copy is not raw-byte-copy. The assertions are target-private C checks, not a NewLang `offsetof` operation, new source layout query, `Layout<T>` materialization, foreign ABI promise, or allocator witness.
-
-### Representative sources (predictions; target must represent the literals)
-
-One wide original, with the fixed field first and initializer order reversed:
-
-```newlang
-struct TaggedCount<T> {
-    tag: u8,
-    length: T,
-}
-
-fn main() -> unit {
-    let packet = TaggedCount<usize>{length: usize(300), tag: u8(19)};
-    let TaggedCount<usize>{tag, length} = packet;
-    let saved_tag = tag;
-    let delivered = length;
-    unit
-}
-```
-
-The actual receivers and subsequent Copies have types `u8` and `usize`, values 19 and 300. The original remains Available. The 300 observation must not be replaced by an octet value, an expected constant detached from the actual field, or a type registration alone.
-
-One mixed pair, with the dependent field first:
-
-```newlang
-struct Counted<P> {
-    amount: P,
-    marker: u8,
-}
-
-fn main() -> unit {
-    let narrow = Counted<u8>{marker: u8(21), amount: u8(35)};
-    let wide = Counted<usize>{amount: usize(511), marker: u8(47)};
-    let Counted<usize>{amount, marker} = wide;
-    let delivered = amount;
-    let saved_marker = marker;
-    unit
-}
-```
-
-Two distinct concrete types and two distinct originals coexist; the whole pattern selects the actual wide original and observes 511 and 47. In a separate otherwise identical source change only the whole binding to `let Counted<u8>{amount, marker} = narrow;`; the respective actual Copy values/types are 35 and 21, both `u8`. Each program has exactly one whole pattern and both constructors, and a wrong pattern type with the same RHS is a semantic exact-type error.
-
-One mixed byte/wide pair, preserving the actual named octet producer:
-
-```newlang
-struct Entry<V> {
-    marker: u8,
-    count: V,
-}
-
-fn main() -> unit {
-    let raw = u8(143);
-    let octet = byte(raw);
-    let small = Entry<byte>{count: octet, marker: u8(29)};
-    let wide = Entry<usize>{marker: u8(53), count: usize(513)};
-    let Entry<byte>{marker, count} = small;
-    let saved_marker = marker;
-    let delivered = count;
-    unit
-}
-```
-
-The actual result of the named conversion is a `byte` of value 143; its type and value survive the whole pattern and Copy. In a separate otherwise identical source replace the whole binding by `let Entry<usize>{marker, count} = wide;`, observing 53 and 513 with the corresponding types. Both existing and new literal/producer contexts retain their applicability.
-
-A same-argument reuse control is a separate variant of the Counted example: replace the narrow constructor by `let narrow = Counted<usize>{marker: u8(21), amount: usize(301)};`. Select either original in separate sources with the one exact `Counted<usize>` whole pattern. The concrete semantic type is shared, the live originals/children and their actual values 301/21 and 511/47 are distinct. An equal-value variant (matching both values) must still preserve distinct original and child evidence. Field names, order, literal choices and this source spelling are examples, not whitelist keys. For all these illustrative values the selected target must satisfy the ordinary literal range check.
-
-### Validation layers, implementation correspondence and STOP
-
-Keep §21.4a's separation of syntactic recognition, independent definition checking, lexical resolution/argument arity, semantic type and field checks, positive source eligibility, layout/evidence and backend implementation. In otherwise valid single-fault inputs:
-
-- Keep the existing declaration and whole-pattern errors, including invalid unused definitions and unknown/duplicate/missing initializer or pattern fields. Wrong concrete pattern type with unchanged actual RHS must reach exact-type rejection, even when both types would have matching representation or values. For the mixed examples change only the pattern's argument (e.g. `Counted<u8>` with RHS `wide`) and retain fresh local field names.
-- A wrong dependent initializer type (e.g. `u8(19)` for a `usize` field, or a valid `usize(19)` for the fixed `u8` field) is a semantic field type error, not a valid coercion or fallback to another concrete type; range failure of an otherwise direct typed `usize` literal is the existing literal error. Well-formed wrong type/field inputs must reach the applicable semantic check rather than being treated as unrecognized source solely for having that wrong type.
-- A well-typed named `usize` producer, nonliteral arithmetic or call in the dependent initializer is outside the selected source profile. A later helper or arithmetic/conversion after the whole pattern, additional whole pattern/original or further resolved argument remains a separate source decision. Do not count such a source fence as evidence of an unsafe type, or change diagnostic precedence for compound faults.
-
-Require genuine source-issued evidence linking family/formal/resolved argument, substituted field types and concrete derived properties/layout, actual original and fixed children, each ordered actual typed initializer (including the direct mathematical `usize` value and any existing named octet producer), the actual exact whole pattern and field receivers and their subsequent typed Copies. A successful declaration, scalar range receipt or equal displayed value is not proof of the entire relation. Preserve ordinary identity, currentness, dependency, availability, placement and rollback checks. Distinguish same-type reuse and separate actual originals; reject wrong source/type/field/index/original/package/world substitutions or missing evidence before backend. Keep the existing fail-closed and no-clobber rules, including reached resource/OOM registration/instance/checked-output failure and restoration; no new authority/issuer is selected. Separately validate actual target facts and emitted C correspondence, including actual wide values above 255, both field declaration orders, mixed/same-argument originals, the old u8/byte controls, and the negative layers. Separate strict unmodified C17/native from passive observation derivatives; retain actual operand/receiver observations and honestly report optimized-away or inaccessible observations. No test execution, evidence production or implementation approval follows from this text.
-
-**History / no foreclosure.** KEEP DI-030 and §§4.6–8, 6, 16.1–2, 21.1–4a, 23, 28 and the historical decisions on punctuation/lexical/associated distinction, existing builtin and plain nominal categories, and allocator/layout/ABI limits (DI-001–005, DI-009, DI-016/017). The prior same-layout u8/byte evidence is not generalized proof of a different-layout instance. The direct-literal choice is the smallest new input in the observed profile; the P2123 preparation on Draft17.45 reports an initial NOMINAL-ARGUMENT-PROFILE refusal, separately bounded producer/body/helper gates, and lack of a known ordinary usize layout, not a contradiction of the core generic model. A standalone scalar and known-call scalar route already suffice when a record is unnecessary; the plain mixed-width nominal record is itself not admitted by the older exact two-u8 declaration slice. This extension is a concrete family source admission, not a reason to encode special per-argument semantics. DEFER the named wide producer, nonliteral initializer, later consumer composition, other type arguments, general fields/loans, generic functions, dependent associated registration, non-Copy, new layout query/API/ABI and new ownership/issuer. Future source admission uses the same model. HOLD for Coordination if the target facts cannot reliably be bound within the existing model, the source/evidence requires a new authority or incompatible prior rule, or costs exceed the bounded contract. Product GO #624 PAUSED / H1 HOLD.
-
+[固定した幅の異なる値・別 original・負例](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L5811-L5882)
 
 ## 21.5 dependent named function call
 
@@ -6009,7 +5471,7 @@ core singleton type/valueを直接表すdistinguished core spellingであり、r
 例えばcurrent frontendでtype/loan syntaxに現れる `ptr` / `ref` / `read` / `write` / `exclusive` / `using` 等は、
 それぞれのclosed grammatical positionのruleに従い、本structural setへ自動追加しない。
 
-### Draft 17.38 C832 — contextual `unchecked` without global name reservation (CURRENT_SPEC選択時の限定SOURCE採用)
+### C832 の contextual `unchecked` と名前解決
 
 `unchecked` は上記small structural reserved setに追加しない。
 §8.2の一つの`unchecked ref_from_ptr(read,p,stable)`だけを、
@@ -6465,13 +5927,12 @@ implementationはwhole range、prefix、interval、singleton等へsoundに近似
 source-visible `RawRange` / `DefinedStorage` / raw-initialization typestateを追加せず、
 mandatory runtime shadow bitmapまたはmandatory exact per-byte compiler bitmapも要求しない。
 
-ordinary function bodyが`storage_read_byte`を含む場合、compilerは必要なbounds / raw-read access / `RawDefined` requirementを
+将来 raw helper の formal／call の source を選ぶ場合、compiler は、その body が含む `storage_read_byte` の bounds、raw-read access、`RawDefined` requirement を
 caller-visible internal semantic summaryとしてbody-sensitiveに伝播してよい。
 callerでそのrequirementを証明できなければordinary callをrejectする。
 compiler precisionを失ったことを`Defined`の証拠として扱ってはならない。
 
-programmerまたはruntime contractだけがrequirementを保証できるboundaryでは、
-既存`requires fn` / explicit `unchecked` policyを使用できる。
+author 又は実行時契約が証明責務を引き受ける方式も、該当する公開 source が別途選択された場合は §8 と §20 の条件に従う。
 このためにsource-visible effect / precondition annotation languageを追加しない。
 
 ### external byte-producing boundary extension point
@@ -6873,7 +6334,7 @@ v0ではrecoverable mid-decomposition failure protocolを導入しない。
 
 この節は既に採用された core の `Array<Option<u8>,4>` の普通の source を維持する。適格な単位の直接 lexical original を一つ又は二つ、`Array<Option<u8>,4>{ … }` の四つの位置引数から構築できる。各要素は直の `Option<u8>::None`。一つの構築につき高々一箇所を直の `Option<u8>::Some(u8(n))` にできる。ここで `u8(n)` は有効な明示 decimal literal。型、四つの要素の数、variant と payload を検査した上で、この bounded constructor の適格性を判定する。実 initializer を左から一度ずつ評価し、一つの最終配置とその四つの fixed child に結び付ける。既存の dispatch、source 適格性と拒否を保存する。 [正確な既選択構築と一つの Some](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L181-L222) · [一つの Some の追加条件](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L323-L353)
 
-同じ単位における一つの実 original への一つの `loan_read(array) { |r| … }` の中で、現 child を一度 `read(array_element(r, usize(k)))` で Copy できる。解決した実 binder、明示の有効な `usize` decimal literal と `k < 4` を要する。利用位置は同じ body の exhaustive by-value match の直接の scrutinee、又は明示 discard の expression item に限る。内外の call 名をそれぞれ ordinary lookup し、どちらかに binding が見つかれば coupled core に fallback しない。候補の構文認識と、型・literal・bounds・source 適格性の検査を区別する。投影した ref の単独受取りはこの互換経路で許可しない。以前の実 root／child/current package と read の対応を維持する。 [正確な既選択 read](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L229-L319)
+この互換読取りは単位全体で一つの対象、一つの read loan、一回のアクセスに限る。実 original に対する `loan_read(array) { |r| … }` の中で、現 child を一度 `read(array_element(r, usize(k)))` で Copy できる。解決した実 binder、明示の有効な `usize` decimal literal と `k < 4` を要する。利用位置は同じ body の exhaustive by-value match の直接の scrutinee、又は明示 discard の expression item に限る。内外の call 名をそれぞれ ordinary lookup し、どちらかに binding が見つかれば coupled core に fallback しない。候補の構文認識と、型・literal・bounds・source 適格性の検査を区別する。投影した ref の単独受取りはこの互換経路で許可しない。以前の実 root／child/current package と read の対応を維持する。 [正確な既選択 read](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L229-L319)
 
 元 Array が一つで、別の二項 u8 名義積の direct local が同じ ordinary ゼロ引数 `unit` body で実初期化されている既選択例では、上の read の実 Some arm 内で実 payload `v` を使い、一つの `loan_write(dst@F) { |w| replace(w, v); unit }` ができる。両 arm は ordinary `u8` を結果とし、Some arm は inner loan を閉じた後に `v`、None arm は Change を起こさず scalar fallback を返す。match 結果は outer read loan の内側に留める。§13.8 の二つの scope exit と、実 Some／None の同じ incoming edge 上の scalar・実旧値・sibling・destination post-state の対応を維持する。旧例の細部は固定した source 条件のまま適用し、§25.9 の新しい独立した経路に old witness の要素数や literal の条件を移さない。 [正確な Some-arm 更新の既選択範囲と例](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L381-L450)
 
@@ -6927,7 +6388,7 @@ E[0], E[1], ... E[n-1]
 - 各 `E[i]` はcurrent live `T` object/subobject
 - index orderとmemory orderが一致する
 - adjacent element start間のstrideは `sizeof(T)`
-- all covered element byte ranges are inside the same live BackingRegion
+- 覆われるすべての要素の byte 範囲は同じ live BackingRegion に属する。
 - modeに応じたread/write accessがbody scope中成立する
 - covered element locations / required root lifetimesがspan scope中失効しない
 
@@ -8391,7 +7852,7 @@ fresh iteration binding identityと、bindingがownするdynamic semantic-packag
 
 non-Copy parameter slotについて、header abstractionはconceptually:
 
-> current affine package carried by this loop-parameter slot
+> この loop parameter の slot が現在運んでいる affine package
 
 を表してよい。
 
@@ -8785,7 +8246,7 @@ physical file / textual declaration orderから独立にする。
 これは§16.3 exact profileのための追加ruleであり、general aggregate declaration ordering /
 source-visible forward declaration / all nominal categoriesのorder-independent visibilityを意味しない。
 
-Draft17.47 §16.4 adds whole-unit collection for its ordinary product declarations and relevant concrete instances. Product member resolution and completion precede ordinary signatures and body checking for that category. This does not change the existing collection rules for other declaration categories.
+§16.4 の普通の積の宣言と使う具象型は、単位全体から集める。このカテゴリでは、フィールド型の解決と型の完結を、普通の署名・本体の検査の前に行う。他の宣言カテゴリにはそれぞれの規則を適用する。
 
 duplicate-name ruleの詳細は各declaration categoryで定義するが、
 physical fileが異なること自体はname collisionを解消しない。
@@ -9110,24 +8571,11 @@ language semantics ではなく implementation requirement として、generic m
 
 ---
 
-# 34. v0 Draft 17.4 の Provisional / Deferred / implementation-later 一覧
+<a id="34-v0-draft-174-の-provisional--deferred--implementation-later-一覧"></a>
 
-v0 compiler の本格実装前または実装中に詰める。
+# 34. v0 の解析能力と公開範囲
 
-Draft 13でsemantic checker実装前に必要だった:
-
-```text
-canonical structural current-state
-dependency ownership
-place-owned state / value-owned package separation
-current-value fact identity
-candidate post-state well-formedness
-```
-
-は引き続きProvisionalである。
-
-§24 の全 raw byte 操作と §25 の固定 Array/span・全体消費について、v0 で選ぶ source と権限の条件を各節に定める。
-具体的な compiler representation は `NewLang_v0_semantic_checker_model_Draft17_1.md` を参照する。
+§13.5a の現在値の状態、値と place に属する依存の区別、各事実の同一性と遷移後の整合性を用いる。公開 source は各節の選択による。§§24–25 の raw byte、固定 Array／span、全体消費には対応する権限と依存の条件を適用する。内部表現の選択は実装に委ねる。必要な証拠と解析の拡張は [完成判定の設計](../NewLang_v0_Completion_Design.md) に示す。
 
 次の機構の公開 surface は **Deferred** とする。
 
@@ -9147,11 +8595,11 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | --- | --- | --- | --- | --- |
 | exact-layout の公開 grant と deallocate（§3.2–3.4、§23） | 成功で同一 origin の Allocation と全 raw Storage を返し、失敗で新しい権限を返さない。異なる origin や生きた root がある backing は解放できない。 | target の exact layout、元の対、成否ごとの権限の保存と解放前の状態を確認する。 | 実際の grant から得た共通の origin を、whole-value transfer、既に選択した通常の分岐と明示終了まで追跡する。合流では到達する各辺の grant と責務の対応を保つ。 | 対応や解放条件を証明できない ordinary safe な操作は拒否する。失敗値の分岐は成功側だけで grant を使用できる根拠になる。 |
 | typed lifetime、Domain、貸出と住所の観測（§9–10、§13–14） | initialize は fresh な incarnation を開始する。take/destroy は対応する root を終了し、同じ範囲の空き slot を返す。`addr(p)` の等値は権限を与えない。 | 実際の root、scope、必要な capability・target access、EndRoot と Domain の条件を確認し、貸出や依存の不正な流出を拒否する。 | 既存の字句 scope と有限の明示的な分岐で、実際の original と貸出の依存を追う。到達する各出口で、消費・移送された権限を区別する。 | ordinary safe な操作は証明できなければ拒否する。選択済みの `unchecked` が許す真の前提は §8.2 に従う。数値や住所比較による権限発行はない。 |
-| raw scalar と `storage_len`（§24.0–24.1b） | 現 claim の中で、必要な backing access と範囲を満たす。scalar read は Defined byte のみ。write は選んだ byte を Defined にする。 | actual current claim、範囲、access と、読み出す byte の Defined を確認する。 | 同じ claim の長さ、定数または同値と確認した不変 offset、既存 guard、same-offset write から読みに届く Defined を扱う。claim の置換や不明な影響から古い証明を引き継がない。 | 範囲を値の guard で確かめられる場合は枝で細分できる。Defined や元の権限を guard 任せにしない。ordinary safe な読書きは証明できなければ拒否する。 |
+| raw scalar と `storage_len`（§24.0–24.1b） | `storage_len` は live な現 claim の長さを観測する。byte read/write は権限と範囲を要求し、read は Defined のみ、write は当該 byte を Defined にする。 | 実 current claim を確認する。byte 操作では範囲と backing access、read ではさらに Defined を確認する。 | 同じ claim の長さ、定数または同値と確認した不変 offset、既存 guard、same-offset write から読みに届く Defined を扱う。claim の置換や不明な影響から古い証明を引き継がない。 | 範囲を値の guard で確かめられる場合は枝で細分できる。Defined や元の権限を guard 任せにしない。ordinary safe な読書きは証明できなければ拒否する。 |
 | overlap-safe raw copy（§24.2） | 元のsnapshotをコピーし、Defined と Unspecified を保存する。同じ current claim 内では重なりを許し、別々の live BackingRegion 間でも使える。 | copy の入口では、両端の実際の claim、access、加算でwrapしない範囲を確認する。source の Defined は入口の条件に含まれない。後続のscalar readには、snapshotに従って当該byteの Defined を別に確認する。 | 定数・不変値・明示 guard が示す長さと offset を扱う。offset と長さが定数、または一意の値と証明できるときは、既知の Defined 区間をsource snapshotから移し、到達する辺すべてで保持できる分を後続読取りに使う。 | 入口条件の証明を欠く ordinary safe な copy は拒否する。入口条件が揃えば、コピー元の Defined を証明できなくても copy できる。移したbyteの状態を追えないときは、後続のordinary safeなscalar readに Defined の根拠を与えない。 |
 | 固定 Array 由来の scoped span（§25.5–25.11） | live Array の ref から同じ mode と scope の span を得る。範囲内の element/subspan を選び、終端の空範囲も表せる。 | 実際の Array と scope の依存、mode、範囲、無効化や逃避を検査する。 | Array の長さと proven subspan の長さ、定数・不変値・明示 guard が与える同じ添字や範囲を扱い、字句 scope と実際の projection に結び付ける。 | 実測可能な bounds は guard で補える。証明のない ordinary safe projection は拒否する。一般の disjointness 推論はこの範囲に含めない。 |
 
-`unchecked` は、既に当該 operation で選択された表層と §8.2 の条件に従い、真の前提の証明責務を局所的に引き受けるために用いる。明示的に引き受けた前提はコンパイラが証明した事実と区別して保持する。権限の発行、消費・解放責務の免除、scope の延長や Deferred な入口の選択には使えない。raw 操作や span にどの author-qualified 表層を選ぶかは、それぞれの source／証拠の裁定で扱う。
+`unchecked` は、既に当該 operation で選択された表層と §8.2 の条件に従い、真の前提の証明責務を局所的に引き受けるために用いる。明示的に引き受けた前提はコンパイラが証明した事実と区別して保持する。権限の発行、消費・解放責務の免除、scope の延長や Deferred な入口の選択には使えない。§§24–25 の source では raw 操作・span に新しい author-qualified 形式を選ばない。
 
 ## 34.2 第二束の v0 解析能力
 
@@ -9201,46 +8649,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 
 この裁定は §24 の call entry の範囲・effect、§25 の nonescape、通常の Copy／move と各正常出口での non-Discardable package の処理を検査対象とする。証明の下限と観測は [完成判定の設計](../NewLang_v0_Completion_Design.md#第7ステップの解析拡張と観測) に示す。現在選ばない対象の調査経緯は固定版を参照する。 [従来の未決一覧](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec.md#L9186-L9220)
 
-array / span authority modelはDraft 10で:
-
-```text
-Array<T,N>
-scope-bound span<read,T> / span<write,T>
-no persistent range token
-```
-
-として **Provisional** に進め、Draft 12でも維持する。
-
-Draft 11ではさらにtyped semantic:
-
-```text
-swap(ref<write,T>, ref<write,T>) -> unit
-```
-
-を **Provisional** に追加し、Draft 12でも維持する。
-raw/uninitialized memory exchangeやgeneral relocation semanticsはこの`swap`へ統合しない。
-
-Draft 12ではその破壊試験から、transient value / memory current valueを統一する:
-
-```text
-semantic value package
-current-value dependency state
-surviving-dependency rule
-scope-exit compatibility
-function/callable boundary non-laundering
-```
-
-を **Provisional** に追加した。
-
-`store` / `destroy` はvisible value semanticsではそれぞれ`replace + discard` / `take + discard`相当だが、
-dependency-survival checkingではold packageを外へ返さない一つのcombined transitionとして扱う。
-
-Draft 13ではさらに、aggregate root / structural subplaceのcurrent stateを
-canonical structural current-stateとして一つのtree/view modelへ整理し、
-dependency ownership、current-value fact identity、candidate post-state well-formednessをProvisionalに追加した。
-
-Storage の current-value facts、raw representation state、target access property、root placement backing relation、governing Domain relation、および value-owned package の境界は §§3、13.5a、14、24 に従う。
-この束に関係する旧Draftの裁定は [Draft17.49 の §34](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#L14108) と [Design-Intent Ledger](../NewLang_Design_Intent_Ledger.md) を参照する。
+§17.4 の typed swap は実値の操作であり、raw／未初期化 memory の交換や一般 relocation へ拡張しない。Storage の現在値と raw representation state、target access、root の配置と governing Domain、値 package の関係は §§3、13.5a、14、24 に従う。値を外へ出さない `store`／`destroy` は §17.4／§14.3 の一つの遷移として surviving dependency を検査する。
 
 LifetimeDomain / Storage等のauthority-bearing valueのswap自体は一律禁止しない。
 exact identity trackingを失った場合は後続safe operationをconservativeにrejectしてよい。
@@ -9257,138 +8666,21 @@ exact identity trackingを失った場合は後続safe operationをconservative�
 - general source-visible effect annotation
 - stable general interprocedural post-current-value / relational state transformer language
 
-module / import / visibility / separate compilation / stable semantic artifact encoding は
-Draft 9以降、意図的に **Deferred** とする。
+module、import、visibility、別コンパイル、安定した semantic artifact encoding は Deferred。§28 の一つの意味的単位、名義 identity、関連関数の所属と将来の interface の選択余地を保つ。
 
-v0ではone semantic compilation unitを採用し、
-future導入のために必要なnominal identity / associated ownership / semantic-interface freedomだけをFixする。
+## 34.7 数値と値の事実の解析能力
 
-binding / control flow / ordinary definite initialization は Draft 2 以降で、
-single-assignment + value-flow + availability analysis の Provisional model に置き換えた。
+| 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足 |
+| --- | --- | --- | --- | --- |
+| 型付き literal と値を保つ変換（§§5.1、5.6、6） | 数学値を対象の範囲に入れる。`byte` と `u8` の対応は全256値で定義する。 | 実型、対象の範囲、元の値の事実を確認する。整数と住所・権限を別に扱う。 | 範囲が分かる実型、定数、明示比較による上下限、既に評価した同値の不変 Copy を扱う。 | 型・範囲を証明できない普通の変換は拒否する。切捨てや丸めで通さない。 |
+| 算術と shift（§§5.2–5.5） | 通常算術は表現可能な数学値を返す。modular 算術の該当操作は剰余環に従う。除数は非ゼロで、signed の商には `MIN / -1` の除外がある。同じ値の signed の余りは0。shift は §5.5 の型と回数に従う。 | 該当する各前提を到達可能な実行辺について確認する。checked output では target 上でも同じ演算結果と前提を保つ。 | 定数、実型の範囲、明示比較で分岐ごとに確かな非ゼロ・範囲・除外値を使う。Copy や不変束縛が同じ評価済み値を運ぶなら同じ事実を使う。既知の上下限から局所の結果範囲を確認し、普通の実引数等へ値を渡す際にも対応を保つ。到達する各辺で成立する共通の事実を使い、新しい値や失効した memory の事実は再証明する。 | ordinary checked operation で該当前提を証明できなければ拒否する。一般の等価式推論、任意の path solver や新しい数値 `unchecked` を要件にしない。 |
 
-Copy / Discardable property system は Draft 3 以降で Provisional に固定した。
-
-replace / store / take / destroy / consume-out の統一モデル、
-lifetime root、semantic dependencyの前身となるcurrent-value dependency、LifetimeDomain transfer/finalization split は
-Draft 4 以降で Provisional に固定した。
-
-BackingRegion / Allocation authority、backing dependency と Storage-slot roundtrip は §§3・14 の Provisional mechanism とする。
-
-closed nominal sum / conditional payload occurrence /
-semantic dependency / consuming+borrowed match / exhaustiveness /
-`Variant(_)` / `Option` / `Result` semantics は
-Draft 6 以降で Provisional に固定した。
-
-hidden dependency propagation / hidden phi-block argument /
-loop-carried dependency / function parameter propagation /
-compiler-generated semantic invalidation summary /
-ptr provenanceとblocking dependencyの分離は
-Draft 7 以降で Provisional に固定した。
-
-interface-relative structural place /
-`Value`・`Occurrence` dependency abstraction /
-`Change`・`Reset`・`EndRoot`・`Unknown` effect algebra /
-summary substitution / opaque projection identity /
-symbolic `SummaryVar` / callable result dependency /
-generic deferred semantic compatibility obligationは
-Draft 8 で Provisional に固定した。
-
-one semantic compilation unit / declaration identity / closed associated ownership /
-future semantic-interface freedomはDraft 9でFixした。
-
-固定 Array 由来の scope-bound span、zero-length span、no persistent range token は §25 の Provisional mechanism とする。
-
-実装時には特に:
-
-- large state の destructure/reconstruct boilerplate
-- loop parameter の肥大
-- callable block capture restriction
-- source-level `move` keyword 不在の diagnostics
-- borrowed spanをreturnできないことによるAPI friction
-- 固定 Array 由来の span が live な間、coarse LifetimeDomain が他の root の終了も止める頻度
-- coarse range effect summaryによるfalse positive
-- current-value dependency state数 / max dependency-set size
-- body-sensitive call analysisのcompile time / peak memory
-- function / callable summary cache hit率とSCC fixpoint iteration数
-- may-set / `Unknown` widening回数
-- direct callでは通るがwrapper化でprecision lossによりrejectされる件数
-- LifetimeDomain / Storage等のexact identity correlation lossでsafe operationがrejectされる頻度
-- scope-exit compatibility rejectionの集中箇所
-
-を観測し、必要なら Draft 17 以降で修正する。
+`char` の公開値・構築と同幅ビット再解釈の公開 source は Deferred。意味条件を定めた操作でも、選んでいない宣言・lookup・貸出・authority を使う形は v0 の普通の source の分母へ入らない。 [完成判定と解析拡張の順序](../NewLang_v0_Completion_Design.md#数値と値の流れ)
 
 ---
 
-# 35. v0 Draft 17.3 の判断基準
+<a id="35-v0-draft-173-の判断基準"></a>
 
-この仕様は「正しい最終仕様」であることを目的としない。
+# 35. 仕様と完成観測の関係
 
-v0 compiler を作りながら、以下を観測する。
-
-- `unchecked` がどこに集中するか
-- LifetimeDomain が library author にとって自然か
-- coarse domain が実用上どれだけ不便か
-- non-Discardable generic API が自然か
-- negative property restriction (`noncopy` / `nondiscardable`) が十分か
-- replace/store と take/destroy のlifetime boundaryがsystems codeで自然か
-- `swap` がnon-Copy in-place algorithmsを十分小さく支えられるか
-- same-place `swap` no-op semanticsがdiagnostics / optimization / dependency checkingで自然か
-- typed `swap` / `take + initialize` / raw byte copy の境界が library 実装で自然か
-- ordinary `ref<read,Storage>`をspecial stability無しでraw-copy authorityとして使う区別がlibrary author / compiler diagnosticsに自然か
-- raw backing byte mutationを`Change(StoragePlace)`としないmodelがoptimization / diagnostics双方で明瞭か
-- lifetime root preconditionがcontainer/allocator実装で過度なuncheckedを要求しないか
-- BackingRegion / Allocation separationがallocator / arena / containerで自然か
-- root placement backing relationとvalue-owned backing stateの分離がchecker / diagnosticsで自然か
-- root governing-domain relationとvalue-owned `LifetimeDomain` identityの分離がchecker / diagnosticsで自然か
-- distinct live BackingRegion non-alias invariantがordinary safe codeでは十分で、OS/FFI special aliasをlocalized boundaryへ閉じ込められるか
-- full-range Storage requirementがdeallocation APIを過度に煩雑にしないか
-- backing dependency trackingがlexical storageで過度に複雑化しないか
-- semantic dependency trackingが局所的に保てるか
-- semantic value package / current-value stateの概念がlibrary codeで自然か
-- canonical structural current-stateがparent/child stateの二重管理を避けつつ自然に実装できるか
-- dependency ownershipをstructural subvalueへ保持するmodelがfalse positiveとmetadata量の両方を抑えられるか
-- exact `ValueFact` / `OccurrenceFact` とabstract effect summaryの分離がdiagnostics / implementationで明瞭か
-- candidate post-state well-formedness checkerがprimitiveごとのspecial-caseを増やさず実装できるか
-- surviving-dependency ruleが`replace/store/take/destroy/swap`を不必要に止めないか
-- scope-exit compatibilityだけでfunction/callback/loopの短寿命dependency escapeを十分小さく説明できるか
-- hidden dependency phi/may-set近似がcompile-time/state explosionを起こさないか
-- structural subplace granularityがfield/payload codeで十分で、general heap-shape analysisを要求しないか
-- authority identity correlation lossが`LifetimeDomain` / `Storage` codeでuncheckedを急増させないか
-- place-relative effect summaryがwhole-compilation-unit compiler内で小さく保てるか
-- opaque projection graphが将来visibilityを追加してもrepresentationを過度に露出しないか
-- physical file boundaryをsemantic boundaryにしない方針がtooling上自然か
-- nominal associated ownershipがmodule無しでも明瞭に実装できるか
-- future artifactをsignature-onlyに固定しない方針でseparate compilation余地を保てるか
-- symbolic `Apply` / callback result dependencyがcompile-time/state explosionを起こさないか
-- public summary wideningをbreaking contractとして扱う運用が現実的か
-- generic deferred semantic obligationがdiagnostic上理解可能か
-- pointer graph effectの`Unknown` wideningが実用コードを過度にrejectしないか
-- unknown/ambient effect fallbackが実用コードを過度にrejectしないか
-- lexical dependency lifetimeでergonomicsが十分か
-- payload occurrence dependencyがordinary container/state codeで過度にconservativeでないか
-- borrowed match中のpotential alias call rejectionが実用上許容できるか
-- consuming match + non-Discardable payloadが自然か
-- `Variant(_)`だけでv0 pattern ergonomicsが十分か
-- `?`無しの明示的Result propagationがv0として許容できるか
-- address-sensitive invariantをprogrammer responsibilityに残す境界が実用的か
-- dependent generic lookup が十分か
-- inferred requirements の可視性が十分か
-- result-type rule が過度に窮屈でないか
-- safe field-by-field aggregate constructionをDeferredにしたことでreal systems codeへ過度な制約が出ないか
-- safe pre-lifetime ptr mintingを持たないことでself-referential/intrusive constructionに許容不能なfrictionが出ないか
-- immutable binding / value-flow model が real systems code で過度な boilerplate を生まないか
-- loop-carried state が過度に肥大しないか
-- explicit `move` keyword 不在でも diagnostics / ownership transfer が十分明瞭か
-- compilation time / memory が許容範囲か
-- `span<read/write,T>` がrefのrange版として理解可能か
-- persistent range token無しでもreal systems APIを自然に書けるか
-- borrowed span return不可がparser / range library等で過度なboilerplateを生まないか
-- Array -> span / subspan / element projectionだけでfixed-array codeが自然か
-- 固定 Array 由来の span を安定させる common/coarse LifetimeDomain が、他の root の終了を過度に制約しないか
-- overlapping write spansを許す`write != exclusive`がsingle-thread systems codeで自然か
-- zero-length spanがpointer sentinel無しで自然に実装できるか
-- coarse range effect summaryが実用コードを過度にrejectしないか
-- span導入がpointer arithmetic / one-past等のC semanticsをnative coreへ逆流させないか
-- C migration path が現実的か
-
-v0 で不自然さが出た設計は、互換性よりも修正を優先してよい。
+v0 の完成は [完成判定の設計](../NewLang_v0_Completion_Design.md) に従い、規則単体、規則の合成、安全性、実利用可能性で観測する。独立した source と期待結果を固定し、どの層まで成立したかを区別する。過去の設計上の検討事項は固定版で参照できる。 [規則の裁定の経緯](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L9204-L9320) · [過去の判断基準と実装の観測項目](https://github.com/wakairo/NewLang_Compiler/blob/70b66f4c0155a8606d9e101597244a3dbbb38378/docs/reference/NewLang_v0_spec.md#L9322-L9394)
