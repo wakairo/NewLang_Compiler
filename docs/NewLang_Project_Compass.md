@@ -1,7 +1,7 @@
 # NewLang Project Compass — 目的と正本への入口
 
 > **Navigation only / non-normative.** 本書は仕様・製品評価条件を追加・変更しない。
-> 言語意味論の正本は [CURRENT_SPEC](reference/CURRENT_SPEC.md) が指定する Draft、
+> 言語意味論の正本は [mainのv0仕様](reference/NewLang_v0_spec.md)（[版の確認](reference/CURRENT_SPEC.md)）、
 > 製品方針の正本は下記の Product Strategy / North Star 等である。
 > 見出しやリンクと正本が異なる場合は、必ず正本を優先する。
 
@@ -29,9 +29,9 @@
 | CがRustでなく選ばれる可能性の文献証拠・13事例・限界（非規範、未独立検証） | [C/Rust target discovery 2026-10-17](research/C_Rust_Target_Discovery_2026-10-17.md) |
 | 今の North Star、topology、per-hop unchecked の例外、L/R/P/V/C、PASS/FAIL | [North Star Product Validation](NewLang_North_Star_Product_Validation.md) §§1,6–11 |
 | 長期の C-class workload と現段階の coverage | [C Replacement Coverage Map](NewLang_C_Replacement_Coverage_Map.md) |
-| 現在の normative semantics（Draft を決め打ちしない） | [CURRENT_SPEC](reference/CURRENT_SPEC.md) → 現行 Draft |
-| checked / `unchecked` / `requires fn` / safe wrapper、正しい Domain stability | 現行 Draft §§8,10,20（[CURRENT_SPEC](reference/CURRENT_SPEC.md) から移動） |
-| Ring `head/len`、Vec `len` の metadata SSOT と局所的な claim transfer | 現行 Draft §15（[CURRENT_SPEC](reference/CURRENT_SPEC.md) から移動） |
+| 現在の normative semantics | [v0仕様](reference/NewLang_v0_spec.md) · [版の確認](reference/CURRENT_SPEC.md) |
+| checked / `unchecked` / `requires fn` / safe wrapper、正しい Domain stability | [現行仕様](reference/NewLang_v0_spec.md) §§8,10,20 |
+| Ring `head/len`、Vec `len` の metadata SSOT と局所的な claim transfer | [現行仕様](reference/NewLang_v0_spec.md) §15 |
 | 過去案の位置付けと source/semantic 変更前の確認 | [Design Decision Procedure](NewLang_Design_Decision_Procedure.md)、[Design-Intent Ledger](NewLang_Design_Intent_Ledger.md) |
 | Track、Issue、レビュー、独立 R、Goal Alignment、停止確認 | [Development Process](NewLang_Project_Development_Process.md) §§3–4,7 |
 | v0 の合格範囲、旧拒否・生成 C の比較、履歴証拠の保全 | [CURRENT_SPEC](reference/CURRENT_SPEC.md) と C の固定行列、[Development Process §4.1.3](NewLang_Project_Development_Process.md#413-v0-compiler-first-の-git-native-証拠管理と安全性中心の-ci-c293--2026-11-08) |

@@ -19,7 +19,7 @@
 
 権威の順序は従来どおり:
 
-1. `NewLang_Compiler/main` の `docs/reference/CURRENT_SPEC.md` が指すDraftが**現時点のnormative意味論**。
+1. `NewLang_Compiler/main` の [v0仕様](reference/NewLang_v0_spec.md) が**現時点のnormative意味論**。[CURRENT_SPEC](reference/CURRENT_SPEC.md) に版の確認方法を記載する。
 2. review/mergeされた新Draftだけがnormativeを変更する。
 3. Design-Intent Ledger、Issue/PR、旧Draft、prototype、chat/researchは**証拠または将来の課題の索引**であり、
    単独では現在のDraftを上書きしない。
@@ -57,7 +57,7 @@ disposition後にCoordinationが本手順との照合を行う。
 
 ### Gate A — 現在のauthorityを固定する
 
-まず現在の `main` commit SHA、`CURRENT_SPEC.md`、参照Draftの関連section、
+まず現在の `main` commit SHA、`NewLang_v0_spec.md` の関連section、
 担当Issueと許可scope / stop conditionを記録する。
 product上の根拠が必要ならproject-level V authorityも確認する。
 

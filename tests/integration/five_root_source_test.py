@@ -8,8 +8,7 @@ import tempfile
 
 compiler, evidence = map(lambda p: str(pathlib.Path(p).resolve()), sys.argv[1:3])
 repo = pathlib.Path(__file__).resolve().parents[2]
-draft = (repo / "docs/reference/NewLang_v0_spec_Draft17_30.md").read_text()
-canonical = draft.split("### 3.2b.3 Exact five-site full source-shaped positive witness\n", 1)[1].split("~~~newlang\n", 1)[1].split("~~~", 1)[0]
+canonical = (pathlib.Path(__file__).with_name("spec_snapshots") / "five_root_positive.nl").read_text(encoding="utf-8")
 source = "".join(line for line in canonical.splitlines(keepends=True) if not line.lstrip().startswith("//"))
 assert source == (repo / "tests/fixtures/five_root_three_field.nl").read_text()
 assert hashlib.sha256(source.encode()).hexdigest() == "812042833072145f761ddc21cbf774d81b64da3a34f6d466ba7db01a6d704d7d"

@@ -12,9 +12,7 @@ import tempfile
 compiler, fixture, evidence = sys.argv[1:]
 fixture = pathlib.Path(fixture)
 source = fixture.read_text()
-spec = (fixture.parents[2] / "docs/reference/NewLang_v0_spec_Draft17_29.md").read_text()
-section = spec[spec.index("### 18.1c.4"):]
-canonical = section.split("~~~newlang\n", 1)[1].split("\n~~~", 1)[0]
+canonical = (pathlib.Path(__file__).with_name("spec_snapshots") / "live_tail_custody.nl").read_text(encoding="utf-8")
 # Only comment-only lines are removed: the current lexer rejects // comments.
 # All actual statements, arms, names, declarations, and ordering are unchanged.
 tokens = "\n".join(line for line in canonical.splitlines()

@@ -26,14 +26,14 @@ NewLangは、部分的に独立した複数trackで開発する。
 
 ## 2. 正本（canonical authority）
 
-normativeな意味論仕様は、次が指すDraftとする。
+normativeな意味論仕様は、保護されたmainの次の固定パスとする。
 
 ```text
 NewLang_Compiler/main
-docs/reference/CURRENT_SPEC.md
+docs/reference/NewLang_v0_spec.md
 ```
 
-設計report、proof report、compiler report、experiment、Deep Research、conversation historyは証拠であり、単独ではcanonical Draftを上書きしない。
+[CURRENT_SPEC](reference/CURRENT_SPEC.md) に版の確認方法を記載する。過去の版はGit tag又はcommit SHAで固定する。設計report、proof report、compiler report、experiment、Deep Research、conversation historyは、仕様の検討に使う証拠とする。
 
 product / targeting / value-validationのproject-level正本は次のrepository文書とする。
 

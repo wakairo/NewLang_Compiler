@@ -9,7 +9,7 @@
 
 Track: <!-- M / P / F / R / V / Coordination -->
 Issue: <!-- #... -->
-Canonical authority: <!-- main SHA, CURRENT_SPEC Draft / section -->
+Canonical authority: <!-- main SHA or specification tag, fixed spec path / section -->
 Change summary and stop condition:
 
 ## Historical design audit (§4.2)
