@@ -1626,7 +1626,9 @@ ordinary_name:
     if (peek(parser) && expression_extension(parser) && !punct(parser, ';') &&
         !punct(parser, '=') &&
         !(flat_atom && flat_operator(parser) &&
-          result->view.kind == NL_SYNTAX_EXPR_NAME) &&
+          (result->view.kind == NL_SYNTAX_EXPR_NAME ||
+           (punct(parser, '/') &&
+            result->view.kind == NL_SYNTAX_FIELD_DESIGNATOR))) &&
         !(parser->match_scrutinee && punct(parser, '{'))) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
              "P5-EXPRESSION-UNSUPPORTED", "expression extension outside P5");
@@ -1642,6 +1644,11 @@ static bool equality_operand(const NLSyntaxNode *operand)
     const NLSyntaxKind kind = operand->view.kind;
     return kind == NL_SYNTAX_EXPR_NAME || kind == NL_SYNTAX_U8_LITERAL ||
            kind == NL_SYNTAX_USIZE_LITERAL;
+}
+
+static bool usize_name_or_literal(NLSyntaxKind kind)
+{
+    return kind == NL_SYNTAX_EXPR_NAME || kind == NL_SYNTAX_USIZE_LITERAL;
 }
 
 /* One flat operation, no precedence grammar.
@@ -1681,12 +1688,14 @@ static NLSyntaxNode *source_expression(NLParser *parser)
     NLSyntaxNode *right = source_primary(parser, true);
     if (right == NULL)
         return NULL;
-    if (!equality_operand(left) || !equality_operand(right) ||
-        ((division || remainder) &&
-         ((left->view.kind != NL_SYNTAX_EXPR_NAME &&
-           left->view.kind != NL_SYNTAX_USIZE_LITERAL) ||
-          right->view.kind != NL_SYNTAX_USIZE_LITERAL)) ||
-        flat_operator(parser)) {
+    const bool operands =
+        division    ? ((usize_name_or_literal(left->view.kind) ||
+                        left->view.kind == NL_SYNTAX_FIELD_DESIGNATOR) &&
+                       usize_name_or_literal(right->view.kind))
+        : remainder ? (usize_name_or_literal(left->view.kind) &&
+                       right->view.kind == NL_SYNTAX_USIZE_LITERAL)
+                    : equality_operand(left) && equality_operand(right);
+    if (!operands || flat_operator(parser)) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, operator_span,
              remainder        ? "USIZE-REMAINDER-SOURCE-PRECISION"
              : division       ? "USIZE-DIVISION-SOURCE-PRECISION"
@@ -1697,8 +1706,11 @@ static NLSyntaxNode *source_expression(NLParser *parser)
              : less           ? "USIZE-LESS-THAN-SOURCE-PRECISION"
              : inequality     ? "ADDR-INEQUALITY-SOURCE-PRECISION"
                               : "USIZE-EQUALITY-SOURCE-PRECISION",
-             "only one flat binary operation of names or typed literals is "
-             "supported");
+             division
+                 ? "one flat quotient requires a name, literal, or field "
+                   "dividend and a name or literal divisor"
+                 : "only one flat binary operation of names or typed literals "
+                   "is supported");
         return NULL;
     }
     NLSyntaxNode *result = node(

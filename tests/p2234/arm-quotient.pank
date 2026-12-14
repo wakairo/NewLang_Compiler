@@ -1,0 +1,14 @@
+fn quotient(n: usize, divisor: usize) -> usize {
+    if (usize(0) != divisor) {
+        n / divisor
+    } else {
+        usize(17)
+    }
+}
+fn main() -> unit {
+    let nonzero = quotient(usize(62400), usize(200));
+    let zero = quotient(usize(62400), usize(0));
+    nonzero;
+    zero;
+    unit
+}

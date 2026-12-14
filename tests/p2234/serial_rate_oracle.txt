@@ -1,0 +1,20 @@
+Serial request to divider, Trial 19 V follow-up
+
+The serial clock helper accepts clock and requested symbol rate instead of a known
+divider. Requests have board-validated device limits apart from a zero rate, which
+the helper rejects explicitly. Other serial staging and caller-owned copy rules are
+the same as serial_oracle.txt. The rate is copied once from the exact field. A zero
+value exits before division or write. Only a drained valid rate reaches division
+and the one write of the computed divider in the callee copy. Busy exits without
+division and without updating the copy. The old caller plan survives all worlds.
+
+Expected exact C stdout (LF), empty stderr, successful exit
+staged 0 312 2 41
+busy 1 625 2 42
+zero 2 625 2 43
+caller 625 2
+
+The Pank unit main has no stdout. Its three exact result products and live original
+must match these values if independently observed. Draft17.49 §§5.2/5.4 require a
+nonzero divisor, and §§27.3/.4/.9 keep only the nonterminating guard edge at the
+continuation. A precision rejection is a compiler stop with no executed division.
