@@ -183,6 +183,9 @@ struct NLCheckedFragment {
     const struct NLCheckedFragment *if_parent;
     NLCheckedNodeId if_parent_node;
     size_t if_arm_index;
+    const struct NLCheckedFragment *result_match_parent;
+    NLCheckedNodeId result_match_node;
+    size_t result_match_arm_index;
     const NLNodeJoinProof *node_join_parent; /* finite fork lineage only */
     NLNodeJoinProof *node_joins; /* owned finite source-issued checkpoints */
     void (*destroy_node_joins)(NLCheckedFragment *);

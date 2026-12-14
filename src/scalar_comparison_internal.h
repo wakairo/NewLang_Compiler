@@ -117,13 +117,12 @@ static inline bool nl_checked_usize_operands(const NLCheckedFragment *f,
 /* The caller authenticates the packages and walks each operand in its own
  * lexical/loan context. The checked operator and result must agree in both
  * the node and the actual value package. */
-static inline bool nl_checked_usize_comparison_result(
-    const NLSource *source, const NLCheckedNodeView *node,
+static inline bool nl_checked_comparison_result(
+    NLScalarComparison op, const NLCheckedNodeView *node,
     NLCheckedUsizeOperands operands, NLTypeId boolean,
     const NLSemanticValueView *left, const NLSemanticValueView *right,
     const NLSemanticValueView *result)
 {
-    const NLScalarComparison op = nl_checked_usize_comparison(source, node);
     const bool known = left->scalar_known && right->scalar_known;
     const size_t truth = known && nl_comparison_truth(op, left->scalar_value,
                                                       right->scalar_value);
@@ -137,6 +136,17 @@ static inline bool nl_checked_usize_comparison_result(
            operands.right->span.end_byte == node->span.end_byte &&
            operands.left->span.end_byte <= node->name.start_byte &&
            node->name.end_byte <= operands.right->span.start_byte;
+}
+
+static inline bool nl_checked_usize_comparison_result(
+    const NLSource *source, const NLCheckedNodeView *node,
+    NLCheckedUsizeOperands operands, NLTypeId boolean,
+    const NLSemanticValueView *left, const NLSemanticValueView *right,
+    const NLSemanticValueView *result)
+{
+    return nl_checked_comparison_result(
+        nl_checked_usize_comparison(source, node), node, operands, boolean,
+        left, right, result);
 }
 
 #endif

@@ -4109,7 +4109,6 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                        : "/ requires exact core usize operands");
         return 0;
     }
-    const bool named = b.kind == NL_CHECKED_IDENTIFIER;
     const bool ordinary =
         b.kind != NL_CHECKED_USIZE_LITERAL ||
         (a.kind != NL_CHECKED_IDENTIFIER && a.kind != NL_CHECKED_USIZE_LITERAL);
@@ -4132,7 +4131,7 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
         return 0;
     }
     const NLUsizeNonzeroGuard *guard = NULL;
-    if (named && check->in_function_body && !check->loop &&
+    if (ordinary && check->in_function_body && !check->loop &&
         !check->allocated_slice) {
         for (const NonzeroPath *p = check->nonzero_path; p; p = p->outer)
             if (nl_usize_nonzero_operand(check->artifact, c, &b, &p->guard)) {
@@ -11972,6 +11971,9 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             .source = check->source,
             .context = branch.context,
             .destroy_context = nl_semantic_destroy,
+            .result_match_parent = result_match ? check->artifact : NULL,
+            .result_match_node = result_match ? id : 0,
+            .result_match_arm_index = result_match ? i : 0,
             .branch_value_prefix = result_match ? c->value_count : 0,
             .branch_fact_prefix = result_match ? c->last_value_fact : 0};
         if (!host(&branch,

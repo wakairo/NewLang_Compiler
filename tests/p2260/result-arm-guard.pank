@@ -1,0 +1,16 @@
+fn measure(packet: Result<usize, u8>, divisor: usize) -> usize {
+    let zero = usize(0);
+    let same = divisor;
+    if (divisor == zero) { return usize(17); } else { unit };
+    match packet {
+        Err(code) => { usize(23) },
+        Ok(payload) => { payload % { same } },
+    }
+}
+fn main() -> unit {
+    let payload = Result<usize, u8>::Ok(usize(29));
+    let result = measure(payload, usize(6));
+    let zero_edge = measure(payload, usize(0));
+    let error = measure(Result<usize, u8>::Err(u8(13)), usize(6));
+    result; zero_edge; error; unit
+}

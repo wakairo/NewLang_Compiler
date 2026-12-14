@@ -34,6 +34,11 @@ EXPECTED = {
     'helper-division': {'count': 34, 'copy': 34},
     'quantity': {'named': 4, 'literal': 4, 'residual': 5, 'atom': 250,
                  'block': 250, 'total': 22, 'current': 7, 'sibling': 43},
+    'copy-zero': {'result': 4, 'zero_edge': 17},
+    'block-divisor': {'result': 5, 'zero_edge': 17},
+    'combined-continuation': {'result': 4, 'zero_edge': 17},
+    'result-arm': {'result': 4, 'residual': 5, 'error': 17},
+    'result-arm-guard': {'result': 5, 'zero_edge': 17, 'error': 23},
 }
 
 
@@ -113,6 +118,9 @@ def main(compiler, observer, host, sanitizer, *raw_path):
                 'fn bad(x: u8, y: u8) -> u8 { x + y }\n'
                 'fn main() -> unit { bad(u8(2), u8(3)); unit }\n',
                 'INTEGER-ARITHMETIC-PRECISION', compiler)
+        for name in ('different-value-after-copy', 'normal-join-after-copy', 'replaced-field'):
+            refusal(root / name, (HERE / (name + '.pank')).read_text(),
+                    'USIZE-DIVISION-NONZERO', compiler)
 
 
 if __name__ == '__main__':

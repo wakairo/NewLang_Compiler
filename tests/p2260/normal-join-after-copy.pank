@@ -1,0 +1,9 @@
+fn divide(amount: usize, divisor: usize) -> usize {
+    let zero = usize(0);
+    if (divisor != zero) { unit } else { unit };
+    amount / { divisor }
+}
+fn main() -> unit {
+    let result = divide(usize(29), usize(6));
+    result; unit
+}

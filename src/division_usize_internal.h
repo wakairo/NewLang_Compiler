@@ -43,17 +43,12 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *,
 bool nl_usize_division_operands(const NLCheckedFragment *,
                                 const NLSemanticContext *, const NLSyntaxNode *,
                                 NLCheckedNodeId, NLCheckedNodeId);
-/* The existing arithmetic receipt can privately refer to an ordinary
- * nonzero IF edge and the exact scalar binding read by its comparison. */
+/* An ordinary nonzero edge qualifies the comparison's evaluated value. */
 typedef struct {
     const NLCheckedFragment *owner;
     NLCheckedNodeId conditional, continuation_block;
     size_t arm;
-    NLSymbolId symbol;
-    NLPlaceId place;
-    NLIncarnationId incarnation;
-    NLValueFactId fact;
-    NLValueId value;
+    NLValueId values[2];
 } NLUsizeNonzeroGuard;
 bool nl_usize_nonzero_guard(const NLCheckedFragment *,
                             const NLSemanticContext *, NLCheckedNodeId,

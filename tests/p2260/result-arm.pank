@@ -1,0 +1,19 @@
+fn measure(packet: Result<usize, u8>, use_remainder: bool) -> usize {
+    match packet {
+        Ok(payload) => {
+            let q = payload / usize(6);
+            let r = payload % usize(6);
+            if (use_remainder) { r } else { q }
+        },
+        Err(code) => { usize(17) },
+    }
+}
+fn main() -> unit {
+    let yes = usize(1) < usize(2);
+    let no = usize(2) < usize(1);
+    let payload = Result<usize, u8>::Ok(usize(29));
+    let result = measure(payload, no);
+    let residual = measure(payload, yes);
+    let error = measure(Result<usize, u8>::Err(u8(13)), no);
+    result; residual; error; unit
+}
