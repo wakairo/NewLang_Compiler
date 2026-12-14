@@ -75,6 +75,18 @@
 
 旧 witness の採用記録は §3.2b の対応表と DI-039 に残す。今回の一般化した source の compiler 実測と独立 oracle は未固定。
 
+## 第7ステップの解析拡張と観測
+
+[§34.6](reference/NewLang_v0_spec.md#346-固定領域の公開操作と-v0-の境界) の選択に従い、actual claim と bounds、実際の書込み・読み取り、fixed Array の root・index と scope、Array 全体の受渡しと各 invocation の正常出口をソースから対応づける。常に同じ取得元・境界・実 current package で照合する。一般の alias／range solver、runtime shadow bitmap、汎用 callable 機構は前提にしない。
+
+| 観点 | 代表観測 |
+| --- | --- |
+| raw 操作 | 同じ claim で write 後の Defined read と overlapping copy、独立した claim 間の copy、両端の zero-count を確認する。未定義 byte の scalar read、範囲外・権限不足、別 claim 又は置換前の Defined／bounds の流用を拒否する。未定義状態が移った場合も独立 oracle の対象とし、未定義の native read は実行しない。 |
+| 固定 Array と span | 旧 all-None／一つの Some と Some 分岐の destination 更新を再照合する。新経路では固定 Array の実 span、計算した index、書込後の同じ child の状態、終端空範囲を確認する。逆の mode conversion、scope escape、範囲外、固定 child の単独終了を拒否する。 |
+| 全体消費 | 構成可能な正例で Copy 入力が usable なまま、要素の順と invocation 回数を観測する。非 Copy 要素の元の責務、不正 discard、N=0、scope escape、捕獲した外側の affine availability は、適格な producer がある範囲を通常 CLI で、残りを意味条件と既存 checker/validator の証拠で照合する。未対応の構成を native PASS に数えない。 |
+
+旧固定例・新しい組合せ・方式固有の未実行を区別して記録する。新しい正負の source と oracle は独立に固定してから実測する。
+
 ## 過去の観測と追加保証
 
 - [第19回 #2236](https://github.com/wakairo/NewLang_Compiler/pull/2236) では同じ束縛の除数と二種類の分子が通った。[独立 F](https://github.com/wakairo/NewLang_Compiler/issues/2235#issuecomment-7685603500) の別 Copy 束縛では CHECK 3、商を直接 replace の引数とした例では CHECK 0／C17 4 だった。縮約前の実測として保全し、別束縛と制御・状態の交差が完成観測に必要であることの校正に使う。除算の解析下限の裁定は、その規則の整理で扱う。

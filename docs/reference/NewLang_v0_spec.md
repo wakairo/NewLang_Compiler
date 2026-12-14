@@ -3842,7 +3842,7 @@ conflicting lifetime-ending operationも既存ruleによりrejectする。
 Issue #108のbounded product profileでのみsource meaningを固定する。
 ordinary exact-layout 経路の貸出は本節冒頭と §3.2a に従う。一般の place/ptr operand、新しい loan mode と他の範囲の source は、それぞれが選択されるまで本節の適格性を広げない。
 
-v0 では、live 固定 Array 由来の scoped span を §25.9 に従って exactly-once lexical loan body 内で使える。
+§24 の現 raw Storage と §25.9 の live 固定 Array を、各節で選んだ直接 lexical local から貸し出せる。body は一度だけ実行する。span とそこから派生する ref は実際の Array の貸出と scope に従う。
 動的な claim や custom backing からの span materialization は §25.10 の **Deferred** とする。
 将来この materialization を公開する場合も、同じ lexical loan-body mechanism を再利用できる。
 
@@ -6257,6 +6257,14 @@ typed field projection を使用する。
 
 # 24. bytes / raw Storage / typed object
 
+## v0 の raw byte source
+
+§3.2a の成功時に受け取った whole raw Storage、又は同じ経路の空 slot から戻した full raw Storage を、Available で live な直接 lexical local に保持している場合、`loan_read(raw) { |s| … }` で普通の `ref<read, Storage>` を得られる。§13.8 の既存の lexical loan を使う。実際の source と destination を同じ body でそれぞれ借りて使える。同じ actual ref を両方に使うこともできる。ref が live な間にその Storage place の lifetime を終えてはならない。
+
+位置引数の `storage_len(s)`、`storage_read_byte(s, offset)`、`storage_write_byte(s, offset, value)`、`copy_raw_bytes(dst, dst_offset, src, src_offset, count)` を公開操作とする。§3.2a と同じ lexical-first lookup を使う。ordinary binding が見つからず、選んだ名前と位置引数形が一致する場合に限り core operation に解決する。解決後の型・bounds・権限の失敗で他方の解釈へ戻らない。新しい予約語、名前付き引数、raw 専用の貸出構文は加えない。
+
+checked call の検査対象は call entry の実 claim、実 backing の access、選んだ範囲と、scalar read の Defined である。Storage place の read mode と backing の raw write permission は別に検査する。一般の raw Storage formal／call、関数引数による新しい貸出、raw 操作用の新しい `unchecked` source はここでは選ばない。
+
 byte storage は latent typed object ではない。
 
 safe な:
@@ -6322,11 +6330,9 @@ unspecified raw representation stateをcopyする
 
 ## 24.1 Storage byte length
 
-**Provisional**
-
 raw Storage claim の byte length を得る total observation を持つ。
 
-conceptual signature:
+signature:
 
 ```text
 storage_len(
@@ -6489,11 +6495,9 @@ general I/O / FFI source API自体はこのrevisionでは定義しない。
 
 ## 24.2 overlap-safe raw byte copy
 
-**Provisional**
+v0 は一つの overlap-safe raw byte copy を持つ。
 
-v0は一つのoverlap-safe raw byte copy semanticsを持つ。
-
-conceptual signature:
+signature:
 
 ```text
 copy_raw_bytes(
@@ -6505,8 +6509,7 @@ copy_raw_bytes(
 ) -> unit
 ```
 
-final keyword / named-argument spellingはDeferredである。
-上記argument structureとsemantic ruleをDraft 15のProvisional coreとする。
+呼出しの引数順は上記のとおりとする。source と destination の authority／範囲の条件はそれぞれを実際に調べる。count がゼロの場合も live claim、両側の access と境界条件を確認する。
 
 ### authority
 
@@ -6528,14 +6531,11 @@ same Storage claimをsource / destinationの両方へ渡してよい。
 
 例:
 
-```text
-let raw = ref<read>(storage)
-
-copy_raw_bytes(
-    raw, dst_offset,
-    raw, src_offset,
-    count,
-)
+```newlang
+loan_read(storage) { |s|
+    copy_raw_bytes(s, dst_offset, s, src_offset, count);
+    unit
+}
 ```
 
 これは同一Storage内のoverlap-safe `memmove`相当operationであり、
@@ -6813,21 +6813,11 @@ parent ptrがdanglingでもprojection自体はtyped location derivationとして
 result ptrはparentのBackingRegion / object-incarnation / projection provenanceを引き継ぎ、
 新しいlifetime rootやdereference authorityを生成しない。
 
-Draft17.42のCURRENT_SPEC選択時の具体source例外は§17.32.5に限る。本節の一般conceptual signaturesから任意のArray/ref/ptr sourceを自動的にadmitしない。
+具体 source は §25.2b の既選択の element read と、§25.9 の span 経由に従う。standalone の `array_element`、`array_element_ptr`、添字構文、ptr の decay はこの概念 operation から公開されない。
 
 ## 25.2a whole-value Array consuming decomposition
 
-generic `Array<T,N>` valueを、source-visible partial-move stateを導入せずに
-各element valueへwhole-value decompositionするoperationを持つ。
-
-conceptually:
-
-```text
-consume_array<T,N>(
-    array: Array<T,N>,
-    consumer: block(T) -> unit
-) -> unit
-```
+既に source で利用できる complete な `Array<T,N>` の実値に、`consume_array(array, { |item: T| … })` を適用できる。T と N は第1引数の解決済み型から決まる。consumer は第2引数の inline nonescaping callable block とし、binder の明示型を実 element type と一致させ、各正常完了は `unit` を返す。§19.2–4 の規則を使う。この専用位置で inline block を選び、一般の callable 型、呼出可能値を取る新しい source、明示型引数つきの generic function 呼出し、Array の構築・受渡し形式は追加しない。lookup は §24 冒頭と同じ lexical-first とする。
 
 call siteのArray argumentは§4.7のordinary value-use ruleに従う。
 
@@ -6875,6 +6865,14 @@ special cardinality ruleは追加しない。
 
 v0ではrecoverable mid-decomposition failure protocolを導入しない。
 `consumer: block(T)->unit` のnormal completion structureを用いる。
+
+## 25.2b 採用済みの固定 Array 構築と Copy read
+
+この節は既に採用された core の `Array<Option<u8>,4>` の普通の source を維持する。適格な単位の直接 lexical original を一つ又は二つ、`Array<Option<u8>,4>{ … }` の四つの位置引数から構築できる。各要素は直の `Option<u8>::None`。一つの構築につき高々一箇所を直の `Option<u8>::Some(u8(n))` にできる。ここで `u8(n)` は有効な明示 decimal literal。型、四つの要素の数、variant と payload を検査した上で、この bounded constructor の適格性を判定する。実 initializer を左から一度ずつ評価し、一つの最終配置とその四つの fixed child に結び付ける。既存の dispatch、source 適格性と拒否を保存する。 [正確な既選択構築と一つの Some](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L181-L222) · [一つの Some の追加条件](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L323-L353)
+
+同じ単位における一つの実 original への一つの `loan_read(array) { |r| … }` の中で、現 child を一度 `read(array_element(r, usize(k)))` で Copy できる。解決した実 binder、明示の有効な `usize` decimal literal と `k < 4` を要する。利用位置は同じ body の exhaustive by-value match の直接の scrutinee、又は明示 discard の expression item に限る。内外の call 名をそれぞれ ordinary lookup し、どちらかに binding が見つかれば coupled core に fallback しない。候補の構文認識と、型・literal・bounds・source 適格性の検査を区別する。投影した ref の単独受取りはこの互換経路で許可しない。以前の実 root／child/current package と read の対応を維持する。 [正確な既選択 read](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L229-L319)
+
+元 Array が一つで、別の二項 u8 名義積の direct local が同じ ordinary ゼロ引数 `unit` body で実初期化されている既選択例では、上の read の実 Some arm 内で実 payload `v` を使い、一つの `loan_write(dst@F) { |w| replace(w, v); unit }` ができる。None arm は destination に Change を起こさない。§13.8 の二つの scope exit、実 arm と実旧値・sibling・post-state を通常の規則で追う。旧例の細部は固定した source 条件のまま適用し、§25.9 の新しい独立した経路に old witness の要素数や literal の条件を移さない。 [正確な Some-arm 更新の既選択範囲](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L381-L416)
 
 ## 25.3 span type
 
@@ -7064,9 +7062,9 @@ candidate lookup / overload rankingのgeneral implicit conversionにはしない
 
 ## 25.9 Array -> span
 
-live native array refから全element spanをsafeに導出できる。
+live native Array の実 ref から、全 element の span を導出できる。
 
-conceptually:
+signature:
 
 ```text
 array_span(
@@ -7082,7 +7080,12 @@ array refが持つsemantic dependencyも継承する。
 `Array<T,0>` からはvalid zero-length spanを得る。
 
 Cのarray-to-pointer decayに相当するimplicit conversionは導入しない。
-Array -> spanはtyped semantic operationとして明示する。
+Array から span への変換は、次に選ぶ明示的な typed operation とする。
+
+- 既に source で利用できる、完成した live 固定 Array が Available な直接 lexical local にあるとき、§13.8 の `loan_read(array) { |r| … }` 又は実 write access のある `loan_write(array) { |r| … }` を使える。`array_span(r)` はこの binder の実 Array と同じ mode・長さ・scope・依存をもつ span を返す。この経路だけで Array 構築や貸出 place の文法は広がらない。
+- 同じ loan body 内に、実 span を local に受けるか、`len(s)`、`element(s, i)`、`subspan(s, start, count)` の位置引数に渡せる。添字と部分範囲は `usize` 値と実際の bounds の証明で決める。§25.6–8 の mode と scope を保存する。長さゼロの span も元の lexical scope を越えない。
+- `element` が返した実 ref から、Copy 型の current package は `read(e)` で依存とともに Copy できる。実 write mode、元の実 read/write access と §17.4 の競合条件を満たせば、`replace(e, value)` は同じ fixed child の current package を置き換え、実旧値を通常どおり返す。型と値の適格性は実 child と中身で決める。どちらの操作も独立した element lifetime を始めたり終えたりしない。
+- 各 call は §24 冒頭の lexical-first lookup に従う。ユーザー関数の同じ綴りや同じ数値が、実 span 由来の mode、bounds 又は actual child の証拠になることはない。ref／span とそれに依存する値・状態は body 終了前に §13.8 の scope 検査を受ける。一般の span formal や function result の source、custom backing、暗黙の貸出や `unchecked` の新形式は追加しない。
 
 ## 25.10 dynamic container / custom backing bridge
 
@@ -7091,9 +7094,9 @@ Array -> spanはtyped semantic operationとして明示する。
 
 ## 25.11 scope / function boundary
 
-spanはordinary refと同様にscope-bound / nonescapingである。
+span は ordinary ref と同様に scope-bound / nonescaping である。次は capability の意味条件であり、v0 で選ぶ source 位置は §25.9 に従う。
 
-少なくとも:
+意味条件:
 
 - function parameterとして受け取れる
 - nested function/callableへより短いscopeで渡せる
@@ -9120,7 +9123,7 @@ candidate post-state well-formedness
 
 は引き続きProvisionalである。
 
-§24 の overlap-safe raw byte copy、borrowed Storage authority と claim-relative offset は **Provisional**。
+§24 の全 raw byte 操作と §25 の固定 Array/span・全体消費について、v0 で選ぶ source と権限の条件を各節に定める。
 具体的な compiler representation は `NewLang_v0_semantic_checker_model_Draft17_1.md` を参照する。
 
 次の機構の公開 surface は **Deferred** とする。
@@ -9130,7 +9133,7 @@ candidate post-state well-formedness
 - custom backing からの span materialization（§25.10）
 - `storage_addr`（§24.1a）、`uintptr` の公開型・変換・座標保証（§9）
 
-target layout の compiler-provided `Layout<T>` 等への具体化、layout query API、および future zero-sized storable object の logical multiplicity は引き続き未確定。
+target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized storable object は v0 の公開範囲から Deferred。対象上の実 size／alignment の検査は必要である。
 外部 backing からの動的 responsibility の公開 adoption も Deferred（§3.1、§15）。
 
 ## 34.1 第一束の v0 解析能力
@@ -9183,39 +9186,17 @@ target layout の compiler-provided `Layout<T>` 等への具体化、layout quer
 
 [完成判定の設計](../NewLang_v0_Completion_Design.md#第6ステップの解析拡張と観測) に拡張順と証拠を示す。
 
-### v0 に残る事項
+## 34.6 固定領域の公開操作と v0 の境界
 
-1. `storage_len` / `storage_read_byte` / `storage_write_byte` / `copy_raw_bytes` の最終 surface。
-   - semantic parameter structure と ordinary-ref authority rule は §24 に従う。
-   - named arguments / wrapper / intrinsic spelling は API polish で決める。
-2. address-sensitive value の in-place lifetime termination policy。
-3. §13.8 で選んだ lexical loan 経路の外にある surface（固定 Array 由来の span を含む）。
-4. §3.2a の Domain 構成・終了と §14.5 の値の移送の外にある追加の Domain API。
-5. §3.2a の typed allocation と `Option<OneBacking>` の外にある allocator API と failure representation。
-6. general external/static backing API — **Deferred from v0 normative surface**
-   - ordinary-safe import obligation自体は§3.1でnormative
-   - shared / aliased / device viewをsafe `BackingRegion`へpromotionしないruleもnormative
-   - v0 target validationではminimal experimental platform / unchecked hookを使用してよい
-   - general ergonomic import/adoption API、multi-view model、device/MMIO semanticsはfuture workとする
-7. §26.1 で固定した具体的な closed sum の外にある追加の宣言・型引数・使用位置。利用者が宣言する generic sum は Deferred。
-8. `consume_array` の最終surface spelling
-   - whole-value / exact-once / no-partial-move semanticsは§25.2aでDraft 17.2 closure
-9. explicit trap / abort / halt primitive
-10. persistent function pointer — **Deferred from v0 core/API**
-   - existing nonescaping callableとは別のpersistent captureless code-pointer facilityとして将来追加できるspaceを残す
-   - known / finite-known targetはexisting body-sensitive analysisを再利用でき、unknown targetは`Unknown`へfallback可能であることをM7で確認済み
-   - v0 callableをpersistent/escaping用途へ歪めない
-11. normative basic FFI surface — **Deferred from v0 core/API**
-   - FFI-specific effect / no-retain / synchronous-callback等のsource contract spellingは固定しない
-   - raw out-locationを渡すcaller-provided storage APIも固定しない
-   - successful foreign constructionからfresh typed lifetimeを開始するprivileged transitionは§14のextension pointだけを予約し、source primitiveはDeferred
-   - foreign-retained location/callback、foreign unwind/non-local transferのsafe semanticsはDeferred
-   - raw representationからnontrivial semantic `ValuePackage`を構成するcontract/type boundaryもDeferred
-   - experimental compiler hook / C compatibility frontend / generated shimはvalidation目的で使用してよい
-12. direct C aggregate ABI lowering / aggregate varargs optimization — **implementation-later**
-   - native semanticsやFFI source APIとは独立したbackend concern
-   - initial production compilerはgenerated C shimへexact ABI classificationを委ねてよい
-   - target-specific direct loweringは実需要とdifferential testingに応じて追加する
+| 裁定 | 内容 |
+| --- | --- |
+| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。Array の採用済み構築・Copy read（§25.2b）、固定 Array 由来の lexical span と element／subspan（§25.9）、既に得た Array 値の `consume_array`（§25.2a）。 |
+| v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
+| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、他の lexical loan／一般 Array 構築・span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
+| 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
+
+この裁定は §24 の call entry の範囲・effect、§25 の nonescape、通常の Copy／move と各正常出口での non-Discardable package の処理を検査対象とする。証明の下限と観測は [完成判定の設計](../NewLang_v0_Completion_Design.md#第7ステップの解析拡張と観測) に示す。現在選ばない対象の調査経緯は固定版を参照する。 [従来の未決一覧](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec.md#L9186-L9220)
 
 array / span authority modelはDraft 10で:
 
