@@ -649,3 +649,13 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **REPLACE**。§21.4a の固定 `u8` field を必須とする条件を、既存の型・完結・layout の規則へ統合する。一つの Sized 仮引数、実引数 `u8`／`byte`／`usize`、名義 identity を保つ。
 - **DEFERを明示**。§17.2 の ptr から field ptr への直接の公開操作と、§§21.2、23.1 の公開 layout query は将来用。内部の typed location derivation と target layout の照合は維持する。
 - 旧版ラベルを規範の記述から取り除き、来歴・固定版へのリンクはここに保つ。旧版での到達結果は当時のまま保持する。
+
+
+### DI-044 — Pank Minus 0.8 の最終規範修正
+
+[ユーザー裁定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7699940430)。比較元は [Pank Minus 0.9](https://github.com/wakairo/NewLang_Compiler/blob/spec-minus-0.9/docs/reference/NewLang_v0_spec.md)。
+
+- **KEEP／明示**。§13.8 の exclusive read loan の source operand は、Available で live な `LifetimeDomain` 型の直接 lexical local。compiler 管理の implicit authority を source から指名できない。
+- **選択範囲の確定**。§17.4 に四操作の既存の意味論を軸にした一つの公開表を置く。適格な普通の ref・source の実 access を照合し、read と write、旧値を返す replace と旧値を終える store、same-place と distinct-place の swap を区別する。ref の取得経路に固有の whitelist を追加しない。
+- **KEEP／DEFER**。既存の整数二項算術と型付き負数 literal を区別し、通常整数の単項マイナスと assertion 内の関数呼出しは Deferred。固定 Copy 積の field の一般集合は §16.4 に揃える。§18.1c の実責務 carrier の locator pointer は既存の使用を保持し、普通の Copy 積の field を拡張しない。
+- 旧規範ラベルの来歴と固定観測は旧版に保持する。新しい構文、解析の下限、`unchecked`、`try_*` はこの裁定の範囲から外す。

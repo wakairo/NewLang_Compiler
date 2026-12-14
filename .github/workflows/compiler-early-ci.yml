@@ -26,8 +26,14 @@ jobs:
           persist-credentials: false
       - name: Existing signed Ubuntu prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc-13 g++-13 make python3 zstd libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
+          # Ignore package feeds preconfigured by the runner image.
+          test -r /etc/apt/sources.list.d/ubuntu.sources
+          ubuntu_apt=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${ubuntu_apt[@]}" update
+          sudo apt-get "${ubuntu_apt[@]}" install --no-install-recommends -y gcc-13 g++-13 make python3 zstd libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
           case "$(cmake --version | head -n1)" in "cmake version 3."*) ;; *) exit 1;; esac
       - uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca
         with:
