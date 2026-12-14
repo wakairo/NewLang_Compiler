@@ -1,5 +1,7 @@
 # NewLang v0 仕様書
 
+> **PROPOSED（未採用）** — [Issue #2238 の第一束](https://github.com/wakairo/NewLang_Compiler/issues/2238#issuecomment-7686356608) の候補。変更はレビューと採用を経て有効になる。
+
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
 > この文書は、NewLang v0 コンパイラを実装し、設計をスクラップ・アンド・ビルドするための仕様書である。
@@ -190,7 +192,7 @@ ordinary-safe independent `BackingRegion`へpromotionしてはならない。
 同じmachine address / physical pageを観測したという理由だけで同じ`BackingRegion` identityを自動的に再利用してはならない。
 
 この規則によりordinary safe stateでは、distinct BackingRegion identityを
-occupancy / relocation / alias analysis上のnon-alias根拠として用いてよい。
+occupancy と alias analysis の non-alias 根拠として用いてよい。
 
 BackingRegion identity を per-object runtime tag としてmaterializeすることは要求しない。
 compiler / semantic IR が必要な範囲で保持してよい。
@@ -247,7 +249,9 @@ allocate(size, align)
 
 相当の成功結果を想定する。
 
-返される `Storage` は新しい BackingRegion のfull rangeをcoverするraw claimである。
+成功時には fresh な BackingRegion に対する唯一の `Allocation` と、その全範囲を覆う raw `Storage` を返す。
+失敗時には新たな BackingRegion や権限を返さない。その経路ですでに利用者が持つ権限は利用者に残る。
+型 `T` を置くための一つの backing を得る場合、成功した範囲は target の `sizeof(T)` と一致し、`alignof(T)` を満たす。
 
 v0のsafe `Storage` claimは§3.3によりnon-emptyである。
 従ってこのconceptual success transitionが`Storage`を返す場合、requested / resulting range sizeは1以上でなければならない。
@@ -1552,78 +1556,8 @@ live ordinary refは同じplaceを参照し、新current valueを見る。
 そのcurrent valueが変化すれば既存§13.5a / §17.4のcurrent-value fact ruleに従ってinvalidateされ、
 必要なoperation entryで再証明しなければならない。
 
-### split
-
-概念的に:
-
-```text
-split(storage, k) -> (Storage, Storage)
-```
-
-とする。
-
-元`storage`のrangeを:
-
-```text
-R = [base, base + n)
-```
-
-とすると、preconditionは:
-
-```text
-0 < k
-k < n
-```
-
-であり、result `left` / `right` はexactly:
-
-```text
-range(left)  = [base,     base + k)
-range(right) = [base + k, base + n)
-
-storage_len(left)  = k
-storage_len(right) = n - k
-```
-
-でなければならない。
-
-従って:
-
-- 元claimをconsumeする
-- 両resultは元claimと同じ BackingRegion identityに属する
-- 両resultは互いにdisjointである
-- `range(left) ∪ range(right) = R`
-- 元rangeのbyte responsibilityを欠落・複製しない
-
-ことを要求する。
-
-v0の`Storage`はnon-emptyなので、`k == 0` / `k == n` はvalid splitではない。
-empty claimを生成してendpoint splitを表現してはならない。
-
-非消費的な `substorage()` のようなAPIでoverlap claimを作ってはならない。
-
-### merge
-
-概念的に:
-
-```text
-merge(a: Storage, b: Storage) -> Storage
-```
-
-は少なくとも:
-
-- same BackingRegion identity
-- disjoint
-- adjacent ranges
-- union が contiguous
-
-をpreconditionとし、
-二つのclaimをconsumeしてunion rangeの一つのraw claimを返す。
-
-`split` / `merge` は BackingRegion identity を変更しない。
-
-full-range Storageを再構築できれば、
-matching `Allocation` とともにsafe `deallocate`へ渡せる。
+公開の `Storage` split / merge は **Deferred** とする。
+同一の raw claim の中で byte を選ぶ操作は、§24 の claim-relative offset を用いる。
 
 ## 3.4 slot<T>
 
@@ -1657,9 +1591,7 @@ into_slot<T>(storage: Storage) -> slot<T>
 
 元 `Storage` claimをconsumeし、同じBackingRegion/rangeのtyped empty claimを返す。
 
-larger raw rangeから`slot<T>`を作る場合は、先に`split`等で
-exact `sizeof(T)` rangeの`Storage` fragmentを作らなければならない。
-`into_slot<T>` 自体はunused tail bytesを暗黙に残したり別claimへ分解したりしない。
+`into_slot<T>` は claim 全体を変換する。larger raw range から末尾の責務を暗黙に切り離したり、部分範囲の slot を作ったりしない。
 
 ### slot -> Storage
 
@@ -1807,51 +1739,7 @@ semantic value `T` とempty occupancy claim `slot<T>` に戻す。
 このclaim conservationはabstract-machine semanticsであり、
 runtime objectごとのoccupancy bitを要求しない。
 
-### dynamic-region responsibility conservation
-
-Draft 17.3では、dynamic containerが個々の`Storage` / `slot<T>` tokenをsource-visibleに常時保持しなくても、
-**責任そのものが消えたことにはならない**とする。
-
-container / runtimeはconceptually、あるBackingRegion/root originに結び付いたuniqueなdynamic-region responsibility ownerの内部へ、
-複数rangeのvacant/live responsibilityを封じてよい。
-この内部partitionをcompilerがarbitrary dynamic initialized-index setとして展開・追跡することは要求しない。
-
-steady-state metadataは、例えば:
-
-```text
-Vec: len
-Ring: head, len
-Hash table: bucket/control state
-allocator: block/free metadata
-```
-
-によって現在のoperational occupancyを記述してよい。
-ただし:
-
-```text
-metadata state != occupancy/lifetime authority
-```
-
-である。
-
-metadataの変更だけで:
-
-- vacant responsibilityを新しく作る
-- live non-Discardable responsibilityを消す
-- overlapping responsibilityを二重に作る
-- full-range `Storage` authorityを復元する
-
-ことはできない。
-
-selected rangeのclaimをregion外へ出すprivileged transitionは、
-region ownerが既に保持しているresponsibilityの一部をexactly once外へtransferする。
-claimがoutstandingな間、region ownerはそのsame responsibilityを保有しているものとして重複利用してはならない。
-claim return / `initialize` / `take` / `erase_slot`等のtransition後には、
-対応するpost-state responsibilityをexactly once region ownerまたは別の明示的consumerへtransferする。
-
-この規則はlinear receipt/tokenをsource-level core typeとして要求しない。
-実装はscoped receipt、nonescaping helper、library-private authority value等を使用してよいが、
-そのobservable semanticsはroot/origin-bound responsibility conservationを満たさなければならない。
+動的な metadata が保持する情報と occupancy responsibility の関係は §15 に従う。
 
 ### lifetime root
 
@@ -2026,7 +1914,7 @@ v0 の core types は少なくとも次の property を持つ。
 | type | Copy | Discardable |
 |---|---:|---:|
 | integer / `bool` / `byte` / `char` / `unit` | yes | yes |
-| `addr` / `uintptr` | yes | yes |
+| `addr` | yes | yes |
 | `ptr<T>` | yes | yes |
 | `ref<read,T>` | yes | yes |
 | `ref<write,T>` | yes | yes |
@@ -2244,14 +2132,12 @@ u8 u16 u32 u64
 m8 m16 m32 m64
 
 usize
-uintptr
 ```
 
 - `iN`: two's complement signed integer
 - `uN`: fixed-width non-negative scalar integer
 - `mN`: true modulo `2^N` integer
 - `usize`: target-sized non-negative **quantity scalar**
-- `uintptr`: target-defined **numeric machine-address coordinate**
 
 `usize` は少なくとも:
 
@@ -2265,12 +2151,6 @@ alignment
 ```
 
 を表すためのcore quantity typeである。
-
-`uintptr` は ordinary `addr` valueをlosslessにnumeric representationへ移すための型であり、
-authority / provenance / BackingRegion identityを持たない。
-
-`usize` と `uintptr` は、runtime representation / bit widthが同一targetでもdistinct nominal typeとする。
-`uintptr` を `uN` / `usize` と同じgeneral-purpose unsigned integer familyとして扱わない。
 
 `bool`, `byte`, `char` はこれらの数値型と別型とする。
 
@@ -2344,8 +2224,6 @@ usize >= usize -> bool
 
 shift / bitwise operationは`usize`のv0 core requirementとしない。
 
-`uintptr`のbuilt-in algebraはこのordinary scalar ruleを継承せず、§9で別途定義する。
-
 ## 5.3 modular arithmetic
 
 `mN` は v0 では少なくとも以下を total operation とする。
@@ -2409,7 +2287,7 @@ v0 の shift は `uN` のみに提供する。
 
 signed shift は v0 では提供しない。
 
-`usize` / `uintptr` のshiftはDraft 17.2 closureでは提供しない。
+`usize` の shift は v0 では提供しない。
 
 ## 5.6 conversion と reinterpretation
 
@@ -2421,13 +2299,8 @@ T(x)
 
 は数学的な値を保つ変換であり、`x` が `T` で表現可能であることを precondition とする。
 
-`usize` / `uintptr` と他の数値型の間も、
-ordinary value conversion `T(x)` を使用できる。
-変換元の数学的値がdestination typeで表現可能であることがpreconditionである。
-
-このexplicit value conversionは、`uintptr`でv0 coreが直接提供しないunusual numeric manipulationを
-fixed-width `uN` 側で行うescape hatchとして使用してよい。
-ただしinteger value conversionはptr provenance / Storage / BackingRegion identityを生成しない。
+`usize` と他の数値型の間でも、変換先で表現できる場合に限り値を変換できる。
+整数の値変換から ptr provenance、`Storage`、BackingRegion identity は得られない。
 
 ### `byte` / `u8` conversion
 
@@ -2653,142 +2526,21 @@ assert から得た fact は textual expression ではなく value / memory-loca
 
 ---
 
-# 9. addr / uintptr
+# 9. アドレス観測
 
 ## 9.1 addr
 
-`addr` は nominal machine address value である。
-
-`addr` は authority / provenance を持たない。
-
-> **Address is not authority.**
-
-v0 で少なくとも:
-
-- `==`
-- `!=`
-
-を許可する。
-
-`addr` 自体のordering / arithmeticは core primitive として必須にしない。
-
-`addr -> uintptr` は explicit total lossless conversion とする。
-
-`uintptr -> addr` は numeric address value だけを生成し、
-provenance / authority / BackingRegion identityを生成しない。
+`addr` は opaque な machine address value であり、`==` と `!=` で比較できる。
+この観測は §10 の `addr(p)` を含む。アドレスの等値から BackingRegion、occupancy、object incarnation、aliasing、ptr provenance は導けない。
 
 ## 9.2 uintptr = numeric address coordinate
 
-`uintptr` はgeneral-purpose unsigned quantityではなく、
-ordinary machine addressの **numeric coordinate** を表すnominal typeである。
-
-v0では少なくとも:
-
-```text
-uintptr == uintptr -> bool
-uintptr != uintptr -> bool
-
-uintptr + usize -> uintptr
-uintptr - usize -> uintptr
-
-uintptr % usize -> usize
-```
-
-を持つ。
-
-意味は:
-
-```text
-point + displacement -> point
-point - displacement -> point
-point mod period      -> quantity
-```
-
-である。
-
-precondition:
-
-```text
-base + offset:
-    mathematical resultがuintptrで表現可能
-
-base - offset:
-    offset <= base
-
-base % period:
-    period != 0
-```
-
-とする。
-
-`uintptr % usize` のresultはperiod未満のquantityなので `usize` で返す。
-
-Draft 17.2 v0 coreでは次を提供しない:
-
-```text
-uintptr + uintptr
-uintptr - uintptr
-uintptr * uintptr
-uintptr / uintptr
-uintptr / usize
-uintptr shift
-uintptr bitwise operations
-```
-
-特に`uintptr + uintptr`はordinary address-coordinate algebraに意味を持たない。
-
-`uintptr - uintptr -> usize` のnumeric distanceもv0ではDeferredとする。
-それはcommon BackingRegion / provenanceを証明せず、C pointer subtractionと同一視してはならないためである。
-
-必要なlow-level codeは§5.6のexplicit value conversionで適切な`uN`へ移し、
-ordinary integer arithmeticを明示的に使用できる。
+公開 `uintptr` 型、アドレスと数値の変換、および座標算術は **Deferred** とする。
 
 ## 9.3 ordinary-safe byte-coordinate coherence
 
-ordinary-safe BackingRegion / Storageとしてcoreへ公開されるmemoryについて、
-numeric address coordinateはbyte rangeとcoherentでなければならない。
-
-Storage rangeのstart addressを `a` とし、
-そのrange内のbyte displacement `k: usize` を考えると、
-対応するbyte locationのnumeric coordinateはconceptually:
-
-```text
-uintptr(a) + k
-```
-
-である。
-
-特にvalidな:
-
-```text
-(left, right) = split(storage, k)
-```
-
-について、split前start addressを `a0` とすると:
-
-```text
-uintptr(storage_addr(right))
-    == uintptr(a0) + k
-```
-
-が成立する。
-
-これはnumeric location relationであり、computed coordinateからStorage claimを生成する規則ではない。
-
-ordinary alignmentについても、valid nonzero alignment `A: usize` に対して:
-
-```text
-aligned(a, A)
-    iff
-uintptr(a) % A == usize(0)
-```
-
-とする。
-
-従って`alignof(T)`とallocator alignment計算は同じnumeric coordinate ruleへ従う。
-
-このbyte-coordinate / alignment coherenceをordinary `addr` / `uintptr`として提供できないspecial backing/address modelは、
-target/platform-specific extensionで扱う。
+公開座標と byte offset / alignment の関係は **Deferred** とする。
+範囲と alignment の検査には BackingRegion / `Storage` の範囲と §23 の target layout を用いる。
 
 ---
 
@@ -3092,7 +2844,7 @@ v0 compiler は hidden scope identity / loan extent として追跡してよい�
 
 `ref<write,T>` は **lifetime root incarnation** を終了させる権限を持たない。
 
-`destroy`, `take`, root move-out, reclaim, relocate 等、independently lifetime-ending rootを終了するoperationには別の lifetime-ending authority が必要である。
+`destroy`, `take`, root move-out 等、independently lifetime-ending rootを終了するoperationには別の lifetime-ending authority が必要である。
 
 ただし、live rootの **型定義されたcurrent-value transition** に伴って、そのrootに従属するconditional subobject incarnationが開始・終了することはできる。
 
@@ -3644,15 +3396,12 @@ hidden backing dependency
 
 root placement backing relationは、valueが偶然あるBackingRegion上に置かれているという
 place/state factであり、その事実だけを理由にsemantic `ValuePackage`へsource-placement dependencyを付けない。
-`take` / consume-out / opaque relocation後のdestination placementはdestination側からfreshに決まる。
+`take` / consume-out 後に値を別の root へ置くとき、その placement は destination 側で fresh に決まる。
 
 同様に root governing `LifetimeDomain` relation も source root incarnation 側のstateであり、
 `take` / ordinary consume-out の result `ValuePackage`へextractしない。
 fresh destination root は、その lifetime-start operation が指定/管理する domain から fresh governing relation を得る。
 したがって `take` した `T` を別domainで `initialize` すること自体は、`T`内部のhidden dependency/authorityがそれを別途禁止しない限り、root governing relationのtransferとはみなさない。
-
-opaque distinct relocationは例外であり、relocation semanticsが source governing `DomainId D` を読み、
-destination fresh rootへ **同じ D とのfresh relation** を作る。これは root relation を ValuePackage に入れてtransferすることを意味しない。
 
 ただしvalue内部のauthority/provenance/capabilityが独自にBackingRegionへ依存している場合、
 そのvalue-owned backing state/dependencyは従来どおりpackageとともにtransferする。
@@ -5034,8 +4783,7 @@ b live
 
 のようなordinary partially-live aggregate stateを作ることはsafe operationではできない。
 
-partial construction / dynamic container occupancyは、
-Storage / slot / §15のrooted dynamic-region responsibility mechanismで扱う。
+型付き root は complete な値を whole slot に初期化して開始する。動的な occupancy の境界は §15 に従う。
 
 ## 14.5 LifetimeDomain transfer
 
@@ -5085,178 +4833,20 @@ domain identityを暗黙discardしてfinalizationを迂回することはでき�
 
 value transferだけではfinalization preconditionを要求しない。
 
-dynamic containerではmetadataに基づくlocalized `unchecked` が必要になり得る。
+metadata だけから、governing Domain の live root や依存する capability が存在しないことを仮定してはならない。
 
 ---
 
-# 15. dynamic partial initialization / dynamic region responsibility
+# 15. 動的部分初期化と occupancy responsibility
 
-v0 は dynamic-index partial initialization / occupancy を
-language core のper-element stateとして追跡しない。
+len、index、free-list 等の metadata は occupancy の状態を記述する。
+metadata の値や更新だけで raw / live claim を発行、複製、破棄したり、全範囲の `Storage` を復元したりしてはならない。
+同じ byte の occupancy responsibility を重複して扱ってはならない。型付き root に対する責務は §3.6 と §14 の lifetime transition で移る。
 
-方針:
-
-> container metadata はsteady-stateのoperational occupancyを記述する。  
-> authority / responsibilityは、BackingRegion/root originに結び付いたownerからtransferされる。  
-> metadata自体はauthorityをmint / eraseしない。
-
-例:
-
-- Vec の `len`
-- Ring の `head` / `len`
-- Hash table bucket / control state
-- allocator free-list / block metadata
-
-`cell<T>` のようなper-element runtime occupancy bitを持つcore abstractionはv0に入れない。
-compilerがarbitrary dynamic initialized-index setをtype stateとして保持することも要求しない。
-
-## 15.1 rooted dynamic claim transfer
-
-Hash tableやallocatorのようにempty/live subrangesがdynamicに散在する場合、
-各rangeについてsource-level `slot<T>` / `Storage` valueを永続的に保持することは要求しない。
-
-代わりにcontainer / runtimeはconceptually、BackingRegion/root originに結び付いた
-**dynamic-region responsibility owner** の内部へvacant/live responsibilityを封じてよい。
-このownerはsource-visible `SealedRegion<T>`等の特定型である必要はない。
-
-selected locationのclaimを外へ出すprivileged operationは、conceptually:
-
-```text
-region owns vacant responsibility Q
-    -> scoped vacant claim Q
-       + region state in which Q is suspended/outstanding
-
-region owns live T responsibility Q
-    -> scoped live claim Q
-       + region state in which Q is suspended/outstanding
-```
-
-という **transfer** である。
-
-privileged boundaryがmetadataから確認するのは:
-
-- selected locationがcontainer invariant上vacant/liveのどちらであるべきか
-- root / range / alignment / layout等が期待状態と一致するか
-
-である。
-metadataはclaim authorityのoriginではない。
-実状態とmetadata invariantが一致しないのにprivileged boundaryがclaimを公開した場合はNewLang UBである。
-
-claimがregion外にある間:
-
-- 同じresponsibilityからoverlapping claimを再生成してはならない
-- region teardown / whole-storage returnでそのresponsibilityを無視してはならない
-- live responsibilityがnon-Discardableならmetadata変更だけで消してはならない
-
-claimはexisting lifecycle operationへ接続する。
-
-```text
-vacant responsibility
-    -> slot<T>
-    -> initialize
-    -> live T responsibility
-
-live T responsibility
-    -> take
-    -> value T + slot<T>
-    -> erase_slot
-    -> vacant responsibility
-```
-
-operation後のresponsibilityはregion ownerへ返すか、別の明示的consumerへtransferする。
-
-exact source spellingはProvisionalである。
-linear receipt/tokenを使う場合はnon-duplicating / single-consumption / root-boundでなければならない。
-既存のnonescaping `block(...)` helperは、claimをlinear valueとしてthreadし各control-flow pathでconsume/returnするなら、
-このprotocolのergonomic sugarとして使用してよい。
-そのためだけにexactly-once callable categoryを追加しない。
-
-dependent / privileged named hookはcontainer-specific operation implementationの選択に使用してよいが、
-hidden responsibilityのownerを置き換えるauthority mechanismではない。
-
-### no general metadata-derived authority reconstruction
-
-v0 coreはconceptualな:
-
-```text
-metadata says vacant -> mint slot<T>
-metadata says fully raw/vacant -> mint whole Storage
-```
-
-という一般authority reconstructionを定義しない。
-
-特にmetadata / pointerだけを根拠とする一般的なwhole-storage recovery primitiveはFixしない。
-
-explicit raw partitionsがcallerに存在する場合はsafe `erase_slot` / `merge`でfull-range `Storage`を再構成する。
-dynamic regionがresponsibilityを封じている場合は、少なくとも:
-
-- all hidden live responsibilities have been ended / transferred
-- all hidden responsibilities are vacant/raw-compatible
-- no scoped claim is outstanding
-- no conflicting stable borrow is live
-- no transition is active
-
-ことを満たした上でregion/root ownerをconsumeし、**保持していたorigin responsibilityを返す**。
-これはmetadataから新authorityを再構成するoperationではない。
-
-## 15.2 steady-state metadata / transition-local responsibility
-
-`metadata is the occupancy SSOT` は、外部から観測可能なsteady stateについての原則である。
-すべての内部instruction boundaryでmetadataだけが全責任を表すことを要求しない。
-
-push / insert / remove / grow等の途中では、一時的に:
-
-```text
-public metadata state
-physical/object state
-```
-
-が一致しないことがあり得る。
-
-その区間では、未公開または取り外し中のresponsibilityを
-scoped claim / transition guard / equivalent library-private stateが保持しなければならない。
-これはsteady-state occupancy metadataの不要な二重管理ではなく、
-現在transition中のresponsibility ownerを明示するものである。
-
-inconsistent public invariantの間は:
-
-- safe observerへcontainerを公開しない
-- reentrant callbackからcontainer stateを観測させない
-- overlapping claimを別経路から公開しない
-
-ことを要求する。
-
-fallible operationをtransition中に含める場合は、failure pathがcontrolを外へ返す前に:
-
-- input responsibilityをcallerへ返す
-- old region stateをrestoreする
-- またはnew valid steady stateへcommitする
-
-のいずれかをexactly once行わなければならない。
-その保証を与えられないfallible external operation / callbackはtransition開始前に完了させる。
-
-## 15.3 source/API surface status
-
-Draft 17.3でFixするのはauthority semanticsであり、具体surfaceではない。
-
-Provisional:
-
-- linear receipt/tokenのexact type / spelling
-- prefix/two-range helper API
-- region consume -> whole `Storage` のsurface spelling
-- compiler-private vs library-visible authority carrier
-
-safe Vec-like prefix helper、ring two-range helper等をlibrary layerに置き、
-一般claim protocolのproof burdenをcommon operationへ吸収してよい。
-
-v0 coreはdynamic containerのために:
-
-- arbitrary initialized-index set solver
-- dependent occupancy type
-- persistent raw-range capability
-- general metadata-derived authority reconstruction
-
-を追加しない。
+動的 subrange の claim 抽出・返却、混在領域の公開 owner・receipt、動的領域から全範囲の `Storage` を取り出す API は **Deferred** とする。
+将来これらを公開する境界でも、元の BackingRegion / root に対応する責務を一度だけ移す。
+claim が outstanding の間は、その責務の再発行と、責務を回収しない領域終了を禁止する。
+途中状態を安全な観測や再入から隠し、失敗から戻る際は、入力の責務を返す、旧状態を復元する、または新たな妥当状態へ確定する。
 
 ---
 
@@ -5445,8 +5035,7 @@ v0ではwhole-root lifetime-start後のexplicit fixup、logical handle / registr
 将来safe construction mechanismを追加する場合も、fixed fieldをindependent lifetime rootとして扱う必要があるとは限らず、
 construction-only stateとして独立設計する。
 
-dynamic-index partial initialization / custom container occupancyは§15どおり
-container metadata + localized `unchecked` bridgeで扱う。
+動的 index を用いた部分初期化や custom container の claim bridge は §15 の **Deferred** とする。`unchecked` から公開 claim を発行する経路は得られない。
 
 ## 16.3 bounded recursive nominal header / exact completion
 
@@ -6398,7 +5987,7 @@ pair_slot.with_field(.a) { |a_slot|
 追加transition無しで両立できないためである。
 
 ordinary safe constructionは§16.2のwhole semantic value + whole `initialize`を用いる。
-dynamic container / runtimeのpartial occupancyは§15のauthority-preserving rooted dynamic-region bridgeを用いる。
+動的な occupancy については §15 を参照する。
 
 FFI / localized `unchecked` codeがuninitialized aggregate storageの一部bytesを書き換えること自体は、
 field subobject lifetime-startまたは`PartiallyLiveAggregate` stateを意味しない。
@@ -6713,8 +6302,8 @@ address-sensitive semantic invariantを守るlibraryは:
 
 - physical address-sensitive objectをstable backingに置く
 - logical handle / registry indirectionを公開する
-- relocation時に既知のself/interior/link/registry stateを明示fixupする
-- raw address handleを公開する場合は、relocationによるinvalidationをAPI contractとして明示する
+- typed move 後に必要な self/interior/link/registry state を明示的に修正する
+- address handle を公開する場合は、寿命終了による失効を API contract に明記する
 - 必要な箇所だけlocalized `unchecked` boundaryを設ける
 
 等で管理する。
@@ -9031,8 +8620,7 @@ v0 の generic container は、element が non-Discardable でも成立する AP
 - overwrite/store without old value: `Discardable(T)` が compiler-known の場合のみ
 - drain: block へ ownership transfer
 - teardown: consumer block へ ownership transfer
-- backing deallocation: all live elementsを終了/transferし、
-  outstanding claim / borrowを閉じた上でrooted region responsibilityをconsumeしてwhole raw Storageを返し、Allocationと共にdeallocate
+- backing deallocation: live root を終了し、競合する loan を閉じ、同じ origin の全範囲の raw `Storage` と `Allocation` を消費する（§3.2）。動的領域の公開 claim API は §15 の **Deferred** に従う
 
 `clear()` のように element ownership を消す API は generic T では自動的には成立しない。
 
@@ -9233,52 +8821,7 @@ offsetを扱うraw-memory operationは、原則としてこのStorage-relative l
 
 ## 24.1a Storage start address
 
-**Provisional**
-
-ordinary-safe raw Storage claim のstart machine addressを得る total observation を持つ。
-
-conceptual signature:
-
-```text
-storage_addr(
-    storage: ref<read, Storage>
-) -> addr
-```
-
-このoperationは:
-
-- `Storage` をconsumeしない
-- `Storage` current valueを変更しない
-- `addr`以外のcapability / claimを生成しない
-- ptr provenanceをmintしない
-- BackingRegion identityを公開/生成しない
-
-とする。
-
-特に:
-
-```text
-storage_addr(a) == storage_addr(b)
-```
-
-だけから:
-
-```text
-same BackingRegion
-same occupancy claim
-merge(a,b) legality
-Allocation matching
-ptr provenance
-```
-
-を導いてはならない。
-
-返された`addr`はCopy + Discardableなnumeric address valueとして、
-元Storage claimのconsume/replacementやBackingRegion end後もvalueとして保持できる。
-そのことはauthority継続を意味しない。
-
-`storage_addr` / `storage_len` / §9.3のcoherenceにより、
-generic allocatorはordinary-safe backingのstart coordinateとbyte extentを観測できる。
+公開 `storage_addr` は **Deferred** とする。raw byte 操作は現在の claim に対する長さ・offset と backing の access property を用いる。
 
 ## 24.1b Storage scalar byte observation / update
 
@@ -9328,7 +8871,7 @@ compilerがDefined preconditionを証明できなければ§8に従いcompile er
 programmer / platform contractが成立を保証できる場合だけexplicit `unchecked`でproof responsibilityを引き受けられる。
 falseなDefined assumptionはprecondition violationである。
 
-readはraw representationを変更せず、Storage valueをconsume / replace / split / mergeしない。
+read は raw representation を変更せず、Storage 値を消費または置換しない。
 
 ### `storage_write_byte`
 
@@ -9352,7 +8895,7 @@ RawRepState(offset) = DefinedByte(value)
 
 selected byte以外のraw representation stateは保存する。
 
-writeもStorage valueをconsume / replace / split / mergeせず、Storage claim identity / range / BackingRegion relationを変更しない。
+write は Storage 値を消費または置換せず、claim の identity、範囲、BackingRegion との関係を変更しない。
 従って`copy_raw_bytes`と同様に`ref<read,Storage>`を使用する。
 
 ここで`ref<read,Storage>`の`read`は **Storage semantic valueへのcapability mode** であり、
@@ -9445,7 +8988,7 @@ final keyword / named-argument spellingはDeferredである。
 
 `Storage` はaffine raw occupancy claimであり、non-Copy / non-Discardableのままである。
 
-`copy_raw_bytes` はStorage valueをconsume / replace / split / mergeしない。
+`copy_raw_bytes` は Storage 値を消費または置換しない。
 source / destinationとも `ref<read, Storage>` を通して、
 **call entry時点のcurrent Storage claim** が持つ raw occupancy authority を使用する。
 
@@ -9598,7 +9141,7 @@ live read refが存在していても実行できる。
 したがって、old claimに対して成立したboundsをnew claimへ無条件に使い回してはならない。
 `copy_raw_bytes` のpreconditionはcall entry時のcurrent claimについて成立しなければならない。
 
-一方、split / merge / transfer-away等がStorage referentのlifetime終了を伴う場合は、
+一方、Storage 値の移送等が referent の lifetime 終了を伴う場合は、
 ordinary live refが存在する限り既存reference lifetime ruleによりそのlifetime end自体が禁止される。
 
 authorized raw backing bytesの変更だけでは:
@@ -9645,286 +9188,12 @@ v0はこのために:
 
 ## 24.4 opaque lifetime-root relocation
 
-**Provisional**
-
-GC / runtime / allocator等では、
-complete live object rootをphysical memory上で移動し、
-かつdestinationがsource自身のbytesとpartial overlapする必要がある。
-
-このcaseをordinary `copy_raw_bytes`や`take + initialize`へ偽装しない。
-
-v0はlocalized privileged / `unchecked` semantic transitionとして
-**opaque lifetime-root relocation** を定義する。
-
-conceptual form:
-
-```text
-relocate_opaque(
-    source_root,
-    destination_location,
-    runtime_layout,
-    required_authorities
-)
-```
-
-final source spelling、destination authority carrier、runtime metadata representation、
-fresh destination location tokenのconcrete return shapeはDeferredである。
-
-### abstract location / overlap
-
-本節のrelocation locationは概念的に:
-
-```text
-(BackingRegion identity, byte range)
-```
-
-で識別する。
-
-same-placeとは:
-
-```text
-same BackingRegion identity
-&& exactly same byte range
-```
-
-である。
-
-numeric machine address equalityだけではsame-placeとしない。
-
-source / destination rangeのoverlap relationも、
-同じBackingRegion identity内のbyte range relationとして評価する。
-§3.1のordinary-safe BackingRegion non-alias invariantにより、
-distinct live BackingRegion identitiesは本relocation semantics上はdistinct backingとして扱う。
-platform-specific multi-view/alias backingはこの推論をordinary safe coreへ持ち込んではならない。
-
-### common identification preconditions
-
-same-place / distinct-placeの分岐を判定する前に、少なくとも:
-
-1. `source_root` が現在liveなindependently lifetime-ending rootとそのcomplete lifetime treeを識別できる
-2. runtime size / alignment / layout metadataがsource root representationと一致する
-3. destination locationがlive BackingRegion内のwell-formed rangeとして識別できる
-
-ことを要求する。
-
-same-place判定自体はrepresentation transferを行わないため、
-ordinary raw read / write access propertyを要求しない。
-
-### same-place case
-
-source / destinationがsame abstract location:
-
-```text
-same BackingRegion identity
-+
-exactly same byte range
-```
-
-ならsemantic no-opとする。
-
-このbranchでは:
-
-- source incarnationを維持する
-- governing `LifetimeDomain` identityを維持する
-- occupancy responsibilityを変更しない
-- fresh destination incarnationを作らない
-- old ptr tokenをこのcallだけでstaleにしない
-- source lifetime-ending authorityを要求しない
-- surviving ordinary ref / stability capabilityが存在していても、それだけを理由にrejectしない
-
-same-place branchはlifetimeを終了しないため、
-distinct-place relocation用のending-authority / surviving-dependency preconditionを課さない。
-
-ただしcommon identification preconditionにfalse assumptionを用いた場合は通常の`unchecked` ruleに従う。
-
-### distinct-place preconditions
-
-source / destinationがsame abstract locationでない場合、
-common identification preconditionに加えて少なくとも以下を満たす。
-
-1. ordinary root-ending ruleが要求する **source rootのgoverning `LifetimeDomain` `D` への lifetime-ending authority** をcallerが持つ。
-2. transition後へsurviveするlive ref / stability capability / semantic dependencyと矛盾しない。
-3. destinationはrequired size / alignmentを満たす。
-4. source BackingRegion access propertyがrepresentation readを許し、destination BackingRegion access propertyがrepresentation writeを許す。
-5. sourceとdestinationは、same BackingRegion内でpartial overlapしてよい。
-6. destinationのうちsource lifetime tree外にあるbytesには、caller/runtimeが **raw occupancy responsibility** を持つ。
-7. destinationは、このtransitionでlifetimeを終了しないthird live object / lifetime treeとoverlapしない。
-8. fallible allocation、metadata lookup、policy decision、callback、user operationはこのtransition開始前に完了している。
-
-ordinary representation transfer semanticsと同一視できないvolatile / MMIO / device-specific backingでは、
-platform-defined relocation operationを使用しなければならない。
-
-ここで **raw occupancy responsibility** は新しいsource-level typeを意味しない。
-
-具体的には:
-
-- explicit `Storage`
-- §15のrooted dynamic-region ownerが保持するvacant responsibility
-- runtime / allocatorのrooted responsibility ownerからscoped transferされたraw claim
-
-等で表現してよい。
-
-metadataはselected rangeがvacantであるというcontainer invariantの証明材料にはなり得るが、
-raw occupancy authorityのoriginではない。
-
-### governing LifetimeDomain
-
-distinct-place relocationはobjectのphysical locationを変更するoperationであり、
-governing domain identityを変更するoperationではない。
-
-source rootがgoverning domain `D` に属する場合:
-
-```text
-source incarnation O1 governed by D
-    -- relocate -->
-destination fresh incarnation O2 governed by D
-```
-
-とする。
-
-package内に別の`LifetimeDomain` value/identityが含まれている場合のvalue transferと、
-root自身のgoverning-domain relationを混同してはならない。
-
-relocationを使ってrootのgoverning domainを別identityへ付け替えてはならない。
-
-### occupancy responsibility conservation
-
-distinct-place relocationはobject occupancyとraw occupancy responsibilityを保存する。
-
-source / destination が占めるabstract backing-byte setsをそれぞれ `S` / `D` とすると:
-
-- `D - S` のraw occupancy responsibilityをtransitionがconsumeし、
-  fresh destination root occupancyへ変換する。
-- `S - D` はsource root lifetime endによりrawになり、
-  exactly one raw occupancy responsibilityをtransition後に持つ。
-- `S ∩ D` はtransition全体を通してrelocated rootのoccupancyに属し、
-  同じbytesにraw responsibilityを重複生成しない。
-
-transition後の `S - D` raw responsibilityは:
-
-- returned `Storage`
-- caller-owned rooted dynamic-region responsibility stateへのreturn
-- runtime / allocatorのrooted responsibility ownerへのreturn
-
-等で保持してよい。
-
-concrete carrierはsurface designに委ねるが、
-semanticにはraw occupancy responsibilityが失われたりduplicateしたりしてはならない。
-
-### distinct-place transition
-
-abstract machine上の一つのunobservable transitionとして:
-
-1. representationをoverlap-safeにtransferする
-2. source root incarnation、source placement backing relation、source governing-domain relation、source側のplace-owned structural stateを終了する
-3. destination BackingRegion/rangeにfresh root placement backing relationを作り、fresh root incarnationを開始する
-4. destinationのfixed subobject incarnations、current-value fact identities、必要なconditional occurrence identitiesをordinary structural semanticsに従ってfreshに作る
-5. fresh destination rootに、sourceと同じ `D` への **fresh governing-domain relation** を作る
-6. source **semantic value packageだけ** をdestinationへexactly once transferする
-7. §24.4のoccupancy responsibility conservationを適用する
-8. old ptr tokenはvalueとして残り得るがstaleになる
-9. package内のsemantic identity / authority / value-owned backing stateはtransferされ、複製されない
-10. fresh destination incarnationに対応する **new provenance-bearing location token** を生成可能なstateを作る
-
-とする。
-
-relocationはsourceの:
-
-```text
-PlaceId
-root/fixed-subobject incarnation identity
-placement backing relation
-current-value fact identity
-conditional occurrence identity
-```
-
-をdestinationへtransferしない。
-これらはdestination location側でfreshになる。
-
-一方、semantic `ValuePackage`内部の`Storage` claim、`Allocation` authority、
-ptr provenance、hidden backing dependency等はordinary value-owned stateとしてexactly once transferされる。
-
-new destination tokenのconcrete surfaceは:
-
-- relocation operationのreturn value
-- caller-owned runtime metadataへのsame-transition update
-- platform/runtime-defined result carrier
-
-のいずれでもよい。
-
-ただしstale source `ptr` をdestination incarnationのtokenとして再利用してはならない。
-
-このoperationは:
-
-- self pointer
-- interior pointer
-- intrusive link
-- external registry
-- callback/context内のold-address ptr
-- arbitrary escaped ptr copy
-
-を自動retargetしない。
-
-address-sensitive invariantは§17.4のboundaryに従う。
-
-### no recoverable mid-transition state
-
-precondition validation後、relocation transition内で:
-
-- callback
-- user code
-- recoverable allocation
-- `Result`等によるrecoverable failure
-
-を発生させない。
-
-abstract machineはhalf-relocated objectをrecoverable continuationへ露出しない。
-
-これはconcurrency atomicityではなく、single-thread v0におけるsemantic atomicityである。
+**Deferred**。live な `T` の移送には §24.3 の typed `take` と `initialize` を用いる。以前の位置を指す ptr は移送先へ付け替わらない。
 
 ## 24.5 dynamic occupancy / raw subrange
 
-persistent raw-range capabilityはv0 coreへ追加しない。
-
-dynamic container / runtime内部のraw subrangeをrelocationへ渡す場合も、§15のresponsibility ruleに従う。
-metadataがrawであると記録しているだけでは`Storage` authorityを生成できない。
-
-containerのrooted responsibility ownerが対象rangeのvacant responsibilityを保持している場合に限り、
-privileged boundaryはそのresponsibilityをtemporary `Storage` / equivalent raw claimとしてscoped transferしてよい。
-
-source / destinationがoverlap/touchし、contiguous union全体が同じrooted ownerのvacant responsibilityでcoverされる場合は:
-
-```text
-union rangeのresponsibilityを一つのtemporary raw claimとしてtransfer
-same scoped raw claimをsrc/dstに使用
-```
-
-してよい。
-
-source / destinationがdisjointであり、それぞれのrangeのresponsibilityをownerが保持する場合は:
-
-```text
-two disjoint temporary raw claims
-```
-
-としてtransferしてよい。
-二つのselection間のgapがrawである必要はない。
-
-operation終了時、post-state raw responsibilityはexactly once同じorigin ownerへ返すか、
-relocation transitionが定義する別の明示的consumerへtransferする。
-metadata updateだけへresponsibilityを「戻した」とみなしてはならない。
-
-このためだけに:
-
-```text
-RawRange
-RawSlice
-RawSpan
-persistent substorage
-(ptr<byte>, len) capability
-```
-
-等を導入しない。
+動的領域からの raw subrange claim の公開は §15 の **Deferred** とする。
+既に持つ raw claim での byte read / write / copy は §24.1b–24.2 の offset に従う。
 
 ---
 
@@ -10292,54 +9561,8 @@ Array -> spanはtyped semantic operationとして明示する。
 
 ## 25.10 dynamic container / custom backing bridge
 
-language coreはVec / Ring / Arena等のmetadataやcapacity policyを理解しない。
-
-statically-known fixed array projection以外からspanを作るlibraryは、
-localized privileged / `unchecked` boundaryを使用してよい。
-ただしmetadataはcovered elementsのlivenessを記述するevidenceであってaccess/lifetime authorityのoriginではない。
-non-empty span loanは、container/rooted regionが既に保持するlive-object responsibilityとstability authorityからderiveしなければならない。
-zero-length spanはcovered object / backing rangeを持たないため、proven length 0を表すためだけにdummy BackingRegionや
-lifetime authorityを新しく用意する必要はない。
-
-conceptually:
-
-```text
-unchecked loan_span<mode,T>(container-specific evidence...) { |s|
-    ...
-}
-```
-
-のようなprimitiveを想定するが、surface syntaxは§13.8のloan syntaxと合わせてOpenとする。
-
-loan bodyはspan scopeを越えてcapabilityを持ち出せない。
-
-少なくともbody entryからexitまで:
-
-- `len > 0` ならcovered rangeが同一live BackingRegion内にある
-- element layout / alignment / strideが`T`と一致する
-- `len`個すべてのcovered objectがcurrent live `T`
-- covered element locationsが変わらない
-- covered lifetime-root incarnationsが終了しない
-- requested modeに必要なaccessが成立する
-- source metadataとactual occupancy/livenessが一致する
-
-ことをpreconditionとする。
-
-falseならNewLang UBである。
-
-v0でindependently managed container elementsをsafeにloanする代表方式は、
-covered rootsを一つのcommon/coarse `LifetimeDomain`でstabilizeすることである。
-
-```text
-ordinary ref<read, LifetimeDomain D> live
-    => exclusive D unavailable
-    => covered roots cannot be lifetime-ended
-```
-
-という既存mechanismを再利用する。
-
-coarse domainのためspan外のunrelated element lifetime-ending operationまで禁止されることをv0では許容する。
-range-local lifetime authority / dynamically-many independent domainsの精密なloanはv0 coreに追加しない。
+動的な claim や custom backing からの span materialization は **Deferred** とする。
+固定 Array 由来の span は §25.9 に従う。metadata だけから span の access や stability を得ることはできない（§15）。
 
 ## 25.11 scope / function boundary
 
@@ -10452,10 +9675,8 @@ spanは **live typed objectsへのaccess capability** であり、raw occupancy 
 - `Storage` の代替ではない
 - uninitialized bytesをtyped spanとして安全に見る機構ではない
 - §24のraw byte copy authorityを表さない
-- §24のopaque lifetime-root relocationを表さない
 
-raw `Storage` / overlap-safe raw byte copy / typed semantic move /
-live `byte` span / opaque root relocationは区別する。
+live な `byte` の span は typed access、raw byte copy は raw representation state の移送として扱う。
 
 backendがtyped operationを`memcpy`等へ最適化することはsource semanticsとは別問題である。
 
@@ -11246,7 +10467,7 @@ Copy binding は value-use によって消費されない。
 
 ordinary binding に `Uninitialized` / `MaybeInitialized` / `PartiallyMoved` state は設けない。
 
-partial occupancy / initialization は `Storage` / `slot` と§15のrooted dynamic-region responsibility bridge側で扱う。
+型付き初期化には §14 の whole slot を使う。動的な部分 occupancy の公開操作は §15 の **Deferred** に従う。
 ordinary aggregate value construction自体にはpartially-live target aggregate state machineを設けない。
 safe field-by-field in-place aggregate constructionは§16–17どおりDeferredである。
 
@@ -12302,42 +11523,26 @@ candidate post-state well-formedness
 
 は引き続きProvisionalである。
 
-Draft 14ではさらに§24で:
+§24 の overlap-safe raw byte copy、borrowed Storage authority と claim-relative offset は **Provisional**。
+具体的な compiler representation は `NewLang_v0_semantic_checker_model_Draft17_1.md` を参照する。
 
-```text
-overlap-safe raw byte copy
-borrowed Storage authority
-claim-relative offset
-opaque lifetime-root relocation semantics
-```
+次の機構の公開 surface は **Deferred** とする。
 
-をProvisionalに進めた。
+- raw `Storage` の split / merge（§3.3）と opaque lifetime-root relocation（§24.4–5）
+- 動的な claim、owner / receipt、prefix / two-range、動的領域からの whole `Storage` recovery（§15）
+- custom backing からの span materialization（§25.10）
+- `storage_addr`（§24.1a）、`uintptr` の公開型・変換・座標保証（§9）
 
-これらの具体的compiler representationは
-`NewLang_v0_semantic_checker_model_Draft17_1.md` をbaseline reference modelとして用いる。
-Draft 17.2追加operationのchecker loweringはclosure vectors / implementation updateで補う。
-Draft 17.3はdynamic authority ruleとlayout-knowledge boundaryのsemantic consolidationであり、
-新しい必須source primitiveを追加しない。M6.2 / M6.3 prototypeをreference pressure modelとして用いる。
-Draft 17.4はM7.3–M7.5のbackend/interop pressureをadjudicateし、semantic mechanismを増やさず、
-FFI/function-pointer/general external-backing surfaceのv0 statusをDeferredへ閉じる。
+target layout の compiler-provided `Layout<T>` 等への具体化、layout query API、および future zero-sized storable object の logical multiplicity は引き続き未確定。
+外部 backing からの動的 responsibility の公開 adoption も Deferred（§3.1、§15）。
 
-Draft 17.4で特に残すProvisional / Deferred / implementation-later事項:
+v0 に残る事項。
 
-- rooted dynamic-region responsibilityのexact source carrier / receipt/token spelling
-- safe prefix / two-range helper APIとregion consume -> whole `Storage` surface
-- compiler-provided layout knowledgeを`Layout<T>`等へmaterializeするかcompile-time eraseするか
-- layout witnessのexact query API
-- address-sensitive valueのin-place lifetime termination / relocation policy
-- future zero-sized storable objectのlogical multiplicity model
-- FFI / external backingからdynamic region responsibilityをadoptする具体surface (**Deferred**; authority-conservation rule自体はnormative)
-
-1. `storage_len` / `storage_addr` / `copy_raw_bytes` の最終surface spelling
-   - semantic parameter structureとordinary-ref authority ruleは§24でProvisional
-   - `storage_addr`のauthority-free observation semanticsと§9.3 coherenceはDraft 17.2 closureで定義
-   - named arguments / wrapper / intrinsic spellingはAPI polishで決める
-2. opaque lifetime-root relocation の最終source spelling / destination raw-responsibility carrier / runtime layout carrier / fresh-token result carrier
-   - governing-domain preservation / occupancy conservation / same-place semantics / fresh provenance requirementは§24でProvisional
-3. loan primitive の最終 surface syntax（span loan/materializationを含む）
+1. `storage_len` / `storage_read_byte` / `storage_write_byte` / `copy_raw_bytes` の最終 surface。
+   - semantic parameter structure と ordinary-ref authority rule は §24 に従う。
+   - named arguments / wrapper / intrinsic spelling は API polish で決める。
+2. address-sensitive value の in-place lifetime termination policy。
+3. loan primitive の最終 surface syntax（固定 Array 由来の span を含む）。
 4. LifetimeDomain の concrete construction / transfer / finalization API surface
 5. Allocation / allocator の concrete surface API と failure representation
 6. general external/static backing API — **Deferred from v0 normative surface**
@@ -12405,64 +11610,8 @@ Draft 13ではさらに、aggregate root / structural subplaceのcurrent state�
 canonical structural current-stateとして一つのtree/view modelへ整理し、
 dependency ownership、current-value fact identity、candidate post-state well-formednessをProvisionalに追加した。
 
-Draft 14ではPrototype 10–18の破壊試験を踏まえ、
-新しいgeneral ownership policyを追加せず、
-§24のraw byte copy / borrowed Storage authority / opaque root relocationだけを
-新たなProvisional semantic surfaceとして統合した。
-
-dynamic occupancy bridge、fallible cleanup、narrow control-subplace exclusivity、
-workloadごとのstable allocation / logical handle policyは
-既存mechanismで表現できたためlanguage coreには追加しない。
-
-
-Draft 15ではDraft 14全体レビューを踏まえ、
-§24に残っていたsemantic hole / special-case semanticsを閉じた。
-
-特に:
-
-- opaque relocationでsource governing LifetimeDomainをdestinationへ保存
-- raw occupancy responsibility conservation
-- same-placeをBackingRegion identity + exact rangeで定義
-- same-place no-opからending-authority requirementを除去
-- `ref<read,Storage>`専用current-value stabilityを削除
-- unspecified raw representation state / access property / fresh destination provenanceを明文化
-
-した。
-
-新しいgeneral mechanismは追加していない。
-
-Draft 16ではDraft 15全体破壊レビューを踏まえ、次を閉じた。
-
-- root placement backing relationをplace/state-owned stateとして明文化
-- distinct live BackingRegion identitiesのordinary-safe non-alias invariantを追加
-- `into_slot<T>`をexact `sizeof(T)` rangeへ限定
-- safe field-by-field aggregate constructionをDeferredへ移動
-- opaque distinct relocationでplace-owned structural stateをfreshenし、ValuePackageだけをtransferすると明文化
-
-これらも新しいgeneral ownership policyではなく、既存のplacement / occupancy / value-transfer境界のclosureである。
-
-Draft 17ではAPI polish前のclosure reviewを踏まえ、さらに:
-
-- root governing `LifetimeDomain` relationをplace/state-owned stateとして明文化
-- ordinary `take` / consume-outではそのrelationをValuePackageへtransferせず、fresh root lifetime-start側でrelationを作ると明文化
-- opaque relocationは同じ`DomainId`へのfresh governing relationを作るspecial transitionだと整理
-- safe `Storage` / `slot` / `addr`からfuture incarnation用`ptr<T>`をmintするmechanismをv0非導入と決定
-- stale partial-aggregate construction wordingをStorage/slot + dynamic metadata modelへ整理
-
-した。新しいgeneral pointer reservation / construction typestate mechanismは追加していない。
-
-Draft 17.3ではM6.2 / M6.3のpressure testと外部調査を踏まえ、dynamic container boundaryを次のように整理した。
-
-- metadataはoccupancyを記述するがauthorityをmint / eraseしない
-- hidden vacant/live responsibilityはBackingRegion/root originに結び付いたownerに保存する
-- dynamic claim extractionはauthority reconstructionではなくscoped responsibility transferとする
-- whole `Storage`はmetadataからrecoverせず、explicit mergeまたはrooted ownerのconsumeで返す
-- transition-local guardはsteady-state metadataと別の一時responsibility ownerとして許す
-- opaque generic typeのcompiler-provided layout knowledgeをmemory authority / ABI exposureから分離する
-- exact receipt/token / `Layout<T>` source spellingはProvisionalに残す
-
-compiler dynamic initialized-index set、implicit object creation、general metadata-derived authority reconstructionは導入していない。
-
+Storage の current-value facts、raw representation state、target access property、root placement backing relation、governing Domain relation、および value-owned package の境界は §§3、13.5a、14、24 に従う。
+この束に関係する旧Draftの裁定は [Draft17.49 の §34](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#L14108) と [Design-Intent Ledger](../NewLang_Design_Intent_Ledger.md) を参照する。
 
 LifetimeDomain / Storage等のauthority-bearing valueのswap自体は一律禁止しない。
 exact identity trackingを失った場合は後続safe operationをconservativeにrejectしてよい。
@@ -12494,10 +11643,7 @@ replace / store / take / destroy / consume-out の統一モデル、
 lifetime root、semantic dependencyの前身となるcurrent-value dependency、LifetimeDomain transfer/finalization split は
 Draft 4 以降で Provisional に固定した。
 
-BackingRegion / Allocation authority / backing dependency /
-Storage split-merge / Storage-slot roundtrip / dynamic claim bridge は
-Draft 5 以降で Provisional に固定した。Draft 17.3ではdynamic bridgeのauthority semanticsを
-metadata reconstructionからrooted responsibility transferへ狭めた。
+BackingRegion / Allocation authority、backing dependency と Storage-slot roundtrip は §§3・14 の Provisional mechanism とする。
 
 closed nominal sum / conditional payload occurrence /
 semantic dependency / consuming+borrowed match / exhaustiveness /
@@ -12521,10 +11667,7 @@ Draft 8 で Provisional に固定した。
 one semantic compilation unit / declaration identity / closed associated ownership /
 future semantic-interface freedomはDraft 9でFixした。
 
-scope-bound contiguous `span<read/write,T>` / zero-length semantics /
-Array -> span / dynamic-container localized bridge /
-no persistent range tokenはDraft 10でProvisionalにし、Draft 12でも維持した。
-Draft 17.3ではspan / container metadataがauthority originではないことを明文化した。
+固定 Array 由来の scope-bound span、zero-length span、no persistent range token は §25 の Provisional mechanism とする。
 
 実装時には特に:
 
@@ -12561,19 +11704,15 @@ v0 compiler を作りながら、以下を観測する。
 - replace/store と take/destroy のlifetime boundaryがsystems codeで自然か
 - `swap` がnon-Copy in-place algorithmsを十分小さく支えられるか
 - same-place `swap` no-op semanticsがdiagnostics / optimization / dependency checkingで自然か
-- typed `swap` / `take + initialize` / raw byte copy / opaque root relocationの境界がlibrary実装で自然か
+- typed `swap` / `take + initialize` / raw byte copy の境界が library 実装で自然か
 - ordinary `ref<read,Storage>`をspecial stability無しでraw-copy authorityとして使う区別がlibrary author / compiler diagnosticsに自然か
 - raw backing byte mutationを`Change(StoragePlace)`としないmodelがoptimization / diagnostics双方で明瞭か
-- persistent raw-range token無しでgap buffer / packed page / allocator / runtime codeを自然に書けるか
-- opaque relocationでsource-self-overlapを許しthird-live-object overlapだけを止めるruleがGC/runtimeで十分か
-- opaque relocationのunchecked preconditionがruntime/allocatorへ局所化できるか
 - lifetime root preconditionがcontainer/allocator実装で過度なuncheckedを要求しないか
 - BackingRegion / Allocation separationがallocator / arena / containerで自然か
 - root placement backing relationとvalue-owned backing stateの分離がchecker / diagnosticsで自然か
 - root governing-domain relationとvalue-owned `LifetimeDomain` identityの分離がchecker / diagnosticsで自然か
 - distinct live BackingRegion non-alias invariantがordinary safe codeでは十分で、OS/FFI special aliasをlocalized boundaryへ閉じ込められるか
 - full-range Storage requirementがdeallocation APIを過度に煩雑にしないか
-- rooted dynamic-region claim extractionのtrusted proof obligationをcontainer内部へ局所化し、authority conservationを機械的に保てるか
 - backing dependency trackingがlexical storageで過度に複雑化しないか
 - semantic dependency trackingが局所的に保てるか
 - semantic value package / current-value stateの概念がlibrary codeで自然か
@@ -12608,7 +11747,6 @@ v0 compiler を作りながら、以下を観測する。
 - result-type rule が過度に窮屈でないか
 - safe field-by-field aggregate constructionをDeferredにしたことでreal systems codeへ過度な制約が出ないか
 - safe pre-lifetime ptr mintingを持たないことでself-referential/intrusive constructionに許容不能なfrictionが出ないか
-- dynamic partial initializationがsteady-state metadata + rooted responsibility transferだけで十分か
 - immutable binding / value-flow model が real systems code で過度な boilerplate を生まないか
 - loop-carried state が過度に肥大しないか
 - explicit `move` keyword 不在でも diagnostics / ownership transfer が十分明瞭か
@@ -12617,7 +11755,6 @@ v0 compiler を作りながら、以下を観測する。
 - persistent range token無しでもreal systems APIを自然に書けるか
 - borrowed span return不可がparser / range library等で過度なboilerplateを生まないか
 - Array -> span / subspan / element projectionだけでfixed-array codeが自然か
-- dynamic containerのspan materialization boundaryをlibrary内部へ局所化し、metadataからaccess authorityをmintしない設計が自然か
 - common/coarse LifetimeDomainによるspan stabilityがcontainer操作を過度に止めないか
 - overlapping write spansを許す`write != exclusive`がsingle-thread systems codeで自然か
 - zero-length spanがpointer sentinel無しで自然に実装できるか
