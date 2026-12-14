@@ -6499,6 +6499,8 @@ semantic unitへの所属とvisibilityは§28に従う。
 
 Within the ordinary product source category, §16.4 supplies the exact by-value parameter/result type positions for eligible plain or concrete applied products. Existing ordinary evaluation, fresh formal and scope/exit semantics apply.
 
+§26.1 で選ぶ concrete closed sum は同節に従い、この ordinary function の by-value parameter と result に使える。既存の評価順、formal、通常の scope と退出の規則を適用する。
+
 ### ordinary function declaration visibility
 
 同じv0 semantic compilation unitに属する本profileのordinary function declarationについて、
@@ -9700,15 +9702,15 @@ variant_decl :=
 
 `sum` はこの declaration の導入部で認識する。他の位置での ordinary identifier は §21.8 に従う。closing brace の後に declaration の semicolon は置かない。空の variant 集合、重複した variant label、不適格な名義宣言名、重複する型宣言は拒否する。`_` は新しい sum の variant label に使わない。他の label は ordinary binding とは別の namespace で判定する。payload を受け取る match binding は ordinary binding の名前規則に従う。
 
-payload 型には、値として既に選択された concrete scalar、`ptr<T>`、完成した積、既知の concrete sum、または `Allocation`、`Storage`、`LifetimeDomain` の既存の concrete authority を使える。本節で宣言する別の具体 sum も、同じ unit で完結できる payload 型として参照できる。payload は target 上で整合する layout を持つ complete storable type とする。複数の値を一つの variant に直接宣言する形式は設けず、既存の積を一つの payload として使う。型が source で表せることは構成時に実値や権限を得た証明にはならない。将来の visibility の余地は §28.6 を保ち、§16.4 の積の member 適格性や既存の専用キャリアの発行・利用制限には各節を適用する。
+payload 型には、値として既に選択された concrete scalar、完成した referent を指す既に適格な `ptr<T>`、完成した積、既知の concrete sum、または `Allocation`、`Storage`、`LifetimeDomain` の既存の concrete authority を使える。本節で宣言する別の具体 sum も、同じ unit で完結できる payload 型として参照できる。payload は target 上で整合する layout を持つ complete storable type とする。複数の値を一つの variant に直接宣言する形式は設けず、既存の積を一つの payload として使う。型が source で表せることは構成時に実値や権限を得た証明にはならない。将来の visibility の余地は §28.6 を保ち、§16.4 の積の member 適格性や既存の専用キャリアの発行・利用制限には各節を適用する。
 
-名前の登録と衝突は shared lexical unit の規則に従う。型の宣言 identity を集めて payload 型を解決し、値として内包する依存が有限かつ非循環であることを確認する。既に許された ptr を通じた参照は値の内包とは区別する。型が未解決、不完全又は by-value cycle に入る場合は、未使用の宣言でも拒否する。型と layout を完結させた後、署名と本体を検査する。登録・完結に失敗した unit は不完全な nominal identity、署名又は source-issued value を公開しない。異なる名義型は variant 名、payload 型、layout が同じでも別の型である。
+名前の登録と衝突は shared lexical unit の規則に従う。型の宣言 identity を集めて payload 型を解決し、値として内包する依存が有限かつ非循環であることを確認する。既に別の規則で許された ptr を通じた参照は値の内包とは区別する。payload 宣言そのものを理由に、不完全型又はこの宣言から循環参照する新しい型への ptr を適格化することはできない。§16.3 などが既に選んだ再帰の例外は、それぞれの範囲内で適用する。型が未解決、不完全又は by-value cycle に入る場合は、未使用の宣言でも拒否する。型と layout を完結させた後、署名と本体を検査する。登録・完結に失敗した unit は不完全な nominal identity、署名又は source-issued value を公開しない。異なる名義型は variant 名、payload 型、layout が同じでも別の型である。
 
 ### 通常の source で使う位置
 
 §26.3 の qualified constructor で payloadless variant 又は実 payload を一つ持つ variant を構築し、ordinary local に受け取れる。これらの具体 sum は、§18.1 の ordinary non-generic direct function で by-value の parameter と result に使える。定義は独立に検査し、各 actual を正しい型の formal に対応づけ、通常の value-use と全退出の責務を確認する。通常の値渡しでは Copy 又は whole consume を適用する。結果は実際に返された whole value とその依存であり、callee-local scope の capability や失われた権限を持ち越せない。新しい sum の承認により別の閉じた profile にあるより広いリレー、再帰呼出しや source-issued authority の新設を許可することはない。
 
-ordinary local の current live sum は、この節の source 経路で §13.8 の direct local `loan_read`／`loan_write` により借りられる。§26.9–16 を適用し、値による match と、明示的な current ref の borrowed match を使える。borrowed match は実 parent の現在の variant を読むアクセスと、実 occurrence に必要な mode・scope を確認する。選んだ arm と payload の関連はその実 parent に結び付き、match で別の場所を借りたり親の lifetime を延ばしたりしない。Copy した sum から作る新しい place の occurrence は、その Copy 元の借用 capability と区別する。
+ordinary local の current live sum は、この節の source 経路で §13.8 の direct local `loan_read`／`loan_write` により借りられる。§26.9–16 を適用し、値による match と、明示的な current ref の borrowed match を使える。borrowed match は実 parent の現在の variant を読むアクセスと、実 occurrence に必要な mode・scope を確認する。選んだ arm と payload の関連はその実 parent に結び付き、match で別の場所を借りたり親の lifetime を延ばしたりしない。入れ子の borrowed match は §26.27 に従って実際に通過した各 occurrence への依存を保つ。Copy した sum から作る新しい place の occurrence は、その Copy 元の借用 capability と区別する。
 
 ### payload の読取り・置換と責務
 
@@ -9753,26 +9755,41 @@ fn process(value: Reading) -> u8 {
 
 `process(sample(u8(2)))` は初回の payload-only 更新の実旧値 `2` を返す。次の whole replacement はその時の `Ready` を返して、新しい `Ready` の occurrence を開始する。この時点で初回の payload loan は終了している。
 
-実際に作った Domain を持つ non-Discardable な sum も、同じ by-value の構築、call、match を使う。
+§3.2a の経路で実際に作った Domain を持つ non-Discardable な sum も、同じ by-value の構築、call、match を使う。
 
 ```newlang
 sum Ticket { Vacant, Held(LifetimeDomain), }
 
-fn close(ticket: Ticket) -> unit {
-    match ticket {
-        Vacant => { unit },
-        Held(life) => { finalize_domain(life) },
-    }
+fn pass_ticket(ticket: Ticket) -> Ticket {
+    ticket
 }
 
 fn example() -> unit {
-    let life = lifetime_domain();
-    close(Ticket::Held(life));
-    close(Ticket::Vacant)
+    match try_allocate_one<u8>() {
+        None => { unit },
+        Some(grant) => {
+            let OneBacking { allocation, raw } = grant;
+            let empty = into_slot<u8>(raw);
+            let life = lifetime_domain();
+            let p = loan_read(life) { |stable|
+                initialize(empty, u8(1), stable)
+            };
+            let vacant = loan_exclusive_read(life) { |ending|
+                destroy(p, ending)
+            };
+            let full_raw = erase_slot<u8>(vacant);
+            let ticket = pass_ticket(Ticket::Held(life));
+            match ticket {
+                Vacant => { unit },
+                Held(original) => { finalize_domain(original) },
+            };
+            deallocate(allocation, full_raw)
+        },
+    }
 }
 ```
 
-両方の call で `Ticket` 全体は通常の value-use で消費される。最初の call は実 Domain を一度終了し、後の call は Domain を取得も終了もしない。これは source 契約であり、対象の実装と各経路の実行は別に検証する。
+`pass_ticket` は実 `Ticket` 全体を移転する。実結果を消費する caller は、`Held` であればその元の Domain を一度終了する。この例の `Held` で live root が無い根拠は、実際に行った EndRoot である。`Vacant` の arm は Domain を取得も終了もしない。これは source 契約であり、対象の実装と各経路の実行は別に検証する。
 
 ## 26.2 Option / Result
 
