@@ -79,7 +79,9 @@ typedef enum {
     /* Other flat usize comparisons: !=, <=, >, >=. The same Bool result,
      * LTR operand links and operator span as USIZE_EQUALITY apply. */
     NL_CHECKED_USIZE_COMPARISON,
-    NL_CHECKED_U16_LITERAL /* exact fixed-width §6 scalar */
+    NL_CHECKED_U16_LITERAL, /* exact fixed-width §6 scalar */
+    NL_CHECKED_INTEGER_LITERAL,
+    NL_CHECKED_INTEGER_BINARY
 } NLCheckedKind;
 typedef enum {
     NL_VALUE_USE_NONE,
@@ -231,6 +233,7 @@ typedef struct {
                             */
     size_t continue_edges, break_edges, return_edges;
     NLValueUse value_use;
+    NLValueId copied_from; /* Checked scalar identifier's evaluated input. */
     bool contextually_weakened;
     NLTypeId parameter_type;
     NLScopeId reborrow_scope;

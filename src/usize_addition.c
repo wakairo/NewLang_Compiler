@@ -143,7 +143,7 @@ capture_arithmetic(NLCheckedFragment *f, NLCheckedNodeId id,
     while (op < count && arithmetic_operation[op].checked != n->kind)
         ++op;
     if (op == count || arithmetic_operation[op].syntax != s->kind ||
-        (ordinary && op != NL_USIZE_DIVIDE))
+        (ordinary && op != NL_USIZE_DIVIDE && op != NL_USIZE_REMAINDER))
         return NL_CHECK_INTERNAL_ERROR;
     NLUsizeAdditionProof *p = calloc(1, sizeof(*p));
     if (!p)
@@ -200,8 +200,7 @@ capture_arithmetic(NLCheckedFragment *f, NLCheckedNodeId id,
             v->incarnations[i] = place.incarnation;
             v->facts[i] = place.current_fact;
             p->binding_values[i] = b.value;
-        } else if (a->kind != NL_CHECKED_USIZE_LITERAL &&
-                   !(ordinary && !i && a->kind == NL_CHECKED_FIELD_READ))
+        } else if (a->kind != NL_CHECKED_USIZE_LITERAL && !ordinary)
             goto invalid;
         if (i == 0)
             v->operands[1] = a->next_argument;
@@ -447,6 +446,50 @@ static bool contains_span(NLSourceSpan parent, NLSourceSpan child)
            child.end_byte <= parent.end_byte;
 }
 
+/* An immutable Copy has a fresh package but keeps the evaluated value.
+ * Qualify each result ID by the actual ancestor prefix before following its
+ * checked identifier. A sibling arm can reuse the same numeric IDs. */
+static NLValueId usize_copy_origin(const NLCheckedFragment *f,
+                                   const NLSemanticContext *c, NLValueId value)
+{
+    const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    for (size_t depth = 0; value && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (f->if_parent && value <= f->branch_value_prefix) {
+            f = f->if_parent;
+            continue;
+        }
+        const NLCheckedNodeView *copy = NULL;
+        for (size_t i = 0; i < f->count; ++i) {
+            const NLCheckedNodeView *n = &f->nodes[i];
+            if (n->kind == NL_CHECKED_IDENTIFIER && n->type == type &&
+                n->value_use == NL_VALUE_COPIED && n->result_count == 1 &&
+                n->results[0].value == value) {
+                copy = n;
+                break;
+            }
+        }
+        if (!copy)
+            return value;
+        if (!copy->copied_from || copy->copied_from >= value ||
+            !quantity(c, value, type))
+            return 0;
+        const NLSemanticValueView v = c->values[value - 1];
+        if (!arithmetic_fact(c, copy->copied_from, type, v.scalar_known,
+                             v.scalar_value))
+            return 0;
+        value = copy->copied_from;
+    }
+    return 0;
+}
+
+static bool same_usize_copy(const NLCheckedFragment *f,
+                            const NLSemanticContext *c, NLValueId value,
+                            const NLUsizeNonzeroGuard *guard)
+{
+    const NLValueId original = usize_copy_origin(guard->owner, c, guard->value);
+    return original && usize_copy_origin(f, c, value) == original;
+}
+
 /* Follow canonical IF ancestry, or the lexical block whose direct IF item
  * had a single normal edge. The enclosing sealed walk supplies the actual
  * operation and world. A source offset by itself never supplies a guard. */
@@ -462,11 +505,21 @@ static bool nonzero_dominates(const NLCheckedFragment *f,
     size_t arm;
     if (!choice ||
         !(tested = usize_zero_test(g->owner, world, g->conditional, &arm)) ||
-        arm != g->arm || tested->symbol != p->issued.symbols[1] ||
-        g->symbol != p->issued.symbols[1] || g->place != p->issued.places[1] ||
-        g->incarnation != p->issued.incarnations[1] ||
-        g->fact != p->issued.facts[1] || g->value != p->binding_values[1])
+        arm != g->arm || tested->symbol != g->symbol ||
+        tested->copied_from != g->value)
         return false;
+    const NLCheckedNodeView *divisor =
+        nl_checked_node_view(f, p->issued.operands[1]);
+    if (!divisor || divisor->copied_from != p->binding_values[1])
+        return false;
+    if (g->symbol == p->issued.symbols[1]) {
+        if (g->place != p->issued.places[1] ||
+            g->incarnation != p->issued.incarnations[1] ||
+            g->fact != p->issued.facts[1] || g->value != p->binding_values[1])
+            return false;
+    } else if (!same_usize_copy(f, world, p->binding_values[1], g)) {
+        return false;
+    }
     const NLCheckedFragment *edge = f;
     NLCheckedNodeId site = p->issued.node;
     size_t arm_at_site = 2;
@@ -647,8 +700,9 @@ static bool operation_matches(const NLCheckedFragment *f,
             !arithmetic_fact(c, v->values[i], v->type, known, v->numbers[i]))
             return false;
         if (fixed_divisor(operation) && i &&
-            a->kind != (p->nonzero.owner ? NL_SYNTAX_EXPR_NAME
-                                         : NL_SYNTAX_USIZE_LITERAL))
+            (p->nonzero.owner
+                 ? a->kind != NL_SYNTAX_EXPR_NAME
+                 : !p->ordinary_division && a->kind != NL_SYNTAX_USIZE_LITERAL))
             return false;
         if (a->kind == NL_SYNTAX_USIZE_LITERAL) {
             size_t number = 0;
@@ -680,9 +734,11 @@ static bool operation_matches(const NLCheckedFragment *f,
                 !arithmetic_fact(c, p->binding_values[i], v->type, known,
                                  v->numbers[i]))
                 return false;
-        } else if (!(p->ordinary_division && !i &&
-                     field_dividend(f, c, operand, a, v->type)))
+        } else if (!p->ordinary_division ||
+                   (a->kind == NL_SYNTAX_FIELD_DESIGNATOR &&
+                    !field_dividend(f, c, operand, a, v->type))) {
             return false;
+        }
     }
     return true;
 }
@@ -865,9 +921,9 @@ bool nl_checked_usize_remainder_view(const NLCheckedFragment *f,
                                      NLUsizeRemainderView *out)
 {
     const NLUsizeAdditionProof *p = find(f, id);
-    if (!out || !p || p->guarded || p->operation != NL_USIZE_REMAINDER ||
-        p->issued.origin != f || !f->source ||
-        (f->body_owner && f->source != f->body_owner->source) ||
+    if (!out || !unguarded_receipt(f, p) ||
+        p->operation != NL_USIZE_REMAINDER || p->issued.origin != f ||
+        !f->source || (f->body_owner && f->source != f->body_owner->source) ||
         !nl_h_custody_borrow_valid(f))
         return false;
     NLUsizeRemainderView v = {0};
@@ -1655,6 +1711,22 @@ static bool division_name(const NLCheckedFragment *f,
            span_equal(node->name, source->data.name);
 }
 
+static bool ordinary_division_operand(const NLCheckedFragment *f,
+                                      const NLSemanticContext *c,
+                                      const NLCheckedNodeView *node,
+                                      const NLSyntaxView *source, NLTypeId type)
+{
+    if (!node || !source || node->terminates || node->type != type ||
+        node->result_count != 1 || node->results[0].type != type ||
+        !span_equal(node->span, source->span))
+        return false;
+    if (source->kind == NL_SYNTAX_FIELD_DESIGNATOR)
+        return field_dividend(f, c, node, source, type);
+    if (source->kind == NL_SYNTAX_EXPR_NAME)
+        return division_name(f, c, node, source);
+    return quantity(c, node->results[0].value, type);
+}
+
 static bool division_operands(const NLCheckedFragment *f,
                               const NLSemanticContext *c,
                               const NLSyntaxNode *syntax, NLSyntaxKind kind,
@@ -1668,13 +1740,14 @@ static bool division_operands(const NLCheckedFragment *f,
     const NLCheckedNodeView *x = nl_checked_node_view(f, left);
     const NLCheckedNodeView *y = nl_checked_node_view(f, right);
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    if (ordinary)
+        return ordinary_division_operand(f, c, x, nl_syntax_node_view(a),
+                                         type) &&
+               ordinary_division_operand(f, c, y, nl_syntax_node_view(b), type);
     size_t number;
     return (literal(f, c, x, a, &number) ||
-            division_name(f, c, x, nl_syntax_node_view(a)) ||
-            (ordinary &&
-             field_dividend(f, c, x, nl_syntax_node_view(a), type))) &&
-           (literal(f, c, y, b, &number) ||
-            (ordinary && division_name(f, c, y, nl_syntax_node_view(b))));
+            division_name(f, c, x, nl_syntax_node_view(a))) &&
+           literal(f, c, y, b, &number);
 }
 
 /* The zero side must be a source literal. The other operand is the exact
@@ -1742,15 +1815,19 @@ bool nl_usize_nonzero_guard(const NLCheckedFragment *f,
     return true;
 }
 
-bool nl_usize_nonzero_operand(const NLSemanticContext *c,
+bool nl_usize_nonzero_operand(const NLCheckedFragment *f,
+                              const NLSemanticContext *c,
                               const NLCheckedNodeView *node,
                               const NLUsizeNonzeroGuard *guard)
 {
     NLSemanticBindingView binding;
     NLSemanticPlaceView place;
-    return node->symbol == guard->symbol &&
-           current_usize_copy(c, node, &binding, &place) &&
-           binding.place == guard->place && binding.value == guard->value &&
+    if (!current_usize_copy(c, node, &binding, &place) ||
+        node->copied_from != binding.value)
+        return false;
+    if (node->symbol != guard->symbol)
+        return same_usize_copy(f, c, binding.value, guard);
+    return binding.place == guard->place && binding.value == guard->value &&
            place.incarnation == guard->incarnation &&
            place.current_fact == guard->fact;
 }
@@ -1769,8 +1846,11 @@ bool nl_ordinary_division_operands(const NLCheckedFragment *f,
                                    const NLSyntaxNode *syntax,
                                    NLCheckedNodeId left, NLCheckedNodeId right)
 {
-    return division_operands(f, c, syntax, NL_SYNTAX_USIZE_DIVISION, left,
-                             right, true);
+    const NLSyntaxView *source = nl_syntax_node_view(syntax);
+    if (!source || (source->kind != NL_SYNTAX_USIZE_DIVISION &&
+                    source->kind != NL_SYNTAX_USIZE_REMAINDER))
+        return false;
+    return division_operands(f, c, syntax, source->kind, left, right, true);
 }
 
 bool nl_usize_remainder_operands(const NLCheckedFragment *f,

@@ -1,0 +1,22 @@
+struct Meter { count: m16, marker: u8 }
+
+fn add_one(start: Meter) -> Meter {
+    let next = start@count + m16(1);
+    loan_write(start@count) { |w|
+        replace(w, next);
+        unit
+    };
+    start
+}
+
+fn main() -> unit {
+    let original = Meter { count: m16(17), marker: u8(43) };
+    let updated = add_one(original);
+    let current = updated@count;
+    let sibling = updated@marker;
+    let previous = original@count;
+    current;
+    sibling;
+    previous;
+    unit
+}

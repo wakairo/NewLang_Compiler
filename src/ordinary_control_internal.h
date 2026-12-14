@@ -10,8 +10,8 @@
 #include "unchecked_ref_internal.h"
 
 typedef struct {
-    bool selection, predicate_call, scalar_operation, product_value,
-        result_value, scoped_write, dedicated;
+    bool selection, predicate_call, scalar_operation, integer_expression,
+        product_value, result_value, scoped_write, dedicated;
 } NLOrdinaryControlProfile;
 
 /* Describe the producer's operation. Its source owner, activation and
@@ -50,6 +50,9 @@ static inline NLCheckStatus nl_control_profile_tree(
                                   nl_ordinary_result_type(world, matched->type);
         profile->selection |= node->kind == NL_CHECKED_IF;
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
+        profile->integer_expression |=
+            node->kind == NL_CHECKED_INTEGER_LITERAL ||
+            node->kind == NL_CHECKED_INTEGER_BINARY;
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
         profile->result_value |=
@@ -117,7 +120,7 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
     return !p.dedicated && (p.selection || p.predicate_call || p.result_value ||
-                            p.scoped_write);
+                            p.scoped_write || p.integer_expression);
 }
 
 #endif

@@ -57,7 +57,8 @@ typedef struct {
 bool nl_usize_nonzero_guard(const NLCheckedFragment *,
                             const NLSemanticContext *, NLCheckedNodeId,
                             NLUsizeNonzeroGuard *);
-bool nl_usize_nonzero_operand(const NLSemanticContext *,
+bool nl_usize_nonzero_operand(const NLCheckedFragment *,
+                              const NLSemanticContext *,
                               const NLCheckedNodeView *,
                               const NLUsizeNonzeroGuard *);
 bool nl_ordinary_division_operands(const NLCheckedFragment *,

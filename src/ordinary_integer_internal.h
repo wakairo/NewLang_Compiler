@@ -1,0 +1,233 @@
+#ifndef NEWLANG_ORDINARY_INTEGER_INTERNAL_H
+#define NEWLANG_ORDINARY_INTEGER_INTERNAL_H
+
+#include "newlang/semantic.h"
+#include <limits.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef enum {
+    NL_INTEGER_UNSIGNED,
+    NL_INTEGER_SIGNED,
+    NL_INTEGER_MODULAR
+} NLIntegerFamily;
+
+typedef struct {
+    const char *name, *c_type;
+    NLSemanticTypeKind kind;
+    NLIntegerFamily family;
+    unsigned bits;
+    size_t size, alignment;
+} NLIntegerType;
+
+#define NL_INTEGER_TYPE(name, kind, family, bits, type)                        \
+    {#name, #type,        NL_TYPE_##kind, NL_INTEGER_##family,                 \
+     bits,  sizeof(type), _Alignof(type)}
+static const NLIntegerType nl_integer_types[] = {
+    NL_INTEGER_TYPE(u8, U8, UNSIGNED, 8, uint8_t),
+    NL_INTEGER_TYPE(u16, U16, UNSIGNED, 16, uint16_t),
+    NL_INTEGER_TYPE(u32, U32, UNSIGNED, 32, uint32_t),
+    NL_INTEGER_TYPE(u64, U64, UNSIGNED, 64, uint64_t),
+    NL_INTEGER_TYPE(i8, I8, SIGNED, 8, int8_t),
+    NL_INTEGER_TYPE(i16, I16, SIGNED, 16, int16_t),
+    NL_INTEGER_TYPE(i32, I32, SIGNED, 32, int32_t),
+    NL_INTEGER_TYPE(i64, I64, SIGNED, 64, int64_t),
+    NL_INTEGER_TYPE(m8, M8, MODULAR, 8, uint8_t),
+    NL_INTEGER_TYPE(m16, M16, MODULAR, 16, uint16_t),
+    NL_INTEGER_TYPE(m32, M32, MODULAR, 32, uint32_t),
+    NL_INTEGER_TYPE(m64, M64, MODULAR, 64, uint64_t),
+    NL_INTEGER_TYPE(usize, USIZE, UNSIGNED, sizeof(size_t) * CHAR_BIT, size_t),
+};
+#undef NL_INTEGER_TYPE
+
+static inline const NLIntegerType *nl_integer_kind(NLSemanticTypeKind kind)
+{
+    for (size_t i = 0; i < sizeof(nl_integer_types) / sizeof(*nl_integer_types);
+         ++i)
+        if (nl_integer_types[i].kind == kind)
+            return &nl_integer_types[i];
+    return NULL;
+}
+
+static inline const NLIntegerType *nl_integer_type_name(const NLSource *source,
+                                                        NLSourceSpan span)
+{
+    NLSourceView name;
+    if (!nl_source_view(source, span, &name))
+        return NULL;
+    for (size_t i = 0; i < sizeof(nl_integer_types) / sizeof(*nl_integer_types);
+         ++i) {
+        const NLIntegerType *type = &nl_integer_types[i];
+        if (strlen(type->name) == name.length &&
+            !memcmp(name.bytes, type->name, name.length))
+            return type;
+    }
+    return NULL;
+}
+
+static inline bool nl_integer_representation(const NLIntegerType *type)
+{
+    return type && type->bits <= sizeof(size_t) * CHAR_BIT && type->bits <= 64;
+}
+
+static inline uint64_t nl_integer_mask(const NLIntegerType *type)
+{
+    return UINT64_MAX >> (64 - type->bits);
+}
+
+static inline uint64_t nl_integer_sign(const NLIntegerType *type)
+{
+    return type->family == NL_INTEGER_SIGNED ? UINT64_C(1) << (type->bits - 1)
+                                             : 0;
+}
+
+/* The checked scalar slot holds the exact width-bit representation. */
+static inline bool nl_integer_payload(const NLIntegerType *type,
+                                      const NLSource *source,
+                                      NLSourceSpan spelling, bool negative,
+                                      size_t *out)
+{
+    NLSourceView digits;
+    if (!nl_integer_representation(type) ||
+        !nl_source_view(source, spelling, &digits) || !digits.length)
+        return false;
+    const uint64_t sign = nl_integer_sign(type);
+    const uint64_t limit = sign       ? sign - !negative
+                           : negative ? 0
+                                      : nl_integer_mask(type);
+    uint64_t magnitude = 0;
+    for (size_t i = 0; i < digits.length; ++i) {
+        if (digits.bytes[i] < '0' || digits.bytes[i] > '9')
+            return false;
+        const uint64_t digit = digits.bytes[i] - '0';
+        if (magnitude > limit / 10 ||
+            (magnitude == limit / 10 && digit > limit % 10))
+            return false;
+        magnitude = magnitude * 10 + digit;
+    }
+    *out = (size_t)((negative ? UINT64_C(0) - magnitude : magnitude) &
+                    nl_integer_mask(type));
+    return true;
+}
+
+typedef enum {
+    NL_INTEGER_INVALID,
+    NL_INTEGER_EQ,
+    NL_INTEGER_NE,
+    NL_INTEGER_LT,
+    NL_INTEGER_LE,
+    NL_INTEGER_GT,
+    NL_INTEGER_GE,
+    NL_INTEGER_ADD,
+    NL_INTEGER_SUB,
+    NL_INTEGER_MUL,
+    NL_INTEGER_DIV,
+    NL_INTEGER_REM
+} NLIntegerOp;
+
+static const char *const nl_integer_operators[] = {
+    NULL, "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%"};
+
+static inline NLIntegerOp nl_integer_read_op(const NLSource *source,
+                                             NLSourceSpan span)
+{
+    NLSourceView spelling;
+    if (!nl_source_view(source, span, &spelling))
+        return NL_INTEGER_INVALID;
+    for (size_t i = 1;
+         i < sizeof(nl_integer_operators) / sizeof(*nl_integer_operators); ++i)
+        if (strlen(nl_integer_operators[i]) == spelling.length &&
+            !memcmp(nl_integer_operators[i], spelling.bytes, spelling.length))
+            return (NLIntegerOp)i;
+    return NL_INTEGER_INVALID;
+}
+
+static inline bool nl_integer_comparison(NLIntegerOp op)
+{
+    return op >= NL_INTEGER_EQ && op <= NL_INTEGER_GE;
+}
+
+typedef enum {
+    NL_INTEGER_PROVEN,
+    NL_INTEGER_UNPROVEN,
+    NL_INTEGER_FORBIDDEN,
+    NL_INTEGER_OUT_OF_RANGE,
+    NL_INTEGER_ZERO_DIVISOR
+} NLIntegerEvaluation;
+
+/* Use unsigned intermediates even when computing a signed result. Both
+ * CHECK and the ordinary C emitter's validation replay this calculation. */
+static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
+                                                  NLIntegerOp op,
+                                                  NLSemanticValueView lhs,
+                                                  NLSemanticValueView rhs,
+                                                  bool *known, size_t *bits)
+{
+    if (!nl_integer_representation(type) || op == NL_INTEGER_INVALID ||
+        (type->family == NL_INTEGER_MODULAR && op != NL_INTEGER_EQ &&
+         op != NL_INTEGER_NE &&
+         !(op >= NL_INTEGER_ADD && op <= NL_INTEGER_MUL)))
+        return NL_INTEGER_FORBIDDEN;
+    const uint64_t mask = nl_integer_mask(type), sign = nl_integer_sign(type);
+    const uint64_t a = lhs.scalar_value, b = rhs.scalar_value;
+    if (a > mask || b > mask || (!lhs.scalar_known && a) ||
+        (!rhs.scalar_known && b))
+        return NL_INTEGER_OUT_OF_RANGE;
+    *known = lhs.scalar_known && rhs.scalar_known;
+    *bits = 0;
+    if (nl_integer_comparison(op)) {
+        const uint64_t x = a ^ sign, y = b ^ sign;
+        const bool truth = op == NL_INTEGER_EQ   ? x == y
+                           : op == NL_INTEGER_NE ? x != y
+                           : op == NL_INTEGER_LT ? x < y
+                           : op == NL_INTEGER_LE ? x <= y
+                           : op == NL_INTEGER_GT ? x > y
+                                                 : x >= y;
+        *bits = *known && truth;
+        return NL_INTEGER_PROVEN;
+    }
+    if ((op == NL_INTEGER_DIV || op == NL_INTEGER_REM) && !b)
+        return rhs.scalar_known ? NL_INTEGER_ZERO_DIVISOR : NL_INTEGER_UNPROVEN;
+    if (!*known) {
+        if (type->family == NL_INTEGER_MODULAR ||
+            (rhs.scalar_known &&
+             (op == NL_INTEGER_REM ||
+              (op == NL_INTEGER_DIV && (!sign || b != mask)))))
+            return NL_INTEGER_PROVEN;
+        /* These identities are representable over the entire operand type. */
+        if ((op == NL_INTEGER_ADD && lhs.scalar_known && a == 0) ||
+            ((op == NL_INTEGER_ADD || op == NL_INTEGER_SUB) &&
+             rhs.scalar_known && b == 0) ||
+            (op == NL_INTEGER_MUL &&
+             ((lhs.scalar_known && a <= 1) || (rhs.scalar_known && b <= 1))))
+            return NL_INTEGER_PROVEN;
+        return NL_INTEGER_UNPROVEN;
+    }
+    if (op == NL_INTEGER_ADD || op == NL_INTEGER_SUB) {
+        const bool add = op == NL_INTEGER_ADD;
+        const uint64_t result = (add ? a + b : a - b) & mask;
+        if (type->family != NL_INTEGER_MODULAR &&
+            (sign ? (((add ? b ^ result : a ^ b) & (a ^ result) & sign) != 0)
+                  : (add ? a > mask - b : a < b)))
+            return NL_INTEGER_OUT_OF_RANGE;
+        *bits = (size_t)result;
+        return NL_INTEGER_PROVEN;
+    }
+    const bool a_negative = (a & sign) != 0, b_negative = (b & sign) != 0;
+    const uint64_t am = a_negative ? (UINT64_C(0) - a) & mask : a;
+    const uint64_t bm = b_negative ? (UINT64_C(0) - b) & mask : b;
+    const bool negative =
+        op == NL_INTEGER_REM ? a_negative : a_negative != b_negative;
+    const uint64_t limit = sign ? sign - !negative : mask;
+    if ((op == NL_INTEGER_MUL && type->family != NL_INTEGER_MODULAR && bm &&
+         am > limit / bm) ||
+        (op == NL_INTEGER_DIV && sign && a == sign && b == mask))
+        return NL_INTEGER_OUT_OF_RANGE;
+    const uint64_t magnitude = op == NL_INTEGER_MUL   ? am * bm
+                               : op == NL_INTEGER_DIV ? am / bm
+                                                      : am % bm;
+    *bits = (size_t)((negative ? UINT64_C(0) - magnitude : magnitude) & mask);
+    return NL_INTEGER_PROVEN;
+}
+
+#endif

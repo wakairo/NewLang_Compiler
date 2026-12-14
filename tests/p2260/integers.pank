@@ -1,0 +1,55 @@
+fn step(base: m8, delta: m8) -> m8 {
+    base + delta
+}
+
+fn compare_signed(left: i16, right: i16) -> bool {
+    left < right
+}
+
+fn select(primary: bool, id: u8) -> u8 {
+    let registered = id;
+    if (primary) {
+        if (registered == u8(37)) { id } else { u8(61) }
+    } else { registered }
+}
+
+fn carry(x: u32) -> u32 { x }
+
+fn main() -> unit {
+    let registered = select(compare_signed(i16(-32768), i16(32767)), u8(37));
+    let alternative = select(u16(200) >= u16(200), u8(19));
+    let fallback = select(u8(8) > u8(9), u8(19));
+    let equality = carry(u32(4294967295)) == u32(4294967295);
+    let inequality = u64(18446744073709551615) != u64(0);
+    let ordering = i32(-2147483648) <= i32(-2147483647);
+    let small_signed = i8(-128) + i8(2);
+    let signed_divide = i8(-17) / i8(5);
+    let signed_remainder = i8(-17) % i8(5);
+    let min_remainder = i64(-9223372036854775808) % i64(-1);
+    let unsigned_product = u16(255) * u16(257);
+    let unsigned_difference = u64(18446744073709551615) - u64(18446744073709551614);
+    let wrapped = step(m8(247), m8(18));
+    let next = step(wrapped, m8(18));
+    let modular_subtract = m16(0) - m16(1);
+    let modular_product = m32(4294967295) * m32(4294967295);
+    let modular_overflow = m64(18446744073709551615) + m64(3);
+    let modular_equal = next == m8(27);
+    registered;
+    alternative;
+    fallback;
+    equality;
+    inequality;
+    ordering;
+    small_signed;
+    signed_divide;
+    signed_remainder;
+    min_remainder;
+    unsigned_product;
+    unsigned_difference;
+    next;
+    modular_subtract;
+    modular_product;
+    modular_overflow;
+    modular_equal;
+    unit
+}
