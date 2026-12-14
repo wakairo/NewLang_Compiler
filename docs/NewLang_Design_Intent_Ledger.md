@@ -619,7 +619,7 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 
 ### DI-042 — Pank V-1.0 の凍結に向けた経路整理と完成分母
 
-整理元は #2254 の `39e28726944a1d6044d8360937585b49336e98ca`。以下の過去版・採用記録は履歴証拠。現行の適用条件は [Pank V-1.0](reference/NewLang_v0_spec.md) の本文による。 [C scope](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7694865176)
+整理元は #2254 の `39e28726944a1d6044d8360937585b49336e98ca`。以下の過去版・採用記録は履歴証拠。この裁定時の条件は [Pank V-1.0](https://github.com/wakairo/NewLang_Compiler/blob/spec-v-1.0/docs/reference/NewLang_v0_spec.md) の本文による。 [C scope](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7694865176)
 
 | 旧経路 | 裁定 | 普通の経路と残す観測 |
 | --- | --- | --- |
@@ -639,3 +639,13 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 | C832 H read-root の contextual unchecked | 必要な局所前提を一般化 | §8.2 は実 exact-layout root の read に限る。真だが未証明の current root／Domain の対応を局所的に委ねる。実権限、access、scope、明示した責務は必須。 [旧裁定](https://github.com/wakairo/NewLang_Compiler/issues/1407#issuecomment-6870140584) |
 
 既存の正負の観測は変更しない。#2201 は元の12件の `NOT_RUN` を保持したうえで、旧戦略のみに依存する exact fixture を完成分母から除き、残る責務の検証手段を完成判定に記録する。 [旧観測](https://github.com/wakairo/NewLang_Compiler/issues/2201#issuecomment-7684449834)
+
+### DI-043 — Pank Minus 0.9 の最終仕様整理
+
+[最終整理のユーザー裁定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-7699098142)。比較元と当時の規則は [Pank V-1.0](https://github.com/wakairo/NewLang_Compiler/blob/spec-v-1.0/docs/reference/NewLang_v0_spec.md) で固定する。
+
+- **REPLACE**。§13.8 の旧 local-root read、固定 `u8` write、registered Pair の選別は、適格な実 lexical place とアクセス権限、§17.1 の fixed child による判定に統合する。exactly-once scope、ptr provenance、actual stability、ordinary write の非排他性、正常結果と surviving state の依存検査を維持する。 [旧裁定](https://github.com/wakairo/NewLang_Compiler/issues/108) · [旧 write 裁定](https://github.com/wakairo/NewLang_Compiler/issues/113)
+- **KEEP／明示**。同型の `iN`／`uN` の六つの比較と、既に選ばれた `assert` の事実を、§§5.2、8.4、34.1、34.7 で揃える。値の真の前提と実 authority・責務・scope・Defined・EndRoot の機械的検査を区別する。新しい `unchecked`／`try_*`、構文、解析下限の選択を行わない。
+- **REPLACE**。§21.4a の固定 `u8` field を必須とする条件を、既存の型・完結・layout の規則へ統合する。一つの Sized 仮引数、実引数 `u8`／`byte`／`usize`、名義 identity を保つ。
+- **DEFERを明示**。§17.2 の ptr から field ptr への直接の公開操作と、§§21.2、23.1 の公開 layout query は将来用。内部の typed location derivation と target layout の照合は維持する。
+- 旧版ラベルを規範の記述から取り除き、来歴・固定版へのリンクはここに保つ。旧版での到達結果は当時のまま保持する。
