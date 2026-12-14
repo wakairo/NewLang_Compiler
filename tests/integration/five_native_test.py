@@ -13,7 +13,6 @@ import tempfile
 
 compiler, probe, cc, fixture, sanitizer = sys.argv[1:]
 support = pathlib.Path(__file__).resolve().parent
-repo = support.parents[1]
 source = pathlib.Path(fixture).read_text()
 assert hashlib.sha256(source.encode()).hexdigest() == "812042833072145f761ddc21cbf774d81b64da3a34f6d466ba7db01a6d704d7d"
 records = []

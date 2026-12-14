@@ -62,13 +62,13 @@ When reviewed protected main selects Draft17.43 through CURRENT_SPEC, §17.32.6 
 
 ## Draft 17.39 の主変更（Issue #1840 — 限定SOURCE候補）
 
-The proposed source addition is [§3.2b.8](#32b8-one-cached-tail-read-while-detached-original-c-remains-live). If Draft17.39 is reviewed and selected by protected `main` CURRENT_SPEC, the previously selected Draft17.38 rules carry forward unchanged. The revision notes below retain their original selection history.
+The proposed source addition is [§3.2b.8](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#32b8-one-cached-tail-read-while-detached-original-c-remains-live). If Draft17.39 is reviewed and selected by protected `main` CURRENT_SPEC, the previously selected Draft17.38 rules carry forward unchanged. The revision notes below retain their original selection history.
 
 ## Draft 17.38 の主変更（C832 / Issue #1407 — CURRENT_SPEC選択時の限定SOURCE採用）
 
 **Authority and adoption fence:** Anchored adopted Compiler/main `6e351e76ee8ef03cb77717375431462166e3b21a` / `CURRENT_SPEC`→Draft17.37. [M1405 Gates A–C / C827 FINAL](https://github.com/wakairo/NewLang_Compiler/issues/1405#issuecomment-6854203411) and [Coordination C831 docs-candidate release](https://github.com/wakairo/NewLang_Compiler/issues/1405#issuecomment-6868259551) authorize exactly a *candidate* contextual source spelling, **not** a new memory law or an adopted compiler facility. This Draft is normative **only if** independently reviewed and selected by protected `main` `CURRENT_SPEC`; an unmerged PR branch's own selector is not adoption.
 
-**The one source-eligibility addition:** [§8.2](#82-unchecked), [§10.1](#101-ptr---ref) and [§21.8](#218-ordinary--future-qualified-lookup) clarify a single operation-local explicit H read-ref form:
+**The one source-eligibility addition:** [§8.2](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#82-unchecked), [§10.1](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#101-ptr---ref) and [§21.8](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#218-ordinary--future-qualified-lookup) clarify a single operation-local explicit H read-ref form:
 
 ~~~newlang
 unchecked ref_from_ptr(read, p, stable)
@@ -109,7 +109,7 @@ historical and do not withdraw inherited selected rules. New nine-Change Product
 remain a future implementation/verification task, not a consequence of selecting the Draft.
 
 **Exactly one additive source-selection difference:**
-[§3.2b.6 below](#32b6-draft-1736-c748--exact-all-live-last-c-unlink-by-three-further-changes)
+[§3.2b.6 below](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#32b6-draft-1736-c748--exact-all-live-last-c-unlink-by-three-further-changes)
 selects one alternative all-five-success continuation when CURRENT_SPEC points here to the existing Draft17.30 §3.2b.3 *five
 original heap H / three fixed link* closed witness. After the six already selected pre-detach Changes, **all five original typed H roots and their
 BackingRegions remain live, with original Allocation and LifetimeDomain authorities available; full raw
