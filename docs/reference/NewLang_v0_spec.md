@@ -797,7 +797,7 @@ fn main() -> unit {
 
 実際に読み出した current `Option<ptr<T>>` は値と provenance を保持する。Copy した Option がフィールドの元の payload occurrence やその貸出を存続させることはない。読み出し結果を match で分け、その実 ptr の target が終了しておらず、現在の incarnation に対して実際に同じ Domain と access があることを §10.1 で証明できれば、他の独立 root を再貸出できる。導出には実際の ptr の出所・current incarnation と各到達辺の証拠を用いる。あるリンクが指すというだけで、その root の membership や所有・解放権限は得られない。
 
-利用者は link の配置、更新順、切り離す時点と終端順を選べる。実 root を終了させるときは、その実 Domain の排他貸出、範囲と同じ元の Allocation、競合する依存の不在を確認する。Copy の locator が残る場合も、終了後の root を再貸出したり、終了した root の payload または無効な物理表現を評価したりする根拠にはならない。別のまだ生きている nonmember を選んだ場合の membership は、利用者のデータ構造の規約である。
+利用者は link の配置、更新順、切り離す時点と終端順を選べる。EndRoot では実 ptr と current incarnation、支配する実 Domain の排他貸出、当該操作の access と依存の条件を照合する。そこで得る空 slot は元の placement の範囲に対応する。後で backing を解放するときは、別に保持した実 Allocation と、空 slot から回収した同じ元の全範囲の raw Storage を照合する。Copy の locator が残る場合も、終了後の root を再貸出したり、終了した root の payload または無効な物理表現を評価したりする根拠にはならない。別のまだ生きている nonmember を選んだ場合の membership は、利用者のデータ構造の規約である。
 
 ### 採用済みの経路との対応
 
@@ -811,7 +811,7 @@ fn main() -> unit {
 | [C を維持したまま B を借りる #1847](https://github.com/wakairo/NewLang_Compiler/pull/1847) | C の権限は終了や受け渡しのないまま残る。A.prev の actual value と実 Domain の照合により B を読む。 |
 | [同じ writer への二つの呼出し #1865](https://github.com/wakairo/NewLang_Compiler/pull/1865) | それぞれの actual ref と old result を call ごとに証明する。二回目の実旧値と、変更されない兄弟の状態を保存する。 |
 
-元の source 本文・固定期待値は [採用済み版の §3.2b.1–9](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L718-L1520) を参照する。新しい宣言や所有権移転の位置は §§16.3、17.1、18.1a–e の条件に従う。任意の graph membership や別 root の所有権の解析、並行公開、再入時の中間状態の公開は Deferred。
+元の source 本文・固定期待値は [採用済み版の §3.2b.1–9](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L718-L1525) を参照する。新しい宣言や所有権移転の位置は §§16.3、17.1、18.1a–e の条件に従う。任意の graph membership や別 root の所有権の解析、並行公開、再入時の中間状態の公開は Deferred。
 
 ## 3.3 Storage
 
@@ -4353,7 +4353,7 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 ### 16.3.7 実責務を運ぶ monomorphic product
 
-既に正当に得た concrete `Allocation`、`Storage`、`LifetimeDomain` と、既に source で適格な完成した Copy 型を field に持つ nonrecursive named product を宣言できる。実際の初期化子を一回ずつ通常の value-use で用い、全ラベルを一回ずつ指定して §16.2 の完成した全体を作る。constructor で元の Allocation と ptr が同じ root の責務であると推定せず、その関係が必要な操作で、実現した世界の事実を §18.1a に従って証明する。
+既に正当に得た concrete `Allocation`、`Storage`、`LifetimeDomain` と、既に source で適格な完成した storable Copy 型を field に持つ nonrecursive named product を宣言できる。実際の初期化子を一回ずつ通常の value-use で用い、全ラベルを一回ずつ指定して §16.2 の完成した全体を作る。constructor で元の Allocation と ptr が同じ root の責務であると推定せず、その関係が必要な操作で、実現した世界の事実を §18.1a に従って証明する。
 
 §16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` と legacy `LiveTail` の source issuer は各既存規則に従う。
 
@@ -5026,9 +5026,9 @@ parameter type 自身が caller から callee へ渡すものを表す。
 
 ## 18.1a fixed field と実 root の ordinary direct call
 
-ordinary non-generic known direct function は、§17.1 の実際に貸し出した root／fixed child の ordinary ref、§16.3.7 の実 whole product、§26.1 の選択済み具体 sum を受け取れる。scope、access、mode、実 projection とその後の caller-visible state は、関数の型の綴りより先に実 operation の条件で判断する。宣言の検査が、特定の一つの成功 caller を前提にしてはならない。
+ordinary non-generic known direct function は、選択済み lexical loan 又は §§3.2a、10.1 の checked reloan で得た root の実 ordinary ref、§17.1 の fixed child の実 ordinary ref、§16.3.7 の 実 whole product、§26.1 の選択済み具体 sum を受け取れる。§18.1c の明示保管先の更新には、同節が選択する concrete sum 全体への write ref formal も使える。scope、access、mode、実 projection とその後の caller-visible state は、関数の型の綴りより先に実 operation の条件で判断する。宣言の検査が、特定の一つの成功 caller を前提にしてはならない。
 
-definition-time には、actual の対応を仮定しない独立した symbolic formal と、実際に使う operation の有限な相対条件で本体を検査する。fixed field の read／replace と結果の受け渡し、元の ptr／Allocation／Domain を使用する明示終了の範囲で、currentness、実 Domain と backing、loan、全占有範囲と正常出口の条件を記録できる。実 grant が既にある場合に限る end-and-release の caller では、少なくとも以下を全て検査する。
+definition-time には、actual の対応を仮定しない独立した symbolic formal と、実際に使う operation の有限な相対条件で本体を検査する。fixed field の read／replace と結果の受け渡し、元の ptr／Allocation／Domain を使用する明示終了・解放の範囲で、currentness、実 Domain と backing、loan、全占有範囲と正常出口の条件を記録できる。EndRoot と backing の解放は別の操作である。実 grant が既にある場合に限る end-and-release の caller では、少なくとも以下を全て検査する。
 
 - 実 ptr の provenance、範囲、対象の current live incarnation。
 - 元の Allocation がその BackingRegion に属し、元の Domain がその incarnation の実 governing Domain であること。
@@ -5060,6 +5060,8 @@ LiveTail {
 ## 18.1c 明示した保管先への引き渡し
 
 通常の経路は、completion した carrier と §26.1 の利用者定義 closed sum、又は既にその carrier に対して使える具体 sum を使う。実際に得た available な全体を新しい variant に移し、保管先を貸して `replace` する。受け取るべき結果は、実際に取り除かれた旧 sum である。失敗側と通常出口の全責務を明示し、旧 sum が non-Discardable なら全体を受け取り、exhaustive match で実 payload を処理するか whole value のまま返す。保管先では Place と sum root を保つが、旧 Active occurrence は同じ variant の書込みでも終了する。旧 occurrence に依存する参照、終了する callee loan、又は Unknown な別名状態から実結果の権限を得ることはできない。
+
+この一つの保管先を更新して旧値を返す ordinary non-generic known direct helper には、その保管先の具体型 `Holding` と同じ型の `ref<write,Holding>` formal を使える。実 caller は §26.1／§13.8 で ordinary local の whole sum を実際に貸し出し、書込みと実旧値の返却に必要な access と scope・alias 条件を証明する。独立の本体検査で、実 owner の移転、当該 place の一回の whole replace、実 displaced value の nonescaping return を対応づける。実旧値を返すこの役割には、それ以外の place の変更、確保や解放、保管先 ref の逃避を含めない。この formal の選択を別の参照型又は任意の ref signature へ広げない。
 
 例えば、実 ptr と元の権限を field に持つ通常の `Owner` を構成できるとき、保管を任された関数は `replace` の実旧値を caller へ返せる。
 
