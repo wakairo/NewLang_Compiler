@@ -1,7 +1,5 @@
 # NewLang v0 仕様書
 
-> **PROPOSED（未採用）** — [Issue #2238 の第一束](https://github.com/wakairo/NewLang_Compiler/issues/2238#issuecomment-7686356608) の候補。変更はレビューと採用を経て有効になる。
-
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
 > この文書は、NewLang v0 コンパイラを実装し、設計をスクラップ・アンド・ビルドするための仕様書である。
@@ -20,6 +18,8 @@
 - **Open**: v0 コンパイラの実装前または実装中に詰める必要がある。
 
 コード例は原則として概念記法であり、最終構文を固定しない。
+
+v0 の各規則では、正当な実行を定める**意味論**、ordinary safe な経路に対してコンパイラが保つ**静的保証**、保証に必要な事実のうち v0 で扱う**解析能力**、および**精度不足の扱い**を区別する。既に評価した Copy 値を別の不変束縛で使う場合など、解析能力は構文名ではなく、値・状態・権限の対応で定義する。証明範囲を段階的に広げる順序と証拠、実測した到達範囲は [v0 完成判定の設計](../NewLang_v0_Completion_Design.md) に記録する。
 
 ---
 
@@ -252,6 +252,7 @@ allocate(size, align)
 成功時には fresh な BackingRegion に対する唯一の `Allocation` と、その全範囲を覆う raw `Storage` を返す。
 失敗時には新たな BackingRegion や権限を返さない。その経路ですでに利用者が持つ権限は利用者に残る。
 型 `T` を置くための一つの backing を得る場合、成功した範囲は target の `sizeof(T)` と一致し、`alignof(T)` を満たす。
+この条件は、一つの型付き slot に使う公開された論理的な grant の範囲に適用する。allocator の物理的な確保単位、配置戦略、利用者による Domain の粒度や有効な解放順を指定しない。
 
 v0のsafe `Storage` claimは§3.3によりnon-emptyである。
 従ってこのconceptual success transitionが`Storage`を返す場合、requested / resulting range sizeは1以上でなければならない。
@@ -5032,8 +5033,9 @@ construction subobject / commit等の意味論を別途設計する。v0では *
 
 final-address-dependent / self-referential constructionが必要な場合も、
 それだけを理由にsafe future-incarnation `ptr<T>`やpartially-live fixed fieldを導入しない。
-v0ではwhole-root lifetime-start後のexplicit fixup、logical handle / registry、
-またはlocalized `unchecked` / foreign raw-location construction boundaryを用いる。
+v0 で表現する方法には whole-root lifetime-start 後の explicit fixup と logical handle / registry がある。
+局所的な `unchecked` は選択済み operation の前提に §8.2 が適用できる範囲で使える。
+foreign raw-location からの typed lifetime-start は §14.1・§34 の将来拡張とする。
 将来safe construction mechanismを追加する場合も、fixed fieldをindependent lifetime rootとして扱う必要があるとは限らず、
 construction-only stateとして独立設計する。
 
@@ -9190,7 +9192,8 @@ v0はこのために:
 
 ## 24.4 opaque lifetime-root relocation
 
-**Deferred**。live な `T` の移送には §24.3 の typed `take` と `initialize` を用いる。以前の位置を指す ptr は移送先へ付け替わらない。
+**Deferred**。§24.3 の typed `take` と `initialize` の両方の前提を満たす場合は、その二つの操作で live な `T` を移送できる。
+元の lifetime を終了するための権限と read access、および別の空き slot に対する initialize の権限を個別に確認する。以前の位置を指す ptr は移送先へ付け替わらない。
 
 ## 24.5 dynamic occupancy / raw subrange
 
@@ -11539,7 +11542,21 @@ candidate post-state well-formedness
 target layout の compiler-provided `Layout<T>` 等への具体化、layout query API、および future zero-sized storable object の logical multiplicity は引き続き未確定。
 外部 backing からの動的 responsibility の公開 adoption も Deferred（§3.1、§15）。
 
-v0 に残る事項。
+## 34.1 第一束の v0 解析能力
+
+以下の範囲は第一束の v0 実装の下限であり、既存コンパイラの到達報告や新しい表層構文の選択とは区別する。各行の普通の checked 経路では、型・元権限・scope を常に検査する。ここで要求する有限の判断には、既存の明示的な分岐で確立し、operation に届く各実行可能な辺で保持されている事実を使えることを含む。関連する値や状態が変わった場合は、その事実を再証明する。既に評価された scalar の Copy や不変束縛を通じて同じ値が流れる場合、その値の事実を保持する。参照の Copy と affine な値の移送にもそれぞれ元の参照先・権限の対応を保つ。
+
+| 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足 |
+| --- | --- | --- | --- | --- |
+| exact-layout の公開 grant と deallocate（§3.2–3.4、§23） | 成功で同一 origin の Allocation と全 raw Storage を返し、失敗で新しい権限を返さない。異なる origin や生きた root がある backing は解放できない。 | target の exact layout、元の対、成否ごとの権限の保存と解放前の状態を確認する。 | 実際の grant から得た共通の origin を、whole-value transfer、既に選択した通常の分岐と明示終了まで追跡する。合流では到達する各辺の grant と責務の対応を保つ。 | 対応や解放条件を証明できない ordinary safe な操作は拒否する。失敗値の分岐は成功側だけで grant を使用できる根拠になる。 |
+| typed lifetime、Domain、貸出と住所の観測（§9–10、§13–14） | initialize は fresh な incarnation を開始する。take/destroy は対応する root を終了し、同じ範囲の空き slot を返す。`addr(p)` の等値は権限を与えない。 | 実際の root、scope、必要な capability・target access、EndRoot と Domain の条件を確認し、貸出や依存の不正な流出を拒否する。 | 既存の字句 scope と有限の明示的な分岐で、実際の original と貸出の依存を追う。到達する各出口で、消費・移送された権限を区別する。 | ordinary safe な操作は証明できなければ拒否する。選択済みの `unchecked` が許す真の前提は §8.2 に従う。数値や住所比較による権限発行はない。 |
+| raw scalar と `storage_len`（§24.0–24.1b） | 現 claim の中で、必要な backing access と範囲を満たす。scalar read は Defined byte のみ。write は選んだ byte を Defined にする。 | actual current claim、範囲、access と、読み出す byte の Defined を確認する。 | 同じ claim の長さ、定数または同値と確認した不変 offset、既存 guard、same-offset write から読みに届く Defined を扱う。claim の置換や不明な影響から古い証明を引き継がない。 | 範囲を値の guard で確かめられる場合は枝で細分できる。Defined や元の権限を guard 任せにしない。ordinary safe な読書きは証明できなければ拒否する。 |
+| overlap-safe raw copy（§24.2） | 元のsnapshotをコピーし、Defined と Unspecified を保存する。同じ current claim 内では重なりを許し、別々の live BackingRegion 間でも使える。 | 両端の実際の claim、access、加算でwrapしない範囲を確認し、処理後の Defined をsnapshotに対応付ける。 | 定数・不変値・明示 guard が示す長さと offset を扱う。範囲を有限の区間で追える場合には既知の Defined を移し、到達する辺すべてで保持できる分を後続読取りに使う。 | 証明のない copy は ordinary safe では拒否する。現実の範囲 guard は利用できるが、copy 自体や大きさの確認が Unspecified を Defined に変えることはない。 |
+| 固定 Array 由来の scoped span（§25.5–25.11） | live Array の ref から同じ mode と scope の span を得る。範囲内の element/subspan を選び、終端の空範囲も表せる。 | 実際の Array と scope の依存、mode、範囲、無効化や逃避を検査する。 | Array の長さと proven subspan の長さ、定数・不変値・明示 guard が与える同じ添字や範囲を扱い、字句 scope と実際の projection に結び付ける。 | 実測可能な bounds は guard で補える。証明のない ordinary safe projection は拒否する。一般の disjointness 推論はこの範囲に含めない。 |
+
+`unchecked` は、既に当該 operation で選択された表層と §8.2 の条件に従い、真の前提の証明責務を局所的に引き受けるために用いる。明示的に引き受けた前提はコンパイラが証明した事実と区別して保持する。権限の発行、消費・解放責務の免除、scope の延長や Deferred な入口の選択には使えない。raw 操作や span にどの author-qualified 表層を選ぶかは、それぞれの source／証拠の裁定で扱う。
+
+### v0 に残る事項
 
 1. `storage_len` / `storage_read_byte` / `storage_write_byte` / `copy_raw_bytes` の最終 surface。
    - semantic parameter structure と ordinary-ref authority rule は §24 に従う。

@@ -548,8 +548,22 @@ ledgerのstatusが古い・不明な場合は`main`のcanonical Draftへ戻っ�
 
 ### DI-035 — v0 第一束：exact-layout、raw bytes、動的 claim、アドレス観測（Issue #2238）
 
-- **PROPOSED (unmerged)。** 現行 authority は protected main `68e541f70ba39a0ef09000a675d9b9f2f0b444ee` の Draft17.49。候補の起点は機械的移行 #2240 の `210d1d5ce50f14e513fc3b562e90c520b982611d`。[C 作業認可](https://github.com/wakairo/NewLang_Compiler/issues/2238#issuecomment-7686356608) · [日本語の条文案と正負例](https://github.com/wakairo/NewLang_Compiler/issues/2238#issuecomment-7686281302)。
+- **採用範囲。** #2240 を採用した protected main `fcba47ca84b49720d35caf2633a75eac6cad664d`／`spec-v0-draft17.49` からの第一束。[#2241](https://github.com/wakairo/NewLang_Compiler/pull/2241) の採用時に固定パスの条文が効力を持つ。[C 作業認可](https://github.com/wakairo/NewLang_Compiler/issues/2238#issuecomment-7686356608) · [日本語の条文案と正負例](https://github.com/wakairo/NewLang_Compiler/issues/2238#issuecomment-7686281302)。
 - **従来の裁定。** Draft 5 は BackingRegion／Allocation と別の occupancy、Storage split/merge と slot roundtrip を Provisional とした。Draft 14–17 は raw copy と typed move／opaque relocation を分離し、後者に同一 place の no-op、別 place の fresh provenance、同じ governing Domain、重なり差分の責務保存を求めた。Draft 17.2 は §9.3 の公開座標と §24.1a の authority-free `storage_addr`、Draft 17.3 は metadata 再構成から origin-bound transfer への制限を選んだ。DI-008 の旧 workload の観測と DI-009 の exact-layout／明示的失敗を区別する。旧 Surface/M9 原資料の全文は未照合。 [旧Draft17.49 §34](https://github.com/wakairo/NewLang_Compiler/blob/68e541f70ba39a0ef09000a675d9b9f2f0b444ee/docs/reference/NewLang_v0_spec_Draft17_49.md#L14108) · [観測の旧比較 #153](https://github.com/wakairo/NewLang_Compiler/issues/153)。
 - **KEEP。** exact-layout の全 backing／slot／typed root の開始・終了・解放、Allocation と Domain の独立した責務、元 origin と各失敗経路の保存、現 claim に対する raw byte read/write/copy、固定 Array 由来の scoped span、§10 の opaque な pointer アドレス観測。Whole raw claim 内の byte 操作は claim-relative bounds と target access に従う。raw bytes や同じアドレスから権限・生存を導かない。
 - **INTENTIONALLY REPLACE / DEFER。** 旧 §3.6/15 の動的責務規則は §15 に統合し、付随する公開 claim 抽出・返却／recovery と custom span、split/merge・opaque relocation・公開 `storage_addr`／`uintptr` を Deferred とする。固定 Array と独立 backing の一般則で必要な typed 操作を表せる。型付き ptr ができる前の raw backing アドレス比較は戻せるが現時点の必須能力ではない。same-address `realloc` の旧調査は epoch と per-root 相関を持つ privileged adapter を条件とした未採用の結果。[#29](https://github.com/wakairo/NewLang_Compiler/issues/29) · [#263](https://github.com/wakairo/NewLang_Compiler/issues/263#issuecomment-6091078542) · [#374](https://github.com/wakairo/NewLang_Compiler/issues/374)。
+**Deferred と Policy に残る選択**（保持する機構の実際の表層は別途確定する）。
+
+| Deferred の機構 | 利用者が選べる範囲への影響 |
+| --- | --- |
+| raw Storage split／merge | 独立した exact grant の取り方と、一つの raw claim 内の配置・offset・更新順を選べる。同一 backing を複数の公開 claim に分けて再結合する方法は範囲外。 |
+| opaque relocation | 安定した配置、論理 handle、detach/relink、前提を満たす別の slot への typed 移送を選べる。重なる live object の原子的移設や既存 holder の自動更新は範囲外。 |
+| 動的な owner／receipt、claim の抽出・返却と whole Storage の回収 | metadata、公開更新順、失敗時の返却・復元、独立した backing 間の責務の分け方を選べる。同一 backing の可変 live/vacant 部分を公開の独立 claim として再貸出・回収する方法は範囲外。 |
+| custom backing 由来の scoped span | 固定 Array の部分範囲・mode・利用順を選べる。任意の backing や live prefix を contiguous な公開 span にする入口は範囲外。 |
+| `storage_addr` | 明示した owner／handle による backing の識別と、既存の typed ptr 由来の opaque address 比較を使える。typed lifetime 前の raw backing の住所比較は範囲外。 |
+| 公開 `uintptr` と座標保証 | target layout と claim-relative offset で配置計算を選べる。数値住所の変換、congruence や順序を ordinary source で使う計画は範囲外。 |
+| 外部 backing の公開 adoption（従来の Deferred） | allocator や保管先の方針に新たな固定を加えない。任意の外部 allocator・shared mapping・device backing を ordinary safe issuer に接続する表層は範囲外。 |
+
+allocator の具体的な選択を ordinary source で表せる範囲は表層の裁定事項。Domain 粒度、正当な解放順、失敗時の処理と移転先は利用者の方針とする。[§34.1](reference/NewLang_v0_spec.md#341-第一束の-v0-解析能力) · [拡張順と観測設計](NewLang_v0_Completion_Design.md)
+
 - **残す検証と no-foreclosure。** 各 allocation 失敗の original 責務、exact size/alignment、異 origin、active loan／stale ptr、raw の Defined／Unspecified・重なり・bounds、fixed span の scope／mode、metadata からの claim 偽造を確認する。後の partition／region API は一意の origin・outstanding claim・失敗時の責務を保つ。一般 allocator/loan/sum surface、stale ptr からの新しい観測、H の個別 source fence の裁定は別工程。Gate E と採用は C。source/CHECK/native の実行検証は未実施。
