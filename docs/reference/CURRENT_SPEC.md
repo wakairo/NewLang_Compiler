@@ -1,12 +1,12 @@
-# Pank V-1.0 の言語仕様
+# Pank Minus 0.9 の言語仕様
 
-NewLang_Compiler の保護された `main` にある [Pank V-1.0 仕様書](NewLang_v0_spec.md) が現行の言語規範です。
+NewLang_Compiler の保護された `main` にある [Pank Minus 0.9 仕様書](NewLang_v0_spec.md) が現行の言語規範です。
 
 ```text
 NewLang_v0_spec.md
 ```
 
-- 過去の版を参照するときは、対応する Git tag 又は commit SHA を指定します。凍結版 Pank V-1.0 の版 tag は `spec-v-1.0` です。以前の `spec-v0-draft17.*` は各 Draft を指します。
+- 過去の版を参照するときは、対応する Git tag 又は commit SHA を指定します。凍結版 Pank Minus 0.9 の版 tag は `spec-minus-0.9` です。`spec-v-1.0` は Pank V-1.0、`spec-v0-draft17.*` は各 Draft の履歴を指します。
 - 現行を確認する場合は `main` の同じパスを参照します。候補PRの記述は、保護された `main` で採用されてから規範になります。
 - 旧版ファイルは従来のパスに履歴として保存します。各版の規範は当時の Git tag 又は commit で再現できます。
 - 設計報告、FormalProof、compilerの観測は、仕様を検討するための証拠です。

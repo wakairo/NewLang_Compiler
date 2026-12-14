@@ -1,8 +1,8 @@
-# Pank V-1.0 仕様書
+# Pank Minus 0.9 仕様書
 
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
-> Pank V-1.0 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
+> Pank Minus 0.9 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
 > ISO 規格相当の網羅性・厳密性・用語整備を目標としない。
 >
 > v0 で最も重要なのは、**実装可能な意味論の核を明示し、設計上の仮定を検証可能にすること**である。
@@ -1055,7 +1055,7 @@ raw representation stateから`byte` valueを得る条件は§24で定義する�
 結果がその型の表現可能範囲に入ることを precondition とする。
 
 precondition をコンパイラが証明できなければ compile error。
-author が証明責務を引き受ける場合も §8.2 に従う。数値規則から新しい `unchecked` の source 形は生じない。
+真の値の前提は §8.4 の `assert` により利用者が引き受けられる。数値専用の `unchecked` は Deferred。
 
 `usize` は v0 で少なくとも:
 
@@ -1080,6 +1080,8 @@ usize >= usize -> bool
 `/` / `%` は除数が0でないことを要求する。
 
 shift / bitwise operationは`usize`のv0 core requirementとしない。
+
+同じ `iN` 型どうし、及び同じ `uN` 型どうしにも、`==`、`!=`、`<`、`<=`、`>`、`>=` を定義する。いずれも実値を比較し `bool` を返す。大小関係はその型の符号付き又は符号なしの数学値に従う。型又は幅の異なる operand に比較のための暗黙変換は行わない。比較から得た事実の保持と失効は §34.7 に従う。
 
 ## 5.3 modular arithmetic
 
@@ -1329,7 +1331,7 @@ assert 自身も通常 operation の precondition に従う。
 
 assert から得た fact は textual expression ではなく value / memory-location version に紐づく。
 
-依存する mutation / call / alias effect が発生した場合、fact は conservative に invalidate される。assertion は author の前提として位置・実値又は memory version に結びつける。真正な source issuer・権限、scope、non-Discardable な値を処理した証拠にはならない。§20.4 の ordinary API では到達し得る全合法呼出しでその前提が真になる責務がある。
+依存する mutation / call / alias effect が発生した場合、fact は conservative に invalidate される。assertion は author の前提として位置・実値又は memory version に結びつける。§§34.1、34.7 の値の前提には、その操作で使う実値と一致して失効していない fact を使える。source issuer、権限、解放責務の履行、scope の延長、raw byte の Defined、EndRoot の条件を満たした証拠にはならない。§20.4 の ordinary API では到達し得る全合法呼出しでその前提が真になる責務がある。
 
 ---
 
@@ -3113,107 +3115,25 @@ local から ref が作られている間、その local を consume / transfer 
 
 ## 13.8 loan scope と surface syntax
 
-### exact-layout root を使う既存の source 形式
+### 貸出の公開形式と適格性
 
-[§3.2a](#32a-exact-layout-root-の-ordinary-source) の経路で次の形式を使う。その他の loan の適格性は既に選んだ各経路に従い、任意の place expression、一般的な入力の自動借用、範囲一般の貸出や新しい exclusive-write source form はここで選択しない。
-
-| 認識する source | capability の条件 |
+| Source | capability の条件 |
 | --- | --- |
-| `loan_read(place) { \|r\| … }`／`loan_write(place) { \|w\| … }` | 実際に Available で live な直接 lexical local、又は既選択の一段の固定 `@field` を、それぞれ選択済みの mode で貸す。適法な place の型に従って ref の型が決まる。Domain の ordinary read は root への stability の前提にできる。 |
-| `loan_read_ptr(p) { \|r\| … }` | §13.7 の hidden stability を証明できる既存の lexical-local-derived ptr 経路。実 Domain を要する heap root は §3.2a の `ref_from_ptr` を使う。 |
-| `loan_exclusive_read(life) { \|ending\| … }` | 実際の direct local Domain を §12–13 の排他条件で貸す。競合状態が live な間は生成できない。 |
+| `loan_read(place) { \|r\| … }`／`loan_write(place) { \|w\| … }` | Available で live な直接 lexical local、又は §17.1 の一段の固定 `local@field` を、実際のアクセス権限に従って貸す。place の厳密な型と mode が scoped ordinary ref の型を決める。直接 lexical local の貸出は、その型について実 access と他の意味条件が成立する限り、例えば `usize` にも使える。 |
+| `loan_read_ptr(p) { \|r\| … }` | 字句束縛 `p` の `ptr<T>` が、実際に生きている lexical local root の current incarnation と implicit governing identity を指すことを確認する。§§10.1、13.7 の hidden stability、整列・範囲・有効表現・read access・occurrence・依存を検査し、対応する scoped read ref を貸す。heap root の再貸出は §§3.2a、10.1 の実 Domain を使う。 |
+| `loan_exclusive_read(life) { \|ending\| … }` | 直接 lexical local の実 Domain を §§12–13 の排他条件で貸す。競合が残る間は排他的 ref を発行できない。 |
 
-表の `{ |binder| … }` は一度だけ評価する lexical block。ordinary 0..N callable の引数ではない。fresh binder の mode と有効な scope を決め、§19.1 のブロック項目と正常結果の規則を適用する。認識した貸出の不正な mode・place・body を、同綴りの ordinary call の成功へ読み替えない。貸出の body を伴わない同綴りの通常呼出しとその名前解決は §21.8 に従う。新しい全域予約語は加えない。
+各形式の body は `{ |binder| … }` で、fresh binder はその scope 内だけで有効。body を一度だけ評価し、§19.1 の字句 block と正常結果の規則を適用する。貸出の不正な mode・place・body は拒否する。同じ綴りの通常呼出しとその名前解決は §21.8 に従う。一般の place 式・ptr 式・暗黙借用・範囲貸出・exclusive write の公開形式は Deferred。
 
-普通の write loan は read loan より書込 capability を要求するが、それ自体で排他性や終了の権限を得ない。同時に生きる普通の ref がある場合は実操作との競合を検査する。戻り値だけでなく body 後に残る current state の依存も、loan を閉じる前に検査する。実 loan に依存しない同じ result だけを、正常完了と貸出終了の後に渡せる。例えば provenance を保持する ptr は、終わる scope の blocking dependency が残らない場合に受け取れる。外側への Return・break・continue は §19.1 の貸出境界を越えない。
+`ptr_from_ref(r)` は、適格な ref の字句束縛から §10.2 の pointer token を得る形式である。元の location と provenance を保持し、元の ref の貸出そのものを延長しない。実値に残る他の scope・意味論・backing の依存を保持する。pointer token だけでは §10.1 の stability やアクセス権限を得られない。
 
-既存の貸出 capability から projection や reborrow を派生させるときは、その place に対する元の mode を強めない。実 Domain の ordinary read は root に対する stability の根拠になる。root の write access は §10.1 の ptr と backing の条件で別に証明する。別の local の貸出はその place の権限と競合から mode を決める。内側の操作で live outer binder を使うときも、実際の scope と依存関係の条件を保つ。
+直接 lexical local の貸出は §13.7 の implicit stability に依存する。貸出の scope が終わった後に、その ref を利用することはできない。ordinary write は §11.2 の非排他的な capability であり、unique ownership、`noalias`、lifetime の終了権限は生じない。複数の ordinary ref が同じ place を指す場合も、実操作と §13.5a／§13.5b／§17.4 の依存・競合条件で判断する。実 Domain の ordinary read は root の stability の根拠になるが、root の write access は §10.1 に従って別に確認する。
 
-### Draft 17.18 bounded local-root source / result profile
-
-Issue #108のNorth Star local-root scalar gateに限り、次のclosed source mappingを
-**Provisional** として固定する。
-
-```text
-direct_local_read_loan
-    := loan_read '(' local_name ')' loan_body
-
-local_ptr_read_loan
-    := loan_read_ptr '(' ptr_name ')' loan_body
-
-ref_to_ptr
-    := ptr_from_ref '(' ref_name ')'
-
-loan_body
-    := '{' '|' ref_name '|' block_item* [tail_expr] '}'
-```
-
-`block_item` / `tail_expr` のsequencingとnormal block resultは§19.1に従う。
-`loan_body` の `|ref_name|` はloan-local capability binderであり、
-このbodyを§19.2の0..N callable blockへ変換するものではない。
-bodyはexactly once評価されるlexical blockである。
-
-このbounded profileでは:
-
-- `local_name` はcurrent live ordinary lexical local rootを指すsimple local binding nameに限定する。
-  field/subobject projectionやgeneral place grammarを本profileへ追加しない。
-- `ptr_name` はordinary local bindingに保持された `ptr<T>` に限定する。
-  arbitrary ptr expressionを本profileへ追加しない。
-- `ref_name` はそのloan body内だけで有効なfresh ordinary lexical binding nameである。
-- `loan_read(local_name)` は§11.1 / §13.7のimplicit local stability loanを開始し、
-  body内の `ref_name` を `ref<read,T>` とする。
-- `ptr_from_ref(ref_name)` は§10.2のsafe total ref->ptr operationへ写像する。
-  result `ptr<T>` はlocation/provenanceを保持するが、
-  originating ref/loan scopeを存続させるblocking dependencyを自動的には持たない。
-  他のscope / semantic / backing dependencyがresult semanticsとして存在する場合はそのまま保持する。
-- `loan_read_ptr(ptr_name)` は§10.1のsafe ptr->ref operationを要求する。
-  compilerはptr provenanceが指すcurrent `T` incarnationと、
-  current live lexical local rootの§13.7 implicit governing identityが一致することを証明し、
-  そのlocalのhidden stability loanをstability evidenceとして使わなければならない。
-  ptrだけからstabilityを推論してはならない。
-  required alignment / range / valid representation / read access /
-  current conditional occurrence / additional semantic dependency等、§10.1のpreconditionは省略しない。
-- Draft 17.18で固定したこのread profile自体はread-onlyである。
-  Draft 17.19は下記の別bounded formとしてdirect lexical-local `u8` write loanだけを追加する。
-  §10.1 / §11のwrite semantics自体は変更しない。
-
-### Draft 17.19 bounded direct-local write source profile
-
-Issue #113のstable-root mutation North Star gateに限り、次のclosed source mappingを
-**Provisional** として固定する。
-
-```text
-direct_local_write_loan
-    := loan_write '(' local_name ')' loan_body
-```
-
-`loan_body` は上記Draft 17.18 profileと同じexactly-once lexical body grammarを再利用する。
-
-このbounded write profileでは:
-
-- `local_name` はstatic typeがcore `u8` のcurrent live ordinary lexical local rootを指す
-  simple local binding nameに限定する。
-- field/subobject projection、arbitrary place expression、ptr operand、aggregate root、
-  other typesは本profileへ追加しない。
-- body binderはfresh ordinary lexical bindingで、static capabilityはexactly
-  **ordinary `ref<write,u8>`** である。
-- generated write refは§11.1どおりscope-bound / non-escapingであり、
-  local rootの§13.7 implicit governing identityに対するcompiler-managed stability loanへ依存する。
-- programmer-visible `LifetimeDomain` / Allocation / Storage / raw backingは要求しない。
-- local rootに必要なordinary write accessが成立していなければこのsafe write loanは成立しない。
-- `ref<write,u8>` は§11.2どおりexclusiveではない。
-  capabilityの生成によってunique ownership、exclusive ref、lifetime-ending authority、
-  LLVM `noalias`相当の保証を導入しない。
-- same placeを指すordinary refsが他にliveでも、それだけでwrite loanやmutationを禁止しない。
-  actual mutationの合法性は§13.5a / §13.5b / §17.4のexisting dependency/effect conflict ruleで判定する。
-- Draft 17.19の `loan_write(local_name)` spellingはIssue #113のdirect-local bounded profileとして維持する。
-  Draft 17.20は§17.1でregistered Pairのone-level fixed-fieldだけを別のclosed profileとして追加する。
-  それ以外のricher operand/type profile、general/final write-loan syntax、same-spelling ordinary declarationとの
-  language-wide parser/name policyは固定せず、profile外を本revisionだけでlanguage-invalidとは決めない。
+projection と reborrow は元の mode と依存を維持する。内側の貸出で live な外側の binder を使うときも、両方の実 scope と競合条件に従う。外側への Return・break・continue は §19.1 の貸出境界を越えない。
 
 #### loan normal-result forwarding
 
-`loan_read` / `loan_read_ptr` / `loan_write` は、normal completionに関してvalue-producing expressionである。
+貸出は、正常完了時に body の値を結果とする式である。
 bodyがnormal completionしてresult package `R` を生成した場合、conceptually次の順序で扱う。
 
 ```text
@@ -3276,10 +3196,6 @@ originating local incarnation終了後は、persistent `p` 自体が保持可能
 safe reacquisitionはrejectする。
 reacquired `r2` がliveな間は、そのlocalをconsume / transfer / destroyする
 conflicting lifetime-ending operationも既存ruleによりrejectする。
-
-上記 `loan_read` / `loan_read_ptr` / `ptr_from_ref` spellingsは、
-Issue #108のbounded product profileでのみsource meaningを固定する。
-ordinary exact-layout 経路の貸出は本節冒頭と §3.2a に従う。一般の place/ptr operand、新しい loan mode と他の範囲の source は、それぞれが選択されるまで本節の適格性を広げない。
 
 §24 の現 raw Storage と §25.9 の live 固定 Array を、各節で選んだ直接 lexical local から貸し出せる。body は一度だけ実行する。span とそこから派生する ref は実際の Array の貸出と scope に従う。
 動的な claim や custom backing からの span materialization は §25.10 の **Deferred** とする。
@@ -3358,7 +3274,7 @@ hidden dependencyその他のvalue-owned semantic authorityを推測/mintして�
 partial raw byte writeはtyped lifetime-startではない。
 foreign operationが一部bytesだけを書き換えて失敗した場合も、上記条件が成立しない限り`slot<T>`はsemanticにはemptyのままである。
 
-このsubsectionはfuture extension pointのcompatibility reservationであり、Draft 17.1に新しいsource primitiveを追加しない。
+この節は将来の拡張条件を記す。新しい公開 primitive は Deferred。
 
 ## 14.2 take
 
@@ -3610,7 +3526,7 @@ let Pair { a, b } = pair;
 - そのfresh local binding nameには§4.9および§21.8のordinary-name admissibility ruleを適用する。
   従って `let Type { unit } = expression` に加え、
   `let Type { match } = expression` 等もfield label自体ではなく、同名のreserved ordinary local bindingを導入しようとする点で不受理。
-- field label `unit` / `fn` / `let` / `return` / `match` / `if` / `else` / `loop` / `continue` / `break` 自体を一般に禁止するruleは本revisionでは追加しない。
+- field label `unit` / `fn` / `let` / `return` / `match` / `if` / `else` / `loop` / `continue` / `break` 自体を一般に禁止するruleはこの版では追加しない。
 - renaming / rest / nested patternはこのformに含めない。
 - RHSは一度だけ評価し、whole aggregate valueを得た後にdestructureする。
 - RHSがordinary bindingのnon-Copy aggregateならそのbinding全体をconsumeする。
@@ -3676,7 +3592,7 @@ let FileOwner { fd } = file
 representation を外部 code から直接 dismantle させたくない場合、
 future module / visibility mechanismで field access / destructuring を制限する。
 
-Draft 17.22の§28.6は将来のdefining-module-private representationを
+§28.6は将来のdefining-module-private representationを
 no-foreclosure design directionとして明示するが、
 現在のone visibility domainへ新しいprivate access enforcementを導入しない。
 
@@ -3845,6 +3761,8 @@ checked artifact の証拠では、単位、型、実フィールド、実 sourc
 一段の `@` は actual lexical place 又は actual scoped ref を基点とする。 `ptr<T>@label` の暗黙 dereference、`r.label`、chained projection、ref の escape、read から write への格上げ、partial move、field 自身の独立 EndRoot はこの source 形式で選ばない。
 
 ## 17.2 ptr field projection
+
+この節は compiler 内部の location 導出を定める。元の ptr から field ptr を直接得る公開 source は Deferred。
 
 ```text
 ptr<Pair> -> ptr<A>
@@ -4265,7 +4183,7 @@ distinctな二つのwhole sum placeをswapする場合、各sum root incarnation
 
 ## 18.1 ordinary function
 
-Draft 17.13で、ordinary **non-generic** function declarationのexact closed source profileを次に固定する。
+ordinary **non-generic** function declaration の公開形式を次に示す。
 
 ```text
 ordinary_function_decl :=
@@ -4769,7 +4687,7 @@ compilerは通常のsyntax / static checkingを行ってよいが、
 unreachable textからreturn edge後のnormal availability/stateを捏造してはならない。
 
 nonescaping callable blockまたはloan bodyへ入ると、
-本revisionのreturn-enabled source profileはそこで継承を停止する。
+この版のreturn-enabled source profileはそこで継承を停止する。
 そのcontext内の `return expression;` は本closed profileではsource-admissibleとしない。
 これはfuture callable/loanのnon-local return policyを恒久的に禁止する決定ではない。
 inline callable は §19.4 の正常な末尾で invocation を終了する。専用の `leave` は Deferred。ordinary exact-layout 経路の貸出の source は §13.8 に従う。
@@ -4800,7 +4718,7 @@ callee source内のloop-control itemはcallee自身のactive loopだけをtarget
 active loop-control targetが無いsource contextの `continue(...);` / `break expression;` はsource-admissibility errorである。
 
 continue / break itemを評価するedgeでは、そのedgeの残りblock item / tail expressionを評価しない。
-terminator後のsourceをnormative error / warningとするunreachable-code policyは本revisionでは追加しないが、
+terminator後のsourceをnormative error / warningとするunreachable-code policyはこの版では追加しないが、
 unreachable textからterminator後のnormal availability/stateを捏造してはならない。
 
 ## 19.2 nonescaping callable block
@@ -4940,8 +4858,7 @@ v0ではmodule visibilityがDeferredなので、representation hidingによっ�
 generic `T` について:
 
 - value transfer / consume 可能
-- `sizeof(T)` 利用可能
-- `alignof(T)` 利用可能
+- compiler 内部の記号的な size／alignment の証拠を利用可能。公開 source の `sizeof(T)`／`alignof(T)` と公開 layout query は §23.1 の Deferred に従う。
 
 以下は仮定しない。
 
@@ -5001,7 +4918,7 @@ applied_whole_binding :=
     'let' applied_nominal_type '{' field_name_list '}' '=' expression
 ```
 
-非空のリストは既存の comma 区切りを用いる。個数・型・source 適格性は構文を認識した後に検査する。各 family 宣言は Sized な型仮引数を一つ持つ。自己再帰を含まず、異なる名前の固定 `u8` フィールドと仮引数型のフィールドを一つずつ、任意の順で宣言する。この型式の範囲で宣言数による制限を設けない。既存の §28 の字句型環境に宣言 F と仮引数 P を別々に登録する。非依存フィールドは定義の環境で解決し、仮引数への参照は同じ P に結び付ける。P は宣言外へ流出しない。初期化子や最初の実引数で定義中の型は解決しない。
+非空のリストは既存の comma 区切りを用いる。個数・型・source 適格性は構文を認識した後に検査する。各 family 宣言は Sized な型仮引数を一つ持つ。自己再帰を含まず、§16.4 の普通の名義積と同様に、重複しないラベルを持つ固定フィールドを一つ以上宣言する。フィールド型には仮引数そのもの、又は §16.4 で既に適格な具象型を使う。フィールドの数、順序、ラベル、特定の具象型の有無を family 固有の条件にしない。既存の §28 の字句型環境に宣言 F と仮引数 P を別々に登録する。非依存フィールドは定義の環境で解決し、仮引数への参照は同じ P に結び付ける。P は宣言外へ流出しない。初期化子や最初の実引数で定義中の型は解決しない。
 
 使用がなくても定義の構文・型・束縛・重複・個数と、有限で非再帰の Sized 構造を検査する。仮引数が提供するのは §21.1–2 の移送・消費と記号的な size／alignment である。無制約な仮引数に Copy／Discardable、比較、serialization を仮定しない。既存の §4.7 と §21.4 の定義時検査を保ち、実引数の Copy で不正な定義を補えない。型注釈、型別名、任意の generic function call や型適用位置は本節だけでは加わらない。
 
@@ -5150,7 +5067,7 @@ core singleton type/valueを直接表すdistinguished core spellingであり、r
 
 `unchecked` は通常の名前として使える。expression context の `unchecked ref_from_ptr` だけは §8.2 の専用構文の開始となる。開始後の不正な mode・arity・operand、又は実 core 以外の解決を拒否する。単独の `unchecked(x)` は ordinary lexical call として扱う。
 
-Draft 17.17でexact loop source closureとともに `loop` / `continue` / `break` を追加した.
+`loop`、`continue`、`break` は §27 の制御構文に使う。
 将来new structural source wordをordinary lexical namespaceから予約する場合は、そのfeature導入時に個別に裁定する。
 
 dependent associated lookupとordinary lexical candidateを同一candidate setに混ぜない。
@@ -6441,7 +6358,7 @@ Result<T,E>:
 
 constructorはnominal value constructionでありordinary function lookup / associated-function lookup / member lookupには参加しない。
 
-Draft 17.10で、semantic contextで既知のclosed nominal sumに対するconstructorのexact closed source formを次に固定する。
+semantic context で既知の closed nominal sum に対する constructor の公開形式を次に示す。
 
 ```text
 payloadless_constructor :=
@@ -6621,7 +6538,7 @@ ordinary function / parameter / local等のordinary lexical nameとして導入�
 同spellingのordinary free-function call `match(...)` へfallbackするsource routeは持たない。
 field / variant / member labelとしての `match` まで本ruleだけで一律に予約しない。
 
-Draft 17.10でexact closed source formを次に固定する。
+公開形式を次に示す。
 
 ```text
 match_expression :=
@@ -6674,7 +6591,7 @@ direct `ptr<Sum>` やその他の型を暗黙borrow / derefしてmatch対象へ�
 
 ## 26.10 v0 pattern
 
-Draft 17.10でexact closed pattern formsを次に固定する。
+公開 pattern の形式を次に示す。
 
 ```text
 sum_pattern :=
@@ -7182,7 +7099,7 @@ compilerはsoundなmay-set approximationを用いてよい。
 
 `if` は value-producing expression である。
 
-Draft 17.15でexact closed source formを次に固定する。
+公開形式を次に示す。
 
 ```text
 if_expression :=
@@ -7263,7 +7180,7 @@ if (a) {
 ```
 
 と表現する。
-future `else if` sugarを追加する可能性はDeferredであり、本revisionではsyntax identity / flattening ruleを固定しない。
+future `else if` sugarを追加する可能性はDeferredであり、この版ではsyntax identity / flattening ruleを固定しない。
 
 ### result / normal join
 
@@ -7306,7 +7223,7 @@ inner matchのnormal resultだけがその `if` armのlexical-block resultとし
 
 loop は loop-carried state を parameter values として明示する value-producing control construct である。
 
-Draft 17.17でexact closed source formを次に固定する。
+公開形式を次に示す。
 
 ```text
 loop_expression :=
@@ -7358,7 +7275,7 @@ initializerのleft-to-right evaluationにより、earlier initializerがouter st
 すべてのinitializer evaluation / receivingがnormalに成功した後、
 first iterationのfresh loop parameter bindingsを一括して導入し、各initializer value responsibilityを対応するbindingへtransferする。
 
-各later iterationではDraft 17.16どおりcontinue edgeからfresh bindingsを導入する。
+各 later iteration では continue edge から fresh bindings を導入する。
 
 loop bodyはexactly§19.1の `lexical_block` であり、そのiterationのloop parameter bindingsはbodyとordinary nested lexical descendantsでscopeを持つ。
 
@@ -7482,7 +7399,7 @@ current package `P` をconsumeし、新しいsame-type package `Q` を生成し�
 
 この場合、next iterationのdynamic package identityを `P` と同一視してはならない。
 
-header abstractionはunbounded concrete package-ID列を列挙する必要はないが:
+header abstraction は無限に続き得る concrete package ID の列を列挙する必要はないが:
 
 - static type equalityからidentity equalityを推論しない
 - possible originが複数でもaffine responsibilityをduplicateしない
@@ -7498,7 +7415,7 @@ ordinary static control-flow semanticsで不可能と証明されていないedg
 host fixture / test harness / incidental runtime-known condition valueだけを理由にedgeを削除してはならない。
 
 既存static semanticsがあるedgeへnormal controlが到達しないことを証明する場合はそのedgeを除外してよい。
-本revisionはgeneral constant propagation / symbolic executionを要求しない。
+この版はgeneral constant propagation / symbolic executionを要求しない。
 
 ### nested loop / body-sensitive call composition
 
@@ -7516,11 +7433,11 @@ known acyclic body-sensitive callはcurrent iteration内の通常のstate transf
 calleeのcaller-visible post-state / dependencyはcontinue / break / return edgeへそのまま流れる。
 repeated executionはloop headerのcyclic abstractionが要約してよく、literal infinite inliningを要求しない。
 
-recursive function SCC analysisは独立したprecision problemであり、本revisionでは解かない。
+recursive function SCC analysisは独立したprecision problemであり、この版では解かない。
 
 ## 27.6 continue
 
-Draft 17.17でexact source itemを次に固定する。
+公開 item の形式を次に示す。
 
 ```text
 continue_item :=
@@ -7592,7 +7509,7 @@ soundなjoin / finite alternatives / larger may-set / `Unknown` / wideningを用
 
 ## 27.7 break
 
-Draft 17.17でexact source itemを次に固定する。
+公開 item の形式を次に示す。
 
 ```text
 break_item :=
@@ -7622,7 +7539,7 @@ source/semantic integration:
 - break exitでouter non-Copy availabilityをjoinする場合は既存exact agreement ruleを適用
 - ending loop/current-iteration scopeへのdependencyをsurviving result/current-value stateへ漏らさない
 - breakはheader recurrenceへfeedしない
-- conditional non-Copy break identityのlanguage legalityはDraft 17.16どおり維持し、production representation不足をsource restrictionにしない
+- conditional non-Copy break identityのlanguage legalityは維持し、production representation不足をsource restrictionにしない
 
 breakはcurrent iteration blockのnormal resultを持たない。
 
@@ -7660,7 +7577,7 @@ v0 prototype では loop body の normal fall-through を許可しない。
 
 implicit continue は存在しない。
 
-Draft 17.17のsourceでは、normal fall-throughを避けるterminatorは§19.1のdedicated `continue_item` / `break_item` / `return_item`等として明示する。
+公開 source では、normal fall-throughを避けるterminatorは§19.1のdedicated `continue_item` / `break_item` / `return_item`等として明示する。
 nearest-loop targeting / nested-control-context inheritance / callable・loan boundaryは§19.1のloop-control source contextに従う。
 
 ### continue / break / return separation
@@ -7847,10 +7764,10 @@ ordinary declaration lookupはこのsingle compilation unit内で完結する。
 
 異なるphysical source fileに分かれていても同じnamespaceに属する。
 
-Draft 17.13の§18.1 ordinary non-generic function declarationについては、
+§18.1 ordinary non-generic function declaration については、
 同じsemantic compilation unit内のfunction name/signature visibilityをdeclaration textual orderから独立とする。
 function bodyのordinary function name resolution / definition-time checkingより前に、
-そのunitに属するbounded ordinary function signaturesがsemanticにavailableでなければならない。
+そのunitに属する§18.1 に適格な ordinary function signaturesがsemanticにavailableでなければならない。
 これは全future declaration categoryへorder-independent visibilityを一般化するruleではなく、
 §18.1で閉じたordinary function declaration categoryのexact ruleである。
 
@@ -7938,7 +7855,9 @@ future separate compilation unit境界もmodule境界と一致するとは限ら
 
 **Deferred**
 
-### Draft 17.22 future private-representation no-foreclosure
+<a id="draft-1722-future-private-representation-no-foreclosure"></a>
+
+### 将来の private representation
 
 module/import/visibilityは依然としてDeferredである。
 ただし将来moduleを導入する際のsource/abstraction設計方向を、
@@ -8205,14 +8124,19 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 
 変更・終了・未知の効果で、有効でなくなった値・範囲・occurrence・incarnation に依存する事実を失効させる。各事実の適用先と出所を照合し、合流では実行可能な各辺の result・memory・権限・退出責務の対応を保つ。到達する全辺で成立する場合だけ事実を合流以後に使える。終了する scope に依存する能力・値・memory を退出後に残さない。解析方式は実装に委ね、意味上の違反、下限の未実装、下限外の保守的拒否を区別する。
 
-前提を証明できない場合、まず型・範囲・状態を該当する実値上で明示して静的に示す。失敗が普通に起き得る操作には、規範が選ぶ `try_*` を使い失敗を値で扱える。真の前提のうち §8.2 が選んだ条件は局所的に利用者が引き受けられる。利用できる手段が無い場合はその source に対処手段が無い。将来は、値・place・元権限との対応を保ったまま compiler が証明できる範囲を広げ、必要な人の責務を減らす。追加の `try_*` や `unchecked` の選択は、真の前提と発行・終了の責務を区別して別の版で定める。
+前提を証明できない場合、まず型・範囲・状態を該当する実値上で明示して静的に示す。失敗が普通に起き得る操作には、規範が選ぶ `try_*` を使い失敗を値で扱える。真の値の前提は §8.4 の `assert` で利用者が引き受けられる。§8.2 の `unchecked` は同節が選んだ操作と条件に限る。いずれも各操作の残りの条件と解析の下限を変えない。将来は、値・place・元権限との対応を保ったまま compiler が証明できる範囲を広げ、必要な人の責務を減らす。追加の `try_*` や `unchecked` の選択は、真の前提と発行・終了の責務を区別して別の版で定める。
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
 | typed lifetime、Domain、貸出と住所の観測（§9–10、§13–14） | initialize は fresh な incarnation を開始する。take/destroy は対応する root を終了し、同じ範囲の空き slot を返す。`addr(p)` の等値は権限を与えない。 | 実際の root、scope、必要な capability・target access、EndRoot と Domain の条件を確認し、貸出や依存の不正な流出を拒否する。 | 既存の字句 scope と有限の明示的な分岐で、実際の original と貸出の依存を追う。到達する各出口で、消費・移送された権限を区別する。 | 静的証明で実 matching Domain・live root・scope を直接使う。真だが未証明の root read の前提だけ §8.2 の `unchecked` を使える。write・EndRoot・権限・scope に代替手段はない。 |
-| raw scalar と `storage_len`（§24.0–24.1b） | `storage_len` は live な現 claim の長さを観測する。byte read/write は権限と範囲を要求し、read は Defined のみ、write は当該 byte を Defined にする。 | 実 current claim を確認する。byte 操作では範囲と backing access、read ではさらに Defined を確認する。 | 同じ claim の長さ、定数または同値と確認した不変 offset、既存 guard、same-offset write から読みに届く Defined を扱う。claim の置換や不明な影響から古い証明を引き継がない。 | 静的証明。実 bounds を比較し同じ claim の Defined な write と結びつける。範囲・Defined を示せない場合は手段なし。 |
-| overlap-safe raw copy（§24.2） | 元のsnapshotをコピーし、Defined と Unspecified を保存する。同じ current claim 内では重なりを許し、別々の live BackingRegion 間でも使える。 | copy の入口では、両端の実際の claim、access、加算でwrapしない範囲を確認する。source の Defined は入口の条件に含まれない。後続のscalar readには、snapshotに従って当該byteの Defined を別に確認する。 | 定数・不変値・明示 guard が示す長さと offset を扱う。offset と長さが定数、または一意の値と証明できるときは、既知の Defined 区間をsource snapshotから移し、到達する辺すべてで保持できる分を後続読取りに使う。 | 静的証明。同じ live claim／両端の範囲を各実辺で示す。未定義 byte は scalar read をせず転送できる。入口条件を示せなければ手段なし。 |
-| 固定 Array 由来の scoped span（§25.5–25.11） | live Array の ref から同じ mode と scope の span を得る。範囲内の element/subspan を選び、終端の空範囲も表せる。 | 実際の Array と scope の依存、mode、範囲、無効化や逃避を検査する。 | Array の長さと proven subspan の長さ、定数・不変値・明示 guard が与える同じ添字や範囲を扱い、字句 scope と実際の projection に結び付ける。 | 静的証明。実 `len` と添字・部分範囲を guard する。mode／scope が不適なら使用を適格な貸出内に移す。一般の範囲非交差証明が必要で書き換えられなければ手段なし。 |
+| raw scalar と `storage_len`（§24.0–24.1b） | `storage_len` は live な現 claim の長さを観測する。byte read/write は権限と範囲を要求し、read は Defined のみ、write は当該 byte を Defined にする。 | 実 current claim を確認する。byte 操作では範囲と backing access、read ではさらに Defined を確認する。 | 同じ claim の長さ、定数または同値と確認した不変 offset、既存 guard、same-offset write から読みに届く Defined を扱う。claim の置換や不明な影響から古い証明を引き継がない。 | 実 bounds は比較・分岐又は §8.4 の有効な `assert` で示す。Defined は現 claim に対する実 write 等の由来を確認する。Defined を確認できなければ scalar read は拒否する。 |
+| overlap-safe raw copy（§24.2） | 元のsnapshotをコピーし、Defined と Unspecified を保存する。同じ current claim 内では重なりを許し、別々の live BackingRegion 間でも使える。 | copy の入口では、両端の実際の claim、access、加算でwrapしない範囲を確認する。source の Defined は入口の条件に含まれない。後続のscalar readには、snapshotに従って当該byteの Defined を別に確認する。 | 定数・不変値・明示 guard が示す長さと offset を扱う。offset と長さが定数、または一意の値と証明できるときは、既知の Defined 区間をsource snapshotから移し、到達する辺すべてで保持できる分を後続読取りに使う。 | 両端の実範囲は比較・分岐又は §8.4 の有効な `assert` で示す。同じ実 claim と access の証明は必要。Unspecified の byte は scalar read をせず転送できる。 |
+| 固定 Array 由来の scoped span（§25.5–25.11） | live Array の ref から同じ mode と scope の span を得る。範囲内の element/subspan を選び、終端の空範囲も表せる。 | 実際の Array と scope の依存、mode、範囲、無効化や逃避を検査する。 | Array の長さと proven subspan の長さ、定数・不変値・明示 guard が与える同じ添字や範囲を扱い、字句 scope と実際の projection に結び付ける。 | 実 `len` と添字・部分範囲を guard 又は §8.4 の有効な `assert` で示す。実 mode・scope・依存は機械側で検査する。一般の範囲非交差の解析はこの下限に含めない。 |
+
+| §8.4 で引き受ける条件 | 適用範囲 |
+| --- | --- |
+| 値の範囲・除数・添字・長さ | 選択済みの副作用のない `bool` 式で表す。実 operand・live claim／span の長さと同じ値又は現在の version に結びつける。check mode は false で診断 trap、assume mode では真である責務を利用者が負う。 |
+| 権限・解放責務・scope・Defined・EndRoot | 実際に発行された権限と access、責務の履行、実 scope、Defined の由来、EndRoot の適格性を compiler が各操作で照合する。`assert` で権限や責務を作り直したり、scope を延長したり、実際の書込みや lifetime の証拠を代用したりできない。 |
 
 `unchecked` は、既に当該 operation で選択された表層と §8.2 の条件に従い、真の前提の証明責務を局所的に引き受けるために用いる。明示的に引き受けた前提はコンパイラが証明した事実と区別して保持する。権限の発行、消費・解放責務の免除、scope の延長や Deferred な入口の選択には使えない。§§24–25 の source では raw 操作・span に新しい author-qualified 形式を選ばない。
 
@@ -8266,7 +8190,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | --- | --- |
 | v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。固定 Array の構築（§25.2b）、固定 Array 由来の lexical span と element／subspan（§25.9）、既に得た Array 値の `consume_array`（§25.2a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
-| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、他の lexical loan／一般 Array 構築・span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan／一般 Array 構築・span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 
@@ -8295,8 +8219,17 @@ module、import、visibility、別コンパイル、安定した semantic artifa
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
-| 型付き literal と値を保つ変換（§§5.1、5.6、6） | 数学値を対象の範囲に入れる。`byte` と `u8` の対応は全256値で定義する。 | 実型、対象の範囲、元の値の事実を確認する。整数と住所・権限を別に扱う。 | 範囲が分かる実型、定数、明示比較による上下限、既に評価した同値の不変 Copy を扱う。 | 静的証明。実値を比較・分岐して範囲を示す。示せない変換にはこの版の `try_*`／`unchecked` は無く、手段なし。 |
-| 算術と shift（§§5.2–5.5） | 通常算術は表現可能な数学値を返す。modular 算術の該当操作は剰余環に従う。除数は非ゼロで、signed の商には `MIN / -1` の除外がある。同じ組合せ `MIN % -1` の結果は0。shift は §5.5 の型と回数に従う。 | 該当する各前提を到達可能な実行辺について確認する。checked output では target 上でも同じ演算結果と前提を保つ。 | 定数、実型の範囲、明示比較で分岐ごとに確かな非ゼロ・範囲・除外値を使う。Copy や不変束縛が同じ評価済み値を運ぶなら同じ事実を使う。既知の上下限から局所の結果範囲を確認し、普通の実引数等へ値を渡す際にも対応を保つ。到達する各辺で成立する共通の事実を使い、新しい値や失効した memory の事実は再証明する。 | 静的証明。範囲・除数・shift count を先に同じ値の guard で示す。選択済み modular 型はその数学的契約で使う。前提を示せない通常算術には手段なし。 |
+| 型付き literal と値を保つ変換（§§5.1、5.6、6） | 数学値を対象の範囲に入れる。`byte` と `u8` の対応は全256値で定義する。 | 実型、対象の範囲、元の値の事実を確認する。整数と住所・権限を別に扱う。 | 範囲が分かる実型、定数、明示比較による上下限、既に評価した同値の不変 Copy を扱う。 | 実値を比較・分岐するか、§8.4 の有効な `assert` で値域を示す。変換専用の `try_*`／`unchecked` は Deferred。 |
+| 算術と shift（§§5.2–5.5） | 通常算術は表現可能な数学値を返す。modular 算術の該当操作は剰余環に従う。除数は非ゼロで、signed の商には `MIN / -1` の除外がある。同じ組合せ `MIN % -1` の結果は0。shift は §5.5 の型と回数に従う。 | 該当する各前提を到達可能な実行辺について確認する。checked output では target 上でも同じ演算結果と前提を保つ。 | 定数、実型の範囲、明示比較で分岐ごとに確かな非ゼロ・範囲・除外値を使う。Copy や不変束縛が同じ評価済み値を運ぶなら同じ事実を使う。既知の上下限から局所の結果範囲を確認し、普通の実引数等へ値を渡す際にも対応を保つ。到達する各辺で成立する共通の事実を使い、新しい値や失効した memory の事実は再証明する。 | 同じ実値の範囲・除数・shift count を guard 又は §8.4 の有効な `assert` で示す。選択済み modular 型はその数学的契約で使う。 |
+
+§5.2 の同型 `iN`／`uN`／`usize` の比較は、実値の関係を返す。既存の解析が扱う範囲・非ゼロの事実を、比較の到達辺又は有効な assertion に結びつける。比較演算の追加の結果から、§34.1 の共通規則を越える推論や新たな解析下限は生じない。
+
+```newlang
+assert(d != usize(0));
+let q = n / d;
+```
+
+この例の `n` と `d` は `usize` の束縛とする。`assert` の事実は、除算時の `d` が同じ評価済み値である間に限って使える。
 
 `char` の公開値・構築と同幅ビット再解釈の公開 source は Deferred。意味条件を定めた操作でも、選んでいない宣言・lookup・貸出・authority を使う形は v0 の普通の source の分母へ入らない。 [完成判定と解析拡張の順序](../NewLang_v0_Completion_Design.md#数値と値の流れ)
 
