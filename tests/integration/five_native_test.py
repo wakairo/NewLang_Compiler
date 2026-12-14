@@ -119,8 +119,7 @@ def prepare(root, name, text):
                    "c_sha256":hashlib.sha256(code.encode()).hexdigest(),"checked_expectations":rows}
     return code
 
-draft=(repo/"docs/reference/NewLang_v0_spec_Draft17_30.md").read_text()
-canonical=draft.split("### 3.2b.3 Exact five-site full source-shaped positive witness\n",1)[1].split("~~~newlang\n",1)[1].split("~~~",1)[0]
+canonical = (pathlib.Path(__file__).with_name("spec_snapshots") / "five_root_positive.nl").read_text(encoding="utf-8")
 def construction_permutation(text, order):
     pattern=r"( +)(next: Option<ptr<Node>>::None,)\n\1(prev: Option<ptr<Node>>::None,)\n\1(child: Option<ptr<Node>>::None,)"
     changed,count=re.subn(pattern,lambda m:"\n".join(m[1]+m[i+2] for i in order),text)

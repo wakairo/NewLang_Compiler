@@ -6,8 +6,7 @@ import tempfile
 
 compiler, fixture, evidence = sys.argv[1:]
 source = pathlib.Path(fixture).read_text()
-draft = (pathlib.Path(fixture).parents[2] / "docs/reference/NewLang_v0_spec_Draft17_26.md").read_text()
-verbatim = draft.split("#### Complete three-path admitted-source candidate", 1)[1].split("```newlang\n", 1)[1].split("```", 1)[0]
+verbatim = (pathlib.Path(__file__).with_name("spec_snapshots") / "two_heap_positive.nl").read_text(encoding="utf-8")
 assert source == verbatim, "primary fixture must be verbatim Draft17.26 source"
 head_cleanup = """                    let empty_h = loan_exclusive_read(life_h) { |ending_h|
                         destroy(ptr_h, ending_h)

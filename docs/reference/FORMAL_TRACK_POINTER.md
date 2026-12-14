@@ -10,9 +10,9 @@ https://github.com/wakairo/NewLang_FormalProof
 
 For production compiler work:
 
-- Draft 17.4 remains the normative language source.
+- [The v0 specification](NewLang_v0_spec.md) on protected main is the normative language source. [CURRENT_SPEC](CURRENT_SPEC.md) explains version references.
 - The formal repository is evidence and a source of theorem/counterexample ideas.
 - Do not copy Lean ghost-state or proof-oriented representations into production data structures merely because they are convenient in Lean.
-- If a formal theorem or bridge text appears to conflict with Draft 17.4, classify and report the discrepancy rather than changing production semantics silently.
+- If a formal theorem or bridge text concerns a historical version or appears to conflict with the current specification, record the pinned version and report the discrepancy for review.
 
 At P0, inspecting the formal repository is optional except where useful for understanding invariants or test ideas. Do not add a build dependency from the production compiler to Lean.

@@ -25,10 +25,10 @@ Break/ref joins. Rich cyclic correlations remain structured precision rejections
 
 ## Authority
 
-The canonical language authority is the Draft selected by
-[`docs/reference/CURRENT_SPEC.md`](docs/reference/CURRENT_SPEC.md), followed by reviewed
-process/backend contracts and merged implementation/formal evidence.
-Historical reports, the task prompt and conversation do not override the Draft.
+The canonical language authority is the [v0 specification](docs/reference/NewLang_v0_spec.md)
+on protected main. [CURRENT_SPEC](docs/reference/CURRENT_SPEC.md) explains how to
+identify current and historical versions. Reviewed process/backend contracts and
+implementation/formal results have their respective policy and evidence roles.
 Backend Contract v0.4 defines backend obligations. The Charter, Handoff Manifest
 and project process documents are policy/evidence, not language semantics.
 [F0 / NewLang_FormalProof](https://github.com/wakairo/NewLang_FormalProof) and the
@@ -204,8 +204,8 @@ See [CLI contract](#cli-contract) and
 
 The curated LLVM 23.1.3 toolchain is **adopted on main** (merged PR #451);
 this is the full infrastructure/validation route, not required for the
-LLVM-independent quickstart. The current canonical language Draft is
-selected by [CURRENT_SPEC](docs/reference/CURRENT_SPEC.md), independently
+LLVM-independent quickstart. The [current language specification](docs/reference/NewLang_v0_spec.md)
+and [version guidance](docs/reference/CURRENT_SPEC.md) are maintained independently
 of this toolchain adoption. The full route exercises the LLVM C API smoke;
 it does not establish general LLVM lowering or a general language backend,
 and is not a build or installation of every upstream LLVM component.
