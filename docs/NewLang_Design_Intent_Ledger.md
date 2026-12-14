@@ -151,9 +151,8 @@ Draft/Issueの未merge候補は `PROPOSED (unmerged)` と表記し、ADOPTEDに�
   `storage_addr`（住所の観測 != authority）と
   `consume_array`（Array全体をconsumeし非Discardable elementを
   exactly once分解、partial moveを露出しない）が候補として現れた。
-- **現状:** **PRESERVED in canonical semantics**。
-  Draft17.22には両方が記載されている。
-  これは導入が不足しているというfindingではなく、意図継承が成立している対照例。
+- **歴史上の採用:** **PRESERVED in canonical semantics**。Draft17.22 には両方が記載され、旧案の意図が継承された。
+- **v0 第一束の候補（未採用）:** 公開 `storage_addr` を Deferred とする提案は [DI-035](#di-035--v0-第一束exact-layoutraw-bytes動的-claimアドレス観測issue-2238) を参照。`consume_array` は §25.2a の whole-value consuming decomposition として維持する。
 - **出典:** 旧 `NewLang_v0_surface_Draft1.md`、
   旧 `NewLang_v0_identity_validation_SurfaceDraft1.md`、
   [#153 AUDIT-LEGACY-07](https://github.com/wakairo/NewLang_Compiler/issues/153)。

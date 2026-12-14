@@ -9019,9 +9019,9 @@ copy_raw_bytes(
 これは同一Storage内のoverlap-safe `memmove`相当operationであり、
 overlapする二つのaffine Storage claimを作らない。
 
-distinct Storage claimsをsource / destinationへ渡してもよい。
-同じBackingRegionに属するdistinct live Storage claimsは、
-既存Storage invariantにより互いにdisjointでなければならない。
+別々の live BackingRegion に属する raw `Storage` claim は source / destination に渡せる。
+v0 で同じ BackingRegion 内をコピーするときは、一つの current claim の中で source / destination の offset を選ぶ。
+同じ BackingRegion に属する別々の live claim の公開は §3.3 の **Deferred** とする。将来その分割を公開する場合も、それらの範囲は互いに disjoint でなければならない。
 
 ### backing access property
 
