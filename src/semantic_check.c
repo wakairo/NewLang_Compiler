@@ -3963,7 +3963,9 @@ integer_precondition_on_path(const Check *check, const NLIntegerType *type,
         return false;
     if (logical_right_not_evaluated(check))
         return true;
-    if (op == NL_INTEGER_ADD) {
+    /* A range for a usize operand does not establish a loop's carry
+     * relation. The loop quantity paths check and record that separately. */
+    if (op == NL_INTEGER_ADD && (type->kind != NL_TYPE_USIZE || !check->loop)) {
         const NLSemanticValueView addends[] = {a, b};
         const NLCheckedNodeView *operands[] = {left, right};
         for (size_t i = 0; i < 2; ++i) {
