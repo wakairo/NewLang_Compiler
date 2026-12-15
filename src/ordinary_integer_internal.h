@@ -152,6 +152,14 @@ static inline bool nl_integer_divrem(NLIntegerOp op)
     return op == NL_INTEGER_DIV || op == NL_INTEGER_REM;
 }
 
+static inline bool nl_integer_operand_bits_fit(const NLIntegerType *type,
+                                               NLSemanticValueView v)
+{
+    return nl_integer_representation(type) &&
+           v.scalar_value <= nl_integer_mask(type) &&
+           (v.scalar_known || !v.scalar_value);
+}
+
 /* A signed quotient also needs the MIN / -1 pair excluded. Either of its
  * operands can rule it out. The same pair is defined for remainder. */
 static inline bool nl_integer_needs_quotient_guard(const NLIntegerType *type,
@@ -207,8 +215,8 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
         return NL_INTEGER_FORBIDDEN;
     const uint64_t mask = nl_integer_mask(type), sign = nl_integer_sign(type);
     const uint64_t a = lhs.scalar_value, b = rhs.scalar_value;
-    if (a > mask || b > mask || (!lhs.scalar_known && a) ||
-        (!rhs.scalar_known && b))
+    if (!nl_integer_operand_bits_fit(type, lhs) ||
+        !nl_integer_operand_bits_fit(type, rhs))
         return NL_INTEGER_OUT_OF_RANGE;
     *known = lhs.scalar_known && rhs.scalar_known;
     *bits = 0;

@@ -1612,39 +1612,6 @@ static bool division_operands(const NLCheckedFragment *f,
            literal(f, c, y, b, &number);
 }
 
-bool nl_asserted_u8_conversion(const NLCheckedFragment *f,
-                               const NLSemanticContext *c,
-                               const NLCheckedNodeView *node)
-{
-    if (node->kind != NL_CHECKED_NUMERIC_CONVERSION ||
-        node->type != nl_semantic_core_type(c, NL_TYPE_U8) ||
-        !token(f->source, node->name, "u8"))
-        return false;
-    const NLCheckedNodeView *arg =
-        nl_checked_node_view(f, node->first_argument);
-    return node->argument_count == 1 && arg &&
-           arg->kind == NL_CHECKED_IDENTIFIER && !arg->next_argument &&
-           arg->value_use == NL_VALUE_COPIED &&
-           arg->type == nl_semantic_core_type(c, NL_TYPE_USIZE);
-}
-
-bool nl_asserted_u8_conversion_valid(const NLCheckedFragment *f,
-                                     NLCheckedNodeId id)
-{
-    const NLCheckedNodeView *conversion = nl_checked_node_view(f, id);
-    const NLSemanticContext *c = f->context;
-    if (!conversion || !nl_asserted_u8_conversion(f, c, conversion) ||
-        conversion->first_argument >= id || !conversion->has_scalar_result ||
-        conversion->scalar_result.known || conversion->scalar_result.value ||
-        conversion->result_count != 1 ||
-        !arithmetic_fact(c, conversion->results[0].value, conversion->type,
-                         false, 0))
-        return false;
-    const NLCheckedNodeView *arg =
-        nl_checked_node_view(f, conversion->first_argument);
-    return nl_integer_replay_upper(f, id, arg, UINT8_MAX);
-}
-
 bool nl_usize_division_operands(const NLCheckedFragment *f,
                                 const NLSemanticContext *c,
                                 const NLSyntaxNode *syntax,

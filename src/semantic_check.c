@@ -2714,8 +2714,7 @@ static NLCheckedNodeId asserted_u8_conversion(Check *check,
                                               NLCheckedNodeId arg)
 {
     if (check->loop || check->allocated_slice ||
-        view(check, arg)->type !=
-            nl_semantic_core_type(check->context, NL_TYPE_USIZE))
+        !nl_wider_unsigned_type(check->context, view(check, arg)->type))
         return 0;
     for (const IntegerGuardPath *path = check->integer_guard_path; path;
          path = path->outer) {
@@ -2734,6 +2733,19 @@ static NLCheckedNodeId asserted_u8_conversion(Check *check,
         return id;
     }
     return 0;
+}
+
+static bool unsigned_narrowing_operand(Check *check, const NLSyntaxView *call)
+{
+    const NLSyntaxView *operand =
+        nl_syntax_node_view(call->data.call.arguments);
+    if (!check->integer_guard_path || call->data.call.argument_count != 1 ||
+        !operand || operand->kind != NL_SYNTAX_EXPR_NAME)
+        return false;
+    const NLSymbolId symbol = lexical_binding(check, operand->data.name);
+    return symbol &&
+           nl_wider_unsigned_type(
+               check->context, check->context->bindings[symbol - 1].view.type);
 }
 
 static NLCheckedNodeId local_conversion(Check *check,
@@ -2774,7 +2786,7 @@ static NLCheckedNodeId local_conversion(Check *check,
     if (mode == LOCAL_CONVERSION_ASSERTED_U8) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "NUMERIC-CONVERSION-PRECISION",
-             "narrowing needs a range proof for this evaluated usize value");
+             "narrowing needs a range proof for this evaluated integer value");
         return 0;
     }
     const NLSymbolId formal = check->function_binding_floor + 1;
@@ -3065,7 +3077,8 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             return local_conversion(check, syntax,
                                     to_byte ? NL_TYPE_BYTE : NL_TYPE_U8,
                                     LOCAL_CONVERSION_RECORD_OCTET);
-        if (to_u8 && has_asserted_u8_bound(check))
+        if (to_u8 && (has_asserted_u8_bound(check) ||
+                      unsigned_narrowing_operand(check, syntax)))
             return local_conversion(check, syntax, NL_TYPE_U8,
                                     LOCAL_CONVERSION_ASSERTED_U8);
         if (to_usize && !check->loop &&
@@ -3921,6 +3934,14 @@ static const NLIntegerGuard *excluding_guard(const Check *check,
     return NULL;
 }
 
+static bool logical_right_not_evaluated(const Check *check)
+{
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (nl_integer_guard_unentered(&p->guard, check->context))
+            return true;
+    return false;
+}
+
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                                       NLCheckedNodeId left,
                                       NLCheckedNodeId right)
@@ -3957,6 +3978,14 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
         (!nl_integer_needs_quotient_guard(integer, op, a, b) ||
          excluding_guard(check, &lhs, (size_t)nl_integer_sign(integer)) ||
          excluding_guard(check, &rhs, (size_t)nl_integer_mask(integer)))) {
+        known = false;
+        bits = 0;
+        result = NL_INTEGER_PROVEN;
+    }
+    if (result != NL_INTEGER_PROVEN && result != NL_INTEGER_FORBIDDEN &&
+        nl_integer_divrem(op) && nl_integer_operand_bits_fit(integer, a) &&
+        nl_integer_operand_bits_fit(integer, b) &&
+        logical_right_not_evaluated(check)) {
         known = false;
         bits = 0;
         result = NL_INTEGER_PROVEN;
@@ -4224,6 +4253,8 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                        : "/ requires exact core usize operands");
         return 0;
     }
+    if (logical_right_not_evaluated(check))
+        return integer_binary(check, s, left, right);
     const bool ordinary =
         b.kind != NL_CHECKED_USIZE_LITERAL ||
         (a.kind != NL_CHECKED_IDENTIFIER && a.kind != NL_CHECKED_USIZE_LITERAL);
@@ -4656,6 +4687,8 @@ static bool assertion_operand_syntax(const NLSyntaxView *node)
     case NL_SYNTAX_USIZE_MULTIPLICATION:
     case NL_SYNTAX_USIZE_DIVISION:
     case NL_SYNTAX_USIZE_REMAINDER:
+    case NL_SYNTAX_LOGICAL_IF:
+    case NL_SYNTAX_SHORT_CIRCUIT_BOOL:
         return true;
     case NL_SYNTAX_BLOCK:
         return !node->data.block.items && node->data.block.tail;
@@ -4691,6 +4724,8 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         node->kind != NL_SYNTAX_SUM_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_FIELD_DESIGNATOR &&
         node->kind != NL_SYNTAX_MATCH && node->kind != NL_SYNTAX_IF &&
+        node->kind != NL_SYNTAX_LOGICAL_IF &&
+        node->kind != NL_SYNTAX_SHORT_CIRCUIT_BOOL &&
         node->kind != NL_SYNTAX_LOOP && node->kind != NL_SYNTAX_U8_LITERAL &&
         node->kind != NL_SYNTAX_U16_LITERAL &&
         node->kind != NL_SYNTAX_INTEGER_LITERAL &&
@@ -4719,7 +4754,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         return 0;
     }
     if (node->kind == NL_SYNTAX_MATCH || node->kind == NL_SYNTAX_IF ||
-        node->kind == NL_SYNTAX_LOOP) {
+        node->kind == NL_SYNTAX_LOGICAL_IF || node->kind == NL_SYNTAX_LOOP) {
         for (size_t i = 0; i < check->context->value_count; ++i)
             if (check->context->values[i].carrier != NL_CARRIER_ENDED &&
                 check->context->values[i].dependencies ==
@@ -4786,7 +4821,33 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         result = field_read(check, node);
     } else if (node->kind == NL_SYNTAX_MATCH) {
         result = sum_match(check, node);
-    } else if (node->kind == NL_SYNTAX_IF) {
+    } else if (node->kind == NL_SYNTAX_SHORT_CIRCUIT_BOOL) {
+        const size_t arm = nl_logical_decisive_arm(check->source, node->span);
+        const NLTypeId type =
+            nl_semantic_core_type(check->context, NL_TYPE_BOOL);
+        if (arm >= 2) {
+            fail(check, NL_CHECK_INTERNAL_ERROR, node->span, "LOGICAL-OPERATOR",
+                 "invalid short-circuit origin");
+        } else {
+            const NLValueId value =
+                new_value(check,
+                          (NLSemanticValueView){.type = type,
+                                                .scalar_known = true,
+                                                .scalar_value = arm == 0},
+                          node->span);
+            if (value)
+                result =
+                    add(check, (NLCheckedNodeView){
+                                   .kind = NL_CHECKED_SHORT_CIRCUIT_BOOL,
+                                   .span = node->span,
+                                   .type = type,
+                                   .result_count = 1,
+                                   .results = {{type, value}},
+                                   .has_scalar_result = true,
+                                   .scalar_result = {type, true, arm == 0}});
+        }
+    } else if (node->kind == NL_SYNTAX_IF ||
+               node->kind == NL_SYNTAX_LOGICAL_IF) {
         result = source_if(check, node);
     } else if (node->kind == NL_SYNTAX_LOOP) {
         result = source_loop(check, node);
@@ -5815,9 +5876,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         previous = child;
         check->block_previous = child;
         ++view(check, id)->item_count;
-        /* The continuation can use a sequenced assertion, including one
-         * evaluated in a normally completed block. A sibling arm contributes
-         * nothing to this path. */
+        /* The continuation can use sequenced assertions or facts established
+         * on every normal edge of the completed item. */
         const NLCheckedNodeView *completed = view(check, child);
         if (!guard.owner && (completed->kind == NL_CHECKED_STATEMENT ||
                              completed->kind == NL_CHECKED_BINDING)) {
@@ -5827,6 +5887,10 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                          init->kind == NL_CHECKED_BLOCK))
                 (void)nl_integer_guard_at(check->artifact, c,
                                           completed->initializer, 0, &guard);
+            else if (init && init->kind == NL_CHECKED_IF)
+                (void)nl_integer_guard_at(check->artifact, c,
+                                          completed->initializer,
+                                          NL_INTEGER_GUARD_JOIN, &guard);
         }
         if (guard.owner) {
             IntegerGuardPath *path = malloc(sizeof(*path));
@@ -7885,6 +7949,7 @@ static NLCheckedNodeId same_live_tail_if(Check *check, NLCheckedNodeId id,
 
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
+    const bool logical = syntax->kind == NL_SYNTAX_LOGICAL_IF;
     if (check->branch_budget == NULL)
         check->branch_budget = &check->branch_steps;
     if (*check->branch_budget >= NL_SEMANTIC_MAX_ENTRIES) {
@@ -7903,16 +7968,19 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         cond.type != nl_semantic_core_type(check->context, NL_TYPE_BOOL)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR,
              nl_syntax_node_view(syntax->data.conditional.condition)->span,
-             "P13-IF-CONDITION",
-             "if condition requires one exact core bool result");
+             logical ? "LOGICAL-OPERAND-TYPE" : "P13-IF-CONDITION",
+             logical ? "a logical item requires one exact core Bool result"
+                     : "if condition requires one exact core bool result");
         return 0;
     }
     end_temporary(check, cond.results[0].value);
-    NLCheckedNodeId id =
-        add(check, (NLCheckedNodeView){.kind = NL_CHECKED_IF,
-                                       .span = syntax->span,
-                                       .initializer = condition,
-                                       .item_count = 2});
+    NLCheckedNodeId id = add(
+        check,
+        (NLCheckedNodeView){.kind = NL_CHECKED_IF,
+                            .span = syntax->span,
+                            .name = syntax->data.conditional.logical_operator,
+                            .initializer = condition,
+                            .item_count = 2});
     if (id == 0)
         return 0;
     NLSemanticContext *c = check->context;
@@ -7964,6 +8032,13 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (body == 0)
             goto failure;
         outcomes[i] = *view(&branch, body);
+        if (logical && (branch.terminated || outcomes[i].result_count != 1 ||
+                        outcomes[i].type != cond.type)) {
+            fail(&branch, NL_CHECK_SEMANTIC_ERROR, outcomes[i].span,
+                 "LOGICAL-OPERAND-TYPE",
+                 "a logical item requires one exact core Bool result");
+            goto failure;
+        }
         if (!branch.terminated) {
             ++normal;
             sole = i;
@@ -14678,8 +14753,8 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
          root->kind != NL_SYNTAX_SUM_CONSTRUCTOR &&
          root->kind != NL_SYNTAX_FIELD_DESIGNATOR &&
          root->kind != NL_SYNTAX_MATCH && root->kind != NL_SYNTAX_IF &&
-         root->kind != NL_SYNTAX_LOOP && root->kind != NL_SYNTAX_BLOCK &&
-         root->kind != NL_SYNTAX_STATEMENT &&
+         root->kind != NL_SYNTAX_LOGICAL_IF && root->kind != NL_SYNTAX_LOOP &&
+         root->kind != NL_SYNTAX_BLOCK && root->kind != NL_SYNTAX_STATEMENT &&
          root->kind != NL_SYNTAX_U8_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_EQUALITY &&

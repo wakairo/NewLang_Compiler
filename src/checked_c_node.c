@@ -4669,7 +4669,7 @@ NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
     const NLCheckedFragment *body = nl_checked_call_body(entry, call);
     if (v == NULL || v->kind != NL_CHECKED_REGISTERED_CALL || !v->body_backed ||
         v->argument_count != 0 || v->terminates || v->result_count != 0 ||
-        body == NULL || nl_control_has_assertion(body, 0))
+        body == NULL || nl_control_requires_copy_emitter(body, 0))
         return NL_NODE_C_UNSUPPORTED;
     /* A retained loop may have ordinary prefix calls. Authenticate their
      * current allocation origins before the older profile walkers inspect

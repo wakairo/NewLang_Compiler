@@ -89,7 +89,7 @@ fn main() -> unit {
     )
 
 
-def expect_trap(raw, compiler, sanitizer, emitted):
+def expect_trap(raw, compiler, sanitizer, emitted, stdout=b""):
     path = raw / "trap.c"
     path.write_bytes(emitted)
     exe = raw / "trap"
@@ -101,7 +101,7 @@ def expect_trap(raw, compiler, sanitizer, emitted):
         assert not success(raw, opt + "-build", compiler, *flags, opt, path, "-o", exe)
         result = run(raw, opt + "-native", exe)
         assert result.returncode == -signal.SIGABRT, result
-        assert not result.stdout and result.stderr == b"NewLang: assertion failed\n", result
+        assert result.stdout == stdout and result.stderr == b"NewLang: assertion failed\n", result
     exe.unlink()
 
 

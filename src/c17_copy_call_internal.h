@@ -20,7 +20,7 @@ typedef struct {
     size_t count, entry_function;
     NLTypeId unit, u8, u16, byte, usize, boolean;
     bool uses_usize, uses_product, uses_result, uses_bool_layout, world_sealed;
-    bool scoped_field_write, uses_assertion;
+    bool scoped_field_write, uses_assertion, uses_division_trap;
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -743,6 +743,12 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
 
     const NLCheckedNodeView *choice = parts.choice;
+    if (choice->name.start_byte != choice->name.end_byte) {
+        NLCheckedNodeId right;
+        size_t decisive;
+        if (!nl_logical_right_arm(f, id, &decisive, &right))
+            return false;
+    }
     if (choice->terminates && (choice->type || choice->result_count))
         return false;
     if (choice->tail) {
@@ -945,19 +951,26 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLIntegerEvaluation evaluation =
         nl_integer_eval(integer, op, a, b, &known, &bits);
     if (evaluation != NL_INTEGER_PROVEN) {
-        if (!frame->function ||
-            !nl_integer_divrem_can_use_guard(integer, op, evaluation, a, b))
+        if (!frame->function || evaluation == NL_INTEGER_FORBIDDEN ||
+            !nl_integer_divrem(op) ||
+            !nl_integer_operand_bits_fit(integer, a) ||
+            !nl_integer_operand_bits_fit(integer, b))
             return false;
         const NLCheckedFragment *body = frame->function->body;
-        if ((!b.scalar_known || !b.scalar_value) &&
-            !nl_integer_replay_excludes(f, id, body, operands.right, 0))
-            return false;
-        if (nl_integer_needs_quotient_guard(integer, op, a, b) &&
-            !nl_integer_replay_excludes(f, id, body, left,
-                                        (size_t)nl_integer_sign(integer)) &&
-            !nl_integer_replay_excludes(f, id, body, operands.right,
-                                        (size_t)nl_integer_mask(integer)))
-            return false;
+        if (!nl_integer_replay_unentered(f, id, body)) {
+            if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
+                                                 b) ||
+                ((!b.scalar_known || !b.scalar_value) &&
+                 !nl_integer_replay_excludes(f, id, body, operands.right, 0)))
+                return false;
+            if (nl_integer_needs_quotient_guard(integer, op, a, b) &&
+                !nl_integer_replay_excludes(f, id, body, left,
+                                            (size_t)nl_integer_sign(integer)) &&
+                !nl_integer_replay_excludes(f, id, body, operands.right,
+                                            (size_t)nl_integer_mask(integer)))
+                return false;
+        }
+        plan->uses_division_trap = true;
         known = false;
         bits = 0;
     }
@@ -1204,6 +1217,24 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         return copy_call_nested_block(plan, frame, node, depth);
     case NL_CHECKED_UNIT:
         return node->type == plan->unit;
+    case NL_CHECKED_SHORT_CIRCUIT_BOOL: {
+        const NLCheckedFragment *parent = f->if_parent;
+        const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
+        const NLCheckedNodeView *block =
+            root ? nl_checked_node_view(f, root->initializer) : NULL;
+        NLCheckedNodeId right;
+        size_t decisive;
+        NLSemanticValueView v;
+        return plan->world_sealed && parent && block && block->tail == id &&
+               nl_logical_right_arm(parent, f->if_parent_node, &decisive,
+                                    &right) &&
+               nl_checked_if_arm(parent, f->if_parent_node, decisive) == f &&
+               copy_call_scalar_value(f, node, &v) && v.scalar_known &&
+               v.scalar_value == (decisive == 0) && node->has_scalar_result &&
+               node->scalar_result.type == plan->boolean &&
+               node->scalar_result.known &&
+               node->scalar_result.value == v.scalar_value;
+    }
     case NL_CHECKED_ASSERT: {
         const NLCheckedNodeView *condition =
             nl_checked_node_view(f, node->initializer);
@@ -1255,11 +1286,11 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_MATCH:
         return copy_call_result_match(plan, frame, id, depth);
     case NL_CHECKED_NUMERIC_CONVERSION:
-        if (nl_asserted_u8_conversion(f, f->context, node))
+        if (nl_proven_u8_narrowing(f, f->context, node))
             return plan->world_sealed &&
                    copy_call_expression(plan, frame, node->first_argument,
                                         depth + 1) &&
-                   nl_asserted_u8_conversion_valid(f, id);
+                   nl_proven_u8_narrowing_valid(f, id);
         return copy_call_byte_producer(plan, frame, id, depth);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
@@ -1318,6 +1349,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     if (node->kind == NL_CHECKED_U16_LITERAL)
         return fprintf(stream, "((uint16_t)UINT16_C(%zu))",
                        node->scalar_result.value) >= 0;
+    if (node->kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)
+        return fputs(node->scalar_result.value ? "1" : "0", stream) >= 0;
     if (node->kind == NL_CHECKED_REPLACE)
         return fprintf(stream, "nl_replace_old_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_INTEGER_BINARY ||
@@ -1641,19 +1674,56 @@ static bool copy_call_emit_integer_binary(FILE *stream,
             !copy_call_emit_value(stream, f, actuals[i], depth) ||
             fputs(";\n", stream) < 0)
             return false;
+    const bool signed_type = integer->family == NL_INTEGER_SIGNED;
+    bool guard = false;
+    if (nl_integer_divrem(op)) {
+        const NLCheckedNodeView *rhs = nl_checked_node_view(f, right);
+        NLSemanticValueView a, b;
+        bool known;
+        size_t bits;
+        if (!copy_call_scalar_value(f, lhs, &a) ||
+            !copy_call_scalar_value(f, rhs, &b))
+            return false;
+        guard = nl_integer_eval(integer, op, a, b, &known, &bits) !=
+                NL_INTEGER_PROVEN;
+    }
+    if (guard) {
+        if (!v0_indent(stream, depth) ||
+            fprintf(stream,
+                    "const _Bool nl_division_invalid_%zu = nl_int_%zu_1 == 0",
+                    id, id) < 0)
+            return false;
+        if (signed_type && op == NL_INTEGER_DIV &&
+            (fprintf(stream, " || (nl_int_%zu_0 == ", id) < 0 ||
+             !copy_call_emit_integer_literal(
+                 stream, integer, (size_t)nl_integer_sign(integer)) ||
+             fprintf(stream, " && nl_int_%zu_1 == -1)", id) < 0))
+            return false;
+        if (fputs(";\n", stream) < 0)
+            return false;
+    }
     if (!v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
         !copy_call_emit_type(stream, f->context, node->type) ||
         fprintf(stream, " nl_binary_%zu = ", id) < 0)
         return false;
-    const bool signed_type = integer->family == NL_INTEGER_SIGNED;
+    if (guard &&
+        fprintf(stream, "nl_division_invalid_%zu ? (abort(), 0) : ", id) < 0)
+        return false;
     if (op == NL_INTEGER_REM && signed_type &&
         fprintf(stream, "nl_int_%zu_1 == -1 ? 0 : ", id) < 0)
         return false;
     const char *wide = signed_type ? "intmax_t" : "uintmax_t";
-    return fputc('(', stream) >= 0 &&
-           copy_call_emit_type(stream, f->context, node->type) &&
-           fprintf(stream, ")((%s)nl_int_%zu_0 %s (%s)nl_int_%zu_1);\n", wide,
-                   id, nl_integer_operators[op], wide, id) >= 0;
+    if (fputc('(', stream) < 0 ||
+        !copy_call_emit_type(stream, f->context, node->type) ||
+        fprintf(stream, ")((%s)nl_int_%zu_0 %s (%s)", wide, id,
+                nl_integer_operators[op], wide) < 0)
+        return false;
+    /* The host optimizer must also see a legal divisor in speculatively
+     * simplified C expressions from a short-circuited source arm. */
+    return guard ? fprintf(stream,
+                           "(nl_division_invalid_%zu ? 1 : nl_int_%zu_1));\n",
+                           id, id) >= 0
+                 : fprintf(stream, "nl_int_%zu_1);\n", id) >= 0;
 }
 
 static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
@@ -1879,8 +1949,9 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
 {
     const NLNominalUsizeTarget native = nl_native_usize_target();
     if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
-        (plan->uses_assertion &&
-         fputs("#include <stdio.h>\n#include <stdlib.h>\n", stream) < 0) ||
+        (plan->uses_assertion && fputs("#include <stdio.h>\n", stream) < 0) ||
+        ((plan->uses_assertion || plan->uses_division_trap) &&
+         fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native, plan->uses_product)) ||
         (plan->u16 &&

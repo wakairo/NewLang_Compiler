@@ -221,6 +221,12 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
     case NL_CHECKED_STATEMENT:
     case NL_CHECKED_AGGREGATE_FIELD:
         return observe_node(o, frame, n->initializer);
+    case NL_CHECKED_ASSERT: {
+        /* Inspect the checked predicate without predicting runtime trap. */
+        Frame predicate = *frame;
+        predicate.executing = false;
+        return observe_node(o, &predicate, n->initializer);
+    }
     case NL_CHECKED_IF: {
         const NLCheckedNodeView *condition =
             nl_checked_node_view(f, n->initializer);
@@ -299,10 +305,11 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
 int main(int argc, char **argv)
 {
     TestNode node = {0};
-    if (argc != 2 || !node_checked_load(argv[1], &node))
+    const bool names_only = argc == 3 && strcmp(argv[1], "--names-only") == 0;
+    if ((!names_only && argc != 2) || !node_checked_load(argv[argc - 1], &node))
         return 1;
     Observation observation = {0};
-    Frame entry = {.fragment = node.entry, .executing = true};
+    Frame entry = {.fragment = node.entry, .executing = !names_only};
     const bool valid =
         nl_h_custody_entry_evidence(node.entry) == NL_ENTRY_EVIDENCE_WORLD &&
         observe_node(&observation, &entry, nl_checked_root(node.entry));

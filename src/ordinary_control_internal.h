@@ -15,25 +15,27 @@ typedef struct {
         product_value, result_value, scoped_write, assertion, dedicated;
 } NLOrdinaryControlProfile;
 
-/* Specialized emitters do not render the assertion operation. Check their
- * whole owned input before trying one of those profiles. */
-static inline bool nl_control_has_assertion(const NLCheckedFragment *f,
-                                            size_t depth)
+/* Inspect the whole owned input before selecting a specialized emitter. The
+ * ordinary Copy emitter consumes the assertion and logical IF forms. */
+static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
+                                                    size_t depth)
 {
     if (!f || depth >= NL_SEMANTIC_MAX_DEPTH)
         return true;
     for (size_t i = 0; i < f->count; ++i)
-        if (f->nodes[i].kind == NL_CHECKED_ASSERT)
+        if (f->nodes[i].kind == NL_CHECKED_ASSERT ||
+            f->nodes[i].kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)
             return true;
     for (size_t i = 0; i < f->arm_count; ++i)
-        if (nl_control_has_assertion(f->arms[i].artifact, depth + 1))
+        if (nl_control_requires_copy_emitter(f->arms[i].artifact, depth + 1))
             return true;
     for (size_t i = 0; i < f->body_count; ++i)
-        if (nl_control_has_assertion(f->bodies[i], depth + 1))
+        if (nl_control_requires_copy_emitter(f->bodies[i], depth + 1))
             return true;
     for (size_t i = 0; i < 2; ++i)
         if (f->custody_continuations[i] &&
-            nl_control_has_assertion(f->custody_continuations[i], depth + 1))
+            nl_control_requires_copy_emitter(f->custody_continuations[i],
+                                             depth + 1))
             return true;
     return false;
 }
@@ -98,7 +100,7 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
             (node->kind == NL_CHECKED_NUMERIC_CONVERSION &&
              !nl_ordinary_byte_producer(world, node) &&
-             !nl_asserted_u8_conversion(f, world, node));
+             !nl_proven_u8_narrowing(f, world, node));
     }
     for (size_t i = 0; i < f->arm_count; ++i) {
         const NLCheckStatus status =

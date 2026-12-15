@@ -6515,13 +6515,14 @@ static int compile_v0_to(const char *path, bool check_only,
     const NLCheckedNodeId root = nl_checked_root(entry);
     const NLCheckedNodeView *root_view = nl_checked_node_view(entry, root);
     const NLCheckedFragment *entry_body = nl_checked_call_body(entry, root);
-    const bool has_assertion =
-        entry_body && nl_control_has_assertion(entry_body, 0);
-    if (has_assertion && (export_name || !root_view ||
-                          root_view->type != nl_semantic_unit_type(context))) {
-        result = report_error("V1-BACKEND-UNSUPPORTED",
-                              "assertion needs the ordinary unit entry emitter",
-                              path, 4);
+    const bool needs_copy_emitter =
+        entry_body && nl_control_requires_copy_emitter(entry_body, 0);
+    if (needs_copy_emitter &&
+        (export_name || !root_view ||
+         root_view->type != nl_semantic_unit_type(context))) {
+        result = report_error(
+            "V1-BACKEND-UNSUPPORTED",
+            "checked control needs the ordinary unit entry emitter", path, 4);
         goto cleanup;
     }
 
@@ -6660,7 +6661,7 @@ static int compile_v0_to(const char *path, bool check_only,
             goto invalid_evidence;
         /* The shared ordinary control and scoped Change profile owns the
          * decision. Quantity and other dedicated consumers are disjoint. */
-        if (ordinary_control || has_assertion)
+        if (ordinary_control || needs_copy_emitter)
             goto copy_call;
     }
     if (!export_name) {

@@ -2494,6 +2494,15 @@ include(tests/p1455/CMakeLists.txt)
         "${p2271_quotient}")
     add_test(NAME p2271_assert_named_output.unit COMMAND p694_fault_test
         "${p2271_quotient}" "${CMAKE_CURRENT_BINARY_DIR}/p2271-rollback-output.c")
+    set(p2271_control "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2271/guarded_control.pank")
+    add_test(NAME p2271_assert_perturbation.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2271/perturbations.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2271_assert_control_rollback.unit COMMAND p2119_owned rollback
+        "${p2271_control}")
+    add_test(NAME p2271_assert_control_named_output.unit COMMAND p694_fault_test
+        "${p2271_control}" "${CMAKE_CURRENT_BINARY_DIR}/p2271-control-output.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
@@ -2877,6 +2886,9 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2227_route7.integration PROPERTIES TIMEOUT 240)
     set_tests_properties(p2234_guarded_division.integration
         p2234_guarded_division_rollback.unit p2234_guarded_division_named_output.unit
+        PROPERTIES TIMEOUT 240)
+    set_tests_properties(p2271_assert_perturbation.integration
+        p2271_assert_control_rollback.unit p2271_assert_control_named_output.unit
         PROPERTIES TIMEOUT 240)
     set_tests_properties(p1756_delegated_policy_rollback.unit PROPERTIES TIMEOUT 180)
     # Full registration/invocation/named-output fault enumeration with host

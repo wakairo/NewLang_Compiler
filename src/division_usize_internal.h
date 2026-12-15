@@ -43,11 +43,6 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *,
 bool nl_usize_division_operands(const NLCheckedFragment *,
                                 const NLSemanticContext *, const NLSyntaxNode *,
                                 NLCheckedNodeId, NLCheckedNodeId);
-bool nl_asserted_u8_conversion(const NLCheckedFragment *,
-                               const NLSemanticContext *,
-                               const NLCheckedNodeView *);
-bool nl_asserted_u8_conversion_valid(const NLCheckedFragment *,
-                                     NLCheckedNodeId);
 bool nl_ordinary_division_operands(const NLCheckedFragment *,
                                    const NLSemanticContext *,
                                    const NLSyntaxNode *, NLCheckedNodeId,
