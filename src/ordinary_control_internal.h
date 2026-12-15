@@ -77,9 +77,12 @@ static inline NLCheckStatus nl_control_profile_tree(
         const NLCheckedFragment *iteration =
             node->kind == NL_CHECKED_LOOP ? nl_checked_loop_body(f, i + 1)
                                           : NULL;
-        const bool scalar_loop = iteration && iteration->scalar_loop_header &&
-                                 iteration->scalar_loop_owner == f &&
-                                 iteration->scalar_loop_site == i + 1;
+        const bool scalar_loop =
+            iteration && iteration->scalar_loop_header &&
+            iteration->scalar_loop_owner == f &&
+            iteration->scalar_loop_site == i + 1 &&
+            (node->type == nl_semantic_unit_type(world) ||
+             node->type == nl_semantic_core_type(world, NL_TYPE_USIZE));
         const bool result_match = matched && !node->borrowed_match &&
                                   nl_ordinary_result_type(world, matched->type);
         const bool integer_conversion =

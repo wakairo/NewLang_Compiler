@@ -40,6 +40,38 @@ def cases():
     unit
 }
 """
+    yield "conversion-in-each-iteration", """fn main() -> unit {
+    let observed = loop (phase = usize(65533)) {
+        if (phase <= usize(65534)) {
+            let converted = u16(phase);
+            converted;
+            continue(phase + usize(1));
+        } else {
+            if (phase == usize(65535)) {
+                break usize(u16(phase));
+            } else {
+                break usize(u16(21));
+            }
+        }
+    };
+    observed;
+    unit
+}
+"""
+    yield "conversion-on-unproved-exit", """fn main() -> unit {
+    let seed = usize(65534);
+    assert(seed <= usize(65535));
+    let observed = loop (phase = seed) {
+        if (phase <= usize(65535)) {
+            continue(phase + usize(1));
+        } else {
+            break usize(u16(phase));
+        }
+    };
+    observed;
+    unit
+}
+"""
     yield "loop-field-version", """struct Counter { live: usize, sibling: u8 }
 
 fn main() -> unit {

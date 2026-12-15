@@ -857,8 +857,7 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     NLScalarLoopView loop;
     if (!plan->world_sealed || frame->loop || frame->loan ||
-        (node->type != plan->unit &&
-         !copy_call_scalar(plan, f->context, node->type)) ||
+        (node->type != plan->unit && node->type != plan->usize) ||
         !nl_control_scalar_loop(f, id, &loop) ||
         !copy_call_expression(plan, frame, node->first_argument, depth + 1) ||
         plan->visible_count == NL_SEMANTIC_MAX_ENTRIES)

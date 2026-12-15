@@ -17,6 +17,8 @@ SUPPLEMENT = {
     "shadowed-numeric-type": "P3-NOT-CALLABLE",
     "shadowed-named-widening": "P3-NOT-CALLABLE",
     "typed-carry-boundary": "P14-LOOP-PRECISION",
+    "conversion-in-each-iteration": 65535,
+    "conversion-on-unproved-exit": "NUMERIC-CONVERSION-PRECISION",
     "loop-field-version": "USIZE-DIVISION-ZERO",
     "signed-divisor-boundary": -4611686018427387904,
     "signed-min-over-minus-one": "INTEGER-ARITHMETIC-PRECISION",

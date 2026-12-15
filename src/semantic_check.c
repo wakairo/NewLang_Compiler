@@ -2733,6 +2733,29 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     const NLSemanticValueView input = c->values[value - 1];
     const NLIntegerType *source =
         nl_integer_kind(c->types[input.type - 1].view.kind);
+    const bool previous_pair =
+        source &&
+        ((source->kind == NL_TYPE_USIZE && target->kind == NL_TYPE_U8) ||
+         (source->kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE));
+    /* The dedicated octet/quantity consumers have their own source gates.
+     * A plain conversion must not turn a refusal of those consumers into
+     * admission. Ordinary scalar functions and scalar iterations share
+     * the value proof independently of the dedicated read/write profiles. */
+    if ((previous_pair && !local_scalar_function(check) &&
+         !(check->loop && check->loop->ordinary_scalar)) ||
+        (!source &&
+         (target->kind == NL_TYPE_U8 || target->kind == NL_TYPE_USIZE) &&
+         !local_address_context(check))) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-UNKNOWN-CALLEE",
+             "unknown semantic callee");
+        return 0;
+    }
+    if (source == target) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, call->span,
+             "NUMERIC-CONVERSION-PROFILE",
+             "explicit conversion requires distinct integer types");
+        return 0;
+    }
     if (!nl_integer_conversion_type(source) ||
         !nl_integer_operand_bits_fit(source, input)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
