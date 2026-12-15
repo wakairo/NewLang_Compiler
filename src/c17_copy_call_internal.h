@@ -20,7 +20,7 @@ typedef struct {
     size_t count, entry_function;
     NLTypeId unit, u8, u16, byte, usize, boolean;
     bool uses_usize, uses_product, uses_result, uses_bool_layout, world_sealed;
-    bool scoped_field_write, uses_assertion, uses_division_trap;
+    bool scoped_field_write, uses_assertion, uses_division_trap, range_oom;
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -959,15 +959,16 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         const NLCheckedFragment *body = frame->function->body;
         if (!nl_integer_replay_unentered(f, id, body)) {
             if (nl_integer_bounded_arithmetic(op)) {
-                const NLIntegerRange domain = nl_integer_type_range(integer);
-                const NLIntegerRange lhs = nl_integer_value_range(
-                    integer, a,
-                    nl_integer_replay_range(f, id, body, left, domain));
-                const NLIntegerRange rhs = nl_integer_value_range(
-                    integer, b,
-                    nl_integer_replay_range(f, id, body, operands.right,
-                                            domain));
-                if (!nl_integer_range_fits(integer, op, lhs, rhs))
+                NLIntegerRange lhs = nl_integer_type_range(integer), rhs = lhs;
+                if (!nl_integer_replay_range(f, id, body, left, &lhs) ||
+                    !nl_integer_replay_range(f, id, body, operands.right,
+                                             &rhs)) {
+                    plan->range_oom = true;
+                    return false;
+                }
+                if (!nl_integer_range_fits(
+                        integer, op, nl_integer_value_range(integer, a, lhs),
+                        nl_integer_value_range(integer, b, rhs)))
                     return false;
             } else {
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
@@ -2056,6 +2057,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
 
 typedef enum {
     COPY_CALL_INVALID,
+    COPY_CALL_RESOURCE,
     COPY_CALL_UNSUPPORTED,
     COPY_CALL_READY
 } CopyCallAdmission;
@@ -2095,7 +2097,7 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
     plan->entry_function = root->function;
     plan->world_sealed = evidence == NL_ENTRY_EVIDENCE_WORLD;
     if (!copy_call_expression(plan, &frame, id, 0))
-        return COPY_CALL_UNSUPPORTED;
+        return plan->range_oom ? COPY_CALL_RESOURCE : COPY_CALL_UNSUPPORTED;
     if (plan->uses_result)
         for (NLTypeId i = 1; i <= c->type_count; ++i)
             if (nl_ordinary_result_type(c, i))

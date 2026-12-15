@@ -3,6 +3,8 @@
 #include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
 
+#include <stdlib.h>
+
 static bool contains(NLSourceSpan outer, NLSourceSpan inner)
 {
     return outer.start_byte <= inner.start_byte &&
@@ -244,12 +246,15 @@ typedef enum {
     U8_NARROWING,
     UNENTERED
 } GuardQuestion;
+typedef struct PredicateMemo PredicateMemo;
+
 typedef struct {
     const NLCheckedFragment *fragment;
     const NLSemanticContext *world;
     const NLCheckedNodeView *operand;
     GuardQuestion question;
     size_t bound;
+    PredicateMemo *memo;
 } GuardQuery;
 
 typedef struct {
@@ -258,6 +263,112 @@ typedef struct {
 } GuardAnswer;
 
 static const GuardAnswer no_fact = {0}, proved = {.proved = true};
+
+typedef struct {
+    const NLCheckedFragment *owner;
+    const NLSemanticContext *world;
+    NLCheckedNodeId node;
+    size_t arm, depth;
+    bool assertion;
+} PredicateKey;
+
+typedef struct {
+    const NLCheckedFragment *owner;
+    NLCheckedNodeId node;
+} PredicateOrigin;
+
+typedef struct {
+    PredicateKey key;
+    union {
+        PredicateOrigin origin;
+        GuardAnswer answer;
+    } value;
+} PredicateEntry;
+
+/* A reference can be resolved before an outcome is requested. The other
+ * memo entries describe one of the two actual outcomes (arm 0 or 1). */
+enum {
+    PREDICATE_RESOLUTION = 2
+};
+
+struct PredicateMemo {
+    PredicateEntry *entries;
+    size_t count, capacity;
+    bool failed;
+};
+
+static PredicateEntry *predicate_slot(PredicateEntry *entries, size_t capacity,
+                                      PredicateKey key)
+{
+    size_t hash = (size_t)((uintptr_t)key.owner >> 3);
+    hash = hash * 31 + (size_t)((uintptr_t)key.world >> 3);
+    hash = hash * 31 + key.node;
+    hash = hash * 31 + key.depth;
+    hash = hash * 31 + key.arm * 2 + key.assertion;
+    size_t i = hash & (capacity - 1);
+    for (;;) {
+        const PredicateKey slot = entries[i].key;
+        if (!slot.owner ||
+            (slot.owner == key.owner && slot.world == key.world &&
+             slot.node == key.node && slot.arm == key.arm &&
+             slot.depth == key.depth && slot.assertion == key.assertion))
+            return &entries[i];
+        i = (i + 1) & (capacity - 1);
+    }
+}
+
+static bool grow_predicate_memo(PredicateMemo *memo)
+{
+    if (memo->capacity > SIZE_MAX / sizeof(PredicateEntry) / 2)
+        return false;
+    const size_t capacity = memo->capacity ? memo->capacity * 2 : 16;
+    PredicateEntry *entries = calloc(capacity, sizeof(*entries));
+    if (!entries)
+        return false;
+    for (size_t i = 0; i < memo->capacity; ++i) {
+        const PredicateEntry entry = memo->entries[i];
+        if (entry.key.owner)
+            *predicate_slot(entries, capacity, entry.key) = entry;
+    }
+    free(memo->entries);
+    memo->entries = entries;
+    memo->capacity = capacity;
+    return true;
+}
+
+static bool remember_predicate(PredicateMemo *memo, PredicateEntry entry)
+{
+    if (memo->count == memo->capacity / 2 && !grow_predicate_memo(memo)) {
+        memo->failed = true;
+        return false;
+    }
+    *predicate_slot(memo->entries, memo->capacity, entry.key) = entry;
+    ++memo->count;
+    return true;
+}
+
+static PredicateOrigin resolve_predicate(PredicateMemo *memo,
+                                         const NLCheckedFragment *owner,
+                                         const NLSemanticContext *world,
+                                         NLCheckedNodeId condition)
+{
+    const PredicateKey key = {.owner = owner,
+                              .world = world,
+                              .node = condition,
+                              .arm = PREDICATE_RESOLUTION};
+    if (memo && memo->capacity) {
+        const PredicateEntry *entry =
+            predicate_slot(memo->entries, memo->capacity, key);
+        if (entry->key.owner)
+            return entry->value.origin;
+    }
+    const NLCheckedNodeId comparison = predicate_for(&owner, world, condition);
+    const PredicateOrigin origin = {owner, comparison};
+    if (memo && memo->capacity &&
+        !remember_predicate(memo, (PredicateEntry){key, {.origin = origin}}))
+        return (PredicateOrigin){0};
+    return origin;
+}
 
 /* Sequenced facts intersect. Alternative execution paths keep their hull. */
 static GuardAnswer meet_facts(GuardAnswer a, GuardAnswer b)
@@ -323,14 +434,17 @@ static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
                                      const NLSemanticContext *world,
                                      NLCheckedNodeId condition, size_t arm,
                                      const GuardQuery *query, bool assertion,
-                                     size_t depth)
+                                     size_t depth);
+
+static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
+                                             PredicateKey key,
+                                             const GuardQuery *query)
 {
-    if (depth >= NL_SEMANTIC_MAX_DEPTH)
-        return no_fact;
-    const NLCheckedNodeId comparison = predicate_for(&owner, world, condition);
-    const NLCheckedNodeView *test = nl_checked_node_view(owner, comparison);
-    if (!test)
-        return no_fact;
+    const NLCheckedFragment *owner = key.owner;
+    const NLSemanticContext *world = key.world;
+    const NLCheckedNodeId comparison = key.node;
+    const size_t arm = key.arm, depth = key.depth;
+    const bool assertion = key.assertion;
     if (test->kind == NL_CHECKED_IF) {
         NLCheckedNodeId right;
         size_t decisive;
@@ -431,6 +545,47 @@ static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
         }
     }
     return answer;
+}
+
+static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
+                                     const NLSemanticContext *world,
+                                     NLCheckedNodeId condition, size_t arm,
+                                     const GuardQuery *query, bool assertion,
+                                     size_t depth)
+{
+    PredicateMemo *memo = query->memo;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH || (memo && memo->failed))
+        return no_fact;
+    const PredicateOrigin origin =
+        resolve_predicate(memo, owner, world, condition);
+    if (!origin.node)
+        return no_fact;
+    const PredicateKey key = {origin.owner, world, origin.node,
+                              arm,          depth, assertion};
+    if (memo && memo->capacity) {
+        const PredicateEntry *entry =
+            predicate_slot(memo->entries, memo->capacity, key);
+        if (entry->key.owner)
+            return entry->value.answer;
+    }
+    const NLCheckedNodeView *test =
+        nl_checked_node_view(origin.owner, origin.node);
+    if (!test)
+        return no_fact;
+    if (!memo || (!memo->capacity && test->kind != NL_CHECKED_IF))
+        return checked_predicate_answers(test, key, query);
+    if (!memo->capacity && !grow_predicate_memo(memo)) {
+        memo->failed = true;
+        return no_fact;
+    }
+    const GuardAnswer answer = checked_predicate_answers(test, key, query);
+    if (memo->failed)
+        return no_fact;
+    /* Reference entries preserve the original Copy checks within one
+     * read-only inquiry; outcome entries also retain the depth limit. */
+    return remember_predicate(memo, (PredicateEntry){key, {.answer = answer}})
+               ? answer
+               : no_fact;
 }
 
 static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
@@ -619,24 +774,42 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *g,
                                const NLCheckedNodeView *operand,
                                size_t excluded)
 {
-    const GuardQuery query = {f, c, operand, EXCLUDE_VALUE, excluded};
+    const GuardQuery query = {.fragment = f,
+                              .world = c,
+                              .operand = operand,
+                              .question = EXCLUDE_VALUE,
+                              .bound = excluded};
     return operand &&
            guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
 }
 
-NLIntegerRange nl_integer_guard_range(const NLIntegerGuard *g,
-                                      const NLCheckedFragment *f,
-                                      const NLSemanticContext *c,
-                                      const NLCheckedNodeView *operand,
-                                      NLIntegerRange current)
+static bool finish_range_query(PredicateMemo *memo, GuardAnswer answer,
+                               NLIntegerRange *current)
+{
+    free(memo->entries);
+    if (memo->failed)
+        return false;
+    if (answer.proved)
+        *current = nl_integer_range_intersect(*current, answer.range);
+    return true;
+}
+
+bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
+                            const NLSemanticContext *c,
+                            const NLCheckedNodeView *operand,
+                            NLIntegerRange *current)
 {
     if (!operand)
-        return current;
-    const GuardQuery query = {f, c, operand, INTEGER_RANGE, 0};
+        return true;
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.fragment = f,
+                              .world = c,
+                              .operand = operand,
+                              .question = INTEGER_RANGE,
+                              .memo = &memo};
     const GuardAnswer answer =
         guard_answers(g->owner, c, g->site, g->arm, &query, 0);
-    return answer.proved ? nl_integer_range_intersect(current, answer.range)
-                         : current;
+    return finish_range_query(&memo, answer, current);
 }
 
 bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *g,
@@ -644,7 +817,11 @@ bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *g,
                                    const NLSemanticContext *c,
                                    const NLCheckedNodeView *operand)
 {
-    const GuardQuery query = {f, c, operand, U8_NARROWING, UINT8_MAX};
+    const GuardQuery query = {.fragment = f,
+                              .world = c,
+                              .operand = operand,
+                              .question = U8_NARROWING,
+                              .bound = UINT8_MAX};
     return guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
 }
 
@@ -805,22 +982,29 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *f, NLCheckedNodeId id,
                                 const NLCheckedNodeView *operand,
                                 size_t excluded)
 {
-    const GuardQuery query = {f, f->context, operand, EXCLUDE_VALUE, excluded};
+    const GuardQuery query = {.fragment = f,
+                              .world = f->context,
+                              .operand = operand,
+                              .question = EXCLUDE_VALUE,
+                              .bound = excluded};
     return operand && prior_guard(f, id, body, &query).proved;
 }
 
-NLIntegerRange nl_integer_replay_range(const NLCheckedFragment *f,
-                                       NLCheckedNodeId id,
-                                       const NLCheckedFragment *body,
-                                       const NLCheckedNodeView *operand,
-                                       NLIntegerRange current)
+bool nl_integer_replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
+                             const NLCheckedFragment *body,
+                             const NLCheckedNodeView *operand,
+                             NLIntegerRange *current)
 {
     if (!operand)
-        return current;
-    const GuardQuery query = {f, f->context, operand, INTEGER_RANGE, 0};
+        return true;
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.fragment = f,
+                              .world = f->context,
+                              .operand = operand,
+                              .question = INTEGER_RANGE,
+                              .memo = &memo};
     const GuardAnswer answer = prior_guard(f, id, body, &query);
-    return answer.proved ? nl_integer_range_intersect(current, answer.range)
-                         : current;
+    return finish_range_query(&memo, answer, current);
 }
 
 bool nl_integer_replay_unentered(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -871,8 +1055,11 @@ bool nl_proven_u8_narrowing_valid(const NLCheckedFragment *f,
                                &v) ||
         v.scalar_known)
         return false;
-    const GuardQuery query = {f, f->context,
-                              nl_checked_node_view(f, node->first_argument),
-                              U8_NARROWING, UINT8_MAX};
+    const GuardQuery query = {.fragment = f,
+                              .world = f->context,
+                              .operand =
+                                  nl_checked_node_view(f, node->first_argument),
+                              .question = U8_NARROWING,
+                              .bound = UINT8_MAX};
     return prior_guard(f, id, NULL, &query).proved;
 }

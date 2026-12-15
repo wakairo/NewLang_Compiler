@@ -6657,6 +6657,12 @@ static int compile_v0_to(const char *path, bool check_only,
         if (ordinary_control || ordinary_values)
             admission = copy_call_prepare(&copy_calls, entry, evidence,
                                           ordinary_control);
+        if (admission == COPY_CALL_RESOURCE) {
+            result = report_error("V0-C-RESOURCE",
+                                  "integer range replay workspace unavailable",
+                                  path, 1);
+            goto cleanup;
+        }
         if (admission == COPY_CALL_INVALID)
             goto invalid_evidence;
         /* The shared ordinary control and scoped Change profile owns the

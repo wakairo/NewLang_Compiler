@@ -2699,14 +2699,15 @@ typedef enum {
 
 static bool unshadowed_call_name(Check *, NLSourceSpan);
 
-static NLIntegerRange integer_range_on_path(const Check *check,
-                                            const NLCheckedNodeView *operand,
-                                            NLIntegerRange range)
+static bool integer_range_on_path(Check *check,
+                                  const NLCheckedNodeView *operand,
+                                  NLIntegerRange *range)
 {
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        range = nl_integer_guard_range(&p->guard, check->artifact,
-                                       check->context, operand, range);
-    return range;
+        if (!nl_integer_guard_range(&p->guard, check->artifact, check->context,
+                                    operand, range))
+            return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
+    return true;
 }
 
 static bool path_proves_u8_narrowing(const Check *check,
@@ -3950,7 +3951,7 @@ static bool logical_right_not_evaluated(const Check *check)
 }
 
 static bool
-integer_precondition_on_path(const Check *check, const NLIntegerType *type,
+integer_precondition_on_path(Check *check, const NLIntegerType *type,
                              NLIntegerOp op, NLIntegerEvaluation status,
                              const NLCheckedNodeView *left,
                              const NLCheckedNodeView *right,
@@ -3966,12 +3967,13 @@ integer_precondition_on_path(const Check *check, const NLIntegerType *type,
      * relation. The loop quantity paths check and record that separately. */
     if (nl_integer_bounded_arithmetic(op) &&
         (type->kind != NL_TYPE_USIZE || !check->loop)) {
-        const NLIntegerRange domain = nl_integer_type_range(type);
-        const NLIntegerRange lhs = nl_integer_value_range(
-            type, a, integer_range_on_path(check, left, domain));
-        const NLIntegerRange rhs = nl_integer_value_range(
-            type, b, integer_range_on_path(check, right, domain));
-        return nl_integer_range_fits(type, op, lhs, rhs);
+        NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
+        if (!integer_range_on_path(check, left, &lhs) ||
+            !integer_range_on_path(check, right, &rhs))
+            return false;
+        return nl_integer_range_fits(type, op,
+                                     nl_integer_value_range(type, a, lhs),
+                                     nl_integer_value_range(type, b, rhs));
     }
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||
@@ -4017,6 +4019,8 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
         bits = 0;
         result = NL_INTEGER_PROVEN;
     }
+    if (check->status != NL_CHECK_OK)
+        return 0;
     if (result != NL_INTEGER_PROVEN) {
         fail(check,
              result == NL_INTEGER_UNPROVEN ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
@@ -4437,6 +4441,8 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
             integer_precondition_on_path(check, integer, op, status, &lhs, &rhs,
                                          a, b))
             return integer_binary(check, syntax, left, right);
+        if (check->status != NL_CHECK_OK)
+            return 0;
     }
     if (dependent || (!known && !guarded && !loop_proof)) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,

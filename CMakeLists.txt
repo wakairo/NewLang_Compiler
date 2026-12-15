@@ -2521,6 +2521,20 @@ include(tests/p1455/CMakeLists.txt)
         "${p2277_shared}")
     add_test(NAME p2277_integer_ranges_named_output.unit COMMAND p694_fault_test
         "${p2277_shared}" "${CMAKE_CURRENT_BINARY_DIR}/p2277-range-output.c")
+    add_test(NAME p2277_shared_bool.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2277/shared_bool.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_executable(p2277_range_work tests/p2277/range_work.c)
+    target_link_libraries(p2277_range_work PRIVATE newlang_semantic newlang_parser)
+    target_link_options(p2277_range_work PRIVATE -Wl,--wrap=nl_checked_node_view)
+    add_test(NAME p2277_shared_bool_work.unit COMMAND p2277_range_work
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2277/shared-bool.pank")
+    set(p2277_asserted_bool "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2277/shared-bool-assert.pank")
+    add_test(NAME p2277_shared_bool_rollback.unit COMMAND p2119_owned rollback
+        "${p2277_asserted_bool}")
+    add_test(NAME p2277_shared_bool_named_output.unit COMMAND p694_fault_test
+        "${p2277_asserted_bool}" "${CMAKE_CURRENT_BINARY_DIR}/p2277-shared-bool-output.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
