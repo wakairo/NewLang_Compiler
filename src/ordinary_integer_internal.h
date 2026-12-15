@@ -328,8 +328,10 @@ static inline bool nl_integer_range_fits(const NLIntegerType *type,
                                          NLIntegerOp op, NLIntegerRange lhs,
                                          NLIntegerRange rhs)
 {
+    /* An empty interval does not witness a representable value. Unentered
+     * expressions are handled by the existing control-flow proof. */
     if (nl_integer_range_empty(lhs) || nl_integer_range_empty(rhs))
-        return true;
+        return false;
     const uint64_t sign = nl_integer_sign(type);
     const uint64_t left[] = {lhs.lower ^ sign, lhs.upper ^ sign};
     const uint64_t right[] = {rhs.lower ^ sign, rhs.upper ^ sign};
