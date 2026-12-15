@@ -83,7 +83,7 @@ def refusals():
             local.replace("if (reading == bound)", "if (reading)"), (3, 3, "P13-IF-CONDITION")),
         "inline-conversion": (
             local.replace("if (reading == bound)", "if (usize(octet) == bound)"),
-            (3, 3, "USIZE-EQUALITY-SOURCE-PRECISION")),
+            backend),
         "extra-prefix-call": (
             local.replace("let octet = sample_octet(load);",
                           "let extra = sample_octet(load);\n    let octet = sample_octet(load);"), backend),

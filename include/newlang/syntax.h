@@ -61,7 +61,8 @@ typedef enum {
     NL_SYNTAX_USIZE_ORDERING,   /* flat <=, >, >=; data.equality atoms */
     NL_SYNTAX_NOMINAL_FAMILY,   /* avs_struct union with scoped formals */
     NL_SYNTAX_TYPE_APPLICATION, /* aggregate union, explicit type arguments */
-    NL_SYNTAX_U16_LITERAL       /* §6 checked decimal payload */
+    NL_SYNTAX_U16_LITERAL,      /* §6 checked decimal payload */
+    NL_SYNTAX_INTEGER_LITERAL   /* §6 typed decimal payload */
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */
@@ -100,6 +101,10 @@ typedef struct {
         } parameter;
         NLSourceSpan u8_digits;  /* U8_LITERAL: unchecked decimal payload. */
         NLSourceSpan u16_digits; /* U16_LITERAL: unchecked decimal payload. */
+        struct {
+            NLSourceSpan type, digits;
+            bool negative;
+        } integer_literal;
         NLSourceSpan
             usize_digits;  /* USIZE_LITERAL: decimal mathematical integer. */
         NLSourceSpan name; /* TYPE_NAME / EXPR_NAME / RECEIVER. */

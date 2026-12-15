@@ -1,4 +1,5 @@
 #include "fixed_field_internal.h"
+#include "ordinary_integer_internal.h"
 #include "semantic_internal.h"
 #include <stdint.h>
 #include <string.h>
@@ -52,9 +53,8 @@ bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
 
 static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
 {
-    return kind == NL_TYPE_U8 || kind == NL_TYPE_U16 || kind == NL_TYPE_BYTE ||
-           kind == NL_TYPE_USIZE || kind == NL_TYPE_BOOL ||
-           kind == NL_TYPE_UNIT;
+    return nl_integer_representation(nl_integer_kind(kind)) ||
+           kind == NL_TYPE_BYTE || kind == NL_TYPE_BOOL || kind == NL_TYPE_UNIT;
 }
 
 bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
@@ -133,11 +133,11 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
         return false;
     if (value.scalar_known) {
         const NLNominalUsizeTarget *target = nl_nominal_usize_target(c);
+        const NLIntegerType *integer = nl_integer_kind(t->view.kind);
         if (product || t->view.kind == NL_TYPE_UNIT ||
             (t->view.kind == NL_TYPE_BOOL && value.scalar_value > 1) ||
-            ((t->view.kind == NL_TYPE_U8 || t->view.kind == NL_TYPE_BYTE) &&
-             value.scalar_value > UINT8_MAX) ||
-            (t->view.kind == NL_TYPE_U16 && value.scalar_value > UINT16_MAX) ||
+            (t->view.kind == NL_TYPE_BYTE && value.scalar_value > UINT8_MAX) ||
+            (integer && value.scalar_value > nl_integer_mask(integer)) ||
             (t->view.kind == NL_TYPE_USIZE && target &&
              value.scalar_value > target->maximum))
             return false;

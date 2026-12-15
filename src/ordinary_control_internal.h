@@ -1,6 +1,7 @@
 #ifndef NEWLANG_ORDINARY_CONTROL_INTERNAL_H
 #define NEWLANG_ORDINARY_CONTROL_INTERNAL_H
 
+#include "division_usize_internal.h"
 #include "fixed_field_internal.h"
 #include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
@@ -10,8 +11,8 @@
 #include "unchecked_ref_internal.h"
 
 typedef struct {
-    bool selection, predicate_call, scalar_operation, product_value,
-        result_value, scoped_write, dedicated;
+    bool selection, predicate_call, scalar_operation, integer_expression,
+        product_value, result_value, scoped_write, dedicated;
 } NLOrdinaryControlProfile;
 
 /* Describe the producer's operation. Its source owner, activation and
@@ -40,6 +41,7 @@ static inline NLCheckStatus nl_control_profile_tree(
     const NLSemanticContext *world =
         f->context == destination ? candidate : f->context;
     profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
+    profile->integer_expression |= nl_usize_has_ordinary_divrem(f);
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i];
         const NLCheckedNodeView *matched =
@@ -50,6 +52,9 @@ static inline NLCheckStatus nl_control_profile_tree(
                                   nl_ordinary_result_type(world, matched->type);
         profile->selection |= node->kind == NL_CHECKED_IF;
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
+        profile->integer_expression |=
+            node->kind == NL_CHECKED_INTEGER_LITERAL ||
+            node->kind == NL_CHECKED_INTEGER_BINARY;
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
         profile->result_value |=
@@ -117,7 +122,7 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
     return !p.dedicated && (p.selection || p.predicate_call || p.result_value ||
-                            p.scoped_write);
+                            p.scoped_write || p.integer_expression);
 }
 
 #endif

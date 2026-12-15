@@ -24,6 +24,7 @@
 #include "newlang/usize_subtraction.h"
 #include "numeric_conversion_internal.h"
 #include "ordinary_control_internal.h"
+#include "ordinary_integer_internal.h"
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
@@ -5009,10 +5010,11 @@ static const char *v1_c_scalar_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (type == nl_semantic_core_type(c, NL_TYPE_BOOL))
         return "_Bool";
-    if (type && type == nl_semantic_core_type(c, NL_TYPE_U16))
-        return "uint16_t";
-    return type == nl_semantic_core_type(c, NL_TYPE_USIZE) ? "size_t"
-                                                           : "uint8_t";
+    NLSemanticTypeView view;
+    const NLIntegerType *integer = nl_semantic_type_view(c, type, &view)
+                                       ? nl_integer_kind(view.kind)
+                                       : NULL;
+    return integer ? integer->c_type : "uint8_t";
 }
 
 static bool v1_emit_call(FILE *stream, const NLCheckedFragment *f,

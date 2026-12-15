@@ -27,6 +27,13 @@ def snapshot(path):
 
 
 def observable(code, name):
+    if name in {"call-operand", "unknown-zero"}:
+        traced, count = re.subn(
+            r"(^    const size_t (nl_binary_\d+) = .* \* .*;\n)",
+            lambda m: m[1] + f'    printf("%zu\\n", {m[2]});\n',
+            code, flags=re.M)
+        assert count == 1, code
+        return "#include <stdio.h>\n" + traced
     ordered = re.findall(
         r"    const size_t nl_mul_left_(\d+) = [^;]+;\n"
         r"    const size_t nl_mul_right_\1 = [^;]+;\n"
@@ -56,6 +63,8 @@ def verify(compiler, source, host, out):
     arithmetic = {
         "product": b"391\n493\n253\n247\n0\n23\n18446744073709551615\n0\n",
         "discard-product": b"333\n",
+        "call-operand": b"161\n",
+        "unknown-zero": b"0\n",
     }
     c = Capture(out)
     assert c.run("host-version", host, "--version").returncode == 0
@@ -92,11 +101,9 @@ def verify(compiler, source, host, out):
         "overflow": "USIZE-MULTIPLICATION-OVERFLOW",
         "overflow-reverse": "USIZE-MULTIPLICATION-OVERFLOW",
         "unknown": "USIZE-MULTIPLICATION-PRECISION",
-        "unknown-zero": "USIZE-MULTIPLICATION-PRECISION",
         "wrong-type": "USIZE-MULTIPLICATION-TYPE",
         "chain": "USIZE-MULTIPLICATION-SOURCE-PRECISION",
         "grouped": "P5-EXPECTED-EXPRESSION",
-        "call-operand": "USIZE-MULTIPLICATION-SOURCE-PRECISION",
         "mixed-precedence": "USIZE-ADDITION-SOURCE-PRECISION",
     }
     for name, diagnostic in refused.items():

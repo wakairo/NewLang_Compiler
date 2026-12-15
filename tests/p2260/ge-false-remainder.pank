@@ -1,0 +1,9 @@
+fn remainder(amount: usize, divisor: usize) -> usize {
+    let zero = usize(0);
+    if (zero >= divisor) { usize(17) } else { amount % divisor }
+}
+fn main() -> unit {
+    let good = remainder(usize(29), usize(6));
+    let zero_edge = remainder(usize(29), usize(0));
+    good; zero_edge; unit
+}

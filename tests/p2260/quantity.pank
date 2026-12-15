@@ -1,0 +1,21 @@
+struct Meter { count: usize, marker: u8 }
+
+fn keep(n: usize) -> usize { n + usize(0) }
+fn keep_block(n: usize) -> usize { { n } + usize(0) }
+
+fn main() -> unit {
+    let width = usize(6);
+    let named = usize(29) / width;
+    let literal = usize(29) / usize(6);
+    let residual = usize(29) % width;
+    let atom = keep(usize(250));
+    let block = keep_block(usize(250));
+    let meter = Meter { count: usize(11), marker: u8(43) };
+    let total = meter@count + loan_write(meter@count) { |w|
+        replace(w, usize(7))
+    };
+    let current = meter@count;
+    let sibling = meter@marker;
+    named; literal; residual; atom; block; total; current; sibling;
+    unit
+}

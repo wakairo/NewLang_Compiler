@@ -84,7 +84,7 @@ def main():
             ("coordinate-mixed-equality", "UINTPTR-COMPARISON-TYPE"),
             ("coordinate-as-pointer", "P3-PTR-REQUIRED"),
             ("coordinate-mixed-plus", "UINTPTR-ARITHMETIC-TYPE"),
-            ("coordinate-residue", "USIZE-REMAINDER-SOURCE-PRECISION"),
+            ("coordinate-residue", "UINTPTR-ARITHMETIC-TYPE"),
             ("coordinate-residue-zero-literal", "UINTPTR-REMAINDER-ZERO"),
             ("coordinate-offset-unknown", "UINTPTR-ARITHMETIC-PRECISION"),
             ("coordinate-offset-underflow", "UINTPTR-OFFSET-RANGE"),

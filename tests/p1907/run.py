@@ -166,8 +166,8 @@ def suite(root, compiler, cc):
         exercise(root / name, compiler, cc, name)
     for name in ("wrong-nominal", "local-wrong-nominal"):
         refusal(root / name, compiler, name, 3, 3, b"[USIZE-EQUALITY-TYPE]")
-    refusal(root / "inline-operand", compiler, "inline-operand", 3, 3,
-            b"[USIZE-EQUALITY-SOURCE-PRECISION]")
+    refusal(root / "inline-operand", compiler, "inline-operand", 0, 4,
+            b"[V1-BACKEND-UNSUPPORTED]")
     refusal(root / "inline-actual", compiler, "inline-actual", 0, 4,
             b"[V1-BACKEND-UNSUPPORTED]")
     # The frozen caller-if source now reaches strict native in P1931.

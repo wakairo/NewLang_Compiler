@@ -56,7 +56,17 @@ typedef enum {
     NL_TYPE_BOOL,
     NL_TYPE_ARRAY, /* structural builtin, never a user nominal */
     NL_TYPE_UINTPTR,
-    NL_TYPE_U16
+    NL_TYPE_U16,
+    NL_TYPE_U32,
+    NL_TYPE_U64,
+    NL_TYPE_I8,
+    NL_TYPE_I16,
+    NL_TYPE_I32,
+    NL_TYPE_I64,
+    NL_TYPE_M8,
+    NL_TYPE_M16,
+    NL_TYPE_M32,
+    NL_TYPE_M64
 } NLSemanticTypeKind;
 typedef struct {
     NLSemanticTypeKind kind;

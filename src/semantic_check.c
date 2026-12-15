@@ -15,6 +15,7 @@
 #include "newlang/parser.h"
 #include "numeric_conversion_internal.h"
 #include "ordinary_control_internal.h"
+#include "ordinary_integer_internal.h"
 #include "producer_local_internal.h"
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
@@ -286,18 +287,26 @@ static NLTypeId result_application(Check *, const NLSyntaxView *);
 
 /* Exact builtin type registration is part of the unpublished CHECK world.
  * Source units reserve it before resolving dependent product layouts. */
-static NLTypeId u16_type(Check *check, NLSourceSpan span)
+static NLTypeId integer_type(Check *check, const NLIntegerType *integer,
+                             NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
-    NLTypeId type = nl_semantic_core_type(c, NL_TYPE_U16);
+    NLTypeId type = nl_semantic_core_type(c, integer->kind);
     if (type)
         return type;
-    if (!host(check, nl_sem_nominal(c, "u16", true, true, &type), span))
+    if (!nl_integer_representation(integer)) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+             "INTEGER-TARGET-PRECISION",
+             "target needs a wider checked scalar representation");
         return 0;
-    c->types[type - 1].view.kind = NL_TYPE_U16;
-    c->types[type - 1].view.layout_known = true;
-    c->types[type - 1].view.size = sizeof(uint16_t);
-    c->types[type - 1].view.alignment = _Alignof(uint16_t);
+    }
+    if (!host(check, nl_sem_nominal(c, integer->name, true, true, &type), span))
+        return 0;
+    NLSemanticTypeView *view = &c->types[type - 1].view;
+    view->kind = integer->kind;
+    view->layout_known = true;
+    view->size = integer->size;
+    view->alignment = integer->alignment;
     return type;
 }
 
@@ -329,8 +338,10 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
                      ? result_application(check, node)
                      : nominal_application(check, node, false);
     } else if (node->kind == NL_SYNTAX_TYPE_NAME) {
-        if (equal_name(check, node->data.name, "u16"))
-            result = u16_type(check, node->span);
+        const NLIntegerType *integer =
+            nl_integer_type_name(check->source, node->data.name);
+        if (integer)
+            result = integer_type(check, integer, node->span);
         for (size_t i = 0; !result && i < check->context->type_count; ++i) {
             const char *const name = check->context->types[i].name;
             if (name != NULL && equal_name(check, node->data.name, name)) {
@@ -710,6 +721,8 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
             .name = name,
             .type = binding.type,
             .symbol = symbol,
+            .copied_from =
+                type.is_copy && nl_integer_kind(type.kind) ? binding.value : 0,
             .value_use = type.is_copy ? NL_VALUE_COPIED : NL_VALUE_CONSUMED,
             .result_count = 1,
             .results = {{binding.type, value}},
@@ -1015,9 +1028,8 @@ static bool scalar_root_type(Check *check, NLTypeId type, NLSourceSpan span)
     if (check->context->types[type - 1].view.field_count != 0 ||
         ((kind != NL_TYPE_NOMINAL || type == 2) && kind != NL_TYPE_STORAGE &&
          kind != NL_TYPE_ALLOCATION && kind != NL_TYPE_BOOL &&
-         kind != NL_TYPE_BYTE && kind != NL_TYPE_U8 && kind != NL_TYPE_U16 &&
-         kind != NL_TYPE_USIZE && kind != NL_TYPE_ADDR &&
-         kind != NL_TYPE_SUM)) {
+         kind != NL_TYPE_BYTE && !nl_integer_kind(kind) &&
+         kind != NL_TYPE_ADDR && kind != NL_TYPE_SUM)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
              "P3-ROOT-PAYLOAD-UNSUPPORTED",
              "root transitions support flat payloads; nested ref/slot/domain "
@@ -3731,61 +3743,152 @@ static NLCheckedNodeId typed_literal(Check *check, const NLSyntaxView *syntax)
 {
     const bool quantity = syntax->kind == NL_SYNTAX_USIZE_LITERAL;
     const bool wide = syntax->kind == NL_SYNTAX_U16_LITERAL;
-    const size_t maximum = quantity ? SIZE_MAX : wide ? UINT16_MAX : UINT8_MAX;
-    const NLSourceSpan payload = quantity ? syntax->data.usize_digits
-                                 : wide   ? syntax->data.u16_digits
-                                          : syntax->data.u8_digits;
-    NLSourceView digits;
-    if (!nl_source_view(check->source, payload, &digits) ||
-        digits.length == 0) {
-        fail(check, NL_CHECK_INTERNAL_ERROR, syntax->span, "P3-INTERNAL",
-             "invalid typed literal payload span");
+    const bool general = syntax->kind == NL_SYNTAX_INTEGER_LITERAL;
+    const bool negative = general && syntax->data.integer_literal.negative;
+    const NLIntegerType *integer =
+        general ? nl_integer_type_name(check->source,
+                                       syntax->data.integer_literal.type)
+                : nl_integer_kind(quantity ? NL_TYPE_USIZE
+                                  : wide   ? NL_TYPE_U16
+                                           : NL_TYPE_U8);
+    const NLSourceSpan payload = general ? syntax->data.integer_literal.digits
+                                 : quantity ? syntax->data.usize_digits
+                                 : wide     ? syntax->data.u16_digits
+                                            : syntax->data.u8_digits;
+    if (!integer) {
+        (void)host(check, NL_CHECK_INTERNAL_ERROR, syntax->span);
         return 0;
     }
-    size_t value = 0;
-    for (size_t i = 0; i < digits.length; ++i) {
-        const unsigned char digit = digits.bytes[i];
-        if (digit < '0' || digit > '9') {
-            fail(check, NL_CHECK_INTERNAL_ERROR, syntax->span, "P3-INTERNAL",
-                 "expected decimal typed payload");
-            return 0;
-        }
-        const size_t n = digit - '0';
-        if (value > (maximum - n) / 10) {
-            fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
-                 quantity ? "USIZE-LITERAL-RANGE"
-                 : wide   ? "U16-LITERAL-RANGE"
-                          : "V1-U8-LITERAL-RANGE",
-                 quantity ? "usize literal is outside native target range"
-                 : wide   ? "u16 literal is outside 0..65535"
-                          : "u8 literal is outside 0..255");
-            return 0;
-        }
-        value = value * 10 + n;
-    }
-    const NLTypeId type =
-        wide ? u16_type(check, syntax->span)
-             : nl_semantic_core_type(check->context,
-                                     quantity ? NL_TYPE_USIZE : NL_TYPE_U8);
+    const NLTypeId type = integer_type(check, integer, syntax->span);
+    size_t value;
     if (!type)
         return 0;
+    if (!nl_integer_payload(integer, check->source, payload, negative,
+                            &value)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
+             general    ? "INTEGER-LITERAL-RANGE"
+             : quantity ? "USIZE-LITERAL-RANGE"
+             : wide     ? "U16-LITERAL-RANGE"
+                        : "V1-U8-LITERAL-RANGE",
+             "decimal literal is outside the specified integer type's range");
+        return 0;
+    }
     const NLValueId package = new_value(
         check,
         (NLSemanticValueView){
             .type = type, .scalar_known = true, .scalar_value = value},
         syntax->span);
-    if (package == 0)
+    if (!package)
         return 0;
     return add(check,
-               (NLCheckedNodeView){.kind = quantity ? NL_CHECKED_USIZE_LITERAL
-                                           : wide   ? NL_CHECKED_U16_LITERAL
-                                                    : NL_CHECKED_U8_LITERAL,
+               (NLCheckedNodeView){.kind = general ? NL_CHECKED_INTEGER_LITERAL
+                                           : quantity ? NL_CHECKED_USIZE_LITERAL
+                                           : wide     ? NL_CHECKED_U16_LITERAL
+                                                      : NL_CHECKED_U8_LITERAL,
                                    .span = syntax->span,
                                    .type = type,
                                    .result_count = 1,
                                    .results = {{type, package}},
                                    .has_scalar_result = true,
                                    .scalar_result = {type, true, value}});
+}
+
+static const NLIntegerType *checked_integer(const NLSemanticContext *c,
+                                            NLTypeId type)
+{
+    NLSemanticTypeView t;
+    return nl_semantic_type_view(c, type, &t) ? nl_integer_kind(t.kind) : NULL;
+}
+
+/* The older quantity consumers share the usize diagnostics and receipts.
+ * Fixed-width operators have their own exact-type check. */
+static bool fixed_width_operands(const NLSemanticContext *c, NLTypeId left,
+                                 NLTypeId right)
+{
+    const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    return left != quantity && right != quantity &&
+           (checked_integer(c, left) || checked_integer(c, right));
+}
+
+static bool quantity_atom(const NLCheckedNodeView *value)
+{
+    return value->kind == NL_CHECKED_IDENTIFIER ||
+           value->kind == NL_CHECKED_USIZE_LITERAL;
+}
+
+static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
+                                      NLCheckedNodeId left,
+                                      NLCheckedNodeId right)
+{
+    const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
+    NLSemanticContext *c = check->context;
+    const NLIntegerType *integer = checked_integer(c, lhs.type);
+    if (check->terminated || !integer || lhs.type != rhs.type ||
+        lhs.result_count != 1 || rhs.result_count != 1 ||
+        lhs.results[0].type != lhs.type || rhs.results[0].type != rhs.type) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, operator, "INTEGER-OPERAND-TYPE",
+             "integer operands must have the same exact type");
+        return 0;
+    }
+    const NLSemanticValueView a = c->values[lhs.results[0].value - 1];
+    const NLSemanticValueView b = c->values[rhs.results[0].value - 1];
+    if (a.dependencies != NL_DEPENDENCY_FREE ||
+        b.dependencies != NL_DEPENDENCY_FREE || a.value_dependency_count ||
+        b.value_dependency_count) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operator,
+             "INTEGER-DEPENDENCY-PRECISION",
+             "integer operands need dependency-free values");
+        return 0;
+    }
+    const NLIntegerOp op = nl_integer_read_op(check->source, operator);
+    bool known;
+    size_t bits;
+    const NLIntegerEvaluation result =
+        nl_integer_eval(integer, op, a, b, &known, &bits);
+    if (result != NL_INTEGER_PROVEN) {
+        fail(check,
+             result == NL_INTEGER_UNPROVEN ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                                           : NL_CHECK_SEMANTIC_ERROR,
+             operator,
+             result == NL_INTEGER_FORBIDDEN  ? "INTEGER-OPERATOR-TYPE"
+             : result == NL_INTEGER_UNPROVEN ? "INTEGER-ARITHMETIC-PRECISION"
+             : result == NL_INTEGER_ZERO_DIVISOR ? "INTEGER-DIVISOR-ZERO"
+                                                 : "INTEGER-ARITHMETIC-RANGE",
+             result == NL_INTEGER_FORBIDDEN
+                 ? "operation is not selected for this integer type"
+             : result == NL_INTEGER_UNPROVEN
+                 ? "the integer arithmetic precondition cannot be proved"
+             : result == NL_INTEGER_ZERO_DIVISOR
+                 ? "the divisor must be nonzero"
+                 : "the mathematical result is outside the integer type's "
+                   "range");
+        return 0;
+    }
+    const NLTypeId type = nl_integer_comparison(op)
+                              ? nl_semantic_core_type(c, NL_TYPE_BOOL)
+                              : lhs.type;
+    const NLValueId value = new_value(
+        check,
+        (NLSemanticValueView){
+            .type = type, .scalar_known = known, .scalar_value = bits},
+        syntax->span);
+    if (!value)
+        return 0;
+    end_temporary(check, lhs.results[0].value);
+    end_temporary(check, rhs.results[0].value);
+    view(check, left)->next_argument = right;
+    return add(check,
+               (NLCheckedNodeView){.kind = NL_CHECKED_INTEGER_BINARY,
+                                   .span = syntax->span,
+                                   .name = operator,
+                                   .type = type,
+                                   .first_argument = left,
+                                   .argument_count = 2,
+                                   .result_count = 1,
+                                   .results = {{type, value}},
+                                   .has_scalar_result = true,
+                                   .scalar_result = {type, known, bits}});
 }
 
 /* Numeric comparison never proves root identity or memory access. Unknown
@@ -3820,7 +3923,12 @@ static NLCheckedNodeId scalar_comparison(Check *check,
         return 0;
     const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
     NLSemanticContext *const c = check->context;
+    if (fixed_width_operands(c, lhs.type, rhs.type))
+        return integer_binary(check, syntax, left, right);
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    if (lhs.type == quantity && rhs.type == quantity &&
+        (!quantity_atom(&lhs) || !quantity_atom(&rhs)))
+        return integer_binary(check, syntax, left, right);
     const NLTypeId addr = nl_semantic_core_type(c, NL_TYPE_ADDR);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
     const bool point = coordinate != 0 && (equal || unequal) &&
@@ -3970,8 +4078,8 @@ static NLCheckedNodeId local_coordinate_arithmetic(Check *check,
     return local_scalar_result(check, syntax->span, left, right, kind, result);
 }
 
-/* The fixed-divisor receipts and the ordinary guarded quotient share the
- * checked arithmetic result. Remainder retains its fixed-divisor contract. */
+/* Both division operators retain the checked operands and their proof of
+ * nonzero. The historical literal receipts keep their public contract. */
 static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
 {
     const NLSyntaxView *s = nl_syntax_node_view(source);
@@ -3984,6 +4092,8 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
         return 0;
     const NLCheckedNodeView a = *view(check, left), b = *view(check, right);
     NLSemanticContext *c = check->context;
+    if (fixed_width_operands(c, a.type, b.type))
+        return integer_binary(check, s, left, right);
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
     if (remainder && coordinate != 0 && a.type == coordinate &&
@@ -3999,16 +4109,16 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                        : "/ requires exact core usize operands");
         return 0;
     }
-    const bool named = b.kind == NL_CHECKED_IDENTIFIER;
     const bool ordinary =
-        !remainder && (named || a.kind == NL_CHECKED_FIELD_READ);
+        b.kind != NL_CHECKED_USIZE_LITERAL ||
+        (a.kind != NL_CHECKED_IDENTIFIER && a.kind != NL_CHECKED_USIZE_LITERAL);
     const bool valid =
-        remainder  ? nl_usize_remainder_operands(check->artifact, c, source,
-                                                 left, right)
-        : ordinary ? nl_ordinary_division_operands(check->artifact, c, source,
-                                                   left, right)
-                   : nl_usize_division_operands(check->artifact, c, source,
-                                                left, right);
+        ordinary    ? nl_ordinary_division_operands(check->artifact, c, source,
+                                                    left, right)
+        : remainder ? nl_usize_remainder_operands(check->artifact, c, source,
+                                                  left, right)
+                    : nl_usize_division_operands(check->artifact, c, source,
+                                                 left, right);
     if (!valid) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
              s->data.equality.operator_span,
@@ -4021,23 +4131,22 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
         return 0;
     }
     const NLUsizeNonzeroGuard *guard = NULL;
-    if (named) {
+    if (ordinary && check->in_function_body && !check->loop &&
+        !check->allocated_slice) {
         for (const NonzeroPath *p = check->nonzero_path; p; p = p->outer)
-            if (nl_usize_nonzero_operand(c, &b, &p->guard)) {
+            if (nl_usize_nonzero_operand(check->artifact, c, &b, &p->guard)) {
                 guard = &p->guard;
                 break;
             }
-        if (!guard || !check->in_function_body || check->loop ||
-            check->allocated_slice) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-                 s->data.equality.operator_span, "USIZE-DIVISION-NONZERO",
-                 "this current divisor requires a nonzero guard on the "
-                 "continuing path");
-            return 0;
-        }
     }
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
+    if (!guard && !divisor.scalar_known) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+             s->data.equality.operator_span, "USIZE-DIVISION-NONZERO",
+             "the evaluated divisor needs a nonzero proof");
+        return 0;
+    }
     if (!guard && !divisor.scalar_value) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, s->data.equality.operator_span,
              remainder ? "USIZE-REMAINDER-ZERO" : "USIZE-DIVISION-ZERO",
@@ -4100,6 +4209,8 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
         return 0;
     const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
     NLSemanticContext *const c = check->context;
+    if (fixed_width_operands(c, lhs.type, rhs.type))
+        return integer_binary(check, syntax, left, right);
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
     const NLTypeId coordinate = nl_semantic_core_type(c, NL_TYPE_UINTPTR);
     if (!multiplication && coordinate != 0 && lhs.type == coordinate &&
@@ -4132,13 +4243,29 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
         nl_guarded_usize_permitted(check->artifact, c, check->guard_entry,
                                    check->body_function, formal, source, left,
                                    right);
+    const bool dependent = a.dependencies != NL_DEPENDENCY_FREE ||
+                           b.dependencies != NL_DEPENDENCY_FREE ||
+                           a.value_dependency_count || b.value_dependency_count;
     const bool known = !guarded && a.scalar_known && b.scalar_known;
-    if (a.dependencies != NL_DEPENDENCY_FREE ||
-        b.dependencies != NL_DEPENDENCY_FREE || a.value_dependency_count != 0 ||
-        b.value_dependency_count != 0 ||
-        (!known && !guarded &&
-         (multiplication || (!stutter_quantity(check, source, left, right) &&
-                             !current_quantity(check, source, left, right))))) {
+    const bool legacy_operands = quantity_atom(&lhs) && quantity_atom(&rhs);
+    if (!guarded && !legacy_operands)
+        return integer_binary(check, syntax, left, right);
+    const bool loop_proof = !dependent && !known && !guarded &&
+                            !multiplication &&
+                            (stutter_quantity(check, source, left, right) ||
+                             current_quantity(check, source, left, right));
+    if (!dependent && !known && !guarded && !loop_proof) {
+        const NLIntegerType *integer = nl_integer_kind(NL_TYPE_USIZE);
+        bool known_result;
+        size_t bits;
+        const NLIntegerOp op = multiplication ? NL_INTEGER_MUL
+                               : subtraction  ? NL_INTEGER_SUB
+                                              : NL_INTEGER_ADD;
+        if (nl_integer_eval(integer, op, a, b, &known_result, &bits) ==
+            NL_INTEGER_PROVEN)
+            return integer_binary(check, syntax, left, right);
+    }
+    if (dependent || (!known && !guarded && !loop_proof)) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
              syntax->data.equality.operator_span,
              multiplication ? "USIZE-MULTIPLICATION-PRECISION"
@@ -4213,7 +4340,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                                        formal),
               syntax->span))
         return 0;
-    if (id && !known && !guarded) {
+    if (id && loop_proof) {
         if (check->loop && check->loop->current)
             current_quantity_record(check, id);
         else
@@ -4421,6 +4548,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         node->kind != NL_SYNTAX_MATCH && node->kind != NL_SYNTAX_IF &&
         node->kind != NL_SYNTAX_LOOP && node->kind != NL_SYNTAX_U8_LITERAL &&
         node->kind != NL_SYNTAX_U16_LITERAL &&
+        node->kind != NL_SYNTAX_INTEGER_LITERAL &&
         node->kind != NL_SYNTAX_USIZE_LITERAL &&
         node->kind != NL_SYNTAX_USIZE_EQUALITY &&
         node->kind != NL_SYNTAX_ADDR_INEQUALITY &&
@@ -4479,6 +4607,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         result = usize_arithmetic(check, syntax);
     } else if (node->kind == NL_SYNTAX_U8_LITERAL ||
                node->kind == NL_SYNTAX_U16_LITERAL ||
+               node->kind == NL_SYNTAX_INTEGER_LITERAL ||
                node->kind == NL_SYNTAX_USIZE_LITERAL) {
         result = typed_literal(check, node);
     } else if (node->kind == NL_SYNTAX_ALLOCATED_INTO_SLOT ||
@@ -6756,8 +6885,7 @@ static bool flat_copy(const NLSemanticContext *c, NLTypeId type)
     return t.is_copy && t.field_count == 0 &&
            (t.kind == NL_TYPE_NOMINAL || t.kind == NL_TYPE_BOOL ||
             t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_BYTE ||
-            t.kind == NL_TYPE_U8 || t.kind == NL_TYPE_U16 ||
-            t.kind == NL_TYPE_USIZE || t.kind == NL_TYPE_ADDR);
+            nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
 
 static void match_precision(Check *check, NLSourceSpan span)
@@ -11843,6 +11971,9 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             .source = check->source,
             .context = branch.context,
             .destroy_context = nl_semantic_destroy,
+            .result_match_parent = result_match ? check->artifact : NULL,
+            .result_match_node = result_match ? id : 0,
+            .result_match_arm_index = result_match ? i : 0,
             .branch_value_prefix = result_match ? c->value_count : 0,
             .branch_fact_prefix = result_match ? c->last_value_fact : 0};
         if (!host(&branch,
@@ -14809,8 +14940,7 @@ static bool body_plain_type(const NLSemanticContext *c, NLTypeId type)
     return t.field_count == 0 && type != 2 &&
            (t.kind == NL_TYPE_NOMINAL || t.kind == NL_TYPE_BOOL ||
             t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_BYTE ||
-            t.kind == NL_TYPE_U8 || t.kind == NL_TYPE_U16 ||
-            t.kind == NL_TYPE_USIZE || t.kind == NL_TYPE_ADDR);
+            nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
 static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
                                 bool parameter)
@@ -15827,26 +15957,32 @@ register_function_unit(NLSemanticContext *context,
         goto failure;
     for (input = 0; input < count; ++input) {
         check.source = nl_syntax_tree_source(inputs[input]);
-        if (!nl_semantic_core_type(check.context, NL_TYPE_U16)) {
-            for (const NLSyntaxNode *n = inputs[input]->nodes; n;
-                 n = n->owned_next) {
-                const NLSyntaxView *v = nl_syntax_node_view(n);
-                const bool nominal_declaration =
-                    v->kind == NL_SYNTAX_AVS_STRUCT ||
-                    v->kind == NL_SYNTAX_RECURSIVE_STRUCT ||
-                    v->kind == NL_SYNTAX_NOMINAL_FAMILY;
-                /* Give the existing namespace checks the core identity even
-                 * when its only use is an attempted nominal declaration. */
-                if (v->kind == NL_SYNTAX_U16_LITERAL ||
-                    (v->kind == NL_SYNTAX_TYPE_NAME &&
-                     equal_name(&check, v->data.name, "u16")) ||
-                    (nominal_declaration &&
-                     equal_name(&check, v->data.avs_struct.name, "u16"))) {
-                    if (!u16_type(&check, v->span))
-                        goto failure;
-                    break;
-                }
+        for (const NLSyntaxNode *n = inputs[input]->nodes; n;
+             n = n->owned_next) {
+            const NLSyntaxView *v = nl_syntax_node_view(n);
+            const NLIntegerType *integer = NULL;
+            switch (v->kind) {
+            case NL_SYNTAX_U16_LITERAL:
+                integer = nl_integer_kind(NL_TYPE_U16);
+                break;
+            case NL_SYNTAX_INTEGER_LITERAL:
+                integer = nl_integer_type_name(check.source,
+                                               v->data.integer_literal.type);
+                break;
+            case NL_SYNTAX_TYPE_NAME:
+                integer = nl_integer_type_name(check.source, v->data.name);
+                break;
+            case NL_SYNTAX_AVS_STRUCT:
+            case NL_SYNTAX_RECURSIVE_STRUCT:
+            case NL_SYNTAX_NOMINAL_FAMILY:
+                integer =
+                    nl_integer_type_name(check.source, v->data.avs_struct.name);
+                break;
+            default:
+                break;
             }
+            if (integer && !integer_type(&check, integer, v->span))
+                goto failure;
         }
         const NLSyntaxView *root =
             nl_syntax_node_view(nl_syntax_tree_root(inputs[input]));

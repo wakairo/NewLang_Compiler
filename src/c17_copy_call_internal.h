@@ -44,11 +44,26 @@ static bool copy_call_context(const NLSemanticContext *c)
            c->binding_count <= NL_SEMANTIC_MAX_ENTRIES;
 }
 
-static bool copy_call_scalar(const CopyCallPlan *plan, NLTypeId type)
+static const NLIntegerType *copy_call_integer_type(const NLSemanticContext *c,
+                                                   NLTypeId type)
 {
-    return type &&
-           (type == plan->u8 || type == plan->u16 || type == plan->byte ||
-            type == plan->usize || type == plan->boolean);
+    NLSemanticTypeView view;
+    const NLIntegerType *integer = nl_semantic_type_view(c, type, &view)
+                                       ? nl_integer_kind(view.kind)
+                                       : NULL;
+    if (!nl_integer_representation(integer) ||
+        (integer->kind != NL_TYPE_USIZE && integer->kind != NL_TYPE_U8 &&
+         (!view.layout_known || view.size != integer->size ||
+          view.alignment != integer->alignment)))
+        return NULL;
+    return integer;
+}
+
+static bool copy_call_scalar(const CopyCallPlan *plan,
+                             const NLSemanticContext *context, NLTypeId type)
+{
+    return type && (type == plan->byte || type == plan->boolean ||
+                    copy_call_integer_type(context, type));
 }
 
 static bool copy_call_layout(const NLSemanticContext *c, NLTypeId type,
@@ -182,10 +197,12 @@ static bool copy_call_value(const CopyCallPlan *plan,
     if (node->type == plan->unit)
         return copy_call_scalar_value(f, node, &view) && !view.scalar_known &&
                !view.scalar_value;
-    if (copy_call_scalar(plan, node->type))
+    if (copy_call_scalar(plan, f->context, node->type)) {
+        const NLIntegerType *integer =
+            copy_call_integer_type(f->context, node->type);
         return copy_call_scalar_value(f, node, &view) &&
-               (node->type != plan->u16 || !view.scalar_known ||
-                view.scalar_value <= UINT16_MAX);
+               (!integer || view.scalar_value <= nl_integer_mask(integer));
+    }
     if (nl_ordinary_result_type(f->context, node->type))
         return plan->world_sealed && node->result_count == 1 &&
                node->results[0].type == node->type &&
@@ -597,7 +614,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     }
     const NLCheckedFragment *owner =
         copy_call_visible(plan, frame, ref->symbol);
-    if (!copy_call_scalar(plan, target) || !owner)
+    if (!copy_call_scalar(plan, c, target) || !owner)
         return false;
     NLSemanticBindingView binding, declared;
     NLSemanticValueView original;
@@ -657,7 +674,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         if (copy_call_write_target(c, actual->type)) {
             NLSemanticValueView capability;
-            if (!copy_call_scalar(plan,
+            if (!copy_call_scalar(plan, c,
                                   copy_call_write_target(c, actual->type)) ||
                 !copy_call_reference(plan, frame, actual, &capability))
                 return false;
@@ -900,6 +917,36 @@ static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
            copy_call_scalar_value(f, node, &result) &&
            nl_checked_usize_comparison_result(f->source, node, operands,
                                               plan->boolean, &a, &b, &result);
+}
+
+static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
+                                     NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *left =
+        nl_checked_node_view(f, node->first_argument);
+    const NLTypeId type = left ? left->type : 0;
+    const NLIntegerType *integer = copy_call_integer_type(f->context, type);
+    const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
+    NLCheckedUsizeOperands operands;
+    NLSemanticValueView a, b, result;
+    bool known;
+    size_t bits;
+    if (!plan->world_sealed || !integer ||
+        !nl_checked_usize_operands(f, id, node, type, &operands) ||
+        node->type != (nl_integer_comparison(op) ? plan->boolean : type) ||
+        !copy_call_expression(plan, frame, node->first_argument, depth + 1) ||
+        !copy_call_expression(plan, frame, left->next_argument, depth + 1) ||
+        !copy_call_scalar_value(f, left, &a) ||
+        !copy_call_scalar_value(f, operands.right, &b) ||
+        !copy_call_scalar_value(f, node, &result) ||
+        nl_integer_eval(integer, op, a, b, &known, &bits) != NL_INTEGER_PROVEN)
+        return false;
+    return node->has_scalar_result && node->scalar_result.type == node->type &&
+           result.scalar_known == known && result.scalar_value == bits &&
+           node->scalar_result.known == known &&
+           node->scalar_result.value == bits;
 }
 
 static bool copy_call_construct(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -1150,6 +1197,15 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         return copy_call_loan(plan, frame, node, depth);
     case NL_CHECKED_REPLACE:
         return copy_call_replace(plan, frame, node, depth);
+    case NL_CHECKED_INTEGER_LITERAL: {
+        const NLIntegerType *integer =
+            copy_call_integer_type(f->context, node->type);
+        return plan->world_sealed && integer && node->has_scalar_result &&
+               node->scalar_result.known &&
+               node->scalar_result.value <= nl_integer_mask(integer);
+    }
+    case NL_CHECKED_INTEGER_BINARY:
+        return copy_call_integer_binary(plan, frame, id, depth);
     case NL_CHECKED_U8_LITERAL:
         return node->type == plan->u8 && node->has_scalar_result &&
                node->scalar_result.known &&
@@ -1185,6 +1241,20 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     }
 }
 
+static bool copy_call_emit_integer_literal(FILE *stream,
+                                           const NLIntegerType *integer,
+                                           size_t value)
+{
+    const uint64_t bits = value;
+    if (bits & nl_integer_sign(integer)) {
+        const uint64_t complement = nl_integer_mask(integer) - bits;
+        return fprintf(stream, "((%s)(-INTMAX_C(%ju) - INTMAX_C(1)))",
+                       integer->c_type, (uintmax_t)complement) >= 0;
+    }
+    return fprintf(stream, "((%s)UINTMAX_C(%ju))", integer->c_type,
+                   (uintmax_t)bits) >= 0;
+}
+
 static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
                                  NLCheckedNodeId id, size_t depth)
 {
@@ -1207,12 +1277,17 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "nl_loan_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_BLOCK)
         return fprintf(stream, "nl_block_result_%zu", id) >= 0;
+    if (node->kind == NL_CHECKED_INTEGER_LITERAL)
+        return copy_call_emit_integer_literal(
+            stream, copy_call_integer_type(f->context, node->type),
+            node->scalar_result.value);
     if (node->kind == NL_CHECKED_U16_LITERAL)
         return fprintf(stream, "((uint16_t)UINT16_C(%zu))",
                        node->scalar_result.value) >= 0;
     if (node->kind == NL_CHECKED_REPLACE)
         return fprintf(stream, "nl_replace_old_%zu", id) >= 0;
-    if (nl_if_field_scalar_operation(node->kind))
+    if (node->kind == NL_CHECKED_INTEGER_BINARY ||
+        nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
     return v1_emit_scalar(stream, node);
 }
@@ -1229,13 +1304,12 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
     NLSemanticTypeView scalar;
     if (!nl_semantic_type_view(c, type, &scalar))
         return false;
+    const NLIntegerType *integer = copy_call_integer_type(c, type);
+    if (integer)
+        return fputs(integer->c_type, stream) >= 0;
     switch (scalar.kind) {
     case NL_TYPE_BOOL:
         return fputs("_Bool", stream) >= 0;
-    case NL_TYPE_USIZE:
-        return fputs("size_t", stream) >= 0;
-    case NL_TYPE_U16:
-        return fputs("uint16_t", stream) >= 0;
     case NL_TYPE_U8:
     case NL_TYPE_BYTE:
     case NL_TYPE_UNIT:
@@ -1512,6 +1586,42 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
     return true;
 }
 
+static bool copy_call_emit_integer_binary(FILE *stream,
+                                          const NLCheckedFragment *f,
+                                          NLCheckedNodeId id, size_t depth,
+                                          NLTypeId unit)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeId left = node->first_argument;
+    const NLCheckedNodeView *lhs = nl_checked_node_view(f, left);
+    const NLCheckedNodeId right = lhs->next_argument;
+    const NLIntegerType *integer =
+        copy_call_integer_type(f->context, lhs->type);
+    const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
+    const NLCheckedNodeId actuals[] = {left, right};
+    for (size_t i = 0; i < 2; ++i)
+        if (!copy_call_emit_expression(stream, f, actuals[i], depth, unit) ||
+            !v0_indent(stream, depth) ||
+            fprintf(stream, "const %s nl_int_%zu_%zu = ", integer->c_type, id,
+                    i) < 0 ||
+            !copy_call_emit_value(stream, f, actuals[i], depth) ||
+            fputs(";\n", stream) < 0)
+            return false;
+    if (!v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
+        !copy_call_emit_type(stream, f->context, node->type) ||
+        fprintf(stream, " nl_binary_%zu = ", id) < 0)
+        return false;
+    const bool signed_type = integer->family == NL_INTEGER_SIGNED;
+    if (op == NL_INTEGER_REM && signed_type &&
+        fprintf(stream, "nl_int_%zu_1 == -1 ? 0 : ", id) < 0)
+        return false;
+    const char *wide = signed_type ? "intmax_t" : "uintmax_t";
+    return fputc('(', stream) >= 0 &&
+           copy_call_emit_type(stream, f->context, node->type) &&
+           fprintf(stream, ")((%s)nl_int_%zu_0 %s (%s)nl_int_%zu_1);\n", wide,
+                   id, nl_integer_operators[op], wide, id) >= 0;
+}
+
 static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
                                   NLCheckedNodeId id, size_t depth,
                                   NLTypeId unit)
@@ -1544,8 +1654,12 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeId rhs = left->next_argument;
     if (!op || !copy_call_emit_expression(stream, f, lhs, depth, unit))
         return false;
-    /* An inline place read must precede evaluation of the right operand. */
-    const bool capture_left = left->kind == NL_CHECKED_FIELD_READ;
+    /* Stage the evaluated left value before the right operand can run work
+     * of its own. A right name or literal has no effects. */
+    const NLCheckedNodeView *right = nl_checked_node_view(f, rhs);
+    const bool capture_left = left->kind == NL_CHECKED_FIELD_READ ||
+                              (right->kind != NL_CHECKED_IDENTIFIER &&
+                               right->kind != NL_CHECKED_USIZE_LITERAL);
     if (capture_left &&
         (!v0_indent(stream, depth) ||
          fprintf(stream, "const size_t nl_left_%zu = ", id) < 0 ||
@@ -1671,6 +1785,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
         return copy_call_emit_result(stream, f, id, depth, unit);
     if (kind == NL_CHECKED_MATCH)
         return copy_call_emit_match(stream, f, id, depth, unit);
+    if (kind == NL_CHECKED_INTEGER_BINARY)
+        return copy_call_emit_integer_binary(stream, f, id, depth, unit);
     if (nl_if_field_scalar_operation(kind))
         return copy_call_emit_binary(stream, f, id, depth, unit);
     return true;

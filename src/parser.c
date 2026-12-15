@@ -1,6 +1,7 @@
 #include "newlang/parser.h"
 #include "array4_source_internal.h"
 #include "newlang/lexer.h"
+#include "ordinary_integer_internal.h"
 #include "ordinary_name.h"
 #include "syntax_internal.h"
 
@@ -1247,7 +1248,7 @@ static NLSyntaxNode *nominal_type_list(NLParser *parser, bool formals)
     return head;
 }
 
-static NLSyntaxNode *source_primary(NLParser *parser, bool flat_atom)
+static NLSyntaxNode *source_primary(NLParser *parser)
 {
     if (!enter(parser))
         return NULL;
@@ -1326,9 +1327,10 @@ ordinary_name:
     const bool exact_array = !ordinary_unchecked && word(parser, "Array");
     const bool exact_option = !ordinary_unchecked && word(parser, "Option");
     const bool exact_result = !ordinary_unchecked && word(parser, "Result");
-    const bool u8_literal = !ordinary_unchecked && word(parser, "u8");
-    const bool u16_literal = !ordinary_unchecked && word(parser, "u16");
-    const bool usize_literal = !ordinary_unchecked && word(parser, "usize");
+    const NLIntegerType *integer =
+        ordinary_unchecked
+            ? NULL
+            : nl_integer_type_name(parser->source, parser->token.span);
     const bool read_loan = !ordinary_unchecked && word(parser, "loan_read");
     const bool ending_loan =
         !ordinary_unchecked && word(parser, "loan_exclusive_read");
@@ -1549,33 +1551,50 @@ ordinary_name:
         result->view.span.end_byte = end;
     } else if (punct(parser, '(')) {
         consume(parser);
-        /* Recognize only the authorized positive-DIGITS profile. Other
-         * operands keep the existing call path; negative spelling is Deferred.
-         */
-        if ((u8_literal || u16_literal || usize_literal) && peek(parser) &&
-            parser->token.kind == NL_TOKEN_DIGITS) {
-            result = node(parser,
-                          u8_literal    ? NL_SYNTAX_U8_LITERAL
-                          : u16_literal ? NL_SYNTAX_U16_LITERAL
-                                        : NL_SYNTAX_USIZE_LITERAL,
-                          name);
-            if (result == NULL)
+        /* A typed decimal is one literal, including a signed payload.
+         * Ordinary argument expressions still use the call/conversion path. */
+        if (integer && peek(parser) &&
+            (parser->token.kind == NL_TOKEN_DIGITS || punct(parser, '-'))) {
+            const bool negative = punct(parser, '-');
+            if (negative)
+                consume(parser);
+            if (!peek(parser) || parser->token.kind != NL_TOKEN_DIGITS) {
+                fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+                     "INTEGER-LITERAL-PAYLOAD", "expected decimal digits");
                 goto done;
-            if (u8_literal)
-                result->view.data.u8_digits = parser->token.span;
-            else if (u16_literal)
-                result->view.data.u16_digits = parser->token.span;
-            else
-                result->view.data.usize_digits = parser->token.span;
+            }
+            const NLSyntaxKind kind =
+                negative                         ? NL_SYNTAX_INTEGER_LITERAL
+                : integer->kind == NL_TYPE_U8    ? NL_SYNTAX_U8_LITERAL
+                : integer->kind == NL_TYPE_U16   ? NL_SYNTAX_U16_LITERAL
+                : integer->kind == NL_TYPE_USIZE ? NL_SYNTAX_USIZE_LITERAL
+                                                 : NL_SYNTAX_INTEGER_LITERAL;
+            result = node(parser, kind, name);
+            if (!result)
+                goto done;
+            const NLSourceSpan digits = parser->token.span;
+            if (kind == NL_SYNTAX_INTEGER_LITERAL) {
+                result->view.data.integer_literal.type = name;
+                result->view.data.integer_literal.digits = digits;
+                result->view.data.integer_literal.negative = negative;
+            } else if (kind == NL_SYNTAX_U8_LITERAL) {
+                result->view.data.u8_digits = digits;
+            } else if (kind == NL_SYNTAX_U16_LITERAL) {
+                result->view.data.u16_digits = digits;
+            } else {
+                result->view.data.usize_digits = digits;
+            }
             consume(parser);
             if (!peek(parser))
                 goto done;
             const size_t end = parser->token.span.end_byte;
-            if (!expect_punct(parser, ')',
-                              u8_literal    ? "V1-U8-LITERAL-END"
-                              : u16_literal ? "U16-LITERAL-END"
-                                            : "USIZE-LITERAL-END",
-                              "expected ) after typed decimal payload"))
+            if (!expect_punct(
+                    parser, ')',
+                    kind == NL_SYNTAX_U8_LITERAL      ? "V1-U8-LITERAL-END"
+                    : kind == NL_SYNTAX_U16_LITERAL   ? "U16-LITERAL-END"
+                    : kind == NL_SYNTAX_USIZE_LITERAL ? "USIZE-LITERAL-END"
+                                                      : "INTEGER-LITERAL-END",
+                    "expected ) after typed decimal payload"))
                 goto done;
             result->view.span.end_byte = end;
             goto done;
@@ -1624,11 +1643,7 @@ ordinary_name:
             result->view.data.name = name;
     }
     if (peek(parser) && expression_extension(parser) && !punct(parser, ';') &&
-        !punct(parser, '=') &&
-        !(flat_atom && flat_operator(parser) &&
-          (result->view.kind == NL_SYNTAX_EXPR_NAME ||
-           (punct(parser, '/') &&
-            result->view.kind == NL_SYNTAX_FIELD_DESIGNATOR))) &&
+        !punct(parser, '=') && !flat_operator(parser) &&
         !(parser->match_scrutinee && punct(parser, '{'))) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
              "P5-EXPRESSION-UNSUPPORTED", "expression extension outside P5");
@@ -1639,23 +1654,12 @@ done:
     return parser->status == NL_PARSE_OK ? result : NULL;
 }
 
-static bool equality_operand(const NLSyntaxNode *operand)
-{
-    const NLSyntaxKind kind = operand->view.kind;
-    return kind == NL_SYNTAX_EXPR_NAME || kind == NL_SYNTAX_U8_LITERAL ||
-           kind == NL_SYNTAX_USIZE_LITERAL;
-}
-
-static bool usize_name_or_literal(NLSyntaxKind kind)
-{
-    return kind == NL_SYNTAX_EXPR_NAME || kind == NL_SYNTAX_USIZE_LITERAL;
-}
-
-/* One flat operation, no precedence grammar.
- * Compound operands and chaining remain unsupported source profiles. */
+/* Operands are ordinary expressions in their respective source positions.
+ * The selected infix spelling still has one operator at each syntactic level.
+ */
 static NLSyntaxNode *source_expression(NLParser *parser)
 {
-    NLSyntaxNode *left = source_primary(parser, true);
+    NLSyntaxNode *left = source_primary(parser);
     if (left == NULL || !flat_operator(parser))
         return left;
     const bool equality = punct(parser, '=');
@@ -1685,17 +1689,10 @@ static NLSyntaxNode *source_expression(NLParser *parser)
     if (suffix)
         consume(parser);
     const bool ordering = greater || (less && suffix);
-    NLSyntaxNode *right = source_primary(parser, true);
+    NLSyntaxNode *right = source_primary(parser);
     if (right == NULL)
         return NULL;
-    const bool operands =
-        division    ? ((usize_name_or_literal(left->view.kind) ||
-                        left->view.kind == NL_SYNTAX_FIELD_DESIGNATOR) &&
-                       usize_name_or_literal(right->view.kind))
-        : remainder ? (usize_name_or_literal(left->view.kind) &&
-                       right->view.kind == NL_SYNTAX_USIZE_LITERAL)
-                    : equality_operand(left) && equality_operand(right);
-    if (!operands || flat_operator(parser)) {
+    if (flat_operator(parser)) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, operator_span,
              remainder        ? "USIZE-REMAINDER-SOURCE-PRECISION"
              : division       ? "USIZE-DIVISION-SOURCE-PRECISION"
@@ -1706,11 +1703,7 @@ static NLSyntaxNode *source_expression(NLParser *parser)
              : less           ? "USIZE-LESS-THAN-SOURCE-PRECISION"
              : inequality     ? "ADDR-INEQUALITY-SOURCE-PRECISION"
                               : "USIZE-EQUALITY-SOURCE-PRECISION",
-             division
-                 ? "one flat quotient requires a name, literal, or field "
-                   "dividend and a name or literal divisor"
-                 : "only one flat binary operation of names or typed literals "
-                   "is supported");
+             "only one infix operator is selected at this expression level");
         return NULL;
     }
     NLSyntaxNode *result = node(

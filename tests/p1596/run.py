@@ -161,6 +161,25 @@ def main():
         case.mkdir()
         source = fixtures / "source" / f"{name}.nl"
         pristine = case / "pristine.c"
+        if name == "fresh-numerator":
+            # The frozen rejection stays in oracle.json. This source now uses
+            # ordinary checked C17; p2260 also observes its native value.
+            assert expected == {"check": 3, "emit": 3,
+                                "diagnostic": "P5-EXPRESSION-UNSUPPORTED"}
+            checked = run([cli, "--check", source], 0, case / "check")
+            stdout = run([cli, source], 0, case / "stdout")
+            named = run([cli, "--emit-c17-to", pristine, source], 0, case / "emit")
+            assert not (checked.stdout or checked.stderr or stdout.stderr or
+                        named.stdout or named.stderr)
+            assert stdout.stdout and pristine.read_bytes() == stdout.stdout
+            for cc in compilers:
+                binary = case / f"{Path(cc).name}.bin"
+                run([cc, "-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror",
+                     "-O2", pristine, "-o", binary], 0, binary)
+                executed = run([binary], 0, case / f"{Path(cc).name}-native")
+                assert not (executed.stdout or executed.stderr)
+            print(f"{name}: ordinary CHECK and strict C17 PASS")
+            continue
         checked = run([cli, "--check", source], expected.get("check", 0), case / "check")
         if "emit" in expected:
             diagnostic = expected["diagnostic"].encode()

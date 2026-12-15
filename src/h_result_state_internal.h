@@ -209,6 +209,9 @@ static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->if_parent);
     PART(f->if_parent_node);
     PART(f->if_arm_index);
+    PART(f->result_match_parent);
+    PART(f->result_match_node);
+    PART(f->result_match_arm_index);
     PART(f->branch_value_prefix);
     PART(f->branch_fact_prefix);
     /* The Array read's retained pre-arm world and original capture belong

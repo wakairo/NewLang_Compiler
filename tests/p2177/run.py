@@ -452,7 +452,7 @@ def negatives(root, compiler):
         ("usize(17) / usize(0)", b"USIZE-DIVISION-ZERO"),
         ("usize(17) % usize(0)", b"USIZE-REMAINDER-ZERO"),
         ("usize(17) / divisor", b"USIZE-DIVISION-NONZERO"),
-        ("usize(17) % divisor", b"USIZE-REMAINDER-SOURCE-PRECISION"),
+        ("usize(17) % divisor", b"USIZE-DIVISION-NONZERO"),
         ("usize(17) != u8(17)", b"ADDR-COMPARISON-TYPE"),
     )):
         text = ("fn calculate(divisor: usize) -> unit { "

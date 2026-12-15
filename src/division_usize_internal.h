@@ -32,6 +32,7 @@ typedef struct {
 } NLDivisionUsizePlan;
 /* Known multiplication shares the existing usize arithmetic receipt. */
 bool nl_usize_product_fits(size_t lhs, size_t rhs);
+bool nl_usize_has_ordinary_divrem(const NLCheckedFragment *);
 bool nl_usize_multiplication_valid(const NLCheckedFragment *, NLCheckedNodeId);
 /* Borrow the operation receipt inside an already authenticated IF replay.
  * The caller selects the issued normal or Return world. */
@@ -42,22 +43,18 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *,
 bool nl_usize_division_operands(const NLCheckedFragment *,
                                 const NLSemanticContext *, const NLSyntaxNode *,
                                 NLCheckedNodeId, NLCheckedNodeId);
-/* The existing arithmetic receipt can privately refer to an ordinary
- * nonzero IF edge and the exact scalar binding read by its comparison. */
+/* An ordinary nonzero edge qualifies the comparison's evaluated value. */
 typedef struct {
     const NLCheckedFragment *owner;
     NLCheckedNodeId conditional, continuation_block;
     size_t arm;
-    NLSymbolId symbol;
-    NLPlaceId place;
-    NLIncarnationId incarnation;
-    NLValueFactId fact;
-    NLValueId value;
+    NLValueId values[2];
 } NLUsizeNonzeroGuard;
 bool nl_usize_nonzero_guard(const NLCheckedFragment *,
                             const NLSemanticContext *, NLCheckedNodeId,
                             NLUsizeNonzeroGuard *);
-bool nl_usize_nonzero_operand(const NLSemanticContext *,
+bool nl_usize_nonzero_operand(const NLCheckedFragment *,
+                              const NLSemanticContext *,
                               const NLCheckedNodeView *,
                               const NLUsizeNonzeroGuard *);
 bool nl_ordinary_division_operands(const NLCheckedFragment *,

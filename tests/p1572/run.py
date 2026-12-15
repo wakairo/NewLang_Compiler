@@ -212,11 +212,10 @@ def positive():
 
 
 def negative():
-    for name in ("equal-helper", "divisor-zero", "operand-type", "dynamic-divisor", "invalid-return"):
+    for name in ("equal-helper", "divisor-zero", "operand-type", "invalid-return"):
         case = ORACLE[name]
-        # The unchanged parser refuses a legal named divisor before the
-        # semantic precision diagnostic predicted in the frozen FIRST.
-        diagnostic = "USIZE-REMAINDER-SOURCE-PRECISION" if name == "dynamic-divisor" else case["check"]
+        # P2260 observes the original dynamic-divisor input with its known divisor.
+        diagnostic = case["check"]
         checked = run([CLI, "--check", source(name)], success=diagnostic == "PASS")
         assert not checked.stdout
         if "helper" in case:

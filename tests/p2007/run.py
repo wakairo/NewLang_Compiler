@@ -119,8 +119,6 @@ def main(compiler, cc, sanitizer, record=None):
             native(work, cc, sanitizer, watched, expected)
             print(name, expected.decode().strip().replace("\n", " -> "), flush=True)
         for name, source, verdict in refused():
-            if name == "inline-conversion":
-                verdict = (3, 3, "P5-EXPRESSION-UNSUPPORTED")
             work = root / name
             work.mkdir()
             verify(work, source, compiler, verdict)

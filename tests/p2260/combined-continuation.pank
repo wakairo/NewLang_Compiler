@@ -1,0 +1,11 @@
+fn continue_after(amount: usize, divisor: usize) -> usize {
+    let zero = usize(0);
+    let copy = divisor;
+    if ({ zero } == divisor) { return usize(17); } else { unit };
+    amount / { copy }
+}
+fn main() -> unit {
+    let result = continue_after(usize(29), usize(6));
+    let zero_edge = continue_after(usize(29), usize(0));
+    result; zero_edge; unit
+}
