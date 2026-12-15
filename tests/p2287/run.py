@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 from cases import cases
 from repair import cases as repair_sources
+from return_conversion import cases as return_conversions
 from supplement import cases as supplemental_sources
 
 HERE = Path(__file__).resolve().parent
@@ -64,9 +65,21 @@ def main(compiler, observer, legacy_observer, host, sanitizer, output=None):
         run_cases(
             (*(case for case in all_cases if case[0] != "loop-add-control"),
              *((name, supplement[name], expected) for name, expected in SUPPLEMENT.items()),
-             *repair),
+             *repair, *return_conversions()),
             {}, compiler, observer, host, sanitizer, base,
         )
+
+        for name, trace in (("conversion-early-return", b""),
+                            ("conversion-normal-return", b"normal 65535\n")):
+            raw = base / name
+            code = instrument(
+                (raw / "emit.stdout").read_text(),
+                r"^(?P<indent> +)const size_t (?P<result>nl_binary_\d+) = [^;\n]+ \+ [^;\n]+;\n",
+                lambda m: f'printf("normal %zu\\n", {m["result"]});',
+            )
+            SUPPORT["native"](raw, raw / "source.pank", host, sanitizer,
+                              "normal-edge-trace", ("#include <stdio.h>\n" + code).encode(),
+                              trace)
 
         raw = base / "loop-add-control"
         raw.mkdir()

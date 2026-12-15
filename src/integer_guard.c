@@ -1053,24 +1053,24 @@ static bool expression_range(const NLCheckedFragment *f,
         return true;
     if (!refine(path, node, range))
         return false;
-    *range = nl_integer_value_range(type, value, *range);
-    if (value.scalar_known || depth >= NL_SEMANTIC_MAX_DEPTH ||
-        nl_integer_range_empty(*range))
-        return true;
-
     const NLIntegerOp op = range_operation(f, node, type);
     NLCheckedUsizeOperands operands;
-    if (op == NL_INTEGER_INVALID ||
-        !nl_checked_usize_operands(f, id, node, type_id, &operands))
-        return true;
-    NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs, calculated;
-    if (!expression_range(f, world, node->first_argument, type_id, type, refine,
-                          path, depth + 1, &lhs) ||
-        !expression_range(f, world, operands.left->next_argument, type_id, type,
-                          refine, path, depth + 1, &rhs))
-        return false;
-    if (nl_integer_range_result(type, op, lhs, rhs, &calculated))
-        *range = nl_integer_range_intersect(*range, calculated);
+    if (op != NL_INTEGER_INVALID && depth < NL_SEMANTIC_MAX_DEPTH &&
+        !nl_integer_range_empty(*range) &&
+        nl_checked_usize_operands(f, id, node, type_id, &operands)) {
+        NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs, calculated;
+        if (!expression_range(f, world, node->first_argument, type_id, type,
+                              refine, path, depth + 1, &lhs) ||
+            !expression_range(f, world, operands.left->next_argument, type_id,
+                              type, refine, path, depth + 1, &rhs))
+            return false;
+        if (nl_integer_range_result(type, op, lhs, rhs, &calculated))
+            *range = nl_integer_range_intersect(*range, calculated);
+    }
+    /* An actual can make the arithmetic exact during call replay even when
+     * that actual takes a Return before the conversion. Derive the normal
+     * operand bounds first, then use the exact result if it lies in them. */
+    *range = nl_integer_value_range(type, value, *range);
     return true;
 }
 
