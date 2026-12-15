@@ -198,13 +198,23 @@ static inline NLIntegerRange nl_integer_range_hull(NLIntegerRange a,
                             a.upper > b.upper ? a.upper : b.upper};
 }
 
+static inline NLIntegerRange nl_integer_type_range(const NLIntegerType *type)
+{
+    return (NLIntegerRange){0, nl_integer_mask(type)};
+}
+
 static inline NLIntegerRange nl_integer_value_range(const NLIntegerType *type,
-                                                    NLSemanticValueView value)
+                                                    NLSemanticValueView value,
+                                                    NLIntegerRange range)
 {
     if (!value.scalar_known)
-        return (NLIntegerRange){0, nl_integer_mask(type)};
+        return range;
     const uint64_t ordered = value.scalar_value ^ nl_integer_sign(type);
-    return (NLIntegerRange){ordered, ordered};
+    /* An exact call can supply a value that fails a prior assertion. The
+     * continuing edge still has to prove the operation from its own bounds. */
+    return ordered >= range.lower && ordered <= range.upper
+               ? (NLIntegerRange){ordered, ordered}
+               : range;
 }
 
 /* A signed quotient also needs the MIN / -1 pair excluded. Either of its

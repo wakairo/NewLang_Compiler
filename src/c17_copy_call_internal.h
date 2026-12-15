@@ -959,11 +959,14 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         const NLCheckedFragment *body = frame->function->body;
         if (!nl_integer_replay_unentered(f, id, body)) {
             if (nl_integer_bounded_arithmetic(op)) {
-                const NLIntegerRange lhs = nl_integer_replay_range(
-                    f, id, body, left, nl_integer_value_range(integer, a));
-                const NLIntegerRange rhs =
+                const NLIntegerRange domain = nl_integer_type_range(integer);
+                const NLIntegerRange lhs = nl_integer_value_range(
+                    integer, a,
+                    nl_integer_replay_range(f, id, body, left, domain));
+                const NLIntegerRange rhs = nl_integer_value_range(
+                    integer, b,
                     nl_integer_replay_range(f, id, body, operands.right,
-                                            nl_integer_value_range(integer, b));
+                                            domain));
                 if (!nl_integer_range_fits(integer, op, lhs, rhs))
                     return false;
             } else {

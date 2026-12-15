@@ -3966,10 +3966,11 @@ integer_precondition_on_path(const Check *check, const NLIntegerType *type,
      * relation. The loop quantity paths check and record that separately. */
     if (nl_integer_bounded_arithmetic(op) &&
         (type->kind != NL_TYPE_USIZE || !check->loop)) {
-        const NLIntegerRange lhs =
-            integer_range_on_path(check, left, nl_integer_value_range(type, a));
-        const NLIntegerRange rhs = integer_range_on_path(
-            check, right, nl_integer_value_range(type, b));
+        const NLIntegerRange domain = nl_integer_type_range(type);
+        const NLIntegerRange lhs = nl_integer_value_range(
+            type, a, integer_range_on_path(check, left, domain));
+        const NLIntegerRange rhs = nl_integer_value_range(
+            type, b, integer_range_on_path(check, right, domain));
         return nl_integer_range_fits(type, op, lhs, rhs);
     }
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
