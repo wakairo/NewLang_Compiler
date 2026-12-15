@@ -1,0 +1,14 @@
+fn calculate(x: u8) -> u8 {
+    let saved = x;
+    {
+        if (x <= u8(250)) { unit } else { return u8(0); };
+        unit
+    };
+    saved + u8(5)
+}
+
+fn main() -> unit {
+    let observed = calculate(u8(247));
+    observed;
+    unit
+}
