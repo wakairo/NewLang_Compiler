@@ -16,10 +16,12 @@ accepted = {
     "maximum": b"size=18446744073709551615 queue=9\n",
     "scalar-control": b"size=512\n",
     "no-overhead": b"size=496 queue=7\n",
+    # The frozen source guards an immutable Copy of payload itself.
+    "wrong-guard": b"size=512 queue=9\n",
 }
 refused = {
     "no-decision": 4, "wrong-binding": 4, "known-actual": 4,
-    "overflow-bound": 3, "wrong-guard": 3,
+    "overflow-bound": 3, "different-value-guard": 3,
 }
 
 
@@ -91,7 +93,7 @@ def verify(compiler, sources, raw):
             assert not any(r.stderr for r in (check, emit, existing, created))
             observed = work / "observed.c"
             output = accepted[name]
-            if name == "no-overhead":
+            if name in {"no-overhead", "wrong-guard"}:
                 size, queue = map(int, re.findall(rb"\d+", output))
                 observed.write_bytes(ordinary_observer(
                     emit.stdout, source.read_text(), 0, 0,

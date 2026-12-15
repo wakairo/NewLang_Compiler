@@ -6512,6 +6512,20 @@ static int compile_v0_to(const char *path, bool check_only,
          !nl_h_unchecked_machine_only(entry)))
         goto invalid_evidence;
 
+    const NLCheckedNodeId root = nl_checked_root(entry);
+    const NLCheckedNodeView *root_view = nl_checked_node_view(entry, root);
+    const NLCheckedFragment *entry_body = nl_checked_call_body(entry, root);
+    const bool needs_copy_emitter =
+        entry_body && nl_control_requires_copy_emitter(entry_body, 0);
+    if (needs_copy_emitter &&
+        (export_name || !root_view ||
+         root_view->type != nl_semantic_unit_type(context))) {
+        result = report_error(
+            "V1-BACKEND-UNSUPPORTED",
+            "checked control needs the ordinary unit entry emitter", path, 4);
+        goto cleanup;
+    }
+
     if (!nl_h_unchecked_machine_only(entry)) {
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and
@@ -6603,8 +6617,6 @@ static int compile_v0_to(const char *path, bool check_only,
         free(transport_c);
         goto cleanup;
     }
-    const NLCheckedNodeId root = nl_checked_root(entry);
-    const NLCheckedNodeView *root_view = nl_checked_node_view(entry, root);
     if (!export_name && root_view &&
         root_view->type == nl_semantic_core_type(context, NL_TYPE_USIZE)) {
         result = guarded_usize_emit(output, entry) && fflush(output) == 0
@@ -6623,7 +6635,7 @@ static int compile_v0_to(const char *path, bool check_only,
     CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
     const NLCheckedFragment *body =
         !program.u8_export && root_view && root_view->type == program.unit
-            ? nl_checked_call_body(entry, root)
+            ? entry_body
             : NULL;
     if (body) {
         NLOrdinaryControlProfile profile;
@@ -6649,7 +6661,7 @@ static int compile_v0_to(const char *path, bool check_only,
             goto invalid_evidence;
         /* The shared ordinary control and scoped Change profile owns the
          * decision. Quantity and other dedicated consumers are disjoint. */
-        if (ordinary_control)
+        if (ordinary_control || needs_copy_emitter)
             goto copy_call;
     }
     if (!export_name) {

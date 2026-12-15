@@ -108,6 +108,22 @@ static bool flat_operator(NLParser *parser)
            punct(parser, '*') || punct(parser, '/') || punct(parser, '%');
 }
 
+static unsigned char logical_operator(NLParser *parser)
+{
+    const unsigned char op = punct(parser, '&')   ? '&'
+                             : punct(parser, '|') ? '|'
+                                                  : 0;
+    if (!op || parser->token.span.end_byte >= nl_source_length(parser->source))
+        return 0;
+    const size_t end = parser->token.span.end_byte;
+    NLSourceView next;
+    return nl_source_view(parser->source, (NLSourceSpan){end, end + 1},
+                          &next) &&
+                   next.bytes[0] == op
+               ? op
+               : 0;
+}
+
 static void consume(NLParser *parser)
 {
     parser->have_token = false;
@@ -1644,6 +1660,7 @@ ordinary_name:
     }
     if (peek(parser) && expression_extension(parser) && !punct(parser, ';') &&
         !punct(parser, '=') && !flat_operator(parser) &&
+        !logical_operator(parser) &&
         !(parser->match_scrutinee && punct(parser, '{'))) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
              "P5-EXPRESSION-UNSUPPORTED", "expression extension outside P5");
@@ -1657,7 +1674,7 @@ done:
 /* Operands are ordinary expressions in their respective source positions.
  * The selected infix spelling still has one operator at each syntactic level.
  */
-static NLSyntaxNode *source_expression(NLParser *parser)
+static NLSyntaxNode *source_single_operator(NLParser *parser)
 {
     NLSyntaxNode *left = source_primary(parser);
     if (left == NULL || !flat_operator(parser))
@@ -1724,6 +1741,77 @@ static NLSyntaxNode *source_expression(NLParser *parser)
         result->view.data.equality.operator_span = operator_span;
     }
     return result;
+}
+
+static bool logical_term(NLParser *parser, const NLSyntaxNode *term)
+{
+    switch (term->view.kind) {
+    case NL_SYNTAX_USIZE_ADDITION:
+    case NL_SYNTAX_USIZE_SUBTRACTION:
+    case NL_SYNTAX_USIZE_MULTIPLICATION:
+    case NL_SYNTAX_USIZE_DIVISION:
+    case NL_SYNTAX_USIZE_REMAINDER:
+        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, term->view.span,
+             "LOGICAL-OPERAND-SYNTAX",
+             "a logical item must be a single comparison or a Bool primary");
+        return false;
+    default:
+        return true; /* CHECK authenticates the exact Bool type. */
+    }
+}
+
+static NLSyntaxNode *source_logical_chain(NLParser *parser, NLSyntaxNode *left,
+                                          unsigned char chain)
+{
+    const unsigned char op = logical_operator(parser);
+    if (!op)
+        return left;
+    const NLSourceSpan first = parser->token.span;
+    if (chain && op != chain) {
+        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, first, "LOGICAL-OPERATOR-MIX",
+             "use a Bool binding to combine && with ||");
+        return NULL;
+    }
+    if (!logical_term(parser, left) || !enter(parser))
+        return NULL;
+    consume(parser);
+    if (!expect_punct(parser, op, "LOGICAL-OPERATOR",
+                      "expected a logical operator")) {
+        --parser->depth;
+        return NULL;
+    }
+    NLSyntaxNode *right = source_single_operator(parser);
+    if (right && logical_term(parser, right))
+        right = source_logical_chain(parser, right, op);
+    else
+        right = NULL;
+    --parser->depth;
+    if (!right)
+        return NULL;
+
+    const NLSourceSpan operator_span = {first.start_byte, first.end_byte + 1};
+    const NLSourceSpan span = {left->view.span.start_byte,
+                               right->view.span.end_byte};
+    NLSyntaxNode *choice = node(parser, NL_SYNTAX_LOGICAL_IF, span);
+    NLSyntaxNode *evaluated = node(parser, NL_SYNTAX_BLOCK, right->view.span);
+    NLSyntaxNode *shorted = node(parser, NL_SYNTAX_BLOCK, operator_span);
+    NLSyntaxNode *decisive =
+        node(parser, NL_SYNTAX_SHORT_CIRCUIT_BOOL, operator_span);
+    if (!choice || !evaluated || !shorted || !decisive)
+        return NULL;
+    evaluated->view.data.block.tail = right;
+    shorted->view.data.block.tail = decisive;
+    choice->view.data.conditional.condition = left;
+    choice->view.data.conditional.then_block = op == '&' ? evaluated : shorted;
+    choice->view.data.conditional.else_block = op == '&' ? shorted : evaluated;
+    choice->view.data.conditional.logical_operator = operator_span;
+    return choice;
+}
+
+static NLSyntaxNode *source_expression(NLParser *parser)
+{
+    NLSyntaxNode *left = source_single_operator(parser);
+    return left ? source_logical_chain(parser, left, 0) : NULL;
 }
 
 static NLSyntaxNode *source_binding(NLParser *parser)

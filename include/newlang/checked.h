@@ -81,7 +81,12 @@ typedef enum {
     NL_CHECKED_USIZE_COMPARISON,
     NL_CHECKED_U16_LITERAL, /* exact fixed-width §6 scalar */
     NL_CHECKED_INTEGER_LITERAL,
-    NL_CHECKED_INTEGER_BINARY
+    NL_CHECKED_INTEGER_BINARY,
+    /* §8.4 check mode. The initializer is the evaluated Bool; normal
+     * completion yields unit. This is neither Return nor an authority grant. */
+    NL_CHECKED_ASSERT,
+    /* Decisive Bool synthesized only in a logical IF's skipped arm. */
+    NL_CHECKED_SHORT_CIRCUIT_BOOL
 } NLCheckedKind;
 typedef enum {
     NL_VALUE_USE_NONE,

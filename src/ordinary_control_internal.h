@@ -12,8 +12,33 @@
 
 typedef struct {
     bool selection, predicate_call, scalar_operation, integer_expression,
-        product_value, result_value, scoped_write, dedicated;
+        product_value, result_value, scoped_write, assertion, dedicated;
 } NLOrdinaryControlProfile;
+
+/* Inspect the whole owned input before selecting a specialized emitter. The
+ * ordinary Copy emitter consumes the assertion and logical IF forms. */
+static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
+                                                    size_t depth)
+{
+    if (!f || depth >= NL_SEMANTIC_MAX_DEPTH)
+        return true;
+    for (size_t i = 0; i < f->count; ++i)
+        if (f->nodes[i].kind == NL_CHECKED_ASSERT ||
+            f->nodes[i].kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)
+            return true;
+    for (size_t i = 0; i < f->arm_count; ++i)
+        if (nl_control_requires_copy_emitter(f->arms[i].artifact, depth + 1))
+            return true;
+    for (size_t i = 0; i < f->body_count; ++i)
+        if (nl_control_requires_copy_emitter(f->bodies[i], depth + 1))
+            return true;
+    for (size_t i = 0; i < 2; ++i)
+        if (f->custody_continuations[i] &&
+            nl_control_requires_copy_emitter(f->custody_continuations[i],
+                                             depth + 1))
+            return true;
+    return false;
+}
 
 /* Describe the producer's operation. Its source owner, activation and
  * operand still need the existing conversion gate. */
@@ -51,6 +76,7 @@ static inline NLCheckStatus nl_control_profile_tree(
         const bool result_match = matched && !node->borrowed_match &&
                                   nl_ordinary_result_type(world, matched->type);
         profile->selection |= node->kind == NL_CHECKED_IF;
+        profile->assertion |= node->kind == NL_CHECKED_ASSERT;
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->integer_expression |=
             node->kind == NL_CHECKED_INTEGER_LITERAL ||
@@ -73,7 +99,8 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->kind == NL_CHECKED_ADDR_FROM_PTR ||
             node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
             (node->kind == NL_CHECKED_NUMERIC_CONVERSION &&
-             !nl_ordinary_byte_producer(world, node));
+             !nl_ordinary_byte_producer(world, node) &&
+             !nl_proven_u8_narrowing(f, world, node));
     }
     for (size_t i = 0; i < f->arm_count; ++i) {
         const NLCheckStatus status =
@@ -121,8 +148,9 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
-    return !p.dedicated && (p.selection || p.predicate_call || p.result_value ||
-                            p.scoped_write || p.integer_expression);
+    return !p.dedicated &&
+           (p.selection || p.predicate_call || p.result_value ||
+            p.scoped_write || p.integer_expression || p.assertion);
 }
 
 #endif

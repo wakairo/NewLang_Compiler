@@ -1,6 +1,6 @@
 #ifndef NEWLANG_DIVISION_USIZE_INTERNAL_H
 #define NEWLANG_DIVISION_USIZE_INTERNAL_H
-#include "semantic_internal.h"
+#include "integer_guard_internal.h"
 
 /* Existing per-parent body-call bound, shared by CHECK and C17. */
 enum {
@@ -43,20 +43,6 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *,
 bool nl_usize_division_operands(const NLCheckedFragment *,
                                 const NLSemanticContext *, const NLSyntaxNode *,
                                 NLCheckedNodeId, NLCheckedNodeId);
-/* An ordinary nonzero edge qualifies the comparison's evaluated value. */
-typedef struct {
-    const NLCheckedFragment *owner;
-    NLCheckedNodeId conditional, continuation_block;
-    size_t arm;
-    NLValueId values[2];
-} NLUsizeNonzeroGuard;
-bool nl_usize_nonzero_guard(const NLCheckedFragment *,
-                            const NLSemanticContext *, NLCheckedNodeId,
-                            NLUsizeNonzeroGuard *);
-bool nl_usize_nonzero_operand(const NLCheckedFragment *,
-                              const NLSemanticContext *,
-                              const NLCheckedNodeView *,
-                              const NLUsizeNonzeroGuard *);
 bool nl_ordinary_division_operands(const NLCheckedFragment *,
                                    const NLSemanticContext *,
                                    const NLSyntaxNode *, NLCheckedNodeId,
@@ -64,7 +50,7 @@ bool nl_ordinary_division_operands(const NLCheckedFragment *,
 NLCheckStatus nl_ordinary_division_capture(NLCheckedFragment *, NLCheckedNodeId,
                                            const NLSyntaxNode *,
                                            const NLSemanticContext *,
-                                           const NLUsizeNonzeroGuard *);
+                                           const NLIntegerGuard *);
 bool nl_usize_remainder_operands(const NLCheckedFragment *,
                                  const NLSemanticContext *,
                                  const NLSyntaxNode *, NLCheckedNodeId,

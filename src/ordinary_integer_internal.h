@@ -147,6 +147,60 @@ static inline bool nl_integer_comparison(NLIntegerOp op)
     return op >= NL_INTEGER_EQ && op <= NL_INTEGER_GE;
 }
 
+static inline bool nl_integer_divrem(NLIntegerOp op)
+{
+    return op == NL_INTEGER_DIV || op == NL_INTEGER_REM;
+}
+
+static inline bool nl_integer_arithmetic(NLIntegerOp op)
+{
+    return op >= NL_INTEGER_ADD && op <= NL_INTEGER_REM;
+}
+
+static inline bool nl_integer_operand_bits_fit(const NLIntegerType *type,
+                                               NLSemanticValueView v)
+{
+    return nl_integer_representation(type) &&
+           v.scalar_value <= nl_integer_mask(type) &&
+           (v.scalar_known || !v.scalar_value);
+}
+
+typedef struct {
+    size_t value; /* exact bits of the included endpoint */
+    bool lower;
+} NLIntegerBound;
+
+/* The type supplies both endpoints of the mathematical interval. Adding a
+ * known integer tightens just one of them for the other operand. */
+static inline bool nl_integer_addend_bound(const NLIntegerType *type,
+                                           NLSemanticValueView addend,
+                                           NLIntegerBound *bound)
+{
+    if (!nl_integer_operand_bits_fit(type, addend) || !addend.scalar_known ||
+        type->family == NL_INTEGER_MODULAR)
+        return false;
+    const uint64_t sign = nl_integer_sign(type), mask = nl_integer_mask(type);
+    const uint64_t bits = addend.scalar_value;
+    const bool negative = (bits & sign) != 0;
+    const uint64_t endpoint =
+        negative ? (UINT64_C(0) - bits) & mask : mask - bits;
+    *bound = (NLIntegerBound){(size_t)(endpoint ^ sign), negative};
+    return true;
+}
+
+/* A signed quotient also needs the MIN / -1 pair excluded. Either of its
+ * operands can rule it out. The same pair is defined for remainder. */
+static inline bool nl_integer_needs_quotient_guard(const NLIntegerType *type,
+                                                   NLIntegerOp op,
+                                                   NLSemanticValueView lhs,
+                                                   NLSemanticValueView rhs)
+{
+    const uint64_t sign = nl_integer_sign(type);
+    return op == NL_INTEGER_DIV && sign &&
+           (!lhs.scalar_known || lhs.scalar_value == sign) &&
+           (!rhs.scalar_known || rhs.scalar_value == nl_integer_mask(type));
+}
+
 typedef enum {
     NL_INTEGER_PROVEN,
     NL_INTEGER_UNPROVEN,
@@ -154,6 +208,25 @@ typedef enum {
     NL_INTEGER_OUT_OF_RANGE,
     NL_INTEGER_ZERO_DIVISOR
 } NLIntegerEvaluation;
+
+/* Exact actuals may describe an impossible normal edge. On that edge the
+ * guard still has to rule out the offending value and the result stays Unknown.
+ */
+static inline bool nl_integer_divrem_can_use_guard(const NLIntegerType *type,
+                                                   NLIntegerOp op,
+                                                   NLIntegerEvaluation result,
+                                                   NLSemanticValueView lhs,
+                                                   NLSemanticValueView rhs)
+{
+    if (!nl_integer_divrem(op))
+        return false;
+    if (result == NL_INTEGER_UNPROVEN || result == NL_INTEGER_ZERO_DIVISOR)
+        return true;
+    const uint64_t sign = nl_integer_sign(type);
+    return result == NL_INTEGER_OUT_OF_RANGE && op == NL_INTEGER_DIV && sign &&
+           lhs.scalar_known && rhs.scalar_known && lhs.scalar_value == sign &&
+           rhs.scalar_value == nl_integer_mask(type);
+}
 
 /* Use unsigned intermediates even when computing a signed result. Both
  * CHECK and the ordinary C emitter's validation replay this calculation. */
@@ -170,8 +243,8 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
         return NL_INTEGER_FORBIDDEN;
     const uint64_t mask = nl_integer_mask(type), sign = nl_integer_sign(type);
     const uint64_t a = lhs.scalar_value, b = rhs.scalar_value;
-    if (a > mask || b > mask || (!lhs.scalar_known && a) ||
-        (!rhs.scalar_known && b))
+    if (!nl_integer_operand_bits_fit(type, lhs) ||
+        !nl_integer_operand_bits_fit(type, rhs))
         return NL_INTEGER_OUT_OF_RANGE;
     *known = lhs.scalar_known && rhs.scalar_known;
     *bits = 0;
