@@ -65,7 +65,7 @@ typedef struct NLUsizeAdditionProof {
     bool guarded;
     bool numerator_known, result_known;
     bool ordinary_division, divisor_known;
-    NLUsizeGuard nonzero;
+    NLIntegerGuard nonzero;
     const NLCheckedFragment *guard_parent;
     NLCheckedNodeId conditional;
     size_t function, limit, step;
@@ -128,7 +128,7 @@ static void destroy(NLCheckedFragment *f)
 static NLCheckStatus
 capture_arithmetic(NLCheckedFragment *f, NLCheckedNodeId id,
                    const NLSyntaxNode *syntax, const NLSemanticContext *working,
-                   bool ordinary, const NLUsizeGuard *nonzero)
+                   bool ordinary, const NLIntegerGuard *nonzero)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(f, id);
     const NLSyntaxView *s = nl_syntax_node_view(syntax);
@@ -223,7 +223,7 @@ NLCheckStatus nl_ordinary_division_capture(NLCheckedFragment *f,
                                            NLCheckedNodeId id,
                                            const NLSyntaxNode *syntax,
                                            const NLSemanticContext *working,
-                                           const NLUsizeGuard *nonzero)
+                                           const NLIntegerGuard *nonzero)
 {
     return capture_arithmetic(f, id, syntax, working, true, nonzero);
 }
@@ -437,221 +437,16 @@ static bool unguarded_receipt(const NLCheckedFragment *f,
            p->context == f->context && p->issued.origin == f;
 }
 
-static bool contains_span(NLSourceSpan parent, NLSourceSpan child)
-{
-    return parent.start_byte <= child.start_byte &&
-           child.end_byte <= parent.end_byte;
-}
-
-/* Authenticate the exact retained arm before crossing a control edge during
- * replay. A Result MATCH has no IF test or synthetic normal edge. */
-static const NLCheckedFragment *
-arithmetic_arm_parent(const NLCheckedFragment *arm, NLCheckedNodeId *site,
-                      size_t *index)
-{
-    const NLCheckedFragment *parent = arm->if_parent;
-    if (parent) {
-        *site = arm->if_parent_node;
-        *index = arm->if_arm_index;
-        return nl_checked_if_arm(parent, *site, *index) == arm ? parent : NULL;
-    }
-    parent = arm->result_match_parent;
-    if (!parent)
-        return NULL;
-    *site = arm->result_match_node;
-    *index = arm->result_match_arm_index;
-    const NLCheckedNodeView *match = nl_checked_node_view(parent, *site);
-    const NLCheckedNodeView *input =
-        match ? nl_checked_node_view(parent, match->initializer) : NULL;
-    return match && match->kind == NL_CHECKED_MATCH && !match->borrowed_match &&
-                   match->item_count == 2 && *index < match->item_count &&
-                   input &&
-                   nl_ordinary_result_type(parent->context, input->type) &&
-                   nl_checked_match_arm(parent, *site, *index) == arm
-               ? parent
-               : NULL;
-}
-
-/* An immutable Copy has a fresh package but keeps the evaluated value.
- * Qualify each result ID by the actual ancestor prefix before following its
- * checked identifier. A sibling arm can reuse the same numeric IDs. */
-static NLValueId scalar_copy_origin(const NLCheckedFragment **owner,
-                                    const NLSemanticContext *c, NLValueId value,
-                                    NLTypeId type)
-{
-    const NLCheckedFragment *f = *owner;
-    if (!quantity(c, value, type))
-        return 0;
-    for (size_t depth = 0; value && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        const NLCheckedFragment *parent =
-            f->if_parent ? f->if_parent : f->result_match_parent;
-        if (parent && value <= f->branch_value_prefix) {
-            f = parent;
-            continue;
-        }
-        const NLCheckedNodeView *copy = NULL;
-        for (size_t i = 0; i < f->count; ++i) {
-            const NLCheckedNodeView *n = &f->nodes[i];
-            if (n->kind == NL_CHECKED_IDENTIFIER && n->type == type &&
-                n->value_use == NL_VALUE_COPIED && n->result_count == 1 &&
-                n->results[0].value == value) {
-                copy = n;
-                break;
-            }
-        }
-        if (!copy) {
-            *owner = f;
-            return value;
-        }
-        if (!copy->copied_from || copy->copied_from >= value)
-            return 0;
-        const NLSemanticValueView v = c->values[value - 1];
-        if (!arithmetic_fact(c, copy->copied_from, type, v.scalar_known,
-                             v.scalar_value))
-            return 0;
-        value = copy->copied_from;
-    }
-    return 0;
-}
-
-static const NLCheckedField *field_read_version(const NLCheckedFragment *f,
-                                                NLValueId value)
-{
-    for (size_t i = 0; i < f->count; ++i) {
-        const NLCheckedNodeView *n = &f->nodes[i];
-        if (n->kind == NL_CHECKED_FIELD_READ &&
-            n->value_use == NL_VALUE_COPIED && n->result_count == 1 &&
-            n->results[0].value == value && n->field.present &&
-            n->field.dependency_compatible &&
-            n->field.access == NL_ACCESS_READ && n->field.child_fact)
-            return &n->field;
-    }
-    return NULL;
-}
-
-static bool same_usize_value(const NLCheckedFragment *f,
-                             const NLSemanticContext *c, NLValueId value,
-                             const NLUsizeGuard *guard,
-                             const NLValueId candidates[2])
-{
-    const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
-    const NLValueId original = scalar_copy_origin(&f, c, value, type);
-    if (!original)
-        return false;
-    const NLCheckedNodeView *site =
-        nl_checked_node_view(guard->owner, guard->conditional);
-    const bool assertion = site && site->kind == NL_CHECKED_ASSERT;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedFragment *owner = guard->owner;
-        const NLValueId compared =
-            scalar_copy_origin(&owner, c, candidates[i], type);
-        if (!compared)
-            continue;
-        if (f == owner && original == compared)
-            return true;
-        if (!assertion)
-            continue;
-        /* Two reads of a fixed field denote the same observation only at
-         * the same child version. A re-read after a Change needs new proof.
-         * A Copy of the original snapshot keeps its own evaluated value. */
-        const NLCheckedField *a = field_read_version(f, original);
-        const NLCheckedField *b = field_read_version(owner, compared);
-        if (a && b && a->parent == b->parent && a->child == b->child &&
-            a->parent_incarnation == b->parent_incarnation &&
-            a->child_incarnation == b->child_incarnation &&
-            a->child_fact == b->child_fact && a->old_value == b->old_value)
-            return true;
-    }
-    return false;
-}
-
-/* The enclosing sealed walk supplies the actual operation and world. Only a
- * direct, earlier item of this block can guard a later item or its tail. */
-static bool follows_guard_item(const NLCheckedFragment *f,
-                               NLCheckedNodeId block_id, NLCheckedNodeId guard,
-                               NLCheckedNodeId site)
-{
-    const NLCheckedNodeView *block = nl_checked_node_view(f, block_id);
-    const NLCheckedNodeView *use = nl_checked_node_view(f, site);
-    if (!block || block->kind != NL_CHECKED_BLOCK || !use ||
-        !contains_span(block->span, use->span))
-        return false;
-    bool after = false;
-    NLCheckedNodeId item = block->first_item;
-    for (size_t i = 0; item && i < block->item_count; ++i) {
-        const NLCheckedNodeView *n = nl_checked_node_view(f, item);
-        if (!n || (n->next_item && n->next_item <= item))
-            return false;
-        if (after && contains_span(n->span, use->span))
-            return true;
-        if ((n->kind == NL_CHECKED_STATEMENT ||
-             n->kind == NL_CHECKED_BINDING) &&
-            n->initializer == guard)
-            after = true;
-        item = n->next_item;
-    }
-    const NLCheckedNodeView *tail = nl_checked_node_view(f, block->tail);
-    return after && tail && contains_span(tail->span, use->span);
-}
-
-/* Follow canonical IF ancestry or the normal continuation of a checked
- * assertion or single-normal-arm IF. */
 static bool nonzero_dominates(const NLCheckedFragment *f,
                               const NLUsizeAdditionProof *p,
                               const NLSemanticContext *world,
                               const NLCheckedFragment *body)
 {
-    const NLUsizeGuard *g = &p->nonzero;
-    const NLCheckedNodeView *choice =
-        nl_checked_node_view(g->owner, g->conditional);
-    NLUsizeGuard issued;
-    if (!choice || !nl_usize_guard(g->owner, world, g->conditional, &issued) ||
-        issued.arm != g->arm || issued.nonzero[0] != g->nonzero[0] ||
-        issued.nonzero[1] != g->nonzero[1] ||
-        !same_usize_value(f, world, p->issued.values[1], g, g->nonzero))
-        return false;
-    const NLCheckedFragment *edge = f;
-    NLCheckedNodeId site = p->issued.node;
-    size_t arm_at_site = 2;
-    for (size_t depth = 0; edge != g->owner; ++depth) {
-        if (depth >= NL_SEMANTIC_MAX_DEPTH || edge == body)
-            return false;
-        edge = arithmetic_arm_parent(edge, &site, &arm_at_site);
-        if (!edge)
-            return false;
-    }
-    if (choice->kind == NL_CHECKED_ASSERT)
-        return follows_guard_item(edge, g->continuation_block, g->conditional,
-                                  site);
-    if (!g->continuation_block) {
-        if (site == g->conditional && arm_at_site == g->arm)
-            return true;
-        /* The checker also retains the sole-normal replay in the owner.
-         * It is the same source arm and does not become a second edge. */
-        const NLCheckedNodeView *replay =
-            nl_checked_node_view(edge, choice->tail);
-        const NLCheckedFragment *normal =
-            nl_checked_if_arm(edge, g->conditional, g->arm);
-        const NLCheckedNodeView *root =
-            normal ? nl_checked_node_view(normal, normal->root) : NULL;
-        return choice->normal_arms == 1 && root && !root->terminates &&
-               replay && replay->kind == NL_CHECKED_BLOCK &&
-               span_equal(root->span, replay->span) &&
-               contains_span(replay->span, p->issued.span);
-    }
-    const NLCheckedFragment *normal =
-        nl_checked_if_arm(edge, g->conditional, g->arm);
-    const NLCheckedFragment *other =
-        nl_checked_if_arm(edge, g->conditional, 1 - g->arm);
-    const NLCheckedNodeView *live =
-        normal ? nl_checked_node_view(normal, normal->root) : NULL;
-    const NLCheckedNodeView *ended =
-        other ? nl_checked_node_view(other, other->root) : NULL;
-    return choice->normal_arms == 1 && live && !live->terminates && ended &&
-           ended->terminates &&
-           nl_control_exits_only_return(other->exits, body->function_target) &&
-           follows_guard_item(edge, g->continuation_block, g->conditional,
-                              site);
+    const NLIntegerGuard *guard = &p->nonzero;
+    const NLCheckedNodeView *divisor =
+        nl_checked_node_view(f, p->issued.operands[1]);
+    return nl_integer_guard_dominates(guard, f, p->issued.node, body) &&
+           nl_integer_guard_excludes(guard, f, world, divisor, 0);
 }
 
 static bool division_observation(const NLUsizeAdditionProof *p,
@@ -842,7 +637,7 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *f,
     for (size_t depth = 0; edge != body; ++depth) {
         if (depth >= NL_SEMANTIC_MAX_DEPTH)
             return false;
-        edge = arithmetic_arm_parent(edge, &site, &index);
+        edge = nl_integer_guard_parent(edge, &site, &index);
         if (!edge)
             return false;
     }
@@ -853,7 +648,7 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *f,
          ++depth) {
         if (depth >= NL_SEMANTIC_MAX_DEPTH)
             return false;
-        body = arithmetic_arm_parent(body, &site, &index);
+        body = nl_integer_guard_parent(body, &site, &index);
         if (!body)
             return false;
     }
@@ -1034,18 +829,7 @@ bool nl_checked_usize_remainder_valid(const NLCheckedFragment *f,
  * bound is not a numeric answer and never enters the public Known views. */
 static bool quantity(const NLSemanticContext *c, NLValueId id, NLTypeId type)
 {
-    NLSemanticValueView v;
-    return nl_semantic_value_view(c, id, &v) && v.type == type &&
-           (v.scalar_known || v.scalar_value == 0) &&
-           v.dependencies == NL_DEPENDENCY_FREE && !v.value_dependency_count &&
-           !v.domain && !v.reference.place && !v.reference.incarnation &&
-           !v.reference.scope &&
-           v.reference.provenance == NL_PROVENANCE_UNKNOWN &&
-           !v.reference.readable && !v.reference.writable &&
-           !v.reference.occurrence_dependency && !v.reference_count &&
-           !v.slot_place && !v.allocation_region && !v.occupancy.region &&
-           !v.occupancy.start && !v.occupancy.length && !v.aggregate_owner &&
-           !v.field_count && !v.sum_owner && !v.sum_payload && !v.variant;
+    return nl_guard_scalar_value(c, id, type, NULL);
 }
 static const NLFunctionEntry *
 quantity_source_function(const NLSemanticContext *c, size_t id, size_t count,
@@ -1828,149 +1612,6 @@ static bool division_operands(const NLCheckedFragment *f,
            literal(f, c, y, b, &number);
 }
 
-/* Recover the comparison behind an immutable Bool Copy or a grouping block.
- * A Bool received from a call or joined across branches has no such producer
- * in this lexical graph. */
-static NLCheckedNodeId assertion_comparison(const NLCheckedFragment **owner,
-                                            const NLSemanticContext *c,
-                                            NLCheckedNodeId condition)
-{
-    const NLCheckedFragment *f = *owner;
-    const NLCheckedNodeView *n = nl_checked_node_view(f, condition);
-    const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_BOOL);
-    if (!n || n->type != type || n->result_count != 1 ||
-        n->results[0].type != type)
-        return 0;
-    const NLValueId value =
-        scalar_copy_origin(owner, c, n->results[0].value, type);
-    if (!value)
-        return 0;
-    for (NLCheckedNodeId i = 1; i <= (*owner)->count; ++i) {
-        const NLCheckedNodeView *test = nl_checked_node_view(*owner, i);
-        if ((nl_checked_usize_comparison_kind(test->kind) ||
-             test->kind == NL_CHECKED_INTEGER_BINARY) &&
-            test->result_count == 1 && test->results[0].value == value)
-            return i;
-    }
-    return 0;
-}
-
-/* A known bound may have been forwarded through a Copy. The checked unsigned
- * comparison determines the nonzero edge. An assert has only its true
- * continuation. Equality can qualify either operand in the false IF arm. */
-bool nl_usize_guard(const NLCheckedFragment *f, const NLSemanticContext *c,
-                    NLCheckedNodeId site, NLUsizeGuard *out)
-{
-    const NLCheckedNodeView *choice = nl_checked_node_view(f, site);
-    if (!choice ||
-        (choice->kind != NL_CHECKED_IF && choice->kind != NL_CHECKED_ASSERT))
-        return false;
-    const bool assertion = choice->kind == NL_CHECKED_ASSERT;
-    const NLCheckedFragment *comparison = f;
-    if (assertion &&
-        (!token(f->source, choice->name, "assert") ||
-         choice->type != nl_semantic_unit_type(c) || choice->result_count ||
-         choice->terminates || choice->initializer >= site))
-        return false;
-    const NLCheckedNodeId condition =
-        assertion ? assertion_comparison(&comparison, c, choice->initializer)
-                  : choice->initializer;
-    const NLCheckedNodeView *test = nl_checked_node_view(comparison, condition);
-    if (!test)
-        return false;
-    const NLScalarComparison op =
-        test->kind == NL_CHECKED_INTEGER_BINARY
-            ? nl_comparison_read(comparison->source, test->name)
-            : nl_checked_usize_comparison(comparison->source, test);
-    const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
-    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
-    NLCheckedUsizeOperands x;
-    if (!nl_checked_usize_operands(comparison, condition, test, type, &x))
-        return false;
-    NLSemanticValueView a, b, result;
-    if (x.left->result_count != 1 || x.right->result_count != 1 ||
-        x.left->results[0].type != type || x.right->results[0].type != type ||
-        test->result_count != 1 || test->results[0].type != boolean ||
-        !quantity(c, x.left->results[0].value, type) ||
-        !quantity(c, x.right->results[0].value, type) ||
-        !nl_semantic_value_view(c, x.left->results[0].value, &a) ||
-        !nl_semantic_value_view(c, x.right->results[0].value, &b) ||
-        !nl_semantic_value_view(c, test->results[0].value, &result) ||
-        result.type != boolean ||
-        !nl_checked_comparison_result(op, test, x, boolean, &a, &b, &result))
-        return false;
-    bool left = b.scalar_known && !b.scalar_value;
-    bool right = a.scalar_known && !a.scalar_value;
-    size_t nonzero_arm;
-    switch (op) {
-    case NL_COMPARE_EQUAL:
-        nonzero_arm = 1;
-        break;
-    case NL_COMPARE_UNEQUAL:
-        nonzero_arm = 0;
-        break;
-    /* For unsigned values, x > 0 and !(x <= 0) prove x != 0. */
-    case NL_COMPARE_GREATER:
-    case NL_COMPARE_LESS_EQUAL:
-        right = false;
-        nonzero_arm = op == NL_COMPARE_GREATER ? 0 : 1;
-        break;
-    /* The same implication holds for 0 < x and !(0 >= x). */
-    case NL_COMPARE_LESS:
-    case NL_COMPARE_GREATER_EQUAL:
-        left = false;
-        nonzero_arm = op == NL_COMPARE_LESS ? 0 : 1;
-        break;
-    default:
-        return false;
-    }
-    NLUsizeGuard guard = {
-        .owner = f, .conditional = site, .arm = assertion ? 0 : nonzero_arm};
-    if (!assertion || nonzero_arm == 0) {
-        guard.nonzero[0] = left ? x.left->results[0].value : 0;
-        guard.nonzero[1] = right ? x.right->results[0].value : 0;
-    }
-    if (assertion) {
-        if (b.scalar_known &&
-            ((op == NL_COMPARE_LESS && b.scalar_value <= UINT8_MAX + 1u) ||
-             ((op == NL_COMPARE_LESS_EQUAL || op == NL_COMPARE_EQUAL) &&
-              b.scalar_value <= UINT8_MAX)))
-            guard.fits_u8[0] = x.left->results[0].value;
-        if (a.scalar_known &&
-            ((op == NL_COMPARE_GREATER && a.scalar_value <= UINT8_MAX + 1u) ||
-             ((op == NL_COMPARE_GREATER_EQUAL || op == NL_COMPARE_EQUAL) &&
-              a.scalar_value <= UINT8_MAX)))
-            guard.fits_u8[1] = x.right->results[0].value;
-    }
-    if (!guard.nonzero[0] && !guard.nonzero[1] && !guard.fits_u8[0] &&
-        !guard.fits_u8[1])
-        return false;
-    *out = guard;
-    return true;
-}
-
-bool nl_usize_nonzero_operand(const NLCheckedFragment *f,
-                              const NLSemanticContext *c,
-                              const NLCheckedNodeView *node,
-                              const NLUsizeGuard *guard)
-{
-    return node->result_count == 1 &&
-           (guard->nonzero[0] || guard->nonzero[1]) &&
-           same_usize_value(f, c, node->results[0].value, guard,
-                            guard->nonzero);
-}
-
-bool nl_usize_guarded_u8_operand(const NLCheckedFragment *f,
-                                 const NLSemanticContext *c,
-                                 const NLCheckedNodeView *node,
-                                 const NLUsizeGuard *guard)
-{
-    return node->result_count == 1 &&
-           (guard->fits_u8[0] || guard->fits_u8[1]) &&
-           same_usize_value(f, c, node->results[0].value, guard,
-                            guard->fits_u8);
-}
-
 bool nl_asserted_u8_conversion(const NLCheckedFragment *f,
                                const NLSemanticContext *c,
                                const NLCheckedNodeView *node)
@@ -2001,40 +1642,7 @@ bool nl_asserted_u8_conversion_valid(const NLCheckedFragment *f,
         return false;
     const NLCheckedNodeView *arg =
         nl_checked_node_view(f, conversion->first_argument);
-    /* Re-derive the fact from an earlier assertion in the checked block, or
-     * earlier in an ancestor's block before entering the actual arm. */
-    const NLCheckedFragment *edge = f;
-    NLCheckedNodeId site = id;
-    size_t arm;
-    for (size_t depth = 0; edge && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        const NLCheckedNodeView *use = nl_checked_node_view(edge, site);
-        for (NLCheckedNodeId b = 1; use && b <= edge->count; ++b) {
-            const NLCheckedNodeView *block = nl_checked_node_view(edge, b);
-            if (block->kind != NL_CHECKED_BLOCK ||
-                !contains_span(block->span, use->span))
-                continue;
-            NLCheckedNodeId item = block->first_item;
-            for (size_t i = 0; item && i < block->item_count; ++i) {
-                const NLCheckedNodeView *n = nl_checked_node_view(edge, item);
-                if (!n || (n->next_item && n->next_item <= item) ||
-                    n->span.start_byte >= use->span.start_byte)
-                    break;
-                const NLCheckedNodeView *init =
-                    nl_checked_node_view(edge, n->initializer);
-                NLUsizeGuard guard;
-                if ((n->kind == NL_CHECKED_STATEMENT ||
-                     n->kind == NL_CHECKED_BINDING) &&
-                    init && init->kind == NL_CHECKED_ASSERT &&
-                    follows_guard_item(edge, b, n->initializer, site) &&
-                    nl_usize_guard(edge, c, n->initializer, &guard) &&
-                    nl_usize_guarded_u8_operand(f, c, arg, &guard))
-                    return true;
-                item = n->next_item;
-            }
-        }
-        edge = arithmetic_arm_parent(edge, &site, &arm);
-    }
-    return false;
+    return nl_integer_replay_upper(f, id, arg, UINT8_MAX);
 }
 
 bool nl_usize_division_operands(const NLCheckedFragment *f,

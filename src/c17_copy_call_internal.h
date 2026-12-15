@@ -940,9 +940,27 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         !copy_call_expression(plan, frame, left->next_argument, depth + 1) ||
         !copy_call_scalar_value(f, left, &a) ||
         !copy_call_scalar_value(f, operands.right, &b) ||
-        !copy_call_scalar_value(f, node, &result) ||
-        nl_integer_eval(integer, op, a, b, &known, &bits) != NL_INTEGER_PROVEN)
+        !copy_call_scalar_value(f, node, &result))
         return false;
+    const NLIntegerEvaluation evaluation =
+        nl_integer_eval(integer, op, a, b, &known, &bits);
+    if (evaluation != NL_INTEGER_PROVEN) {
+        if (!frame->function ||
+            !nl_integer_divrem_can_use_guard(integer, op, evaluation, a, b))
+            return false;
+        const NLCheckedFragment *body = frame->function->body;
+        if ((!b.scalar_known || !b.scalar_value) &&
+            !nl_integer_replay_excludes(f, id, body, operands.right, 0))
+            return false;
+        if (nl_integer_needs_quotient_guard(integer, op, a, b) &&
+            !nl_integer_replay_excludes(f, id, body, left,
+                                        (size_t)nl_integer_sign(integer)) &&
+            !nl_integer_replay_excludes(f, id, body, operands.right,
+                                        (size_t)nl_integer_mask(integer)))
+            return false;
+        known = false;
+        bits = 0;
+    }
     return node->has_scalar_result && node->scalar_result.type == node->type &&
            result.scalar_known == known && result.scalar_value == bits &&
            node->scalar_result.known == known &&

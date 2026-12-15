@@ -68,10 +68,10 @@ typedef struct {
     NLValueId selected;
 } OwnerChoice;
 
-typedef struct UsizeGuardPath {
-    NLUsizeGuard guard;
-    struct UsizeGuardPath *outer;
-} UsizeGuardPath;
+typedef struct IntegerGuardPath {
+    NLIntegerGuard guard;
+    struct IntegerGuardPath *outer;
+} IntegerGuardPath;
 
 typedef struct Check {
     NLCheckedFragment *origin_root, *origin_invocation;
@@ -82,10 +82,10 @@ typedef struct Check {
     NLCheckedFragment *artifact;
     const NLSource *source;
     const NLSemanticContext *guard_entry; /* synchronous actual IF prefix */
-    UsizeGuardPath
-        *usize_guard_path; /* borrowed through the current lexical walk */
-    const NLSyntaxView *usize_guard_item;
-    NLUsizeGuard *normal_usize_guard; /* current block item's output */
+    IntegerGuardPath
+        *integer_guard_path; /* borrowed through the current lexical walk */
+    const NLSyntaxView *integer_guard_item;
+    NLIntegerGuard *normal_integer_guard; /* current block item's output */
     OwnerChoice *owner_choice;
     size_t depth;
     size_t binding_floor, namespace_floor;
@@ -2701,9 +2701,10 @@ static bool unshadowed_call_name(Check *, NLSourceSpan);
 
 static bool has_asserted_u8_bound(const Check *check)
 {
-    for (const UsizeGuardPath *path = check->usize_guard_path; path;
+    for (const IntegerGuardPath *path = check->integer_guard_path; path;
          path = path->outer)
-        if (path->guard.fits_u8[0] || path->guard.fits_u8[1])
+        if (nl_integer_guard_upper(&path->guard, check->artifact,
+                                   check->context, NULL, UINT8_MAX))
             return true;
     return false;
 }
@@ -2716,10 +2717,11 @@ static NLCheckedNodeId asserted_u8_conversion(Check *check,
         view(check, arg)->type !=
             nl_semantic_core_type(check->context, NL_TYPE_USIZE))
         return 0;
-    for (const UsizeGuardPath *path = check->usize_guard_path; path;
+    for (const IntegerGuardPath *path = check->integer_guard_path; path;
          path = path->outer) {
-        if (!nl_usize_guarded_u8_operand(check->artifact, check->context,
-                                         view(check, arg), &path->guard))
+        if (!nl_integer_guard_upper(&path->guard, check->artifact,
+                                    check->context, view(check, arg),
+                                    UINT8_MAX))
             continue;
         if (!unshadowed_call_name(check, syntax->data.call.callee))
             return 0;
@@ -3908,6 +3910,17 @@ static bool quantity_atom(const NLCheckedNodeView *value)
            value->kind == NL_CHECKED_USIZE_LITERAL;
 }
 
+static const NLIntegerGuard *excluding_guard(const Check *check,
+                                             const NLCheckedNodeView *operand,
+                                             size_t excluded)
+{
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (nl_integer_guard_excludes(&p->guard, check->artifact,
+                                      check->context, operand, excluded))
+            return &p->guard;
+    return NULL;
+}
+
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                                       NLCheckedNodeId left,
                                       NLCheckedNodeId right)
@@ -3936,8 +3949,18 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     const NLIntegerOp op = nl_integer_read_op(check->source, operator);
     bool known;
     size_t bits;
-    const NLIntegerEvaluation result =
+    NLIntegerEvaluation result =
         nl_integer_eval(integer, op, a, b, &known, &bits);
+    if (nl_integer_divrem_can_use_guard(integer, op, result, a, b) &&
+        ((b.scalar_known && b.scalar_value) ||
+         excluding_guard(check, &rhs, 0)) &&
+        (!nl_integer_needs_quotient_guard(integer, op, a, b) ||
+         excluding_guard(check, &lhs, (size_t)nl_integer_sign(integer)) ||
+         excluding_guard(check, &rhs, (size_t)nl_integer_mask(integer)))) {
+        known = false;
+        bits = 0;
+        result = NL_INTEGER_PROVEN;
+    }
     if (result != NL_INTEGER_PROVEN) {
         fail(check,
              result == NL_INTEGER_UNPROVEN ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
@@ -4222,15 +4245,11 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                         "literal numerator and a typed literal divisor");
         return 0;
     }
-    const NLUsizeGuard *guard = NULL;
-    if (ordinary && check->in_function_body && !check->loop &&
-        !check->allocated_slice) {
-        for (const UsizeGuardPath *p = check->usize_guard_path; p; p = p->outer)
-            if (nl_usize_nonzero_operand(check->artifact, c, &b, &p->guard)) {
-                guard = &p->guard;
-                break;
-            }
-    }
+    const NLIntegerGuard *guard = ordinary && check->in_function_body &&
+                                          !check->loop &&
+                                          !check->allocated_slice
+                                      ? excluding_guard(check, &b, 0)
+                                      : NULL;
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
     if (!guard && !divisor.scalar_known) {
@@ -5732,13 +5751,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
     const size_t previous_floor = check->binding_floor;
     const NLSyntaxView *saved_block = check->current_block;
     const NLCheckedNodeId saved_previous = check->block_previous;
-    UsizeGuardPath *const saved_usize_guard = check->usize_guard_path;
-    const NLSyntaxView *const saved_item = check->usize_guard_item;
-    NLUsizeGuard *const saved_normal = check->normal_usize_guard;
+    IntegerGuardPath *const saved_integer_guard = check->integer_guard_path;
+    const NLSyntaxView *const saved_item = check->integer_guard_item;
+    NLIntegerGuard *const saved_normal = check->normal_integer_guard;
     check->current_block = syntax;
     check->block_previous = 0;
-    check->usize_guard_item = NULL;
-    check->normal_usize_guard = NULL;
+    check->integer_guard_item = NULL;
+    check->normal_integer_guard = NULL;
     const size_t floor =
         check->has_arm_floor ? check->arm_floor : c->binding_count;
     check->has_arm_floor = false;
@@ -5770,14 +5789,14 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                                    &v->data.binding.name, 1, 0))
             check->ptr_value_demand =
                 nl_syntax_node_view(v->data.binding.initializer);
-        NLUsizeGuard guard = {0};
-        check->usize_guard_item =
+        NLIntegerGuard guard = {0};
+        check->integer_guard_item =
             v->kind == NL_SYNTAX_BINDING
                 ? nl_syntax_node_view(v->data.binding.initializer)
             : v->kind == NL_SYNTAX_STATEMENT
                 ? nl_syntax_node_view(v->data.statement.expression)
                 : NULL;
-        check->normal_usize_guard = &guard;
+        check->normal_integer_guard = &guard;
         const NLCheckedNodeId child =
             v->kind == NL_SYNTAX_CONTINUE || v->kind == NL_SYNTAX_BREAK
                 ? source_control(check, v)
@@ -5785,8 +5804,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
             : v->kind == NL_SYNTAX_STATEMENT ? source_statement(check, v)
                                              : source_binding(check, v);
         check->ptr_value_demand = saved_demand;
-        check->usize_guard_item = NULL;
-        check->normal_usize_guard = NULL;
+        check->integer_guard_item = NULL;
+        check->normal_integer_guard = NULL;
         if (child == 0)
             goto cleanup;
         if (previous == 0)
@@ -5796,26 +5815,28 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         previous = child;
         check->block_previous = child;
         ++view(check, id)->item_count;
-        /* Use only a completed, directly sequenced core assertion. An
-         * assertion inside a subexpression or a sibling arm does not issue a
-         * fact to this block's continuation. */
+        /* The continuation can use a sequenced assertion, including one
+         * evaluated in a normally completed block. A sibling arm contributes
+         * nothing to this path. */
         const NLCheckedNodeView *completed = view(check, child);
-        const NLCheckedNodeView *init =
-            nl_checked_node_view(check->artifact, completed->initializer);
-        if (!guard.owner && init && init->kind == NL_CHECKED_ASSERT &&
-            (completed->kind == NL_CHECKED_STATEMENT ||
-             completed->kind == NL_CHECKED_BINDING))
-            (void)nl_usize_guard(check->artifact, c, completed->initializer,
-                                 &guard);
+        if (!guard.owner && (completed->kind == NL_CHECKED_STATEMENT ||
+                             completed->kind == NL_CHECKED_BINDING)) {
+            const NLCheckedNodeView *init =
+                nl_checked_node_view(check->artifact, completed->initializer);
+            if (init && (init->kind == NL_CHECKED_ASSERT ||
+                         init->kind == NL_CHECKED_BLOCK))
+                (void)nl_integer_guard_at(check->artifact, c,
+                                          completed->initializer, 0, &guard);
+        }
         if (guard.owner) {
-            UsizeGuardPath *path = malloc(sizeof(*path));
+            IntegerGuardPath *path = malloc(sizeof(*path));
             if (!path) {
                 (void)host(check, NL_CHECK_OUT_OF_MEMORY, v->span);
                 goto cleanup;
             }
             guard.continuation_block = id;
-            *path = (UsizeGuardPath){guard, check->usize_guard_path};
-            check->usize_guard_path = path;
+            *path = (IntegerGuardPath){guard, check->integer_guard_path};
+            check->integer_guard_path = path;
         }
         if (check->custody_pending != 0) {
             if (!custody_continue_block(
@@ -5855,13 +5876,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         view(check, id)->returned = check->returned;
     }
 cleanup:
-    while (check->usize_guard_path != saved_usize_guard) {
-        UsizeGuardPath *path = check->usize_guard_path;
-        check->usize_guard_path = path->outer;
+    while (check->integer_guard_path != saved_integer_guard) {
+        IntegerGuardPath *path = check->integer_guard_path;
+        check->integer_guard_path = path->outer;
         free(path);
     }
-    check->usize_guard_item = saved_item;
-    check->normal_usize_guard = saved_normal;
+    check->integer_guard_item = saved_item;
+    check->normal_integer_guard = saved_normal;
     check->binding_floor = previous_floor;
     check->current_block = saved_block;
     check->block_previous = saved_previous;
@@ -7895,8 +7916,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (id == 0)
         return 0;
     NLSemanticContext *c = check->context;
-    UsizeGuardPath nonzero = {.outer = check->usize_guard_path};
-    (void)nl_usize_guard(check->artifact, c, id, &nonzero.guard);
+    IntegerGuardPath guarded_edges[2] = {{.outer = check->integer_guard_path},
+                                         {.outer = check->integer_guard_path}};
+    for (size_t i = 0; i < 2; ++i)
+        (void)nl_integer_guard_at(check->artifact, c, id, i,
+                                  &guarded_edges[i].guard);
     if (!host(check, nl_if_field_prepare(check->artifact, id, c), syntax->span))
         return 0;
     const NLSyntaxNode *arms[] = {syntax->data.conditional.then_block,
@@ -7908,8 +7932,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         Check branch = *check;
         branch.owner_choice = NULL;
         branch.guard_entry = c;
-        if (nonzero.guard.owner && i == nonzero.guard.arm)
-            branch.usize_guard_path = &nonzero;
+        if (guarded_edges[i].guard.owner)
+            branch.integer_guard_path = &guarded_edges[i];
         branch.context = NULL;
         branch.artifact = NULL;
         if (!host(&branch, nl_sem_clone(c, &branch.context), syntax->span))
@@ -8029,11 +8053,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             return 0;
         check->artifact->exits = NULL;
         check->artifact->loop_returns = NULL;
-        const bool guarded = nonzero.guard.owner && sole == nonzero.guard.arm;
+        IntegerGuardPath *const edge = &guarded_edges[sole];
+        const bool guarded = edge->guard.owner != NULL;
         if (guarded)
-            check->usize_guard_path = &nonzero;
+            check->integer_guard_path = edge;
         NLCheckedNodeId body = expression(check, arms[sole]);
-        check->usize_guard_path = nonzero.outer;
+        check->integer_guard_path = edge->outer;
         nl_control_exits_destroy(check->artifact->exits);
         check->artifact->exits = proof;
         nl_control_exits_destroy(check->artifact->loop_returns);
@@ -8049,11 +8074,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (!host(check, nl_if_return_finish(check->artifact, id, c),
                   syntax->span))
             return 0;
-        if (guarded && check->normal_usize_guard &&
-            check->usize_guard_item == syntax &&
+        if (guarded && check->normal_integer_guard &&
+            check->integer_guard_item == syntax &&
             nl_control_exits_only_return(evidence[1 - sole]->exits,
                                          check->function_target))
-            *check->normal_usize_guard = nonzero.guard;
+            *check->normal_integer_guard = edge->guard;
         if (check->result_world &&
             (product_exit || nl_ordinary_copy_product_type(c, result.type) ||
              nl_if_return_caller_change(check->artifact)))

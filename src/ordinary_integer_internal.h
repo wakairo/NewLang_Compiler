@@ -147,6 +147,24 @@ static inline bool nl_integer_comparison(NLIntegerOp op)
     return op >= NL_INTEGER_EQ && op <= NL_INTEGER_GE;
 }
 
+static inline bool nl_integer_divrem(NLIntegerOp op)
+{
+    return op == NL_INTEGER_DIV || op == NL_INTEGER_REM;
+}
+
+/* A signed quotient also needs the MIN / -1 pair excluded. Either of its
+ * operands can rule it out. The same pair is defined for remainder. */
+static inline bool nl_integer_needs_quotient_guard(const NLIntegerType *type,
+                                                   NLIntegerOp op,
+                                                   NLSemanticValueView lhs,
+                                                   NLSemanticValueView rhs)
+{
+    const uint64_t sign = nl_integer_sign(type);
+    return op == NL_INTEGER_DIV && sign &&
+           (!lhs.scalar_known || lhs.scalar_value == sign) &&
+           (!rhs.scalar_known || rhs.scalar_value == nl_integer_mask(type));
+}
+
 typedef enum {
     NL_INTEGER_PROVEN,
     NL_INTEGER_UNPROVEN,
@@ -154,6 +172,25 @@ typedef enum {
     NL_INTEGER_OUT_OF_RANGE,
     NL_INTEGER_ZERO_DIVISOR
 } NLIntegerEvaluation;
+
+/* Exact actuals may describe an impossible normal edge. On that edge the
+ * guard still has to rule out the offending value and the result stays Unknown.
+ */
+static inline bool nl_integer_divrem_can_use_guard(const NLIntegerType *type,
+                                                   NLIntegerOp op,
+                                                   NLIntegerEvaluation result,
+                                                   NLSemanticValueView lhs,
+                                                   NLSemanticValueView rhs)
+{
+    if (!nl_integer_divrem(op))
+        return false;
+    if (result == NL_INTEGER_UNPROVEN || result == NL_INTEGER_ZERO_DIVISOR)
+        return true;
+    const uint64_t sign = nl_integer_sign(type);
+    return result == NL_INTEGER_OUT_OF_RANGE && op == NL_INTEGER_DIV && sign &&
+           lhs.scalar_known && rhs.scalar_known && lhs.scalar_value == sign &&
+           rhs.scalar_value == nl_integer_mask(type);
+}
 
 /* Use unsigned intermediates even when computing a signed result. Both
  * CHECK and the ordinary C emitter's validation replay this calculation. */
