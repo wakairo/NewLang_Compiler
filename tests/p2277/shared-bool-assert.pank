@@ -1,0 +1,16 @@
+fn combined(x: u8, y: u8) -> u8 {
+    let width = x <= u8(250);
+    let copy = width;
+    let initial = width && copy;
+    let checked = initial && copy;
+    let confirmed = checked && initial;
+    let ready = confirmed && checked;
+    let room = y <= u8(5);
+    assert(ready && room);
+    x + y
+}
+fn main() -> unit {
+    let observed = combined(u8(250), u8(6));
+    observed;
+    unit
+}

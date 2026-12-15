@@ -60,9 +60,10 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
                                const NLCheckedFragment *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *, size_t excluded);
-bool nl_integer_guard_bound(const NLIntegerGuard *, const NLCheckedFragment *,
+/* Update the interval on a completed inquiry. False signals workspace OOM. */
+bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
-                            const NLCheckedNodeView *, NLIntegerBound);
+                            const NLCheckedNodeView *, NLIntegerRange *);
 /* The conversion route is selected by an assertion or an evaluated logical
  * RHS. A null operand tests dispatch eligibility only. */
 bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *,
@@ -80,9 +81,9 @@ bool nl_integer_guard_dominates(const NLIntegerGuard *,
 bool nl_integer_replay_excludes(const NLCheckedFragment *, NLCheckedNodeId,
                                 const NLCheckedFragment *body,
                                 const NLCheckedNodeView *, size_t excluded);
-bool nl_integer_replay_bound(const NLCheckedFragment *, NLCheckedNodeId,
+bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedFragment *body,
-                             const NLCheckedNodeView *, NLIntegerBound);
+                             const NLCheckedNodeView *, NLIntegerRange *);
 bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
 bool nl_wider_unsigned_type(const NLSemanticContext *, NLTypeId);

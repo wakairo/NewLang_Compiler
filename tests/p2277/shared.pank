@@ -1,0 +1,20 @@
+fn calculate(x: u8, y: u8) -> u8 {
+    assert(x >= u8(10) && x <= u8(15));
+    assert(y >= u8(1) && y <= u8(10));
+    let left = x;
+    let right = y;
+    let difference = left - right;
+    let product = left * right;
+    let sum = left + right;
+    if (difference == u8(5) && product == u8(126)) {
+        sum
+    } else {
+        u8(0)
+    }
+}
+
+fn main() -> unit {
+    let observed = calculate(u8(14), u8(9));
+    observed;
+    unit
+}

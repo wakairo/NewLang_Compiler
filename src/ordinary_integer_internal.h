@@ -157,6 +157,11 @@ static inline bool nl_integer_arithmetic(NLIntegerOp op)
     return op >= NL_INTEGER_ADD && op <= NL_INTEGER_REM;
 }
 
+static inline bool nl_integer_bounded_arithmetic(NLIntegerOp op)
+{
+    return op >= NL_INTEGER_ADD && op <= NL_INTEGER_MUL;
+}
+
 static inline bool nl_integer_operand_bits_fit(const NLIntegerType *type,
                                                NLSemanticValueView v)
 {
@@ -166,26 +171,50 @@ static inline bool nl_integer_operand_bits_fit(const NLIntegerType *type,
 }
 
 typedef struct {
-    size_t value; /* exact bits of the included endpoint */
-    bool lower;
-} NLIntegerBound;
+    /* Endpoints in mathematical order, using the sign-bit transform. */
+    uint64_t lower, upper;
+} NLIntegerRange;
 
-/* The type supplies both endpoints of the mathematical interval. Adding a
- * known integer tightens just one of them for the other operand. */
-static inline bool nl_integer_addend_bound(const NLIntegerType *type,
-                                           NLSemanticValueView addend,
-                                           NLIntegerBound *bound)
+static inline bool nl_integer_range_empty(NLIntegerRange range)
 {
-    if (!nl_integer_operand_bits_fit(type, addend) || !addend.scalar_known ||
-        type->family == NL_INTEGER_MODULAR)
-        return false;
-    const uint64_t sign = nl_integer_sign(type), mask = nl_integer_mask(type);
-    const uint64_t bits = addend.scalar_value;
-    const bool negative = (bits & sign) != 0;
-    const uint64_t endpoint =
-        negative ? (UINT64_C(0) - bits) & mask : mask - bits;
-    *bound = (NLIntegerBound){(size_t)(endpoint ^ sign), negative};
-    return true;
+    return range.lower > range.upper;
+}
+
+static inline NLIntegerRange nl_integer_range_intersect(NLIntegerRange a,
+                                                        NLIntegerRange b)
+{
+    return (NLIntegerRange){a.lower > b.lower ? a.lower : b.lower,
+                            a.upper < b.upper ? a.upper : b.upper};
+}
+
+static inline NLIntegerRange nl_integer_range_hull(NLIntegerRange a,
+                                                   NLIntegerRange b)
+{
+    if (nl_integer_range_empty(a))
+        return b;
+    if (nl_integer_range_empty(b))
+        return a;
+    return (NLIntegerRange){a.lower < b.lower ? a.lower : b.lower,
+                            a.upper > b.upper ? a.upper : b.upper};
+}
+
+static inline NLIntegerRange nl_integer_type_range(const NLIntegerType *type)
+{
+    return (NLIntegerRange){0, nl_integer_mask(type)};
+}
+
+static inline NLIntegerRange nl_integer_value_range(const NLIntegerType *type,
+                                                    NLSemanticValueView value,
+                                                    NLIntegerRange range)
+{
+    if (!value.scalar_known)
+        return range;
+    const uint64_t ordered = value.scalar_value ^ nl_integer_sign(type);
+    /* An exact call can supply a value that fails a prior assertion. The
+     * continuing edge still has to prove the operation from its own bounds. */
+    return ordered >= range.lower && ordered <= range.upper
+               ? (NLIntegerRange){ordered, ordered}
+               : range;
 }
 
 /* A signed quotient also needs the MIN / -1 pair excluded. Either of its
@@ -238,8 +267,7 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
 {
     if (!nl_integer_representation(type) || op == NL_INTEGER_INVALID ||
         (type->family == NL_INTEGER_MODULAR && op != NL_INTEGER_EQ &&
-         op != NL_INTEGER_NE &&
-         !(op >= NL_INTEGER_ADD && op <= NL_INTEGER_MUL)))
+         op != NL_INTEGER_NE && !nl_integer_bounded_arithmetic(op)))
         return NL_INTEGER_FORBIDDEN;
     const uint64_t mask = nl_integer_mask(type), sign = nl_integer_sign(type);
     const uint64_t a = lhs.scalar_value, b = rhs.scalar_value;
@@ -301,6 +329,36 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
                                                       : am % bm;
     *bits = (size_t)((negative ? UINT64_C(0) - magnitude : magnitude) & mask);
     return NL_INTEGER_PROVEN;
+}
+
+/* Addition, subtraction and multiplication reach their extrema at the
+ * corners of the two operand intervals. Evaluate those corners with the
+ * same overflow checks as concrete operands. */
+static inline bool nl_integer_range_fits(const NLIntegerType *type,
+                                         NLIntegerOp op, NLIntegerRange lhs,
+                                         NLIntegerRange rhs)
+{
+    /* An empty interval does not witness a representable value. Unentered
+     * expressions are handled by the existing control-flow proof. */
+    if (nl_integer_range_empty(lhs) || nl_integer_range_empty(rhs))
+        return false;
+    const uint64_t sign = nl_integer_sign(type);
+    const uint64_t left[] = {lhs.lower ^ sign, lhs.upper ^ sign};
+    const uint64_t right[] = {rhs.lower ^ sign, rhs.upper ^ sign};
+    for (size_t i = 0; i < 2; ++i) {
+        for (size_t j = 0; j < 2; ++j) {
+            const NLSemanticValueView a = {.scalar_known = true,
+                                           .scalar_value = (size_t)left[i]};
+            const NLSemanticValueView b = {.scalar_known = true,
+                                           .scalar_value = (size_t)right[j]};
+            bool known;
+            size_t bits;
+            if (nl_integer_eval(type, op, a, b, &known, &bits) !=
+                NL_INTEGER_PROVEN)
+                return false;
+        }
+    }
+    return true;
 }
 
 #endif

@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1682" / "run.py"))
 run, state = support["run"], support["state"]
+ordinary_support = runpy.run_path(str(here.parent / "p2234" / "run.py"))
 maximum = 2**64 - 1
 inputs = (0, 1, 2, 1023, 1024, maximum)
 admitted = {
@@ -19,9 +20,10 @@ admitted = {
     "scalar-addition": ((64, 65, 66, 1087, 1024, maximum), 72),
     "known-product": ((), 512),
 }
+ordinary_admitted = {"decoy": 65472, "let-arm": 65472}
 rejected = {
-    "too-wide": 3, "zero-bound": 3, "decoy": 3, "false-arm": 3,
-    "let-arm": 3, "scalar-product": 4, "unit-addition": 4,
+    "too-wide": 3, "zero-bound": 3, "false-arm": 3, "scalar-product": 4,
+    "unit-addition": 4,
 }
 
 
@@ -67,11 +69,11 @@ def native_observer(c, name):
             b"#define main nl_original_main\n" + c + b"\n#undef main\n" + wrapper + b"}\n")
 
 
-def verify(compiler, sources, raw):
+def verify(compiler, sources, observer, raw):
     gcc = shutil.which("gcc")
     clang = shutil.which("clang-23") or shutil.which("clang")
     assert gcc and clang
-    for name in (*admitted, *rejected):
+    for name in (*admitted, *ordinary_admitted, *rejected):
         work = raw / name
         work.mkdir()
         source = sources / (name + ".nl")
@@ -101,11 +103,18 @@ def verify(compiler, sources, raw):
             assert emit.stdout == target.read_bytes() == absent.read_bytes()
             assert not any(r.stderr for r in (check, emit, existing, created))
             observed = work / "observed.c"
-            observed.write_bytes(native_observer(emit.stdout, name))
-            values, caller = admitted[name]
-            data = inputs if values else ()
-            expected = ("".join(f"{i}={v}\n" for i, v in zip(data, values, strict=True)) +
-                        f"caller={caller}\n").encode()
+            if name in ordinary_admitted:
+                owned = run(work, "owned", [observer, "--names-only", source], 0)
+                code = ordinary_support["observe_scalar_results"](
+                    emit.stdout.decode(), owned.stdout, {"observed": ordinary_admitted[name]})
+                observed.write_text(code)
+                data, expected = (), b""
+            else:
+                observed.write_bytes(native_observer(emit.stdout, name))
+                values, caller = admitted[name]
+                data = inputs if values else ()
+                expected = ("".join(f"{i}={v}\n" for i, v in zip(data, values, strict=True)) +
+                            f"caller={caller}\n").encode()
             for label, cc in (("gcc", gcc), ("clang", clang)):
                 for opt in ("O0", "O2"):
                     for kind, path in (("original", target), ("observed", observed)):
@@ -123,12 +132,13 @@ def verify(compiler, sources, raw):
 
 
 if __name__ == "__main__":
-    cli, sources = sys.argv[1:3]
-    if len(sys.argv) == 4:
-        destination = Path(sys.argv[3]).resolve()
+    cli, sources, observer = sys.argv[1:4]
+    if len(sys.argv) == 5:
+        destination = Path(sys.argv[4]).resolve()
         destination.mkdir()
         scope = nullcontext(destination)
     else:
         scope = TemporaryDirectory(prefix="p1699-")
     with scope as directory:
-        verify(Path(cli).resolve(), Path(sources).resolve(), Path(directory))
+        verify(Path(cli).resolve(), Path(sources).resolve(), Path(observer).resolve(),
+               Path(directory))
