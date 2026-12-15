@@ -53,12 +53,12 @@ typedef struct {
     const NLControlState *state;   /* borrowed owned post-state */
     size_t count;
     NLCheckedResult values[NL_CONTROL_MAX_SLOTS]; /* IDs belong ONLY to state */
-    /* C178: only actual source_control-issued Break edges have this link.
-     * Borrowed source owner lifetime is held by the enclosing checked body.
-     * Private exit records seal these observations and own state/target;
+    /* Only actual source_control-issued Break and Continue edges have this
+     * link. Borrowed source owner lifetime is held by the enclosing checked
+     * body. Private exit records seal these observations and own state/target;
      * challenged views never select destruction or reissue through union.
      * Seals authenticate graph provenance, NOT memory/current/owner authority.
-     * Generic/Continue/Return edges have source_owner == NULL. */
+     * Generic edges and Return have source_owner == NULL. */
     const NLCheckedFragment *source_owner;
     NLCheckedNodeId source_node;
     const NLControlTarget *source_target;
@@ -146,5 +146,20 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
  * edge or that its transfer is sound for all inputs represented by H. */
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *,
                                      const NLControlExits *);
+
+typedef struct {
+    const NLCheckedFragment *owner, *body;
+    const NLControlTarget *target;
+    NLCheckedNodeId site;
+    NLSymbolId parameter;
+    size_t count;
+} NLScalarLoopView;
+
+bool nl_control_ordinary_loop_header(const NLLoopHeader *);
+bool nl_control_scalar_loop(const NLCheckedFragment *, NLCheckedNodeId,
+                            NLScalarLoopView *);
+bool nl_control_scalar_loop_exit(const NLScalarLoopView *,
+                                 const NLCheckedFragment *, NLCheckedNodeId,
+                                 size_t ordinal, NLControlExitKind);
 
 #endif

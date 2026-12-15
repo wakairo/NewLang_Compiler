@@ -2544,6 +2544,20 @@ include(tests/p1455/CMakeLists.txt)
         "${p2282_copy}")
     add_test(NAME p2282_normal_facts_named_output.unit COMMAND p694_fault_test
         "${p2282_copy}" "${CMAKE_CURRENT_BINARY_DIR}/p2282-normal-facts-output.c")
+    set(p2287_loop "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/loop-carry.pank")
+    add_test(NAME p2287_integer_iteration_and_conversion.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p1217_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2287_integer_iteration_rollback.unit COMMAND p2119_owned rollback
+        "${p2287_loop}")
+    add_test(NAME p2287_integer_iteration_named_output.unit COMMAND p694_fault_test
+        "${p2287_loop}" "${CMAKE_CURRENT_BINARY_DIR}/p2287-integer-iteration-output.c")
+    set(p2287_multi_loop "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2287/multi-carry.pank")
+    add_test(NAME p2287_multi_carry_rollback.unit COMMAND p2119_owned rollback
+        "${p2287_multi_loop}")
+    add_test(NAME p2287_multi_carry_named_output.unit COMMAND p694_fault_test
+        "${p2287_multi_loop}" "${CMAKE_CURRENT_BINARY_DIR}/p2287-multi-carry-output.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

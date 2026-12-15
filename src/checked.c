@@ -56,6 +56,7 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         nl_control_exits_destroy(fragment->loop_returns);
         nl_control_exits_destroy(fragment->exits);
         nl_control_target_destroy(fragment->function_target);
+        nl_loop_header_destroy(fragment->scalar_loop_header);
         if (!nl_h_custody_destroy_children(fragment, false)) {
             for (size_t i = 0; i < fragment->arm_count; ++i)
                 nl_checked_destroy(fragment->arms[i].artifact);

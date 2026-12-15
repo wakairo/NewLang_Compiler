@@ -1,0 +1,20 @@
+fn main() -> unit {
+    let observed = loop (phase = usize(6), spare = usize(17)) {
+        if (phase >= usize(3)) {
+            assert(phase <= usize(8));
+            let quotient = usize(24) / phase;
+            quotient;
+            continue(phase - usize(2), spare);
+        } else {
+            if (phase >= usize(1)) {
+                let quotient = usize(24) / phase;
+                quotient;
+                continue(phase - usize(1), spare);
+            } else {
+                break phase;
+            }
+        }
+    };
+    observed;
+    unit
+}

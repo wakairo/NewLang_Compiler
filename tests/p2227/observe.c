@@ -22,6 +22,7 @@ typedef struct {
     size_t activation, exit_index;
     bool executing, canonical;
     const Loan *loan;
+    const NLScalarLoopView *iteration;
 } Frame;
 
 static const char *symbol(const NLSemanticContext *c, NLSymbolId id)
@@ -174,7 +175,8 @@ static bool observe_call(Observation *o, Frame *frame, NLCheckedNodeId id,
         o->emitted[call->function] = true;
     }
     Frame invoked = {body, body->function_target, function->name, ++o->calls,
-                     0,    frame->executing,      canonical,      frame->loan};
+                     0,    frame->executing,      canonical,      frame->loan,
+                     NULL};
     CHECK(observe_node(o, &invoked, body->root) &&
           invoked.exit_index == nl_control_exits_count(body->exits));
     return true;
@@ -227,6 +229,26 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
         predicate.executing = false;
         return observe_node(o, &predicate, n->initializer);
     }
+    case NL_CHECKED_LOOP: {
+        NLScalarLoopView iteration;
+        CHECK(!frame->executing && nl_control_scalar_loop(f, id, &iteration) &&
+              observe_node(o, frame, n->first_argument));
+        Frame body = *frame;
+        body.fragment = iteration.body;
+        body.iteration = &iteration;
+        body.exit_index = 0;
+        CHECK(observe_node(o, &body, iteration.body->root) &&
+              body.exit_index == nl_control_exits_count(iteration.body->exits));
+        frame->exit_index += n->return_edges;
+        return true;
+    }
+    case NL_CHECKED_BREAK:
+    case NL_CHECKED_CONTINUE:
+        return frame->iteration && observe_node(o, frame, n->initializer) &&
+               nl_control_scalar_loop_exit(
+                   frame->iteration, f, id, frame->exit_index++,
+                   n->kind == NL_CHECKED_BREAK ? NL_EXIT_BREAK
+                                               : NL_EXIT_CONTINUE);
     case NL_CHECKED_IF: {
         const NLCheckedNodeView *condition =
             nl_checked_node_view(f, n->initializer);

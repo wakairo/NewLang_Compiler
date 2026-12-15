@@ -203,6 +203,37 @@ static inline NLIntegerRange nl_integer_type_range(const NLIntegerType *type)
     return (NLIntegerRange){0, nl_integer_mask(type)};
 }
 
+static inline bool nl_integer_conversion_type(const NLIntegerType *type)
+{
+    return nl_integer_representation(type) &&
+           type->family != NL_INTEGER_MODULAR;
+}
+
+static inline bool nl_integer_conversion_fits(const NLIntegerType *source,
+                                              const NLIntegerType *target,
+                                              NLIntegerRange range)
+{
+    if (nl_integer_range_empty(range))
+        return false;
+    /* Ordered endpoints are offsets from the source type's minimum. Work
+     * in magnitudes so neither signed minimum nor u64 maximum overflows. */
+    const uint64_t zero = nl_integer_sign(source);
+    const uint64_t negative = nl_integer_sign(target);
+    const uint64_t positive = nl_integer_mask(target) - negative;
+    return (range.lower >= zero || zero - range.lower <= negative) &&
+           (range.upper < zero || range.upper - zero <= positive);
+}
+
+static inline size_t nl_integer_conversion_bits(const NLIntegerType *source,
+                                                const NLIntegerType *target,
+                                                size_t input)
+{
+    const uint64_t extended = input & nl_integer_sign(source)
+                                  ? input | ~nl_integer_mask(source)
+                                  : input;
+    return (size_t)(extended & nl_integer_mask(target));
+}
+
 static inline NLIntegerRange nl_integer_value_range(const NLIntegerType *type,
                                                     NLSemanticValueView value,
                                                     NLIntegerRange range)
@@ -334,17 +365,21 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
 /* Addition, subtraction and multiplication reach their extrema at the
  * corners of the two operand intervals. Evaluate those corners with the
  * same overflow checks as concrete operands. */
-static inline bool nl_integer_range_fits(const NLIntegerType *type,
-                                         NLIntegerOp op, NLIntegerRange lhs,
-                                         NLIntegerRange rhs)
+static inline bool nl_integer_range_result(const NLIntegerType *type,
+                                           NLIntegerOp op, NLIntegerRange lhs,
+                                           NLIntegerRange rhs,
+                                           NLIntegerRange *result)
 {
     /* An empty interval does not witness a representable value. Unentered
      * expressions are handled by the existing control-flow proof. */
-    if (nl_integer_range_empty(lhs) || nl_integer_range_empty(rhs))
+    if (!nl_integer_bounded_arithmetic(op) ||
+        type->family == NL_INTEGER_MODULAR || nl_integer_range_empty(lhs) ||
+        nl_integer_range_empty(rhs))
         return false;
     const uint64_t sign = nl_integer_sign(type);
     const uint64_t left[] = {lhs.lower ^ sign, lhs.upper ^ sign};
     const uint64_t right[] = {rhs.lower ^ sign, rhs.upper ^ sign};
+    NLIntegerRange bounds = {UINT64_MAX, 0};
     for (size_t i = 0; i < 2; ++i) {
         for (size_t j = 0; j < 2; ++j) {
             const NLSemanticValueView a = {.scalar_known = true,
@@ -356,9 +391,23 @@ static inline bool nl_integer_range_fits(const NLIntegerType *type,
             if (nl_integer_eval(type, op, a, b, &known, &bits) !=
                 NL_INTEGER_PROVEN)
                 return false;
+            if (result) {
+                const uint64_t ordered = (uint64_t)bits ^ sign;
+                bounds = nl_integer_range_hull(
+                    bounds, (NLIntegerRange){ordered, ordered});
+            }
         }
     }
+    if (result)
+        *result = bounds;
     return true;
+}
+
+static inline bool nl_integer_range_fits(const NLIntegerType *type,
+                                         NLIntegerOp op, NLIntegerRange lhs,
+                                         NLIntegerRange rhs)
+{
+    return nl_integer_range_result(type, op, lhs, rhs, NULL);
 }
 
 #endif

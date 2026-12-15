@@ -1,0 +1,18 @@
+fn main() -> unit {
+    let observed = loop (phase = usize(8)) {
+        if (usize(2) <= phase) {
+            assert(phase <= usize(8));
+            let copy = phase;
+            let adjusted = copy - usize(2);
+            let product = copy * usize(3);
+            let quotient = usize(24) / copy;
+            product;
+            quotient;
+            continue(adjusted);
+        } else {
+            break phase;
+        }
+    };
+    observed;
+    unit
+}

@@ -1,5 +1,6 @@
 #include "control.h"
 #include "h_origin_internal.h"
+#include "integer_guard_internal.h"
 #include "semantic_internal.h"
 #include "stutter_control_internal.h"
 
@@ -23,6 +24,10 @@ struct NLControlState {
  * Union carries this source binding forward, while cloning its owned state.
  * None of these identities authorizes caller-world result/current transfer. */
 typedef struct {
+    unsigned char seal[sizeof(NLCheckedNodeView)];
+    NLCheckedResult value;
+} SourceOperand;
+typedef struct {
     NLControlExitKind kind;
     const NLCheckedFragment *owner;
     const NLCheckedFragment *parent;
@@ -31,8 +36,9 @@ typedef struct {
     const NLCheckedNodeView *nodes;
     NLCheckedNodeId node;
     unsigned char node_seal[sizeof(NLCheckedNodeView)];
-    unsigned char operand_seal[sizeof(NLCheckedNodeView)];
-    NLCheckedResult value;
+    SourceOperand operand;
+    size_t count;
+    SourceOperand *remaining;
 } SourceBreak;
 typedef struct {
     NLControlExitView view;
@@ -222,10 +228,19 @@ static bool exit_binding_valid(const Exit *record)
         return false;
     if (!s->owner)
         return !e->source_owner && !e->source_node && !e->source_target;
-    return e->kind == s->kind && e->count == 1 && e->source_owner == s->owner &&
-           e->source_node == s->node && e->source_target == record->target &&
-           e->values[0].type == s->value.type &&
-           e->values[0].value == s->value.value;
+    if (e->kind != s->kind || e->count != s->count || !s->count ||
+        s->count > NL_CONTROL_MAX_SLOTS || (s->count > 1 && !s->remaining) ||
+        e->source_owner != s->owner || e->source_node != s->node ||
+        e->source_target != record->target)
+        return false;
+    for (size_t i = 0; i < s->count; ++i) {
+        const NLCheckedResult value =
+            i ? s->remaining[i - 1].value : s->operand.value;
+        if (e->values[i].type != value.type ||
+            e->values[i].value != value.value)
+            return false;
+    }
+    return true;
 }
 const NLControlExitView *nl_control_exit_view(const NLControlExits *s, size_t i)
 {
@@ -237,6 +252,7 @@ void nl_control_exits_destroy(NLControlExits *s)
         for (size_t i = 0; i < s->count; ++i) {
             nl_control_state_destroy(s->edges[i].state);
             nl_control_target_destroy(s->edges[i].target);
+            free(s->edges[i].source.remaining);
         }
         free(s->edges);
         free(s);
@@ -291,6 +307,17 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         nl_control_state_destroy(copy);
         return status;
     }
+    SourceBreak issued = source ? *source : (SourceBreak){0};
+    if (source && source->count > 1) {
+        const size_t bytes = (source->count - 1) * sizeof(*source->remaining);
+        issued.remaining = malloc(bytes);
+        if (!issued.remaining) {
+            nl_control_state_destroy(copy);
+            nl_control_target_destroy(target);
+            return NL_CHECK_OUT_OF_MEMORY;
+        }
+        memcpy(issued.remaining, source->remaining, bytes);
+    }
     NLControlExits *set = *out;
     bool fresh = set == NULL;
     if (fresh) {
@@ -304,6 +331,7 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
     if (edges == NULL) {
         if (fresh)
             free(set);
+        free(issued.remaining);
         nl_control_state_destroy(copy);
         nl_control_target_destroy(target);
         return NL_CHECK_OUT_OF_MEMORY;
@@ -319,10 +347,7 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         edge.source_target = target;
     }
     set->edges[set->count++] =
-        (Exit){.view = edge,
-               .target = target,
-               .state = copy,
-               .source = source ? *source : (SourceBreak){0}};
+        (Exit){.view = edge, .target = target, .state = copy, .source = issued};
     *out = set;
     return NL_CHECK_OK;
 }
@@ -394,30 +419,27 @@ NLCheckStatus nl_control_source_break_append(
                           .context = owner->context,
                           .nodes = owner->nodes,
                           .node = node,
-                          .value = value};
+                          .operand.value = value,
+                          .count = 1};
     /* Seal object bytes explicitly: struct assignment need not preserve
      * padding, whereas these private byte arrays must compare exactly. */
     memcpy(issued.node_seal, br, sizeof(*br));
-    memcpy(issued.operand_seal, operand, sizeof(*operand));
+    memcpy(issued.operand.seal, operand, sizeof(*operand));
     return append(out, NL_EXIT_BREAK, target, state, &value, 1, &issued);
 }
 
 NLCheckStatus nl_control_source_continue_append(
     NLControlExits **out, NLControlTarget *target, const NLControlState *state,
-    NLCheckedResult value, const NLCheckedFragment *owner, NLCheckedNodeId node,
-    const NLCheckedFragment *parent)
+    const NLCheckedResult *values, size_t count, const NLCheckedFragment *owner,
+    NLCheckedNodeId node, const NLCheckedFragment *parent)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(owner, node);
-    const NLCheckedNodeView *operand =
-        n ? nl_checked_node_view(owner, n->initializer) : NULL;
     if (!owner || !parent || !owner->source || !owner->context || !target ||
         target->kind != NL_TARGET_LOOP || node != owner->count || !n ||
-        n->kind != NL_CHECKED_CONTINUE || !n->terminates || !operand ||
-        n->initializer >= node || operand->result_count != 1 ||
-        operand->results[0].type != value.type ||
-        operand->results[0].value != value.value ||
-        value.type != nl_semantic_core_type(owner->context, NL_TYPE_USIZE))
+        n->kind != NL_CHECKED_CONTINUE || !n->terminates || !values || !count ||
+        count > NL_CONTROL_MAX_SLOTS || n->argument_count != count)
         return NL_CHECK_INTERNAL_ERROR;
+    SourceOperand remaining[NL_CONTROL_MAX_SLOTS - 1];
     SourceBreak issued = {.kind = NL_EXIT_CONTINUE,
                           .owner = owner,
                           .parent = parent,
@@ -425,10 +447,26 @@ NLCheckStatus nl_control_source_continue_append(
                           .context = owner->context,
                           .nodes = owner->nodes,
                           .node = node,
-                          .value = value};
+                          .count = count,
+                          .remaining = count > 1 ? remaining : NULL};
     memcpy(issued.node_seal, n, sizeof(*n));
-    memcpy(issued.operand_seal, operand, sizeof(*operand));
-    return append(out, NL_EXIT_CONTINUE, target, state, &value, 1, &issued);
+    NLCheckedNodeId arg = n->initializer, previous = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLCheckedNodeView *operand = nl_checked_node_view(owner, arg);
+        if (!operand || arg <= previous || arg >= node || operand->terminates ||
+            operand->type != values[i].type || operand->result_count != 1 ||
+            operand->results[0].type != values[i].type ||
+            operand->results[0].value != values[i].value)
+            return NL_CHECK_INTERNAL_ERROR;
+        SourceOperand *slot = i ? &remaining[i - 1] : &issued.operand;
+        slot->value = values[i];
+        memcpy(slot->seal, operand, sizeof(*operand));
+        previous = arg;
+        arg = operand->next_argument;
+    }
+    if (arg)
+        return NL_CHECK_INTERNAL_ERROR;
+    return append(out, NL_EXIT_CONTINUE, target, state, values, count, &issued);
 }
 
 /* The bounded cyclic relation uses one IF-arm terminal. Canonical custody
@@ -450,18 +488,18 @@ bool nl_control_source_terminal_valid(const NLCheckedFragment *body,
     const NLCheckedNodeView *n = nl_checked_node_view(body, s->node);
     const NLCheckedNodeView *v =
         n ? nl_checked_node_view(body, n->initializer) : NULL;
-    if (!exit_binding_valid(r) || e->kind != kind || r->target != target ||
-        s->owner != body || s->parent != parent || s->source != body->source ||
-        s->context != body->context || !arm || arm->kind != NL_CHECKED_IF_ARM ||
-        !arm->terminates || !block || block->kind != NL_CHECKED_BLOCK ||
-        block->tail || !n || !v || !n->terminates ||
-        n->initializer >= s->node ||
+    if (!exit_binding_valid(r) || e->kind != kind || e->count != 1 ||
+        r->target != target || s->owner != body || s->parent != parent ||
+        s->source != body->source || s->context != body->context || !arm ||
+        arm->kind != NL_CHECKED_IF_ARM || !arm->terminates || !block ||
+        block->kind != NL_CHECKED_BLOCK || block->tail || !n || !v ||
+        !n->terminates || n->initializer >= s->node ||
         n->kind != (kind == NL_EXIT_CONTINUE ? NL_CHECKED_CONTINUE
                                              : NL_CHECKED_BREAK) ||
-        v->result_count != 1 || v->results[0].type != s->value.type ||
-        v->results[0].value != s->value.value ||
+        v->result_count != 1 || v->results[0].type != s->operand.value.type ||
+        v->results[0].value != s->operand.value.value ||
         memcmp(n, s->node_seal, sizeof(*n)) ||
-        memcmp(v, s->operand_seal, sizeof(*v)))
+        memcmp(v, s->operand.seal, sizeof(*v)))
         return false;
     size_t visited = 0, terminals = 0;
     for (NLCheckedNodeId id = block->first_item; id;) {
@@ -494,8 +532,8 @@ bool nl_control_source_break_body_valid(const NLCheckedFragment *body,
         issued->source != body->source || issued->context != body->context ||
         issued->node != e->source_node || issued->nodes != body->nodes ||
         body->count != issued->node ||
-        issued->value.type != e->values[0].type ||
-        issued->value.value != e->values[0].value)
+        issued->operand.value.type != e->values[0].type ||
+        issued->operand.value.value != e->values[0].value)
         return false;
     const NLCheckedNodeView *br = nl_checked_node_view(body, e->source_node);
     const NLCheckedNodeView *operand =
@@ -508,7 +546,7 @@ bool nl_control_source_break_body_valid(const NLCheckedFragment *body,
         !br->terminates || br->kind != NL_CHECKED_BREAK ||
         !nl_source_span_valid(body->source, br->span) ||
         memcmp(br, issued->node_seal, sizeof(*br)) ||
-        memcmp(operand, issued->operand_seal, sizeof(*operand)) ||
+        memcmp(operand, issued->operand.seal, sizeof(*operand)) ||
         br->initializer >= e->source_node ||
         e->values[0].type != operand->type ||
         (operand->result_count == 1
@@ -1172,4 +1210,103 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
             return status;
     }
     return NL_CHECK_OK;
+}
+
+/* Use the scalar value types shared by the existing header and ordinary C17
+ * value lowering. Unit and non-scalar packages use their own control routes. */
+bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
+{
+    if (!header || !header->wide || header->wide_memory || !header->count)
+        return false;
+    const NLSemanticContext *entry = header->entry->context;
+    for (size_t i = 0; i < header->count; ++i) {
+        const NLTypeId slot = entry->values[header->slots[i] - 1].type;
+        const NLSemanticTypeView type = entry->types[slot - 1].view;
+        if (!type.is_copy ||
+            (type.kind != NL_TYPE_USIZE && type.kind != NL_TYPE_U8 &&
+             type.kind != NL_TYPE_BOOL && type.kind != NL_TYPE_BYTE))
+            return false;
+    }
+    return true;
+}
+
+bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
+                            NLScalarLoopView *out)
+{
+    const NLCheckedNodeView *loop = nl_checked_node_view(owner, id);
+    const NLCheckedFragment *body = nl_checked_loop_body(owner, id);
+    const NLLoopHeader *header = body ? body->scalar_loop_header : NULL;
+    if (!header || body->scalar_loop_owner != owner ||
+        body->scalar_loop_site != id || body->source != owner->source ||
+        body->h_origin != owner->h_origin || !loop ||
+        loop->kind != NL_CHECKED_LOOP || !loop->header_inductive ||
+        loop->terminates || !loop->break_edges ||
+        !nl_control_ordinary_loop_header(header) ||
+        loop->argument_count != header->count)
+        return false;
+    const NLSemanticContext *entry = header->entry->context;
+    const NLSymbolId parameter = body->scalar_loop_parameter;
+    if (parameter != entry->binding_count + 1 ||
+        body->branch_value_prefix != entry->value_count ||
+        body->branch_value_prefix > owner->context->value_count)
+        return false;
+    NLCheckedNodeId arg = loop->first_argument, previous = 0;
+    for (size_t i = 0; i < header->count; ++i) {
+        const NLCheckedNodeView *input = nl_checked_node_view(owner, arg);
+        const NLValueId initial = header->slots[i];
+        const NLTypeId type = entry->values[initial - 1].type;
+        NLSemanticBindingView binding;
+        NLSemanticValueView value;
+        if (!input || arg <= previous || arg >= id || input->type != type ||
+            input->result_count != 1 || input->results[0].type != type ||
+            input->results[0].value != initial ||
+            !nl_semantic_binding_view(body->context, parameter + i, &binding) ||
+            binding.type != type ||
+            binding.value != body->branch_value_prefix + i + 1 ||
+            !nl_guard_scalar_value(body->context, binding.value, type,
+                                   &value) ||
+            value.scalar_known)
+            return false;
+        previous = arg;
+        arg = input->next_argument;
+    }
+    if (arg || nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
+        return false;
+    *out = (NLScalarLoopView){owner, body,      header->target,
+                              id,    parameter, header->count};
+    return true;
+}
+
+bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
+                                 const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 size_t ordinal, NLControlExitKind kind)
+{
+    if (ordinal >= nl_control_exits_count(f->exits))
+        return false;
+    const Exit *record = &f->exits->edges[ordinal];
+    const SourceBreak *source = &record->source;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const bool continuing = kind == NL_EXIT_CONTINUE;
+    const size_t count = continuing ? loop->count : 1;
+    if (!exit_binding_valid(record) || record->view.kind != kind ||
+        source->count != count || record->target != loop->target ||
+        source->parent != loop->owner || source->owner != f ||
+        source->source != f->source || source->context != f->context ||
+        source->node != id || !node || !node->terminates ||
+        node->kind != (continuing ? NL_CHECKED_CONTINUE : NL_CHECKED_BREAK) ||
+        (continuing && node->argument_count != count) ||
+        memcmp(node, source->node_seal, sizeof(*node)))
+        return false;
+    NLCheckedNodeId arg = node->initializer, previous = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLCheckedNodeView *input = nl_checked_node_view(f, arg);
+        const SourceOperand *slot =
+            i ? &source->remaining[i - 1] : &source->operand;
+        if (!input || arg <= previous || arg >= id ||
+            memcmp(input, slot->seal, sizeof(*input)))
+            return false;
+        previous = arg;
+        arg = input->next_argument;
+    }
+    return !arg;
 }
