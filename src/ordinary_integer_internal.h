@@ -152,12 +152,40 @@ static inline bool nl_integer_divrem(NLIntegerOp op)
     return op == NL_INTEGER_DIV || op == NL_INTEGER_REM;
 }
 
+static inline bool nl_integer_arithmetic(NLIntegerOp op)
+{
+    return op >= NL_INTEGER_ADD && op <= NL_INTEGER_REM;
+}
+
 static inline bool nl_integer_operand_bits_fit(const NLIntegerType *type,
                                                NLSemanticValueView v)
 {
     return nl_integer_representation(type) &&
            v.scalar_value <= nl_integer_mask(type) &&
            (v.scalar_known || !v.scalar_value);
+}
+
+typedef struct {
+    size_t value; /* exact bits of the included endpoint */
+    bool lower;
+} NLIntegerBound;
+
+/* The type supplies both endpoints of the mathematical interval. Adding a
+ * known integer tightens just one of them for the other operand. */
+static inline bool nl_integer_addend_bound(const NLIntegerType *type,
+                                           NLSemanticValueView addend,
+                                           NLIntegerBound *bound)
+{
+    if (!nl_integer_operand_bits_fit(type, addend) || !addend.scalar_known ||
+        type->family == NL_INTEGER_MODULAR)
+        return false;
+    const uint64_t sign = nl_integer_sign(type), mask = nl_integer_mask(type);
+    const uint64_t bits = addend.scalar_value;
+    const bool negative = (bits & sign) != 0;
+    const uint64_t endpoint =
+        negative ? (UINT64_C(0) - bits) & mask : mask - bits;
+    *bound = (NLIntegerBound){(size_t)(endpoint ^ sign), negative};
+    return true;
 }
 
 /* A signed quotient also needs the MIN / -1 pair excluded. Either of its

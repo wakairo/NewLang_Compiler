@@ -952,25 +952,42 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         nl_integer_eval(integer, op, a, b, &known, &bits);
     if (evaluation != NL_INTEGER_PROVEN) {
         if (!frame->function || evaluation == NL_INTEGER_FORBIDDEN ||
-            !nl_integer_divrem(op) ||
+            !nl_integer_arithmetic(op) ||
             !nl_integer_operand_bits_fit(integer, a) ||
             !nl_integer_operand_bits_fit(integer, b))
             return false;
         const NLCheckedFragment *body = frame->function->body;
         if (!nl_integer_replay_unentered(f, id, body)) {
-            if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
-                                                 b) ||
-                ((!b.scalar_known || !b.scalar_value) &&
-                 !nl_integer_replay_excludes(f, id, body, operands.right, 0)))
-                return false;
-            if (nl_integer_needs_quotient_guard(integer, op, a, b) &&
-                !nl_integer_replay_excludes(f, id, body, left,
-                                            (size_t)nl_integer_sign(integer)) &&
-                !nl_integer_replay_excludes(f, id, body, operands.right,
-                                            (size_t)nl_integer_mask(integer)))
-                return false;
+            if (op == NL_INTEGER_ADD) {
+                const NLSemanticValueView addends[] = {a, b};
+                const NLCheckedNodeView *actuals[] = {left, operands.right};
+                bool proved = false;
+                for (size_t i = 0; i < 2 && !proved; ++i) {
+                    NLIntegerBound bound;
+                    proved =
+                        nl_integer_addend_bound(integer, addends[i], &bound) &&
+                        nl_integer_replay_bound(f, id, body, actuals[1 - i],
+                                                bound);
+                }
+                if (!proved)
+                    return false;
+            } else {
+                if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
+                                                     b) ||
+                    ((!b.scalar_known || !b.scalar_value) &&
+                     !nl_integer_replay_excludes(f, id, body, operands.right,
+                                                 0)))
+                    return false;
+                if (nl_integer_needs_quotient_guard(integer, op, a, b) &&
+                    !nl_integer_replay_excludes(
+                        f, id, body, left, (size_t)nl_integer_sign(integer)) &&
+                    !nl_integer_replay_excludes(
+                        f, id, body, operands.right,
+                        (size_t)nl_integer_mask(integer)))
+                    return false;
+            }
         }
-        plan->uses_division_trap = true;
+        plan->uses_division_trap |= nl_integer_divrem(op);
         known = false;
         bits = 0;
     }
@@ -1653,6 +1670,30 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
     return true;
 }
 
+/* An operand observed in a hypothetical arm need not satisfy the operation's
+ * precondition there. Unsigned C arithmetic and a mathematical reconstruction
+ * keep even that emitted expression free of signed C overflow. On a reached
+ * edge CHECK has proved the ordinary signed result fits. */
+static bool copy_call_emit_signed_bits(FILE *stream, const NLIntegerType *type,
+                                       NLIntegerOp op, NLCheckedNodeId id,
+                                       size_t depth)
+{
+    const uintmax_t mask = nl_integer_mask(type);
+    const uintmax_t maximum = nl_integer_sign(type) - 1;
+    return v0_indent(stream, depth) &&
+           fprintf(stream,
+                   "const uintmax_t nl_bits_%zu = ((uintmax_t)nl_int_%zu_0 %s "
+                   "(uintmax_t)nl_int_%zu_1) & UINTMAX_C(%ju);\n",
+                   id, id, nl_integer_operators[op], id, mask) >= 0 &&
+           v0_indent(stream, depth) &&
+           fprintf(
+               stream,
+               "const %s nl_binary_%zu = (%s)(nl_bits_%zu <= UINTMAX_C(%ju) "
+               "? (intmax_t)nl_bits_%zu : -INTMAX_C(1) - "
+               "(intmax_t)(UINTMAX_C(%ju) ^ nl_bits_%zu));\n",
+               type->c_type, id, type->c_type, id, maximum, id, mask, id) >= 0;
+}
+
 static bool copy_call_emit_integer_binary(FILE *stream,
                                           const NLCheckedFragment *f,
                                           NLCheckedNodeId id, size_t depth,
@@ -1676,7 +1717,7 @@ static bool copy_call_emit_integer_binary(FILE *stream,
             return false;
     const bool signed_type = integer->family == NL_INTEGER_SIGNED;
     bool guard = false;
-    if (nl_integer_divrem(op)) {
+    if (nl_integer_divrem(op) || (signed_type && nl_integer_arithmetic(op))) {
         const NLCheckedNodeView *rhs = nl_checked_node_view(f, right);
         NLSemanticValueView a, b;
         bool known;
@@ -1687,6 +1728,8 @@ static bool copy_call_emit_integer_binary(FILE *stream,
         guard = nl_integer_eval(integer, op, a, b, &known, &bits) !=
                 NL_INTEGER_PROVEN;
     }
+    if (guard && signed_type && !nl_integer_divrem(op))
+        return copy_call_emit_signed_bits(stream, integer, op, id, depth);
     if (guard) {
         if (!v0_indent(stream, depth) ||
             fprintf(stream,

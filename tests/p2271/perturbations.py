@@ -281,7 +281,7 @@ def trace_terms(code):
     return ("#include <stdio.h>\n" + result).encode()
 
 
-def exercise(raw, text, expected, compiler, observer, host, sanitizer):
+def exercise(raw, text, expected, compiler, observer, host, sanitizer, trace_expected):
     raw.mkdir()
     source = raw / "source.pank"
     source.write_text(text)
@@ -301,25 +301,31 @@ def exercise(raw, text, expected, compiler, observer, host, sanitizer):
         observed = SUPPORT["observe_scalar_results"](
             emitted.decode(), owned, {"observed": expected})
         SUPPORT["native"](raw, source, host, sanitizer, "observed", observed.encode(), b"")
-    if raw.name in TRACE:
+    if trace_expected is not None:
         traced = trace_terms(emitted.decode())
         if expected is None:
             trace = raw / "trace"
             trace.mkdir()
-            ASSERT_TEST["expect_trap"](trace, host, sanitizer, traced, TRACE[raw.name])
+            ASSERT_TEST["expect_trap"](trace, host, sanitizer, traced, trace_expected)
         else:
-            SUPPORT["native"](raw, source, host, sanitizer, "trace", traced, TRACE[raw.name])
+            SUPPORT["native"](raw, source, host, sanitizer, "trace", traced, trace_expected)
 
 
-def main(compiler, observer, host, sanitizer, output=None):
+def run_cases(inputs, traces, compiler, observer, host, sanitizer, output=None):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     scope = nullcontext(output) if output else TemporaryDirectory(prefix="p2271-matrix-")
     with scope as directory:
         base = Path(directory).resolve()
         base.mkdir(parents=True, exist_ok=True)
-        for name, text, expected in (*cases(), *followup_cases()):
-            exercise(base / name, text, expected, compiler, observer, host, sanitizer)
+        for name, text, expected in inputs:
+            exercise(base / name, text, expected, compiler, observer, host,
+                     sanitizer, traces.get(name))
             print(name, "PASS", flush=True)
+
+
+def main(compiler, observer, host, sanitizer, output=None):
+    run_cases((*cases(), *followup_cases()), TRACE, compiler, observer, host,
+              sanitizer, output)
 
 
 if __name__ == "__main__":

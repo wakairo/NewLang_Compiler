@@ -1,6 +1,7 @@
 #ifndef NEWLANG_INTEGER_GUARD_INTERNAL_H
 #define NEWLANG_INTEGER_GUARD_INTERNAL_H
 
+#include "ordinary_integer_internal.h"
 #include "semantic_internal.h"
 
 /* A source-issued comparison on an IF edge or on the normal continuation of
@@ -59,11 +60,11 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
                                const NLCheckedFragment *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *, size_t excluded);
-/* A null operand is a dispatch hint that an assertion supplies some bound.
- * Proving a conversion always requires its actual operand. */
-bool nl_integer_guard_upper(const NLIntegerGuard *, const NLCheckedFragment *,
+/* A null operand is a dispatch hint for the existing unsigned narrowing
+ * route. Proof of an operation always requires its evaluated operand. */
+bool nl_integer_guard_bound(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
-                            const NLCheckedNodeView *, size_t upper);
+                            const NLCheckedNodeView *, NLIntegerBound);
 bool nl_integer_guard_unentered(const NLIntegerGuard *,
                                 const NLSemanticContext *);
 const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *,
@@ -74,8 +75,9 @@ bool nl_integer_guard_dominates(const NLIntegerGuard *,
 bool nl_integer_replay_excludes(const NLCheckedFragment *, NLCheckedNodeId,
                                 const NLCheckedFragment *body,
                                 const NLCheckedNodeView *, size_t excluded);
-bool nl_integer_replay_upper(const NLCheckedFragment *, NLCheckedNodeId,
-                             const NLCheckedNodeView *, size_t upper);
+bool nl_integer_replay_bound(const NLCheckedFragment *, NLCheckedNodeId,
+                             const NLCheckedFragment *body,
+                             const NLCheckedNodeView *, NLIntegerBound);
 bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
 bool nl_wider_unsigned_type(const NLSemanticContext *, NLTypeId);

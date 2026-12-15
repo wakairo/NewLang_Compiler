@@ -2699,14 +2699,20 @@ typedef enum {
 
 static bool unshadowed_call_name(Check *, NLSourceSpan);
 
-static bool has_asserted_u8_bound(const Check *check)
+static bool path_proves_bound(const Check *check,
+                              const NLCheckedNodeView *operand,
+                              NLIntegerBound bound)
 {
-    for (const IntegerGuardPath *path = check->integer_guard_path; path;
-         path = path->outer)
-        if (nl_integer_guard_upper(&path->guard, check->artifact,
-                                   check->context, NULL, UINT8_MAX))
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (nl_integer_guard_bound(&p->guard, check->artifact, check->context,
+                                   operand, bound))
             return true;
     return false;
+}
+
+static bool has_asserted_u8_bound(const Check *check)
+{
+    return path_proves_bound(check, NULL, (NLIntegerBound){.value = UINT8_MAX});
 }
 
 static NLCheckedNodeId asserted_u8_conversion(Check *check,
@@ -2714,25 +2720,18 @@ static NLCheckedNodeId asserted_u8_conversion(Check *check,
                                               NLCheckedNodeId arg)
 {
     if (check->loop || check->allocated_slice ||
-        !nl_wider_unsigned_type(check->context, view(check, arg)->type))
+        !nl_wider_unsigned_type(check->context, view(check, arg)->type) ||
+        !path_proves_bound(check, view(check, arg),
+                           (NLIntegerBound){.value = UINT8_MAX}) ||
+        !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
-    for (const IntegerGuardPath *path = check->integer_guard_path; path;
-         path = path->outer) {
-        if (!nl_integer_guard_upper(&path->guard, check->artifact,
-                                    check->context, view(check, arg),
-                                    UINT8_MAX))
-            continue;
-        if (!unshadowed_call_name(check, syntax->data.call.callee))
-            return 0;
-        const NLTypeId u8 = nl_semantic_core_type(check->context, NL_TYPE_U8);
-        const NLCheckedNodeId id = local_scalar_result(
-            check, syntax->span, arg, 0, NL_CHECKED_NUMERIC_CONVERSION,
-            (NLScalarValue){u8, false, 0});
-        if (id)
-            view(check, id)->name = syntax->data.call.callee;
-        return id;
-    }
-    return 0;
+    const NLTypeId u8 = nl_semantic_core_type(check->context, NL_TYPE_U8);
+    const NLCheckedNodeId id = local_scalar_result(
+        check, syntax->span, arg, 0, NL_CHECKED_NUMERIC_CONVERSION,
+        (NLScalarValue){u8, false, 0});
+    if (id)
+        view(check, id)->name = syntax->data.call.callee;
+    return id;
 }
 
 static bool unsigned_narrowing_operand(Check *check, const NLSyntaxView *call)
@@ -3942,6 +3941,37 @@ static bool logical_right_not_evaluated(const Check *check)
     return false;
 }
 
+static bool
+integer_precondition_on_path(const Check *check, const NLIntegerType *type,
+                             NLIntegerOp op, NLIntegerEvaluation status,
+                             const NLCheckedNodeView *left,
+                             const NLCheckedNodeView *right,
+                             NLSemanticValueView a, NLSemanticValueView b)
+{
+    if (status == NL_INTEGER_PROVEN || status == NL_INTEGER_FORBIDDEN ||
+        !nl_integer_arithmetic(op) || !nl_integer_operand_bits_fit(type, a) ||
+        !nl_integer_operand_bits_fit(type, b))
+        return false;
+    if (logical_right_not_evaluated(check))
+        return true;
+    if (op == NL_INTEGER_ADD) {
+        const NLSemanticValueView addends[] = {a, b};
+        const NLCheckedNodeView *operands[] = {left, right};
+        for (size_t i = 0; i < 2; ++i) {
+            NLIntegerBound bound;
+            if (nl_integer_addend_bound(type, addends[i], &bound) &&
+                path_proves_bound(check, operands[1 - i], bound))
+                return true;
+        }
+    }
+    return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
+           ((b.scalar_known && b.scalar_value) ||
+            excluding_guard(check, right, 0)) &&
+           (!nl_integer_needs_quotient_guard(type, op, a, b) ||
+            excluding_guard(check, left, (size_t)nl_integer_sign(type)) ||
+            excluding_guard(check, right, (size_t)nl_integer_mask(type)));
+}
+
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                                       NLCheckedNodeId left,
                                       NLCheckedNodeId right)
@@ -3972,20 +4002,8 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     size_t bits;
     NLIntegerEvaluation result =
         nl_integer_eval(integer, op, a, b, &known, &bits);
-    if (nl_integer_divrem_can_use_guard(integer, op, result, a, b) &&
-        ((b.scalar_known && b.scalar_value) ||
-         excluding_guard(check, &rhs, 0)) &&
-        (!nl_integer_needs_quotient_guard(integer, op, a, b) ||
-         excluding_guard(check, &lhs, (size_t)nl_integer_sign(integer)) ||
-         excluding_guard(check, &rhs, (size_t)nl_integer_mask(integer)))) {
-        known = false;
-        bits = 0;
-        result = NL_INTEGER_PROVEN;
-    }
-    if (result != NL_INTEGER_PROVEN && result != NL_INTEGER_FORBIDDEN &&
-        nl_integer_divrem(op) && nl_integer_operand_bits_fit(integer, a) &&
-        nl_integer_operand_bits_fit(integer, b) &&
-        logical_right_not_evaluated(check)) {
+    if (integer_precondition_on_path(check, integer, op, result, &lhs, &rhs, a,
+                                     b)) {
         known = false;
         bits = 0;
         result = NL_INTEGER_PROVEN;
@@ -4396,15 +4414,19 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                             !multiplication &&
                             (stutter_quantity(check, source, left, right) ||
                              current_quantity(check, source, left, right));
-    if (!dependent && !known && !guarded && !loop_proof) {
+    if (!dependent && !guarded && !loop_proof &&
+        (!known || check->integer_guard_path)) {
         const NLIntegerType *integer = nl_integer_kind(NL_TYPE_USIZE);
         bool known_result;
         size_t bits;
         const NLIntegerOp op = multiplication ? NL_INTEGER_MUL
                                : subtraction  ? NL_INTEGER_SUB
                                               : NL_INTEGER_ADD;
-        if (nl_integer_eval(integer, op, a, b, &known_result, &bits) ==
-            NL_INTEGER_PROVEN)
+        const NLIntegerEvaluation status =
+            nl_integer_eval(integer, op, a, b, &known_result, &bits);
+        if ((!known && status == NL_INTEGER_PROVEN) ||
+            integer_precondition_on_path(check, integer, op, status, &lhs, &rhs,
+                                         a, b))
             return integer_binary(check, syntax, left, right);
     }
     if (dependent || (!known && !guarded && !loop_proof)) {
@@ -5879,8 +5901,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         /* The continuation can use sequenced assertions or facts established
          * on every normal edge of the completed item. */
         const NLCheckedNodeView *completed = view(check, child);
-        if (!guard.owner && (completed->kind == NL_CHECKED_STATEMENT ||
-                             completed->kind == NL_CHECKED_BINDING)) {
+        if (completed->kind == NL_CHECKED_STATEMENT ||
+            completed->kind == NL_CHECKED_BINDING) {
             const NLCheckedNodeView *init =
                 nl_checked_node_view(check->artifact, completed->initializer);
             if (init && (init->kind == NL_CHECKED_ASSERT ||

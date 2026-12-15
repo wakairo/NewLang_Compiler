@@ -1,0 +1,12 @@
+fn bump(x: u8, continue_normally: bool) -> u8 {
+    if (continue_normally) {
+        assert(x <= u8(254) && x > u8(0));
+        unit
+    } else { return u8(17); };
+    x + u8(1)
+}
+fn main() -> unit {
+    let observed = bump(u8(254), usize(1) == usize(1));
+    observed;
+    unit
+}
