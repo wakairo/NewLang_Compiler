@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from cases import cases
+from repair import cases as repair_sources
 from supplement import cases as supplemental_sources
 
 HERE = Path(__file__).resolve().parent
@@ -55,10 +56,15 @@ def main(compiler, observer, legacy_observer, host, sanitizer, output=None):
         all_cases = list(cases())
         frozen = dict((name, text) for name, text, _ in all_cases)
         supplement = dict(supplemental_sources())
+        repair = tuple(repair_sources())
         assert (HERE / "loop-carry.pank").read_text() == frozen["loop-copy-subtract-multiply-divide"]
+        assert (HERE / "multi-carry.pank").read_text() == dict(
+            (name, text) for name, text, _ in repair
+        )["two-carry-two-edges"]
         run_cases(
             (*(case for case in all_cases if case[0] != "loop-add-control"),
-             *((name, supplement[name], expected) for name, expected in SUPPLEMENT.items())),
+             *((name, supplement[name], expected) for name, expected in SUPPLEMENT.items()),
+             *repair),
             {}, compiler, observer, host, sanitizer, base,
         )
 
@@ -112,6 +118,17 @@ def main(compiler, observer, legacy_observer, host, sanitizer, output=None):
         assert count == 1
         SUPPORT["native"](raw, raw / "source.pank", host, sanitizer, "actual-trace",
                           ("#include <stdio.h>\n" + code).encode(), b"actual\n")
+
+        raw = base / "three-carry-order"
+        functions, _ = SUPPORT["checked_names"]((raw / "owned.stdout").read_bytes())
+        code = (raw / "observed.c").read_text()
+        signature = rf"^static size_t nl_fn_{functions['mark']}\(const size_t (nl_local_\d+)\)\n\{{\n"
+        code, count = re.subn(signature, lambda match: match[0] +
+                              f'    printf("actual %zu\\n", {match[1]});\n', code, flags=re.M)
+        assert count == 1
+        SUPPORT["native"](raw, raw / "source.pank", host, sanitizer, "carry-order",
+                          ("#include <stdio.h>\n" + code).encode(),
+                          b"actual 4\nactual 9\nactual 1\nactual 9\nactual 4\nactual 0\n")
 
 if __name__ == "__main__":
     main(*sys.argv[1:])

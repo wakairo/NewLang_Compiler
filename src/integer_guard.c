@@ -1019,6 +1019,72 @@ bool nl_integer_replay_unentered(const NLCheckedFragment *f, NLCheckedNodeId id,
     return prior_guard(f, id, body, &query).proved;
 }
 
+static NLIntegerOp range_operation(const NLCheckedFragment *f,
+                                   const NLCheckedNodeView *node,
+                                   const NLIntegerType *type)
+{
+    const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
+    if (!nl_integer_bounded_arithmetic(op))
+        return NL_INTEGER_INVALID;
+    if (node->kind == NL_CHECKED_INTEGER_BINARY)
+        return op;
+    if (type->kind == NL_TYPE_USIZE &&
+        ((node->kind == NL_CHECKED_USIZE_ADDITION && op == NL_INTEGER_ADD) ||
+         (node->kind == NL_CHECKED_USIZE_SUBTRACTION && op == NL_INTEGER_SUB) ||
+         (node->kind == NL_CHECKED_USIZE_MULTIPLICATION &&
+          op == NL_INTEGER_MUL)))
+        return op;
+    return NL_INTEGER_INVALID;
+}
+
+static bool expression_range(const NLCheckedFragment *f,
+                             const NLSemanticContext *world, NLCheckedNodeId id,
+                             NLTypeId type_id, const NLIntegerType *type,
+                             NLIntegerRangeRefine refine, void *path,
+                             size_t depth, NLIntegerRange *range)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    NLSemanticValueView value;
+    if (!node || node->type != type_id || node->result_count != 1 ||
+        node->results[0].type != type_id ||
+        !nl_guard_scalar_value(world, node->results[0].value, type_id,
+                               &value) ||
+        !nl_integer_operand_bits_fit(type, value))
+        return true;
+    if (!refine(path, node, range))
+        return false;
+    *range = nl_integer_value_range(type, value, *range);
+    if (value.scalar_known || depth >= NL_SEMANTIC_MAX_DEPTH ||
+        nl_integer_range_empty(*range))
+        return true;
+
+    const NLIntegerOp op = range_operation(f, node, type);
+    NLCheckedUsizeOperands operands;
+    if (op == NL_INTEGER_INVALID ||
+        !nl_checked_usize_operands(f, id, node, type_id, &operands))
+        return true;
+    NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs, calculated;
+    if (!expression_range(f, world, node->first_argument, type_id, type, refine,
+                          path, depth + 1, &lhs) ||
+        !expression_range(f, world, operands.left->next_argument, type_id, type,
+                          refine, path, depth + 1, &rhs))
+        return false;
+    if (nl_integer_range_result(type, op, lhs, rhs, &calculated))
+        *range = nl_integer_range_intersect(*range, calculated);
+    return true;
+}
+
+bool nl_integer_expression_range(const NLCheckedFragment *f,
+                                 const NLSemanticContext *world,
+                                 NLCheckedNodeId id, const NLIntegerType *type,
+                                 NLIntegerRangeRefine refine, void *path,
+                                 NLIntegerRange *range)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    return !node || expression_range(f, world, id, node->type, type, refine,
+                                     path, 0, range);
+}
+
 static const NLIntegerType *conversion_type(const NLSemanticContext *c,
                                             NLTypeId id)
 {
@@ -1040,6 +1106,20 @@ bool nl_ordinary_integer_conversion(const NLCheckedFragment *f,
     return arg && conversion_type(c, arg->type) && target &&
            (node->name.start_byte == node->name.end_byte ||
             nl_integer_type_name(f->source, node->name) == target);
+}
+
+typedef struct {
+    const NLCheckedFragment *fragment, *body;
+    NLCheckedNodeId site;
+} ConversionReplay;
+
+static bool conversion_replay_range(void *context,
+                                    const NLCheckedNodeView *operand,
+                                    NLIntegerRange *range)
+{
+    const ConversionReplay *path = context;
+    return nl_integer_replay_range(path->fragment, path->site, path->body,
+                                   operand, range);
 }
 
 NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
@@ -1081,7 +1161,10 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
         return invalid;
     if (known || nl_integer_conversion_fits(source, target, range))
         return NL_CHECK_OK;
-    if (!nl_integer_replay_range(f, id, body, arg, &range))
+    ConversionReplay replay = {f, body, id};
+    if (!nl_integer_expression_range(f, f->context, node->first_argument,
+                                     source, conversion_replay_range, &replay,
+                                     &range))
         return NL_CHECK_OUT_OF_MEMORY;
     return nl_integer_conversion_fits(source, target, range) ||
                    nl_integer_replay_unentered(f, id, body)

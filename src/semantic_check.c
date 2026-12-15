@@ -2712,6 +2712,13 @@ static bool integer_range_on_path(Check *check,
     return true;
 }
 
+static bool conversion_range_on_path(void *context,
+                                     const NLCheckedNodeView *operand,
+                                     NLIntegerRange *range)
+{
+    return integer_range_on_path(context, operand, range);
+}
+
 static NLCheckedNodeId ordinary_integer_conversion(Check *check,
                                                    const NLSyntaxView *call,
                                                    const NLIntegerType *target)
@@ -2725,7 +2732,6 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     const NLCheckedNodeId arg = expression(check, call->data.call.arguments);
     if (!arg || check->terminated)
         return arg;
-    const NLCheckedNodeView *operand = view(check, arg);
     const NLSemanticContext *c = check->context;
     const NLValueId value = one_result(check, arg);
     if (!value)
@@ -2776,7 +2782,9 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
         nl_integer_conversion_fits(
             source, target, nl_integer_value_range(source, input, range));
     if (!known && !nl_integer_conversion_fits(source, target, range)) {
-        if (!integer_range_on_path(check, operand, &range))
+        if (!nl_integer_expression_range(check->artifact, c, arg, source,
+                                         conversion_range_on_path, check,
+                                         &range))
             return 0;
         if (!nl_integer_conversion_fits(source, target, range) &&
             !logical_right_not_evaluated(check)) {
@@ -8908,13 +8916,16 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
     const NLSyntaxNode *operand = continuing
                                       ? syntax->data.call.arguments
                                       : syntax->data.statement.expression;
-    NLCheckedNodeId first = 0;
+    NLCheckedNodeId first = 0, previous = 0;
     for (size_t i = 0; i < count; ++i) {
         NLCheckedNodeId child = expression(check, operand);
         if (child == 0 || check->terminated)
             return child;
         if (first == 0)
             first = child;
+        if (loop->ordinary_scalar && previous)
+            view(check, previous)->next_argument = child;
+        previous = child;
         results[i] = loop_operand(
             check, child, nl_syntax_node_view(operand)->span, continuing);
         if (check->status != NL_CHECK_OK)
@@ -8971,11 +8982,12 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
             add(check, (NLCheckedNodeView){.kind = NL_CHECKED_CONTINUE,
                                            .span = syntax->span,
                                            .initializer = first,
+                                           .argument_count = count,
                                            .terminates = true});
         status = control_node ? nl_control_source_continue_append(
                                     &check->artifact->exits, loop->target, post,
-                                    results[0], check->artifact, control_node,
-                                    loop->source_parent)
+                                    results, count, check->artifact,
+                                    control_node, loop->source_parent)
                               : check->status;
     } else {
         status =
@@ -10408,9 +10420,10 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                         .count = count};
     char *names[NL_CONTROL_MAX_SLOTS] = {NULL};
     NLValueId slots[NL_CONTROL_MAX_SLOTS] = {0};
+    NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS] = {0};
     NLCheckedFragment *body_artifact = NULL;
     NLSemanticContext *body_context = NULL;
-    NLCheckedNodeId id = 0, first_initial = 0;
+    NLCheckedNodeId id = 0;
     size_t i = 0;
     for (const NLSyntaxNode *p = syntax->data.loop.parameters; p != NULL;
          p = nl_syntax_next_argument(p), ++i) {
@@ -10444,8 +10457,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         NLCheckedResult value = loop_operand(check, init, param->span, true);
         if (check->status != NL_CHECK_OK)
             goto cleanup;
-        if (!i)
-            first_initial = init;
+        initials[i] = init;
         loop.types[i] = value.type;
         slots[i] = value.value;
     }
@@ -10464,10 +10476,9 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     if (status != NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
         !host(check, status, syntax->span))
         goto cleanup;
-    loop.ordinary_scalar =
-        loop.header && !loop.parent && count == 1 &&
-        loop.types[0] == nl_semantic_core_type(c, NL_TYPE_USIZE) &&
-        !check->in_source_loan && !check->allocated_slice;
+    loop.ordinary_scalar = !loop.parent && !check->in_source_loan &&
+                           !check->allocated_slice &&
+                           nl_control_ordinary_loop_header(loop.header);
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
         goto cleanup;
     body_artifact = malloc(sizeof(*body_artifact));
@@ -10490,6 +10501,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     if (loop.ordinary_scalar) {
         body.integer_guard_path = NULL;
         body_artifact->scalar_loop_owner = check->artifact;
+        body_artifact->branch_value_prefix = c->value_count;
     }
     body.binding_floor = body.arm_floor = loop.bindings;
     body.has_arm_floor = true;
@@ -10506,7 +10518,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                                        loop.bindings, &symbol),
                   syntax->span))
             goto body_failure;
-        if (loop.ordinary_scalar)
+        if (loop.ordinary_scalar && i == 0)
             body_artifact->scalar_loop_parameter = symbol;
     }
     body.artifact->root = expression(&body, syntax->data.loop.body);
@@ -10759,7 +10771,9 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     if (!save_arm(check, id, body_artifact, syntax->span))
         goto cleanup;
     if (loop.ordinary_scalar) {
-        view(check, id)->first_argument = first_initial;
+        for (i = 1; i < count; ++i)
+            view(check, initials[i - 1])->next_argument = initials[i];
+        view(check, id)->first_argument = initials[0];
         body_artifact->scalar_loop_site = id;
         body_artifact->scalar_loop_header = loop.header;
         loop.header = NULL;

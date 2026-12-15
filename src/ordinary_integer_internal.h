@@ -365,17 +365,21 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
 /* Addition, subtraction and multiplication reach their extrema at the
  * corners of the two operand intervals. Evaluate those corners with the
  * same overflow checks as concrete operands. */
-static inline bool nl_integer_range_fits(const NLIntegerType *type,
-                                         NLIntegerOp op, NLIntegerRange lhs,
-                                         NLIntegerRange rhs)
+static inline bool nl_integer_range_result(const NLIntegerType *type,
+                                           NLIntegerOp op, NLIntegerRange lhs,
+                                           NLIntegerRange rhs,
+                                           NLIntegerRange *result)
 {
     /* An empty interval does not witness a representable value. Unentered
      * expressions are handled by the existing control-flow proof. */
-    if (nl_integer_range_empty(lhs) || nl_integer_range_empty(rhs))
+    if (!nl_integer_bounded_arithmetic(op) ||
+        type->family == NL_INTEGER_MODULAR || nl_integer_range_empty(lhs) ||
+        nl_integer_range_empty(rhs))
         return false;
     const uint64_t sign = nl_integer_sign(type);
     const uint64_t left[] = {lhs.lower ^ sign, lhs.upper ^ sign};
     const uint64_t right[] = {rhs.lower ^ sign, rhs.upper ^ sign};
+    NLIntegerRange bounds = {UINT64_MAX, 0};
     for (size_t i = 0; i < 2; ++i) {
         for (size_t j = 0; j < 2; ++j) {
             const NLSemanticValueView a = {.scalar_known = true,
@@ -387,9 +391,23 @@ static inline bool nl_integer_range_fits(const NLIntegerType *type,
             if (nl_integer_eval(type, op, a, b, &known, &bits) !=
                 NL_INTEGER_PROVEN)
                 return false;
+            if (result) {
+                const uint64_t ordered = (uint64_t)bits ^ sign;
+                bounds = nl_integer_range_hull(
+                    bounds, (NLIntegerRange){ordered, ordered});
+            }
         }
     }
+    if (result)
+        *result = bounds;
     return true;
+}
+
+static inline bool nl_integer_range_fits(const NLIntegerType *type,
+                                         NLIntegerOp op, NLIntegerRange lhs,
+                                         NLIntegerRange rhs)
+{
+    return nl_integer_range_result(type, op, lhs, rhs, NULL);
 }
 
 #endif
