@@ -60,11 +60,16 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
                                const NLCheckedFragment *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *, size_t excluded);
-/* A null operand is a dispatch hint for the existing unsigned narrowing
- * route. Proof of an operation always requires its evaluated operand. */
 bool nl_integer_guard_bound(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *, NLIntegerBound);
+/* The conversion route is selected by an assertion or an evaluated logical
+ * RHS. A null operand tests dispatch eligibility only. */
+bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *,
+                                   const NLCheckedFragment *,
+                                   const NLSemanticContext *,
+                                   const NLCheckedNodeView *);
+bool nl_integer_guard_logical_rhs(const NLIntegerGuard *);
 bool nl_integer_guard_unentered(const NLIntegerGuard *,
                                 const NLSemanticContext *);
 const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *,

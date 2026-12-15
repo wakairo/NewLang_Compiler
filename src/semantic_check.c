@@ -2710,9 +2710,14 @@ static bool path_proves_bound(const Check *check,
     return false;
 }
 
-static bool has_asserted_u8_bound(const Check *check)
+static bool path_proves_u8_narrowing(const Check *check,
+                                     const NLCheckedNodeView *operand)
 {
-    return path_proves_bound(check, NULL, (NLIntegerBound){.value = UINT8_MAX});
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (nl_integer_guard_u8_narrowing(&p->guard, check->artifact,
+                                          check->context, operand))
+            return true;
+    return false;
 }
 
 static NLCheckedNodeId asserted_u8_conversion(Check *check,
@@ -2721,8 +2726,7 @@ static NLCheckedNodeId asserted_u8_conversion(Check *check,
 {
     if (check->loop || check->allocated_slice ||
         !nl_wider_unsigned_type(check->context, view(check, arg)->type) ||
-        !path_proves_bound(check, view(check, arg),
-                           (NLIntegerBound){.value = UINT8_MAX}) ||
+        !path_proves_u8_narrowing(check, view(check, arg)) ||
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     const NLTypeId u8 = nl_semantic_core_type(check->context, NL_TYPE_U8);
@@ -2734,7 +2738,7 @@ static NLCheckedNodeId asserted_u8_conversion(Check *check,
     return id;
 }
 
-static bool unsigned_narrowing_operand(Check *check, const NLSyntaxView *call)
+static bool logical_u8_narrowing_operand(Check *check, const NLSyntaxView *call)
 {
     const NLSyntaxView *operand =
         nl_syntax_node_view(call->data.call.arguments);
@@ -2742,9 +2746,14 @@ static bool unsigned_narrowing_operand(Check *check, const NLSyntaxView *call)
         !operand || operand->kind != NL_SYNTAX_EXPR_NAME)
         return false;
     const NLSymbolId symbol = lexical_binding(check, operand->data.name);
-    return symbol &&
-           nl_wider_unsigned_type(
-               check->context, check->context->bindings[symbol - 1].view.type);
+    if (!symbol ||
+        !nl_wider_unsigned_type(check->context,
+                                check->context->bindings[symbol - 1].view.type))
+        return false;
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (nl_integer_guard_logical_rhs(&p->guard))
+            return true;
+    return false;
 }
 
 static NLCheckedNodeId local_conversion(Check *check,
@@ -3076,8 +3085,8 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             return local_conversion(check, syntax,
                                     to_byte ? NL_TYPE_BYTE : NL_TYPE_U8,
                                     LOCAL_CONVERSION_RECORD_OCTET);
-        if (to_u8 && (has_asserted_u8_bound(check) ||
-                      unsigned_narrowing_operand(check, syntax)))
+        if (to_u8 && (path_proves_u8_narrowing(check, NULL) ||
+                      logical_u8_narrowing_operand(check, syntax)))
             return local_conversion(check, syntax, NL_TYPE_U8,
                                     LOCAL_CONVERSION_ASSERTED_U8);
         if (to_usize && !check->loop &&

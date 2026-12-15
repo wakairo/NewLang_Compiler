@@ -242,6 +242,7 @@ typedef enum {
     EXCLUDE_VALUE,
     UPPER_BOUND,
     LOWER_BOUND,
+    U8_NARROWING,
     UNENTERED
 } GuardQuestion;
 typedef struct {
@@ -325,7 +326,7 @@ static bool predicate_answers(const NLCheckedFragment *owner,
     if (!nl_integer_representation(integer) ||
         (integer->family == NL_INTEGER_MODULAR && op != NL_COMPARE_EQUAL &&
          op != NL_COMPARE_UNEQUAL) ||
-        (query->question == UPPER_BOUND && !query->operand &&
+        (query->question == U8_NARROWING &&
          (integer->family != NL_INTEGER_UNSIGNED || integer->bits <= 8)))
         return false;
     const NLCheckedNodeView *nodes[] = {operands.left, operands.right};
@@ -384,6 +385,8 @@ static bool comparison_answers(const NLCheckedFragment *owner,
     if (!assertion) {
         const size_t stop =
             nl_logical_decisive_arm(owner->source, choice->name);
+        if (query->question == U8_NARROWING && (stop >= 2 || arm != 1 - stop))
+            return false;
         const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
         const NLCheckedNodeView *left =
             nl_checked_node_view(owner, choice->initializer);
@@ -551,7 +554,25 @@ bool nl_integer_guard_bound(const NLIntegerGuard *g, const NLCheckedFragment *f,
 {
     const GuardQuery query = {
         f, c, operand, bound.lower ? LOWER_BOUND : UPPER_BOUND, bound.value};
+    return operand && guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+}
+
+bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *g,
+                                   const NLCheckedFragment *f,
+                                   const NLSemanticContext *c,
+                                   const NLCheckedNodeView *operand)
+{
+    const GuardQuery query = {f, c, operand, U8_NARROWING, UINT8_MAX};
     return guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+}
+
+bool nl_integer_guard_logical_rhs(const NLIntegerGuard *g)
+{
+    const NLCheckedNodeView *n = nl_checked_node_view(g->owner, g->site);
+    if (!n || n->kind != NL_CHECKED_IF || g->continuation_block)
+        return false;
+    const size_t stop = nl_logical_decisive_arm(g->owner->source, n->name);
+    return stop < 2 && g->arm == 1 - stop;
 }
 
 bool nl_integer_guard_unentered(const NLIntegerGuard *g,
@@ -755,7 +776,8 @@ bool nl_proven_u8_narrowing_valid(const NLCheckedFragment *f,
                                &v) ||
         v.scalar_known)
         return false;
-    return nl_integer_replay_bound(
-        f, id, NULL, nl_checked_node_view(f, node->first_argument),
-        (NLIntegerBound){.value = UINT8_MAX});
+    const GuardQuery query = {f, f->context,
+                              nl_checked_node_view(f, node->first_argument),
+                              U8_NARROWING, UINT8_MAX};
+    return prior_guard(f, id, NULL, &query);
 }
