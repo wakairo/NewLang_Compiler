@@ -4,6 +4,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 def cases():
+    yield "widen-then-narrow", """fn main() -> unit {
+    let octet = u8(43);
+    let widened = usize(octet);
+    let observed = u16(widened);
+    observed;
+    unit
+}
+"""
     yield "shadowed-numeric-type", """fn main() -> unit {
     let n = u8(8);
     let u16 = u8(9);

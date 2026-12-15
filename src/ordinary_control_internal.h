@@ -13,6 +13,7 @@
 typedef struct {
     bool selection, predicate_call, scalar_operation, integer_expression,
         product_value, result_value, scoped_write, assertion, dedicated;
+    bool legacy_integer_conversion, ordinary_numeric_use;
 } NLOrdinaryControlProfile;
 
 /* Inspect the whole owned input before selecting a specialized emitter. The
@@ -83,13 +84,18 @@ static inline NLCheckStatus nl_control_profile_tree(
                                   nl_ordinary_result_type(world, matched->type);
         const bool integer_conversion =
             nl_ordinary_integer_conversion(f, world, node);
+        const bool legacy_conversion =
+            integer_conversion && node->name.start_byte == node->name.end_byte;
+        const bool ordinary_numeric =
+            scalar_loop || (integer_conversion && !legacy_conversion);
+        profile->legacy_integer_conversion |= legacy_conversion;
+        profile->ordinary_numeric_use |= ordinary_numeric;
         profile->selection |= node->kind == NL_CHECKED_IF;
         profile->assertion |= node->kind == NL_CHECKED_ASSERT;
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->integer_expression |=
             node->kind == NL_CHECKED_INTEGER_LITERAL ||
-            node->kind == NL_CHECKED_INTEGER_BINARY || integer_conversion ||
-            scalar_loop;
+            node->kind == NL_CHECKED_INTEGER_BINARY || ordinary_numeric;
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
         profile->result_value |=
@@ -151,7 +157,13 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         profile->dedicated |= c->types[i].recursive_header;
     if (profile->dedicated)
         return NL_CHECK_OK;
-    return nl_control_profile_tree(f, f->context, c, profile, false, 0);
+    const NLCheckStatus status =
+        nl_control_profile_tree(f, f->context, c, profile, false, 0);
+    /* Existing dedicated entries keep their consumer. An ordinary numeric
+     * program can validate an earlier widening from the same typed package. */
+    profile->dedicated |=
+        profile->legacy_integer_conversion && !profile->ordinary_numeric_use;
+    return status;
 }
 
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)

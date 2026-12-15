@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE.parent / "p2271"))
 from perturbations import SUPPORT, run_cases, success
 
 SUPPLEMENT = {
+    "widen-then-narrow": 43,
     "shadowed-numeric-type": "P3-NOT-CALLABLE",
     "shadowed-named-widening": "P3-NOT-CALLABLE",
     "typed-carry-boundary": "P14-LOOP-PRECISION",
