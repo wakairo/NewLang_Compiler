@@ -653,10 +653,10 @@ static GuardAnswer guard_answers(const NLCheckedFragment *owner,
                                  NLCheckedNodeId site, size_t arm,
                                  const GuardQuery *query, size_t depth);
 
-static GuardAnswer normal_assertions(const NLCheckedFragment *f,
-                                     const NLSemanticContext *world,
-                                     NLCheckedNodeId site,
-                                     const GuardQuery *query, size_t depth)
+static GuardAnswer normal_facts(const NLCheckedFragment *f,
+                                const NLSemanticContext *world,
+                                NLCheckedNodeId site, const GuardQuery *query,
+                                size_t depth)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, site);
     if (node && node->kind == NL_CHECKED_IF)
@@ -688,7 +688,7 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
     if (!choice || !choice->normal_arms || choice->normal_arms > 2 ||
         choice->terminates)
         return no_fact;
-    bool has_assertion = false;
+    bool has_arm_fact = false;
     size_t normal = 0;
     GuardAnswer joined = no_fact;
     for (size_t i = 0; i < 2; ++i) {
@@ -703,9 +703,9 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
                 return no_fact;
             continue;
         }
-        GuardAnswer answer = normal_assertions(
-            arm, arm->context, root->initializer, query, depth + 1);
-        has_assertion |= answer.proved;
+        GuardAnswer answer = normal_facts(arm, arm->context, root->initializer,
+                                          query, depth + 1);
+        has_arm_fact |= answer.proved;
         if (!answered(query, answer))
             answer = meet_facts(answer,
                                 comparison_answers(f, world, site, i, query));
@@ -714,10 +714,10 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
         joined = normal ? join_facts(joined, answer) : answer;
         ++normal;
     }
-    /* Searching for a new continuation only needs an IF with a fact
-     * introduced on an arm. Its bare condition on both edges adds none. */
+    /* A sole normal arm can carry its condition once the other arm's
+     * Return is verified. Two normal arms need a fact from an arm body. */
     if (normal != choice->normal_arms ||
-        (query->question == FIND_COMPARISON && !has_assertion))
+        (query->question == FIND_COMPARISON && normal == 2 && !has_arm_fact))
         return no_fact;
     return joined;
 }
@@ -745,16 +745,16 @@ static GuardAnswer guard_answers(const NLCheckedFragment *owner,
         const NLCheckedNodeView *v = nl_checked_node_view(owner, item);
         if (!v || item <= site || (v->next_item && v->next_item <= item))
             return no_fact;
-        answer = meet_facts(answer, normal_assertions(owner, world,
-                                                      item_input(owner, item),
-                                                      query, depth + 1));
+        answer = meet_facts(answer,
+                            normal_facts(owner, world, item_input(owner, item),
+                                         query, depth + 1));
         if (answered(query, answer))
             return answer;
         item = v->next_item;
     }
     if (n->tail > site)
         answer = meet_facts(
-            answer, normal_assertions(owner, world, n->tail, query, depth + 1));
+            answer, normal_facts(owner, world, n->tail, query, depth + 1));
     return answer;
 }
 
