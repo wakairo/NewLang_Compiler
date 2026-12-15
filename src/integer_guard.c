@@ -674,7 +674,12 @@ enclosing_return_target(const NLCheckedFragment *f)
     for (size_t i = 0; f && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
         if (f->function_target)
             return f->function_target;
-        f = f->if_parent ? f->if_parent : f->result_match_parent;
+        if (f->if_parent)
+            f = f->if_parent;
+        else if (f->result_match_parent)
+            f = f->result_match_parent;
+        else
+            f = f->scalar_loop_owner;
     }
     return NULL;
 }
@@ -1014,6 +1019,69 @@ bool nl_integer_replay_unentered(const NLCheckedFragment *f, NLCheckedNodeId id,
     return prior_guard(f, id, body, &query).proved;
 }
 
+bool nl_ordinary_integer_conversion(const NLCheckedFragment *f,
+                                    const NLSemanticContext *c,
+                                    const NLCheckedNodeView *node)
+{
+    if (node->kind != NL_CHECKED_NUMERIC_CONVERSION)
+        return false;
+    const NLIntegerType *target = nl_integer_type_name(f->source, node->name);
+    NLSemanticTypeView type;
+    return nl_integer_conversion_type(target) &&
+           nl_semantic_type_view(c, node->type, &type) &&
+           type.kind == target->kind;
+}
+
+NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
+                                             NLCheckedNodeId id,
+                                             const NLCheckedFragment *body)
+{
+    const NLCheckStatus invalid = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    if (!node || !nl_ordinary_integer_conversion(f, f->context, node) ||
+        node->argument_count != 1 || node->first_argument >= id ||
+        !node->has_scalar_result || node->scalar_result.type != node->type ||
+        node->result_count != 1 || node->results[0].type != node->type)
+        return invalid;
+    const NLCheckedNodeView *arg =
+        nl_checked_node_view(f, node->first_argument);
+    NLSemanticValueView input, result;
+    NLSemanticTypeView type;
+    if (!arg || arg->next_argument || arg->result_count != 1 ||
+        arg->results[0].type != arg->type ||
+        !nl_guard_scalar_value(f->context, arg->results[0].value, arg->type,
+                               &input) ||
+        !nl_semantic_type_view(f->context, arg->type, &type) ||
+        !nl_guard_scalar_value(f->context, node->results[0].value, node->type,
+                               &result) ||
+        node->scalar_result.known != result.scalar_known ||
+        node->scalar_result.value != result.scalar_value)
+        return invalid;
+    const NLIntegerType *source = nl_integer_kind(type.kind);
+    const NLIntegerType *target = nl_integer_type_name(f->source, node->name);
+    if (!nl_integer_conversion_type(source) ||
+        !nl_integer_operand_bits_fit(source, input))
+        return invalid;
+    NLIntegerRange range = nl_integer_type_range(source);
+    const bool known =
+        input.scalar_known &&
+        nl_integer_conversion_fits(
+            source, target, nl_integer_value_range(source, input, range));
+    if (result.scalar_known &&
+        (!known ||
+         result.scalar_value !=
+             nl_integer_conversion_bits(source, target, input.scalar_value)))
+        return invalid;
+    if (known || nl_integer_conversion_fits(source, target, range))
+        return NL_CHECK_OK;
+    if (!nl_integer_replay_range(f, id, body, arg, &range))
+        return NL_CHECK_OUT_OF_MEMORY;
+    return nl_integer_conversion_fits(source, target, range) ||
+                   nl_integer_replay_unentered(f, id, body)
+               ? NL_CHECK_OK
+               : invalid;
+}
+
 bool nl_wider_unsigned_type(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView view;
@@ -1040,26 +1108,4 @@ bool nl_proven_u8_narrowing(const NLCheckedFragment *f,
            arg->kind == NL_CHECKED_IDENTIFIER && !arg->next_argument &&
            arg->value_use == NL_VALUE_COPIED &&
            nl_wider_unsigned_type(c, arg->type);
-}
-
-bool nl_proven_u8_narrowing_valid(const NLCheckedFragment *f,
-                                  NLCheckedNodeId id)
-{
-    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    NLSemanticValueView v;
-    if (!node || !nl_proven_u8_narrowing(f, f->context, node) ||
-        node->first_argument >= id || !node->has_scalar_result ||
-        node->scalar_result.type != node->type || node->scalar_result.known ||
-        node->scalar_result.value || node->result_count != 1 ||
-        !nl_guard_scalar_value(f->context, node->results[0].value, node->type,
-                               &v) ||
-        v.scalar_known)
-        return false;
-    const GuardQuery query = {.fragment = f,
-                              .world = f->context,
-                              .operand =
-                                  nl_checked_node_view(f, node->first_argument),
-                              .question = U8_NARROWING,
-                              .bound = UINT8_MAX};
-    return prior_guard(f, id, NULL, &query).proved;
 }

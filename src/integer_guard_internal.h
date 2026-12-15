@@ -86,10 +86,15 @@ bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedNodeView *, NLIntegerRange *);
 bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
+bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
+                                    const NLSemanticContext *,
+                                    const NLCheckedNodeView *);
+NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *,
+                                             NLCheckedNodeId,
+                                             const NLCheckedFragment *body);
 bool nl_wider_unsigned_type(const NLSemanticContext *, NLTypeId);
 bool nl_proven_u8_narrowing(const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *);
-bool nl_proven_u8_narrowing_valid(const NLCheckedFragment *, NLCheckedNodeId);
 
 #endif

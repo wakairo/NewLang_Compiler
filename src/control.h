@@ -147,4 +147,17 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *,
                                      const NLControlExits *);
 
+typedef struct {
+    const NLCheckedFragment *owner, *body;
+    const NLControlTarget *target;
+    NLCheckedNodeId site;
+    NLSymbolId parameter;
+} NLScalarLoopView;
+
+bool nl_control_scalar_loop(const NLCheckedFragment *, NLCheckedNodeId,
+                            NLScalarLoopView *);
+bool nl_control_scalar_loop_exit(const NLScalarLoopView *,
+                                 const NLCheckedFragment *, NLCheckedNodeId,
+                                 size_t ordinal, NLControlExitKind);
+
 #endif

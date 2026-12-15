@@ -1,0 +1,114 @@
+"""Exercise real CHECK evidence and native scalar values on both sides of a carry."""
+from contextlib import nullcontext
+from pathlib import Path
+import re
+import sys
+from tempfile import TemporaryDirectory
+
+from cases import cases
+from supplement import cases as supplemental_sources
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "p2271"))
+from perturbations import SUPPORT, run_cases, success
+
+SUPPLEMENT = {
+    "shadowed-numeric-type": "P3-NOT-CALLABLE",
+    "shadowed-named-widening": "P3-NOT-CALLABLE",
+    "typed-carry-boundary": "P14-LOOP-PRECISION",
+    "loop-field-version": "USIZE-DIVISION-ZERO",
+    "signed-divisor-boundary": -4611686018427387904,
+    "signed-min-over-minus-one": "INTEGER-ARITHMETIC-PRECISION",
+    "conversion-calls-once": -17,
+}
+
+def emit(raw, source, compiler):
+    assert not success(raw, "check", compiler, "--check", source)
+    generated = success(raw, "emit", compiler, source)
+    path = raw / "named.c"
+    assert not success(raw, "named", compiler, "--emit-c17-to", path, source)
+    assert generated == path.read_bytes()
+    return generated
+
+def instrument(code, pattern, statement):
+    def add(match):
+        return match[0] + match["indent"] + statement(match) + "\n"
+    code, count = re.subn(pattern, add, code, flags=re.M)
+    assert count == 1, pattern
+    return code
+
+def loop_trace(code):
+    return instrument(
+        code,
+        r"^(?P<indent> +)const size_t (?P<phase>nl_local_\d+) = nl_loop_carry_\d+;\n",
+        lambda match: f'printf("phase %zu\\n", {match["phase"]});',
+    )
+
+def main(compiler, observer, legacy_observer, host, sanitizer, output=None):
+    scope = nullcontext(output) if output else TemporaryDirectory(prefix="p2287-")
+    with scope as directory:
+        base = Path(directory).resolve()
+        base.mkdir(parents=True, exist_ok=True)
+        all_cases = list(cases())
+        frozen = dict((name, text) for name, text, _ in all_cases)
+        supplement = dict(supplemental_sources())
+        assert (HERE / "loop-carry.pank").read_text() == frozen["loop-copy-subtract-multiply-divide"]
+        run_cases(
+            (*(case for case in all_cases if case[0] != "loop-add-control"),
+             *((name, supplement[name], expected) for name, expected in SUPPLEMENT.items())),
+            {}, compiler, observer, host, sanitizer, base,
+        )
+
+        raw = base / "loop-add-control"
+        raw.mkdir()
+        source = raw / "source.pank"
+        source.write_text(frozen["loop-add-control"])
+        receipt = success(raw, "owned", legacy_observer, source)
+        assert b"root_custody=1" in receipt and b"private_current_status=0" in receipt
+        code = emit(raw, source, compiler)
+        SUPPORT["native"](raw, source, host, sanitizer, "pristine", code, b"")
+        trace = (b'#include <stdio.h>\n#define NL_SCALAR_PHASE(v) printf("phase %zu\\n", (v))\n'
+                 b'#define NL_SCALAR_RESULT(v) printf("exit %zu\\n", (v))\n')
+        SUPPORT["native"](raw, source, host, sanitizer, "legacy-trace", trace + code,
+                          b"phase 1\nphase 2\nphase 3\nphase 4\nexit 4\n")
+        print("loop-add-control PASS", flush=True)
+
+        raw = base / "loop-copy-subtract-multiply-divide"
+        _, locals_ = SUPPORT["checked_names"]((raw / "owned.stdout").read_bytes())
+        code = loop_trace((raw / "emit.stdout").read_text())
+        for name in ("adjusted", "product", "quotient"):
+            local = locals_["main", name]
+            code = instrument(code, rf"^(?P<indent> +)const size_t {local} = nl_binary_\d+;\n",
+                              lambda _, n=name, v=local: f'printf("{n} %zu\\n", {v});')
+        SUPPORT["native"](raw, raw / "source.pank", host, sanitizer, "iteration-trace",
+                          ("#include <stdio.h>\n" + code).encode(),
+                          b"phase 8\nadjusted 6\nproduct 24\nquotient 3\n"
+                          b"phase 6\nadjusted 4\nproduct 18\nquotient 4\n"
+                          b"phase 4\nadjusted 2\nproduct 12\nquotient 6\n"
+                          b"phase 2\nadjusted 0\nproduct 6\nquotient 12\nphase 0\n")
+
+        raw = base / "loop-return-taken"
+        raw.mkdir()
+        source = raw / "source.pank"
+        source.write_text(supplement["loop-return-taken"])
+        success(raw, "owned", observer, "--names-only", source)
+        generated = emit(raw, source, compiler)
+        SUPPORT["native"](raw, source, host, sanitizer, "pristine", generated, b"")
+        code = instrument(loop_trace(generated.decode()),
+                          r"^(?P<indent> +)const size_t nl_local_\d+ = nl_loop_value_\d+;\n",
+                          lambda _: 'puts("after loop");')
+        SUPPORT["native"](raw, source, host, sanitizer, "early-return-trace",
+                          ("#include <stdio.h>\n" + code).encode(), b"phase 5\n")
+        print("loop-return-taken PASS", flush=True)
+
+        raw = base / "conversion-calls-once"
+        functions, _ = SUPPORT["checked_names"]((raw / "owned.stdout").read_bytes())
+        code, count = re.subn(
+            rf"(^static int8_t nl_fn_{functions['actual']}\([^;\n]+\)\n\{{\n)",
+            r'\1    puts("actual");\n', (raw / "observed.c").read_text(), flags=re.M)
+        assert count == 1
+        SUPPORT["native"](raw, raw / "source.pank", host, sanitizer, "actual-trace",
+                          ("#include <stdio.h>\n" + code).encode(), b"actual\n")
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

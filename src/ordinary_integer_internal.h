@@ -203,6 +203,37 @@ static inline NLIntegerRange nl_integer_type_range(const NLIntegerType *type)
     return (NLIntegerRange){0, nl_integer_mask(type)};
 }
 
+static inline bool nl_integer_conversion_type(const NLIntegerType *type)
+{
+    return nl_integer_representation(type) &&
+           type->family != NL_INTEGER_MODULAR;
+}
+
+static inline bool nl_integer_conversion_fits(const NLIntegerType *source,
+                                              const NLIntegerType *target,
+                                              NLIntegerRange range)
+{
+    if (nl_integer_range_empty(range))
+        return false;
+    /* Ordered endpoints are offsets from the source type's minimum. Work
+     * in magnitudes so neither signed minimum nor u64 maximum overflows. */
+    const uint64_t zero = nl_integer_sign(source);
+    const uint64_t negative = nl_integer_sign(target);
+    const uint64_t positive = nl_integer_mask(target) - negative;
+    return (range.lower >= zero || zero - range.lower <= negative) &&
+           (range.upper < zero || range.upper - zero <= positive);
+}
+
+static inline size_t nl_integer_conversion_bits(const NLIntegerType *source,
+                                                const NLIntegerType *target,
+                                                size_t input)
+{
+    const uint64_t extended = input & nl_integer_sign(source)
+                                  ? input | ~nl_integer_mask(source)
+                                  : input;
+    return (size_t)(extended & nl_integer_mask(target));
+}
+
 static inline NLIntegerRange nl_integer_value_range(const NLIntegerType *type,
                                                     NLSemanticValueView value,
                                                     NLIntegerRange range)

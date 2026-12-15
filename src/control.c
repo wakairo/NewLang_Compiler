@@ -1,5 +1,6 @@
 #include "control.h"
 #include "h_origin_internal.h"
+#include "integer_guard_internal.h"
 #include "semantic_internal.h"
 #include "stutter_control_internal.h"
 
@@ -1172,4 +1173,60 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
             return status;
     }
     return NL_CHECK_OK;
+}
+
+bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
+                            NLScalarLoopView *out)
+{
+    const NLCheckedNodeView *loop = nl_checked_node_view(owner, id);
+    const NLCheckedFragment *body = nl_checked_loop_body(owner, id);
+    const NLLoopHeader *header = body ? body->scalar_loop_header : NULL;
+    if (!header || body->scalar_loop_owner != owner ||
+        body->scalar_loop_site != id || body->source != owner->source ||
+        body->h_origin != owner->h_origin || !loop ||
+        loop->kind != NL_CHECKED_LOOP || !loop->header_inductive ||
+        loop->terminates || !loop->break_edges || loop->argument_count != 1 ||
+        !loop->first_argument || loop->first_argument >= id || !header->wide ||
+        header->wide_memory || header->count != 1)
+        return false;
+    const NLTypeId usize = nl_semantic_core_type(owner->context, NL_TYPE_USIZE);
+    const NLCheckedNodeView *input =
+        nl_checked_node_view(owner, loop->first_argument);
+    const NLSymbolId parameter = body->scalar_loop_parameter;
+    NLSemanticBindingView binding;
+    NLSemanticValueView value;
+    if (!input || input->type != usize || input->result_count != 1 ||
+        input->results[0].type != usize ||
+        input->results[0].value != header->slots[0] ||
+        parameter != header->entry->context->binding_count + 1 ||
+        !nl_semantic_binding_view(body->context, parameter, &binding) ||
+        binding.type != usize ||
+        !nl_guard_scalar_value(body->context, binding.value, usize, &value) ||
+        value.scalar_known ||
+        nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
+        return false;
+    *out = (NLScalarLoopView){owner, body, header->target, id, parameter};
+    return true;
+}
+
+bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
+                                 const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 size_t ordinal, NLControlExitKind kind)
+{
+    if (ordinal >= nl_control_exits_count(f->exits))
+        return false;
+    const Exit *record = &f->exits->edges[ordinal];
+    const SourceBreak *source = &record->source;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *input =
+        node ? nl_checked_node_view(f, node->initializer) : NULL;
+    return exit_binding_valid(record) && record->view.kind == kind &&
+           record->target == loop->target && source->parent == loop->owner &&
+           source->owner == f && source->source == f->source &&
+           source->context == f->context && source->node == id && node &&
+           node->kind == (kind == NL_EXIT_BREAK ? NL_CHECKED_BREAK
+                                                : NL_CHECKED_CONTINUE) &&
+           node->terminates && node->initializer < id && input &&
+           !memcmp(node, source->node_seal, sizeof(*node)) &&
+           !memcmp(input, source->operand_seal, sizeof(*input));
 }

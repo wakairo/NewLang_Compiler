@@ -37,6 +37,7 @@ typedef struct LoopControl {
     NLControlTarget *target;
     NLControlState *entry;
     NLLoopHeader *header;
+    bool ordinary_scalar;
     bool stuttering; /* private whole-source relation, not generic closure */
     struct NLStutterProof *stutter; /* borrowed during this whole-source walk */
     struct NLCurrentLoopProof *current; /* distinct changing-current relation */
@@ -2698,6 +2699,7 @@ typedef enum {
 } LocalConversionMode;
 
 static bool unshadowed_call_name(Check *, NLSourceSpan);
+static bool logical_right_not_evaluated(const Check *);
 
 static bool integer_range_on_path(Check *check,
                                   const NLCheckedNodeView *operand,
@@ -2708,6 +2710,75 @@ static bool integer_range_on_path(Check *check,
                                     operand, range))
             return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
     return true;
+}
+
+static NLCheckedNodeId ordinary_integer_conversion(Check *check,
+                                                   const NLSyntaxView *call,
+                                                   const NLIntegerType *target)
+{
+    const NLSourceSpan name = call->data.call.callee;
+    if (call->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-ARITY",
+             "integer conversion requires one operand");
+        return 0;
+    }
+    const NLCheckedNodeId arg = expression(check, call->data.call.arguments);
+    if (!arg || check->terminated)
+        return arg;
+    const NLCheckedNodeView *operand = view(check, arg);
+    const NLSemanticContext *c = check->context;
+    const NLValueId value = one_result(check, arg);
+    if (!value)
+        return 0;
+    const NLSemanticValueView input = c->values[value - 1];
+    const NLIntegerType *source =
+        nl_integer_kind(c->types[input.type - 1].view.kind);
+    if (!nl_integer_conversion_type(source) ||
+        !nl_integer_operand_bits_fit(source, input)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
+             "NUMERIC-CONVERSION-TYPE", "expected an ordinary integer operand");
+        return 0;
+    }
+    if (input.dependencies != NL_DEPENDENCY_FREE ||
+        input.value_dependency_count || input.reference.place ||
+        input.reference_count) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, call->span,
+             "NUMERIC-CONVERSION-PRECISION",
+             "expected an independent integer value");
+        return 0;
+    }
+    NLIntegerRange range = nl_integer_type_range(source);
+    const bool known =
+        input.scalar_known &&
+        nl_integer_conversion_fits(
+            source, target, nl_integer_value_range(source, input, range));
+    if (!known && !nl_integer_conversion_fits(source, target, range)) {
+        if (!integer_range_on_path(check, operand, &range))
+            return 0;
+        if (!nl_integer_conversion_fits(source, target, range) &&
+            !logical_right_not_evaluated(check)) {
+            fail(check,
+                 input.scalar_known ? NL_CHECK_SEMANTIC_ERROR
+                                    : NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+                 call->span,
+                 input.scalar_known ? "NUMERIC-CONVERSION-RANGE"
+                                    : "NUMERIC-CONVERSION-PRECISION",
+                 "evaluated integer is not proved to fit the destination type");
+            return 0;
+        }
+    }
+    const NLTypeId result = integer_type(check, target, name);
+    const size_t bits =
+        known ? nl_integer_conversion_bits(source, target, input.scalar_value)
+              : 0;
+    const NLCheckedNodeId id =
+        result ? local_scalar_result(check, call->span, arg, 0,
+                                     NL_CHECKED_NUMERIC_CONVERSION,
+                                     (NLScalarValue){result, known, bits})
+               : 0;
+    if (id)
+        view(check, id)->name = name;
+    return id;
 }
 
 static bool path_proves_u8_narrowing(const Check *check,
@@ -3072,7 +3143,31 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             equal_name(check, syntax->data.call.callee, "byte");
         const bool to_usize =
             equal_name(check, syntax->data.call.callee, "usize");
-        if ((to_u8 || to_byte || to_usize) && local_address_context(check))
+        const bool to_address =
+            equal_name(check, syntax->data.call.callee, "addr");
+        const bool to_coordinate =
+            equal_name(check, syntax->data.call.callee, "uintptr");
+        const NLIntegerType *integer =
+            nl_integer_type_name(check->source, syntax->data.call.callee);
+        if ((integer || to_byte || to_address || to_coordinate) &&
+            !unshadowed_call_name(check, syntax->data.call.callee))
+            return 0;
+        const NLSyntaxView *operand =
+            nl_syntax_node_view(syntax->data.call.arguments);
+        const NLSymbolId named =
+            operand && operand->kind == NL_SYNTAX_EXPR_NAME
+                ? lexical_binding(check, operand->data.name)
+                : 0;
+        const NLSemanticTypeKind source =
+            named ? c->types[c->bindings[named - 1].view.type - 1].view.kind
+                  : NL_TYPE_NOMINAL;
+        const bool legacy_named =
+            (to_u8 || to_usize) && named &&
+            nl_scalar_conversion_pair(source,
+                                      to_u8 ? NL_TYPE_U8 : NL_TYPE_USIZE) &&
+            (source == NL_TYPE_UINTPTR || source == NL_TYPE_BYTE ||
+             !check->loop || !check->loop->ordinary_scalar);
+        if ((to_byte || legacy_named) && local_address_context(check))
             return local_conversion(check, syntax,
                                     to_byte ? NL_TYPE_BYTE
                                     : to_u8 ? NL_TYPE_U8
@@ -3098,12 +3193,10 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                                                    check->source, syntax))
             return local_conversion(check, syntax, NL_TYPE_USIZE,
                                     LOCAL_CONVERSION_NAMED);
-        const bool to_address =
-            equal_name(check, syntax->data.call.callee, "addr");
-        if ((to_address ||
-             equal_name(check, syntax->data.call.callee, "uintptr")) &&
-            local_address_context(check))
+        if ((to_address || to_coordinate) && local_address_context(check))
             return local_address(check, syntax, to_address);
+        if (nl_integer_conversion_type(integer))
+            return ordinary_integer_conversion(check, syntax, integer);
         fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
              "P3-UNKNOWN-CALLEE", "unknown semantic callee");
         return 0;
@@ -3966,7 +4059,8 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
     /* A range for a usize operand does not establish a loop's carry
      * relation. The loop quantity paths check and record that separately. */
     if (nl_integer_bounded_arithmetic(op) &&
-        (type->kind != NL_TYPE_USIZE || !check->loop)) {
+        (type->kind != NL_TYPE_USIZE || !check->loop ||
+         check->loop->ordinary_scalar)) {
         NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
         if (!integer_range_on_path(check, left, &lhs) ||
             !integer_range_on_path(check, right, &rhs))
@@ -4307,11 +4401,12 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                         "literal numerator and a typed literal divisor");
         return 0;
     }
-    const NLIntegerGuard *guard = ordinary && check->in_function_body &&
-                                          !check->loop &&
-                                          !check->allocated_slice
-                                      ? excluding_guard(check, &b, 0)
-                                      : NULL;
+    const NLIntegerGuard *guard =
+        ordinary && check->in_function_body &&
+                (!check->loop || check->loop->ordinary_scalar) &&
+                !check->allocated_slice
+            ? excluding_guard(check, &b, 0)
+            : NULL;
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
     if (!guard && !divisor.scalar_known) {
@@ -4326,6 +4421,10 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
              "usize divisor must be nonzero");
         return 0;
     }
+    /* The ordinary iteration uses the shared integer replay. A historical
+     * function-body receipt cannot be replayed across a loop boundary. */
+    if (check->loop && check->loop->ordinary_scalar)
+        return integer_binary(check, s, left, right);
     /* A concrete zero caller can still have a hypothetical normal edge. Its
      * quotient has no concrete value in that world. */
     const bool known = numerator.scalar_known && divisor.scalar_known &&
@@ -4478,6 +4577,8 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                  : "mathematical usize sum is outside target range");
         return 0;
     }
+    if (known && check->loop && check->loop->ordinary_scalar)
+        return integer_binary(check, syntax, left, right);
     const NLTypeId type = quantity;
     const size_t answer = !known           ? 0
                           : multiplication ? a.scalar_value * b.scalar_value
@@ -8842,7 +8943,7 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         status = nl_control_source_break_append(
             &check->artifact->exits, loop->target, post, results[0],
             check->artifact, control_node, loop->source_parent);
-    } else if (loop->stuttering || loop->current) {
+    } else if (loop->stuttering || loop->current || loop->ordinary_scalar) {
         control_node =
             add(check, (NLCheckedNodeView){.kind = NL_CHECKED_CONTINUE,
                                            .span = syntax->span,
@@ -10286,7 +10387,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     NLValueId slots[NL_CONTROL_MAX_SLOTS] = {0};
     NLCheckedFragment *body_artifact = NULL;
     NLSemanticContext *body_context = NULL;
-    NLCheckedNodeId id = 0;
+    NLCheckedNodeId id = 0, first_initial = 0;
     size_t i = 0;
     for (const NLSyntaxNode *p = syntax->data.loop.parameters; p != NULL;
          p = nl_syntax_next_argument(p), ++i) {
@@ -10320,6 +10421,8 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         NLCheckedResult value = loop_operand(check, init, param->span, true);
         if (check->status != NL_CHECK_OK)
             goto cleanup;
+        if (!i)
+            first_initial = init;
         loop.types[i] = value.type;
         slots[i] = value.value;
     }
@@ -10338,6 +10441,10 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     if (status != NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
         !host(check, status, syntax->span))
         goto cleanup;
+    loop.ordinary_scalar =
+        loop.header && !loop.parent && count == 1 &&
+        loop.types[0] == nl_semantic_core_type(c, NL_TYPE_USIZE) &&
+        !check->in_source_loan && !check->allocated_slice;
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
         goto cleanup;
     body_artifact = malloc(sizeof(*body_artifact));
@@ -10357,6 +10464,10 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     body.context = (NLSemanticContext *)body_artifact->context;
     body.artifact = body_artifact;
     body.loop = &loop;
+    if (loop.ordinary_scalar) {
+        body.integer_guard_path = NULL;
+        body_artifact->scalar_loop_owner = check->artifact;
+    }
     body.binding_floor = body.arm_floor = loop.bindings;
     body.has_arm_floor = true;
     for (i = 0; i < count; ++i) {
@@ -10372,6 +10483,8 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                                        loop.bindings, &symbol),
                   syntax->span))
             goto body_failure;
+        if (loop.ordinary_scalar)
+            body_artifact->scalar_loop_parameter = symbol;
     }
     body.artifact->root = expression(&body, syntax->data.loop.body);
     if (body.artifact->root == 0)
@@ -10622,6 +10735,12 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
      * P6's normal-current frame checks above remain mandatory. */
     if (!save_arm(check, id, body_artifact, syntax->span))
         goto cleanup;
+    if (loop.ordinary_scalar) {
+        view(check, id)->first_argument = first_initial;
+        body_artifact->scalar_loop_site = id;
+        body_artifact->scalar_loop_header = loop.header;
+        loop.header = NULL;
+    }
     body_artifact = NULL;
     goto cleanup;
 body_failure:

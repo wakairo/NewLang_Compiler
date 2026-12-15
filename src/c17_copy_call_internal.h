@@ -33,8 +33,14 @@ typedef struct CopyCallFrame {
     const struct CopyCallFrame *outer;
     const CopyCallFunction *function;
     const CopyCallLoan *loan;
-    size_t first_local, calls, arms, returns;
+    const NLScalarLoopView *loop;
+    size_t first_local, calls, arms, returns, breaks, continues, loop_returns;
 } CopyCallFrame;
+
+static size_t copy_call_exits(const CopyCallFrame *frame)
+{
+    return frame->returns + frame->breaks + frame->continues;
+}
 
 static bool copy_call_context(const NLSemanticContext *c)
 {
@@ -411,12 +417,12 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!value || !frame->function || frame->loan ||
         value->type != frame->function->declaration->result ||
         !copy_call_expression(plan, frame, item->initializer, depth) ||
-        !predicate_return_exit(f, item, value, frame->returns,
+        !predicate_return_exit(f, item, value, copy_call_exits(frame),
                                frame->function->body->function_target))
         return false;
 
     const NLControlExitView *exit =
-        nl_control_exit_view(f->exits, frame->returns);
+        nl_control_exit_view(f->exits, copy_call_exits(frame));
     const NLSemanticContext *post =
         nl_control_state_context((NLControlState *)exit->state);
     NLSemanticValueView package;
@@ -430,6 +436,43 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
 
 static bool copy_call_block(CopyCallPlan *, CopyCallFrame *,
                             const NLCheckedNodeView *, size_t);
+
+static const NLCheckedFragment *copy_call_iteration(const NLCheckedFragment *f)
+{
+    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (f->scalar_loop_header)
+            return f;
+        NLCheckedNodeId site;
+        size_t arm;
+        f = nl_integer_guard_parent(f, &site, &arm);
+    }
+    return NULL;
+}
+
+static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
+                                NLCheckedNodeId id,
+                                const NLCheckedNodeView *node, size_t depth)
+{
+    if (!frame->loop || frame->loan ||
+        copy_call_iteration(frame->fragment) != frame->loop->body)
+        return false;
+    const bool continuing = node->kind == NL_CHECKED_CONTINUE;
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *loop =
+        nl_checked_node_view(frame->loop->owner, frame->loop->site);
+    const NLCheckedNodeView *value = nl_checked_node_view(f, node->initializer);
+    if (!value || value->type != (continuing ? plan->usize : loop->type) ||
+        !copy_call_expression(plan, frame, node->initializer, depth) ||
+        !nl_control_scalar_loop_exit(frame->loop, f, id, copy_call_exits(frame),
+                                     continuing ? NL_EXIT_CONTINUE
+                                                : NL_EXIT_BREAK))
+        return false;
+    if (continuing)
+        ++frame->continues;
+    else
+        ++frame->breaks;
+    return true;
+}
 
 /* A lexical scope shares the enclosing function's Return target and exit
  * ordinal. Only its completed Copy result can leave its local context. */
@@ -506,6 +549,11 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
             if (!copy_call_return(plan, frame, item, depth))
                 return false;
             terminates = true;
+        } else if (item->kind == NL_CHECKED_BREAK ||
+                   item->kind == NL_CHECKED_CONTINUE) {
+            if (!copy_call_loop_exit(plan, frame, id, item, depth))
+                return false;
+            terminates = true;
         } else {
             if ((item->kind != NL_CHECKED_BINDING &&
                  item->kind != NL_CHECKED_AGGREGATE_BINDING &&
@@ -553,10 +601,10 @@ static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
         root->span.start_byte != syntax->span.start_byte ||
         root->span.end_byte != syntax->span.end_byte ||
         f->custody_continuations[0] || f->custody_continuations[1] ||
-        nl_control_exits_count(f->loop_returns) ||
         !copy_call_block(plan, frame, root, depth) ||
         frame->calls > f->body_count || frame->arms > f->arm_count ||
         frame->returns != nl_control_exits_count(f->exits) ||
+        frame->loop_returns != nl_control_exits_count(f->loop_returns) ||
         (frame->returns &&
          !nl_control_exits_only_return(f->exits, f->function_target)))
         return false;
@@ -765,9 +813,8 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         const NLCheckedFragment *arm = edge->fragment;
         const NLCheckedNodeView *root = edge->root, *block = edge->block;
         if (arm->h_origin != f->h_origin || arm->context == f->context ||
-            !copy_call_context(arm->context) ||
-            nl_control_exits_count(arm->loop_returns) ||
-            arm->custody_continuations[0] || arm->custody_continuations[1] ||
+            !copy_call_context(arm->context) || arm->custody_continuations[0] ||
+            arm->custody_continuations[1] ||
             root->span.start_byte != block->span.start_byte ||
             root->span.end_byte != block->span.end_byte ||
             root->result_count != block->result_count ||
@@ -786,16 +833,61 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .outer = frame,
                                 .function = frame->function,
                                 .loan = frame->loan,
+                                .loop = frame->loop,
                                 .first_local = plan->visible_count};
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            branch.returns != nl_control_exits_count(arm->exits) ||
-            (root->terminates && !branch.returns))
+            copy_call_exits(&branch) != nl_control_exits_count(arm->exits) ||
+            branch.loop_returns != nl_control_exits_count(arm->loop_returns) ||
+            (root->terminates && !copy_call_exits(&branch)))
             return false;
         frame->returns += branch.returns;
+        frame->breaks += branch.breaks;
+        frame->continues += branch.continues;
+        frame->loop_returns += branch.loop_returns;
         plan->visible_count = branch.first_local;
     }
     return true;
+}
+
+static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
+                                  NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    NLScalarLoopView loop;
+    if (!plan->world_sealed || frame->loop || frame->loan ||
+        (node->type != plan->unit &&
+         !copy_call_scalar(plan, f->context, node->type)) ||
+        !nl_control_scalar_loop(f, id, &loop) ||
+        !copy_call_expression(plan, frame, node->first_argument, depth + 1) ||
+        plan->visible_count == NL_SEMANTIC_MAX_ENTRIES)
+        return false;
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(loop.body, loop.body->root);
+    if (!root || root->kind != NL_CHECKED_BLOCK || !root->terminates)
+        return false;
+    CopyCallFrame iteration = {.fragment = loop.body,
+                               .outer = frame,
+                               .function = frame->function,
+                               .loop = &loop,
+                               .first_local = plan->visible_count};
+    plan->visible[plan->visible_count++] = loop.parameter;
+    const bool valid = copy_call_block(plan, &iteration, root, depth + 1) &&
+                       iteration.arms <= loop.body->arm_count &&
+                       iteration.calls <= loop.body->body_count &&
+                       copy_call_exits(&iteration) ==
+                           nl_control_exits_count(loop.body->exits) &&
+                       iteration.breaks == node->break_edges &&
+                       iteration.continues == node->continue_edges &&
+                       iteration.returns == node->return_edges;
+    plan->visible_count = iteration.first_local;
+    if (valid) {
+        ++frame->arms;
+        frame->returns += iteration.returns;
+        frame->loop_returns += iteration.returns;
+    }
+    return valid;
 }
 
 static bool copy_call_result_constructor(CopyCallPlan *plan,
@@ -1231,6 +1323,8 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     switch (node->kind) {
     case NL_CHECKED_BLOCK:
         return copy_call_nested_block(plan, frame, node, depth);
+    case NL_CHECKED_LOOP:
+        return copy_call_scalar_loop(plan, frame, id, depth);
     case NL_CHECKED_UNIT:
         return node->type == plan->unit;
     case NL_CHECKED_SHORT_CIRCUIT_BOOL: {
@@ -1302,11 +1396,18 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_MATCH:
         return copy_call_result_match(plan, frame, id, depth);
     case NL_CHECKED_NUMERIC_CONVERSION:
-        if (nl_proven_u8_narrowing(f, f->context, node))
-            return plan->world_sealed &&
-                   copy_call_expression(plan, frame, node->first_argument,
-                                        depth + 1) &&
-                   nl_proven_u8_narrowing_valid(f, id);
+        if (nl_ordinary_integer_conversion(f, f->context, node)) {
+            if (!plan->world_sealed ||
+                !copy_call_integer_type(f->context, node->type) ||
+                node->first_argument >= id ||
+                !copy_call_expression(plan, frame, node->first_argument,
+                                      depth + 1))
+                return false;
+            const NLCheckStatus status =
+                nl_integer_conversion_validate(f, id, frame->function->body);
+            plan->range_oom |= status == NL_CHECK_OUT_OF_MEMORY;
+            return status == NL_CHECK_OK;
+        }
         return copy_call_byte_producer(plan, frame, id, depth);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
@@ -1348,10 +1449,20 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "nl_if_value_%zu_%zu", depth, id) >= 0;
     if (node->kind == NL_CHECKED_MATCH)
         return fprintf(stream, "nl_match_value_%zu_%zu", depth, id) >= 0;
+    if (node->kind == NL_CHECKED_LOOP)
+        return fprintf(stream, "nl_loop_value_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_SUM_CONSTRUCTOR)
         return fprintf(stream, "nl_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_AGGREGATE)
         return fprintf(stream, "nl_product_%zu", id) >= 0;
+    if (nl_ordinary_integer_conversion(f, f->context, node) &&
+        !nl_proven_u8_narrowing(f, f->context, node)) {
+        const NLIntegerType *target =
+            copy_call_integer_type(f->context, node->type);
+        return fprintf(stream, "((%s)(", target->c_type) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               fputs("))", stream) >= 0;
+    }
     if (node->kind == NL_CHECKED_NUMERIC_CONVERSION)
         return emit_numeric_conversion(stream, f, node, "uint8_t");
     if (node->kind == NL_CHECKED_LOAN_HEADER)
@@ -1490,6 +1601,54 @@ static bool copy_call_emit_return(FILE *stream, const NLCheckedFragment *f,
 static bool copy_call_emit_block(FILE *, const NLCheckedFragment *,
                                  const NLCheckedNodeView *, size_t, NLTypeId);
 
+static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
+                                       NLCheckedNodeId id, size_t depth,
+                                       NLTypeId unit)
+{
+    const NLCheckedNodeView *loop = nl_checked_node_view(f, id);
+    const NLCheckedFragment *iteration = nl_checked_loop_body(f, id);
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(iteration, iteration->root);
+    const NLSymbolId parameter = iteration->scalar_loop_parameter;
+    return copy_call_emit_expression(stream, f, loop->first_argument, depth,
+                                     unit) &&
+           (loop->type == unit ||
+            (v0_indent(stream, depth) &&
+             copy_call_emit_type(stream, f->context, loop->type) &&
+             fprintf(stream, " nl_loop_value_%zu;\n", id) >= 0)) &&
+           v0_indent(stream, depth) &&
+           fprintf(stream, "size_t nl_loop_carry_%zu = ", id) >= 0 &&
+           copy_call_emit_value(stream, f, loop->first_argument, depth) &&
+           fputs(";\n", stream) >= 0 && v0_indent(stream, depth) &&
+           fputs("for (;;) {\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
+           fprintf(stream, "const size_t nl_local_%zu = nl_loop_carry_%zu;\n",
+                   parameter, id) >= 0 &&
+           v0_indent(stream, depth + 1) &&
+           fprintf(stream, "(void)nl_local_%zu;\n", parameter) >= 0 &&
+           copy_call_emit_block(stream, iteration, root, depth + 1, unit) &&
+           v0_indent(stream, depth) && fputs("}\n", stream) >= 0;
+}
+
+static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
+                                     const NLCheckedNodeView *node,
+                                     size_t depth, NLTypeId unit)
+{
+    const NLCheckedFragment *iteration = copy_call_iteration(f);
+    const NLCheckedNodeView *value = nl_checked_node_view(f, node->initializer);
+    const bool continuing = node->kind == NL_CHECKED_CONTINUE;
+    const size_t loop = iteration->scalar_loop_site;
+    return (value->type == unit ||
+            (v0_indent(stream, depth) &&
+             fprintf(stream,
+                     continuing ? "nl_loop_carry_%zu = "
+                                : "nl_loop_value_%zu = ",
+                     loop) >= 0 &&
+             copy_call_emit_value(stream, f, node->initializer, depth) &&
+             fputs(";\n", stream) >= 0)) &&
+           v0_indent(stream, depth) &&
+           fputs(continuing ? "continue;\n" : "break;\n", stream) >= 0;
+}
+
 static bool copy_call_emit_nested_block(FILE *stream,
                                         const NLCheckedFragment *f,
                                         NLCheckedNodeId id, size_t depth,
@@ -1526,6 +1685,8 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
             return false;
         if (item->kind == NL_CHECKED_RETURN)
             return copy_call_emit_return(stream, f, init, depth, unit);
+        if (item->kind == NL_CHECKED_BREAK || item->kind == NL_CHECKED_CONTINUE)
+            return copy_call_emit_loop_exit(stream, f, item, depth, unit);
         if (value->terminates)
             return true;
         if (item->kind == NL_CHECKED_BINDING && value->type != unit) {
@@ -1916,6 +2077,9 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedKind kind = node->kind;
+    if (nl_ordinary_integer_conversion(f, f->context, node))
+        return copy_call_emit_expression(stream, f, node->first_argument, depth,
+                                         unit);
     if (kind == NL_CHECKED_ASSERT)
         return copy_call_emit_expression(stream, f, node->initializer, depth,
                                          unit) &&
@@ -1929,6 +2093,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                fputs("}\n", stream) >= 0;
     if (kind == NL_CHECKED_BLOCK)
         return copy_call_emit_nested_block(stream, f, id, depth, unit);
+    if (kind == NL_CHECKED_LOOP)
+        return copy_call_emit_scalar_loop(stream, f, id, depth, unit);
     if (kind == NL_CHECKED_REGISTERED_CALL)
         return copy_call_emit_invocation(stream, f, id, depth, unit);
     if (kind == NL_CHECKED_AGGREGATE)
