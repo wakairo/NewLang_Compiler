@@ -20,7 +20,7 @@ typedef struct {
     size_t count, entry_function;
     NLTypeId unit, u8, u16, byte, usize, boolean;
     bool uses_usize, uses_product, uses_result, uses_bool_layout, world_sealed;
-    bool scoped_field_write;
+    bool scoped_field_write, uses_assertion;
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -1186,6 +1186,17 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         return copy_call_nested_block(plan, frame, node, depth);
     case NL_CHECKED_UNIT:
         return node->type == plan->unit;
+    case NL_CHECKED_ASSERT: {
+        const NLCheckedNodeView *condition =
+            nl_checked_node_view(f, node->initializer);
+        plan->uses_assertion = true;
+        return plan->world_sealed && node->type == plan->unit &&
+               !node->result_count && !node->argument_count &&
+               predicate_name(f, node->name, "assert") && condition &&
+               node->initializer < id && condition->type == plan->boolean &&
+               condition->result_count == 1 &&
+               copy_call_expression(plan, frame, node->initializer, depth + 1);
+    }
     case NL_CHECKED_IDENTIFIER:
         return node->result_count == 1 && copy_call_copy(plan, frame, node);
     case NL_CHECKED_AGGREGATE:
@@ -1226,6 +1237,11 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_MATCH:
         return copy_call_result_match(plan, frame, id, depth);
     case NL_CHECKED_NUMERIC_CONVERSION:
+        if (nl_asserted_u8_conversion(f, f->context, node))
+            return plan->world_sealed &&
+                   copy_call_expression(plan, frame, node->first_argument,
+                                        depth + 1) &&
+                   nl_asserted_u8_conversion_valid(f, id);
         return copy_call_byte_producer(plan, frame, id, depth);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
@@ -1768,7 +1784,19 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                                       NLCheckedNodeId id, size_t depth,
                                       NLTypeId unit)
 {
-    const NLCheckedKind kind = nl_checked_node_view(f, id)->kind;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedKind kind = node->kind;
+    if (kind == NL_CHECKED_ASSERT)
+        return copy_call_emit_expression(stream, f, node->initializer, depth,
+                                         unit) &&
+               v0_indent(stream, depth) && fputs("if (!(", stream) >= 0 &&
+               copy_call_emit_value(stream, f, node->initializer, depth) &&
+               fputs(")) {\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
+               fputs("fputs(\"NewLang: assertion failed\\n\", stderr);\n",
+                     stream) >= 0 &&
+               v0_indent(stream, depth + 1) &&
+               fputs("abort();\n", stream) >= 0 && v0_indent(stream, depth) &&
+               fputs("}\n", stream) >= 0;
     if (kind == NL_CHECKED_BLOCK)
         return copy_call_emit_nested_block(stream, f, id, depth, unit);
     if (kind == NL_CHECKED_REGISTERED_CALL)
@@ -1833,6 +1861,8 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
 {
     const NLNominalUsizeTarget native = nl_native_usize_target();
     if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
+        (plan->uses_assertion &&
+         fputs("#include <stdio.h>\n#include <stdlib.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native, plan->uses_product)) ||
         (plan->u16 &&

@@ -68,10 +68,10 @@ typedef struct {
     NLValueId selected;
 } OwnerChoice;
 
-typedef struct NonzeroPath {
-    NLUsizeNonzeroGuard guard;
-    struct NonzeroPath *outer;
-} NonzeroPath;
+typedef struct UsizeGuardPath {
+    NLUsizeGuard guard;
+    struct UsizeGuardPath *outer;
+} UsizeGuardPath;
 
 typedef struct Check {
     NLCheckedFragment *origin_root, *origin_invocation;
@@ -82,9 +82,10 @@ typedef struct Check {
     NLCheckedFragment *artifact;
     const NLSource *source;
     const NLSemanticContext *guard_entry; /* synchronous actual IF prefix */
-    NonzeroPath *nonzero_path; /* borrowed through the current lexical walk */
-    const NLSyntaxView *nonzero_item;
-    NLUsizeNonzeroGuard *normal_nonzero; /* current block item's output */
+    UsizeGuardPath
+        *usize_guard_path; /* borrowed through the current lexical walk */
+    const NLSyntaxView *usize_guard_item;
+    NLUsizeGuard *normal_usize_guard; /* current block item's output */
     OwnerChoice *owner_choice;
     size_t depth;
     size_t binding_floor, namespace_floor;
@@ -93,6 +94,7 @@ typedef struct Check {
     size_t *branch_budget; /* synchronous finite checking/replay work */
     size_t *body_budget;   /* borrowed counter for this synchronous body walk */
     bool in_function_body, definition, terminated, in_source_loan;
+    bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
     bool capture_copy_body; /* actual or unpublished local-Copy contents */
@@ -721,8 +723,10 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
             .name = name,
             .type = binding.type,
             .symbol = symbol,
-            .copied_from =
-                type.is_copy && nl_integer_kind(type.kind) ? binding.value : 0,
+            .copied_from = type.is_copy && (type.kind == NL_TYPE_BOOL ||
+                                            nl_integer_kind(type.kind))
+                               ? binding.value
+                               : 0,
             .value_use = type.is_copy ? NL_VALUE_COPIED : NL_VALUE_CONSUMED,
             .result_count = 1,
             .results = {{binding.type, value}},
@@ -2689,8 +2693,46 @@ typedef enum {
     LOCAL_CONVERSION_NAMED,
     LOCAL_CONVERSION_RECORD_OCTET,
     LOCAL_CONVERSION_GUARDED_U8,
+    LOCAL_CONVERSION_ASSERTED_U8,
     LOCAL_CONVERSION_WIDEN_FORMAL
 } LocalConversionMode;
+
+static bool unshadowed_call_name(Check *, NLSourceSpan);
+
+static bool has_asserted_u8_bound(const Check *check)
+{
+    for (const UsizeGuardPath *path = check->usize_guard_path; path;
+         path = path->outer)
+        if (path->guard.fits_u8[0] || path->guard.fits_u8[1])
+            return true;
+    return false;
+}
+
+static NLCheckedNodeId asserted_u8_conversion(Check *check,
+                                              const NLSyntaxView *syntax,
+                                              NLCheckedNodeId arg)
+{
+    if (check->loop || check->allocated_slice ||
+        view(check, arg)->type !=
+            nl_semantic_core_type(check->context, NL_TYPE_USIZE))
+        return 0;
+    for (const UsizeGuardPath *path = check->usize_guard_path; path;
+         path = path->outer) {
+        if (!nl_usize_guarded_u8_operand(check->artifact, check->context,
+                                         view(check, arg), &path->guard))
+            continue;
+        if (!unshadowed_call_name(check, syntax->data.call.callee))
+            return 0;
+        const NLTypeId u8 = nl_semantic_core_type(check->context, NL_TYPE_U8);
+        const NLCheckedNodeId id = local_scalar_result(
+            check, syntax->span, arg, 0, NL_CHECKED_NUMERIC_CONVERSION,
+            (NLScalarValue){u8, false, 0});
+        if (id)
+            view(check, id)->name = syntax->data.call.callee;
+        return id;
+    }
+    return 0;
+}
 
 static NLCheckedNodeId local_conversion(Check *check,
                                         const NLSyntaxView *syntax,
@@ -2721,6 +2763,18 @@ static NLCheckedNodeId local_conversion(Check *check,
                      : identifier(check, operand);
     if (!arg)
         return 0;
+    if (target == NL_TYPE_U8 && mode != LOCAL_CONVERSION_RECORD_OCTET) {
+        const NLCheckedNodeId asserted =
+            asserted_u8_conversion(check, syntax, arg);
+        if (asserted || check->status != NL_CHECK_OK)
+            return asserted;
+    }
+    if (mode == LOCAL_CONVERSION_ASSERTED_U8) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "NUMERIC-CONVERSION-PRECISION",
+             "narrowing needs a range proof for this evaluated usize value");
+        return 0;
+    }
     const NLSymbolId formal = check->function_binding_floor + 1;
     if (mode == LOCAL_CONVERSION_WIDEN_FORMAL &&
         (view(check, arg)->symbol != formal ||
@@ -2904,10 +2958,43 @@ outside:
     return false;
 }
 
+static NLCheckedNodeId core_assertion(Check *check, const NLSyntaxView *syntax)
+{
+    if (syntax->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
+             "P3-ARITY", "assert requires one Bool argument");
+        return 0;
+    }
+    check->assertion_condition = true;
+    const NLCheckedNodeId id = expression(check, syntax->data.call.arguments);
+    check->assertion_condition = false;
+    if (!id)
+        return 0;
+    const NLCheckedNodeView *condition = view(check, id);
+    const NLTypeId boolean =
+        nl_semantic_core_type(check->context, NL_TYPE_BOOL);
+    if (check->terminated || condition->type != boolean ||
+        condition->result_count != 1 || condition->results[0].type != boolean) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, condition->span,
+             "ASSERT-CONDITION",
+             "assert condition requires one exact core Bool result");
+        return 0;
+    }
+    end_temporary(check, condition->results[0].value);
+    return add(check, (NLCheckedNodeView){
+                          .kind = NL_CHECKED_ASSERT,
+                          .span = syntax->span,
+                          .name = syntax->data.call.callee,
+                          .type = nl_semantic_unit_type(check->context),
+                          .initializer = id});
+}
+
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                             NLTypeId expected_parameter)
 {
-    if (check->lexical_octet_calls &&
+    const bool assertion =
+        equal_name(check, syntax->data.call.callee, "assert");
+    if ((check->lexical_octet_calls || assertion) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     if (qualified_active(check) &&
@@ -2956,6 +3043,8 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                                 LOCAL_CONVERSION_RECORD_OCTET);
     }
     if (function_id == 0) {
+        if (assertion)
+            return core_assertion(check, syntax);
         const bool to_u8 = equal_name(check, syntax->data.call.callee, "u8");
         const bool to_byte =
             equal_name(check, syntax->data.call.callee, "byte");
@@ -2974,6 +3063,9 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             return local_conversion(check, syntax,
                                     to_byte ? NL_TYPE_BYTE : NL_TYPE_U8,
                                     LOCAL_CONVERSION_RECORD_OCTET);
+        if (to_u8 && has_asserted_u8_bound(check))
+            return local_conversion(check, syntax, NL_TYPE_U8,
+                                    LOCAL_CONVERSION_ASSERTED_U8);
         if (to_usize && !check->loop &&
             nl_pure_widening_function(c, local_scalar_function(check)))
             return local_conversion(check, syntax, NL_TYPE_USIZE,
@@ -4130,10 +4222,10 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                         "literal numerator and a typed literal divisor");
         return 0;
     }
-    const NLUsizeNonzeroGuard *guard = NULL;
+    const NLUsizeGuard *guard = NULL;
     if (ordinary && check->in_function_body && !check->loop &&
         !check->allocated_slice) {
-        for (const NonzeroPath *p = check->nonzero_path; p; p = p->outer)
+        for (const UsizeGuardPath *p = check->usize_guard_path; p; p = p->outer)
             if (nl_usize_nonzero_operand(check->artifact, c, &b, &p->guard)) {
                 guard = &p->guard;
                 break;
@@ -4527,6 +4619,32 @@ static NLCheckedNodeId expression(Check *check, const NLSyntaxNode *syntax)
     return expression_for_parameter(check, syntax, 0, false);
 }
 
+static bool assertion_operand_syntax(const NLSyntaxView *node)
+{
+    switch (node->kind) {
+    case NL_SYNTAX_EXPR_NAME:
+    case NL_SYNTAX_FIELD_DESIGNATOR:
+    case NL_SYNTAX_U8_LITERAL:
+    case NL_SYNTAX_U16_LITERAL:
+    case NL_SYNTAX_INTEGER_LITERAL:
+    case NL_SYNTAX_USIZE_LITERAL:
+    case NL_SYNTAX_USIZE_EQUALITY:
+    case NL_SYNTAX_ADDR_INEQUALITY:
+    case NL_SYNTAX_USIZE_LESS_THAN:
+    case NL_SYNTAX_USIZE_ORDERING:
+    case NL_SYNTAX_USIZE_ADDITION:
+    case NL_SYNTAX_USIZE_SUBTRACTION:
+    case NL_SYNTAX_USIZE_MULTIPLICATION:
+    case NL_SYNTAX_USIZE_DIVISION:
+    case NL_SYNTAX_USIZE_REMAINDER:
+        return true;
+    case NL_SYNTAX_BLOCK:
+        return !node->data.block.items && node->data.block.tail;
+    default:
+        return false;
+    }
+}
+
 static NLCheckedNodeId expression_for_parameter(Check *check,
                                                 const NLSyntaxNode *syntax,
                                                 NLTypeId expected_parameter,
@@ -4541,6 +4659,14 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         return 0;
     }
     NLCheckedNodeId result = 0;
+    if (check->assertion_condition && !assertion_operand_syntax(node)) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
+             "ASSERT-CONDITION-PROFILE",
+             "assert condition requires selected operators and local Copy "
+             "reads");
+        --check->depth;
+        return 0;
+    }
     if (check->in_function_body && node->kind != NL_SYNTAX_EXPR_NAME &&
         node->kind != NL_SYNTAX_EXPR_CALL && node->kind != NL_SYNTAX_BLOCK &&
         node->kind != NL_SYNTAX_SUM_CONSTRUCTOR &&
@@ -4653,6 +4779,17 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
     } else {
         fail(check, NL_CHECK_INTERNAL_ERROR, node->span, "P3-INTERNAL",
              "expected expression syntax");
+    }
+    if (result && check->assertion_condition &&
+        (node->kind == NL_SYNTAX_EXPR_NAME ||
+         node->kind == NL_SYNTAX_FIELD_DESIGNATOR) &&
+        (view(check, result)->value_use != NL_VALUE_COPIED ||
+         (node->kind == NL_SYNTAX_FIELD_DESIGNATOR &&
+          view(check, result)->kind != NL_CHECKED_FIELD_READ))) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
+             "ASSERT-CONDITION-PROFILE",
+             "assert can only read a lexical Copy value or fixed Copy field");
+        result = 0;
     }
     --check->depth;
     return result;
@@ -5595,13 +5732,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
     const size_t previous_floor = check->binding_floor;
     const NLSyntaxView *saved_block = check->current_block;
     const NLCheckedNodeId saved_previous = check->block_previous;
-    NonzeroPath *const saved_nonzero = check->nonzero_path;
-    const NLSyntaxView *const saved_item = check->nonzero_item;
-    NLUsizeNonzeroGuard *const saved_normal = check->normal_nonzero;
+    UsizeGuardPath *const saved_usize_guard = check->usize_guard_path;
+    const NLSyntaxView *const saved_item = check->usize_guard_item;
+    NLUsizeGuard *const saved_normal = check->normal_usize_guard;
     check->current_block = syntax;
     check->block_previous = 0;
-    check->nonzero_item = NULL;
-    check->normal_nonzero = NULL;
+    check->usize_guard_item = NULL;
+    check->normal_usize_guard = NULL;
     const size_t floor =
         check->has_arm_floor ? check->arm_floor : c->binding_count;
     check->has_arm_floor = false;
@@ -5633,14 +5770,14 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                                    &v->data.binding.name, 1, 0))
             check->ptr_value_demand =
                 nl_syntax_node_view(v->data.binding.initializer);
-        NLUsizeNonzeroGuard guard = {0};
-        check->nonzero_item =
+        NLUsizeGuard guard = {0};
+        check->usize_guard_item =
             v->kind == NL_SYNTAX_BINDING
                 ? nl_syntax_node_view(v->data.binding.initializer)
             : v->kind == NL_SYNTAX_STATEMENT
                 ? nl_syntax_node_view(v->data.statement.expression)
                 : NULL;
-        check->normal_nonzero = &guard;
+        check->normal_usize_guard = &guard;
         const NLCheckedNodeId child =
             v->kind == NL_SYNTAX_CONTINUE || v->kind == NL_SYNTAX_BREAK
                 ? source_control(check, v)
@@ -5648,8 +5785,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
             : v->kind == NL_SYNTAX_STATEMENT ? source_statement(check, v)
                                              : source_binding(check, v);
         check->ptr_value_demand = saved_demand;
-        check->nonzero_item = NULL;
-        check->normal_nonzero = NULL;
+        check->usize_guard_item = NULL;
+        check->normal_usize_guard = NULL;
         if (child == 0)
             goto cleanup;
         if (previous == 0)
@@ -5659,15 +5796,26 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         previous = child;
         check->block_previous = child;
         ++view(check, id)->item_count;
+        /* Use only a completed, directly sequenced core assertion. An
+         * assertion inside a subexpression or a sibling arm does not issue a
+         * fact to this block's continuation. */
+        const NLCheckedNodeView *completed = view(check, child);
+        const NLCheckedNodeView *init =
+            nl_checked_node_view(check->artifact, completed->initializer);
+        if (!guard.owner && init && init->kind == NL_CHECKED_ASSERT &&
+            (completed->kind == NL_CHECKED_STATEMENT ||
+             completed->kind == NL_CHECKED_BINDING))
+            (void)nl_usize_guard(check->artifact, c, completed->initializer,
+                                 &guard);
         if (guard.owner) {
-            NonzeroPath *path = malloc(sizeof(*path));
+            UsizeGuardPath *path = malloc(sizeof(*path));
             if (!path) {
                 (void)host(check, NL_CHECK_OUT_OF_MEMORY, v->span);
                 goto cleanup;
             }
             guard.continuation_block = id;
-            *path = (NonzeroPath){guard, check->nonzero_path};
-            check->nonzero_path = path;
+            *path = (UsizeGuardPath){guard, check->usize_guard_path};
+            check->usize_guard_path = path;
         }
         if (check->custody_pending != 0) {
             if (!custody_continue_block(
@@ -5707,13 +5855,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         view(check, id)->returned = check->returned;
     }
 cleanup:
-    while (check->nonzero_path != saved_nonzero) {
-        NonzeroPath *path = check->nonzero_path;
-        check->nonzero_path = path->outer;
+    while (check->usize_guard_path != saved_usize_guard) {
+        UsizeGuardPath *path = check->usize_guard_path;
+        check->usize_guard_path = path->outer;
         free(path);
     }
-    check->nonzero_item = saved_item;
-    check->normal_nonzero = saved_normal;
+    check->usize_guard_item = saved_item;
+    check->normal_usize_guard = saved_normal;
     check->binding_floor = previous_floor;
     check->current_block = saved_block;
     check->block_previous = saved_previous;
@@ -7747,8 +7895,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (id == 0)
         return 0;
     NLSemanticContext *c = check->context;
-    NonzeroPath nonzero = {.outer = check->nonzero_path};
-    (void)nl_usize_nonzero_guard(check->artifact, c, id, &nonzero.guard);
+    UsizeGuardPath nonzero = {.outer = check->usize_guard_path};
+    (void)nl_usize_guard(check->artifact, c, id, &nonzero.guard);
     if (!host(check, nl_if_field_prepare(check->artifact, id, c), syntax->span))
         return 0;
     const NLSyntaxNode *arms[] = {syntax->data.conditional.then_block,
@@ -7761,7 +7909,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         branch.owner_choice = NULL;
         branch.guard_entry = c;
         if (nonzero.guard.owner && i == nonzero.guard.arm)
-            branch.nonzero_path = &nonzero;
+            branch.usize_guard_path = &nonzero;
         branch.context = NULL;
         branch.artifact = NULL;
         if (!host(&branch, nl_sem_clone(c, &branch.context), syntax->span))
@@ -7883,9 +8031,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         check->artifact->loop_returns = NULL;
         const bool guarded = nonzero.guard.owner && sole == nonzero.guard.arm;
         if (guarded)
-            check->nonzero_path = &nonzero;
+            check->usize_guard_path = &nonzero;
         NLCheckedNodeId body = expression(check, arms[sole]);
-        check->nonzero_path = nonzero.outer;
+        check->usize_guard_path = nonzero.outer;
         nl_control_exits_destroy(check->artifact->exits);
         check->artifact->exits = proof;
         nl_control_exits_destroy(check->artifact->loop_returns);
@@ -7901,10 +8049,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (!host(check, nl_if_return_finish(check->artifact, id, c),
                   syntax->span))
             return 0;
-        if (guarded && check->normal_nonzero && check->nonzero_item == syntax &&
+        if (guarded && check->normal_usize_guard &&
+            check->usize_guard_item == syntax &&
             nl_control_exits_only_return(evidence[1 - sole]->exits,
                                          check->function_target))
-            *check->normal_nonzero = nonzero.guard;
+            *check->normal_usize_guard = nonzero.guard;
         if (check->result_world &&
             (product_exit || nl_ordinary_copy_product_type(c, result.type) ||
              nl_if_return_caller_change(check->artifact)))

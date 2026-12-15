@@ -1,0 +1,11 @@
+fn narrow(count: usize) -> u8 {
+    let boundary = usize(256);
+    assert(count < boundary);
+    let copied = count;
+    u8(copied)
+}
+fn main() -> unit {
+    let narrowed = narrow(usize(255));
+    narrowed;
+    unit
+}

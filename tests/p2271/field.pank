@@ -1,0 +1,11 @@
+struct Limits { width: usize, sibling: usize }
+fn quotient(amount: usize, limit: Limits, replacement: usize) -> usize {
+    assert(limit@width > usize(0));
+    amount / limit@width
+}
+fn main() -> unit {
+    let limit = Limits { width: usize(6), sibling: usize(13) };
+    let quotient_value = quotient(usize(29), limit, usize(0));
+    quotient_value;
+    unit
+}

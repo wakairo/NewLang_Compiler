@@ -43,20 +43,28 @@ bool nl_usize_replay_arithmetic_valid(const NLCheckedFragment *,
 bool nl_usize_division_operands(const NLCheckedFragment *,
                                 const NLSemanticContext *, const NLSyntaxNode *,
                                 NLCheckedNodeId, NLCheckedNodeId);
-/* An ordinary nonzero edge qualifies the comparison's evaluated value. */
+/* Value facts on an ordinary comparison edge. The continuation of a core
+ * assertion can also prove that a selected usize-to-u8 conversion fits. */
 typedef struct {
     const NLCheckedFragment *owner;
     NLCheckedNodeId conditional, continuation_block;
     size_t arm;
-    NLValueId values[2];
-} NLUsizeNonzeroGuard;
-bool nl_usize_nonzero_guard(const NLCheckedFragment *,
-                            const NLSemanticContext *, NLCheckedNodeId,
-                            NLUsizeNonzeroGuard *);
+    NLValueId nonzero[2], fits_u8[2];
+} NLUsizeGuard;
+bool nl_usize_guard(const NLCheckedFragment *, const NLSemanticContext *,
+                    NLCheckedNodeId, NLUsizeGuard *);
 bool nl_usize_nonzero_operand(const NLCheckedFragment *,
                               const NLSemanticContext *,
-                              const NLCheckedNodeView *,
-                              const NLUsizeNonzeroGuard *);
+                              const NLCheckedNodeView *, const NLUsizeGuard *);
+bool nl_usize_guarded_u8_operand(const NLCheckedFragment *,
+                                 const NLSemanticContext *,
+                                 const NLCheckedNodeView *,
+                                 const NLUsizeGuard *);
+bool nl_asserted_u8_conversion(const NLCheckedFragment *,
+                               const NLSemanticContext *,
+                               const NLCheckedNodeView *);
+bool nl_asserted_u8_conversion_valid(const NLCheckedFragment *,
+                                     NLCheckedNodeId);
 bool nl_ordinary_division_operands(const NLCheckedFragment *,
                                    const NLSemanticContext *,
                                    const NLSyntaxNode *, NLCheckedNodeId,
@@ -64,7 +72,7 @@ bool nl_ordinary_division_operands(const NLCheckedFragment *,
 NLCheckStatus nl_ordinary_division_capture(NLCheckedFragment *, NLCheckedNodeId,
                                            const NLSyntaxNode *,
                                            const NLSemanticContext *,
-                                           const NLUsizeNonzeroGuard *);
+                                           const NLUsizeGuard *);
 bool nl_usize_remainder_operands(const NLCheckedFragment *,
                                  const NLSemanticContext *,
                                  const NLSyntaxNode *, NLCheckedNodeId,
