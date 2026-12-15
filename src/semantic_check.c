@@ -2699,15 +2699,14 @@ typedef enum {
 
 static bool unshadowed_call_name(Check *, NLSourceSpan);
 
-static bool path_proves_bound(const Check *check,
-                              const NLCheckedNodeView *operand,
-                              NLIntegerBound bound)
+static NLIntegerRange integer_range_on_path(const Check *check,
+                                            const NLCheckedNodeView *operand,
+                                            NLIntegerRange range)
 {
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (nl_integer_guard_bound(&p->guard, check->artifact, check->context,
-                                   operand, bound))
-            return true;
-    return false;
+        range = nl_integer_guard_range(&p->guard, check->artifact,
+                                       check->context, operand, range);
+    return range;
 }
 
 static bool path_proves_u8_narrowing(const Check *check,
@@ -3965,15 +3964,13 @@ integer_precondition_on_path(const Check *check, const NLIntegerType *type,
         return true;
     /* A range for a usize operand does not establish a loop's carry
      * relation. The loop quantity paths check and record that separately. */
-    if (op == NL_INTEGER_ADD && (type->kind != NL_TYPE_USIZE || !check->loop)) {
-        const NLSemanticValueView addends[] = {a, b};
-        const NLCheckedNodeView *operands[] = {left, right};
-        for (size_t i = 0; i < 2; ++i) {
-            NLIntegerBound bound;
-            if (nl_integer_addend_bound(type, addends[i], &bound) &&
-                path_proves_bound(check, operands[1 - i], bound))
-                return true;
-        }
+    if (nl_integer_bounded_arithmetic(op) &&
+        (type->kind != NL_TYPE_USIZE || !check->loop)) {
+        const NLIntegerRange lhs =
+            integer_range_on_path(check, left, nl_integer_value_range(type, a));
+        const NLIntegerRange rhs = integer_range_on_path(
+            check, right, nl_integer_value_range(type, b));
+        return nl_integer_range_fits(type, op, lhs, rhs);
     }
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||

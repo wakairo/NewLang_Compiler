@@ -958,18 +958,13 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         const NLCheckedFragment *body = frame->function->body;
         if (!nl_integer_replay_unentered(f, id, body)) {
-            if (op == NL_INTEGER_ADD) {
-                const NLSemanticValueView addends[] = {a, b};
-                const NLCheckedNodeView *actuals[] = {left, operands.right};
-                bool proved = false;
-                for (size_t i = 0; i < 2 && !proved; ++i) {
-                    NLIntegerBound bound;
-                    proved =
-                        nl_integer_addend_bound(integer, addends[i], &bound) &&
-                        nl_integer_replay_bound(f, id, body, actuals[1 - i],
-                                                bound);
-                }
-                if (!proved)
+            if (nl_integer_bounded_arithmetic(op)) {
+                const NLIntegerRange lhs = nl_integer_replay_range(
+                    f, id, body, left, nl_integer_value_range(integer, a));
+                const NLIntegerRange rhs =
+                    nl_integer_replay_range(f, id, body, operands.right,
+                                            nl_integer_value_range(integer, b));
+                if (!nl_integer_range_fits(integer, op, lhs, rhs))
                     return false;
             } else {
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,

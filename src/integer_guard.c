@@ -240,8 +240,7 @@ static const NLScalarComparison swapped[] = {
 typedef enum {
     FIND_COMPARISON,
     EXCLUDE_VALUE,
-    UPPER_BOUND,
-    LOWER_BOUND,
+    INTEGER_RANGE,
     U8_NARROWING,
     UNENTERED
 } GuardQuestion;
@@ -253,14 +252,60 @@ typedef struct {
     size_t bound;
 } GuardQuery;
 
-static bool comparison_bounds(NLScalarComparison relation, uint64_t value,
-                              uint64_t limit, uint64_t mask, bool lower)
+typedef struct {
+    bool proved;
+    NLIntegerRange range;
+} GuardAnswer;
+
+static const GuardAnswer no_fact = {0}, proved = {.proved = true};
+
+/* Sequenced facts intersect. Alternative execution paths keep their hull. */
+static GuardAnswer meet_facts(GuardAnswer a, GuardAnswer b)
 {
-    if (lower) {
-        relation = swapped[relation];
-        value = mask - value;
-        limit = mask - limit;
+    if (!a.proved)
+        return b;
+    if (!b.proved)
+        return a;
+    return (GuardAnswer){true, nl_integer_range_intersect(a.range, b.range)};
+}
+
+static GuardAnswer join_facts(GuardAnswer a, GuardAnswer b)
+{
+    if (!a.proved || !b.proved)
+        return no_fact;
+    return (GuardAnswer){true, nl_integer_range_hull(a.range, b.range)};
+}
+
+static bool answered(const GuardQuery *query, GuardAnswer answer)
+{
+    return answer.proved && query->question != INTEGER_RANGE;
+}
+
+static NLIntegerRange comparison_range(NLScalarComparison relation,
+                                       uint64_t value, uint64_t mask)
+{
+    const NLIntegerRange empty = {1, 0};
+    switch (relation) {
+    case NL_COMPARE_LESS:
+        return value ? (NLIntegerRange){0, value - 1} : empty;
+    case NL_COMPARE_LESS_EQUAL:
+        return (NLIntegerRange){0, value};
+    case NL_COMPARE_GREATER:
+        return value < mask ? (NLIntegerRange){value + 1, mask} : empty;
+    case NL_COMPARE_GREATER_EQUAL:
+        return (NLIntegerRange){value, mask};
+    case NL_COMPARE_EQUAL:
+        return (NLIntegerRange){value, value};
+    case NL_COMPARE_UNEQUAL:
+        return (NLIntegerRange){value == 0, mask - (value == mask)};
+    default:
+        return (NLIntegerRange){0, mask};
     }
+}
+
+static bool conversion_upper_bound(NLScalarComparison relation, uint64_t value,
+                                   uint64_t limit, uint64_t mask)
+{
     switch (relation) {
     case NL_COMPARE_LESS:
         return !value || value - 1 <= limit;
@@ -274,37 +319,45 @@ static bool comparison_bounds(NLScalarComparison relation, uint64_t value,
     }
 }
 
-static bool predicate_answers(const NLCheckedFragment *owner,
-                              const NLSemanticContext *world,
-                              NLCheckedNodeId condition, size_t arm,
-                              const GuardQuery *query, bool assertion,
-                              size_t depth)
+static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
+                                     const NLSemanticContext *world,
+                                     NLCheckedNodeId condition, size_t arm,
+                                     const GuardQuery *query, bool assertion,
+                                     size_t depth)
 {
     if (depth >= NL_SEMANTIC_MAX_DEPTH)
-        return false;
+        return no_fact;
     const NLCheckedNodeId comparison = predicate_for(&owner, world, condition);
     const NLCheckedNodeView *test = nl_checked_node_view(owner, comparison);
     if (!test)
-        return false;
+        return no_fact;
     if (test->kind == NL_CHECKED_IF) {
         NLCheckedNodeId right;
         size_t decisive;
         const NLCheckedFragment *evaluated =
             nl_logical_right_arm(owner, comparison, &decisive, &right);
         if (!evaluated)
-            return false;
+            return no_fact;
         /* On the non-decisive result, the left and right terms both had
          * that truth value. On the decisive result, both ways of reaching it
          * must establish the queried fact. */
         const size_t entered = 1 - decisive;
-        if (arm == decisive &&
-            !predicate_answers(owner, world, test->initializer, decisive, query,
-                               assertion, depth + 1))
-            return false;
-        return predicate_answers(owner, world, test->initializer, entered,
-                                 query, assertion, depth + 1) ||
-               predicate_answers(evaluated, evaluated->context, right, arm,
-                                 query, assertion, depth + 1);
+        GuardAnswer skipped = no_fact;
+        if (arm == decisive) {
+            skipped = predicate_answers(owner, world, test->initializer,
+                                        decisive, query, assertion, depth + 1);
+            if (!skipped.proved)
+                return no_fact;
+        }
+        GuardAnswer executed =
+            predicate_answers(owner, world, test->initializer, entered, query,
+                              assertion, depth + 1);
+        if (!answered(query, executed))
+            executed = meet_facts(
+                executed,
+                predicate_answers(evaluated, evaluated->context, right, arm,
+                                  query, assertion, depth + 1));
+        return arm == decisive ? join_facts(skipped, executed) : executed;
     }
     const NLScalarComparison op =
         test->kind == NL_CHECKED_INTEGER_BINARY
@@ -321,14 +374,14 @@ static bool predicate_answers(const NLCheckedFragment *owner,
         op == NL_COMPARE_INVALID || test->results[0].type != boolean ||
         (nl_checked_usize_comparison_kind(test->kind) &&
          t.kind != NL_TYPE_USIZE))
-        return false;
+        return no_fact;
     const NLIntegerType *integer = nl_integer_kind(t.kind);
     if (!nl_integer_representation(integer) ||
         (integer->family == NL_INTEGER_MODULAR && op != NL_COMPARE_EQUAL &&
          op != NL_COMPARE_UNEQUAL) ||
         (query->question == U8_NARROWING &&
          (integer->family != NL_INTEGER_UNSIGNED || integer->bits <= 8)))
-        return false;
+        return no_fact;
     const NLCheckedNodeView *nodes[] = {operands.left, operands.right};
     NLSemanticValueView values[2], result;
     const uint64_t mask = nl_integer_mask(integer);
@@ -338,7 +391,7 @@ static bool predicate_answers(const NLCheckedFragment *owner,
             !nl_guard_scalar_value(world, nodes[i]->results[0].value, type,
                                    &values[i]) ||
             values[i].scalar_value > mask)
-            return false;
+            return no_fact;
         /* The sign-bit transform orders width-bit signed values by their
          * mathematical value without performing signed arithmetic. */
         values[i].scalar_value ^= sign;
@@ -347,7 +400,8 @@ static bool predicate_answers(const NLCheckedFragment *owner,
                                &result) ||
         !nl_checked_comparison_result(op, test, operands, boolean, &values[0],
                                       &values[1], &result))
-        return false;
+        return no_fact;
+    GuardAnswer answer = no_fact;
     for (size_t i = 0; i < 2; ++i) {
         const NLSemanticValueView bound = values[1 - i];
         if (!bound.scalar_known ||
@@ -356,37 +410,43 @@ static bool predicate_answers(const NLCheckedFragment *owner,
                                owner, world, nodes[i], assertion)))
             continue;
         if (query->question == FIND_COMPARISON)
-            return true;
+            return proved;
         if (query->bound > mask)
-            return false;
+            return no_fact;
         const NLScalarComparison edge_op = arm ? opposite[op] : op;
         const NLScalarComparison relation = i ? swapped[edge_op] : edge_op;
+        if (query->question == INTEGER_RANGE) {
+            const GuardAnswer found = {
+                true, comparison_range(relation, bound.scalar_value, mask)};
+            answer = meet_facts(answer, found);
+            continue;
+        }
         const uint64_t limit = query->bound ^ sign;
         if (query->question == EXCLUDE_VALUE) {
             if (!nl_comparison_truth(relation, limit, bound.scalar_value))
-                return true;
-        } else if (comparison_bounds(relation, bound.scalar_value, limit, mask,
-                                     query->question == LOWER_BOUND)) {
-            return true;
+                return proved;
+        } else if (conversion_upper_bound(relation, bound.scalar_value, limit,
+                                          mask)) {
+            return proved;
         }
     }
-    return false;
+    return answer;
 }
 
-static bool comparison_answers(const NLCheckedFragment *owner,
-                               const NLSemanticContext *world,
-                               NLCheckedNodeId site, size_t arm,
-                               const GuardQuery *query)
+static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
+                                      const NLSemanticContext *world,
+                                      NLCheckedNodeId site, size_t arm,
+                                      const GuardQuery *query)
 {
     const NLCheckedNodeView *choice = nl_checked_node_view(owner, site);
     const bool assertion = choice->kind == NL_CHECKED_ASSERT;
     if (arm > 1 || choice->initializer >= site)
-        return false;
+        return no_fact;
     if (!assertion) {
         const size_t stop =
             nl_logical_decisive_arm(owner->source, choice->name);
         if (query->question == U8_NARROWING && (stop >= 2 || arm != 1 - stop))
-            return false;
+            return no_fact;
         const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
         const NLCheckedNodeView *left =
             nl_checked_node_view(owner, choice->initializer);
@@ -397,10 +457,12 @@ static bool comparison_answers(const NLCheckedFragment *owner,
             left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
             v.scalar_known && v.scalar_value == (stop == 0))
-            return true;
+            return query->question == INTEGER_RANGE
+                       ? (GuardAnswer){true, {1, 0}}
+                       : proved;
     }
     if (query->question == UNENTERED)
-        return false;
+        return no_fact;
     if (assertion) {
         NLSourceView name;
         if (arm || choice->type != nl_semantic_unit_type(world) ||
@@ -409,7 +471,7 @@ static bool comparison_answers(const NLCheckedFragment *owner,
             !nl_source_view(owner->source, choice->name, &name) ||
             name.length != sizeof("assert") - 1 ||
             memcmp(name.bytes, "assert", sizeof("assert") - 1))
-            return false;
+            return no_fact;
     }
     return predicate_answers(owner, world, choice->initializer, arm, query,
                              assertion, 0);
@@ -431,23 +493,24 @@ static NLCheckedNodeId item_input(const NLCheckedFragment *f,
     return 0;
 }
 
-static bool guard_answers(const NLCheckedFragment *owner,
-                          const NLSemanticContext *world, NLCheckedNodeId site,
-                          size_t arm, const GuardQuery *query, size_t depth);
+static GuardAnswer guard_answers(const NLCheckedFragment *owner,
+                                 const NLSemanticContext *world,
+                                 NLCheckedNodeId site, size_t arm,
+                                 const GuardQuery *query, size_t depth);
 
-static bool normal_assertions(const NLCheckedFragment *f,
-                              const NLSemanticContext *world,
-                              NLCheckedNodeId site, const GuardQuery *query,
-                              size_t depth)
+static GuardAnswer normal_assertions(const NLCheckedFragment *f,
+                                     const NLSemanticContext *world,
+                                     NLCheckedNodeId site,
+                                     const GuardQuery *query, size_t depth)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, site);
     if (node && node->kind == NL_CHECKED_IF)
         return guard_answers(f, world, site, NL_INTEGER_GUARD_JOIN, query,
                              depth);
-    return node &&
-           (node->kind == NL_CHECKED_ASSERT ||
-            node->kind == NL_CHECKED_BLOCK) &&
-           guard_answers(f, world, site, 0, query, depth);
+    if (node &&
+        (node->kind == NL_CHECKED_ASSERT || node->kind == NL_CHECKED_BLOCK))
+        return guard_answers(f, world, site, 0, query, depth);
+    return no_fact;
 }
 
 static const NLControlTarget *
@@ -461,77 +524,90 @@ enclosing_return_target(const NLCheckedFragment *f)
     return NULL;
 }
 
-static bool joined_guard_answers(const NLCheckedFragment *f,
-                                 const NLSemanticContext *world,
-                                 NLCheckedNodeId site, const GuardQuery *query,
-                                 size_t depth)
+static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
+                                        const NLSemanticContext *world,
+                                        NLCheckedNodeId site,
+                                        const GuardQuery *query, size_t depth)
 {
     const NLCheckedNodeView *choice = nl_checked_node_view(f, site);
     if (!choice || !choice->normal_arms || choice->normal_arms > 2 ||
         choice->terminates)
-        return false;
+        return no_fact;
     bool has_assertion = false;
     size_t normal = 0;
+    GuardAnswer joined = no_fact;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedFragment *arm = nl_checked_if_arm(f, site, i);
         const NLCheckedNodeView *root =
             arm ? nl_checked_node_view(arm, arm->root) : NULL;
         if (!root || root->kind != NL_CHECKED_IF_ARM)
-            return false;
+            return no_fact;
         if (root->terminates) {
             const NLControlTarget *target = enclosing_return_target(f);
             if (!target || !nl_control_exits_only_return(arm->exits, target))
-                return false;
+                return no_fact;
             continue;
         }
-        ++normal;
-        const bool asserted = normal_assertions(
+        GuardAnswer answer = normal_assertions(
             arm, arm->context, root->initializer, query, depth + 1);
-        if (!asserted && !comparison_answers(f, world, site, i, query))
-            return false;
-        has_assertion |= asserted;
+        has_assertion |= answer.proved;
+        if (!answered(query, answer))
+            answer = meet_facts(answer,
+                                comparison_answers(f, world, site, i, query));
+        if (!answer.proved)
+            return no_fact;
+        joined = normal ? join_facts(joined, answer) : answer;
+        ++normal;
     }
     /* Searching for a new continuation only needs an IF with a fact
      * introduced on an arm. Its bare condition on both edges adds none. */
-    return normal == choice->normal_arms &&
-           (query->question != FIND_COMPARISON || has_assertion);
+    if (normal != choice->normal_arms ||
+        (query->question == FIND_COMPARISON && !has_assertion))
+        return no_fact;
+    return joined;
 }
 
-static bool guard_answers(const NLCheckedFragment *owner,
-                          const NLSemanticContext *world, NLCheckedNodeId site,
-                          size_t arm, const GuardQuery *query, size_t depth)
+static GuardAnswer guard_answers(const NLCheckedFragment *owner,
+                                 const NLSemanticContext *world,
+                                 NLCheckedNodeId site, size_t arm,
+                                 const GuardQuery *query, size_t depth)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(owner, site);
     if (!n || depth >= NL_SEMANTIC_MAX_DEPTH)
-        return false;
+        return no_fact;
     if (n->kind == NL_CHECKED_IF && arm == NL_INTEGER_GUARD_JOIN)
         return joined_guard_answers(owner, world, site, query, depth);
     if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_ASSERT)
         return comparison_answers(owner, world, site, arm, query);
     if (n->kind != NL_CHECKED_BLOCK || n->terminates || arm)
-        return false;
+        return no_fact;
     /* Every sequenced item preceding normal completion was executed. Do not
      * descend through a branch, a call, or the arguments of another operation.
      */
     NLCheckedNodeId item = n->first_item;
+    GuardAnswer answer = no_fact;
     for (size_t i = 0; item && i < n->item_count; ++i) {
         const NLCheckedNodeView *v = nl_checked_node_view(owner, item);
         if (!v || item <= site || (v->next_item && v->next_item <= item))
-            return false;
-        if (normal_assertions(owner, world, item_input(owner, item), query,
-                              depth + 1))
-            return true;
+            return no_fact;
+        answer = meet_facts(answer, normal_assertions(owner, world,
+                                                      item_input(owner, item),
+                                                      query, depth + 1));
+        if (answered(query, answer))
+            return answer;
         item = v->next_item;
     }
-    return n->tail > site &&
-           normal_assertions(owner, world, n->tail, query, depth + 1);
+    if (n->tail > site)
+        answer = meet_facts(
+            answer, normal_assertions(owner, world, n->tail, query, depth + 1));
+    return answer;
 }
 
 bool nl_integer_guard_at(const NLCheckedFragment *f, const NLSemanticContext *c,
                          NLCheckedNodeId site, size_t arm, NLIntegerGuard *out)
 {
     const GuardQuery query = {.question = FIND_COMPARISON};
-    if (!guard_answers(f, c, site, arm, &query, 0))
+    if (!guard_answers(f, c, site, arm, &query, 0).proved)
         return false;
     *out = (NLIntegerGuard){.owner = f, .site = site, .arm = arm};
     return true;
@@ -544,17 +620,23 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *g,
                                size_t excluded)
 {
     const GuardQuery query = {f, c, operand, EXCLUDE_VALUE, excluded};
-    return operand && guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+    return operand &&
+           guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
 }
 
-bool nl_integer_guard_bound(const NLIntegerGuard *g, const NLCheckedFragment *f,
-                            const NLSemanticContext *c,
-                            const NLCheckedNodeView *operand,
-                            NLIntegerBound bound)
+NLIntegerRange nl_integer_guard_range(const NLIntegerGuard *g,
+                                      const NLCheckedFragment *f,
+                                      const NLSemanticContext *c,
+                                      const NLCheckedNodeView *operand,
+                                      NLIntegerRange current)
 {
-    const GuardQuery query = {
-        f, c, operand, bound.lower ? LOWER_BOUND : UPPER_BOUND, bound.value};
-    return operand && guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+    if (!operand)
+        return current;
+    const GuardQuery query = {f, c, operand, INTEGER_RANGE, 0};
+    const GuardAnswer answer =
+        guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+    return answer.proved ? nl_integer_range_intersect(current, answer.range)
+                         : current;
 }
 
 bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *g,
@@ -563,7 +645,7 @@ bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *g,
                                    const NLCheckedNodeView *operand)
 {
     const GuardQuery query = {f, c, operand, U8_NARROWING, UINT8_MAX};
-    return guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+    return guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
 }
 
 bool nl_integer_guard_logical_rhs(const NLIntegerGuard *g)
@@ -579,7 +661,7 @@ bool nl_integer_guard_unentered(const NLIntegerGuard *g,
                                 const NLSemanticContext *c)
 {
     const GuardQuery query = {.question = UNENTERED};
-    return guard_answers(g->owner, c, g->site, g->arm, &query, 0);
+    return guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
 }
 
 static bool later_item(const NLCheckedFragment *f, NLCheckedNodeId block_id,
@@ -659,18 +741,24 @@ bool nl_integer_guard_dominates(const NLIntegerGuard *g,
            contains(replay->span, use->span);
 }
 
-static bool prior_guard(const NLCheckedFragment *edge, NLCheckedNodeId site,
-                        const NLCheckedFragment *body, const GuardQuery *query)
+static GuardAnswer prior_guard(const NLCheckedFragment *edge,
+                               NLCheckedNodeId site,
+                               const NLCheckedFragment *body,
+                               const GuardQuery *query)
 {
     const NLSemanticContext *world = edge->context;
     size_t arm = 2;
+    GuardAnswer answer = no_fact;
     for (size_t depth = 0; edge && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
         const NLCheckedNodeView *use = nl_checked_node_view(edge, site);
         if (!use)
-            return false;
-        if (arm < 2 && use->kind == NL_CHECKED_IF &&
-            guard_answers(edge, world, site, arm, query, 0))
-            return true;
+            return no_fact;
+        if (arm < 2 && use->kind == NL_CHECKED_IF) {
+            answer = meet_facts(
+                answer, guard_answers(edge, world, site, arm, query, 0));
+            if (answered(query, answer))
+                return answer;
+        }
         for (NLCheckedNodeId b = 1; b <= edge->count; ++b) {
             const NLCheckedNodeView *block = nl_checked_node_view(edge, b);
             if (block->kind != NL_CHECKED_BLOCK ||
@@ -686,17 +774,21 @@ static bool prior_guard(const NLCheckedFragment *edge, NLCheckedNodeId site,
                 const NLCheckedNodeView *expression =
                     nl_checked_node_view(edge, init);
                 if (expression && later_item(edge, b, init, site)) {
+                    GuardAnswer found;
                     if (expression->kind == NL_CHECKED_IF) {
-                        if (guard_answers(edge, edge->context, init,
-                                          NL_INTEGER_GUARD_JOIN, query, 0))
-                            return true;
-                        for (size_t j = 0; j < 2; ++j)
-                            if (other_arm_returns(edge, init, j, body) &&
-                                guard_answers(edge, world, init, j, query, 0))
-                                return true;
-                    } else if (guard_answers(edge, world, init, 0, query, 0)) {
-                        return true;
+                        found = guard_answers(edge, edge->context, init,
+                                              NL_INTEGER_GUARD_JOIN, query, 0);
+                        if (!found.proved)
+                            for (size_t j = 0; j < 2; ++j)
+                                if (other_arm_returns(edge, init, j, body))
+                                    found = guard_answers(edge, world, init, j,
+                                                          query, 0);
+                    } else {
+                        found = guard_answers(edge, world, init, 0, query, 0);
                     }
+                    answer = meet_facts(answer, found);
+                    if (answered(query, answer))
+                        return answer;
                 }
                 item = n->next_item;
             }
@@ -705,7 +797,7 @@ static bool prior_guard(const NLCheckedFragment *edge, NLCheckedNodeId site,
             break;
         edge = nl_integer_guard_parent(edge, &site, &arm);
     }
-    return false;
+    return answer;
 }
 
 bool nl_integer_replay_excludes(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -714,25 +806,28 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *f, NLCheckedNodeId id,
                                 size_t excluded)
 {
     const GuardQuery query = {f, f->context, operand, EXCLUDE_VALUE, excluded};
-    return operand && prior_guard(f, id, body, &query);
+    return operand && prior_guard(f, id, body, &query).proved;
 }
 
-bool nl_integer_replay_bound(const NLCheckedFragment *f, NLCheckedNodeId id,
-                             const NLCheckedFragment *body,
-                             const NLCheckedNodeView *operand,
-                             NLIntegerBound bound)
+NLIntegerRange nl_integer_replay_range(const NLCheckedFragment *f,
+                                       NLCheckedNodeId id,
+                                       const NLCheckedFragment *body,
+                                       const NLCheckedNodeView *operand,
+                                       NLIntegerRange current)
 {
-    const GuardQuery query = {f, f->context, operand,
-                              bound.lower ? LOWER_BOUND : UPPER_BOUND,
-                              bound.value};
-    return operand && prior_guard(f, id, body, &query);
+    if (!operand)
+        return current;
+    const GuardQuery query = {f, f->context, operand, INTEGER_RANGE, 0};
+    const GuardAnswer answer = prior_guard(f, id, body, &query);
+    return answer.proved ? nl_integer_range_intersect(current, answer.range)
+                         : current;
 }
 
 bool nl_integer_replay_unentered(const NLCheckedFragment *f, NLCheckedNodeId id,
                                  const NLCheckedFragment *body)
 {
     const GuardQuery query = {.question = UNENTERED};
-    return prior_guard(f, id, body, &query);
+    return prior_guard(f, id, body, &query).proved;
 }
 
 bool nl_wider_unsigned_type(const NLSemanticContext *c, NLTypeId type)
@@ -779,5 +874,5 @@ bool nl_proven_u8_narrowing_valid(const NLCheckedFragment *f,
     const GuardQuery query = {f, f->context,
                               nl_checked_node_view(f, node->first_argument),
                               U8_NARROWING, UINT8_MAX};
-    return prior_guard(f, id, NULL, &query);
+    return prior_guard(f, id, NULL, &query).proved;
 }
