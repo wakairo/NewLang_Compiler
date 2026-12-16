@@ -2664,20 +2664,22 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
         check->conversion_failure = (ConversionFailure){fn->body, span};
 }
 
-/* A sequenced assertion can qualify the same scalar operand even when
- * the unit also declares an ordinary product. Dedicated descriptor and
- * loan paths still need their own admission evidence. */
-static bool assertion_proves_u8_range(Check *check, NLCheckedNodeId arg,
-                                      const NLIntegerType *source,
-                                      const NLIntegerType *target)
+/* Assertions and short-circuit edges can qualify the same scalar operand
+ * in a product unit. Dedicated descriptor and loan paths require their own
+ * admission evidence. */
+static bool path_qualifies_quantity_narrowing(Check *check, NLCheckedNodeId arg,
+                                              const NLIntegerType *source,
+                                              const NLIntegerType *target)
 {
     const NLCheckedNodeView *operand = view(check, arg);
     NLIntegerRange range = nl_integer_type_range(source);
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (!nl_integer_guard_assertion_range(&p->guard, check->artifact,
+        if (!nl_integer_guard_narrowing_range(&p->guard, check->artifact,
                                               check->context, operand, &range))
             return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
-    return nl_integer_conversion_fits(source, target, range);
+    return nl_integer_conversion_fits(source, target, range) ||
+           (nl_integer_guard_lexical_copy(operand) &&
+            logical_right_not_evaluated(check));
 }
 
 static NLCheckedNodeId ordinary_integer_conversion(Check *check,
@@ -2728,12 +2730,13 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
                           (check->loop && check->loop->ordinary_scalar);
     const bool descriptor =
         !ordinary && narrow_quantity && descriptor_selector_invocation(check);
-    const bool asserted = narrow_quantity && !ordinary && !descriptor &&
-                          !check->loop && local_body_function(check) &&
-                          assertion_proves_u8_range(check, arg, source, target);
+    const bool guarded =
+        narrow_quantity && !ordinary && !descriptor && !check->loop &&
+        local_body_function(check) &&
+        path_qualifies_quantity_narrowing(check, arg, source, target);
     if (check->status != NL_CHECK_OK)
         return 0;
-    if (octet_quantity && !ordinary && !descriptor && !asserted &&
+    if (octet_quantity && !ordinary && !descriptor && !guarded &&
         !nl_guarded_byte_result_widening_source(c, check->body_function,
                                                 check->source, call)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-UNKNOWN-CALLEE",

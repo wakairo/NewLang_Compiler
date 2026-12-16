@@ -64,7 +64,16 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
 bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *, NLIntegerRange *);
-bool nl_integer_guard_assertion_range(const NLIntegerGuard *,
+/* The retained short-circuit entry uses a checked lexical Copy. */
+static inline bool
+nl_integer_guard_lexical_copy(const NLCheckedNodeView *operand)
+{
+    return operand->kind == NL_CHECKED_IDENTIFIER &&
+           operand->value_use == NL_VALUE_COPIED;
+}
+
+/* Use assertions or a short-circuit edge with the qualified operand. */
+bool nl_integer_guard_narrowing_range(const NLIntegerGuard *,
                                       const NLCheckedFragment *,
                                       const NLSemanticContext *,
                                       const NLCheckedNodeView *,

@@ -155,6 +155,88 @@ cases["assertion-on-other-value-with-product"] = (
 )
 
 
+def product_narrowing(condition, width):
+    return f"""struct Limits {{ width: usize, sibling: usize }}
+fn narrow_width(place: Limits) -> u8 {{
+    let n = place@width;
+    let sibling = place@sibling;
+    if ({condition}) {{ u8(1) }} else {{ u8(0) }}
+}}
+fn main() -> unit {{
+    let original = Limits {{ width: usize({width}), sibling: usize(42) }};
+    let observed = narrow_width(original);
+    observed;
+    unit
+}}
+"""
+
+
+product_traces = {}
+for name, condition, width, expected, trace in (
+    ("and-taken", "n <= usize(255) && u8(n) == u8(42)", 42, 1, b"lc"),
+    ("and-skipped", "n <= usize(255) && u8(n) == u8(42)", 256, 0, b"l"),
+    ("or-taken", "n > usize(255) || u8(n) == u8(42)", 43, 0, b"lc"),
+    ("or-skipped", "n > usize(255) || u8(n) == u8(42)", 256, 1, b"l"),
+    ("known-skipped", "usize(256) <= usize(255) && u8(n) == u8(42)", 256, 0, b"l"),
+):
+    name = f"product-{name}"
+    cases[name] = (product_narrowing(condition, width), expected)
+    product_traces[name] = trace
+
+for name, condition, width in (
+    ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256),
+    ("other-snapshot", "n <= usize(255) && u8(sibling) == u8(42)", 42),
+    ("opposite-edge", "n <= usize(255) || u8(n) == u8(42)", 256),
+    ("entered-block-copy", "n <= usize(255) && u8({ n }) == u8(42)", 42),
+    ("skipped-new-read", "usize(256) <= usize(255) && u8(place@width) == u8(42)", 256),
+    ("skipped-computed", "usize(256) <= usize(255) && u8(n + usize(1)) == u8(42)", 256),
+):
+    cases[f"product-{name}"] = (
+        product_narrowing(condition, width), "P3-UNKNOWN-CALLEE",
+    )
+
+
+def replay_literal(form, argument, limit=254):
+    binding, operand = {
+        "direct": ("", "u16(1)"),
+        "bound": ("let one = u16(1);\n", "one"),
+        "copy": ("let one = u16(1);\nlet saved = one;\n", "saved"),
+    }[form]
+    return convert("value: u16", "u8", binding + f"""
+    if (value > u16({limit})) {{ return u8(187); }} else {{ unit }};
+    let evaluated = value + {operand};
+    if (evaluated > u16(350)) {{ return u8(188); }} else {{ unit }};
+    u8(evaluated)
+""", f"u16({argument})")
+
+
+replay_traces = {}
+for form in ("direct", "bound", "copy"):
+    for edge, argument, value, trace in (
+        ("return", 400, 187, b""),
+        ("normal", 254, 255, b"ac"),
+    ):
+        name = f"replay-{form}-{edge}"
+        cases[name] = (replay_literal(form, argument), value)
+        replay_traces[name] = trace
+cases["replay-reachable-outside"] = (
+    replay_literal("copy", 255, limit=255), "NUMERIC-CONVERSION-PRECISION",
+)
+cases["replay-derived-constant"] = (
+    replay_literal("bound", 400).replace("let one = u16(1);",
+                                        "let one = u16(3) - u16(2);"),
+    187,
+)
+cases["replay-parameter-copy"] = (
+    replay_literal("bound", 400)
+    .replace("value: u16)", "value: u16, increment: u16)")
+    .replace("let one = u16(1);",
+             "assert(increment <= u16(200));\nlet one = increment;")
+    .replace("calculate(u16(400))", "calculate(u16(400), u16(1))"),
+    "NUMERIC-CONVERSION-PRECISION",
+)
+
+
 # Repeated uses share an evaluated producer. They must not expand as a tree.
 bindings = ["assert(n <= u32(1));", "let v0 = n + n;"]
 for index in range(1, 14):
@@ -190,6 +272,22 @@ cases["arithmetic-comparison-bound"] = (
 )
 
 
+def trace_evaluation(raw, host, sanitizer, probes, expected):
+    code = (raw / "emit.stdout").read_text()
+    for pattern, label in probes:
+        code, replaced = re.subn(
+            pattern,
+            lambda match: f"{match[1]}putchar('{label}');\n" + match[0],
+            code,
+            flags=re.M,
+        )
+        assert replaced == 1, (raw.name, pattern, replaced)
+    support["SUPPORT"]["native"](
+        raw, raw / "source.pank", host, sanitizer, "conversion-trace",
+        ("#include <stdio.h>\n" + code).encode(), expected,
+    )
+
+
 def main(compiler, observer, host, sanitizer):
     assert (HERE / "bound.pank").read_text() == cases["usize-u16-bound"][0]
     with TemporaryDirectory(prefix="p2290-conversions-") as directory:
@@ -214,6 +312,16 @@ def main(compiler, observer, host, sanitizer):
                     raw, raw / "source.pank", host, sanitizer, "arithmetic-trace",
                     ("#include <stdio.h>\n" + code).encode(), expected,
                 )
+        for name, expected in product_traces.items():
+            trace_evaluation(root / name, host, sanitizer, (
+                (r"^([ ]+)const _Bool nl_binary_\d+ = [^;\n]+ [<>]=? [^;\n]+;$", "l"),
+                (r"^([ ]+)const uint8_t nl_int_\d+_0 = \(uint8_t\)nl_local_\d+;$", "c"),
+            ), expected)
+        for name, expected in replay_traces.items():
+            trace_evaluation(root / name, host, sanitizer, (
+                (r"^([ ]+)const uint16_t nl_binary_\d+ = [^;\n]+ \+ [^;\n]+;$", "a"),
+                (r"^([ ]+)return \(uint8_t\)nl_local_\d+;$", "c"),
+            ), expected)
 
 
 if __name__ == "__main__":

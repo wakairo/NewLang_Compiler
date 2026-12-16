@@ -253,7 +253,7 @@ typedef struct {
     const NLCheckedNodeView *operand;
     GuardQuestion question;
     size_t bound;
-    bool assertion_only;
+    bool narrowing_entry;
     PredicateMemo *memo;
 } GuardQuery;
 
@@ -573,19 +573,22 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
 {
     const NLCheckedNodeView *choice = nl_checked_node_view(owner, site);
     const bool assertion = choice->kind == NL_CHECKED_ASSERT;
-    if (arm > 1 || choice->initializer >= site ||
-        (query->assertion_only && !assertion))
+    if (arm > 1 || choice->initializer >= site)
         return no_fact;
     if (!assertion) {
         const size_t stop =
             nl_logical_decisive_arm(owner->source, choice->name);
+        const bool enters_right = stop < 2 && arm != stop;
+        if (query->narrowing_entry &&
+            (!enters_right || !nl_integer_guard_lexical_copy(query->operand)))
+            return no_fact;
         const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
         const NLCheckedNodeView *left =
             nl_checked_node_view(owner, choice->initializer);
         NLSemanticValueView v;
         /* The RHS of a short circuit can have no execution on this edge.
          * Its static type and scope checks still run. */
-        if (stop < 2 && arm == 1 - stop && left && left->type == boolean &&
+        if (enters_right && left && left->type == boolean &&
             left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
             v.scalar_known && v.scalar_value == (stop == 0))
@@ -780,7 +783,7 @@ static bool integer_guard_range(const NLIntegerGuard *g,
                                 const NLCheckedFragment *f,
                                 const NLSemanticContext *c,
                                 const NLCheckedNodeView *operand,
-                                bool assertion_only, NLIntegerRange *current)
+                                bool narrowing_entry, NLIntegerRange *current)
 {
     if (!operand)
         return true;
@@ -789,7 +792,7 @@ static bool integer_guard_range(const NLIntegerGuard *g,
                               .world = c,
                               .operand = operand,
                               .question = INTEGER_RANGE,
-                              .assertion_only = assertion_only,
+                              .narrowing_entry = narrowing_entry,
                               .memo = &memo};
     const GuardAnswer answer =
         guard_answers(g->owner, c, g->site, g->arm, &query, 0);
@@ -804,7 +807,7 @@ bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
     return integer_guard_range(g, f, c, operand, false, current);
 }
 
-bool nl_integer_guard_assertion_range(const NLIntegerGuard *g,
+bool nl_integer_guard_narrowing_range(const NLIntegerGuard *g,
                                       const NLCheckedFragment *f,
                                       const NLSemanticContext *c,
                                       const NLCheckedNodeView *operand,
@@ -1020,13 +1023,30 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
     return NL_INTEGER_INVALID;
 }
 
-/* A bound Copy carries the already evaluated value. Recover only the
- * arithmetic that produced its exact package in the lexical origin. */
-static NLCheckedNodeId arithmetic_copy_origin(const NLCheckedFragment **owner,
-                                              const NLSemanticContext *world,
-                                              NLCheckedNodeId use,
-                                              const NLCheckedNodeView *copy,
-                                              const NLIntegerType *type)
+static bool range_literal(const NLCheckedNodeView *node,
+                          const NLIntegerType *type)
+{
+    switch (node->kind) {
+    case NL_CHECKED_U8_LITERAL:
+        return type->kind == NL_TYPE_U8;
+    case NL_CHECKED_U16_LITERAL:
+        return type->kind == NL_TYPE_U16;
+    case NL_CHECKED_USIZE_LITERAL:
+        return type->kind == NL_TYPE_USIZE;
+    case NL_CHECKED_INTEGER_LITERAL:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Follow the exact evaluated package to a lexical producer that can supply
+ * bounds without treating a specialized parameter or a field as constant. */
+static NLCheckedNodeId range_copy_origin(const NLCheckedFragment **owner,
+                                         const NLSemanticContext *world,
+                                         NLCheckedNodeId use,
+                                         const NLCheckedNodeView *copy,
+                                         const NLIntegerType *type)
 {
     if (copy->kind != NL_CHECKED_IDENTIFIER ||
         copy->value_use != NL_VALUE_COPIED)
@@ -1041,7 +1061,8 @@ static NLCheckedNodeId arithmetic_copy_origin(const NLCheckedFragment **owner,
         const NLCheckedNodeView *n = nl_checked_node_view(origin, id);
         if (n->type == copy->type && n->result_count == 1 &&
             n->results[0].type == copy->type && n->results[0].value == value &&
-            range_operation(origin, n, type) != NL_INTEGER_INVALID) {
+            (range_literal(n, type) ||
+             range_operation(origin, n, type) != NL_INTEGER_INVALID)) {
             *owner = origin;
             return id;
         }
@@ -1068,10 +1089,10 @@ static bool intersect_copy_producer(ExpressionRangeWalk *walk,
                                     bool specialize, NLIntegerRange *range)
 {
     const NLCheckedNodeId producer =
-        arithmetic_copy_origin(&f, walk->world, id, node, walk->type);
+        range_copy_origin(&f, walk->world, id, node, walk->type);
     if (!producer)
         return true;
-    /* Several Copies can refer to the same evaluated operation. One query
+    /* Several Copies can refer to the same evaluated producer. One query
      * uses a single receiving world and path. Depth also affects the bound. */
     const PredicateKey key = {.owner = f,
                               .world = walk->world,
@@ -1139,8 +1160,11 @@ static bool expression_range(ExpressionRangeWalk *walk,
         if (nl_integer_range_result(walk->type, op, lhs, rhs, &derived))
             *range = nl_integer_range_intersect(*range, derived);
     }
-    if (specialize || node->kind == NL_CHECKED_INTEGER_LITERAL ||
-        node->kind == NL_CHECKED_USIZE_LITERAL)
+    if (specialize ||
+        (range_literal(node, walk->type) && value.scalar_known &&
+         node->has_scalar_result && node->scalar_result.type == node->type &&
+         node->scalar_result.known &&
+         node->scalar_result.value == value.scalar_value))
         *range = nl_integer_value_range(walk->type, value, *range);
     return true;
 }
