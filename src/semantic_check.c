@@ -2635,7 +2635,7 @@ static bool integer_range_on_path(Check *check,
 {
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
         if (!nl_integer_guard_range(&p->guard, operand_owner, check->context,
-                                    operand, false, range))
+                                    operand, range))
             return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
     return true;
 }
@@ -2674,8 +2674,8 @@ static bool assertion_proves_u8_range(Check *check, NLCheckedNodeId arg,
     const NLCheckedNodeView *operand = view(check, arg);
     NLIntegerRange range = nl_integer_type_range(source);
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (!nl_integer_guard_range(&p->guard, check->artifact, check->context,
-                                    operand, true, &range))
+        if (!nl_integer_guard_assertion_range(&p->guard, check->artifact,
+                                              check->context, operand, &range))
             return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
     return nl_integer_conversion_fits(source, target, range);
 }

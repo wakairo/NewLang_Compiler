@@ -63,8 +63,12 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
 /* Update the interval on a completed inquiry. False signals workspace OOM. */
 bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
-                            const NLCheckedNodeView *, bool assertion_only,
-                            NLIntegerRange *);
+                            const NLCheckedNodeView *, NLIntegerRange *);
+bool nl_integer_guard_assertion_range(const NLIntegerGuard *,
+                                      const NLCheckedFragment *,
+                                      const NLSemanticContext *,
+                                      const NLCheckedNodeView *,
+                                      NLIntegerRange *);
 bool nl_integer_guard_unentered(const NLIntegerGuard *,
                                 const NLSemanticContext *);
 const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *,

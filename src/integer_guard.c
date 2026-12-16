@@ -776,10 +776,11 @@ static bool finish_range_query(PredicateMemo *memo, GuardAnswer answer,
     return true;
 }
 
-bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
-                            const NLSemanticContext *c,
-                            const NLCheckedNodeView *operand,
-                            bool assertion_only, NLIntegerRange *current)
+static bool integer_guard_range(const NLIntegerGuard *g,
+                                const NLCheckedFragment *f,
+                                const NLSemanticContext *c,
+                                const NLCheckedNodeView *operand,
+                                bool assertion_only, NLIntegerRange *current)
 {
     if (!operand)
         return true;
@@ -793,6 +794,23 @@ bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
     const GuardAnswer answer =
         guard_answers(g->owner, c, g->site, g->arm, &query, 0);
     return finish_range_query(&memo, answer, current);
+}
+
+bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
+                            const NLSemanticContext *c,
+                            const NLCheckedNodeView *operand,
+                            NLIntegerRange *current)
+{
+    return integer_guard_range(g, f, c, operand, false, current);
+}
+
+bool nl_integer_guard_assertion_range(const NLIntegerGuard *g,
+                                      const NLCheckedFragment *f,
+                                      const NLSemanticContext *c,
+                                      const NLCheckedNodeView *operand,
+                                      NLIntegerRange *current)
+{
+    return integer_guard_range(g, f, c, operand, true, current);
 }
 
 bool nl_integer_guard_unentered(const NLIntegerGuard *g,

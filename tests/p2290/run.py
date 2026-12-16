@@ -117,7 +117,7 @@ def joined_range(sample, first_arm, second_guard="offset <= i32(249)"):
     }};
     let saved = offset;
     u8(saved)
-""", f"i32({sample}), {str(first_arm).lower()}")
+""", f"i32({sample}), i32(1) == i32({1 if first_arm else 0})")
 
 
 for name, sample, first_arm, expected in (
@@ -132,7 +132,7 @@ for name, guard in (
     ("different-value", "sample <= i32(254)"),
 ):
     cases[f"join-{name}"] = (
-        joined_range(254, False, guard), "NUMERIC-CONVERSION-RANGE",
+        joined_range(254, False, guard), "NUMERIC-CONVERSION-PRECISION",
     )
 
 assertion = "assert(n <= usize(255));"
