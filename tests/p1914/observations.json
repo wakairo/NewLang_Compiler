@@ -33,16 +33,28 @@
     },
     "codec": {
       "codec": 61
+    },
+    "different-current": {
+      "bound": 256,
+      "fallback": 217,
+      "seed": 255,
+      "copies": 1,
+      "snapshot": true
+    },
+    "unrelated-tail": {
+      "bound": 256,
+      "fallback": 217,
+      "seed": 255,
+      "copies": 1,
+      "true_result": 34
     }
   },
   "negative": {
-    "insufficient-bound": "NUMERIC-CONVERSION-PRECISION",
+    "insufficient-bound": "NUMERIC-CONVERSION-RANGE",
     "missing-guard": "NUMERIC-CONVERSION-PRECISION",
-    "wrong-edge": "NUMERIC-CONVERSION-PRECISION",
-    "different-current": "NUMERIC-CONVERSION-PRECISION",
-    "shadowed-current": "NUMERIC-CONVERSION-PRECISION",
-    "wrong-nominal": "P3-TYPE-MISMATCH",
-    "unrelated-tail": "NUMERIC-CONVERSION-PRECISION"
+    "wrong-edge": "NUMERIC-CONVERSION-RANGE",
+    "shadowed-current": "NUMERIC-CONVERSION-RANGE",
+    "wrong-nominal": "P3-TYPE-MISMATCH"
   },
   "inputs": [
     "0",

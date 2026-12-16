@@ -3,6 +3,7 @@
 
 #include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
+#include "integer_guard_internal.h"
 #include "newlang/parser.h"
 #include "numeric_conversion_internal.h"
 #include "scalar_view_internal.h"
@@ -210,7 +211,8 @@ static bool predicate_narrow_value(const PredicateWalk *w, NLCheckedNodeId id,
     return body && !body->item_count && !body->first_item && body->tail == id &&
            cast->argument_count == 1 && cast->first_argument < value &&
            cast->has_scalar_result && predicate_value_at(c, cast, &result) &&
-           !result.scalar_known && !result.scalar_value && operand &&
+           operand &&
+           nl_integer_conversion_validate(arm, value, w->body) == NL_CHECK_OK &&
            nl_guarded_u8_operand(arm, c, w->formal, cast->first_argument) &&
            copy_if_gap(arm->source, cast->span.start_byte,
                        operand->span.start_byte, "u8(") &&
@@ -225,7 +227,7 @@ static bool predicate_narrow_copy(PredicateWalk *w, NLCheckedNodeId id,
                                   NLSymbolId from)
 {
     const NLCheckedNodeView *copy = predicate_take(w, id);
-    NLSemanticValueView result;
+    NLSemanticValueView result, original;
     return copy && copy->kind == NL_CHECKED_IDENTIFIER && from &&
            copy->symbol == from && copy->type == w->u8 &&
            copy->value_use == NL_VALUE_COPIED && !copy->argument_count &&
@@ -235,7 +237,10 @@ static bool predicate_narrow_copy(PredicateWalk *w, NLCheckedNodeId id,
            predicate_name(w->body, copy->name,
                           w->context->bindings[from - 1].name) &&
            predicate_value_at(w->context, copy, &result) &&
-           !result.scalar_known && !result.scalar_value;
+           nl_semantic_value_view(w->context, copy->copied_from, &original) &&
+           copy_if_plain(original, w->u8) &&
+           result.scalar_known == original.scalar_known &&
+           result.scalar_value == original.scalar_value;
 }
 
 /* The already authenticated arm owns these values and bindings. Account for

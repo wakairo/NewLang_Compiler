@@ -6,7 +6,7 @@ import re
 import runpy
 from tempfile import TemporaryDirectory
 
-from cases import cases, refusals
+from cases import cases, refusals, without_widening
 
 
 SUPPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1923" / "run.py"))
@@ -117,7 +117,8 @@ def negative(directory, source, expected, compiler):
 
 def suite(args, output):
     cases_run = 0
-    for name, text, oracle in cases():
+    positives = cases() if args.gate is not None else (*cases(), *without_widening())
+    for name, text, oracle in positives:
         if args.gate is not None:
             if not (args.gate / name / "emit.status").read_bytes() == b"0\n":
                 continue

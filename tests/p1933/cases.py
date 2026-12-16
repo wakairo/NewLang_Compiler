@@ -87,6 +87,12 @@ def cases():
     yield selector_alternative(False)
     yield selector_alternative(True)
 
+def without_widening():
+    for high, copied in product((False, True), repeat=2):
+        name, source, oracle = program("local", "copied", "<", high, copied)
+        source = source.replace("usize(octet)", f'usize({oracle["input_octet"]})')
+        yield name + "-without-widening", source, {**oracle, "producer": "plain"}
+
 def refusals():
     for producer in ("registered", "local"):
         _, source, _ = program(producer, "copied", "<", True, True)
@@ -105,3 +111,9 @@ def refusals():
             yield producer + "-" + name, text, (0, 4)
     _, source, _ = program("registered", "named", "==", True, False)
     yield "wrong-unit-actual-type", source.replace("retain_selected(selected);", "retain_selected(quantity);"), (3, 3)
+    _, widened, oracle = program("local", "copied", "<", True, True)
+    for name, source in (("widened", widened), ("plain", widened.replace("usize(octet)", "usize(203)"))):
+        choice = f'    let same_bits = u8({oracle["value"]});\n'
+        yield name + "-equal-unrelated-actual", source.replace(
+            "    retain_selected(argument);", choice + "    retain_selected(same_bits);"
+        ), (0, 4)

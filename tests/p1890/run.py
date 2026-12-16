@@ -32,7 +32,7 @@ def observe(raw, original, narrow, widen):
             rb"    \(void\)\2;\n    const _Bool (nl_binary_\d+) = "
             rb"\2 < \(\(size_t\)UINTMAX_C\((\d+)\)\);\n"
             rb"    uint8_t (nl_if_value_\d+_\d+);\n    if \(\3\) \{\n"
-            rb"        \5 = (\d+);\n    \} else \{\n        \5 = (\d+);\n"
+            rb"        \5 = ([^;\n]+);\n    \} else \{\n        \5 = (\d+);\n"
             rb"    \}\n    return \5;\n\}$", raw, re.M)
         assert match
         callee, formal = match[1], match[2]
@@ -132,10 +132,10 @@ def main():
             verify_case(case, compiler, cc, name, original, narrow, widen)
         for name, code in (
             ("unguarded", "NUMERIC-CONVERSION-PRECISION"),
-            ("insufficient-bound", "NUMERIC-CONVERSION-PRECISION"),
-            ("false-arm", "NUMERIC-CONVERSION-PRECISION"),
-            ("different-current", "NUMERIC-CONVERSION-PRECISION"),
-            ("shadowed-current", "NUMERIC-CONVERSION-PRECISION"),
+            ("insufficient-bound", "NUMERIC-CONVERSION-RANGE"),
+            ("false-arm", "NUMERIC-CONVERSION-RANGE"),
+            ("different-current", "NUMERIC-CONVERSION-RANGE"),
+            ("shadowed-current", "NUMERIC-CONVERSION-RANGE"),
             ("nominal-conversion-reject", "NUMERIC-CONVERSION-TYPE"),
         ):
             case = root / name

@@ -1,0 +1,10 @@
+fn calculate(n: usize) -> u16 {
+    assert(n <= usize(65534));
+    let staged = n + usize(1); let saved = staged; u16(saved)
+}
+
+fn main() -> unit {
+    let observed = calculate(usize(65534));
+    observed;
+    unit
+}

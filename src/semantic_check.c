@@ -52,7 +52,7 @@ typedef struct LoopControl {
 typedef struct {
     const NLFunctionBody *body; /* borrowed from the active registration */
     NLSourceSpan span;          /* relative to the retained body source */
-} GuardedNarrowingFailure;
+} ConversionFailure;
 
 typedef struct {
     NLArray4ReadSource syntax;
@@ -141,7 +141,7 @@ typedef struct Check {
     NLValueId custody_recovered, custody_saved;
     NLCheckStatus status;
     NLCheckDiagnostic diagnostic;
-    GuardedNarrowingFailure narrowing_failure;
+    ConversionFailure conversion_failure;
 } Check;
 
 static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
@@ -164,7 +164,7 @@ static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
     check->status = status;
     check->diagnostic = (NLCheckDiagnostic){
         {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0}, span};
-    check->narrowing_failure = (GuardedNarrowingFailure){0};
+    check->conversion_failure = (ConversionFailure){0};
 }
 
 static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
@@ -2501,93 +2501,28 @@ static bool local_octet_discard_unit(const NLSemanticContext *c)
     return entry && local_octet_unit(c, entry, &discards) && discards;
 }
 
-static bool guarded_u8_context(const Check *check)
+/* A computed-byte writer is a selected calling contract for one descriptor
+ * and one original field. Qualify the invocation without selecting a different
+ * scalar conversion rule. */
+static bool descriptor_selector_invocation(const Check *check)
 {
-    const NLFunctionEntry *f = local_body_function(check);
-    const NLSemanticContext *c = check->context;
-    if (!f || !f->body || !f->body->syntax || check->loop ||
-        f->kind != NL_CHECKED_REGISTERED_CALL || f->caller_effects ||
-        f->hidden_dependencies || f->count != 1 || !f->parameters ||
-        f->parameters[0] != nl_semantic_core_type(c, NL_TYPE_USIZE) ||
-        f->result != nl_semantic_core_type(c, NL_TYPE_U8))
-        return false;
-    if (local_scalar_function(check))
-        return true;
-
     size_t entry;
     NLSourceSpan site;
-    if (!nl_guarded_byte_descriptor_source(c, check->body_function, &entry,
-                                           &site))
+    if (!local_body_function(check) ||
+        !nl_guarded_byte_descriptor_source(check->context, check->body_function,
+                                           &entry, &site))
         return false;
-    /* Symbolic checking borrows the retained source. Replay must be at that
-     * exact call in the active original main body. */
     const Check *caller = check->caller;
     if (!caller)
         return check->definition;
     const NLCheckedNodeView *call =
         nl_checked_node_view(caller->artifact, check->body_call);
     return caller->body_function == entry && !caller->in_source_loan &&
-           caller->source == c->functions[entry - 1].body->source && call &&
-           call->function == check->body_function &&
+           caller->source ==
+               check->context->functions[entry - 1].body->source &&
+           call && call->function == check->body_function &&
            call->span.start_byte == site.start_byte &&
            call->span.end_byte == site.end_byte;
-}
-
-static bool guarded_u8_copy_name(const Check *check, const NLSyntaxView *use,
-                                 NLSourceSpan binding)
-{
-    NLSourceView name, declaration;
-    return use && use->kind == NL_SYNTAX_EXPR_NAME &&
-           nl_source_view(check->source, use->data.name, &name) &&
-           nl_source_view(check->source, binding, &declaration) &&
-           name.length == declaration.length &&
-           !memcmp(name.bytes, declaration.bytes, name.length);
-}
-
-static bool guarded_u8_site(const Check *check, const NLSyntaxView *conversion)
-{
-    const NLFunctionEntry *f =
-        &check->context->functions[check->body_function - 1];
-    const NLSyntaxView *body =
-        nl_syntax_node_view(nl_syntax_tree_root(f->body->syntax));
-    const NLSyntaxView *choice =
-        body && body->kind == NL_SYNTAX_BLOCK && !body->data.block.items
-            ? nl_syntax_node_view(body->data.block.tail)
-            : NULL;
-    if (!choice || choice->kind != NL_SYNTAX_IF)
-        return false;
-    const NLSyntaxView *yes =
-        nl_syntax_node_view(choice->data.conditional.then_block);
-    const NLSyntaxView *no =
-        nl_syntax_node_view(choice->data.conditional.else_block);
-    const NLSyntaxView *fallback =
-        no && no->kind == NL_SYNTAX_BLOCK && !no->data.block.items
-            ? nl_syntax_node_view(no->data.block.tail)
-            : NULL;
-    if (!yes || yes->kind != NL_SYNTAX_BLOCK || !fallback ||
-        fallback->kind != NL_SYNTAX_U8_LITERAL)
-        return false;
-    const NLSyntaxView *tail = nl_syntax_node_view(yes->data.block.tail);
-    const NLSyntaxNode *item = yes->data.block.items;
-    if (!item)
-        return tail == conversion;
-    const NLSyntaxView *binding = nl_syntax_node_view(item);
-    if (binding->kind != NL_SYNTAX_BINDING ||
-        nl_syntax_node_view(binding->data.binding.initializer) != conversion)
-        return false;
-    /* The proved conversion may initialize a local read by a straight Copy
-     * chain ending in this same arm's result. CHECK resolves each binding. */
-    for (item = nl_syntax_next_argument(item); item;
-         item = nl_syntax_next_argument(item)) {
-        const NLSyntaxView *next = nl_syntax_node_view(item);
-        if (next->kind != NL_SYNTAX_BINDING ||
-            !guarded_u8_copy_name(
-                check, nl_syntax_node_view(next->data.binding.initializer),
-                binding->data.binding.name))
-            return false;
-        binding = next;
-    }
-    return guarded_u8_copy_name(check, tail, binding->data.binding.name);
 }
 
 static NLTypeId local_coordinate_type(Check *check, NLSourceSpan span)
@@ -2690,33 +2625,43 @@ static NLCheckedNodeId local_conversion_result(Check *check, NLSourceSpan span,
                                                      input.scalar_value});
 }
 
-typedef enum {
-    LOCAL_CONVERSION_NAMED,
-    LOCAL_CONVERSION_RECORD_OCTET,
-    LOCAL_CONVERSION_GUARDED_U8,
-    LOCAL_CONVERSION_ASSERTED_U8,
-    LOCAL_CONVERSION_WIDEN_FORMAL
-} LocalConversionMode;
-
 static bool unshadowed_call_name(Check *, NLSourceSpan);
 static bool logical_right_not_evaluated(const Check *);
 
 static bool integer_range_on_path(Check *check,
+                                  const NLCheckedFragment *operand_owner,
                                   const NLCheckedNodeView *operand,
                                   NLIntegerRange *range)
 {
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (!nl_integer_guard_range(&p->guard, check->artifact, check->context,
+        if (!nl_integer_guard_range(&p->guard, operand_owner, check->context,
                                     operand, range))
             return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
     return true;
 }
 
 static bool conversion_range_on_path(void *context,
+                                     const NLCheckedFragment *operand_owner,
                                      const NLCheckedNodeView *operand,
                                      NLIntegerRange *range)
 {
-    return integer_range_on_path(context, operand, range);
+    return integer_range_on_path(context, operand_owner, operand, range);
+}
+
+static void integer_conversion_failure(Check *check, NLSourceSpan span,
+                                       bool out_of_range, const char *message)
+{
+    fail(check,
+         out_of_range ? NL_CHECK_SEMANTIC_ERROR
+                      : NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+         span,
+         out_of_range ? "NUMERIC-CONVERSION-RANGE"
+                      : "NUMERIC-CONVERSION-PRECISION",
+         message);
+    const NLFunctionEntry *fn = local_body_function(check);
+    if (check->definition && fn && fn->body &&
+        fn->body->source == check->source)
+        check->conversion_failure = (ConversionFailure){fn->body, span};
 }
 
 static NLCheckedNodeId ordinary_integer_conversion(Check *check,
@@ -2737,21 +2682,39 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     if (!value)
         return 0;
     const NLSemanticValueView input = c->values[value - 1];
-    const NLIntegerType *source =
-        nl_integer_kind(c->types[input.type - 1].view.kind);
-    const bool previous_pair =
-        source &&
-        ((source->kind == NL_TYPE_USIZE && target->kind == NL_TYPE_U8) ||
-         (source->kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE));
-    /* The dedicated octet/quantity consumers have their own source gates.
-     * A plain conversion must not turn a refusal of those consumers into
-     * admission. Ordinary scalar functions and scalar iterations share
-     * the value proof independently of the dedicated read/write profiles. */
-    if ((previous_pair && !local_scalar_function(check) &&
-         !(check->loop && check->loop->ordinary_scalar)) ||
-        (!source &&
-         (target->kind == NL_TYPE_U8 || target->kind == NL_TYPE_USIZE) &&
-         !local_address_context(check))) {
+    const NLSemanticTypeKind source_kind = c->types[input.type - 1].view.kind;
+    const NLIntegerType *source = nl_integer_kind(source_kind);
+    /* The separate octet and address profiles retain their source contracts.
+     * Their operands have already been evaluated in this world. */
+    const NLSyntaxView *operand =
+        nl_syntax_node_view(call->data.call.arguments);
+    if (!source && operand->kind == NL_SYNTAX_EXPR_NAME &&
+        nl_scalar_conversion_pair(source_kind, target->kind)) {
+        const bool octet =
+            source_kind == NL_TYPE_BYTE && local_octet_context(check);
+        if (octet || local_address_context(check))
+            return local_conversion_result(check, call->span, arg, target->kind,
+                                           octet);
+    }
+    if (!source &&
+        (target->kind == NL_TYPE_U8 || target->kind == NL_TYPE_USIZE) &&
+        !local_address_context(check) && !local_octet_context(check)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-UNKNOWN-CALLEE",
+             "unknown semantic callee");
+        return 0;
+    }
+    const bool narrow_quantity =
+        source_kind == NL_TYPE_USIZE && target->kind == NL_TYPE_U8;
+    const bool octet_quantity =
+        narrow_quantity ||
+        (source_kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE);
+    const bool ordinary = local_scalar_function(check) ||
+                          (check->loop && check->loop->ordinary_scalar);
+    const bool descriptor =
+        !ordinary && narrow_quantity && descriptor_selector_invocation(check);
+    if (octet_quantity && !ordinary && !descriptor &&
+        !nl_guarded_byte_result_widening_source(c, check->body_function,
+                                                check->source, call)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-UNKNOWN-CALLEE",
              "unknown semantic callee");
         return 0;
@@ -2776,103 +2739,68 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
              "expected an independent integer value");
         return 0;
     }
+    const char *const descriptor_precision =
+        "narrowing needs the same current formal on its proven true edge";
+    if (descriptor &&
+        (!nl_guarded_u8_operand(check->artifact, c,
+                                check->function_binding_floor + 1, arg) ||
+         !nl_guarded_usize_same_current(check->guard_entry, c,
+                                        check->function_binding_floor + 1))) {
+        integer_conversion_failure(check, call->span, false,
+                                   descriptor_precision);
+        return 0;
+    }
     NLIntegerRange range = nl_integer_type_range(source);
     const bool known =
         input.scalar_known &&
         nl_integer_conversion_fits(
             source, target, nl_integer_value_range(source, input, range));
-    if (!known && !nl_integer_conversion_fits(source, target, range)) {
+    const bool total = nl_integer_conversion_fits(source, target, range);
+    if (!known && !total) {
         if (!nl_integer_expression_range(check->artifact, c, arg, source,
                                          conversion_range_on_path, check,
-                                         &range))
+                                         &range)) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, call->span);
             return 0;
+        }
         if (!nl_integer_conversion_fits(source, target, range) &&
             !logical_right_not_evaluated(check)) {
-            fail(check,
-                 input.scalar_known ? NL_CHECK_SEMANTIC_ERROR
-                                    : NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-                 call->span,
-                 input.scalar_known ? "NUMERIC-CONVERSION-RANGE"
-                                    : "NUMERIC-CONVERSION-PRECISION",
-                 "evaluated integer is not proved to fit the destination type");
+            integer_conversion_failure(check, call->span, input.scalar_known,
+                                       descriptor
+                                           ? descriptor_precision
+                                           : "evaluated integer is not proved "
+                                             "to fit the destination type");
             return 0;
         }
     }
     const NLTypeId result = integer_type(check, target, name);
+    const bool result_known = known && !descriptor;
     const size_t bits =
-        known ? nl_integer_conversion_bits(source, target, input.scalar_value)
-              : 0;
+        result_known
+            ? nl_integer_conversion_bits(source, target, input.scalar_value)
+            : 0;
     const NLCheckedNodeId id =
-        result ? local_scalar_result(check, call->span, arg, 0,
-                                     NL_CHECKED_NUMERIC_CONVERSION,
-                                     (NLScalarValue){result, known, bits})
-               : 0;
+        result
+            ? local_scalar_result(check, call->span, arg, 0,
+                                  NL_CHECKED_NUMERIC_CONVERSION,
+                                  (NLScalarValue){result, result_known, bits})
+            : 0;
     if (id)
         view(check, id)->name = name;
     return id;
 }
 
-static bool path_proves_u8_narrowing(const Check *check,
-                                     const NLCheckedNodeView *operand)
-{
-    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (nl_integer_guard_u8_narrowing(&p->guard, check->artifact,
-                                          check->context, operand))
-            return true;
-    return false;
-}
-
-static NLCheckedNodeId asserted_u8_conversion(Check *check,
-                                              const NLSyntaxView *syntax,
-                                              NLCheckedNodeId arg)
-{
-    if (check->loop || check->allocated_slice ||
-        !nl_wider_unsigned_type(check->context, view(check, arg)->type) ||
-        !path_proves_u8_narrowing(check, view(check, arg)) ||
-        !unshadowed_call_name(check, syntax->data.call.callee))
-        return 0;
-    const NLTypeId u8 = nl_semantic_core_type(check->context, NL_TYPE_U8);
-    const NLCheckedNodeId id = local_scalar_result(
-        check, syntax->span, arg, 0, NL_CHECKED_NUMERIC_CONVERSION,
-        (NLScalarValue){u8, false, 0});
-    if (id)
-        view(check, id)->name = syntax->data.call.callee;
-    return id;
-}
-
-static bool logical_u8_narrowing_operand(Check *check, const NLSyntaxView *call)
-{
-    const NLSyntaxView *operand =
-        nl_syntax_node_view(call->data.call.arguments);
-    if (!check->integer_guard_path || call->data.call.argument_count != 1 ||
-        !operand || operand->kind != NL_SYNTAX_EXPR_NAME)
-        return false;
-    const NLSymbolId symbol = lexical_binding(check, operand->data.name);
-    if (!symbol ||
-        !nl_wider_unsigned_type(check->context,
-                                check->context->bindings[symbol - 1].view.type))
-        return false;
-    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (nl_integer_guard_logical_rhs(&p->guard))
-            return true;
-    return false;
-}
-
-static NLCheckedNodeId local_conversion(Check *check,
-                                        const NLSyntaxView *syntax,
-                                        NLSemanticTypeKind target,
-                                        LocalConversionMode mode)
+static NLCheckedNodeId
+local_byte_conversion(Check *check, const NLSyntaxView *syntax, bool octet)
 {
     const NLSyntaxView *operand =
         nl_syntax_node_view(syntax->data.call.arguments);
-    const NLFunctionEntry *octet_entry = mode == LOCAL_CONVERSION_RECORD_OCTET
-                                             ? local_body_function(check)
-                                             : NULL;
+    const NLFunctionEntry *octet_entry =
+        octet ? local_body_function(check) : NULL;
     const bool direct_octet =
         octet_entry && octet_entry->count == 0 &&
         octet_entry->result == nl_semantic_unit_type(check->context) &&
-        strcmp(octet_entry->name, "main") == 0 && target == NL_TYPE_BYTE &&
-        operand &&
+        strcmp(octet_entry->name, "main") == 0 && operand &&
         (operand->kind == NL_SYNTAX_FIELD_DESIGNATOR ||
          local_octet_reader_operand(check->source, syntax));
     if (syntax->data.call.argument_count != 1 || operand == NULL ||
@@ -2885,54 +2813,8 @@ static NLCheckedNodeId local_conversion(Check *check,
     const NLCheckedNodeId arg =
         direct_octet ? expression(check, syntax->data.call.arguments)
                      : identifier(check, operand);
-    if (!arg)
-        return 0;
-    if (target == NL_TYPE_U8 && mode != LOCAL_CONVERSION_RECORD_OCTET) {
-        const NLCheckedNodeId asserted =
-            asserted_u8_conversion(check, syntax, arg);
-        if (asserted || check->status != NL_CHECK_OK)
-            return asserted;
-    }
-    if (mode == LOCAL_CONVERSION_ASSERTED_U8) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
-             "NUMERIC-CONVERSION-PRECISION",
-             "narrowing needs a range proof for this evaluated integer value");
-        return 0;
-    }
-    const NLSymbolId formal = check->function_binding_floor + 1;
-    if (mode == LOCAL_CONVERSION_WIDEN_FORMAL &&
-        (view(check, arg)->symbol != formal ||
-         view(check, arg)->value_use != NL_VALUE_COPIED)) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
-             "NUMERIC-CONVERSION-PRECISION",
-             "helper widening requires a Copy of its own u8 formal");
-        return 0;
-    }
-    if (mode != LOCAL_CONVERSION_GUARDED_U8)
-        return local_conversion_result(check, syntax->span, arg, target,
-                                       mode == LOCAL_CONVERSION_RECORD_OCTET);
-    if (!nl_guarded_u8_operand(check->artifact, check->context, formal, arg) ||
-        !nl_guarded_usize_same_current(check->guard_entry, check->context,
-                                       formal) ||
-        !guarded_u8_site(check, syntax)) {
-        const NLFunctionEntry *fn =
-            check->definition && check->status == NL_CHECK_OK
-                ? local_body_function(check)
-                : NULL;
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
-             "NUMERIC-CONVERSION-PRECISION",
-             "narrowing needs the same current formal on its proven true edge");
-        if (fn && fn->body && fn->body->source == check->source)
-            check->narrowing_failure =
-                (GuardedNarrowingFailure){fn->body, syntax->span};
-        return 0;
-    }
-    /* Both arms are checked even for a concrete replay of a call. The guard
-     * proves representability on execution, without producing a Known value. */
-    return local_scalar_result(
-        check, syntax->span, arg, 0, NL_CHECKED_NUMERIC_CONVERSION,
-        (NLScalarValue){nl_semantic_core_type(check->context, NL_TYPE_U8),
-                        false, 0});
+    return local_conversion_result(check, syntax->span, arg, NL_TYPE_BYTE,
+                                   octet);
 }
 
 static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
@@ -3113,125 +2995,13 @@ static NLCheckedNodeId core_assertion(Check *check, const NLSyntaxView *syntax)
                           .initializer = id});
 }
 
-static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
-                            NLTypeId expected_parameter)
+/* A resolved call needs its argument and effect bookkeeping independently
+ * of the temporary checked views used by contextual builtins. */
+static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
+                                     NLTypeId expected_parameter,
+                                     size_t function_id)
 {
-    const bool assertion =
-        equal_name(check, syntax->data.call.callee, "assert");
-    if ((check->lexical_octet_calls || assertion) &&
-        !unshadowed_call_name(check, syntax->data.call.callee))
-        return 0;
-    if (qualified_active(check) &&
-        !equal_name(check, syntax->data.call.callee, "read")) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
-             "UNCHECKED-LOAN-CONFLICT",
-             "unknown active referent cannot certify a mutating/call effect");
-        return 0;
-    }
     NLSemanticContext *const c = check->context;
-    if (equal_name(check, syntax->data.call.callee, "deallocate"))
-        return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
-    if (check->allocated_slice &&
-        equal_name(check, syntax->data.call.callee, "read"))
-        return link_read(check, syntax);
-    if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
-        if (!check->allocated_slice || syntax->data.call.argument_count != 0) {
-            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
-                 "ALLOCATED-SOURCE-PROFILE",
-                 "domain creation requires the allocated H source world");
-            return 0;
-        }
-        NLCheckedNodeId id =
-            add(check, (NLCheckedNodeView){.kind = NL_CHECKED_DOMAIN_CREATE,
-                                           .span = syntax->span});
-        return id != 0 && primitive(check, id, NULL) ? id : 0;
-    }
-    size_t function_id = 0;
-    for (size_t i = 0; i < c->function_count; ++i) {
-        if (equal_name(check, syntax->data.call.callee, c->functions[i].name)) {
-            function_id = i + 1;
-            break;
-        }
-    }
-    /* A retained explicit producer is selected by the unit before CHECK.
-     * Ordinary function lookup still takes precedence. */
-    const NLFunctionEntry *producer = local_body_function(check);
-    if (!function_id && c->nominal_family &&
-        c->nominal_family->producer == syntax && producer && producer->body &&
-        producer->body->source == check->source && !producer->count &&
-        producer->result == nl_semantic_unit_type(c) &&
-        strcmp(producer->name, "main") == 0) {
-        if (!unshadowed_call_name(check, syntax->data.call.callee))
-            return 0;
-        return local_conversion(check, syntax, NL_TYPE_BYTE,
-                                LOCAL_CONVERSION_RECORD_OCTET);
-    }
-    if (function_id == 0) {
-        if (assertion)
-            return core_assertion(check, syntax);
-        const bool to_u8 = equal_name(check, syntax->data.call.callee, "u8");
-        const bool to_byte =
-            equal_name(check, syntax->data.call.callee, "byte");
-        const bool to_usize =
-            equal_name(check, syntax->data.call.callee, "usize");
-        const bool to_address =
-            equal_name(check, syntax->data.call.callee, "addr");
-        const bool to_coordinate =
-            equal_name(check, syntax->data.call.callee, "uintptr");
-        const NLIntegerType *integer =
-            nl_integer_type_name(check->source, syntax->data.call.callee);
-        if ((integer || to_byte || to_address || to_coordinate) &&
-            !unshadowed_call_name(check, syntax->data.call.callee))
-            return 0;
-        const NLSyntaxView *operand =
-            nl_syntax_node_view(syntax->data.call.arguments);
-        const NLSymbolId named =
-            operand && operand->kind == NL_SYNTAX_EXPR_NAME
-                ? lexical_binding(check, operand->data.name)
-                : 0;
-        const NLSemanticTypeKind source =
-            named ? c->types[c->bindings[named - 1].view.type - 1].view.kind
-                  : NL_TYPE_NOMINAL;
-        const bool legacy_named =
-            (to_u8 || to_usize) && named &&
-            nl_scalar_conversion_pair(source,
-                                      to_u8 ? NL_TYPE_U8 : NL_TYPE_USIZE) &&
-            (source == NL_TYPE_UINTPTR || source == NL_TYPE_BYTE ||
-             !check->loop || !check->loop->ordinary_scalar);
-        if ((to_byte || legacy_named) && local_address_context(check))
-            return local_conversion(check, syntax,
-                                    to_byte ? NL_TYPE_BYTE
-                                    : to_u8 ? NL_TYPE_U8
-                                            : NL_TYPE_USIZE,
-                                    LOCAL_CONVERSION_NAMED);
-        if (to_u8 && guarded_u8_context(check))
-            return local_conversion(check, syntax, NL_TYPE_U8,
-                                    LOCAL_CONVERSION_GUARDED_U8);
-        if ((to_u8 || to_byte) && local_octet_context(check))
-            return local_conversion(check, syntax,
-                                    to_byte ? NL_TYPE_BYTE : NL_TYPE_U8,
-                                    LOCAL_CONVERSION_RECORD_OCTET);
-        if (to_u8 && (path_proves_u8_narrowing(check, NULL) ||
-                      logical_u8_narrowing_operand(check, syntax)))
-            return local_conversion(check, syntax, NL_TYPE_U8,
-                                    LOCAL_CONVERSION_ASSERTED_U8);
-        if (to_usize && !check->loop &&
-            nl_pure_widening_function(c, local_scalar_function(check)))
-            return local_conversion(check, syntax, NL_TYPE_USIZE,
-                                    LOCAL_CONVERSION_WIDEN_FORMAL);
-        if (to_usize && !check->loop && local_body_function(check) &&
-            nl_guarded_byte_result_widening_source(c, check->body_function,
-                                                   check->source, syntax))
-            return local_conversion(check, syntax, NL_TYPE_USIZE,
-                                    LOCAL_CONVERSION_NAMED);
-        if ((to_address || to_coordinate) && local_address_context(check))
-            return local_address(check, syntax, to_address);
-        if (nl_integer_conversion_type(integer))
-            return ordinary_integer_conversion(check, syntax, integer);
-        fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
-             "P3-UNKNOWN-CALLEE", "unknown semantic callee");
-        return 0;
-    }
     const NLFunctionEntry function = c->functions[function_id - 1];
     /* Contextual operations above keep their own selection rules. An
      * ordinary registered function is hidden by a visible local binding. */
@@ -3515,6 +3285,86 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         }
     }
     return id;
+}
+static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
+                            NLTypeId expected_parameter)
+{
+    const bool assertion =
+        equal_name(check, syntax->data.call.callee, "assert");
+    if ((check->lexical_octet_calls || assertion) &&
+        !unshadowed_call_name(check, syntax->data.call.callee))
+        return 0;
+    if (qualified_active(check) &&
+        !equal_name(check, syntax->data.call.callee, "read")) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "UNCHECKED-LOAN-CONFLICT",
+             "unknown active referent cannot certify a mutating/call effect");
+        return 0;
+    }
+    NLSemanticContext *const c = check->context;
+    if (equal_name(check, syntax->data.call.callee, "deallocate"))
+        return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
+    if (check->allocated_slice &&
+        equal_name(check, syntax->data.call.callee, "read"))
+        return link_read(check, syntax);
+    if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
+        if (!check->allocated_slice || syntax->data.call.argument_count != 0) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
+                 "ALLOCATED-SOURCE-PROFILE",
+                 "domain creation requires the allocated H source world");
+            return 0;
+        }
+        NLCheckedNodeId id =
+            add(check, (NLCheckedNodeView){.kind = NL_CHECKED_DOMAIN_CREATE,
+                                           .span = syntax->span});
+        return id != 0 && primitive(check, id, NULL) ? id : 0;
+    }
+    size_t function_id = 0;
+    for (size_t i = 0; i < c->function_count; ++i) {
+        if (equal_name(check, syntax->data.call.callee, c->functions[i].name)) {
+            function_id = i + 1;
+            break;
+        }
+    }
+    /* A retained explicit producer is selected by the unit before CHECK.
+     * Ordinary function lookup still takes precedence. */
+    const NLFunctionEntry *producer = local_body_function(check);
+    if (!function_id && c->nominal_family &&
+        c->nominal_family->producer == syntax && producer && producer->body &&
+        producer->body->source == check->source && !producer->count &&
+        producer->result == nl_semantic_unit_type(c) &&
+        strcmp(producer->name, "main") == 0) {
+        if (!unshadowed_call_name(check, syntax->data.call.callee))
+            return 0;
+        return local_byte_conversion(check, syntax, true);
+    }
+    if (function_id == 0) {
+        if (assertion)
+            return core_assertion(check, syntax);
+        const bool to_byte =
+            equal_name(check, syntax->data.call.callee, "byte");
+        const bool to_address =
+            equal_name(check, syntax->data.call.callee, "addr");
+        const bool to_coordinate =
+            equal_name(check, syntax->data.call.callee, "uintptr");
+        const NLIntegerType *integer =
+            nl_integer_type_name(check->source, syntax->data.call.callee);
+        if ((integer || to_byte || to_address || to_coordinate) &&
+            !unshadowed_call_name(check, syntax->data.call.callee))
+            return 0;
+        if (to_byte && local_address_context(check))
+            return local_byte_conversion(check, syntax, false);
+        if (to_byte && local_octet_context(check))
+            return local_byte_conversion(check, syntax, true);
+        if ((to_address || to_coordinate) && local_address_context(check))
+            return local_address(check, syntax, to_address);
+        if (nl_integer_conversion_type(integer))
+            return ordinary_integer_conversion(check, syntax, integer);
+        fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
+             "P3-UNKNOWN-CALLEE", "unknown semantic callee");
+        return 0;
+    }
+    return call_resolved(check, syntax, expected_parameter, function_id);
 }
 
 static NLCheckedNodeId source_binding(Check *, const NLSyntaxView *);
@@ -4093,8 +3943,8 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
         (type->kind != NL_TYPE_USIZE || !check->loop ||
          check->loop->ordinary_scalar)) {
         NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
-        if (!integer_range_on_path(check, left, &lhs) ||
-            !integer_range_on_path(check, right, &rhs))
+        if (!integer_range_on_path(check, check->artifact, left, &lhs) ||
+            !integer_range_on_path(check, check->artifact, right, &rhs))
             return false;
         return nl_integer_range_fits(type, op,
                                      nl_integer_value_range(type, a, lhs),
@@ -7031,7 +6881,7 @@ failure:
     if (caller->status == NL_CHECK_OK) {
         fail(caller, body.status, call_span, body.diagnostic.diagnostic.code,
              body.diagnostic.diagnostic.message);
-        caller->narrowing_failure = body.narrowing_failure;
+        caller->conversion_failure = body.conversion_failure;
     }
     nl_checked_destroy(body.artifact);
     return false;
@@ -8237,7 +8087,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (branch.status != NL_CHECK_OK) {
             check->status = branch.status;
             check->diagnostic = branch.diagnostic;
-            check->narrowing_failure = branch.narrowing_failure;
+            check->conversion_failure = branch.conversion_failure;
         }
         if (branch.artifact != NULL)
             nl_checked_destroy(branch.artifact);
@@ -15731,7 +15581,7 @@ failure:
     nl_semantic_destroy(owner_before);
     registration->status = definition.status;
     registration->diagnostic = definition.diagnostic;
-    registration->narrowing_failure = definition.narrowing_failure;
+    registration->conversion_failure = definition.conversion_failure;
     nl_checked_destroy(definition.artifact);
     nl_semantic_destroy(definition.context);
     return false;
@@ -15837,11 +15687,11 @@ typedef struct {
     NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
 } FunctionDeclaration;
 
-static bool guarded_narrowing_unit_span(Check *check,
-                                        const FunctionDeclaration *declarations,
-                                        size_t total, size_t input)
+static bool conversion_unit_span(Check *check,
+                                 const FunctionDeclaration *declarations,
+                                 size_t total, size_t input)
 {
-    const GuardedNarrowingFailure failure = check->narrowing_failure;
+    const ConversionFailure failure = check->conversion_failure;
     if (!failure.body || failure.span.start_byte == failure.span.end_byte)
         return false;
     for (size_t i = 0; i < total; ++i) {
@@ -16875,8 +16725,7 @@ register_function_unit(NLSemanticContext *context,
                 continue;
             input = d->input;
             if (!check_definition(&check, d->function)) {
-                if (!guarded_narrowing_unit_span(&check, declarations, total,
-                                                 input)) {
+                if (!conversion_unit_span(&check, declarations, total, input)) {
                     const size_t start =
                         nl_syntax_node_view(d->syntax->data.function.body)
                             ->span.start_byte;
