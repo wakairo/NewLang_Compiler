@@ -105,6 +105,56 @@ cases["distinct-sibling-arms"] = (
     "NUMERIC-CONVERSION-PRECISION",
 )
 
+def joined_range(sample, first_arm, second_guard="offset <= i32(249)"):
+    return convert("sample: i32, first_arm: bool", "u8", f"""
+    if (sample < i32(-2)) {{ return u8(11); }} else {{ unit }};
+    if (sample > i32(256)) {{ return u8(12); }} else {{ unit }};
+    let offset = sample + i32(2);
+    if (first_arm) {{
+        if (offset > i32(255)) {{ return u8(13); }} else {{ unit }};
+    }} else {{
+        if ({second_guard}) {{ unit }} else {{ return u8(14); }};
+    }};
+    let saved = offset;
+    u8(saved)
+""", f"i32({sample}), {str(first_arm).lower()}")
+
+
+for name, sample, first_arm, expected in (
+    ("first-limit", 253, True, 255),
+    ("second-limit", 247, False, 249),
+    ("first-return", 256, True, 13),
+    ("second-return", 248, False, 14),
+):
+    cases[f"join-{name}"] = (joined_range(sample, first_arm), expected)
+for name, guard in (
+    ("loose-bound", "offset <= i32(256)"),
+    ("different-value", "sample <= i32(254)"),
+):
+    cases[f"join-{name}"] = (
+        joined_range(254, False, guard), "NUMERIC-CONVERSION-RANGE",
+    )
+
+assertion = "assert(n <= usize(255));"
+product_unit = "struct Marker { value: u8 }\n"
+cases["assertion-with-product"] = (
+    product_unit + convert("n: usize", "u8", assertion + " u8(n)", "usize(255)"),
+    255,
+)
+cases["sequenced-assertion-with-product"] = (
+    product_unit + convert("n: usize", "u8",
+                           "{ " + assertion + " unit }; let saved = n; u8(saved)",
+                           "usize(255)"),
+    255,
+)
+cases["assertion-on-other-value-with-product"] = (
+    product_unit + convert("n: usize, other: usize", "u8",
+                           assertion.replace("(n ", "(other ") + " u8(n)",
+                           "usize(256), usize(255)"),
+    "P3-UNKNOWN-CALLEE",
+)
+
+
 # Repeated uses share an evaluated producer. They must not expand as a tree.
 bindings = ["assert(n <= u32(1));", "let v0 = n + n;"]
 for index in range(1, 14):

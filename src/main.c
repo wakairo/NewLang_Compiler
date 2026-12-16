@@ -6503,48 +6503,6 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
     return false;
 }
 
-/* A scoped scalar selection can also reach the unit consumer without a
- * widening producer. Qualify the same actual and its later Copy before the
- * common emitter can serialize that caller. */
-static bool retained_unit_selection_valid(const NLCheckedFragment *f,
-                                          const V0Program *p)
-{
-    const NLSemanticContext *c = nl_checked_context(f);
-    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
-    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
-    NLCheckedNodeId choice = 0;
-    size_t choices = 0;
-    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
-        const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-        if (node->kind != NL_CHECKED_IF || node->type != p->u8 ||
-            node->normal_arms != 2 || !bool_root_value(f, id))
-            continue;
-        const NLCheckedNodeView *condition = nl_checked_node_view(
-            f, v1_named_copy_source(f, node->initializer, boolean));
-        if (scalar_quantity_comparison(f, condition, usize)) {
-            choice = id;
-            ++choices;
-        }
-    }
-    if (!choice)
-        return true;
-    bool consumed = false;
-    for (size_t i = 0; i < f->body_count; ++i) {
-        const NLCheckedNodeId id = f->body_calls[i];
-        const NLCheckedNodeView *call = nl_checked_node_view(f, id);
-        if (!call || !call->function || call->function > c->function_count ||
-            !nl_pure_u8_unit_function(c, &c->functions[call->function - 1]))
-            continue;
-        bool body_values[NL_SEMANTIC_MAX_ENTRIES] = {false};
-        if (consumed || choices != 1 ||
-            c->value_count >= NL_SEMANTIC_MAX_ENTRIES ||
-            !widening_if_unit_use(f, choice, id, p, body_values))
-            return false;
-        consumed = true;
-    }
-    return true;
-}
-
 #include "c17_guarded_usize_internal.h"
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -6818,10 +6776,6 @@ static int compile_v0_to(const char *path, bool check_only,
             }
             goto copy_call;
         }
-        if (!profile.dedicated && !profile.product_value &&
-            !profile.result_value &&
-            !retained_unit_selection_valid(body, &program))
-            goto copy_call;
         const bool ordinary_control = nl_control_profile_needs_world(profile);
         const bool ordinary_values =
             !profile.dedicated && !profile.selection &&
