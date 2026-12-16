@@ -70,6 +70,7 @@ struct NLLoopHeader {
     size_t count;
     NLValueId slots[NL_CONTROL_MAX_SLOTS];
     bool wide, wide_memory;
+    NLLoopLowerBound lower;
 };
 
 NLCheckStatus nl_control_target_create(NLControlTargetKind kind,
@@ -1272,18 +1273,19 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
     }
     if (arg || nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
         return false;
-    *out = (NLScalarLoopView){owner, body,      header->target,
-                              id,    parameter, header->count};
+    *out = (NLScalarLoopView){.owner = owner,
+                              .body = body,
+                              .target = header->target,
+                              .site = id,
+                              .parameter = parameter,
+                              .count = header->count};
     return true;
 }
 
-bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
-                                 const NLCheckedFragment *f, NLCheckedNodeId id,
-                                 size_t ordinal, NLControlExitKind kind)
+static bool scalar_loop_exit(const Exit *record, const NLScalarLoopView *loop,
+                             const NLCheckedFragment *f, NLCheckedNodeId id,
+                             NLControlExitKind kind)
 {
-    if (ordinal >= nl_control_exits_count(f->exits))
-        return false;
-    const Exit *record = &f->exits->edges[ordinal];
     const SourceBreak *source = &record->source;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const bool continuing = kind == NL_EXIT_CONTINUE;
@@ -1309,4 +1311,83 @@ bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
         arg = input->next_argument;
     }
     return !arg;
+}
+
+bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
+                                 const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 size_t ordinal, NLControlExitKind kind)
+{
+    return ordinal < nl_control_exits_count(f->exits) &&
+           scalar_loop_exit(&f->exits->edges[ordinal], loop, f, id, kind);
+}
+
+static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
+                                       const NLLoopLowerBound *lower)
+{
+    const NLCheckedFragment *body = lower->body;
+    const NLCheckedFragment *owner = body->scalar_loop_owner;
+    const NLTypeId type = nl_semantic_core_type(body->context, NL_TYPE_USIZE);
+    const NLSemanticContext *entry = header->entry->context;
+    NLSemanticBindingView binding;
+    NLSemanticValueView value;
+    if (header->count != 1 ||
+        entry->values[header->slots[0] - 1].type != type || !owner ||
+        body->h_origin != owner->h_origin ||
+        body->branch_value_prefix != entry->value_count ||
+        body->scalar_loop_parameter != entry->binding_count + 1 ||
+        !nl_semantic_binding_view(body->context, body->scalar_loop_parameter,
+                                  &binding) ||
+        binding.type != type || binding.value != lower->carry ||
+        binding.value != entry->value_count + 1 ||
+        !nl_guard_scalar_value(body->context, binding.value, type, &value) ||
+        value.scalar_known)
+        return NL_CHECK_INTERNAL_ERROR;
+
+    const NLScalarLoopView loop = {
+        .owner = owner, .body = body, .target = header->target, .count = 1};
+    const NLControlExits *exits = body->exits;
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const Exit *edge = &exits->edges[i];
+        if (edge->view.kind != NL_EXIT_CONTINUE)
+            continue;
+        const SourceBreak *source = &edge->source;
+        if (!source->owner || !scalar_loop_exit(edge, &loop, source->owner,
+                                                source->node, NL_EXIT_CONTINUE))
+            return NL_CHECK_INTERNAL_ERROR;
+        const NLCheckStatus status =
+            nl_integer_loop_continue(lower, source->owner, source->node);
+        if (status != NL_CHECK_OK)
+            return status;
+    }
+    return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *header,
+                                          const NLLoopLowerBound *lower)
+{
+    const NLCheckStatus status = scalar_loop_lower(header, lower);
+    if (status == NL_CHECK_OK)
+        header->lower = *lower;
+    return status;
+}
+
+NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *loop)
+{
+    const NLLoopHeader *header = loop->body->scalar_loop_header;
+    if (!header->lower.minimum)
+        return NL_CHECK_OK;
+    if (header->lower.body != loop->body)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    const NLCheckedNodeView *node =
+        nl_checked_node_view(loop->owner, loop->site);
+    size_t minimum;
+    if (!nl_integer_loop_initializer_minimum(loop->owner, loop->owner->context,
+                                             node->first_argument, &minimum))
+        return NL_CHECK_OUT_OF_MEMORY;
+    if (minimum < header->lower.minimum)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    const NLCheckStatus status = scalar_loop_lower(header, &header->lower);
+    if (status == NL_CHECK_OK)
+        loop->lower = header->lower;
+    return status;
 }

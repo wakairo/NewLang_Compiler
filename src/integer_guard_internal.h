@@ -91,6 +91,15 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *, NLCheckedNodeId,
 bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedFragment *body,
                              const NLCheckedNodeView *, NLIntegerRange *);
+void nl_integer_loop_range(const NLLoopLowerBound *, const NLCheckedFragment *,
+                           const NLSemanticContext *, const NLCheckedNodeView *,
+                           NLIntegerRange *);
+bool nl_integer_loop_initializer_minimum(const NLCheckedFragment *,
+                                         const NLSemanticContext *,
+                                         NLCheckedNodeId, size_t *);
+NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *,
+                                       const NLCheckedFragment *,
+                                       NLCheckedNodeId);
 bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
 typedef bool (*NLIntegerRangeRefine)(void *, const NLCheckedFragment *,

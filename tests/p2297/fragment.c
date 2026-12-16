@@ -1,0 +1,64 @@
+#include "../../src/control.h"
+#include "../support/semantic_check.h"
+
+#include <stdio.h>
+
+static bool check_fragment(const char *path, bool succeeds)
+{
+    NLSource *source = NULL;
+    NLParser *parser = NULL;
+    NLSyntaxTree *syntax = NULL;
+    NLSemanticContext *context = NULL;
+    NLCheckedFragment *artifact = NULL;
+    CHECK(nl_source_load(path, &source) == NL_SOURCE_OK);
+    CHECK(nl_parser_create(source, &parser) == NL_PARSE_OK);
+    CHECK(nl_parser_parse_source_fragment(parser, &syntax, NULL) ==
+          NL_PARSE_OK);
+    CHECK(nl_semantic_create(&context) == NL_CHECK_OK);
+
+    NLSymbolId original;
+    const NLTypeId usize = nl_semantic_core_type(context, NL_TYPE_USIZE);
+    CHECK(nl_semantic_seed_scalar(context, "original",
+                                  (NLScalarValue){usize, true, 42},
+                                  &original) == NL_CHECK_OK);
+    TestState before;
+    CHECK(test_state(context, &before));
+    NLCheckDiagnostic diagnostic = {0};
+    const NLCheckStatus status = nl_semantic_check_source_fragment(
+        context, syntax, &artifact, &diagnostic);
+    if (succeeds) {
+        CHECK(status == NL_CHECK_OK && artifact &&
+              nl_checked_context(artifact) == context &&
+              nl_checked_source(artifact) == source);
+        const NLCheckedNodeId root = nl_checked_root(artifact);
+        const NLCheckedNodeView *node = nl_checked_node_view(artifact, root);
+        CHECK(node && node->kind == NL_CHECKED_LOOP && node->type == usize &&
+              node->header_inductive && node->continue_edges == 1 &&
+              node->break_edges == 1 && !node->return_edges);
+        NLScalarLoopView loop;
+        CHECK(nl_control_scalar_loop(artifact, root, &loop) &&
+              nl_control_scalar_loop_lower(&loop) == NL_CHECK_OK &&
+              loop.lower.minimum == 1);
+        puts("fragment CHECK and owned header lower bound 1");
+    } else {
+        CHECK(status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && !artifact &&
+              diagnostic.diagnostic.code &&
+              !strcmp(diagnostic.diagnostic.code,
+                      "USIZE-SUBTRACTION-PRECISION") &&
+              test_unchanged(context, &before));
+        puts("fragment CHECK refused with context and output owner preserved");
+    }
+    nl_checked_destroy(artifact);
+    nl_semantic_destroy(context);
+    nl_syntax_tree_destroy(syntax);
+    nl_parser_destroy(parser);
+    nl_source_destroy(source);
+    return true;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 3 || (strcmp(argv[1], "accept") && strcmp(argv[1], "reject")))
+        return 2;
+    return check_fragment(argv[2], !strcmp(argv[1], "accept")) ? 0 : 1;
+}

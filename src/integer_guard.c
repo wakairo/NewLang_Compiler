@@ -136,6 +136,31 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
     return 0;
 }
 
+static bool loop_observation(const NLLoopLowerBound *lower,
+                             const NLCheckedFragment *owner,
+                             const NLSemanticContext *world,
+                             const NLCheckedNodeView *operand)
+{
+    const NLTypeId usize = nl_semantic_core_type(world, NL_TYPE_USIZE);
+    if (!lower->minimum || operand->type != usize ||
+        operand->result_count != 1 || operand->results[0].type != usize)
+        return false;
+    const NLValueId carry =
+        copy_origin(&owner, world, operand->results[0].value, usize);
+    return carry && carry == lower->carry && owner == lower->body;
+}
+
+void nl_integer_loop_range(const NLLoopLowerBound *lower,
+                           const NLCheckedFragment *owner,
+                           const NLSemanticContext *world,
+                           const NLCheckedNodeView *operand,
+                           NLIntegerRange *range)
+{
+    if (loop_observation(lower, owner, world, operand) &&
+        range->lower < lower->minimum)
+        range->lower = lower->minimum;
+}
+
 static const NLCheckedField *field_version(const NLCheckedFragment *f,
                                            NLValueId value)
 {
@@ -254,6 +279,8 @@ typedef struct {
     GuardQuestion question;
     size_t bound;
     bool narrowing_entry;
+    bool lexical_bounds; /* induction cannot specialize on caller values */
+    const NLLoopLowerBound *loop_carry; /* optional direct observation */
     PredicateMemo *memo;
 } GuardQuery;
 
@@ -420,6 +447,10 @@ static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
                                      const GuardQuery *query, bool assertion,
                                      size_t depth);
 
+static bool lexical_expression_range(const NLCheckedFragment *,
+                                     const NLSemanticContext *, NLCheckedNodeId,
+                                     const NLIntegerType *, NLIntegerRange *);
+
 static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                                              PredicateKey key,
                                              const GuardQuery *query)
@@ -497,13 +528,38 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
         !nl_checked_comparison_result(op, test, operands, boolean, &values[0],
                                       &values[1], &result))
         return no_fact;
+    bool lexical_constant[2] = {false, false};
+    if (query->lexical_bounds) {
+        const NLCheckedNodeId ids[] = {test->first_argument,
+                                       left->next_argument};
+        for (size_t i = 0; i < 2; ++i) {
+            if (!values[i].scalar_known)
+                continue;
+            NLIntegerRange bound = nl_integer_type_range(integer);
+            if (!lexical_expression_range(owner, world, ids[i], integer,
+                                          &bound)) {
+                query->memo->failed = true;
+                return no_fact;
+            }
+            lexical_constant[i] = bound.lower == values[i].scalar_value &&
+                                  bound.upper == values[i].scalar_value;
+        }
+        if (lexical_constant[0] && lexical_constant[1] &&
+            !nl_comparison_truth(arm ? opposite[op] : op,
+                                 values[0].scalar_value,
+                                 values[1].scalar_value))
+            return (GuardAnswer){true, {1, 0}};
+    }
     GuardAnswer answer = no_fact;
     for (size_t i = 0; i < 2; ++i) {
         const NLSemanticValueView bound = values[1 - i];
         if (!bound.scalar_known ||
+            (query->lexical_bounds && !lexical_constant[1 - i]) ||
             (query->operand &&
              !same_observation(query->fragment, query->world, query->operand,
-                               owner, world, nodes[i], assertion)))
+                               owner, world, nodes[i], assertion)) ||
+            (query->loop_carry &&
+             !loop_observation(query->loop_carry, owner, world, nodes[i])))
             continue;
         if (query->question == FIND_COMPARISON)
             return proved;
@@ -588,8 +644,8 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
         NLSemanticValueView v;
         /* The RHS of a short circuit can have no execution on this edge.
          * Its static type and scope checks still run. */
-        if (enters_right && left && left->type == boolean &&
-            left->result_count == 1 &&
+        if (!query->lexical_bounds && enters_right && left &&
+            left->type == boolean && left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
             v.scalar_known && v.scalar_value == (stop == 0))
             return query->question == INTEGER_RANGE
@@ -1062,7 +1118,8 @@ static NLCheckedNodeId range_copy_origin(const NLCheckedFragment **owner,
         if (n->type == copy->type && n->result_count == 1 &&
             n->results[0].type == copy->type && n->results[0].value == value &&
             (range_literal(n, type) ||
-             range_operation(origin, n, type) != NL_INTEGER_INVALID)) {
+             range_operation(origin, n, type) != NL_INTEGER_INVALID ||
+             n->kind == NL_CHECKED_BLOCK)) {
             *owner = origin;
             return id;
         }
@@ -1131,7 +1188,7 @@ static bool expression_range(ExpressionRangeWalk *walk,
                                walk->type_id, &value) ||
         !nl_integer_operand_bits_fit(walk->type, value))
         return true;
-    if (!walk->refine(walk->path, f, node, range))
+    if (walk->refine && !walk->refine(walk->path, f, node, range))
         return false;
     /* A particular call can take an earlier Return. If its exact result
      * contradicts a nonempty continuing range for this same value, derive
@@ -1144,6 +1201,17 @@ static bool expression_range(ExpressionRangeWalk *walk,
     if (depth < NL_SEMANTIC_MAX_DEPTH && !nl_integer_range_empty(*range) &&
         !intersect_copy_producer(walk, f, id, node, depth + 1, specialize,
                                  range))
+        return false;
+    const NLCheckedNodeView *tail =
+        node->kind == NL_CHECKED_BLOCK && !node->terminates
+            ? nl_checked_node_view(f, node->tail)
+            : NULL;
+    if (tail && depth < NL_SEMANTIC_MAX_DEPTH && node->tail > id &&
+        contains(node->span, tail->span) && !tail->terminates &&
+        tail->type == node->type && tail->result_count == 1 &&
+        tail->results[0].value == node->results[0].value &&
+        tail->results[0].type == node->type &&
+        !expression_range(walk, f, node->tail, depth + 1, specialize, range))
         return false;
     const NLIntegerOp op = range_operation(f, node, walk->type);
     NLCheckedUsizeOperands operands;
@@ -1186,6 +1254,103 @@ bool nl_integer_expression_range(const NLCheckedFragment *f,
     const bool success = expression_range(&walk, f, id, 0, true, range);
     free(walk.producers.entries);
     return success;
+}
+
+static bool lexical_expression_range(const NLCheckedFragment *f,
+                                     const NLSemanticContext *world,
+                                     NLCheckedNodeId id,
+                                     const NLIntegerType *type,
+                                     NLIntegerRange *range)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    if (!node)
+        return true;
+    ExpressionRangeWalk walk = {
+        .world = world, .type = type, .type_id = node->type};
+    const bool success = expression_range(&walk, f, id, 0, false, range);
+    free(walk.producers.entries);
+    return success;
+}
+
+bool nl_integer_loop_initializer_minimum(const NLCheckedFragment *f,
+                                         const NLSemanticContext *world,
+                                         NLCheckedNodeId id, size_t *minimum)
+{
+    const NLIntegerType *type = nl_integer_kind(NL_TYPE_USIZE);
+    NLIntegerRange range = nl_integer_type_range(type);
+    if (!lexical_expression_range(f, world, id, type, &range))
+        return false;
+    *minimum = nl_integer_range_empty(range) ? 0 : (size_t)range.lower;
+    return true;
+}
+
+typedef struct {
+    const NLLoopLowerBound *lower;
+    const NLCheckedFragment *edge;
+    NLCheckedNodeId site;
+} LoopRangePath;
+
+static bool loop_continue_range(void *data, const NLCheckedFragment *owner,
+                                const NLCheckedNodeView *operand,
+                                NLIntegerRange *range)
+{
+    const LoopRangePath *path = data;
+    const NLCheckedFragment *f = path->edge;
+    const NLLoopLowerBound *lower = path->lower;
+    nl_integer_loop_range(lower, owner, f->context, operand, range);
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.fragment = owner,
+                              .operand = operand,
+                              .world = f->context,
+                              .question = INTEGER_RANGE,
+                              .lexical_bounds = true,
+                              .memo = &memo};
+    return finish_range_query(
+        &memo, prior_guard(f, path->site, lower->body, &query), range);
+}
+
+NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *lower,
+                                       const NLCheckedFragment *f,
+                                       NLCheckedNodeId site)
+{
+    const NLCheckedFragment *ancestor = f;
+    for (size_t depth = 0; ancestor != lower->body; ++depth) {
+        if (!ancestor || depth >= NL_SEMANTIC_MAX_DEPTH)
+            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        NLCheckedNodeId parent_site;
+        size_t arm;
+        ancestor = nl_integer_guard_parent(ancestor, &parent_site, &arm);
+    }
+    const NLIntegerType *type = nl_integer_kind(NL_TYPE_USIZE);
+    NLIntegerRange range = {lower->minimum, nl_integer_mask(type)};
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.world = f->context,
+                              .question = INTEGER_RANGE,
+                              .lexical_bounds = true,
+                              .loop_carry = lower,
+                              .memo = &memo};
+    if (!finish_range_query(&memo, prior_guard(f, site, lower->body, &query),
+                            &range))
+        return NL_CHECK_OUT_OF_MEMORY;
+    if (nl_integer_range_empty(range))
+        return NL_CHECK_OK; /* no execution under the hypothesized header */
+    const NLCheckedNodeView *edge = nl_checked_node_view(f, site);
+    LoopRangePath path = {.lower = lower, .edge = f, .site = site};
+    ExpressionRangeWalk walk = {
+        .world = f->context,
+        .type = type,
+        .type_id = nl_semantic_core_type(f->context, NL_TYPE_USIZE),
+        .refine = loop_continue_range,
+        .path = &path};
+    range = nl_integer_type_range(type);
+    const bool success =
+        expression_range(&walk, f, edge->initializer, 0, false, &range);
+    free(walk.producers.entries);
+    if (!success)
+        return NL_CHECK_OUT_OF_MEMORY;
+    return !nl_integer_range_empty(range) && range.lower >= lower->minimum
+               ? NL_CHECK_OK
+               : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
 }
 
 static const NLIntegerType *conversion_type(const NLSemanticContext *c,

@@ -896,6 +896,11 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
+    const NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
+    if (status != NL_CHECK_OK) {
+        plan->range_oom |= status == NL_CHECK_OUT_OF_MEMORY;
+        return false;
+    }
     for (NLCheckedNodeId arg = node->first_argument; arg;
          arg = nl_checked_node_view(f, arg)->next_argument)
         if (!copy_call_expression(plan, frame, arg, depth + 1))
@@ -1095,6 +1100,12 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                                              &rhs)) {
                     plan->range_oom = true;
                     return false;
+                }
+                if (op == NL_INTEGER_SUB && frame->loop) {
+                    const NLLoopLowerBound *lower = &frame->loop->lower;
+                    nl_integer_loop_range(lower, f, f->context, left, &lhs);
+                    nl_integer_loop_range(lower, f, f->context, operands.right,
+                                          &rhs);
                 }
                 if (!nl_integer_range_fits(
                         integer, op, nl_integer_value_range(integer, a, lhs),
