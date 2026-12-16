@@ -911,7 +911,7 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(source_slice_test tests/unit/source_slice_test.c)
     target_link_libraries(source_slice_test PRIVATE newlang_semantic newlang_parser)
     target_link_options(source_slice_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    foreach(group parser binding receiving aggregate failure diagnostic)
+    foreach(group parser binding receiving aggregate failure diagnostic integer_conversion)
         add_test(NAME p5_${group}.unit COMMAND source_slice_test ${group})
     endforeach()
 

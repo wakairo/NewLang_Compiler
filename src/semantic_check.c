@@ -2056,20 +2056,14 @@ static bool custody_preflight(Check *check, const NLSyntaxView *syntax,
     return true;
 }
 
-static const NLFunctionEntry *enclosing_body_function(const Check *check)
+static const NLFunctionEntry *local_body_function(const Check *check)
 {
     const NLSemanticContext *c = check->context;
-    if (!check->in_function_body || check->body_function == 0 ||
+    if (!check->in_function_body || check->in_source_loan ||
+        check->allocated_slice || check->body_function == 0 ||
         check->body_function > c->function_count)
         return NULL;
     return &c->functions[check->body_function - 1];
-}
-
-static const NLFunctionEntry *local_body_function(const Check *check)
-{
-    return check->in_source_loan || check->allocated_slice
-               ? NULL
-               : enclosing_body_function(check);
 }
 
 /* Recursive and aggregate units retain their current scalar source rules. */
@@ -2670,8 +2664,7 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
         check->conversion_failure = (ConversionFailure){fn->body, span};
 }
 
-/* Assertions and short-circuit edges qualify the evaluated scalar package.
- * A checked lexical Copy can carry its range into an ordinary local loan. */
+/* Assertions and short-circuit edges qualify the evaluated scalar package. */
 static bool path_qualifies_quantity_narrowing(Check *check, NLCheckedNodeId arg,
                                               const NLIntegerType *source,
                                               const NLIntegerType *target)
@@ -2735,11 +2728,13 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
                           (check->loop && check->loop->ordinary_scalar);
     const bool descriptor =
         !ordinary && narrow_quantity && descriptor_selector_invocation(check);
+    /* A lexical Copy uses the same checked range in a fragment, a body,
+     * or a loan. Other operands retain their local body profile. */
     const bool guarded =
         narrow_quantity && !ordinary && !descriptor && !check->loop &&
-        !check->allocated_slice && enclosing_body_function(check) &&
-        (!check->in_source_loan ||
-         nl_integer_guard_lexical_copy(view(check, arg))) &&
+        !check->allocated_slice &&
+        (nl_integer_guard_lexical_copy(view(check, arg)) ||
+         local_body_function(check)) &&
         path_qualifies_quantity_narrowing(check, arg, source, target);
     if (check->status != NL_CHECK_OK)
         return 0;
