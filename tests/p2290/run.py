@@ -154,6 +154,81 @@ cases["assertion-on-other-value-with-product"] = (
     "P3-UNKNOWN-CALLEE",
 )
 
+field_loan = """struct Bins { count: usize, octet: u8 }
+fn main() -> unit {
+    let bins = Bins { count: usize(7), octet: u8(1) };
+    let amount = usize(42);
+    assert(amount <= usize(255));
+    let old = loan_write(bins@octet) { |target|
+        let saved = amount;
+        let narrowed = u8(saved);
+        replace(target, narrowed)
+    };
+    let observed = bins@octet;
+    let sibling = bins@count;
+    old; observed; sibling;
+    unit
+}
+"""
+loan_inline = field_loan.replace(
+    "        let narrowed = u8(saved);\n        replace(target, narrowed)",
+    "        replace(target, u8(saved))",
+)
+loan_saved = field_loan.replace(
+    "count: usize(7)", "count: usize(42)",
+).replace(
+    "    let amount = usize(42);\n    assert(amount <= usize(255));",
+    """    let amount = bins@count;
+    assert(amount <= usize(255));
+    loan_write(bins@count) { |writer| replace(writer, usize(256)); unit };""",
+)
+loan_short = field_loan.replace("    assert(amount <= usize(255));\n", "").replace(
+    "let narrowed = u8(saved);",
+    "let narrowed = if (amount <= usize(255) && u8(saved) == u8(42)) { u8(42) } else { u8(3) };",
+)
+loan_writes = {}
+for name, source, sibling, writes in (
+    ("loan-bound-copy", field_loan, 7, [(1, 1, 42)]),
+    ("loan-inline-actual", loan_inline, 7, [(1, 1, 42)]),
+    ("loan-saved-snapshot", loan_saved, 256, [(0, 42, 256), (1, 1, 42)]),
+):
+    cases[name] = (source, 42)
+    loan_writes[name] = sibling, writes
+cases["loan-short-right"] = (loan_short, 42)
+cases["loan-short-skipped"] = (loan_short.replace("amount = usize(42)", "amount = usize(256)"), 3)
+cases["loan-stale-snapshot"] = (
+    loan_saved.replace("let saved = amount;", "let saved = bins@count;"),
+    "P3-UNKNOWN-CALLEE",
+)
+cases["loan-unrelated-equal-value"] = (
+    field_loan.replace("let saved = amount;", "let saved = usize(42);"),
+    "P3-UNKNOWN-CALLEE",
+)
+cases["loan-unselected-block-operand"] = (
+    field_loan.replace("u8(saved)", "u8({ saved })"), "P3-UNKNOWN-CALLEE",
+)
+cases["loan-scope-escape"] = (
+    field_loan.replace("        replace(target, narrowed)\n",
+                       "        replace(target, narrowed);\n        target\n"),
+    "P8-EXIT-DEPENDENCY",
+)
+
+scalar_loan = """fn main() -> unit {
+    let octet = u8(1);
+    let amount = usize(42);
+    assert(amount <= usize(255));
+    loan_write(octet) { |target|
+        let narrowed = u8(amount);
+        replace(target, narrowed);
+        unit
+    };
+    unit
+}
+"""
+cases["loan-read-to-write"] = (
+    scalar_loan.replace("loan_write(octet)", "loan_read(octet)"), "P3-TYPE-MISMATCH",
+)
+
 
 def product_narrowing(condition, width):
     return f"""struct Limits {{ width: usize, sibling: usize }}
@@ -182,6 +257,8 @@ for name, condition, width, expected, trace in (
     name = f"product-{name}"
     cases[name] = (product_narrowing(condition, width), expected)
     product_traces[name] = trace
+product_traces["loan-short-right"] = b"lc"
+product_traces["loan-short-skipped"] = b"l"
 
 for name, condition, width in (
     ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256),
@@ -296,6 +373,38 @@ def main(compiler, observer, host, sanitizer):
             ((name, source, expected) for name, (source, expected) in cases.items()),
             {}, compiler, observer, host, sanitizer, root,
         )
+        runner = support["SUPPORT"]
+        for name, (sibling, writes) in loan_writes.items():
+            raw = root / name
+            source = raw / "source.pank"
+            owned = runner["success"](raw, "field-ownership", observer, source)
+            changes = re.findall(rb"^write bins (\d+) (\d+) (\d+) ", owned, flags=re.M)
+            assert [tuple(map(int, change)) for change in changes] == writes, owned
+            observed = runner["observe_scalar_results"](
+                (raw / "emit.stdout").read_text(), (raw / "owned.stdout").read_bytes(),
+                {"old": 1, "observed": 42, "sibling": sibling},
+            )
+            runner["native"](raw, source, host, sanitizer, "loan-fields",
+                             observed.encode(), b"")
+        for name, source_text in (
+            ("scalar-write-loan", scalar_loan),
+            ("scalar-read-loan", """fn main() -> unit {
+    let octet = u8(1);
+    let amount = usize(42);
+    assert(amount <= usize(255));
+    let observed = loan_read(octet) { |scope| u8(amount) };
+    observed;
+    unit
+}
+"""),
+        ):
+            raw = root / name
+            raw.mkdir()
+            source = raw / "source.pank"
+            source.write_text(source_text)
+            runner["check_refusal"](raw, compiler, source, b"V1-BACKEND-UNSUPPORTED",
+                                    check_status=0)
+            print(name, "PASS through CHECK, C17 refusal preserved", flush=True)
         for edge, expected in (("normal", b"65535\n"), ("taken", b"")):
             for form in ("direct", "bound"):
                 name = f"early-{edge}-{form}"
