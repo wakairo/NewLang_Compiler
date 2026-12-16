@@ -59,6 +59,55 @@ def cases():
     yield "return-normal", early.replace("= calculate();", "= calculate(usize(0)==usize(1));"), 2, 3
 
 
+
+def slot_cases():
+    second = (HERE / "entry-second.pank").read_text()
+    first = second.replace("phase = usize(21), needle = usize(2)",
+                           "needle = usize(2), phase = usize(21)").replace(
+        "phase + usize(7), needle + usize(1)", "needle + usize(1), phase + usize(7)"
+    ).replace("usize(57), needle + usize(1)", "needle + usize(1), usize(57)")
+    middle = first.replace("loop (needle", "loop (spare = usize(67), needle").replace(
+        "continue(needle", "continue(spare, needle"
+    ).replace("phase == usize(57)", "phase == usize(57) && spare == usize(67)")
+    boolean = middle.replace("spare = usize(67)", "spare = usize(7) == usize(7)").replace(
+        "spare == usize(67)", "spare")
+    yield "tracked-first", first, 2, 3
+    yield "tracked-second", second, 2, 3
+    yield "tracked-middle", middle, 2, 3
+    yield "bool-auxiliary", boolean, 2, 3
+    yield "locally-guarded", second.replace("let read",
+        "assert(needle >= usize(2));\n        let read"), 2, 3
+    yield "broken-second-slot", second.replace("usize(57), needle + usize(1)",
+        "usize(57), usize(1)"), "P14-CONTINUE-RANGE", None
+    yield "wrong-slot", second.replace(
+        "read - usize(2);", "read - usize(2);\n        let independent = phase - usize(1);"
+        "\n        independent;"), "USIZE-SUBTRACTION-PRECISION", None
+
+
+def entry_controls():
+    source = (HERE / "entry-second.pank").read_text()
+    original = source.partition("\n    ")[2].partition("\n}\nfn main()")[0]
+    local = """loop (needle = usize(1), observer = PAD) {
+        if (needle >= usize(1)) {
+            let snapped = needle;
+            let delta = snapped - usize(1);
+            if (needle < usize(3)) { continue(needle + usize(1), ACTUAL); }
+            else { break delta; }
+        } else { break usize(0); }
+    }"""
+    for name, initializer, actual, diagnostic, status in (
+        ("unit-mixed", "unit", "unit", "USIZE-SUBTRACTION-PRECISION", 3),
+        ("u16-mixed", "u16(0)", "observer", "USIZE-SUBTRACTION-PRECISION", 3),
+        ("usize-local-guard", "usize(0)", "observer", "V1-BACKEND-UNSUPPORTED", 0),
+    ):
+        rendered = local.replace("PAD", initializer).replace("ACTUAL", actual)
+        yield name, source.replace(original, rendered), diagnostic, status
+    check_only = """loop (needle = usize(1), observer = unit) {
+        if (needle == usize(1)) { continue(usize(3), unit); }
+        else { break needle; }
+    }"""
+    yield "unit-check-only", source.replace(original, check_only), "V1-BACKEND-UNSUPPORTED", 0
+
 def accept(raw, source, compiler, observer, cc, sanitizer, expected, count):
     assert not success(raw, "check", compiler, "--check", source)
     generated = success(raw, "emit", compiler, source)
@@ -95,7 +144,7 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
     with scope as directory:
         base = Path(directory).resolve()
         base.mkdir(parents=True, exist_ok=True)
-        for name, text, expected, count in cases():
+        for name, text, expected, count in (*cases(), *slot_cases()):
             raw = base / name
             raw.mkdir()
             source = raw / "source.pank"
@@ -107,13 +156,29 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
             print(f"{name}: {expected} ({count} evaluations)" if count is not None
                   else f"{name}: {expected}, output preserved", flush=True)
 
-        body = (HERE / "entry-one.pank").read_text().split("\n    ", 1)[1].split(
-            "\n}\nfn main()", 1)[0] + "\n"
-        for expected, entry in (("accept", 1), ("reject", 0)):
-            raw = base / f"fragment-{expected}"
+        for name, text, diagnostic, check_status in entry_controls():
+            raw = base / name
             raw.mkdir()
             source = raw / "source.pank"
-            source.write_text(body.replace("cursor = usize(1)", f"cursor = usize({entry})"))
+            source.write_text(text)
+            SUPPORT["check_refusal"](raw, compiler, source, diagnostic.encode(), check_status=check_status)
+            print(f"{name}: CHECK {check_status}, {diagnostic}, output preserved", flush=True)
+
+        first = (HERE / "entry-one.pank").read_text()
+        second = (HERE / "entry-second.pank").read_text()
+        mixed = next(entry_controls())[1]
+        fragments = (
+            ("one", "accept", first),
+            ("second", "accept-second", second),
+            ("zero", "reject", first.replace("cursor = usize(1)", "cursor = usize(0)")),
+            ("unit", "reject", mixed),
+        )
+        for name, expected, text in fragments:
+            raw = base / f"fragment-{name}"
+            raw.mkdir()
+            source = raw / "source.pank"
+            body = text.partition("\n    ")[2].partition("\n}\nfn main()")[0] + "\n"
+            source.write_text(body)
             output = success(raw, "fragment", fragment, expected, source)
             print(output.decode().rstrip(), flush=True)
 

@@ -136,18 +136,27 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
     return 0;
 }
 
+NLValueId nl_integer_loop_origin(const NLCheckedFragment *body,
+                                 const NLCheckedFragment *owner,
+                                 const NLSemanticContext *world,
+                                 const NLCheckedNodeView *operand)
+{
+    const NLTypeId usize = nl_semantic_core_type(world, NL_TYPE_USIZE);
+    if (operand->type != usize || operand->result_count != 1 ||
+        operand->results[0].type != usize)
+        return 0;
+    const NLValueId carry =
+        copy_origin(&owner, world, operand->results[0].value, usize);
+    return owner == body ? carry : 0;
+}
+
 static bool loop_observation(const NLLoopLowerBound *lower,
                              const NLCheckedFragment *owner,
                              const NLSemanticContext *world,
                              const NLCheckedNodeView *operand)
 {
-    const NLTypeId usize = nl_semantic_core_type(world, NL_TYPE_USIZE);
-    if (!lower->minimum || operand->type != usize ||
-        operand->result_count != 1 || operand->results[0].type != usize)
-        return false;
-    const NLValueId carry =
-        copy_origin(&owner, world, operand->results[0].value, usize);
-    return carry && carry == lower->carry && owner == lower->body;
+    return lower->minimum && nl_integer_loop_origin(lower->body, owner, world,
+                                                    operand) == lower->carry;
 }
 
 void nl_integer_loop_range(const NLLoopLowerBound *lower,
@@ -1311,7 +1320,8 @@ static bool loop_continue_range(void *data, const NLCheckedFragment *owner,
 
 NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *lower,
                                        const NLCheckedFragment *f,
-                                       NLCheckedNodeId site)
+                                       NLCheckedNodeId site,
+                                       NLCheckedNodeId argument)
 {
     const NLCheckedFragment *ancestor = f;
     for (size_t depth = 0; ancestor != lower->body; ++depth) {
@@ -1334,7 +1344,6 @@ NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *lower,
         return NL_CHECK_OUT_OF_MEMORY;
     if (nl_integer_range_empty(range))
         return NL_CHECK_OK; /* no execution under the hypothesized header */
-    const NLCheckedNodeView *edge = nl_checked_node_view(f, site);
     LoopRangePath path = {.lower = lower, .edge = f, .site = site};
     ExpressionRangeWalk walk = {
         .world = f->context,
@@ -1343,8 +1352,7 @@ NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *lower,
         .refine = loop_continue_range,
         .path = &path};
     range = nl_integer_type_range(type);
-    const bool success =
-        expression_range(&walk, f, edge->initializer, 0, false, &range);
+    const bool success = expression_range(&walk, f, argument, 0, false, &range);
     free(walk.producers.entries);
     if (!success)
         return NL_CHECK_OUT_OF_MEMORY;

@@ -152,7 +152,8 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *,
 typedef struct {
     const NLCheckedFragment *body;
     NLValueId carry;
-    size_t minimum;
+    NLCheckedNodeId initializer;
+    size_t slot, minimum;
 } NLLoopLowerBound;
 
 NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *,

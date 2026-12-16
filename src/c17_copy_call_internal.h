@@ -1104,8 +1104,6 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                 if (op == NL_INTEGER_SUB && frame->loop) {
                     const NLLoopLowerBound *lower = &frame->loop->lower;
                     nl_integer_loop_range(lower, f, f->context, left, &lhs);
-                    nl_integer_loop_range(lower, f, f->context, operands.right,
-                                          &rhs);
                 }
                 if (!nl_integer_range_fits(
                         integer, op, nl_integer_value_range(integer, a, lhs),

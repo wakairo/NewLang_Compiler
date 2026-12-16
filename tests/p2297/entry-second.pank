@@ -1,0 +1,18 @@
+fn calculate() -> usize {
+    loop (phase = usize(21), needle = usize(2)) {
+        let read = needle;
+        let delta = read - usize(2);
+        if (needle < usize(4)) {
+            if (phase < usize(24)) { continue(phase + usize(7), needle + usize(1)); }
+            else { continue(usize(57), needle + usize(1)); }
+        } else {
+            if (phase == usize(57)) { break delta; }
+            else { break usize(91); }
+        }
+    }
+}
+fn main() -> unit {
+    let observed = calculate();
+    observed;
+    unit
+}

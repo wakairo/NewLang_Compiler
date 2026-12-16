@@ -34,12 +34,14 @@ NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *, NLTypeId);
 typedef struct LoopControl {
     struct LoopControl *parent;             /* borrowed lexical target stack */
     const NLCheckedFragment *source_parent; /* actual owning CHECK graph */
+    const struct Check *source_entry; /* lexical entry of a generic loop */
+    const NLCheckedNodeId *initials;  /* actual initializer order */
     NLControlTarget *target;
     NLControlState *entry;
     NLLoopHeader *header;
-    const NLCheckedFragment *replay_body; /* ordered scalar control operands */
-    NLLoopLowerBound lower; /* provisional within this private CHECK walk */
-    bool lower_used;        /* a subtraction depended on the hypothesis */
+    const NLCheckedFragment
+        *replay_body;       /* ordered control and generic C17 nodes */
+    NLLoopLowerBound lower; /* single necessary hypothesis in this CHECK walk */
     bool stuttering; /* private whole-source relation, not generic closure */
     struct NLStutterProof *stutter; /* borrowed during this whole-source walk */
     struct NLCurrentLoopProof *current; /* distinct changing-current relation */
@@ -2682,6 +2684,14 @@ static bool path_qualifies_quantity_narrowing(Check *check, NLCheckedNodeId arg,
             logical_right_not_evaluated(check));
 }
 
+static bool ordinary_loop_entry(const LoopControl *loop)
+{
+    const Check *entry = loop ? loop->source_entry : NULL;
+    return entry && !loop->parent && !entry->in_source_loan &&
+           !entry->allocated_slice &&
+           nl_control_ordinary_loop_header(loop->header);
+}
+
 static NLCheckedNodeId ordinary_integer_conversion(Check *check,
                                                    const NLSyntaxView *call,
                                                    const NLIntegerType *target)
@@ -2726,8 +2736,11 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     const bool octet_quantity =
         narrow_quantity ||
         (source_kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE);
+    /* An octet conversion in a selected scalar iteration is an ordinary
+     * value operation. Its range still has to be proved below. Descriptor
+     * selectors retain their separate current-formal contract. */
     const bool ordinary = local_scalar_function(check) ||
-                          (check->loop && check->loop->replay_body);
+                          (octet_quantity && ordinary_loop_entry(check->loop));
     const bool descriptor =
         !ordinary && narrow_quantity && descriptor_selector_invocation(check);
     /* A lexical Copy uses the same checked range in a fragment, a body,
@@ -3955,9 +3968,52 @@ static bool logical_right_not_evaluated(const Check *check)
 static bool usize_range_path(const Check *check)
 {
     const LoopControl *loop = check->loop;
-    /* Iteration-local usize ranges require a representable entry frame.
-     * The dedicated current/stutter relations retain their own receipts. */
-    return !loop || (loop->header && !loop->parent && !check->allocated_slice);
+    /* Header closure alone permits more slot types than the existing
+     * ordinary usize consumers. Query their selected entry before using facts.
+     */
+    return !loop || (ordinary_loop_entry(loop) && !check->allocated_slice);
+}
+
+static bool loop_subtraction_fits(Check *check, const NLIntegerType *type,
+                                  const NLCheckedNodeView *left,
+                                  NLIntegerRange lhs, NLIntegerRange rhs)
+{
+    LoopControl *loop = check->loop;
+    const NLCheckedFragment *body = loop->replay_body;
+    const NLValueId carry =
+        nl_integer_loop_origin(body, check->artifact, check->context, left);
+    const size_t prefix = body->branch_value_prefix;
+    if (carry <= prefix || carry - prefix > loop->count)
+        return false;
+
+    NLLoopLowerBound lower = loop->lower;
+    if (lower.minimum) {
+        if (lower.carry != carry)
+            return false;
+    } else {
+        /* Only this subtraction's actual Copy origin proposes a bound. Other
+         * parameters keep their independently checked type-wide entry. */
+        const size_t slot = carry - prefix - 1;
+        const NLCheckedNodeId initial = loop->initials[slot];
+        size_t minimum;
+        if (!nl_integer_loop_initializer_minimum(
+                loop->source_parent, nl_control_state_context(loop->entry),
+                initial, &minimum))
+            return host(check, NL_CHECK_OUT_OF_MEMORY, left->span);
+        if (!minimum)
+            return false;
+        lower = (NLLoopLowerBound){.body = body,
+                                   .carry = carry,
+                                   .initializer = initial,
+                                   .slot = slot,
+                                   .minimum = minimum};
+    }
+    if (lhs.lower < lower.minimum)
+        lhs.lower = lower.minimum;
+    if (!nl_integer_range_fits(type, NL_INTEGER_SUB, lhs, rhs))
+        return false;
+    loop->lower = lower;
+    return true;
 }
 
 static bool
@@ -3984,16 +4040,9 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
         rhs = nl_integer_value_range(type, b, rhs);
         if (nl_integer_range_fits(type, op, lhs, rhs))
             return true;
-        if (op != NL_INTEGER_SUB || !check->loop || !check->loop->lower.minimum)
-            return false;
-        const NLLoopLowerBound *lower = &check->loop->lower;
-        nl_integer_loop_range(lower, check->artifact, check->context, left,
-                              &lhs);
-        nl_integer_loop_range(lower, check->artifact, check->context, right,
-                              &rhs);
-        const bool fits = nl_integer_range_fits(type, op, lhs, rhs);
-        check->loop->lower_used |= fits;
-        return fits;
+        return type->kind == NL_TYPE_USIZE && op == NL_INTEGER_SUB &&
+               check->loop &&
+               loop_subtraction_fits(check, type, left, lhs, rhs);
     }
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||
@@ -10309,12 +10358,14 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         (void)host(check, NL_CHECK_RESOURCE_LIMIT, syntax->span);
         return 0;
     }
+    NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS] = {0};
     LoopControl loop = {.parent = check->loop,
                         .source_parent = check->artifact,
+                        .source_entry = check,
+                        .initials = initials,
                         .count = count};
     char *names[NL_CONTROL_MAX_SLOTS] = {NULL};
     NLValueId slots[NL_CONTROL_MAX_SLOTS] = {0};
-    NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS] = {0};
     NLCheckedFragment *body_artifact = NULL;
     NLSemanticContext *body_context = NULL;
     NLCheckedNodeId id = 0;
@@ -10370,17 +10421,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     if (status != NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
         !host(check, status, syntax->span))
         goto cleanup;
-    const bool retain_scalar_control =
-        !loop.parent && !check->in_source_loan && !check->allocated_slice &&
-        nl_control_ordinary_loop_header(loop.header);
-    size_t minimum = 0;
-    if (retain_scalar_control && count == 1 &&
-        loop.types[0] == nl_semantic_core_type(c, NL_TYPE_USIZE) &&
-        !nl_integer_loop_initializer_minimum(check->artifact, c, initials[0],
-                                             &minimum)) {
-        (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
-        goto cleanup;
-    }
+    const bool retain_scalar_control = ordinary_loop_entry(&loop);
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
         goto cleanup;
     body_artifact = malloc(sizeof(*body_artifact));
@@ -10421,11 +10462,8 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                                        loop.bindings, &symbol),
                   syntax->span))
             goto body_failure;
-        if (retain_scalar_control && i == 0) {
+        if (retain_scalar_control && i == 0)
             body_artifact->scalar_loop_parameter = symbol;
-            if (minimum)
-                loop.lower = (NLLoopLowerBound){body_artifact, value, minimum};
-        }
     }
     body.artifact->root = expression(&body, syntax->data.loop.body);
     if (body.artifact->root == 0)
@@ -10459,7 +10497,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     /* A type-wide proof needs no induction. Once a subtraction consumes
      * the hypothesis, the complete same-target transfer must close before
      * any caller-visible exit or checked header is published. */
-    if (loop.lower_used) {
+    if (loop.lower.minimum) {
         status = nl_control_loop_close_lower(loop.header, &loop.lower);
         if (status != NL_CHECK_OK) {
             if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {

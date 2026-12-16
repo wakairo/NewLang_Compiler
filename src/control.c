@@ -1321,6 +1321,17 @@ bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
            scalar_loop_exit(&f->exits->edges[ordinal], loop, f, id, kind);
 }
 
+/* The initializer and Continue inputs both use source slot order. */
+static NLCheckedNodeId scalar_loop_argument(const NLCheckedFragment *f,
+                                            NLCheckedNodeId first, size_t slot)
+{
+    for (size_t i = 0; first && i < slot; ++i) {
+        const NLCheckedNodeView *arg = nl_checked_node_view(f, first);
+        first = arg ? arg->next_argument : 0;
+    }
+    return first;
+}
+
 static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
                                        const NLLoopLowerBound *lower)
 {
@@ -1328,23 +1339,37 @@ static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
     const NLCheckedFragment *owner = body->scalar_loop_owner;
     const NLTypeId type = nl_semantic_core_type(body->context, NL_TYPE_USIZE);
     const NLSemanticContext *entry = header->entry->context;
+    const size_t slot = lower->slot;
+    const NLCheckedNodeView *initial =
+        nl_checked_node_view(owner, lower->initializer);
     NLSemanticBindingView binding;
     NLSemanticValueView value;
-    if (header->count != 1 ||
-        entry->values[header->slots[0] - 1].type != type || !owner ||
+    if (slot >= header->count ||
+        entry->values[header->slots[slot] - 1].type != type || !owner ||
         body->h_origin != owner->h_origin ||
         body->branch_value_prefix != entry->value_count ||
         body->scalar_loop_parameter != entry->binding_count + 1 ||
-        !nl_semantic_binding_view(body->context, body->scalar_loop_parameter,
-                                  &binding) ||
+        !nl_semantic_binding_view(
+            body->context, body->scalar_loop_parameter + slot, &binding) ||
         binding.type != type || binding.value != lower->carry ||
-        binding.value != entry->value_count + 1 ||
+        binding.value != entry->value_count + slot + 1 ||
         !nl_guard_scalar_value(body->context, binding.value, type, &value) ||
-        value.scalar_known)
+        value.scalar_known || !initial || initial->type != type ||
+        initial->result_count != 1 || initial->results[0].type != type ||
+        initial->results[0].value != header->slots[slot])
         return NL_CHECK_INTERNAL_ERROR;
 
-    const NLScalarLoopView loop = {
-        .owner = owner, .body = body, .target = header->target, .count = 1};
+    size_t minimum;
+    if (!nl_integer_loop_initializer_minimum(owner, entry, lower->initializer,
+                                             &minimum))
+        return NL_CHECK_OUT_OF_MEMORY;
+    if (minimum < lower->minimum)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+
+    const NLScalarLoopView loop = {.owner = owner,
+                                   .body = body,
+                                   .target = header->target,
+                                   .count = header->count};
     const NLControlExits *exits = body->exits;
     for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
         const Exit *edge = &exits->edges[i];
@@ -1354,8 +1379,12 @@ static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
         if (!source->owner || !scalar_loop_exit(edge, &loop, source->owner,
                                                 source->node, NL_EXIT_CONTINUE))
             return NL_CHECK_INTERNAL_ERROR;
-        const NLCheckStatus status =
-            nl_integer_loop_continue(lower, source->owner, source->node);
+        const NLCheckedNodeView *node =
+            nl_checked_node_view(source->owner, source->node);
+        const NLCheckedNodeId actual =
+            scalar_loop_argument(source->owner, node->initializer, slot);
+        const NLCheckStatus status = nl_integer_loop_continue(
+            lower, source->owner, source->node, actual);
         if (status != NL_CHECK_OK)
             return status;
     }
@@ -1376,15 +1405,11 @@ NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *loop)
     const NLLoopHeader *header = loop->body->scalar_loop_header;
     if (!header->lower.minimum)
         return NL_CHECK_OK;
-    if (header->lower.body != loop->body)
-        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     const NLCheckedNodeView *node =
         nl_checked_node_view(loop->owner, loop->site);
-    size_t minimum;
-    if (!nl_integer_loop_initializer_minimum(loop->owner, loop->owner->context,
-                                             node->first_argument, &minimum))
-        return NL_CHECK_OUT_OF_MEMORY;
-    if (minimum < header->lower.minimum)
+    if (header->lower.body != loop->body || header->lower.slot >= loop->count ||
+        scalar_loop_argument(loop->owner, node->first_argument,
+                             header->lower.slot) != header->lower.initializer)
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     const NLCheckStatus status = scalar_loop_lower(header, &header->lower);
     if (status == NL_CHECK_OK)

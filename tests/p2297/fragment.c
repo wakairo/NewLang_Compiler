@@ -3,7 +3,7 @@
 
 #include <stdio.h>
 
-static bool check_fragment(const char *path, bool succeeds)
+static bool check_fragment(const char *path, bool succeeds, bool second)
 {
     NLSource *source = NULL;
     NLParser *parser = NULL;
@@ -33,13 +33,17 @@ static bool check_fragment(const char *path, bool succeeds)
         const NLCheckedNodeId root = nl_checked_root(artifact);
         const NLCheckedNodeView *node = nl_checked_node_view(artifact, root);
         CHECK(node && node->kind == NL_CHECKED_LOOP && node->type == usize &&
-              node->header_inductive && node->continue_edges == 1 &&
-              node->break_edges == 1 && !node->return_edges);
+              node->header_inductive &&
+              node->continue_edges == (second ? 2 : 1) &&
+              node->break_edges == (second ? 2 : 1) && !node->return_edges);
         NLScalarLoopView loop;
         CHECK(nl_control_scalar_loop(artifact, root, &loop) &&
               nl_control_scalar_loop_lower(&loop) == NL_CHECK_OK &&
-              loop.lower.minimum == 1);
-        puts("fragment CHECK and owned header lower bound 1");
+              loop.count == (second ? 2 : 1) &&
+              loop.lower.slot == (second ? 1 : 0) &&
+              loop.lower.minimum == (second ? 2 : 1));
+        printf("fragment CHECK, owned slot %zu, lower %zu\n", loop.lower.slot,
+               loop.lower.minimum);
     } else {
         CHECK(status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && !artifact &&
               diagnostic.diagnostic.code &&
@@ -58,7 +62,11 @@ static bool check_fragment(const char *path, bool succeeds)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3 || (strcmp(argv[1], "accept") && strcmp(argv[1], "reject")))
+    if (argc != 3)
         return 2;
-    return check_fragment(argv[2], !strcmp(argv[1], "accept")) ? 0 : 1;
+    const bool second = !strcmp(argv[1], "accept-second");
+    const bool succeeds = second || !strcmp(argv[1], "accept");
+    if (!succeeds && strcmp(argv[1], "reject"))
+        return 2;
+    return check_fragment(argv[2], succeeds, second) ? 0 : 1;
 }
