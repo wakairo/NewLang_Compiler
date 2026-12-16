@@ -7,6 +7,7 @@ import re
 import runpy
 import sys
 from tempfile import TemporaryDirectory
+from textwrap import indent
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p2234" / "run.py"))
@@ -144,6 +145,64 @@ else { if (step == usize(1) && cursor < usize(8)) { continue(usize(3), usize(2))
         "P14-CONTINUE-RANGE"), None, 1
 
 
+def candidate_lowers():
+    source = (HERE / "exit-candidates.pank").read_text()
+    yield "single-carry-candidates", source, 1, 3, 1
+    yield "first-stronger-demand", source.replace(
+        "cursor - usize(2)", "cursor - usize(3)").replace(
+        "observed == usize(1)", "observed == usize(0)"), 0, 3, 1
+    yield "first-local-assertion", source.replace(
+        "let distance", "assert(cursor >= usize(2));\n        let distance"), 1, 3, 1
+    yield "candidate-copy-origin", source.replace(
+        "let distance = cursor", "let saved = cursor;\n        let distance = saved"), 1, 3, 1
+    yield "candidate-block-actual", source.replace(
+        "continue(usize(3));", "let next = usize(3);\n                    continue({ next });"), 1, 3, 1
+    yield "candidate-reachable-low", source.replace("continue(usize(3));", "continue(usize(1));"), (
+        "P14-CONTINUE-RANGE"), None, 1
+    yield "candidate-boundary-now-reachable", source.replace("cursor < usize(3)", "cursor < usize(4)"), (
+        "P14-CONTINUE-RANGE"), None, 1
+
+    floors = (26, 22, 19, 15, 11, 8, 5, 3)
+    decision = "break distance;"
+    for floor in reversed(floors):
+        decision = f"""if (cursor > usize({floor})) {{
+    continue(usize({floor}));
+}} else {{
+{indent(decision, "    ")}
+}}"""
+    longer = f"""fn main() -> unit {{
+    let observed = loop (cursor = usize(30)) {{
+        let distance = cursor - usize(2);
+        if (cursor < usize(3)) {{ continue(usize(1)); }}
+        else {{
+{indent(decision, "            ")}
+        }}
+    }};
+    assert(observed == usize(1));
+    unit
+}}
+"""
+    yield "longer-constant-chain", longer, 1, len(floors) + 1, 1
+    yield "longer-chain-reachable-low", longer.replace("continue(usize(3));", "continue(usize(1));"), (
+        "P14-CONTINUE-RANGE"), None, 1
+
+    decrement = """fn main() -> unit {
+    let observed = loop (cursor = usize(11)) {
+        let distance = cursor - usize(2);
+        if (cursor > usize(3)) {
+            continue(cursor - usize(1));
+        } else {
+            if (cursor < usize(3)) { continue(usize(1)); }
+            else { break distance; }
+        }
+    };
+    assert(observed == usize(1));
+    unit
+}
+"""
+    yield "decrement-to-lexical-floor", decrement, 1, 17, 2
+
+
 def entry_controls():
     source = (HERE / "entry-second.pank").read_text()
     original = source.partition("\n    ")[2].partition("\n}\nfn main()")[0]
@@ -175,6 +234,12 @@ def entry_controls():
         "let distance", "assert(cursor >= usize(2));\n        let distance"), "V1-BACKEND-UNSUPPORTED", 0
     yield "invalid-bool-break", boolean.replace(
         "continue(usize(3),", "continue(usize(1),"), "P14-CONTINUE-RANGE", 3
+    chain_bool = (HERE / "exit-candidates.pank").read_text().replace(
+        "break distance;", "break distance == usize(1);").replace(
+        "assert(observed == usize(1));", "assert(observed);")
+    yield "candidate-bool-break", chain_bool, "V1-BACKEND-UNSUPPORTED", 0
+    yield "candidate-bool-reachable-low", chain_bool.replace(
+        "continue(usize(3));", "continue(usize(1));"), "P14-CONTINUE-RANGE", 3
 
 
 def accept(raw, source, compiler, observer, cc, sanitizer, expected, count, site_count):
@@ -214,7 +279,8 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
         base = Path(directory).resolve()
         base.mkdir(parents=True, exist_ok=True)
         single_site = ((*case, 1) for case in chain(cases(), slot_cases()))
-        for name, text, expected, count, site_count in chain(single_site, required_lowers()):
+        for name, text, expected, count, site_count in chain(
+                single_site, required_lowers(), candidate_lowers()):
             raw = base / name
             raw.mkdir()
             source = raw / "source.pank"
