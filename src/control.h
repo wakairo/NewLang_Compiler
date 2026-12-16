@@ -157,7 +157,8 @@ typedef struct {
 } NLLoopLowerBound;
 
 NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *,
-                                          const NLLoopLowerBound *);
+                                          const NLLoopLowerBound *,
+                                          size_t initial_minimum);
 
 typedef struct {
     const NLCheckedFragment *owner, *body;

@@ -1321,7 +1321,8 @@ static bool loop_continue_range(void *data, const NLCheckedFragment *owner,
 NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *lower,
                                        const NLCheckedFragment *f,
                                        NLCheckedNodeId site,
-                                       NLCheckedNodeId argument)
+                                       NLCheckedNodeId argument,
+                                       size_t *minimum)
 {
     const NLCheckedFragment *ancestor = f;
     for (size_t depth = 0; ancestor != lower->body; ++depth) {
@@ -1356,9 +1357,11 @@ NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *lower,
     free(walk.producers.entries);
     if (!success)
         return NL_CHECK_OUT_OF_MEMORY;
-    return !nl_integer_range_empty(range) && range.lower >= lower->minimum
-               ? NL_CHECK_OK
-               : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (nl_integer_range_empty(range))
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (range.lower < *minimum)
+        *minimum = (size_t)range.lower;
+    return NL_CHECK_OK;
 }
 
 static const NLIntegerType *conversion_type(const NLSemanticContext *c,

@@ -1101,13 +1101,18 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     plan->range_oom = true;
                     return false;
                 }
-                if (op == NL_INTEGER_SUB && frame->loop) {
-                    const NLLoopLowerBound *lower = &frame->loop->lower;
-                    nl_integer_loop_range(lower, f, f->context, left, &lhs);
+                lhs = nl_integer_value_range(integer, a, lhs);
+                rhs = nl_integer_value_range(integer, b, rhs);
+                if (integer->kind == NL_TYPE_USIZE && op == NL_INTEGER_SUB &&
+                    frame->loop && lhs.lower < rhs.upper) {
+                    /* Weaken the proved header bound to what this use needs,
+                     * keeping the same operand origin and lexical interval. */
+                    NLLoopLowerBound lower = frame->loop->lower;
+                    if (rhs.upper < lower.minimum)
+                        lower.minimum = (size_t)rhs.upper;
+                    nl_integer_loop_range(&lower, f, f->context, left, &lhs);
                 }
-                if (!nl_integer_range_fits(
-                        integer, op, nl_integer_value_range(integer, a, lhs),
-                        nl_integer_value_range(integer, b, rhs)))
+                if (!nl_integer_range_fits(integer, op, lhs, rhs))
                     return false;
             } else {
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,

@@ -1,6 +1,7 @@
 """The loop header is justified by its entry and every reachable continuation."""
 
 from contextlib import nullcontext
+from itertools import chain
 from pathlib import Path
 import re
 import runpy
@@ -84,6 +85,65 @@ def slot_cases():
         "\n        independent;"), "USIZE-SUBTRACTION-PRECISION", None
 
 
+def required_lowers():
+    source = (HERE / "required-lower.pank").read_text()
+    yield "weaker-than-entry", source, 1, 2, 1
+    named = source.replace("cursor = usize(8), step = usize(0)",
+                           "step = usize(0), cursor = usize(8)").replace(
+        "let distance = cursor", "let saved = cursor;\n        let distance = saved"
+    ).replace("continue(usize(3), usize(1))", "continue(usize(1), usize(3))")
+    yield "weaker-second-slot-copy", named, 1, 2, 1
+    yield "continue-too-low", source.replace("continue(usize(3),", "continue(usize(1),"), (
+        "P14-CONTINUE-RANGE"), None, 1
+    yield "initial-too-low", source.replace("cursor = usize(8)", "cursor = usize(1)"), (
+        "USIZE-SUBTRACTION-PRECISION"), None, 1
+
+    larger = source.replace("        let distance = cursor - usize(2);", """\
+        let early = cursor - usize(2);
+        early;
+        let distance = cursor - usize(4);""").replace(
+        "continue(usize(3),", "continue(usize(5),")
+    yield "two-demands", larger, 1, 4, 2
+    reversed_ = larger.replace("let early = cursor - usize(2)", "let early = cursor - usize(4)").replace(
+        "let distance = cursor - usize(4)", "let distance = cursor - usize(2)").replace(
+        "observed == usize(1)", "observed == usize(3)")
+    yield "two-demands-reversed", reversed_, 3, 4, 2
+    yield "missed-second-demand", larger.replace("continue(usize(5),", "continue(usize(3),"), (
+        "P14-CONTINUE-RANGE"), None, 2
+    local = larger.replace("        let early = cursor - usize(2);\n        early;", """\
+        if (cursor < usize(4)) {
+            let early = cursor - usize(2);
+            early;
+            unit
+        } else { unit };""")
+    yield "guard-narrows-use", local, 1, 2, 2
+    bounded_rhs = source.replace("step = usize(0)", "amount = usize(4)").replace(
+        "let distance = cursor - usize(2);", "assert(amount <= usize(4));\n        let distance = cursor - amount;"
+    ).replace("step == usize(0)", "amount == usize(4)").replace(
+        "continue(usize(3), usize(1))", "continue(usize(5), usize(3))").replace(
+        "observed == usize(1)", "observed == usize(2)")
+    yield "locally-bounded-rhs", bounded_rhs, 2, 2, 1
+
+    strong = source.replace("        if (step == usize(0)) { continue(usize(3), usize(1)); }\n"
+                            "        else { break distance; }", """\
+        if (cursor < usize(8)) { continue(usize(0), step); }
+        else { if (step == usize(0)) { continue(usize(8), usize(1)); }
+               else { break distance; } }""").replace(
+        "observed == usize(1)", "observed == usize(6)")
+    yield "stronger-preserves-dead-edge", strong, 6, 2, 1
+    middle = strong.replace("cursor < usize(8)", "cursor < usize(3)").replace(
+        "continue(usize(8),", "continue(usize(3),").replace(
+        "observed == usize(6)", "observed == usize(1)")
+    yield "intermediate-bound", middle, 1, 2, 1
+    reach = source.replace("continue(usize(3), usize(1))", "continue(usize(7), usize(1))").replace(
+        "else { break distance; }", """\
+else { if (step == usize(1) && cursor < usize(8)) { continue(usize(3), usize(2)); }
+               else { break distance; } }""")
+    yield "weaken-again-after-reachability", reach, 1, 3, 1
+    yield "newly-reachable-bad-edge", reach.replace("continue(usize(3),", "continue(usize(1),"), (
+        "P14-CONTINUE-RANGE"), None, 1
+
+
 def entry_controls():
     source = (HERE / "entry-second.pank").read_text()
     original = source.partition("\n    ")[2].partition("\n}\nfn main()")[0]
@@ -107,8 +167,17 @@ def entry_controls():
         else { break needle; }
     }"""
     yield "unit-check-only", source.replace(original, check_only), "V1-BACKEND-UNSUPPORTED", 0
+    boolean = (HERE / "required-lower.pank").read_text().replace(
+        "break distance;", "break distance == usize(1);").replace(
+        "assert(observed == usize(1));", "assert(observed);")
+    yield "inductive-bool-break", boolean, "V1-BACKEND-UNSUPPORTED", 0
+    yield "guarded-bool-break", boolean.replace(
+        "let distance", "assert(cursor >= usize(2));\n        let distance"), "V1-BACKEND-UNSUPPORTED", 0
+    yield "invalid-bool-break", boolean.replace(
+        "continue(usize(3),", "continue(usize(1),"), "P14-CONTINUE-RANGE", 3
 
-def accept(raw, source, compiler, observer, cc, sanitizer, expected, count):
+
+def accept(raw, source, compiler, observer, cc, sanitizer, expected, count, site_count):
     assert not success(raw, "check", compiler, "--check", source)
     generated = success(raw, "emit", compiler, source)
     named = raw / "named.c"
@@ -120,7 +189,7 @@ def accept(raw, source, compiler, observer, cc, sanitizer, expected, count):
     changed, sites = re.subn(
         r"\(size_t\)\(\(uintmax_t\)(nl_int_\d+_0) - \(uintmax_t\)(nl_int_\d+_1)\)",
         r"measure_subtraction(\1, \2)", changed)
-    assert sites == 1
+    assert sites == site_count
     functions, _ = SUPPORT["checked_names"](owned)
     changed = SUPPORT["insert_main"](changed, functions["main"], (
         ("exit", f"    if (subtractions != {count}) abort();"),))
@@ -144,7 +213,8 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
     with scope as directory:
         base = Path(directory).resolve()
         base.mkdir(parents=True, exist_ok=True)
-        for name, text, expected, count in (*cases(), *slot_cases()):
+        single_site = ((*case, 1) for case in chain(cases(), slot_cases()))
+        for name, text, expected, count, site_count in chain(single_site, required_lowers()):
             raw = base / name
             raw.mkdir()
             source = raw / "source.pank"
@@ -152,7 +222,7 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
             if isinstance(expected, str):
                 SUPPORT["check_refusal"](raw, compiler, source, expected.encode())
             else:
-                accept(raw, source, compiler, observer, host, sanitizer, expected, count)
+                accept(raw, source, compiler, observer, host, sanitizer, expected, count, site_count)
             print(f"{name}: {expected} ({count} evaluations)" if count is not None
                   else f"{name}: {expected}, output preserved", flush=True)
 

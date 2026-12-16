@@ -2583,6 +2583,11 @@ include(tests/p1455/CMakeLists.txt)
         "${p2297_second}")
     add_test(NAME p2297_loop_second_slot_named_output.unit COMMAND p694_fault_test
         "${p2297_second}" "${CMAKE_CURRENT_BINARY_DIR}/p2297-second-slot-output.c")
+    set(p2297_required "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2297/required-lower.pank")
+    add_test(NAME p2297_loop_weakened_lower_rollback.unit COMMAND p2119_owned rollback
+        "${p2297_required}")
+    add_test(NAME p2297_loop_weakened_lower_named_output.unit COMMAND p694_fault_test
+        "${p2297_required}" "${CMAKE_CURRENT_BINARY_DIR}/p2297-weakened-lower-output.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

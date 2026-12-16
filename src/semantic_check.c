@@ -41,7 +41,8 @@ typedef struct LoopControl {
     NLLoopHeader *header;
     const NLCheckedFragment
         *replay_body;       /* ordered control and generic C17 nodes */
-    NLLoopLowerBound lower; /* single necessary hypothesis in this CHECK walk */
+    NLLoopLowerBound lower; /* greatest lower bound required by the body */
+    size_t initial_minimum;
     bool stuttering; /* private whole-source relation, not generic closure */
     struct NLStutterProof *stutter; /* borrowed during this whole-source walk */
     struct NLCurrentLoopProof *current; /* distinct changing-current relation */
@@ -3978,6 +3979,13 @@ static bool loop_subtraction_fits(Check *check, const NLIntegerType *type,
                                   const NLCheckedNodeView *left,
                                   NLIntegerRange lhs, NLIntegerRange rhs)
 {
+    /* A usize subtraction only needs the carry to cover the right operand's
+     * upper bound. Each use keeps its own lexical range. */
+    if (lhs.lower < rhs.upper)
+        lhs.lower = rhs.upper;
+    if (!nl_integer_range_fits(type, NL_INTEGER_SUB, lhs, rhs))
+        return false;
+
     LoopControl *loop = check->loop;
     const NLCheckedFragment *body = loop->replay_body;
     const NLValueId carry =
@@ -3987,32 +3995,26 @@ static bool loop_subtraction_fits(Check *check, const NLIntegerType *type,
         return false;
 
     NLLoopLowerBound lower = loop->lower;
-    if (lower.minimum) {
-        if (lower.carry != carry)
-            return false;
-    } else {
-        /* Only this subtraction's actual Copy origin proposes a bound. Other
-         * parameters keep their independently checked type-wide entry. */
+    size_t initial_minimum = loop->initial_minimum;
+    if (lower.minimum && lower.carry != carry)
+        return false;
+    const size_t required = (size_t)rhs.upper;
+    if (!lower.minimum) {
         const size_t slot = carry - prefix - 1;
         const NLCheckedNodeId initial = loop->initials[slot];
-        size_t minimum;
         if (!nl_integer_loop_initializer_minimum(
                 loop->source_parent, nl_control_state_context(loop->entry),
-                initial, &minimum))
+                initial, &initial_minimum))
             return host(check, NL_CHECK_OUT_OF_MEMORY, left->span);
-        if (!minimum)
-            return false;
-        lower = (NLLoopLowerBound){.body = body,
-                                   .carry = carry,
-                                   .initializer = initial,
-                                   .slot = slot,
-                                   .minimum = minimum};
+        lower = (NLLoopLowerBound){
+            .body = body, .carry = carry, .initializer = initial, .slot = slot};
     }
-    if (lhs.lower < lower.minimum)
-        lhs.lower = lower.minimum;
-    if (!nl_integer_range_fits(type, NL_INTEGER_SUB, lhs, rhs))
+    if (required > initial_minimum)
         return false;
+    if (required > lower.minimum)
+        lower.minimum = required;
     loop->lower = lower;
+    loop->initial_minimum = initial_minimum;
     return true;
 }
 
@@ -10498,7 +10500,8 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
      * the hypothesis, the complete same-target transfer must close before
      * any caller-visible exit or checked header is published. */
     if (loop.lower.minimum) {
-        status = nl_control_loop_close_lower(loop.header, &loop.lower);
+        status = nl_control_loop_close_lower(loop.header, &loop.lower,
+                                             loop.initial_minimum);
         if (status != NL_CHECK_OK) {
             if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
                 fail(&body, status, syntax->span, "P14-CONTINUE-RANGE",
