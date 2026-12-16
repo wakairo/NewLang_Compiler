@@ -1,0 +1,20 @@
+fn main() -> unit {
+    let observed = loop (cursor = usize(8)) {
+        let distance = cursor - usize(2);
+        if (cursor < usize(3)) {
+            continue(usize(1));
+        } else {
+            if (cursor > usize(5)) {
+                continue(usize(5));
+            } else {
+                if (cursor > usize(3)) {
+                    continue(usize(3));
+                } else {
+                    break distance;
+                }
+            }
+        }
+    };
+    assert(observed == usize(1));
+    unit
+}

@@ -70,6 +70,7 @@ struct NLLoopHeader {
     size_t count;
     NLValueId slots[NL_CONTROL_MAX_SLOTS];
     bool wide, wide_memory;
+    NLLoopLowerBound lower;
 };
 
 NLCheckStatus nl_control_target_create(NLControlTargetKind kind,
@@ -1272,18 +1273,19 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
     }
     if (arg || nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
         return false;
-    *out = (NLScalarLoopView){owner, body,      header->target,
-                              id,    parameter, header->count};
+    *out = (NLScalarLoopView){.owner = owner,
+                              .body = body,
+                              .target = header->target,
+                              .site = id,
+                              .parameter = parameter,
+                              .count = header->count};
     return true;
 }
 
-bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
-                                 const NLCheckedFragment *f, NLCheckedNodeId id,
-                                 size_t ordinal, NLControlExitKind kind)
+static bool scalar_loop_exit(const Exit *record, const NLScalarLoopView *loop,
+                             const NLCheckedFragment *f, NLCheckedNodeId id,
+                             NLControlExitKind kind)
 {
-    if (ordinal >= nl_control_exits_count(f->exits))
-        return false;
-    const Exit *record = &f->exits->edges[ordinal];
     const SourceBreak *source = &record->source;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const bool continuing = kind == NL_EXIT_CONTINUE;
@@ -1309,4 +1311,166 @@ bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
         arg = input->next_argument;
     }
     return !arg;
+}
+
+bool nl_control_scalar_loop_exit(const NLScalarLoopView *loop,
+                                 const NLCheckedFragment *f, NLCheckedNodeId id,
+                                 size_t ordinal, NLControlExitKind kind)
+{
+    return ordinal < nl_control_exits_count(f->exits) &&
+           scalar_loop_exit(&f->exits->edges[ordinal], loop, f, id, kind);
+}
+
+/* The initializer and Continue inputs both use source slot order. */
+static NLCheckedNodeId scalar_loop_argument(const NLCheckedFragment *f,
+                                            NLCheckedNodeId first, size_t slot)
+{
+    for (size_t i = 0; first && i < slot; ++i) {
+        const NLCheckedNodeView *arg = nl_checked_node_view(f, first);
+        first = arg ? arg->next_argument : 0;
+    }
+    return first;
+}
+
+static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
+                                       const NLLoopLowerBound *lower,
+                                       size_t *continue_minimum,
+                                       size_t *edge_minima)
+{
+    const NLCheckedFragment *body = lower->body;
+    const NLCheckedFragment *owner = body->scalar_loop_owner;
+    const NLTypeId type = nl_semantic_core_type(body->context, NL_TYPE_USIZE);
+    const NLSemanticContext *entry = header->entry->context;
+    const size_t slot = lower->slot;
+    const NLCheckedNodeView *initial =
+        nl_checked_node_view(owner, lower->initializer);
+    NLSemanticBindingView binding;
+    NLSemanticValueView value;
+    if (slot >= header->count ||
+        entry->values[header->slots[slot] - 1].type != type || !owner ||
+        body->h_origin != owner->h_origin ||
+        body->branch_value_prefix != entry->value_count ||
+        body->scalar_loop_parameter != entry->binding_count + 1 ||
+        !nl_semantic_binding_view(
+            body->context, body->scalar_loop_parameter + slot, &binding) ||
+        binding.type != type || binding.value != lower->carry ||
+        binding.value != entry->value_count + slot + 1 ||
+        !nl_guard_scalar_value(body->context, binding.value, type, &value) ||
+        value.scalar_known || !initial || initial->type != type ||
+        initial->result_count != 1 || initial->results[0].type != type ||
+        initial->results[0].value != header->slots[slot])
+        return NL_CHECK_INTERNAL_ERROR;
+
+    size_t minimum;
+    if (!nl_integer_loop_initializer_minimum(owner, entry, lower->initializer,
+                                             &minimum))
+        return NL_CHECK_OUT_OF_MEMORY;
+    if (minimum < lower->minimum)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+
+    const NLScalarLoopView loop = {.owner = owner,
+                                   .body = body,
+                                   .target = header->target,
+                                   .count = header->count};
+    const NLControlExits *exits = body->exits;
+    size_t preserved = lower->minimum;
+    bool complete = true;
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const Exit *edge = &exits->edges[i];
+        if (edge->view.kind != NL_EXIT_CONTINUE)
+            continue;
+        const SourceBreak *source = &edge->source;
+        if (!source->owner || !scalar_loop_exit(edge, &loop, source->owner,
+                                                source->node, NL_EXIT_CONTINUE))
+            return NL_CHECK_INTERNAL_ERROR;
+        const NLCheckedNodeView *node =
+            nl_checked_node_view(source->owner, source->node);
+        const NLCheckedNodeId actual =
+            scalar_loop_argument(source->owner, node->initializer, slot);
+        /* An unentered edge leaves the minimum at the type's ceiling. */
+        size_t minimum_on_edge = SIZE_MAX;
+        const NLCheckStatus status = nl_integer_loop_continue(
+            lower, source->owner, source->node, actual, &minimum_on_edge);
+        if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && edge_minima) {
+            complete = false;
+            continue;
+        }
+        if (status != NL_CHECK_OK)
+            return status;
+        if (minimum_on_edge < preserved)
+            preserved = minimum_on_edge;
+        if (edge_minima)
+            edge_minima[i] = minimum_on_edge;
+    }
+    if (continue_minimum)
+        *continue_minimum = preserved;
+    return complete && preserved == lower->minimum
+               ? NL_CHECK_OK
+               : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+}
+
+NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *header,
+                                          const NLLoopLowerBound *required,
+                                          size_t initial_minimum)
+{
+    if (initial_minimum < required->minimum)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    /* Preserve a bound justified by the entry or its first weakening. */
+    NLLoopLowerBound lower = *required;
+    lower.minimum = initial_minimum;
+    size_t first_minimum = 0;
+    NLCheckStatus status =
+        scalar_loop_lower(header, &lower, &first_minimum, NULL);
+    if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
+        first_minimum > required->minimum) {
+        lower.minimum = first_minimum;
+        status = scalar_loop_lower(header, &lower, NULL, NULL);
+    }
+    if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
+        lower.minimum > required->minimum) {
+        /* At the body's demand, retain each reachable edge's actual minimum.
+         * An edge that breaks the demand must not hide the floors witnessed
+         * on other edges. Retest distinct floors under their own reachability
+         * instead of stepping through the numeric interval of the carry. */
+        size_t edge_minima[NL_CONTROL_MAX_EXITS] = {0};
+        lower = *required;
+        status = scalar_loop_lower(header, &lower, NULL, edge_minima);
+        const size_t count = nl_control_exits_count(required->body->exits);
+        size_t ceiling = initial_minimum;
+        while (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
+            size_t candidate = required->minimum;
+            for (size_t i = 0; i < count; ++i) {
+                const size_t floor = edge_minima[i];
+                if (candidate < floor && floor < ceiling &&
+                    floor != first_minimum)
+                    candidate = floor;
+            }
+            if (candidate == required->minimum)
+                break;
+            lower.minimum = candidate;
+            ceiling = candidate;
+            status = scalar_loop_lower(header, &lower, NULL, NULL);
+        }
+    }
+    if (status == NL_CHECK_OK)
+        header->lower = lower;
+    return status;
+}
+
+NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *loop)
+{
+    const NLLoopHeader *header = loop->body->scalar_loop_header;
+    if (!header->lower.minimum)
+        return NL_CHECK_OK;
+    const NLCheckedNodeView *node =
+        nl_checked_node_view(loop->owner, loop->site);
+    if (header->lower.body != loop->body || header->lower.slot >= loop->count ||
+        scalar_loop_argument(loop->owner, node->first_argument,
+                             header->lower.slot) != header->lower.initializer)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    const NLCheckStatus status =
+        scalar_loop_lower(header, &header->lower, NULL, NULL);
+    if (status == NL_CHECK_OK)
+        loop->lower = header->lower;
+    return status;
 }

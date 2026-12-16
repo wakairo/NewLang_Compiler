@@ -147,17 +147,32 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *,
                                      const NLControlExits *);
 
+/* Private range evidence for the fresh binding in a completed iteration.
+ * Bare numeric IDs and a bound without the issuing body are insufficient. */
+typedef struct {
+    const NLCheckedFragment *body;
+    NLValueId carry;
+    NLCheckedNodeId initializer;
+    size_t slot, minimum;
+} NLLoopLowerBound;
+
+NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *,
+                                          const NLLoopLowerBound *,
+                                          size_t initial_minimum);
+
 typedef struct {
     const NLCheckedFragment *owner, *body;
     const NLControlTarget *target;
     NLCheckedNodeId site;
     NLSymbolId parameter;
     size_t count;
+    NLLoopLowerBound lower;
 } NLScalarLoopView;
 
 bool nl_control_ordinary_loop_header(const NLLoopHeader *);
 bool nl_control_scalar_loop(const NLCheckedFragment *, NLCheckedNodeId,
                             NLScalarLoopView *);
+NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *);
 bool nl_control_scalar_loop_exit(const NLScalarLoopView *,
                                  const NLCheckedFragment *, NLCheckedNodeId,
                                  size_t ordinal, NLControlExitKind);

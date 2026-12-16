@@ -2567,6 +2567,32 @@ include(tests/p1455/CMakeLists.txt)
         "${p2290_bound}")
     add_test(NAME p2290_integer_conversion_named_output.unit COMMAND p694_fault_test
         "${p2290_bound}" "${CMAKE_CURRENT_BINARY_DIR}/p2290-conversion-output.c")
+    add_executable(p2297_fragment tests/p2297/fragment.c)
+    target_link_libraries(p2297_fragment PRIVATE newlang_semantic newlang_parser)
+    set(p2297_header "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2297/entry-one.pank")
+    add_test(NAME p2297_loop_header_range.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2297/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p2297_fragment>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2297_loop_header_rollback.unit COMMAND p2119_owned rollback
+        "${p2297_header}")
+    add_test(NAME p2297_loop_header_named_output.unit COMMAND p694_fault_test
+        "${p2297_header}" "${CMAKE_CURRENT_BINARY_DIR}/p2297-loop-header-output.c")
+    set(p2297_second "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2297/entry-second.pank")
+    add_test(NAME p2297_loop_second_slot_rollback.unit COMMAND p2119_owned rollback
+        "${p2297_second}")
+    add_test(NAME p2297_loop_second_slot_named_output.unit COMMAND p694_fault_test
+        "${p2297_second}" "${CMAKE_CURRENT_BINARY_DIR}/p2297-second-slot-output.c")
+    set(p2297_required "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2297/required-lower.pank")
+    add_test(NAME p2297_loop_weakened_lower_rollback.unit COMMAND p2119_owned rollback
+        "${p2297_required}")
+    add_test(NAME p2297_loop_weakened_lower_named_output.unit COMMAND p694_fault_test
+        "${p2297_required}" "${CMAKE_CURRENT_BINARY_DIR}/p2297-weakened-lower-output.c")
+    set(p2297_candidates "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2297/exit-candidates.pank")
+    add_test(NAME p2297_loop_candidate_chain_rollback.unit COMMAND p2119_owned rollback
+        "${p2297_candidates}")
+    add_test(NAME p2297_loop_candidate_chain_named_output.unit COMMAND p694_fault_test
+        "${p2297_candidates}" "${CMAKE_CURRENT_BINARY_DIR}/p2297-candidate-chain-output.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

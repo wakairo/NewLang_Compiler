@@ -896,6 +896,11 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
+    const NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
+    if (status != NL_CHECK_OK) {
+        plan->range_oom |= status == NL_CHECK_OUT_OF_MEMORY;
+        return false;
+    }
     for (NLCheckedNodeId arg = node->first_argument; arg;
          arg = nl_checked_node_view(f, arg)->next_argument)
         if (!copy_call_expression(plan, frame, arg, depth + 1))
@@ -1096,9 +1101,18 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     plan->range_oom = true;
                     return false;
                 }
-                if (!nl_integer_range_fits(
-                        integer, op, nl_integer_value_range(integer, a, lhs),
-                        nl_integer_value_range(integer, b, rhs)))
+                lhs = nl_integer_value_range(integer, a, lhs);
+                rhs = nl_integer_value_range(integer, b, rhs);
+                if (integer->kind == NL_TYPE_USIZE && op == NL_INTEGER_SUB &&
+                    frame->loop && lhs.lower < rhs.upper) {
+                    /* Weaken the proved header bound to what this use needs,
+                     * keeping the same operand origin and lexical interval. */
+                    NLLoopLowerBound lower = frame->loop->lower;
+                    if (rhs.upper < lower.minimum)
+                        lower.minimum = (size_t)rhs.upper;
+                    nl_integer_loop_range(&lower, f, f->context, left, &lhs);
+                }
+                if (!nl_integer_range_fits(integer, op, lhs, rhs))
                     return false;
             } else {
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
