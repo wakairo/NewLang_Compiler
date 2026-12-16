@@ -3952,6 +3952,14 @@ static bool logical_right_not_evaluated(const Check *check)
     return false;
 }
 
+static bool usize_range_path(const Check *check)
+{
+    const LoopControl *loop = check->loop;
+    /* Iteration-local usize ranges require a representable entry frame.
+     * The dedicated current/stutter relations retain their own receipts. */
+    return !loop || (loop->header && !loop->parent && !check->allocated_slice);
+}
+
 static bool
 integer_precondition_on_path(Check *check, const NLIntegerType *type,
                              NLIntegerOp op, NLIntegerEvaluation status,
@@ -3966,6 +3974,8 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
     if (logical_right_not_evaluated(check))
         return true;
     if (nl_integer_bounded_arithmetic(op)) {
+        if (type->kind == NL_TYPE_USIZE && !usize_range_path(check))
+            return false;
         NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
         if (!integer_range_on_path(check, check->artifact, left, &lhs) ||
             !integer_range_on_path(check, check->artifact, right, &rhs))
@@ -4317,10 +4327,11 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                         "literal numerator and a typed literal divisor");
         return 0;
     }
-    const NLIntegerGuard *guard =
-        ordinary && check->in_function_body && !check->allocated_slice
-            ? excluding_guard(check, &b, 0)
-            : NULL;
+    const NLIntegerGuard *guard = ordinary && check->in_function_body &&
+                                          !check->allocated_slice &&
+                                          usize_range_path(check)
+                                      ? excluding_guard(check, &b, 0)
+                                      : NULL;
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
     if (!guard && !divisor.scalar_known) {
