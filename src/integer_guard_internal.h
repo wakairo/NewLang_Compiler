@@ -64,13 +64,20 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
 bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *, NLIntegerRange *);
-/* The conversion route is selected by an assertion or an evaluated logical
- * RHS. A null operand tests dispatch eligibility only. */
-bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *,
-                                   const NLCheckedFragment *,
-                                   const NLSemanticContext *,
-                                   const NLCheckedNodeView *);
-bool nl_integer_guard_logical_rhs(const NLIntegerGuard *);
+/* The retained short-circuit entry uses a checked lexical Copy. */
+static inline bool
+nl_integer_guard_lexical_copy(const NLCheckedNodeView *operand)
+{
+    return operand->kind == NL_CHECKED_IDENTIFIER &&
+           operand->value_use == NL_VALUE_COPIED;
+}
+
+/* Use assertions or a short-circuit edge with the qualified operand. */
+bool nl_integer_guard_narrowing_range(const NLIntegerGuard *,
+                                      const NLCheckedFragment *,
+                                      const NLSemanticContext *,
+                                      const NLCheckedNodeView *,
+                                      NLIntegerRange *);
 bool nl_integer_guard_unentered(const NLIntegerGuard *,
                                 const NLSemanticContext *);
 const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *,
@@ -86,7 +93,8 @@ bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedNodeView *, NLIntegerRange *);
 bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
-typedef bool (*NLIntegerRangeRefine)(void *, const NLCheckedNodeView *,
+typedef bool (*NLIntegerRangeRefine)(void *, const NLCheckedFragment *,
+                                     const NLCheckedNodeView *,
                                      NLIntegerRange *);
 /* Bounds for a checked value, using facts on the actual normal path and
  * representable Add/Sub/Mul results. False signals workspace OOM. */
@@ -100,9 +108,4 @@ bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
 NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *,
                                              NLCheckedNodeId,
                                              const NLCheckedFragment *body);
-bool nl_wider_unsigned_type(const NLSemanticContext *, NLTypeId);
-bool nl_proven_u8_narrowing(const NLCheckedFragment *,
-                            const NLSemanticContext *,
-                            const NLCheckedNodeView *);
-
 #endif

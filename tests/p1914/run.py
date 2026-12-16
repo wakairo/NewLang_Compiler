@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1882" / "run.py"))
 run, refusal = support["run"], support["refusal"]
+native_support = runpy.run_path(str(here.parent / "support" / "c17_native_observation.py"))
 obs = json.loads((here / "observations.json").read_text(encoding="utf-8"))
 
 
@@ -22,9 +23,32 @@ def expect(pattern, data):
 
 
 def guard_dataflow(raw, case):
-    helper = expect(rb"^static uint8_t (nl_fn_\d+)\(size_t (nl_local_\d+)\)\n"
+    helper = expect(rb"^static uint8_t (nl_fn_\d+)\((?:const )?size_t (nl_local_\d+)\)\n"
                     rb"\{\n((?:[^\n]*\n)*?)^\}", raw)
     callee, formal, body = helper.groups()
+    if b"nl_if_value_" in body:
+        guard = expect(rb"^    const _Bool (nl_binary_\d+) = " + formal +
+                       rb" < \(\(size_t\)UINTMAX_C\((\d+)\)\);$", body)
+        arms = expect(rb"^    if \(" + guard[1] +
+                      rb"\) \{\n((?:[^\n]*\n)*?)^    \} else \{\n"
+                      rb"        (nl_if_value_\d+_\d+) = (\d+);\n"
+                      rb"    \}\n    return \2;$", body)
+        assert int(guard[2]) == case["bound"] and int(arms[3]) == case["fallback"]
+        source = formal
+        if case.get("snapshot"):
+            snapshot = expect(rb"^        const size_t (nl_local_\d+) = " + formal +
+                              rb";$", arms[1])
+            source = snapshot[1]
+        expected = b"(uint8_t)" + source
+        values = re.findall(rb"^        const uint8_t (nl_local_\d+) = ([^;]+);$", arms[1], re.M)
+        assert len(values) == (0 if case.get("direct") else case["copies"] + 1)
+        for name, value in values:
+            assert value == expected
+            expected = name
+        if "true_result" in case:
+            expected = str(case["true_result"]).encode()
+        assert arms[1].endswith(b"        " + arms[2] + b" = " + expected + b";\n")
+        return callee
     guard = expect(rb"^    const size_t (nl_less_left_(\d+)) = " + formal +
                    rb";\n    const size_t (nl_less_right_\2) = "
                    rb"\(\(size_t\)UINTMAX_C\((\d+)\)\);$", body)
@@ -72,14 +96,16 @@ def observe(raw, case):
     if "bound" in case:
         callee = guard_dataflow(raw, case)
         call = expect(rb"^    const uint8_t (nl_call_\d+) = " + callee +
-                      rb"\((nl_local_\d+)\);$", caller)
-        seed = expect(rb"^    const size_t " + call[2] +
+                      rb"\((nl_(?:local_|actual_\d+_)\d+)\);$", caller)
+        actual = native_support["call_operand"](caller[:call.start()].decode(),
+                                               call[2].decode()).encode()
+        seed = expect(rb"^    const size_t " + actual +
                       rb" = \(\(size_t\)UINTMAX_C\((\d+)\)\);$", caller)
         stored = expect(rb"^    const uint8_t (nl_local_\d+) = " + call[1] + rb";$", caller)
         copied = expect(rb"^    const uint8_t (nl_local_\d+) = " + stored[1] + rb";$", caller)
         assert int(seed[1]) == case["seed"]
         assert seed.end() < call.start() < stored.start() < copied.start()
-        caller = (caller[:seed.start()] + b"    const size_t " + call[2] +
+        caller = (caller[:seed.start()] + b"    const size_t " + actual +
                   b" = test_input;" + caller[seed.end():])
         symbols.append(copied[1])
     if "codec" in case:
@@ -135,7 +161,8 @@ def positive(root, compiler, cc, source, case):
             expected = []
             if value is not None:
                 arguments.append(value)
-                expected.append(value if value < case["bound"] else case["fallback"])
+                expected.append(case.get("true_result", value) if value < case["bound"]
+                                else case["fallback"])
             if "codec" in case:
                 expected.append(case["codec"])
             status = run(root, f"{instrumented.name}.{value}.run", arguments, 0)

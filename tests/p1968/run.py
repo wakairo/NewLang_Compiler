@@ -64,7 +64,7 @@ def main(compiler):
     precision = (
         b"u8(impressions)",
         "error(precision)[NUMERIC-CONVERSION-PRECISION]: "
-        "narrowing needs the same current formal on its proven true edge",
+        "evaluated integer is not proved to fit the destination type",
         False,
     )
     cases = (

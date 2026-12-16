@@ -10,7 +10,8 @@ from tempfile import TemporaryDirectory
 
 here = Path(__file__).resolve().parent
 support = runpy.run_path(str(here.parent / "p1882" / "run.py"))
-run, refusal, state = (support[name] for name in ("run", "refusal", "state"))
+run, refusal = (support[name] for name in ("run", "refusal"))
+call_operand = runpy.run_path(str(here.parent / "support/c17_native_observation.py"))["call_operand"]
 
 HEADER = b"""#include <errno.h>
 #include <inttypes.h>
@@ -52,48 +53,61 @@ def entry_block(raw):
                  rb"\(void\)\n\{\n((?:[^\n]*\n)*?)^\}", raw)
 
 
-def widening_path(raw, entry, seed, priority, named_tail):
-    helper = match(rb"^static size_t (nl_fn_\d+)\(uint8_t (nl_local_\d+)\)\n\{\n"
+def widening_path(raw, entry, seed, priority, named_tail, different_formal):
+    helper = match(rb"^static size_t (nl_fn_\d+)\((?:const )?uint8_t (nl_local_\d+)\)\n\{\n"
                    rb"((?:[^\n]*\n)*?)^\}", raw)
     body = helper[3]
+    widened_source = helper[2]
+    if different_formal == "unused":
+        match(rb"^    const size_t nl_local_\d+ = \(size_t\)" + helper[2] + rb";$", body)
+        match(rb"^    return \(\(size_t\)UINTMAX_C\(0\)\);$", body)
+    elif different_formal:
+        other = match(rb"^    const uint8_t (nl_local_\d+) = 1;$", body)
+        widened_source = other[1]
     if named_tail:
-        saved = match(rb"^    const size_t (nl_local_\d+) = \(size_t\)" + helper[2] + rb";$", body)
+        saved = match(rb"^    const size_t (nl_local_\d+) = \(size_t\)" + widened_source + rb";$", body)
         result = match(rb"^    return " + saved[1] + rb";$", body)
         assert saved.end() < result.start()
-    else:
-        match(rb"^    return \(size_t\)" + helper[2] + rb";$", body)
+    elif different_formal != "unused":
+        match(rb"^    return \(size_t\)" + widened_source + rb";$", body)
 
     call = match(rb"^    const size_t (nl_call_\d+) = " + helper[1] +
-                 rb"\((nl_local_\d+)\);$", entry)
-    actual = match(rb"^    const uint8_t " + call[2] + rb" = (nl_call_\d+|255);$", entry)
+                 rb"\((nl_(?:actual_\d+_|local_)\d+)\);$", entry)
+    actual_symbol = call_operand(entry[:call.start()].decode(), call[2].decode()).encode()
+    actual = match(rb"^    const uint8_t " + actual_symbol + rb" = (nl_call_\d+|255);$", entry)
     bound = match(rb"^    const size_t (nl_local_\d+) = " + call[1] + rb";$", entry)
     assert actual.end() < call.start() < bound.start()
     if seed is None:
         assert actual[1] == b"255"
     else:
         producer = match(rb"^    const uint8_t " + actual[1] +
-                         rb" = nl_fn_\d+\((nl_local_\d+)\);$", entry)
-        seed_binding = match(rb"^    const size_t " + producer[1] +
+                         rb" = nl_fn_\d+\((nl_(?:actual_\d+_|local_)\d+)\);$", entry)
+        supplied = call_operand(entry[:producer.start()].decode(), producer[1].decode()).encode()
+        seed_binding = match(rb"^    const size_t " + supplied +
                              rb" = \(\(size_t\)UINTMAX_C\((\d+)\)\);$", entry)
         assert int(seed_binding[1]) == seed and seed_binding.end() < producer.start() < actual.start()
     if priority:
-        consumer = match(rb"^    const uint8_t (nl_call_\d+) = nl_fn_\d+\(" +
-                         bound[1] + rb"\);$", entry)
+        consumers = re.finditer(rb"^    const uint8_t (nl_call_\d+) = nl_fn_\d+\((nl_(?:actual_\d+_|local_)\d+)\);$", entry, re.M)
+        [consumer] = [use for use in consumers if call_operand(
+                        entry[:use.start()].decode(), use[2].decode()).encode() == bound[1]]
         saved = match(rb"^    const uint8_t (nl_local_\d+) = " + consumer[1] + rb";$", entry)
         observed = match(rb"^    const uint8_t (nl_local_\d+) = " + saved[1] + rb";$", entry)
         assert bound.end() < consumer.start() < saved.start() < observed.start()
     else:
         observed = match(rb"^    const size_t (nl_local_\d+) = " + bound[1] + rb";$", entry)
         assert bound.end() < observed.start()
-    return helper[1], (call[2], bound[1], observed[1])
+    return helper[1], (actual_symbol, bound[1], observed[1])
 
 
-def observe(raw, seed, widening, priority, named_tail):
+def observe(raw, seed, widening, priority, named_tail, different_formal):
     block = entry_block(raw)
     entry = block[1]
     if widening:
-        helper, observed = widening_path(raw, entry, seed, priority, named_tail)
+        helper, observed = widening_path(raw, entry, seed, priority, named_tail, different_formal)
         exhaustive = ALL_OCTETS.replace(b"WIDENING_FUNCTION", helper)
+        if different_formal:
+            answer = b"0" if different_formal == "unused" else b"1"
+            exhaustive = exhaustive.replace(b" != i)", b" != " + answer + b")")
     else:
         bindings = re.findall(rb"^    (?:const )?size_t (nl_local_\d+) = .+;$", entry, re.M)
         assert bindings
@@ -118,7 +132,8 @@ def observe(raw, seed, widening, priority, named_tail):
     return text + driver + exhaustive + (DYNAMIC_INPUT if seed is not None else b"") + b"    return compiled_main();\n}\n"
 
 
-def positive(root, compiler, cc, name, seed, widening=False, priority=False, named_tail=False):
+def positive(root, compiler, cc, name, seed, widening=False, priority=False, named_tail=False,
+             different_formal=False):
     source = here / "source" / f"{name}.nl"
     result = run(root, "check", [compiler, "--check", source], 0)
     assert not result.stdout and not result.stderr
@@ -131,7 +146,7 @@ def positive(root, compiler, cc, name, seed, widening=False, priority=False, nam
     if widening:
         assert b"_Static_assert(UINT8_MAX == 255" in data
     watched = root / "observed.c"
-    watched.write_bytes(observe(data, seed, widening, priority, named_tail))
+    watched.write_bytes(observe(data, seed, widening, priority, named_tail, different_formal))
     values = (0, 1, 63, 64, 65, 127, 128, 255, maximum) if seed is not None else (None,)
     for opt in ("-O0", "-O2"):
         flags = [cc, "-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", opt]
@@ -147,31 +162,14 @@ def positive(root, compiler, cc, name, seed, widening=False, priority=False, nam
             octet = 255 if value is None or value >= 64 else 0
             if widening:
                 observed = (7 if octet < 128 else 9) if priority else octet
-                expected = (octet, octet, observed)
+                actual = 0 if different_formal == "unused" else 1
+                expected = (octet, actual, actual) if different_formal else (octet, octet, observed)
             else:
                 expected = (64 if seed is None else octet,)
             result = run(root, f"{driver.name}.{value}.run",
                          [driver, "source" if value is None else str(value)], 0)
             assert result.stdout == (",".join(map(str, expected)) + "\n").encode() and not result.stderr
     print(name, len(values), "caller inputs at O0/O2", "and all 256 helper octets" if widening else "")
-
-
-def unsupported(root, compiler, source):
-    result = run(root, "check", [compiler, "--check", source], 0)
-    assert not result.stdout and not result.stderr
-    output = root / "out.c"
-    sentinel = b"/* original C17 output */\n"
-    output.write_bytes(sentinel)
-    before = state(output)
-    command = [compiler, "--emit-c17-to", output, source]
-    result = run(root, "existing", command, 4)
-    assert b"[V1-BACKEND-UNSUPPORTED]" in result.stderr and not result.stdout
-    assert output.read_bytes() == sentinel and state(output) == before
-    output.unlink()
-    result = run(root, "absent", command, 4)
-    assert b"[V1-BACKEND-UNSUPPORTED]" in result.stderr and not result.stdout
-    assert not output.exists()
-    print(source.stem, "existing CHECK success, C17 refusal and preserved output")
 
 
 def main():
@@ -192,6 +190,7 @@ def main():
             ("runtime-named-tail", (0, True, False, True)),
             ("priority-low", (0, True, True)),
             ("priority-high", (64, True, True)),
+            ("different-formal", (None, True, False, False, True)),
         ):
             case = root / name
             case.mkdir()
@@ -200,14 +199,14 @@ def main():
             ("wrong-actual", "P3-TYPE-MISMATCH"),
             ("nominal-reject", "NUMERIC-CONVERSION-TYPE"),
             ("unguarded-narrow", "NUMERIC-CONVERSION-PRECISION"),
-            ("different-formal", "NUMERIC-CONVERSION-PRECISION"),
         ):
             case = root / name
             case.mkdir()
             refusal(case, compiler, here / "source" / f"{name}.nl", diagnostic)
         case = root / "unused-conversion"
         case.mkdir()
-        unsupported(case, compiler, here / "source/unused-conversion.nl")
+        positive(case, compiler, cc, "unused-conversion", None, True,
+                 different_formal="unused")
 
 
 if __name__ == "__main__":

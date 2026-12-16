@@ -1679,6 +1679,17 @@ static bool gate_numeric_conversion_in(const NLCheckedFragment *f,
                (!byte_formal && !record &&
                 !nl_numeric_runtime_widening(source.kind, target.kind))))
         return false;
+    if (nl_ordinary_integer_conversion(f, c, v)) {
+        /* The selected consumer admits a materialized input. The cast
+         * itself must also satisfy the common conversion verifier. */
+        const NLCheckStatus status = nl_integer_conversion_validate(f, id, f);
+        if (status != NL_CHECK_OK) {
+            if (status == NL_CHECK_OUT_OF_MEMORY ||
+                status == NL_CHECK_RESOURCE_LIMIT)
+                p->copy_body_status = status;
+            return false;
+        }
+    }
     p->uses_usize |=
         source.kind == NL_TYPE_USIZE || target.kind == NL_TYPE_USIZE;
     p->uses_uintptr |=
@@ -2780,6 +2791,18 @@ static bool widening_call(const NLCheckedFragment *f, NLCheckedNodeId id,
     if (!widening_copy_initializer(f, call->first_argument, p->u8) ||
         !nl_pure_widening_body_at(body, formal, c))
         return false;
+    for (NLCheckedNodeId i = 1; i <= body->count; ++i) {
+        if (body->nodes[i - 1].kind != NL_CHECKED_NUMERIC_CONVERSION)
+            continue;
+        const NLCheckStatus status =
+            nl_integer_conversion_validate(body, i, body);
+        if (status != NL_CHECK_OK) {
+            if (status == NL_CHECK_OUT_OF_MEMORY ||
+                status == NL_CHECK_RESOURCE_LIMIT)
+                p->copy_body_status = status;
+            return false;
+        }
+    }
     V0Function *prior = v0_find_function(p, call->function);
     if (prior)
         return prior->result == quantity && !prior->quantity_parameter;
@@ -2842,9 +2865,15 @@ static bool v1_scalar_unit_statement(const NLCheckedFragment *f,
 static bool widening_if_copy_of(const NLCheckedFragment *f, NLCheckedNodeId id,
                                 NLCheckedNodeId choice, NLTypeId u8)
 {
-    while ((id = widening_copy_initializer(f, id, u8)) != 0)
+    while (id) {
+        const NLCheckedNodeView *use = nl_checked_node_view(f, id);
+        id = widening_copy_initializer(f, id, u8);
+        const NLCheckedNodeView *origin = nl_checked_node_view(f, id);
+        if (!origin || use->copied_from != origin->results[0].value)
+            return false;
         if (id == choice)
             return true;
+    }
     return false;
 }
 
@@ -6390,6 +6419,90 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
 
 #include "c17_copy_call_internal.h"
 
+/* The comparison consumer owns the selected scalar prefix and any suffix.
+ * Find the inputs from the checked graph before choosing that consumer. A
+ * failed consumer plan must never fall through to an ordinary Copy plan. */
+static bool scalar_comparison_input(const NLCheckedFragment *f,
+                                    NLCheckedNodeId id, NLTypeId usize,
+                                    NLTypeId u8, bool selected)
+{
+    const NLCheckedNodeId origin = v1_named_copy_source(f, id, usize);
+    const NLCheckedNodeView *node = nl_checked_node_view(f, origin);
+    if (!node || node->type != usize)
+        return false;
+    if (node->kind == NL_CHECKED_REGISTERED_CALL) {
+        const NLCheckedFragment *body = nl_checked_call_body(f, origin);
+        const NLCheckedNodeView *input = nl_checked_node_view(
+            f, v1_named_copy_source(f, node->first_argument, u8));
+        if (!body || node->argument_count != 1 || !input || input->type != u8 ||
+            (input->kind != NL_CHECKED_REGISTERED_CALL &&
+             input->kind != NL_CHECKED_U8_LITERAL))
+            return false;
+        for (size_t i = 0; i < body->count; ++i)
+            if (body->nodes[i].kind == NL_CHECKED_NUMERIC_CONVERSION &&
+                body->nodes[i].type == usize)
+                return true;
+    }
+    if (node->kind != NL_CHECKED_NUMERIC_CONVERSION)
+        return false;
+    const NLCheckedNodeView *arg =
+        nl_checked_node_view(f, node->first_argument);
+    const NLCheckedNodeView *input = nl_checked_node_view(
+        f, v1_named_copy_source(f, node->first_argument, u8));
+    return arg && arg->type == u8 && input &&
+           (input->kind == NL_CHECKED_REGISTERED_CALL ||
+            (selected && input->kind == NL_CHECKED_U8_LITERAL));
+}
+
+static bool scalar_quantity_comparison(const NLCheckedFragment *f,
+                                       const NLCheckedNodeView *test,
+                                       NLTypeId usize)
+{
+    if (!test)
+        return false;
+    if (nl_checked_usize_comparison_kind(test->kind))
+        return true;
+    if (test->kind != NL_CHECKED_INTEGER_BINARY ||
+        !nl_integer_comparison(nl_integer_read_op(f->source, test->name)))
+        return false;
+    const NLCheckedNodeView *left =
+        nl_checked_node_view(f, test->first_argument);
+    const NLCheckedNodeView *right =
+        left ? nl_checked_node_view(f, left->next_argument) : NULL;
+    return right && left->type == usize && right->type == usize;
+}
+
+static bool retained_scalar_comparison(const NLCheckedFragment *f,
+                                       const V0Program *p)
+{
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
+    if (!usize || !p->u8 || !ordinary_scalar_entry(f, p))
+        return false;
+    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
+        const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+        const bool selected = node->kind == NL_CHECKED_IF &&
+                              (node->type == p->u8 || node->type == usize);
+        const NLCheckedNodeView *test =
+            selected
+                ? nl_checked_node_view(
+                      f, v1_named_copy_source(f, node->initializer, boolean))
+                : node;
+        if (!scalar_quantity_comparison(f, test, usize) ||
+            !bool_root_value(f, id))
+            continue;
+        const NLCheckedNodeView *left =
+            nl_checked_node_view(f, test->first_argument);
+        if (left && (scalar_comparison_input(f, test->first_argument, usize,
+                                             p->u8, selected) ||
+                     scalar_comparison_input(f, left->next_argument, usize,
+                                             p->u8, selected)))
+            return true;
+    }
+    return false;
+}
+
 #include "c17_guarded_usize_internal.h"
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -6649,6 +6762,20 @@ static int compile_v0_to(const char *path, bool check_only,
         }
         if (profile_status != NL_CHECK_OK)
             goto invalid_evidence;
+        if (!profile.dedicated && !profile.product_value &&
+            !profile.result_value && !needs_copy_emitter &&
+            retained_scalar_comparison(body, &program)) {
+            if (v0_validate_call(entry, root, &program))
+                goto emit;
+            if (program.copy_body_status == NL_CHECK_OUT_OF_MEMORY ||
+                program.copy_body_status == NL_CHECK_RESOURCE_LIMIT) {
+                result =
+                    report_error("COPY-BODY-C-RESOURCE",
+                                 "scalar consumer validation failed", path, 1);
+                goto cleanup;
+            }
+            goto copy_call;
+        }
         const bool ordinary_control = nl_control_profile_needs_world(profile);
         const bool ordinary_values =
             !profile.dedicated && !profile.selection &&

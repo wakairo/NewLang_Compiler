@@ -243,7 +243,6 @@ typedef enum {
     FIND_COMPARISON,
     EXCLUDE_VALUE,
     INTEGER_RANGE,
-    U8_NARROWING,
     UNENTERED
 } GuardQuestion;
 typedef struct PredicateMemo PredicateMemo;
@@ -254,6 +253,7 @@ typedef struct {
     const NLCheckedNodeView *operand;
     GuardQuestion question;
     size_t bound;
+    bool narrowing_entry;
     PredicateMemo *memo;
 } GuardQuery;
 
@@ -414,22 +414,6 @@ static NLIntegerRange comparison_range(NLScalarComparison relation,
     }
 }
 
-static bool conversion_upper_bound(NLScalarComparison relation, uint64_t value,
-                                   uint64_t limit, uint64_t mask)
-{
-    switch (relation) {
-    case NL_COMPARE_LESS:
-        return !value || value - 1 <= limit;
-    case NL_COMPARE_LESS_EQUAL:
-    case NL_COMPARE_EQUAL:
-        return value <= limit;
-    case NL_COMPARE_UNEQUAL:
-        return value == mask && mask - 1 <= limit;
-    default:
-        return limit == mask;
-    }
-}
-
 static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
                                      const NLSemanticContext *world,
                                      NLCheckedNodeId condition, size_t arm,
@@ -492,9 +476,7 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
     const NLIntegerType *integer = nl_integer_kind(t.kind);
     if (!nl_integer_representation(integer) ||
         (integer->family == NL_INTEGER_MODULAR && op != NL_COMPARE_EQUAL &&
-         op != NL_COMPARE_UNEQUAL) ||
-        (query->question == U8_NARROWING &&
-         (integer->family != NL_INTEGER_UNSIGNED || integer->bits <= 8)))
+         op != NL_COMPARE_UNEQUAL))
         return no_fact;
     const NLCheckedNodeView *nodes[] = {operands.left, operands.right};
     NLSemanticValueView values[2], result;
@@ -536,13 +518,9 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             continue;
         }
         const uint64_t limit = query->bound ^ sign;
-        if (query->question == EXCLUDE_VALUE) {
-            if (!nl_comparison_truth(relation, limit, bound.scalar_value))
-                return proved;
-        } else if (conversion_upper_bound(relation, bound.scalar_value, limit,
-                                          mask)) {
+        if (query->question == EXCLUDE_VALUE &&
+            !nl_comparison_truth(relation, limit, bound.scalar_value))
             return proved;
-        }
     }
     return answer;
 }
@@ -600,7 +578,9 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
     if (!assertion) {
         const size_t stop =
             nl_logical_decisive_arm(owner->source, choice->name);
-        if (query->question == U8_NARROWING && (stop >= 2 || arm != 1 - stop))
+        const bool enters_right = stop < 2 && arm != stop;
+        if (query->narrowing_entry &&
+            (!enters_right || !nl_integer_guard_lexical_copy(query->operand)))
             return no_fact;
         const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
         const NLCheckedNodeView *left =
@@ -608,7 +588,7 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
         NLSemanticValueView v;
         /* The RHS of a short circuit can have no execution on this edge.
          * Its static type and scope checks still run. */
-        if (stop < 2 && arm == 1 - stop && left && left->type == boolean &&
+        if (enters_right && left && left->type == boolean &&
             left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
             v.scalar_known && v.scalar_value == (stop == 0))
@@ -799,10 +779,11 @@ static bool finish_range_query(PredicateMemo *memo, GuardAnswer answer,
     return true;
 }
 
-bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
-                            const NLSemanticContext *c,
-                            const NLCheckedNodeView *operand,
-                            NLIntegerRange *current)
+static bool integer_guard_range(const NLIntegerGuard *g,
+                                const NLCheckedFragment *f,
+                                const NLSemanticContext *c,
+                                const NLCheckedNodeView *operand,
+                                bool narrowing_entry, NLIntegerRange *current)
 {
     if (!operand)
         return true;
@@ -811,32 +792,28 @@ bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
                               .world = c,
                               .operand = operand,
                               .question = INTEGER_RANGE,
+                              .narrowing_entry = narrowing_entry,
                               .memo = &memo};
     const GuardAnswer answer =
         guard_answers(g->owner, c, g->site, g->arm, &query, 0);
     return finish_range_query(&memo, answer, current);
 }
 
-bool nl_integer_guard_u8_narrowing(const NLIntegerGuard *g,
-                                   const NLCheckedFragment *f,
-                                   const NLSemanticContext *c,
-                                   const NLCheckedNodeView *operand)
+bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
+                            const NLSemanticContext *c,
+                            const NLCheckedNodeView *operand,
+                            NLIntegerRange *current)
 {
-    const GuardQuery query = {.fragment = f,
-                              .world = c,
-                              .operand = operand,
-                              .question = U8_NARROWING,
-                              .bound = UINT8_MAX};
-    return guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
+    return integer_guard_range(g, f, c, operand, false, current);
 }
 
-bool nl_integer_guard_logical_rhs(const NLIntegerGuard *g)
+bool nl_integer_guard_narrowing_range(const NLIntegerGuard *g,
+                                      const NLCheckedFragment *f,
+                                      const NLSemanticContext *c,
+                                      const NLCheckedNodeView *operand,
+                                      NLIntegerRange *current)
 {
-    const NLCheckedNodeView *n = nl_checked_node_view(g->owner, g->site);
-    if (!n || n->kind != NL_CHECKED_IF || g->continuation_block)
-        return false;
-    const size_t stop = nl_logical_decisive_arm(g->owner->source, n->name);
-    return stop < 2 && g->arm == 1 - stop;
+    return integer_guard_range(g, f, c, operand, true, current);
 }
 
 bool nl_integer_guard_unentered(const NLIntegerGuard *g,
@@ -995,21 +972,30 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *f, NLCheckedNodeId id,
     return operand && prior_guard(f, id, body, &query).proved;
 }
 
-bool nl_integer_replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
-                             const NLCheckedFragment *body,
-                             const NLCheckedNodeView *operand,
-                             NLIntegerRange *current)
+static bool replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
+                         const NLCheckedFragment *body,
+                         const NLCheckedFragment *operand_owner,
+                         const NLCheckedNodeView *operand,
+                         NLIntegerRange *current)
 {
     if (!operand)
         return true;
     PredicateMemo memo = {0};
-    const GuardQuery query = {.fragment = f,
+    const GuardQuery query = {.fragment = operand_owner,
                               .world = f->context,
                               .operand = operand,
                               .question = INTEGER_RANGE,
                               .memo = &memo};
     const GuardAnswer answer = prior_guard(f, id, body, &query);
     return finish_range_query(&memo, answer, current);
+}
+
+bool nl_integer_replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
+                             const NLCheckedFragment *body,
+                             const NLCheckedNodeView *operand,
+                             NLIntegerRange *current)
+{
+    return replay_range(f, id, body, f, operand, current);
 }
 
 bool nl_integer_replay_unentered(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -1037,40 +1023,149 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
     return NL_INTEGER_INVALID;
 }
 
-static bool expression_range(const NLCheckedFragment *f,
-                             const NLSemanticContext *world, NLCheckedNodeId id,
-                             NLTypeId type_id, const NLIntegerType *type,
-                             NLIntegerRangeRefine refine, void *path,
-                             size_t depth, NLIntegerRange *range)
+static bool range_literal(const NLCheckedNodeView *node,
+                          const NLIntegerType *type)
+{
+    switch (node->kind) {
+    case NL_CHECKED_U8_LITERAL:
+        return type->kind == NL_TYPE_U8;
+    case NL_CHECKED_U16_LITERAL:
+        return type->kind == NL_TYPE_U16;
+    case NL_CHECKED_USIZE_LITERAL:
+        return type->kind == NL_TYPE_USIZE;
+    case NL_CHECKED_INTEGER_LITERAL:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Follow the exact evaluated package to a lexical producer that can supply
+ * bounds without treating a specialized parameter or a field as constant. */
+static NLCheckedNodeId range_copy_origin(const NLCheckedFragment **owner,
+                                         const NLSemanticContext *world,
+                                         NLCheckedNodeId use,
+                                         const NLCheckedNodeView *copy,
+                                         const NLIntegerType *type)
+{
+    if (copy->kind != NL_CHECKED_IDENTIFIER ||
+        copy->value_use != NL_VALUE_COPIED)
+        return 0;
+    const NLCheckedFragment *origin = *owner;
+    const NLValueId value =
+        copy_origin(&origin, world, copy->results[0].value, copy->type);
+    if (!value)
+        return 0;
+    const size_t limit = origin == *owner ? use - 1 : origin->count;
+    for (NLCheckedNodeId id = 1; id <= limit; ++id) {
+        const NLCheckedNodeView *n = nl_checked_node_view(origin, id);
+        if (n->type == copy->type && n->result_count == 1 &&
+            n->results[0].type == copy->type && n->results[0].value == value &&
+            (range_literal(n, type) ||
+             range_operation(origin, n, type) != NL_INTEGER_INVALID)) {
+            *owner = origin;
+            return id;
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    const NLSemanticContext *world;
+    NLTypeId type_id;
+    const NLIntegerType *type;
+    NLIntegerRangeRefine refine;
+    void *path;
+    PredicateMemo producers;
+} ExpressionRangeWalk;
+
+static bool expression_range(ExpressionRangeWalk *, const NLCheckedFragment *,
+                             NLCheckedNodeId, size_t, bool, NLIntegerRange *);
+
+static bool intersect_copy_producer(ExpressionRangeWalk *walk,
+                                    const NLCheckedFragment *f,
+                                    NLCheckedNodeId id,
+                                    const NLCheckedNodeView *node, size_t depth,
+                                    bool specialize, NLIntegerRange *range)
+{
+    const NLCheckedNodeId producer =
+        range_copy_origin(&f, walk->world, id, node, walk->type);
+    if (!producer)
+        return true;
+    /* Several Copies can refer to the same evaluated producer. One query
+     * uses a single receiving world and path. Depth also affects the bound. */
+    const PredicateKey key = {.owner = f,
+                              .world = walk->world,
+                              .node = producer,
+                              .arm = specialize,
+                              .depth = depth};
+    PredicateMemo *memo = &walk->producers;
+    if (memo->capacity) {
+        const PredicateEntry *known =
+            predicate_slot(memo->entries, memo->capacity, key);
+        if (known->key.owner) {
+            *range =
+                nl_integer_range_intersect(*range, known->value.answer.range);
+            return true;
+        }
+    }
+    NLIntegerRange derived = nl_integer_type_range(walk->type);
+    if (!expression_range(walk, f, producer, depth, specialize, &derived) ||
+        !remember_predicate(memo,
+                            (PredicateEntry){key, {.answer = {true, derived}}}))
+        return false;
+    *range = nl_integer_range_intersect(*range, derived);
+    return true;
+}
+
+static bool expression_range(ExpressionRangeWalk *walk,
+                             const NLCheckedFragment *f, NLCheckedNodeId id,
+                             size_t depth, bool specialize,
+                             NLIntegerRange *range)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     NLSemanticValueView value;
-    if (!node || node->type != type_id || node->result_count != 1 ||
-        node->results[0].type != type_id ||
-        !nl_guard_scalar_value(world, node->results[0].value, type_id,
-                               &value) ||
-        !nl_integer_operand_bits_fit(type, value))
+    if (!node || node->type != walk->type_id || node->result_count != 1 ||
+        node->results[0].type != walk->type_id ||
+        !nl_guard_scalar_value(walk->world, node->results[0].value,
+                               walk->type_id, &value) ||
+        !nl_integer_operand_bits_fit(walk->type, value))
         return true;
-    if (!refine(path, node, range))
+    if (!walk->refine(walk->path, f, node, range))
         return false;
-    const NLIntegerOp op = range_operation(f, node, type);
+    /* A particular call can take an earlier Return. If its exact result
+     * contradicts a nonempty continuing range for this same value, derive
+     * any missing bounds from the continuing facts and source literals.
+     * Its specialized operands do not describe this edge. */
+    const uint64_t ordered = value.scalar_value ^ nl_integer_sign(walk->type);
+    if (value.scalar_known && !nl_integer_range_empty(*range) &&
+        (ordered < range->lower || ordered > range->upper))
+        specialize = false;
+    if (depth < NL_SEMANTIC_MAX_DEPTH && !nl_integer_range_empty(*range) &&
+        !intersect_copy_producer(walk, f, id, node, depth + 1, specialize,
+                                 range))
+        return false;
+    const NLIntegerOp op = range_operation(f, node, walk->type);
     NLCheckedUsizeOperands operands;
     if (op != NL_INTEGER_INVALID && depth < NL_SEMANTIC_MAX_DEPTH &&
         !nl_integer_range_empty(*range) &&
-        nl_checked_usize_operands(f, id, node, type_id, &operands)) {
-        NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs, calculated;
-        if (!expression_range(f, world, node->first_argument, type_id, type,
-                              refine, path, depth + 1, &lhs) ||
-            !expression_range(f, world, operands.left->next_argument, type_id,
-                              type, refine, path, depth + 1, &rhs))
+        nl_checked_usize_operands(f, id, node, walk->type_id, &operands)) {
+        NLIntegerRange lhs = nl_integer_type_range(walk->type), rhs = lhs,
+                       derived;
+        if (!expression_range(walk, f, node->first_argument, depth + 1,
+                              specialize, &lhs) ||
+            !expression_range(walk, f, operands.left->next_argument, depth + 1,
+                              specialize, &rhs))
             return false;
-        if (nl_integer_range_result(type, op, lhs, rhs, &calculated))
-            *range = nl_integer_range_intersect(*range, calculated);
+        if (nl_integer_range_result(walk->type, op, lhs, rhs, &derived))
+            *range = nl_integer_range_intersect(*range, derived);
     }
-    /* An actual can make the arithmetic exact during call replay even when
-     * that actual takes a Return before the conversion. Derive the normal
-     * operand bounds first, then use the exact result if it lies in them. */
-    *range = nl_integer_value_range(type, value, *range);
+    if (specialize ||
+        (range_literal(node, walk->type) && value.scalar_known &&
+         node->has_scalar_result && node->scalar_result.type == node->type &&
+         node->scalar_result.known &&
+         node->scalar_result.value == value.scalar_value))
+        *range = nl_integer_value_range(walk->type, value, *range);
     return true;
 }
 
@@ -1081,8 +1176,16 @@ bool nl_integer_expression_range(const NLCheckedFragment *f,
                                  NLIntegerRange *range)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    return !node || expression_range(f, world, id, node->type, type, refine,
-                                     path, 0, range);
+    if (!node)
+        return true;
+    ExpressionRangeWalk walk = {.world = world,
+                                .type_id = node->type,
+                                .type = type,
+                                .refine = refine,
+                                .path = path};
+    const bool success = expression_range(&walk, f, id, 0, true, range);
+    free(walk.producers.entries);
+    return success;
 }
 
 static const NLIntegerType *conversion_type(const NLSemanticContext *c,
@@ -1103,7 +1206,8 @@ bool nl_ordinary_integer_conversion(const NLCheckedFragment *f,
     const NLCheckedNodeView *arg =
         nl_checked_node_view(f, node->first_argument);
     const NLIntegerType *target = conversion_type(c, node->type);
-    return arg && conversion_type(c, arg->type) && target &&
+    return arg && arg->type != node->type && conversion_type(c, arg->type) &&
+           target &&
            (node->name.start_byte == node->name.end_byte ||
             nl_integer_type_name(f->source, node->name) == target);
 }
@@ -1114,12 +1218,13 @@ typedef struct {
 } ConversionReplay;
 
 static bool conversion_replay_range(void *context,
+                                    const NLCheckedFragment *operand_owner,
                                     const NLCheckedNodeView *operand,
                                     NLIntegerRange *range)
 {
     const ConversionReplay *path = context;
-    return nl_integer_replay_range(path->fragment, path->site, path->body,
-                                   operand, range);
+    return replay_range(path->fragment, path->site, path->body, operand_owner,
+                        operand, range);
 }
 
 NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
@@ -1170,32 +1275,4 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
                    nl_integer_replay_unentered(f, id, body)
                ? NL_CHECK_OK
                : invalid;
-}
-
-bool nl_wider_unsigned_type(const NLSemanticContext *c, NLTypeId type)
-{
-    NLSemanticTypeView view;
-    const NLIntegerType *integer = nl_semantic_type_view(c, type, &view)
-                                       ? nl_integer_kind(view.kind)
-                                       : NULL;
-    return nl_integer_representation(integer) &&
-           integer->family == NL_INTEGER_UNSIGNED && integer->bits > 8;
-}
-
-bool nl_proven_u8_narrowing(const NLCheckedFragment *f,
-                            const NLSemanticContext *c,
-                            const NLCheckedNodeView *node)
-{
-    NLSourceView name;
-    if (node->kind != NL_CHECKED_NUMERIC_CONVERSION ||
-        node->type != nl_semantic_core_type(c, NL_TYPE_U8) ||
-        !nl_source_view(f->source, node->name, &name) || name.length != 2 ||
-        memcmp(name.bytes, "u8", 2))
-        return false;
-    const NLCheckedNodeView *arg =
-        nl_checked_node_view(f, node->first_argument);
-    return node->argument_count == 1 && arg &&
-           arg->kind == NL_CHECKED_IDENTIFIER && !arg->next_argument &&
-           arg->value_use == NL_VALUE_COPIED &&
-           nl_wider_unsigned_type(c, arg->type);
 }

@@ -37,18 +37,23 @@ def success(raw, label, *command):
     return p.stdout
 
 
-def check_refusal(raw, compiler, source, diagnostic):
+def check_refusal(raw, compiler, source, diagnostic, *, check_status=3):
     existing = raw / "existing.c"
     absent = raw / "absent.c"
     sentinel = b"complete prior C output\x00\xff\n"
+    emit_status = 4 if check_status == 0 else check_status
     existing.write_bytes(sentinel)
     start = existing.stat()
     for label, args in (("check", ("--check",)), ("emit", ()),
                         ("named", ("--emit-c17-to", existing)),
                         ("absent", ("--emit-c17-to", absent))):
         p = run(raw, label, compiler, *args, source)
-        assert p.returncode == 3 and not p.stdout, p
-        assert b"[" + diagnostic + b"]" in p.stderr, p
+        status = check_status if label == "check" else emit_status
+        assert p.returncode == status and not p.stdout, p
+        if status:
+            assert b"[" + diagnostic + b"]" in p.stderr, p
+        else:
+            assert not p.stderr, p
     end = existing.stat()
     assert (start.st_ino, start.st_mtime_ns, start.st_ctime_ns) == (
         end.st_ino, end.st_mtime_ns, end.st_ctime_ns)

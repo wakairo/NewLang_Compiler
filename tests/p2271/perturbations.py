@@ -244,7 +244,7 @@ fn main() -> unit {{
     yield "or-conversion-42", convert(">", "||", 42), 1
     yield "or-conversion-skip", convert(">", "||", 256), 1
     yield ("or-conversion-wrong-edge", convert("<=", "||", 256),
-           "NUMERIC-CONVERSION-PRECISION")
+           "NUMERIC-CONVERSION-RANGE")
 
     yield ("or-known-unentered",
            helper("assert(usize(1) == usize(1) || { usize(3) / usize(0) } == usize(0));\n"

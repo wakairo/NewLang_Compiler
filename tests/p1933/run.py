@@ -6,7 +6,7 @@ import re
 import runpy
 from tempfile import TemporaryDirectory
 
-from cases import cases, refusals
+from cases import cases, ordinary_unrelated, refusals, without_widening
 
 
 SUPPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1923" / "run.py"))
@@ -35,15 +35,22 @@ def observe(data, source, oracle):
     writes = [(body.start(1) + before_return(body[1]),
                trace(b"caller", [selected, actual, later, original]))]
     if oracle["case"] != "if-only":
-        (site,) = sites
-        staged = NATIVE["call_operand"](body[1][:site.start()].decode(), site[2].decode())
-        assert staged.encode() == actual
+        calls = oracle.get("calls", [(oracle["passed"], oracle["value"])])
 
         def declaration(local):
             return body[1].index(b"const uint8_t " + local + b" = ")
 
-        assert declaration(selected) <= declaration(actual) < site.start()
-        assert site.end() < declaration(later) < declaration(original)
+        for site, (name, _) in zip(sites, calls, strict=True):
+            staged = NATIVE["call_operand"](body[1][:site.start()].decode(), site[2].decode())
+            operand = names[name.encode()]
+            assert staged.encode() == operand
+            assert declaration(operand) < site.start()
+            assert site[1] == sites[0][1]
+        assert declaration(selected) < sites[-1].start()
+        assert sites[-1].end() < declaration(later) < declaration(original)
+        if "calls" not in oracle:
+            assert declaration(selected) <= declaration(actual)
+        site = sites[-1]
         callee = re.search(
             rb"^static void " + site[1] + rb"\((?:const )?uint8_t (nl_local_\d+)\)\n\{\n(.*?)^\}",
             data, re.M | re.S,
@@ -67,7 +74,10 @@ def native(directory, raw, source, oracle, cc, sanitizer):
     value = str(oracle["value"]).encode()
     row = b"caller," + b",".join([value] * 4) + b"\n"
     if oracle["case"] != "if-only":
-        row = b"callee," + value + b"," + value + b"\n" + row
+        calls = oracle.get("calls", [(oracle["passed"], oracle["value"])])
+        row = b"".join(
+            f"callee,{actual},{actual}\n".encode() for _, actual in calls
+        ) + row
     observed = directory / "observed.c"
     observed.write_bytes(observe(raw.read_bytes(), source, oracle))
     flags = [cc, "-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror"]
@@ -117,7 +127,9 @@ def negative(directory, source, expected, compiler):
 
 def suite(args, output):
     cases_run = 0
-    for name, text, oracle in cases():
+    positives = (cases() if args.gate is not None
+                 else (*cases(), *without_widening(), *ordinary_unrelated()))
+    for name, text, oracle in positives:
         if args.gate is not None:
             if not (args.gate / name / "emit.status").read_bytes() == b"0\n":
                 continue

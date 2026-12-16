@@ -32,6 +32,8 @@ def positive(root, compiler, cc, source, targets, values, extra=None):
     observed.extend(re.findall(rb"^    const _Bool (nl_local_\d+) = .*;$", raw, re.M))
     assert len(observed) == len(values)
     point = raw.rindex(b"\n}\n\nint main")
+    if raw[:point].endswith(b"\n    return;"):
+        point -= len(b"\n    return;")
     specifiers = b",".join([b"%ju"] * len(observed))
     args = b", ".join(b"(uintmax_t)" + name for name in observed)
     watched = root / "observed.c"

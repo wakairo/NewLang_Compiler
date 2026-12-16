@@ -23,7 +23,7 @@ def caller_locals(data, source):
                      rb"\(void\)\n\{\n((?:[^\n]*\n)*?)^\}", data, re.M)
     assert body
     declarations = dict(re.findall(
-        rb"^    const (?:size_t|uint8_t|_Bool) (nl_\w+_\d+) = ([^;]+);$",
+        rb"^    const (?:size_t|uint8_t|_Bool) (nl_\w+_\d+(?:_\d+)?) = ([^;]+);$",
         body[1], re.M,
     ))
     locals_in_order = [name for name in declarations if name.startswith(b"nl_local_")]
@@ -35,7 +35,10 @@ def caller_locals(data, source):
 
     def operand(text):
         literal = re.fullmatch(rb"usize\((\d+)\)", text)
-        return b"((size_t)UINTMAX_C(" + literal[1] + b"))" if literal else names[text]
+        if literal:
+            return b"((size_t)UINTMAX_C(" + literal[1] + b"))"
+        cast = re.fullmatch(rb"usize\((\w+|u8\(\d+\))\)", text)
+        return b"(size_t)" + names[cast[1]] if cast else names[text]
 
     for (name, initializer), local in zip(lets, locals_in_order):
         emitted = declarations[local]
@@ -47,21 +50,24 @@ def caller_locals(data, source):
         widening = re.fullmatch(rb"usize\((\w+)\)", initializer)
         if comparison:
             left, op, right = comparison.groups()
-            if op == b"==":
-                assert emitted == b"(" + operand(left) + b" == " + operand(right) + b")"
-            else:
+            emitted = declarations[emitted] if emitted.startswith(b"nl_binary_") else emitted
+            direct = operand(left) + b" " + op + b" " + operand(right)
+            if emitted not in (direct, b"(" + direct + b")"):
                 ordered = re.fullmatch(rb"\((nl_less_left_(\d+)) < (nl_less_right_\2)\)", emitted)
                 assert ordered
                 assert (declarations[ordered[1]], declarations[ordered[3]]) == (
                     operand(left), operand(right))
         elif call:
             assert emitted.startswith(b"nl_call_")
-            invoked = re.fullmatch(rb"(nl_fn_\d+)\(" + names[call[2]] + rb"\)",
-                                   declarations[emitted])
+            invoked = re.fullmatch(rb"(nl_fn_\d+)\(([^;]+)\)", declarations[emitted])
+            assert invoked
+            argument = declarations[invoked[2]] if invoked[2].startswith(b"nl_actual_") else invoked[2]
+            literal = re.fullmatch(rb"u8\((\d+)\)", call[2])
+            assert argument == (literal[1] if literal else names[call[2]])
             assert invoked
             if call[1] in (b"window_count", b"widen_slots"):
                 assert re.search(rb"^static size_t " + invoked[1] +
-                                 rb"\(uint8_t nl_local_\d+\)$", data, re.M)
+                                 rb"\((?:const )?uint8_t nl_local_\d+\)$", data, re.M)
             calls.append(emitted)
         elif widening and widening[1] in names:
             assert emitted == b"(size_t)" + names[widening[1]]
@@ -166,10 +172,8 @@ def suite(root, compiler, cc):
         exercise(root / name, compiler, cc, name)
     for name in ("wrong-nominal", "local-wrong-nominal"):
         refusal(root / name, compiler, name, 3, 3, b"[USIZE-EQUALITY-TYPE]")
-    refusal(root / "inline-operand", compiler, "inline-operand", 0, 4,
-            b"[V1-BACKEND-UNSUPPORTED]")
-    refusal(root / "inline-actual", compiler, "inline-actual", 0, 4,
-            b"[V1-BACKEND-UNSUPPORTED]")
+    for name in ("inline-operand", "inline-actual"):
+        refusal(root / name, compiler, name, 0, 4, b"[V1-BACKEND-UNSUPPORTED]")
     # The frozen caller-if source now reaches strict native in P1931.
     caller = root / "caller-if"
     caller.mkdir()

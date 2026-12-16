@@ -1493,13 +1493,11 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "nl_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_AGGREGATE)
         return fprintf(stream, "nl_product_%zu", id) >= 0;
-    if (nl_ordinary_integer_conversion(f, f->context, node) &&
-        !nl_proven_u8_narrowing(f, f->context, node)) {
+    if (nl_ordinary_integer_conversion(f, f->context, node)) {
         const NLIntegerType *target =
             copy_call_integer_type(f->context, node->type);
-        return fprintf(stream, "((%s)(", target->c_type) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth) &&
-               fputs("))", stream) >= 0;
+        return fprintf(stream, "(%s)", target->c_type) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth);
     }
     if (node->kind == NL_CHECKED_NUMERIC_CONVERSION)
         return emit_numeric_conversion(stream, f, node, "uint8_t");

@@ -87,6 +87,33 @@ def cases():
     yield selector_alternative(False)
     yield selector_alternative(True)
 
+def without_widening():
+    for high, copied in product((False, True), repeat=2):
+        name, source, oracle = program("local", "copied", "<", high, copied)
+        source = source.replace("usize(octet)", f'usize({oracle["input_octet"]})')
+        yield name + "-without-widening", source, {**oracle, "producer": "plain"}
+
+def ordinary_unrelated():
+    _, source, oracle = program("local", "copied", "<", True, True)
+    source = source.replace("usize(octet)", f'usize({oracle["input_octet"]})')
+    for value, name, preceding in ((61, "equal", False),
+                                   (17, "distinct", True)):
+        text = source.replace(
+            "    retain_selected(argument);",
+            f"    let unrelated = u8({value});\n    retain_selected(unrelated);",
+        )
+        calls = [("unrelated", value)]
+        if preceding:
+            text = text.replace(
+                "    let selected = if",
+                "    retain_selected(octet);\n    let selected = if",
+            )
+            calls.insert(0, ("octet", oracle["input_octet"]))
+        yield f"plain-{name}-unrelated-actual", text, {
+            **oracle, "producer": "plain", "calls": calls,
+        }
+
+
 def refusals():
     for producer in ("registered", "local"):
         _, source, _ = program(producer, "copied", "<", True, True)
@@ -105,3 +132,8 @@ def refusals():
             yield producer + "-" + name, text, (0, 4)
     _, source, _ = program("registered", "named", "==", True, False)
     yield "wrong-unit-actual-type", source.replace("retain_selected(selected);", "retain_selected(quantity);"), (3, 3)
+    _, widened, oracle = program("local", "copied", "<", True, True)
+    choice = f'    let same_bits = u8({oracle["value"]});\n'
+    yield "widened-equal-unrelated-actual", widened.replace(
+        "    retain_selected(argument);", choice + "    retain_selected(same_bits);"
+    ), (0, 4)

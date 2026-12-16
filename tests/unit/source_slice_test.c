@@ -550,6 +550,109 @@ static bool diagnostic_tests(void)
     nl_semantic_destroy(f.context);
     return true;
 }
+static bool octet_result(const NLCheckedFragment *artifact, bool known,
+                         size_t expected)
+{
+    const NLCheckedNodeView *root =
+        nl_checked_node_view(artifact, nl_checked_root(artifact));
+    const NLSemanticContext *context = nl_checked_context(artifact);
+    const NLTypeId u8 = nl_semantic_core_type(context, NL_TYPE_U8);
+    NLSemanticValueView value;
+    CHECK(root && root->result_count == 1 && root->results[0].type == u8);
+    CHECK(nl_semantic_value_view(context, root->results[0].value, &value));
+    CHECK(value.type == u8 && value.dependencies == NL_DEPENDENCY_FREE &&
+          value.value_dependency_count == 0 && value.reference_count == 0 &&
+          value.reference.place == 0);
+    CHECK(value.scalar_known == known &&
+          (!known || value.scalar_value == expected));
+    return true;
+}
+
+static bool integer_conversion_tests(void)
+{
+    const char *fixed = "{\n"
+                        "    let amount = usize(42);\n"
+                        "    assert(amount <= usize(255));\n"
+                        "    u8(amount)\n"
+                        "}\n";
+    NLSemanticContext *context = NULL;
+    CHECK(nl_semantic_create(&context) == NL_CHECK_OK);
+    TestChecked retained = {0};
+    CHECK(test_run(context, fixed, TEST_SOURCE, NL_CHECK_OK, NULL, &retained));
+    CHECK(octet_result(retained.artifact, true, 42));
+    const NLTypeId usize = nl_semantic_core_type(context, NL_TYPE_USIZE);
+    NLSymbolId input;
+    CHECK(nl_semantic_seed_value(context, "input", usize, NL_DEPENDENCY_FREE,
+                                 &input) == NL_CHECK_OK);
+    const char *positives[] = {
+        ("{let amount=usize(255); assert(usize(255)>=amount); "
+         "let saved=amount; {u8(saved)}}"),
+        "{assert(input<=usize(255)); let saved=input; u8(saved)}",
+    };
+    for (size_t i = 0; i < sizeof(positives) / sizeof(*positives); ++i) {
+        TestChecked checked = {0};
+        CHECK(test_run(context, positives[i], TEST_SOURCE, NL_CHECK_OK, NULL,
+                       &checked));
+        CHECK(octet_result(checked.artifact, i == 0, 255));
+        test_checked_destroy(&checked);
+    }
+    const char *negatives[] = {
+        "u8(input)", /* A previous CHECK's assertion is out of scope. */
+        "{let amount=usize(256); assert(amount<=usize(256)); u8(amount)}",
+        ("{let amount=usize(42); assert(amount<=usize(255)); "
+         "let other=usize(42); u8(other)}"),
+        "{assert(input<=usize(255)); u8({input})}",
+    };
+    for (size_t i = 0; i < sizeof(negatives) / sizeof(*negatives); ++i)
+        CHECK(test_rejected(context, negatives[i], TEST_SOURCE,
+                            NL_CHECK_SEMANTIC_ERROR, "P3-UNKNOWN-CALLEE"));
+
+    NLParser *parser = NULL;
+    NLSyntaxTree *tree = NULL;
+    CHECK(nl_parser_create(retained.source, &parser) == NL_PARSE_OK);
+    CHECK(nl_parser_parse_source_fragment(parser, &tree, NULL) == NL_PARSE_OK);
+    nl_parser_destroy(parser);
+    TestState before;
+    CHECK(test_state(context, &before));
+    NLCheckedFragment *occupied = retained.artifact;
+    NLCheckDiagnostic diagnostic = {.span = {1, 2}};
+    CHECK(nl_semantic_check_source_fragment(context, tree, &occupied,
+                                            &diagnostic) ==
+          NL_CHECK_INTERNAL_ERROR);
+    CHECK(occupied == retained.artifact && diagnostic.span.start_byte == 1 &&
+          diagnostic.span.end_byte == 2 && !diagnostic.diagnostic.code);
+    CHECK(test_unchanged(context, &before));
+
+    bool reached = false;
+    for (size_t n = 0; n < 500; ++n) {
+        NLCheckedFragment *artifact = NULL;
+        diagnostic = (NLCheckDiagnostic){0};
+        injecting = true;
+        fail_at = n;
+        allocation_index = 0;
+        const NLCheckStatus status = nl_semantic_check_source_fragment(
+            context, tree, &artifact, &diagnostic);
+        injecting = false;
+        if (status == NL_CHECK_OK) {
+            CHECK(octet_result(artifact, true, 42));
+            nl_checked_destroy(artifact);
+            printf("source-fragment CHECK rollback: %zu allocation failures\n",
+                   n);
+            reached = true;
+            break;
+        }
+        CHECK(status == NL_CHECK_OUT_OF_MEMORY && artifact == NULL);
+        CHECK(diagnostic.diagnostic.category &&
+              strcmp(diagnostic.diagnostic.category, "host") == 0);
+        CHECK(test_unchanged(context, &before));
+    }
+    CHECK(reached && octet_result(retained.artifact, true, 42));
+    nl_syntax_tree_destroy(tree);
+    test_checked_destroy(&retained);
+    nl_semantic_destroy(context);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2)
@@ -566,5 +669,7 @@ int main(int argc, char **argv)
         return failure_tests() ? 0 : 1;
     if (strcmp(argv[1], "diagnostic") == 0)
         return diagnostic_tests() ? 0 : 1;
+    if (strcmp(argv[1], "integer_conversion") == 0)
+        return integer_conversion_tests() ? 0 : 1;
     return 2;
 }
