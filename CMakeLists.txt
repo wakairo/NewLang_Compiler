@@ -2619,6 +2619,18 @@ include(tests/p1455/CMakeLists.txt)
         "${p2307_ordered}" "${CMAKE_CURRENT_BINARY_DIR}/p2307-lexical-loan-output.c")
     add_test(NAME p2307_lexical_loan_assume_named_output.unit COMMAND p694_fault_test
         "${p2307_ordered}" "${CMAKE_CURRENT_BINARY_DIR}/p2307-lexical-loan-assume-output.c" assume)
+    add_test(NAME p2311_integer_loan_control.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2311/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(p2311_case IN ITEMS r2308/r02_store_then_read r2303/01-div-order-copy)
+        get_filename_component(p2311_name "${p2311_case}" NAME)
+        set(p2311_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2311/${p2311_case}.nl")
+        add_test(NAME p2311_${p2311_name}_rollback.unit COMMAND p2119_owned rollback
+            "${p2311_source}")
+        add_test(NAME p2311_${p2311_name}_named_output.unit COMMAND p694_fault_test
+            "${p2311_source}" "${CMAKE_CURRENT_BINARY_DIR}/p2311-${p2311_name}.c")
+    endforeach()
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

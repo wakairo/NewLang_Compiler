@@ -89,15 +89,37 @@ def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
         report['test_only_array_byte_equal'] = True
         for name, status in freeze['expectations']['negative'].items():
             if name == 'tests/p685/rich_body.nl':
-                # The old snapshot remains frozen. Exercise the accepted IF
-                # and the actual still-unsupported output shape independently.
+                # Keep the frozen snapshot. Exercise the current IF and
+                # confirm named output preservation on a backend refusal.
                 current = runpy.run_path(str(root/'tests/p2177/if_coverage.py'))['observe']
                 require(current('p685', root/name, d, compiler, cc, sanitizer), name)
-                # Keep the backend-refusal sink check on an unlowered Store.
                 source = d/'store-in-loan.nl'
                 direct = (root/'tests/p2099/then-direct-27.nl').read_text()
-                source.write_text(direct.replace('replace(target, u8(173))',
-                                                 'store(target, u8(173)); u8(43)'))
+                source.write_text(direct.replace('usize(28)', 'usize(27)').replace(
+                    'replace(target, u8(173))', 'store(target, u8(173)); u8(43)').replace(
+                    '    previous;\n    current;\n    sibling;',
+                    '    assert(previous == u8(43));\n'
+                    '    assert(current == u8(173));\n'
+                    '    assert(sibling == u8(219));'))
+                checked = run([compiler, '--check', source])
+                require(checked.returncode == 0 and not checked.stdout and
+                        not checked.stderr, checked)
+                ordinary = run([compiler, source])
+                require(ordinary.returncode == 0 and ordinary.stdout and
+                        not ordinary.stderr, ordinary)
+                stored = run([compiler, '--emit-c17-to', output, source])
+                require(stored.returncode == 0 and not stored.stdout and
+                        not stored.stderr and output.read_bytes() == ordinary.stdout,
+                        stored)
+                for opt in ('-O0', '-O2'):
+                    exe = d/'program'
+                    built = run([cc, *flags, opt, output, '-o', exe])
+                    require(built.returncode == 0 and not built.stderr, built)
+                    observed = run([exe])
+                    require(observed.returncode == 0 and not observed.stdout and
+                            not observed.stderr, observed)
+                report['field_store_native'] = digest(ordinary.stdout)
+                source = root/'tests/fixtures/local_ended_pointer.nl'
                 checked = run([compiler, '--check', source])
                 require(checked.returncode == 0 and not checked.stdout and
                         not checked.stderr, checked)

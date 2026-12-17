@@ -4,7 +4,7 @@ import re
 import runpy
 import sys
 import tempfile
-from checked_c_v0_test import negative, positive, run
+from checked_c_v0_test import negative, positive
 
 observation = runpy.run_path(str(Path(__file__).resolve().parents[1]
                                  / "support/c17_native_observation.py"))
@@ -76,20 +76,19 @@ def main() -> None:
         for name, body, code in cases:
             negative(root, compiler, name, DECL +
                      f"fn main()->unit{{let p=Pair{{left:u8(7),right:u8(9)}};{body}}}", code)
-        for name, body in [
-            ("store", "loan_write(p@left){|w|store(w,u8(11));unit};unit"),
-            ("call", "let value=u8fn();unit"),
-        ]:
-            source = root / f"{name}.nl"
-            source.write_text(DECL + "fn u8fn()->u8{u8(11)}fn main()->unit{"
-                              "let p=Pair{left:u8(7),right:u8(9)};" + body + "}")
-            if name == "call":
-                # Same source now uses P685's reusable zero-formal Copy call.
-                positive(root, compiler, cc, name, source.read_text())
-                continue
-            result = run([compiler, str(source)])
-            if result.returncode != 4 or result.stdout or "V1-BACKEND-UNSUPPORTED" not in result.stderr:
-                raise SystemExit(f"accepted outside backend profile lost distinction: {result}")
+        positive(root, compiler, cc, "store", DECL +
+                 "fn main()->unit{let p=Pair{left:u8(7),right:u8(9)};"
+                 "loan_write(p@left){|w|store(w,u8(11));unit};"
+                 "let current=p@left;let sibling=p@right;"
+                 "assert(current==u8(11));assert(sibling==u8(9));unit}")
+        stored = (root / "store.c").read_text()
+        [ref] = re.findall(r"uint8_t \*const (nl_local_\d+) = &nl_local_\d+\.f0;", stored)
+        observation["store_from"](stored, ref, "11")
+        if "nl_replace_old_" in stored:
+            raise SystemExit("store unexpectedly acquired an old result")
+        positive(root, compiler, cc, "call", DECL + "fn u8fn()->u8{u8(11)}"
+                 "fn main()->unit{let p=Pair{left:u8(7),right:u8(9)};"
+                 "let value=u8fn();unit}")
         # Output setup failure is an I/O failure after semantic acceptance,
         # never NewLang invalidity. No host compile/executable is attempted.
         if Path("/dev/full").exists():

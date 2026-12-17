@@ -127,19 +127,14 @@ def main() -> None:
         negative(root, compiler, "n1", "fn main()->unit{let x=u8(7);let bad=loan_read(x){|r|r};unit}\n", "P8-EXIT-DEPENDENCY")
         negative(root, compiler, "write_escape", "fn main()->unit{let x=u8(7);let bad=loan_write(x){|w|w};unit}\n", "P8-EXIT-DEPENDENCY")
         negative(root, compiler, "n2", "fn main()->unit{let p={let x=u8(7);loan_read(x){|r|ptr_from_ref(r)}};loan_read_ptr(p){|r2|unit};unit}\n", "P3-STALE-POINTER")
-        # Accepted local-root loan yielding scalar remains backend-unsupported.
-        unsupported = root / "unsupported.nl"
-        unsupported.write_text("fn main()->unit{let x=u8(7);let y=loan_read(x){|r|u8(9)};y;unit}\n", encoding="utf-8")
-        for source in (
-            "fn main()->unit{let x=u8(7);let y=loan_read(x){|r|u8(9)};y;unit}\n",
-            # A valid persistent token for a body-local ended root is beyond
-            # this C-address profile; don't emit an indeterminate C pointer.
-            "fn main()->unit{let x=u8(7);let p=loan_read(x){|r|let y=u8(9);let q=loan_read(y){|s|ptr_from_ref(s)};q};unit}\n",
-        ):
-            unsupported.write_text(source, encoding="utf-8")
-            result = run([compiler, str(unsupported)])
-            if result.returncode != 4 or result.stdout or "V1-BACKEND-UNSUPPORTED" not in result.stderr:
-                raise SystemExit(f"backend-unsupported boundary lost: {result}")
+        positive(root, compiler, cc, "scalar_read",
+                 "fn main()->unit{let x=u8(7);let y=loan_read(x){|r|u8(9)};y;unit}\n")
+        # The valid token for a body-local ended root still has no C address
+        # that this emission profile can preserve.
+        unsupported = Path(__file__).resolve().parents[1] / "fixtures/local_ended_pointer.nl"
+        result = run([compiler, str(unsupported)])
+        if result.returncode != 4 or result.stdout or "V1-BACKEND-UNSUPPORTED" not in result.stderr:
+            raise SystemExit(f"backend-unsupported boundary lost: {result}")
     print("local-root + stable-root mutation actual-source C17/native; write escape/stale reject before emission; semantic evidence in unit tests")
 
 

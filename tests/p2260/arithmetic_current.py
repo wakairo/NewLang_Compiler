@@ -36,6 +36,11 @@ def main():
         assert code.count(old) == 1
         code = code.replace(old, old + "\n                if name == 'negative_literal':\n"
                             "                    expected = 'INTEGER-LITERAL-RANGE'", 1)
+    else:
+        # Ordinary integer reads reach the frozen ending-scope oracle.
+        old = "                    expected = 'LOCAL-LOAN-PROFILE'"
+        assert code.count(old) == 1
+        code = code.replace(old, "                    expected = oracle['expected']", 1)
     sys.argv[0] = str(runner)
     exec(compile(code, str(runner), 'exec'),
          {'__file__': str(runner), '__name__': '__main__', 'call_oracle': call_oracle,

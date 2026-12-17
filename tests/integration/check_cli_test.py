@@ -12,13 +12,11 @@ def run(compiler: str, args: list[str]) -> subprocess.CompletedProcess[bytes]:
 
 def main() -> None:
     compiler, repo = sys.argv[1:]
-    node = Path(repo) / "tests/fixtures/node_join_same_locator.nl"
+    fixtures = Path(repo) / "tests/fixtures"
     samples = {
         "u8": ("fn main()->unit{let x=u8(7);x;unit}\n", 0, ""),
-        # Existing checked_c_local_root_test.py boundary: semantically valid
-        # scalar-returning read loan is still outside the C17 emitter profile.
-        "backend": ("fn main()->unit{let x=u8(7);"
-                    "let y=loan_read(x){|r|u8(9)};y;unit}\n", 0, ""),
+        "scalar_read": ("fn main()->unit{let x=u8(7);"
+                        "let y=loan_read(x){|r|u8(9)};y;unit}\n", 0, ""),
         "parse": ("fn main()->unit{let x=;unit}\n", 3,
                   "P5-EXPECTED-EXPRESSION"),
         "range": ("fn main()->unit{let x=u8(256);unit}\n", 3,
@@ -32,7 +30,9 @@ def main() -> None:
         "missing_main": ("fn other()->unit{unit}\n", 3, "P3-UNKNOWN-CALLEE"),
     }
     with tempfile.TemporaryDirectory(prefix="newlang-check-") as temp:
-        sources = {"node": (node, 0, "")}
+        node = fixtures / "node_join_same_locator.nl"
+        sources = {"node": (node, 0, ""),
+                   "backend": (fixtures / "local_ended_pointer.nl", 0, "")}
         for name, (text, status, diagnostic) in samples.items():
             path = Path(temp) / f"{name}.nl"
             path.write_text(text, encoding="utf-8")
@@ -54,7 +54,7 @@ def main() -> None:
             if name == "backend":
                 assert ordinary.returncode == 4 and not ordinary.stdout
                 assert b"[V1-BACKEND-UNSUPPORTED]" in ordinary.stderr
-            elif name in ("u8", "node", "plus"):
+            elif name in ("u8", "node", "plus", "scalar_read"):
                 assert ordinary.returncode == 0 and not ordinary.stderr
                 assert b"int main(void)" in ordinary.stdout
             else:

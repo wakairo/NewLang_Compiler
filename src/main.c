@@ -6773,7 +6773,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         }
         if (profile_status != NL_CHECK_OK)
             goto invalid_evidence;
-        if (!profile.dedicated && !profile.scoped_write &&
+        if (!profile.dedicated && !profile.scoped_loan &&
             !profile.product_value && !profile.result_value &&
             !needs_copy_emitter && retained_scalar_comparison(body, &program)) {
             if (v0_validate_call(entry, root, &program))
