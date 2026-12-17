@@ -6,15 +6,25 @@
 #include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
+#include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
 #include "unchecked_ref_internal.h"
 
 typedef struct {
     bool selection, predicate_call, scalar_operation, integer_expression,
-        product_value, result_value, scoped_write, scalar_write, assertion,
-        dedicated;
+        product_value, result_value, scoped_write, root_write, retained_loan,
+        assertion, dedicated;
 } NLOrdinaryControlProfile;
+
+static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
+                                                 NLTypeId type)
+{
+    NLSemanticTypeView view;
+    return nl_semantic_type_view(c, type, &view) && view.is_copy &&
+           view.is_discardable &&
+           nl_integer_representation(nl_integer_kind(view.kind));
+}
 
 /* Inspect the whole owned input before selecting a specialized emitter. The
  * ordinary Copy emitter consumes the assertion and logical IF forms. */
@@ -105,9 +115,25 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->loan.access == NL_ACCESS_WRITE && node->loan.implicit_local &&
             node->field.present &&
             nl_ordinary_copy_product_type(world, node->field.nominal);
-        profile->scalar_write |= node->kind == NL_CHECKED_LOAN_HEADER &&
-                                 node->loan.access == NL_ACCESS_WRITE &&
-                                 !node->field.present;
+        if (node->kind == NL_CHECKED_LOAN_HEADER) {
+            const NLCheckedLoanPlan *loan = &node->loan;
+            const bool root_write =
+                loan->access == NL_ACCESS_WRITE && !node->field.present;
+            profile->root_write |= root_write;
+            if (root_write) {
+                NLSemanticPlaceView place;
+                profile->retained_loan |=
+                    !loan->implicit_local || loan->from_ptr ||
+                    loan->is_exclusive ||
+                    !nl_semantic_place_view(world, loan->place, &place) ||
+                    !nl_ordinary_integer_loan_type(world, place.type);
+            } else if (loan->access != NL_ACCESS_WRITE) {
+                profile->retained_loan = true;
+            }
+        }
+        profile->retained_loan |= node->kind == NL_CHECKED_PTR_FROM_REF ||
+                                  node->kind == NL_CHECKED_STORE ||
+                                  node->kind == NL_CHECKED_SWAP;
         profile->dedicated |=
             (node->kind == NL_CHECKED_LOOP && !scalar_loop) ||
             (node->kind == NL_CHECKED_MATCH && !result_match) ||
@@ -160,9 +186,11 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         return NL_CHECK_OK;
     const NLCheckStatus status =
         nl_control_profile_tree(f, f->context, c, profile, false, 0);
-    /* A stand-alone scalar loan retains its dedicated Change emitter. The
-     * ordinary scoped-field layout already handles its scalar companion. */
-    profile->dedicated |= profile->scalar_write && !profile->scoped_write;
+    /* Ordinary lexical integer replace and fixed-field Change share the
+     * owned-world consumer. The existing pointer and store routes retain
+     * their own admission when they accompany a scalar loan. */
+    profile->scoped_write |= profile->root_write && !profile->retained_loan;
+    profile->dedicated |= profile->root_write && !profile->scoped_write;
     return status;
 }
 

@@ -18,8 +18,8 @@ freeze = json.loads((data / "freeze-v8.json").read_bytes())
 for name, digest in freeze["files"].items():
     assert hashlib.sha256((data / name).read_bytes()).hexdigest() == digest
 
-# Keep the original predicate, mismatch, effect and loop obligations. The
-# two composed controls have their own runtime observations below.
+# The frozen oracle retains the original refusal for 10. The current ordinary
+# lexical loan composes with the same predicate and direct helper.
 cases = {
     "01-equality": (0, 0, [(77, 129), (76, 222), (78, 222)]),
     "02-less-than": (0, 0, [(23, 113), (24, 247), (26, 247)]),
@@ -29,7 +29,7 @@ cases = {
     "07-p1115-loop-control": (0, 0, []),
     "08-known-bool-control": (0, 0, []),
     "09-wide-equality": (0, 0, [(1, 211), (257, 134), (258, 211)]),
-    "10-unsupported-effect": (0, 4, []),
+    "10-unsupported-effect": (0, 0, []),
     "12-direct-return": (0, 0, [(259, 154), (260, 219), (261, 219)]),
     "13-direct-tail": (0, 0, [(1, 217), (1025, 136), (1026, 217)]),
 }

@@ -64,9 +64,11 @@ static bool observe_change(Observation *o, Frame *frame,
     CHECK(active && active->node->loan.place == capability.reference.place &&
           active->node->loan.incarnation == capability.reference.incarnation);
     if (!field->present) {
+        NLSemanticPlaceView root;
         CHECK(!active->node->field.present &&
-              actual->symbol == active->node->loan.ref_symbol &&
-              replace->type == nl_semantic_core_type(c, NL_TYPE_U8) &&
+              nl_semantic_place_view(c, capability.reference.place, &root) &&
+              root.type == replace->type && capability.reference.readable &&
+              !capability.reference.occurrence_dependency &&
               replace->result_count == 1 && incoming->result_count == 1 &&
               incoming->type == replace->type);
         if (frame->executing) {
@@ -302,8 +304,8 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
                   nl_semantic_binding_view(c, n->loan.source, &original) &&
                   original.place == n->loan.place &&
                   nl_semantic_place_view(c, original.place, &root) &&
-                  root.type == nl_semantic_core_type(c, NL_TYPE_U8) &&
-                  root.independent_root && root.implicit_local &&
+                  root.type == original.type && root.independent_root &&
+                  root.implicit_local &&
                   root.incarnation == n->loan.incarnation);
         }
         const Loan active = {n, c, frame->loan};

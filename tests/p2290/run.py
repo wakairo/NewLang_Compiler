@@ -228,6 +228,10 @@ scalar_loan = """fn main() -> unit {
 cases["loan-read-to-write"] = (
     scalar_loan.replace("loan_write(octet)", "loan_read(octet)"), "P3-TYPE-MISMATCH",
 )
+cases["scalar-write-loan"] = (
+    scalar_loan.replace("\n    unit\n}", "\n    let observed = octet;\n    observed;\n    unit\n}"),
+    42,
+)
 
 
 def product_narrowing(condition, width):
@@ -386,9 +390,10 @@ def main(compiler, observer, host, sanitizer):
             )
             runner["native"](raw, source, host, sanitizer, "loan-fields",
                              observed.encode(), b"")
-        for name, source_text in (
-            ("scalar-write-loan", scalar_loan),
-            ("scalar-read-loan", """fn main() -> unit {
+        raw = root / "scalar-read-loan"
+        raw.mkdir()
+        source = raw / "source.pank"
+        source.write_text("""fn main() -> unit {
     let octet = u8(1);
     let amount = usize(42);
     assert(amount <= usize(255));
@@ -396,15 +401,10 @@ def main(compiler, observer, host, sanitizer):
     observed;
     unit
 }
-"""),
-        ):
-            raw = root / name
-            raw.mkdir()
-            source = raw / "source.pank"
-            source.write_text(source_text)
-            runner["check_refusal"](raw, compiler, source, b"V1-BACKEND-UNSUPPORTED",
-                                    check_status=0)
-            print(name, "PASS through CHECK, C17 refusal preserved", flush=True)
+""")
+        runner["check_refusal"](raw, compiler, source, b"V1-BACKEND-UNSUPPORTED",
+                                check_status=0)
+        print(raw.name, "PASS through CHECK, C17 refusal preserved", flush=True)
         for edge, expected in (("normal", b"65535\n"), ("taken", b"")):
             for form in ("direct", "bound"):
                 name = f"early-{edge}-{form}"

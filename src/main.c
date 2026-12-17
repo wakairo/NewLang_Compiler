@@ -2632,7 +2632,8 @@ static bool copy_if_two_pair_frame(const NLCheckedFragment *f,
                 !c->bindings[symbols - 1].hidden ||
                 !nl_semantic_place_view(c, next_place, &place) ||
                 place.type != bound.type || !place.independent_root ||
-                place.implicit_local != (bound.type == p->u8) ||
+                place.implicit_local !=
+                    nl_ordinary_integer_loan_type(c, bound.type) ||
                 place.incarnation != next_place || place.live ||
                 place.current_fact || place.current_value)
                 return false;
@@ -6772,9 +6773,9 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         }
         if (profile_status != NL_CHECK_OK)
             goto invalid_evidence;
-        if (!profile.dedicated && !profile.product_value &&
-            !profile.result_value && !needs_copy_emitter &&
-            retained_scalar_comparison(body, &program)) {
+        if (!profile.dedicated && !profile.scoped_write &&
+            !profile.product_value && !profile.result_value &&
+            !needs_copy_emitter && retained_scalar_comparison(body, &program)) {
             if (v0_validate_call(entry, root, &program))
                 goto emit;
             if (program.copy_body_status == NL_CHECK_OUT_OF_MEMORY ||
@@ -6790,7 +6791,6 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         const bool ordinary_values =
             !profile.dedicated && !profile.selection &&
             (profile.product_value || !profile.scalar_operation);
-        copy_calls.scoped_field_write = profile.scoped_write;
         if (ordinary_control || ordinary_values)
             admission = copy_call_prepare(&copy_calls, entry, evidence,
                                           ordinary_control);

@@ -3045,9 +3045,10 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
 {
     NLSemanticContext *const c = check->context;
     const NLFunctionEntry function = c->functions[function_id - 1];
-    /* Contextual operations above keep their own selection rules. An
-     * ordinary registered function is hidden by a visible local binding. */
-    if (function.kind == NL_CHECKED_REGISTERED_CALL &&
+    /* Ordinary calls and core replace share lexical-first resolution.
+     * A local binding can hide either callee. */
+    if ((function.kind == NL_CHECKED_REGISTERED_CALL ||
+         function.kind == NL_CHECKED_REPLACE) &&
         !check->lexical_octet_calls &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
@@ -5627,7 +5628,7 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
             nl_ordinary_copy_product_type(check->context, received);
         if (product_receiver ||
             (!multi && !destructure &&
-             (received == nl_semantic_core_type(check->context, NL_TYPE_U8) ||
+             (nl_ordinary_integer_loan_type(check->context, received) ||
               nl_fixed_type(check->context, received) ||
               (check->allocated_slice &&
                (received == 2 || custody_type(check->context, received))))))
@@ -14182,6 +14183,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
                             array4_loan_source(check, s, source, &array_read);
     const bool supported_type =
         root.type == nl_semantic_core_type(c, NL_TYPE_U8) || field ||
+        (write && nl_ordinary_integer_loan_type(c, root.type)) ||
         (check->allocated_slice && custody_type(c, root.type)) ||
         (!write && nl_recursive_local_type(c, root.type)) || array_loan;
     if (!stability_root.implicit_local || !visible || !root.live ||
