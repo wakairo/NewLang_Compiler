@@ -3341,7 +3341,11 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     const bool assertion =
         equal_name(check, syntax->data.call.callee, "assert");
     const bool reading = equal_name(check, syntax->data.call.callee, "read");
-    if ((check->lexical_octet_calls || assertion || reading) &&
+    const bool array_read =
+        check->array4_read &&
+        syntax == nl_syntax_node_view(check->array4_read->syntax.read);
+    const bool integer_read = reading && !check->allocated_slice && !array_read;
+    if ((check->lexical_octet_calls || assertion || integer_read) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     if (qualified_active(check) && !reading) {
@@ -3389,7 +3393,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     if (function_id == 0) {
         if (assertion)
             return core_assertion(check, syntax);
-        if (reading)
+        if (integer_read)
             return ordinary_integer_read(check, syntax);
         const bool to_byte =
             equal_name(check, syntax->data.call.callee, "byte");

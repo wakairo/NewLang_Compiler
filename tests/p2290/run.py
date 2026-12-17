@@ -232,6 +232,15 @@ cases["scalar-write-loan"] = (
     scalar_loan.replace("\n    unit\n}", "\n    let observed = octet;\n    observed;\n    unit\n}"),
     42,
 )
+cases["scalar-read-loan"] = ("""fn main() -> unit {
+    let octet = u8(1);
+    let amount = usize(42);
+    assert(amount <= usize(255));
+    let observed = loan_read(octet) { |scope| u8(amount) };
+    observed;
+    unit
+}
+""", 42)
 
 
 def product_narrowing(condition, width):
@@ -390,21 +399,6 @@ def main(compiler, observer, host, sanitizer):
             )
             runner["native"](raw, source, host, sanitizer, "loan-fields",
                              observed.encode(), b"")
-        raw = root / "scalar-read-loan"
-        raw.mkdir()
-        source = raw / "source.pank"
-        source.write_text("""fn main() -> unit {
-    let octet = u8(1);
-    let amount = usize(42);
-    assert(amount <= usize(255));
-    let observed = loan_read(octet) { |scope| u8(amount) };
-    observed;
-    unit
-}
-""")
-        runner["check_refusal"](raw, compiler, source, b"V1-BACKEND-UNSUPPORTED",
-                                check_status=0)
-        print(raw.name, "PASS through CHECK, C17 refusal preserved", flush=True)
         for edge, expected in (("normal", b"65535\n"), ("taken", b"")):
             for form in ("direct", "bound"):
                 name = f"early-{edge}-{form}"
