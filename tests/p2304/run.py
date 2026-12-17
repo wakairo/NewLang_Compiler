@@ -97,7 +97,7 @@ fn main() -> unit {
             ("different-value", quotient.replace("divisor != usize(0)", "amount != usize(0)"),
              b"USIZE-DIVISION-NONZERO"),
             ("predicate-precondition", quotient.replace("divisor != usize(0)",
-             "{ amount / divisor } != usize(0)"), b"USIZE-DIVISION-NONZERO"),
+             "{ amount / divisor } != usize(0)"), b"ASSERT-CONDITION-PROFILE"),
             ("hidden-core", quotient.replace("    assert", "    let assert = u8(1);\n    assert"),
              b"P3-NOT-CALLABLE"),
             ("predicate-call", "fn nonzero(value: usize) -> bool { value != usize(0) }\n"
@@ -114,6 +114,34 @@ fn main() -> unit {
                 p = run(raw, mode + "-check", compiler, flag, "--check", source)
                 assert p.returncode == 3 and not p.stdout and error in p.stderr, p
             assert_preserved(raw, compiler, source, ("--contracts=assume",), 3, error)
+
+        # Arithmetic remains an ordinary expression, never a §8.4 predicate
+        # operand, including on a lazy edge that cannot execute at runtime.
+        for name, operator in (("add", "+"), ("subtract", "-"),
+                               ("multiply", "*"), ("divide", "/"),
+                               ("remainder", "%")):
+            raw = root / ("predicate-" + name)
+            raw.mkdir()
+            source = raw / "source.pank"
+            source.write_text(quotient.replace("divisor != usize(0)",
+                f"{{ amount {operator} divisor }} != usize(0)"))
+            for mode, flags in (("default", ()), ("check", ("--contracts=check",)),
+                                ("assume", ("--contracts=assume",))):
+                slot = raw / mode
+                slot.mkdir()
+                assert_preserved(slot, compiler, source, flags, 3,
+                                 b"ASSERT-CONDITION-PROFILE")
+        raw = root / "predicate-lazy"
+        raw.mkdir()
+        source = raw / "source.pank"
+        source.write_text(quotient.replace("divisor != usize(0)",
+            "usize(1) == usize(1) || { amount / divisor } == usize(0)"))
+        for mode, flags in (("default", ()), ("check", ("--contracts=check",)),
+                            ("assume", ("--contracts=assume",))):
+            slot = raw / mode
+            slot.mkdir()
+            assert_preserved(slot, compiler, source, flags, 3,
+                             b"ASSERT-CONDITION-PROFILE")
 
         raw = root / "false-check"
         raw.mkdir()

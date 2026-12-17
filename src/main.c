@@ -7109,11 +7109,16 @@ static int emit_c17_to(const char *output, const char *source)
 int main(int argc, char **argv)
 {
     bool explicit_contracts = false, assume_contracts = false;
+    /* Embedded callers may supply exactly argc slots. Keep that vector intact.
+     */
+    const char *arguments[4] = {NULL};
     int positional = 1;
     for (int i = 1; i < argc; ++i) {
         static const char option[] = "--contracts=";
         if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {
-            argv[positional++] = argv[i];
+            if (positional < 4)
+                arguments[positional] = argv[i];
+            ++positional;
             continue;
         }
         const char *mode = argv[i] + sizeof(option) - 1;
@@ -7129,44 +7134,45 @@ int main(int argc, char **argv)
         assume_contracts = assume;
     }
     argc = positional;
-    argv[argc] = NULL;
     if (explicit_contracts && argc == 1)
         return report_error("P0-CLI-ARGUMENT", "contracts mode needs a source",
                             "use --help", 2);
-    if (argc == 1 || (argc == 2 && strcmp(argv[1], "--help") == 0)) {
+    if (argc == 1 || (argc == 2 && strcmp(arguments[1], "--help") == 0)) {
         return fputs(help, stdout) >= 0 && fflush(stdout) == 0 ? 0 : 1;
     }
-    if (argc == 3 && strcmp(argv[1], "--check") == 0 && argv[2][0] != '-') {
-        return compile_v0(argv[2], true, NULL);
+    if (argc == 3 && strcmp(arguments[1], "--check") == 0 &&
+        arguments[2][0] != '-') {
+        return compile_v0(arguments[2], true, NULL);
     }
-    if (argc == 4 && strcmp(argv[1], "--emit-c17-to") == 0 &&
-        argv[2][0] != '-' && argv[3][0] != '-') {
-        return assume_contracts
-                   ? emit_c17_to_with_contracts(argv[2], argv[3], true)
-                   : emit_c17_to(argv[2], argv[3]);
+    if (argc == 4 && strcmp(arguments[1], "--emit-c17-to") == 0 &&
+        arguments[2][0] != '-' && arguments[3][0] != '-') {
+        return assume_contracts ? emit_c17_to_with_contracts(arguments[2],
+                                                             arguments[3], true)
+                                : emit_c17_to(arguments[2], arguments[3]);
     }
-    if (argc == 4 && strcmp(argv[1], "--experimental-c17-u8-export") == 0 &&
-        argv[3][0] != '-') {
+    if (argc == 4 &&
+        strcmp(arguments[1], "--experimental-c17-u8-export") == 0 &&
+        arguments[3][0] != '-') {
         if (assume_contracts)
             return report_error("P0-CLI-CONTRACTS",
                                 "assume mode requires an ordinary entry",
-                                argv[1], 2);
-        return compile_v0(argv[3], false, argv[2]);
+                                arguments[1], 2);
+        return compile_v0(arguments[3], false, arguments[2]);
     }
     if (argc != 2) {
         return report_error("P0-CLI-ARGUMENT", "expected exactly one argument",
                             "use --help for usage", 2);
     }
-    if (strcmp(argv[1], "--version") == 0) {
+    if (strcmp(arguments[1], "--version") == 0) {
         return fputs("newlangc 0.1.0 (P0 bootstrap)\n", stdout) >= 0 &&
                        fflush(stdout) == 0
                    ? 0
                    : 1;
     }
-    if (argv[1][0] == '-') {
-        return report_error("P0-CLI-OPTION", "unknown option", argv[1], 2);
+    if (arguments[1][0] == '-') {
+        return report_error("P0-CLI-OPTION", "unknown option", arguments[1], 2);
     }
     return assume_contracts
-               ? compile_v0_with_contracts(argv[1], false, NULL, true)
-               : compile_v0(argv[1], false, NULL);
+               ? compile_v0_with_contracts(arguments[1], false, NULL, true)
+               : compile_v0(arguments[1], false, NULL);
 }

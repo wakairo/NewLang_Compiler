@@ -110,10 +110,12 @@ def cases():
                   "x - y", values=(10, 11), take=True), PRECISION)
     yield ("u8-reached-rhs",
            source("assert(x >= u8(10));\n"
-                  "assert(y <= u8(10) && { x - y } == u8(5));\nx"), 14)
+                  "let condition = y <= u8(10) && { x - y } == u8(5);\n"
+                  "assert(condition);\nx"), 14)
     yield ("u8-reached-rhs-too-weak",
            source("assert(x >= u8(10));\n"
-                  "assert(y <= u8(11) && { x - y } == u8(5));\nx", values=(10, 11)),
+                  "let condition = y <= u8(11) && { x - y } == u8(5);\n"
+                  "assert(condition);\nx", values=(10, 11)),
            PRECISION)
     yield ("u8-trapped-premise",
            source("assert(x >= u8(10));\nassert(y <= u8(10));\nx - y",

@@ -61,7 +61,7 @@ def cases():
         yield (f"insufficient-{name}", helper(f"assert({test});\n    n / d"),
                "USIZE-DIVISION-NONZERO")
     yield ("predicate-precondition",
-           helper("assert({ n / d } > usize(1));\n    n / d"), "USIZE-DIVISION-NONZERO")
+           helper("assert({ n / d } > usize(1));\n    n / d"), "ASSERT-CONDITION-PROFILE")
     yield ("u8-assert",
            helper("assert(d != u8(0));\n    let snapshot = d;\n    n / snapshot", typ="u8"), 4)
     yield ("u8-assert-false",
@@ -183,11 +183,13 @@ fn main() -> unit {
 }
 """, 255)
     and_body = ("let enabled = n > usize(1);\n    "
-                "assert(enabled && d != usize(0) && { n / d } == usize(4));\n    n / d")
+                "let condition = enabled && d != usize(0) && { n / d } == usize(4);\n"
+                "    assert(condition);\n    n / d")
     yield "and-guarded-right", helper(and_body), 4
     yield "and-short-circuit", helper(and_body, actual="29,0"), None
 
-    or_body = "assert(d == usize(0) || { n / d } == usize(4));\n    usize(31)"
+    or_body = ("let condition = d == usize(0) || { n / d } == usize(4);\n"
+               "    assert(condition);\n    usize(31)")
     yield "or-short-circuit", helper(or_body, actual="29,0"), 31
     yield "or-evaluated-right", helper(or_body), 31
     yield "or-false", helper(or_body, actual="29,8"), None
@@ -247,13 +249,16 @@ fn main() -> unit {{
            "NUMERIC-CONVERSION-RANGE")
 
     yield ("or-known-unentered",
-           helper("assert(usize(1) == usize(1) || { usize(3) / usize(0) } == usize(0));\n"
+           helper("let condition = usize(1) == usize(1) || "
+                  "{ usize(3) / usize(0) } == usize(0);\n    assert(condition);\n"
                   "    d"), 6)
     yield ("and-known-unentered",
-           helper("assert(usize(0) > usize(1) && "
-                  "{ i32(-2147483648) / i32(-1) } == i32(0));\n    d"), None)
+           helper("let condition = usize(0) > usize(1) && "
+                  "{ i32(-2147483648) / i32(-1) } == i32(0);\n"
+                  "    assert(condition);\n    d"), None)
     yield ("or-possible-zero",
-           helper("assert(n == usize(0) || { usize(3) / usize(0) } == usize(0));\n"
+           helper("let condition = n == usize(0) || "
+                  "{ usize(3) / usize(0) } == usize(0);\n    assert(condition);\n"
                   "    d"), "USIZE-DIVISION-ZERO")
 
 

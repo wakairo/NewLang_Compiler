@@ -72,7 +72,7 @@ fn main() -> unit {
         ("deferred-call", "fn positive(d: usize) -> bool { d > usize(0) }\n"
          + quotient.replace(assertion, "assert(positive(divisor));"), b"ASSERT-CONDITION-PROFILE"),
         ("condition-precondition", quotient.replace(assertion,
-            "assert({ amount / divisor } > usize(0));"), b"USIZE-DIVISION-NONZERO"),
+            "assert({ amount / divisor } > usize(0));"), b"ASSERT-CONDITION-PROFILE"),
         ("branch-join", quotient.replace(assertion,
             "if (amount > usize(0)) { assert(divisor != usize(0)); unit } else { unit };"),
          b"USIZE-DIVISION-NONZERO"),

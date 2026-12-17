@@ -89,9 +89,15 @@ static bool preserved(const char *output)
 }
 static int emit_assuming_contracts(const char *output, const char *source)
 {
-    char *argv[] = {"newlangc",     "--contracts=assume", "--emit-c17-to",
-                    (char *)output, (char *)source,       NULL};
-    return newlang_driver_main(5, argv);
+    char mode[] = "--contracts=assume";
+    char *argv[] = {"newlangc", "--emit-c17-to", (char *)output, mode,
+                    (char *)source};
+    const int status = newlang_driver_main(5, argv);
+    if (argv[3] != mode || argv[4] != source) {
+        fputs("CLI modified caller argument slots\n", stderr);
+        return 1;
+    }
+    return status;
 }
 
 static bool exercise(const char *source, const char *output,
