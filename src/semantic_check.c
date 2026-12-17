@@ -4072,9 +4072,7 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
         return true;
     const bool bounded = nl_integer_bounded_arithmetic(op);
     const bool usize = type->kind == NL_TYPE_USIZE;
-    if (usize &&
-        (!ordinary_usize_arithmetic_entry(check) ||
-         (!bounded && (!check->in_function_body || check->allocated_slice))))
+    if (usize && !ordinary_usize_arithmetic_entry(check))
         return false;
     if (bounded || usize) {
         if (integer_interval_precondition(check, type, op, left, right, a, b))
@@ -4082,6 +4080,10 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
         if (bounded || check->status != NL_CHECK_OK)
             return false;
     }
+    /* The legacy exclusion fallback keeps its function-body scope. An
+     * ordinary source fragment can already prove the interval above. */
+    if (usize && (!check->in_function_body || check->allocated_slice))
+        return false;
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||
             excluding_guard(check, right, 0)) &&

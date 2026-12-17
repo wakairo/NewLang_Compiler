@@ -2596,7 +2596,7 @@ include(tests/p1455/CMakeLists.txt)
     set(p2300_division "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2300/division-only.pank")
     add_test(NAME p2300_loop_range_facts.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2300/run.py"
-        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p2297_fragment>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2300_loop_range_facts_rollback.unit COMMAND p2119_owned rollback
         "${p2300_division}")

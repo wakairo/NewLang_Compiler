@@ -109,7 +109,7 @@ static size_t observe_quotient(size_t numerator, size_t divisor)
     SUPPORT["native"](raw, source, host, sanitizer, "observed", observed.encode(), b"")
 
 
-def main(compiler, observer, host, sanitizer, output=None):
+def main(compiler, observer, fragment, host, sanitizer, output=None):
     original = (HERE / "division-only.pank").read_text()
     scope = nullcontext(output) if output else TemporaryDirectory(prefix="p2300-")
     with scope as directory:
@@ -130,6 +130,15 @@ def main(compiler, observer, host, sanitizer, output=None):
             source.write_text(program)
             SUPPORT["check_refusal"](raw, compiler, source, diagnostic, check_status=status)
             print(f"{name}: CHECK={status}, {diagnostic.decode()}, output preserved", flush=True)
+
+        raw = root / "source-fragment"
+        raw.mkdir()
+        source = raw / "source.pank"
+        loop = original.split("let observed = ", 1)[1].split(";\n    assert", 1)[0]
+        source.write_text(loop.replace("usize(3)", "usize(1)") + "\n")
+        issued = success(raw, "fragment", fragment, "accept", source)
+        assert issued == b"fragment CHECK, owned slot 0, lower 1\n"
+        print(issued.decode().strip(), flush=True)
 
 
 if __name__ == "__main__":
