@@ -229,7 +229,8 @@ static bool exit_binding_valid(const Exit *record)
         return false;
     if (!s->owner)
         return !e->source_owner && !e->source_node && !e->source_target;
-    if (e->kind != s->kind || e->count != s->count || !s->count ||
+    if (e->kind != s->kind || e->count != s->count ||
+        (!s->count && s->kind != NL_EXIT_CONTINUE) ||
         s->count > NL_CONTROL_MAX_SLOTS || (s->count > 1 && !s->remaining) ||
         e->source_owner != s->owner || e->source_node != s->node ||
         e->source_target != record->target)
@@ -437,8 +438,9 @@ NLCheckStatus nl_control_source_continue_append(
     const NLCheckedNodeView *n = nl_checked_node_view(owner, node);
     if (!owner || !parent || !owner->source || !owner->context || !target ||
         target->kind != NL_TARGET_LOOP || node != owner->count || !n ||
-        n->kind != NL_CHECKED_CONTINUE || !n->terminates || !values || !count ||
-        count > NL_CONTROL_MAX_SLOTS || n->argument_count != count)
+        n->kind != NL_CHECKED_CONTINUE || !n->terminates ||
+        (count && !values) || count > NL_CONTROL_MAX_SLOTS ||
+        n->argument_count != count)
         return NL_CHECK_INTERNAL_ERROR;
     SourceOperand remaining[NL_CONTROL_MAX_SLOTS - 1];
     SourceBreak issued = {.kind = NL_EXIT_CONTINUE,
@@ -1217,7 +1219,7 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
  * value lowering. Unit and non-scalar packages use their own control routes. */
 bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
 {
-    if (!header || !header->wide || header->wide_memory || !header->count)
+    if (!header || !header->wide || header->wide_memory)
         return false;
     const NLSemanticContext *entry = header->entry->context;
     for (size_t i = 0; i < header->count; ++i) {
@@ -1241,13 +1243,14 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         body->scalar_loop_site != id || body->source != owner->source ||
         body->h_origin != owner->h_origin || !loop ||
         loop->kind != NL_CHECKED_LOOP || !loop->header_inductive ||
-        loop->terminates || !loop->break_edges ||
+        loop->terminates != (loop->break_edges == 0) ||
+        (loop->terminates && (loop->type || loop->result_count)) ||
         !nl_control_ordinary_loop_header(header) ||
         loop->argument_count != header->count)
         return false;
     const NLSemanticContext *entry = header->entry->context;
     const NLSymbolId parameter = body->scalar_loop_parameter;
-    if (parameter != entry->binding_count + 1 ||
+    if (parameter != (header->count ? entry->binding_count + 1 : 0) ||
         body->branch_value_prefix != entry->value_count ||
         body->branch_value_prefix > owner->context->value_count)
         return false;

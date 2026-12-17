@@ -41,6 +41,16 @@ static bool known(const NLSemanticContext *c, NLValueId id, size_t *out)
 
 static bool observe_node(Observation *, Frame *, NLCheckedNodeId);
 
+static const Loan *active_loan(const Frame *frame, const NLReferenceFacts *ref)
+{
+    for (const Loan *loan = frame->loan; loan; loan = loan->outer)
+        if (loan->node->loan.scope == ref->scope &&
+            loan->node->loan.place == ref->place &&
+            loan->node->loan.incarnation == ref->incarnation)
+            return loan;
+    return NULL;
+}
+
 static bool observe_change(Observation *o, Frame *frame,
                            const NLCheckedNodeView *replace)
 {
@@ -58,11 +68,8 @@ static bool observe_change(Observation *o, Frame *frame,
           nl_semantic_value_view(c, actual->results[0].value, &capability) &&
           !capability.reference_count && capability.reference.writable &&
           capability.reference.provenance == NL_PROVENANCE_VALID);
-    const Loan *active = frame->loan;
-    while (active && active->node->loan.scope != capability.reference.scope)
-        active = active->outer;
-    CHECK(active && active->node->loan.place == capability.reference.place &&
-          active->node->loan.incarnation == capability.reference.incarnation);
+    const Loan *active = active_loan(frame, &capability.reference);
+    CHECK(active);
     if (!field->present) {
         NLSemanticPlaceView root;
         CHECK(!active->node->field.present &&
@@ -102,6 +109,31 @@ static bool observe_change(Observation *o, Frame *frame,
                old, next, field->child, field->child_fact,
                field->child_post_fact, field->old_value);
     }
+    return true;
+}
+
+static bool observe_read(const Frame *frame, const NLCheckedNodeView *read)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLCheckedNodeView *actual =
+        nl_checked_node_view(f, read->first_argument);
+    NLSemanticValueView ref;
+    NLSemanticPlaceView place;
+    CHECK(actual && actual->result_count == 1 && read->result_count == 1 &&
+          read->value_use == NL_VALUE_COPIED &&
+          nl_semantic_value_view(c, actual->results[0].value, &ref) &&
+          !ref.reference_count && ref.reference.readable &&
+          ref.reference.provenance == NL_PROVENANCE_VALID &&
+          nl_semantic_place_view(c, ref.reference.place, &place) &&
+          place.type == read->type && read->results[0].type == read->type);
+    const Loan *loan = active_loan(frame, &ref.reference);
+    CHECK(loan && !loan->node->field.present);
+    const char *base = symbol(loan->world, loan->node->loan.source);
+    CHECK(base);
+    size_t value;
+    if (frame->executing && known(c, read->results[0].value, &value))
+        printf("root-read %s %zu\n", base, value);
     return true;
 }
 
@@ -190,6 +222,8 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
     const NLSemanticContext *c = nl_checked_context(f);
     const NLCheckedNodeView *n = nl_checked_node_view(f, id);
     CHECK(n);
+    if (n->kind == NL_CHECKED_LINK_READ && !n->field.present)
+        return observe_read(frame, n);
     switch (n->kind) {
     case NL_CHECKED_BLOCK:
         for (NLCheckedNodeId item = n->first_item; item;
@@ -233,24 +267,35 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
     }
     case NL_CHECKED_LOOP: {
         NLScalarLoopView iteration;
-        CHECK(!frame->executing && nl_control_scalar_loop(f, id, &iteration) &&
-              observe_node(o, frame, n->first_argument));
+        CHECK(!frame->executing && nl_control_scalar_loop(f, id, &iteration));
+        for (NLCheckedNodeId arg = n->first_argument; arg;
+             arg = nl_checked_node_view(f, arg)->next_argument)
+            CHECK(observe_node(o, frame, arg));
         Frame body = *frame;
         body.fragment = iteration.body;
         body.iteration = &iteration;
         body.exit_index = 0;
         CHECK(observe_node(o, &body, iteration.body->root) &&
               body.exit_index == nl_control_exits_count(iteration.body->exits));
+        if (n->terminates) {
+            CHECK(!n->type && !n->result_count && !n->break_edges);
+            printf("no-normal-loop %zu %zu\n", iteration.count,
+                   n->continue_edges);
+        }
         frame->exit_index += n->return_edges;
         return true;
     }
     case NL_CHECKED_BREAK:
     case NL_CHECKED_CONTINUE:
-        return frame->iteration && observe_node(o, frame, n->initializer) &&
-               nl_control_scalar_loop_exit(
-                   frame->iteration, f, id, frame->exit_index++,
-                   n->kind == NL_CHECKED_BREAK ? NL_EXIT_BREAK
-                                               : NL_EXIT_CONTINUE);
+        CHECK(frame->iteration &&
+              nl_control_scalar_loop_exit(
+                  frame->iteration, f, id, frame->exit_index++,
+                  n->kind == NL_CHECKED_BREAK ? NL_EXIT_BREAK
+                                              : NL_EXIT_CONTINUE));
+        for (NLCheckedNodeId arg = n->initializer; arg;
+             arg = nl_checked_node_view(f, arg)->next_argument)
+            CHECK(observe_node(o, frame, arg));
+        return true;
     case NL_CHECKED_IF: {
         const NLCheckedNodeView *condition =
             nl_checked_node_view(f, n->initializer);
@@ -300,7 +345,8 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
             NLSemanticPlaceView root;
             NLSemanticBindingView original;
             CHECK(n->loan.implicit_local && !n->loan.from_ptr &&
-                  n->loan.access == NL_ACCESS_WRITE &&
+                  (n->loan.access == NL_ACCESS_READ ||
+                   n->loan.access == NL_ACCESS_WRITE) &&
                   nl_semantic_binding_view(c, n->loan.source, &original) &&
                   original.place == n->loan.place &&
                   nl_semantic_place_view(c, original.place, &root) &&

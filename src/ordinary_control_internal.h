@@ -91,7 +91,7 @@ static inline NLCheckStatus nl_control_profile_tree(
             iteration && iteration->scalar_loop_header &&
             iteration->scalar_loop_owner == f &&
             iteration->scalar_loop_site == i + 1 &&
-            (node->type == nl_semantic_unit_type(world) ||
+            (node->terminates || node->type == nl_semantic_unit_type(world) ||
              node->type == nl_semantic_core_type(world, NL_TYPE_USIZE));
         const bool result_match = matched && !node->borrowed_match &&
                                   nl_ordinary_result_type(world, matched->type);
