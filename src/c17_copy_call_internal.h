@@ -1093,7 +1093,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         const NLCheckedFragment *body = frame->function->body;
         if (!nl_integer_replay_unentered(f, id, body)) {
-            if (nl_integer_bounded_arithmetic(op)) {
+            bool range_proven = false;
+            if (nl_integer_bounded_arithmetic(op) ||
+                integer->kind == NL_TYPE_USIZE) {
                 NLIntegerRange lhs = nl_integer_type_range(integer), rhs = lhs;
                 if (!nl_integer_replay_range(f, id, body, left, &lhs) ||
                     !nl_integer_replay_range(f, id, body, operands.right,
@@ -1101,20 +1103,21 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     plan->range_oom = true;
                     return false;
                 }
-                lhs = nl_integer_value_range(integer, a, lhs);
-                rhs = nl_integer_value_range(integer, b, rhs);
-                if (integer->kind == NL_TYPE_USIZE && op == NL_INTEGER_SUB &&
-                    frame->loop && lhs.lower < rhs.upper) {
-                    /* Weaken the proved header bound to what this use needs,
-                     * keeping the same operand origin and lexical interval. */
-                    NLLoopLowerBound lower = frame->loop->lower;
-                    if (rhs.upper < lower.minimum)
-                        lower.minimum = (size_t)rhs.upper;
-                    nl_integer_loop_range(&lower, f, f->context, left, &lhs);
-                }
-                if (!nl_integer_range_fits(integer, op, lhs, rhs))
-                    return false;
-            } else {
+                const NLLoopLowerBound *lower =
+                    frame->loop ? &frame->loop->lower : NULL;
+                const NLCheckedFragment *iteration = lower ? lower->body : NULL;
+                const NLIntegerOperandRange left_range =
+                    nl_integer_range_operand(
+                        iteration, f, f->context, left,
+                        nl_integer_value_range(integer, a, lhs));
+                const NLIntegerOperandRange right_range =
+                    nl_integer_range_operand(
+                        iteration, f, f->context, operands.right,
+                        nl_integer_value_range(integer, b, rhs));
+                range_proven = nl_integer_arithmetic_range_fits(
+                    integer, op, left_range, right_range, lower);
+            }
+            if (!range_proven) {
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
                                                      b) ||
                     ((!b.scalar_known || !b.scalar_value) &&

@@ -136,10 +136,10 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
     return 0;
 }
 
-NLValueId nl_integer_loop_origin(const NLCheckedFragment *body,
-                                 const NLCheckedFragment *owner,
-                                 const NLSemanticContext *world,
-                                 const NLCheckedNodeView *operand)
+static NLValueId loop_origin(const NLCheckedFragment *body,
+                             const NLCheckedFragment *owner,
+                             const NLSemanticContext *world,
+                             const NLCheckedNodeView *operand)
 {
     const NLTypeId usize = nl_semantic_core_type(world, NL_TYPE_USIZE);
     if (operand->type != usize || operand->result_count != 1 ||
@@ -155,19 +155,48 @@ static bool loop_observation(const NLLoopLowerBound *lower,
                              const NLSemanticContext *world,
                              const NLCheckedNodeView *operand)
 {
-    return lower->minimum && nl_integer_loop_origin(lower->body, owner, world,
-                                                    operand) == lower->carry;
+    return lower->minimum &&
+           loop_origin(lower->body, owner, world, operand) == lower->carry;
 }
 
-void nl_integer_loop_range(const NLLoopLowerBound *lower,
-                           const NLCheckedFragment *owner,
-                           const NLSemanticContext *world,
-                           const NLCheckedNodeView *operand,
-                           NLIntegerRange *range)
+NLIntegerOperandRange
+nl_integer_range_operand(const NLCheckedFragment *loop_body,
+                         const NLCheckedFragment *owner,
+                         const NLSemanticContext *world,
+                         const NLCheckedNodeView *operand, NLIntegerRange local)
 {
-    if (loop_observation(lower, owner, world, operand) &&
-        range->lower < lower->minimum)
-        range->lower = lower->minimum;
+    return (NLIntegerOperandRange){
+        .local = local,
+        .loop_body = loop_body,
+        .origin =
+            loop_body ? loop_origin(loop_body, owner, world, operand) : 0};
+}
+
+static NLIntegerRange range_with_lower(NLIntegerOperandRange operand,
+                                       const NLLoopLowerBound *lower)
+{
+    NLIntegerRange range = operand.local;
+    if (lower && operand.origin && operand.origin == lower->carry &&
+        operand.loop_body == lower->body && !nl_integer_range_empty(range)) {
+        /* A stronger header can make this arm unreachable. Keep an interval
+         * proof for the expression using a sufficient weaker bound. */
+        const uint64_t floor =
+            lower->minimum < range.upper ? lower->minimum : range.upper;
+        if (range.lower < floor)
+            range.lower = floor;
+    }
+    return range;
+}
+
+bool nl_integer_arithmetic_range_fits(const NLIntegerType *type, NLIntegerOp op,
+                                      NLIntegerOperandRange left,
+                                      NLIntegerOperandRange right,
+                                      const NLLoopLowerBound *lower)
+{
+    const NLIntegerRange rhs = range_with_lower(right, lower);
+    if (type->kind == NL_TYPE_USIZE && nl_integer_divrem(op))
+        return !nl_integer_range_empty(rhs) && rhs.lower > 0;
+    return nl_integer_range_fits(type, op, range_with_lower(left, lower), rhs);
 }
 
 static const NLCheckedField *field_version(const NLCheckedFragment *f,
@@ -1306,7 +1335,9 @@ static bool loop_continue_range(void *data, const NLCheckedFragment *owner,
     const LoopRangePath *path = data;
     const NLCheckedFragment *f = path->edge;
     const NLLoopLowerBound *lower = path->lower;
-    nl_integer_loop_range(lower, owner, f->context, operand, range);
+    if (loop_observation(lower, owner, f->context, operand) &&
+        range->lower < lower->minimum)
+        range->lower = lower->minimum;
     PredicateMemo memo = {0};
     const GuardQuery query = {.fragment = owner,
                               .operand = operand,

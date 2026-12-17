@@ -91,13 +91,21 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *, NLCheckedNodeId,
 bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedFragment *body,
                              const NLCheckedNodeView *, NLIntegerRange *);
-NLValueId nl_integer_loop_origin(const NLCheckedFragment *body,
-                                 const NLCheckedFragment *owner,
-                                 const NLSemanticContext *,
-                                 const NLCheckedNodeView *);
-void nl_integer_loop_range(const NLLoopLowerBound *, const NLCheckedFragment *,
-                           const NLSemanticContext *, const NLCheckedNodeView *,
-                           NLIntegerRange *);
+typedef struct {
+    NLIntegerRange local;
+    const NLCheckedFragment *loop_body;
+    NLValueId origin;
+} NLIntegerOperandRange;
+
+NLIntegerOperandRange nl_integer_range_operand(
+    const NLCheckedFragment *loop_body, const NLCheckedFragment *owner,
+    const NLSemanticContext *, const NLCheckedNodeView *, NLIntegerRange local);
+/* CHECK can query a provisional lower bound while building its obligations.
+ * Replay supplies only the lower bound already verified from the owned loop. */
+bool nl_integer_arithmetic_range_fits(const NLIntegerType *, NLIntegerOp,
+                                      NLIntegerOperandRange left,
+                                      NLIntegerOperandRange right,
+                                      const NLLoopLowerBound *);
 bool nl_integer_loop_initializer_minimum(const NLCheckedFragment *,
                                          const NLSemanticContext *,
                                          NLCheckedNodeId, size_t *);

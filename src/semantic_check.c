@@ -3966,56 +3966,95 @@ static bool logical_right_not_evaluated(const Check *check)
     return false;
 }
 
-static bool usize_range_path(const Check *check)
+static bool ordinary_usize_arithmetic_entry(const Check *check)
 {
     const LoopControl *loop = check->loop;
-    /* Header closure alone permits more slot types than the existing
-     * ordinary usize consumers. Query their selected entry before using facts.
-     */
+    /* The selected arithmetic entry excludes the separate unit and memory
+     * loop profiles. An eligible expression still needs its own facts. */
     return !loop || (ordinary_loop_entry(loop) && !check->allocated_slice);
 }
 
-static bool loop_subtraction_fits(Check *check, const NLIntegerType *type,
-                                  const NLCheckedNodeView *left,
-                                  NLIntegerRange lhs, NLIntegerRange rhs)
+static bool loop_range_obligation(Check *check, const NLIntegerType *type,
+                                  NLIntegerOp op, NLIntegerOperandRange lhs,
+                                  NLIntegerOperandRange rhs, NLSourceSpan span)
 {
-    /* A usize subtraction only needs the carry to cover the right operand's
-     * upper bound. Each use keeps its own lexical range. */
-    if (lhs.lower < rhs.upper)
-        lhs.lower = rhs.upper;
-    if (!nl_integer_range_fits(type, NL_INTEGER_SUB, lhs, rhs))
-        return false;
-
     LoopControl *loop = check->loop;
-    const NLCheckedFragment *body = loop->replay_body;
-    const NLValueId carry =
-        nl_integer_loop_origin(body, check->artifact, check->context, left);
+    const NLCheckedFragment *body = loop ? loop->lower.body : NULL;
+    if (!body)
+        return false;
+    if (nl_integer_arithmetic_range_fits(type, op, lhs, rhs, &loop->lower))
+        return true;
+
     const size_t prefix = body->branch_value_prefix;
-    if (carry <= prefix || carry - prefix > loop->count)
+    const NLValueId origins[] = {lhs.origin, rhs.origin};
+    for (size_t i = 0; i < 2; ++i) {
+        const NLValueId carry = origins[i];
+        if (carry <= prefix || carry - prefix > loop->count ||
+            (i && carry == origins[0]) ||
+            (loop->lower.minimum && loop->lower.carry != carry))
+            continue;
+
+        NLLoopLowerBound candidate = loop->lower;
+        size_t initial_minimum = loop->initial_minimum;
+        if (!candidate.minimum) {
+            candidate.carry = carry;
+            candidate.slot = carry - prefix - 1;
+            candidate.initializer = loop->initials[candidate.slot];
+            if (!nl_integer_loop_initializer_minimum(
+                    loop->source_parent, nl_control_state_context(loop->entry),
+                    candidate.initializer, &initial_minimum))
+                return host(check, NL_CHECK_OUT_OF_MEMORY, span);
+        }
+        candidate.minimum = initial_minimum;
+        if (!initial_minimum ||
+            !nl_integer_arithmetic_range_fits(type, op, lhs, rhs, &candidate))
+            continue;
+
+        /* With the lexical upper bounds fixed, raising the single lower
+         * bound only narrows intervals. Find the least sufficient demand
+         * without enumerating values of the carry. */
+        size_t first = 1, last = initial_minimum;
+        while (first < last) {
+            const size_t mid = first + (last - first) / 2;
+            candidate.minimum = mid;
+            if (nl_integer_arithmetic_range_fits(type, op, lhs, rhs,
+                                                 &candidate))
+                last = mid;
+            else
+                first = mid + 1;
+        }
+        candidate.minimum =
+            first > loop->lower.minimum ? first : loop->lower.minimum;
+        loop->lower = candidate;
+        loop->initial_minimum = initial_minimum;
+        return true;
+    }
+    return false;
+}
+
+static bool
+integer_interval_precondition(Check *check, const NLIntegerType *type,
+                              NLIntegerOp op, const NLCheckedNodeView *left,
+                              const NLCheckedNodeView *right,
+                              NLSemanticValueView a, NLSemanticValueView b)
+{
+    NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
+    const NLCheckedFragment *owner = check->artifact;
+    const NLSemanticContext *world = check->context;
+    if (!integer_range_on_path(check, owner, left, &lhs) ||
+        !integer_range_on_path(check, owner, right, &rhs))
         return false;
 
-    NLLoopLowerBound lower = loop->lower;
-    size_t initial_minimum = loop->initial_minimum;
-    if (lower.minimum && lower.carry != carry)
-        return false;
-    const size_t required = (size_t)rhs.upper;
-    if (!lower.minimum) {
-        const size_t slot = carry - prefix - 1;
-        const NLCheckedNodeId initial = loop->initials[slot];
-        if (!nl_integer_loop_initializer_minimum(
-                loop->source_parent, nl_control_state_context(loop->entry),
-                initial, &initial_minimum))
-            return host(check, NL_CHECK_OUT_OF_MEMORY, left->span);
-        lower = (NLLoopLowerBound){
-            .body = body, .carry = carry, .initializer = initial, .slot = slot};
-    }
-    if (required > initial_minimum)
-        return false;
-    if (required > lower.minimum)
-        lower.minimum = required;
-    loop->lower = lower;
-    loop->initial_minimum = initial_minimum;
-    return true;
+    const NLCheckedFragment *body =
+        check->loop ? check->loop->lower.body : NULL;
+    const NLIntegerOperandRange left_range = nl_integer_range_operand(
+        body, owner, world, left, nl_integer_value_range(type, a, lhs));
+    const NLIntegerOperandRange right_range = nl_integer_range_operand(
+        body, owner, world, right, nl_integer_value_range(type, b, rhs));
+    return nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
+                                            NULL) ||
+           loop_range_obligation(check, type, op, left_range, right_range,
+                                 left->span);
 }
 
 static bool
@@ -4031,27 +4070,40 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
         return false;
     if (logical_right_not_evaluated(check))
         return true;
-    if (nl_integer_bounded_arithmetic(op)) {
-        if (type->kind == NL_TYPE_USIZE && !usize_range_path(check))
-            return false;
-        NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
-        if (!integer_range_on_path(check, check->artifact, left, &lhs) ||
-            !integer_range_on_path(check, check->artifact, right, &rhs))
-            return false;
-        lhs = nl_integer_value_range(type, a, lhs);
-        rhs = nl_integer_value_range(type, b, rhs);
-        if (nl_integer_range_fits(type, op, lhs, rhs))
+    const bool bounded = nl_integer_bounded_arithmetic(op);
+    const bool usize = type->kind == NL_TYPE_USIZE;
+    if (usize && !ordinary_usize_arithmetic_entry(check))
+        return false;
+    if (bounded || usize) {
+        if (integer_interval_precondition(check, type, op, left, right, a, b))
             return true;
-        return type->kind == NL_TYPE_USIZE && op == NL_INTEGER_SUB &&
-               check->loop &&
-               loop_subtraction_fits(check, type, left, lhs, rhs);
+        if (bounded || check->status != NL_CHECK_OK)
+            return false;
     }
+    /* The legacy exclusion fallback keeps its function-body scope. An
+     * ordinary source fragment can already prove the interval above. */
+    if (usize && (!check->in_function_body || check->allocated_slice))
+        return false;
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||
             excluding_guard(check, right, 0)) &&
            (!nl_integer_needs_quotient_guard(type, op, a, b) ||
             excluding_guard(check, left, (size_t)nl_integer_sign(type)) ||
             excluding_guard(check, right, (size_t)nl_integer_mask(type)));
+}
+
+static NLCheckedNodeId usize_division_failure(Check *check, NLSourceSpan span,
+                                              bool remainder, bool zero)
+{
+    fail(check,
+         zero ? NL_CHECK_SEMANTIC_ERROR : NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+         span,
+         !zero       ? "USIZE-DIVISION-NONZERO"
+         : remainder ? "USIZE-REMAINDER-ZERO"
+                     : "USIZE-DIVISION-ZERO",
+         zero ? "usize divisor must be nonzero"
+              : "the evaluated divisor needs a nonzero proof");
+    return 0;
 }
 
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
@@ -4093,6 +4145,11 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     if (check->status != NL_CHECK_OK)
         return 0;
     if (result != NL_INTEGER_PROVEN) {
+        if (integer->kind == NL_TYPE_USIZE && nl_integer_divrem(op) &&
+            (result == NL_INTEGER_UNPROVEN ||
+             result == NL_INTEGER_ZERO_DIVISOR))
+            return usize_division_failure(check, operator, op == NL_INTEGER_REM,
+                                          result == NL_INTEGER_ZERO_DIVISOR);
         fail(check,
              result == NL_INTEGER_UNPROVEN ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
                                            : NL_CHECK_SEMANTIC_ERROR,
@@ -4378,29 +4435,20 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                         "literal numerator and a typed literal divisor");
         return 0;
     }
+    /* The selected iteration uses ordinary integer nodes. Historical
+     * function-body receipts belong to their original emission profile. */
+    if (check->loop && check->loop->replay_body)
+        return integer_binary(check, s, left, right);
     const NLIntegerGuard *guard = ordinary && check->in_function_body &&
                                           !check->allocated_slice &&
-                                          usize_range_path(check)
+                                          ordinary_usize_arithmetic_entry(check)
                                       ? excluding_guard(check, &b, 0)
                                       : NULL;
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
-    if (!guard && !divisor.scalar_known) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-             s->data.equality.operator_span, "USIZE-DIVISION-NONZERO",
-             "the evaluated divisor needs a nonzero proof");
-        return 0;
-    }
-    if (!guard && !divisor.scalar_value) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, s->data.equality.operator_span,
-             remainder ? "USIZE-REMAINDER-ZERO" : "USIZE-DIVISION-ZERO",
-             "usize divisor must be nonzero");
-        return 0;
-    }
-    /* The ordinary iteration uses the shared integer replay. A historical
-     * function-body receipt cannot be replayed across a loop boundary. */
-    if (check->loop && check->loop->replay_body)
-        return integer_binary(check, s, left, right);
+    if (!guard && (!divisor.scalar_known || !divisor.scalar_value))
+        return usize_division_failure(check, s->data.equality.operator_span,
+                                      remainder, divisor.scalar_known);
     /* A concrete zero caller can still have a hypothetical normal edge. Its
      * quotient has no concrete value in that world. */
     const bool known = numerator.scalar_known && divisor.scalar_known &&
@@ -10445,6 +10493,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     body.loop = &loop;
     if (retain_scalar_control) {
         loop.replay_body = body_artifact;
+        loop.lower.body = body_artifact;
         body.integer_guard_path = NULL;
         body_artifact->scalar_loop_owner = check->artifact;
         body_artifact->branch_value_prefix = c->value_count;
@@ -10496,7 +10545,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                  "a continue successor fails the header's exact invariant");
         goto body_failure;
     }
-    /* A type-wide proof needs no induction. Once a subtraction consumes
+    /* A type-wide proof needs no induction. When an operation uses
      * the hypothesis, the complete same-target transfer must close before
      * any caller-visible exit or checked header is published. */
     if (loop.lower.minimum) {
