@@ -20,7 +20,7 @@ typedef struct {
     size_t count, entry_function;
     NLTypeId unit, u8, u16, byte, usize, boolean;
     bool uses_usize, uses_product, uses_result, uses_bool_layout, world_sealed;
-    bool scoped_field_write, uses_assertion, uses_division_trap, range_oom;
+    bool uses_assertion, uses_division_trap, range_oom;
     bool assume_contracts;
 } CopyCallPlan;
 
@@ -268,7 +268,7 @@ static bool copy_call_scalar_local(const NLSemanticContext *c,
                                    NLSemanticPlaceView *root)
 {
     NLSemanticBindingView binding;
-    return type && type == nl_semantic_core_type(c, NL_TYPE_U8) &&
+    return nl_ordinary_integer_loan_type(c, type) &&
            nl_semantic_binding_view(c, symbol, &binding) &&
            binding.type == type &&
            nl_semantic_place_view(c, binding.place, root) &&
@@ -313,7 +313,7 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
                                  &after) &&
                copy_call_same_package(c, original, node->results[0].value, 0);
     NLSemanticPlaceView root, declared_root;
-    if (plan->scoped_field_write && plan->world_sealed &&
+    if (plan->world_sealed &&
         copy_call_scalar_local(c, symbol, node->type, &root) &&
         copy_call_scalar_local(owner->context, symbol, node->type,
                                &declared_root) &&
@@ -375,7 +375,7 @@ static bool copy_call_receive(CopyCallPlan *plan, const CopyCallFrame *frame,
         binding->view.type != type ||
         (binding->view.value != value &&
          ((!nl_ordinary_copy_product_type(f->context, type) &&
-           (!plan->scoped_field_write || !plan->world_sealed ||
+           (!plan->world_sealed ||
             !copy_call_scalar_local(f->context, symbol, type, &root))) ||
           !copy_call_written(f, symbol))) ||
         copy_call_visible(plan, frame, symbol) ||
@@ -1262,14 +1262,22 @@ static bool copy_call_replace(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!change->present) {
         /* A root replacement uses the sealed operation and the actual
          * active loan, with no synthetic fixed-field evidence. */
-        NLSemanticValueView old, value;
-        return frame->loan && !frame->loan->node->field.present &&
-               frame->loan->node->loan.ref_symbol == ref->symbol &&
-               node->type == plan->u8 &&
-               copy_call_package(f->context, node->type, node->results[0].value,
-                                 0, &old) &&
-               copy_call_package(f->context, node->type,
-                                 incoming->results[0].value, 0, &value);
+        const NLReferenceFacts *actual = &capability.reference;
+        for (const CopyCallLoan *active = frame->loan; active;
+             active = active->outer) {
+            const NLCheckedLoanPlan *loan = &active->node->loan;
+            if (active->node->field.present || loan->scope != actual->scope ||
+                loan->place != actual->place ||
+                loan->incarnation != actual->incarnation)
+                continue;
+            NLSemanticValueView old, value;
+            return !actual->occurrence_dependency &&
+                   copy_call_package(f->context, node->type,
+                                     node->results[0].value, 0, &old) &&
+                   copy_call_package(f->context, node->type,
+                                     incoming->results[0].value, 0, &value);
+        }
+        return false;
     }
     return copy_call_checked_field(f->context, change) &&
            change->type == node->type && change->access == NL_ACCESS_WRITE &&
@@ -1307,25 +1315,21 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         plan->uses_product = true;
     } else {
-        /* This compatibility path composes with the existing scoped field
-         * Change profile, which is selected for the whole checked entry. */
         const NLCheckedFragment *owner =
             copy_call_visible(plan, frame, loan->source);
-        const NLCheckedNodeView *tail = nl_checked_node_view(f, body->tail);
         NLSemanticBindingView binding, declared;
         NLSemanticPlaceView root;
-        if (!plan->scoped_field_write || !owner ||
-            !loan->prevent_lifetime_end || scope.parent ||
+        if (!owner || !loan->prevent_lifetime_end || scope.parent ||
             scope.parent_authority ||
             !nl_semantic_binding_view(f->context, loan->source, &binding) ||
             !nl_semantic_binding_view(owner->context, loan->source,
                                       &declared) ||
             binding.place != loan->place || declared.place != loan->place ||
-            declared.type != plan->u8 ||
-            !copy_call_scalar_local(f->context, loan->source, plan->u8,
+            declared.type != binding.type ||
+            !copy_call_integer_type(f->context, binding.type) ||
+            !copy_call_scalar_local(f->context, loan->source, binding.type,
                                     &root) ||
-            root.incarnation != loan->incarnation ||
-            (node->result_count && (!tail || tail->kind != NL_CHECKED_REPLACE)))
+            root.incarnation != loan->incarnation)
             return false;
     }
     const size_t visible = plan->visible_count;

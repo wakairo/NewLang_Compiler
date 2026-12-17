@@ -191,14 +191,14 @@ static bool evidence(void)
     nl_semantic_destroy(c);
     return true;
 }
-static bool direct_write_root(void)
+static bool direct_write_root(const char *binding_text, const char *loan_text)
 {
     NLSemanticContext *c = NULL;
     CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
 
     TestChecked x_checked = {0};
-    CHECK(test_run(c, "let x=u8(7);", TEST_SOURCE, NL_CHECK_OK, NULL,
-                   &x_checked));
+    CHECK(
+        test_run(c, binding_text, TEST_SOURCE, NL_CHECK_OK, NULL, &x_checked));
     const NLSymbolId x = test_root(&x_checked)->symbol;
     NLSemanticBindingView xb;
     NLSemanticPlaceView before;
@@ -208,7 +208,7 @@ static bool direct_write_root(void)
 
     NLSource *source = NULL;
     NLSyntaxTree *syntax = NULL;
-    CHECK(tree("loan_write(x){|w|replace(w,u8(9))}", false, &source, &syntax));
+    CHECK(tree(loan_text, false, &source, &syntax));
     const NLSyntaxView *parsed =
         nl_syntax_node_view(nl_syntax_tree_root(syntax));
     CHECK(parsed != NULL && parsed->kind == NL_SYNTAX_LOCAL_WRITE_LOAN &&
@@ -238,7 +238,11 @@ static bool direct_write_root(void)
           replace->results[0].value == loan->results[0].value);
     NLSemanticValueView old_value;
     CHECK(nl_semantic_value_view(c, loan->results[0].value, &old_value) &&
+          old_value.type == before.type &&
+          old_value.dependencies == NL_DEPENDENCY_FREE &&
           old_value.scalar_known && old_value.scalar_value == 7);
+    NLSemanticScopeView scope;
+    CHECK(nl_semantic_scope_view(c, loan->loan.scope, &scope) && !scope.active);
 
     NLSemanticPlaceView after;
     NLSemanticValueView current;
@@ -482,6 +486,25 @@ static bool negatives(void)
     nl_semantic_destroy(c);
     return true;
 }
+static bool integer_write_conflict(void)
+{
+    NLSemanticContext *c = NULL;
+    CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
+    TestChecked binding = {0};
+    CHECK(test_run(c, "let x=usize(7);", TEST_SOURCE, NL_CHECK_OK, NULL,
+                   &binding));
+    NLSemanticBindingView root;
+    CHECK(nl_semantic_binding_view(c, test_root(&binding)->symbol, &root));
+    NLSymbolId exclusive;
+    CHECK(test_reference(c, "held", root.place, NL_TYPE_REF, NL_ACCESS_READ,
+                         true, &exclusive, NULL));
+    CHECK(test_rejected(c, "loan_write(x){|w|replace(w,usize(9))}", TEST_SOURCE,
+                        NL_CHECK_SEMANTIC_ERROR, "P3-REF-CONFLICT"));
+    test_checked_destroy(&binding);
+    nl_semantic_destroy(c);
+    return true;
+}
+
 static bool conflict(void)
 {
     /* N3 SUPPORTING invariant, not an actual-source u8 ending spelling.
@@ -616,13 +639,19 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "evidence") == 0)
         return evidence() ? 0 : 1;
     if (strcmp(argv[1], "direct_write_root") == 0)
-        return direct_write_root() ? 0 : 1;
+        return direct_write_root("let x=u8(7);",
+                                 "loan_write(x){|w|replace(w,u8(9))}") &&
+                       direct_write_root(
+                           "let x=usize(7);",
+                           "loan_write(x){|w|replace(w,usize(9))}")
+                   ? 0
+                   : 1;
     if (strcmp(argv[1], "mutation") == 0)
         return mutation() ? 0 : 1;
     if (strcmp(argv[1], "negatives") == 0)
         return negatives() ? 0 : 1;
     if (strcmp(argv[1], "conflict") == 0)
-        return conflict() ? 0 : 1;
+        return conflict() && integer_write_conflict() ? 0 : 1;
     if (strcmp(argv[1], "resource") == 0)
         return resource() ? 0 : 1;
     if (strcmp(argv[1], "failures") == 0)
