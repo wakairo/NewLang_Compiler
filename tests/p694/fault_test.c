@@ -87,13 +87,21 @@ static bool preserved(const char *output)
           (!*last_temp || (access(last_temp, F_OK) != 0 && errno == ENOENT)));
     return true;
 }
-static bool exercise(const char *source, const char *output)
+static int emit_assuming_contracts(const char *output, const char *source)
+{
+    char *argv[] = {"newlangc",     "--contracts=assume", "--emit-c17-to",
+                    (char *)output, (char *)source,       NULL};
+    return newlang_driver_main(5, argv);
+}
+
+static bool exercise(const char *source, const char *output,
+                     int (*emit)(const char *, const char *))
 {
     FILE *f = fopen(output, "wb");
     CHECK(f && fputs(original, f) >= 0 && fclose(f) == 0);
     for (fault = FLUSH; fault <= COMMIT; ++fault) {
         *last_temp = '\0';
-        CHECK(emit_c17_to(output, source) == 1 && preserved(output));
+        CHECK(emit(output, source) == 1 && preserved(output));
         printf("fault=%d old artifact preserved; temporary removed\n", fault);
     }
     fault = NONE;
@@ -101,7 +109,7 @@ static bool exercise(const char *source, const char *output)
         *last_temp = '\0';
         calls = 0;
         injecting = true;
-        int status = emit_c17_to(output, source);
+        int status = emit(output, source);
         injecting = false;
         if (status == 0)
             break;
@@ -115,5 +123,10 @@ static bool exercise(const char *source, const char *output)
 }
 int main(int argc, char **argv)
 {
-    return argc == 3 && exercise(argv[1], argv[2]) ? 0 : 1;
+    if (argc == 3)
+        return exercise(argv[1], argv[2], emit_c17_to) ? 0 : 1;
+    return argc == 4 && strcmp(argv[3], "assume") == 0 &&
+                   exercise(argv[1], argv[2], emit_assuming_contracts)
+               ? 0
+               : 1;
 }

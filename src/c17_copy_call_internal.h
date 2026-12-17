@@ -21,6 +21,7 @@ typedef struct {
     NLTypeId unit, u8, u16, byte, usize, boolean;
     bool uses_usize, uses_product, uses_result, uses_bool_layout, world_sealed;
     bool scoped_field_write, uses_assertion, uses_division_trap, range_oom;
+    bool assume_contracts;
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -1540,7 +1541,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
 }
 
 static bool copy_call_emit_expression(FILE *, const NLCheckedFragment *,
-                                      NLCheckedNodeId, size_t, NLTypeId);
+                                      NLCheckedNodeId, size_t,
+                                      const CopyCallPlan *);
 
 static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
                                 NLTypeId type)
@@ -1581,14 +1583,14 @@ static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
  * actual and its nested calls as separate full expressions before the call. */
 static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
                                       NLCheckedNodeId id, size_t depth,
-                                      NLTypeId unit)
+                                      const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
-    const bool result = call->result_count && call->type != unit;
+    const bool result = call->result_count && call->type != plan->unit;
     NLCheckedNodeId arg = call->first_argument;
     for (size_t i = 0; i < call->argument_count; ++i) {
         const NLCheckedNodeView *actual = nl_checked_node_view(f, arg);
-        if (!copy_call_emit_expression(stream, f, arg, depth, unit) ||
+        if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
             !v0_indent(stream, depth) ||
             !copy_call_emit_declaration(stream, f->context, actual->type,
                                         false) ||
@@ -1652,7 +1654,8 @@ static bool copy_call_emit_return(FILE *stream, const NLCheckedFragment *f,
 }
 
 static bool copy_call_emit_block(FILE *, const NLCheckedFragment *,
-                                 const NLCheckedNodeView *, size_t, NLTypeId);
+                                 const NLCheckedNodeView *, size_t,
+                                 const CopyCallPlan *);
 
 static bool copy_call_emit_carry(FILE *stream, NLCheckedNodeId site,
                                  size_t slot)
@@ -1663,14 +1666,14 @@ static bool copy_call_emit_carry(FILE *stream, NLCheckedNodeId site,
 
 static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
                                        NLCheckedNodeId id, size_t depth,
-                                       NLTypeId unit)
+                                       const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *loop = nl_checked_node_view(f, id);
     const NLCheckedFragment *iteration = nl_checked_loop_body(f, id);
     const NLCheckedNodeView *root =
         nl_checked_node_view(iteration, iteration->root);
     const NLSymbolId parameter = iteration->scalar_loop_parameter;
-    if (loop->type != unit &&
+    if (loop->type != plan->unit &&
         (!v0_indent(stream, depth) ||
          !copy_call_emit_type(stream, f->context, loop->type) ||
          fprintf(stream, " nl_loop_value_%zu;\n", id) < 0))
@@ -1678,7 +1681,7 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
     NLCheckedNodeId arg = loop->first_argument;
     for (size_t i = 0; i < loop->argument_count; ++i) {
         const NLCheckedNodeView *input = nl_checked_node_view(f, arg);
-        if (!copy_call_emit_expression(stream, f, arg, depth, unit) ||
+        if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
             !v0_indent(stream, depth) ||
             !copy_call_emit_type(stream, f->context, input->type) ||
             fputc(' ', stream) == EOF || !copy_call_emit_carry(stream, id, i) ||
@@ -1702,13 +1705,13 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
             fprintf(stream, "(void)nl_local_%zu;\n", symbol) < 0)
             return false;
     }
-    return copy_call_emit_block(stream, iteration, root, depth + 1, unit) &&
+    return copy_call_emit_block(stream, iteration, root, depth + 1, plan) &&
            v0_indent(stream, depth) && fputs("}\n", stream) >= 0;
 }
 
 static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
                                      NLCheckedNodeId id, size_t depth,
-                                     NLTypeId unit)
+                                     const CopyCallPlan *plan)
 {
     const NLCheckedFragment *iteration = copy_call_iteration(f);
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
@@ -1716,8 +1719,8 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
     NLCheckedNodeId arg = node->initializer;
     if (node->kind == NL_CHECKED_BREAK) {
         const NLCheckedNodeView *value = nl_checked_node_view(f, arg);
-        return copy_call_emit_expression(stream, f, arg, depth, unit) &&
-               (value->type == unit ||
+        return copy_call_emit_expression(stream, f, arg, depth, plan) &&
+               (value->type == plan->unit ||
                 (v0_indent(stream, depth) &&
                  fprintf(stream, "nl_loop_value_%zu = ", loop) >= 0 &&
                  copy_call_emit_value(stream, f, arg, depth) &&
@@ -1728,7 +1731,7 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
      * carry. All actuals see the current iteration's immutable parameters. */
     for (size_t i = 0; i < node->argument_count; ++i) {
         const NLCheckedNodeView *value = nl_checked_node_view(f, arg);
-        if (!copy_call_emit_expression(stream, f, arg, depth, unit) ||
+        if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
             !v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
             !copy_call_emit_type(stream, f->context, value->type) ||
             fprintf(stream, " nl_loop_next_%zu_%zu = ", id, i) < 0 ||
@@ -1748,16 +1751,16 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
 static bool copy_call_emit_nested_block(FILE *stream,
                                         const NLCheckedFragment *f,
                                         NLCheckedNodeId id, size_t depth,
-                                        NLTypeId unit)
+                                        const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *block = nl_checked_node_view(f, id);
-    const bool result = !block->terminates && block->type != unit;
+    const bool result = !block->terminates && block->type != plan->unit;
     const size_t inside = depth + 1;
     return (!result || (v0_indent(stream, depth) &&
                         copy_call_emit_type(stream, f->context, block->type) &&
                         fprintf(stream, " nl_block_result_%zu;\n", id) >= 0)) &&
            v0_indent(stream, depth) && fputs("{\n", stream) >= 0 &&
-           copy_call_emit_block(stream, f, block, inside, unit) &&
+           copy_call_emit_block(stream, f, block, inside, plan) &&
            (!result || (v0_indent(stream, inside) &&
                         fprintf(stream, "nl_block_result_%zu = ", id) >= 0 &&
                         copy_call_emit_value(stream, f, block->tail, inside) &&
@@ -1767,25 +1770,25 @@ static bool copy_call_emit_nested_block(FILE *stream,
 
 static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
                                  const NLCheckedNodeView *block, size_t depth,
-                                 NLTypeId unit)
+                                 const CopyCallPlan *plan)
 {
     for (NLCheckedNodeId id = block->first_item; id;) {
         const NLCheckedNodeView *item = nl_checked_node_view(f, id);
         if ((item->kind == NL_CHECKED_IF || item->kind == NL_CHECKED_MATCH) &&
             item->terminates)
-            return copy_call_emit_expression(stream, f, id, depth, unit);
+            return copy_call_emit_expression(stream, f, id, depth, plan);
         if (item->kind == NL_CHECKED_BREAK || item->kind == NL_CHECKED_CONTINUE)
-            return copy_call_emit_loop_exit(stream, f, id, depth, unit);
+            return copy_call_emit_loop_exit(stream, f, id, depth, plan);
         const NLCheckedNodeId init =
             item->kind == NL_CHECKED_BLOCK ? id : item->initializer;
         const NLCheckedNodeView *value = nl_checked_node_view(f, init);
-        if (!copy_call_emit_expression(stream, f, init, depth, unit))
+        if (!copy_call_emit_expression(stream, f, init, depth, plan))
             return false;
         if (item->kind == NL_CHECKED_RETURN)
-            return copy_call_emit_return(stream, f, init, depth, unit);
+            return copy_call_emit_return(stream, f, init, depth, plan->unit);
         if (value->terminates)
             return true;
-        if (item->kind == NL_CHECKED_BINDING && value->type != unit) {
+        if (item->kind == NL_CHECKED_BINDING && value->type != plan->unit) {
             if (!v0_indent(stream, depth) ||
                 !copy_call_emit_declaration(
                     stream, f->context, value->type,
@@ -1798,7 +1801,7 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
         } else if (item->kind == NL_CHECKED_AGGREGATE_BINDING) {
             if (!copy_call_emit_pattern(stream, f, id, item, depth))
                 return false;
-        } else if (value->type != unit &&
+        } else if (value->type != plan->unit &&
                    (!v0_indent(stream, depth) || fputs("(void)", stream) < 0 ||
                     !copy_call_emit_value(stream, f, init, depth) ||
                     fputs(";\n", stream) < 0)) {
@@ -1811,23 +1814,23 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_block(FILE *stream, const NLCheckedFragment *f,
                                  const NLCheckedNodeView *block, size_t depth,
-                                 NLTypeId unit)
+                                 const CopyCallPlan *plan)
 {
-    return copy_call_emit_items(stream, f, block, depth, unit) &&
+    return copy_call_emit_items(stream, f, block, depth, plan) &&
            (!block->tail ||
-            copy_call_emit_expression(stream, f, block->tail, depth, unit));
+            copy_call_emit_expression(stream, f, block->tail, depth, plan));
 }
 
 static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
                                      NLCheckedNodeId id, size_t depth,
-                                     NLTypeId unit)
+                                     const CopyCallPlan *plan)
 {
     NLCheckedIfParts parts;
     if (!nl_checked_if_parts(f, id, &parts))
         return false;
     const NLCheckedNodeView *node = parts.choice;
-    const bool result = node->result_count && node->type != unit;
-    if (!copy_call_emit_expression(stream, f, node->initializer, depth, unit) ||
+    const bool result = node->result_count && node->type != plan->unit;
+    if (!copy_call_emit_expression(stream, f, node->initializer, depth, plan) ||
         (result &&
          (!v0_indent(stream, depth) ||
           !copy_call_emit_type(stream, f->context, node->type) ||
@@ -1840,7 +1843,7 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedIfArmParts *arm = &parts.arms[i];
         if (!copy_call_emit_block(stream, arm->fragment, arm->block, inside,
-                                  unit))
+                                  plan))
             return false;
         if (result && !arm->root->terminates &&
             (!v0_indent(stream, inside) ||
@@ -1858,11 +1861,11 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_result(FILE *stream, const NLCheckedFragment *f,
                                   NLCheckedNodeId id, size_t depth,
-                                  NLTypeId unit)
+                                  const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     return copy_call_emit_expression(stream, f, node->initializer, depth,
-                                     unit) &&
+                                     plan) &&
            v0_indent(stream, depth) &&
            copy_call_emit_type(stream, f->context, node->type) &&
            fprintf(stream, " nl_result_%zu = {.tag = %zu, .%s = ", id,
@@ -1873,13 +1876,13 @@ static bool copy_call_emit_result(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
                                  NLCheckedNodeId id, size_t depth,
-                                 NLTypeId unit)
+                                 const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedNodeView *input = nl_checked_node_view(f, node->initializer);
     const NLTypeEntry *type = &f->context->types[input->type - 1];
-    const bool result = node->result_count && node->type != unit;
-    if (!copy_call_emit_expression(stream, f, node->initializer, depth, unit) ||
+    const bool result = node->result_count && node->type != plan->unit;
+    if (!copy_call_emit_expression(stream, f, node->initializer, depth, plan) ||
         !v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
         !copy_call_emit_type(stream, f->context, input->type) ||
         fprintf(stream, " nl_matched_%zu_%zu = ", depth, id) < 0 ||
@@ -1911,7 +1914,7 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
              !v0_indent(stream, inside) ||
              fprintf(stream, "(void)nl_local_%zu;\n", root->symbol) < 0))
             return false;
-        if (!copy_call_emit_block(stream, arm, body, inside, unit))
+        if (!copy_call_emit_block(stream, arm, body, inside, plan))
             return false;
         if (result && !root->terminates &&
             (!v0_indent(stream, inside) ||
@@ -1953,7 +1956,7 @@ static bool copy_call_emit_signed_bits(FILE *stream, const NLIntegerType *type,
 static bool copy_call_emit_integer_binary(FILE *stream,
                                           const NLCheckedFragment *f,
                                           NLCheckedNodeId id, size_t depth,
-                                          NLTypeId unit)
+                                          const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedNodeId left = node->first_argument;
@@ -1964,7 +1967,7 @@ static bool copy_call_emit_integer_binary(FILE *stream,
     const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
     const NLCheckedNodeId actuals[] = {left, right};
     for (size_t i = 0; i < 2; ++i)
-        if (!copy_call_emit_expression(stream, f, actuals[i], depth, unit) ||
+        if (!copy_call_emit_expression(stream, f, actuals[i], depth, plan) ||
             !v0_indent(stream, depth) ||
             fprintf(stream, "const %s nl_int_%zu_%zu = ", integer->c_type, id,
                     i) < 0 ||
@@ -2027,7 +2030,7 @@ static bool copy_call_emit_integer_binary(FILE *stream,
 
 static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
                                   NLCheckedNodeId id, size_t depth,
-                                  NLTypeId unit)
+                                  const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const char *op;
@@ -2055,7 +2058,7 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeId lhs = node->first_argument;
     const NLCheckedNodeView *left = nl_checked_node_view(f, lhs);
     const NLCheckedNodeId rhs = left->next_argument;
-    if (!op || !copy_call_emit_expression(stream, f, lhs, depth, unit))
+    if (!op || !copy_call_emit_expression(stream, f, lhs, depth, plan))
         return false;
     /* Stage the evaluated left value before the right operand can run work
      * of its own. A right name or literal has no effects. */
@@ -2069,7 +2072,7 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
          !copy_call_emit_value(stream, f, lhs, depth) ||
          fputs(";\n", stream) < 0))
         return false;
-    return copy_call_emit_expression(stream, f, rhs, depth, unit) &&
+    return copy_call_emit_expression(stream, f, rhs, depth, plan) &&
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, node->type) &&
            fprintf(stream, " nl_binary_%zu = ", id) >= 0 &&
@@ -2084,13 +2087,13 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
  * indices select the designated C members after evaluation. */
 static bool copy_call_emit_product(FILE *stream, const NLCheckedFragment *f,
                                    NLCheckedNodeId id, size_t depth,
-                                   NLTypeId unit)
+                                   const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     for (NLCheckedNodeId a = node->first_argument; a;) {
         const NLCheckedNodeView *field = nl_checked_node_view(f, a);
         if (!copy_call_emit_expression(stream, f, field->initializer, depth,
-                                       unit) ||
+                                       plan) ||
             !v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
             !copy_call_emit_type(stream, f->context, field->type) ||
             fprintf(stream, " nl_member_%zu = ", a) < 0 ||
@@ -2115,13 +2118,13 @@ static bool copy_call_emit_product(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_replace(FILE *stream, const NLCheckedFragment *f,
                                    NLCheckedNodeId id, size_t depth,
-                                   NLTypeId unit)
+                                   const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedNodeView *ref =
         nl_checked_node_view(f, node->first_argument);
     const NLCheckedNodeId incoming = ref->next_argument;
-    return copy_call_emit_expression(stream, f, incoming, depth, unit) &&
+    return copy_call_emit_expression(stream, f, incoming, depth, plan) &&
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, node->type) &&
            fprintf(stream, " nl_incoming_%zu = ", id) >= 0 &&
@@ -2137,13 +2140,14 @@ static bool copy_call_emit_replace(FILE *stream, const NLCheckedFragment *f,
 }
 
 static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
-                                NLCheckedNodeId id, size_t depth, NLTypeId unit)
+                                NLCheckedNodeId id, size_t depth,
+                                const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedNodeView *body = nl_checked_node_view(f, node->initializer);
     const NLCheckedLoanPlan *loan = &node->loan;
     const NLTypeId target = f->context->places[loan->place - 1].type;
-    const bool result = node->result_count && node->type != unit;
+    const bool result = node->result_count && node->type != plan->unit;
     if (result && (!v0_indent(stream, depth) ||
                    !copy_call_emit_type(stream, f->context, node->type) ||
                    fprintf(stream, " nl_loan_result_%zu;\n", id) < 0))
@@ -2157,7 +2161,7 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
          fprintf(stream, ".f%zu", node->field.index) < 0) ||
         fputs(";\n", stream) < 0 || !v0_indent(stream, depth + 1) ||
         fprintf(stream, "(void)nl_local_%zu;\n", loan->ref_symbol) < 0 ||
-        !copy_call_emit_block(stream, f, body, depth + 1, unit))
+        !copy_call_emit_block(stream, f, body, depth + 1, plan))
         return false;
     if (result && (!v0_indent(stream, depth + 1) ||
                    fprintf(stream, "nl_loan_result_%zu = ", id) < 0 ||
@@ -2169,56 +2173,57 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                                       NLCheckedNodeId id, size_t depth,
-                                      NLTypeId unit)
+                                      const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedKind kind = node->kind;
     if (nl_ordinary_integer_conversion(f, f->context, node))
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
-                                         unit);
+                                         plan);
     if (kind == NL_CHECKED_ASSERT)
-        return copy_call_emit_expression(stream, f, node->initializer, depth,
-                                         unit) &&
-               v0_indent(stream, depth) && fputs("if (!(", stream) >= 0 &&
-               copy_call_emit_value(stream, f, node->initializer, depth) &&
-               fputs(")) {\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
-               fputs("fputs(\"NewLang: assertion failed\\n\", stderr);\n",
-                     stream) >= 0 &&
-               v0_indent(stream, depth + 1) &&
-               fputs("abort();\n", stream) >= 0 && v0_indent(stream, depth) &&
-               fputs("}\n", stream) >= 0;
+        return plan->assume_contracts ||
+               (copy_call_emit_expression(stream, f, node->initializer, depth,
+                                          plan) &&
+                v0_indent(stream, depth) && fputs("if (!(", stream) >= 0 &&
+                copy_call_emit_value(stream, f, node->initializer, depth) &&
+                fputs(")) {\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
+                fputs("fputs(\"NewLang: assertion failed\\n\", stderr);\n",
+                      stream) >= 0 &&
+                v0_indent(stream, depth + 1) &&
+                fputs("abort();\n", stream) >= 0 && v0_indent(stream, depth) &&
+                fputs("}\n", stream) >= 0);
     if (kind == NL_CHECKED_BLOCK)
-        return copy_call_emit_nested_block(stream, f, id, depth, unit);
+        return copy_call_emit_nested_block(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_LOOP)
-        return copy_call_emit_scalar_loop(stream, f, id, depth, unit);
+        return copy_call_emit_scalar_loop(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_REGISTERED_CALL)
-        return copy_call_emit_invocation(stream, f, id, depth, unit);
+        return copy_call_emit_invocation(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_AGGREGATE)
-        return copy_call_emit_product(stream, f, id, depth, unit);
+        return copy_call_emit_product(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_LOAN_HEADER)
-        return copy_call_emit_loan(stream, f, id, depth, unit);
+        return copy_call_emit_loan(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_REPLACE)
-        return copy_call_emit_replace(stream, f, id, depth, unit);
+        return copy_call_emit_replace(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_IF)
-        return copy_call_emit_selection(stream, f, id, depth, unit);
+        return copy_call_emit_selection(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_SUM_CONSTRUCTOR)
-        return copy_call_emit_result(stream, f, id, depth, unit);
+        return copy_call_emit_result(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_MATCH)
-        return copy_call_emit_match(stream, f, id, depth, unit);
+        return copy_call_emit_match(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_INTEGER_BINARY)
-        return copy_call_emit_integer_binary(stream, f, id, depth, unit);
+        return copy_call_emit_integer_binary(stream, f, id, depth, plan);
     if (nl_if_field_scalar_operation(kind))
-        return copy_call_emit_binary(stream, f, id, depth, unit);
+        return copy_call_emit_binary(stream, f, id, depth, plan);
     return true;
 }
 
 static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
-                                    NLTypeId unit, bool definition)
+                                    const CopyCallPlan *plan, bool definition)
 {
     const NLCheckedFragment *f = fn->body;
     const NLFunctionEntry *decl = fn->declaration;
     if (fputs("static ", stream) < 0 ||
-        (decl->result == unit
+        (decl->result == plan->unit
              ? fputs("void", stream) < 0
              : !copy_call_emit_type(stream, f->context, decl->result)) ||
         fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
@@ -2240,10 +2245,10 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
             0)
             return false;
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
-    if (!copy_call_emit_block(stream, f, root, 1, unit))
+    if (!copy_call_emit_block(stream, f, root, 1, plan))
         return false;
     if (!root->terminates &&
-        !copy_call_emit_return(stream, f, root->tail, 1, unit))
+        !copy_call_emit_return(stream, f, root->tail, 1, plan->unit))
         return false;
     return fputs("}\n\n", stream) >= 0;
 }
@@ -2252,9 +2257,10 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                            size_t entry_function)
 {
     const NLNominalUsizeTarget native = nl_native_usize_target();
+    const bool runtime_assert = plan->uses_assertion && !plan->assume_contracts;
     if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
-        (plan->uses_assertion && fputs("#include <stdio.h>\n", stream) < 0) ||
-        ((plan->uses_assertion || plan->uses_division_trap) &&
+        (runtime_assert && fputs("#include <stdio.h>\n", stream) < 0) ||
+        ((runtime_assert || plan->uses_division_trap) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native, plan->uses_product)) ||
@@ -2303,14 +2309,12 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
         }
     }
     for (size_t i = 0; i < plan->count; ++i)
-        if (!copy_call_emit_function(stream, &plan->functions[i], plan->unit,
-                                     false))
+        if (!copy_call_emit_function(stream, &plan->functions[i], plan, false))
             return false;
     if (fputc('\n', stream) == EOF)
         return false;
     for (size_t i = 0; i < plan->count; ++i)
-        if (!copy_call_emit_function(stream, &plan->functions[i], plan->unit,
-                                     true))
+        if (!copy_call_emit_function(stream, &plan->functions[i], plan, true))
             return false;
     return fprintf(stream,
                    "int main(void)\n{\n    nl_fn_%zu();\n    return 0;\n}\n",
