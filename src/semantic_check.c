@@ -4844,11 +4844,6 @@ static bool assertion_operand_syntax(const NLSyntaxView *node)
     case NL_SYNTAX_ADDR_INEQUALITY:
     case NL_SYNTAX_USIZE_LESS_THAN:
     case NL_SYNTAX_USIZE_ORDERING:
-    case NL_SYNTAX_USIZE_ADDITION:
-    case NL_SYNTAX_USIZE_SUBTRACTION:
-    case NL_SYNTAX_USIZE_MULTIPLICATION:
-    case NL_SYNTAX_USIZE_DIVISION:
-    case NL_SYNTAX_USIZE_REMAINDER:
     case NL_SYNTAX_LOGICAL_IF:
     case NL_SYNTAX_SHORT_CIRCUIT_BOOL:
         return true;
@@ -4876,8 +4871,8 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
     if (check->assertion_condition && !assertion_operand_syntax(node)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
              "ASSERT-CONDITION-PROFILE",
-             "assert condition requires selected operators and local Copy "
-             "reads");
+             "assert condition requires selected comparisons, logical "
+             "operators, literals or local Copy reads");
         --check->depth;
         return 0;
     }

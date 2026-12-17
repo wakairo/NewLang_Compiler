@@ -48,6 +48,9 @@ static const char help[] =
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
     "  SOURCE          Emit supported checked-profile C17 to stdout.\n"
+    "  --contracts=check|assume\n"
+    "             Check assertions at runtime by default. Assume mode can\n"
+    "             omit them and requires the source assertions to be true.\n"
     "  --emit-c17-to OUTPUT SOURCE\n"
     "             Stage and replace a named C17 file (POSIX local host).\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
@@ -6505,8 +6508,9 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
 
 #include "c17_guarded_usize_internal.h"
 
-static int compile_v0_to(const char *path, bool check_only,
-                         const char *export_name, FILE *output)
+static int compile_v0_to_with_contracts(const char *path, bool check_only,
+                                        const char *export_name, FILE *output,
+                                        bool assume_contracts)
 {
     static const char entry_text[] = "main()";
     char *export_call = NULL;
@@ -6640,6 +6644,8 @@ static int compile_v0_to(const char *path, bool check_only,
     }
 
     if (!nl_h_unchecked_machine_only(entry)) {
+        if (assume_contracts && needs_copy_emitter)
+            goto unsupported_contracts;
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and
          * fails closed for every other author-premise graph. */
@@ -6682,6 +6688,8 @@ static int compile_v0_to(const char *path, bool check_only,
         has_t = has_t || kind == NL_SYNTAX_AVS_STRUCT;
     }
     if (has_h && has_t) {
+        if (assume_contracts && needs_copy_emitter)
+            goto unsupported_contracts;
         char *mixed_c = NULL;
         size_t mixed_length = 0;
         const NLNodeCStatus status =
@@ -6706,6 +6714,8 @@ static int compile_v0_to(const char *path, bool check_only,
         goto cleanup;
     }
     if (!export_name && nl_checked_transport_entry(entry)) {
+        if (assume_contracts && needs_copy_emitter)
+            goto unsupported_contracts;
         char *transport_c = NULL;
         size_t transport_length = 0;
         const NLNodeCStatus status =
@@ -6914,6 +6924,7 @@ emit:
 
 copy_call:
     if (admission == COPY_CALL_READY) {
+        copy_calls.assume_contracts = assume_contracts;
         result =
             copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
                     fflush(output) == 0
@@ -6926,6 +6937,13 @@ copy_call:
                               "V0/V1 Checked-C spine",
                               path, 4);
     }
+    goto cleanup;
+
+unsupported_contracts:
+    result = report_error("V1-BACKEND-UNSUPPORTED",
+                          "contracts=assume needs qualified ordinary C17 "
+                          "assertion lowering",
+                          path, 4);
     goto cleanup;
 
 invalid_evidence:
@@ -6944,8 +6962,16 @@ cleanup:
     return result;
 }
 
-static int compile_v0(const char *path, bool check_only,
-                      const char *export_name)
+static int compile_v0_to(const char *path, bool check_only,
+                         const char *export_name, FILE *output)
+{
+    return compile_v0_to_with_contracts(path, check_only, export_name, output,
+                                        false);
+}
+
+static int compile_v0_with_contracts(const char *path, bool check_only,
+                                     const char *export_name,
+                                     bool assume_contracts)
 {
     if (check_only)
         return compile_v0_to(path, true, export_name, stdout);
@@ -6956,7 +6982,8 @@ static int compile_v0(const char *path, bool check_only,
     FILE *stage = tmpfile();
     if (!stage)
         return report_error("V0-C-OUTPUT", "cannot stage Checked-C", path, 1);
-    int result = compile_v0_to(path, false, export_name, stage);
+    int result = compile_v0_to_with_contracts(path, false, export_name, stage,
+                                              assume_contracts);
     if (result == 0) {
         char buffer[8192];
         size_t count;
@@ -6971,6 +6998,12 @@ static int compile_v0(const char *path, bool check_only,
         result = report_error("V0-C-OUTPUT", "cannot close Checked-C staging",
                               path, 1);
     return result;
+}
+
+static int compile_v0(const char *path, bool check_only,
+                      const char *export_name)
+{
+    return compile_v0_with_contracts(path, check_only, export_name, false);
 }
 
 /* Local POSIX files only. The compiler never changes cwd. Parent resolution
@@ -6988,7 +7021,8 @@ static bool output_target_safe(const char *target, const char *source)
             input.st_ino != destination.st_ino);
 }
 
-static int emit_c17_to(const char *output, const char *source)
+static int emit_c17_to_with_contracts(const char *output, const char *source,
+                                      bool assume_contracts)
 {
     char *directory = NULL, *parent = NULL, *target = NULL, *temporary = NULL;
     FILE *stream = NULL;
@@ -7034,7 +7068,8 @@ static int emit_c17_to(const char *output, const char *source)
     if (stream == NULL)
         goto io_error;
     fd = -1; /* stream owns the descriptor */
-    result = compile_v0_to(source, false, NULL, stream);
+    result = compile_v0_to_with_contracts(source, false, NULL, stream,
+                                          assume_contracts);
     const int closed = fclose(stream);
     stream = NULL;
     if (closed != 0 && result == 0)
@@ -7066,34 +7101,78 @@ cleanup:
     return result;
 }
 
+static int emit_c17_to(const char *output, const char *source)
+{
+    return emit_c17_to_with_contracts(output, source, false);
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 1 || (argc == 2 && strcmp(argv[1], "--help") == 0)) {
+    bool explicit_contracts = false, assume_contracts = false;
+    /* Embedded callers may supply exactly argc slots. Keep that vector intact.
+     */
+    const char *arguments[4] = {NULL};
+    int positional = 1;
+    for (int i = 1; i < argc; ++i) {
+        static const char option[] = "--contracts=";
+        if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {
+            if (positional < 4)
+                arguments[positional] = argv[i];
+            ++positional;
+            continue;
+        }
+        const char *mode = argv[i] + sizeof(option) - 1;
+        const bool assume = strcmp(mode, "assume") == 0;
+        if (!assume && strcmp(mode, "check") != 0)
+            return report_error("P0-CLI-CONTRACTS",
+                                "expected contracts=check or contracts=assume",
+                                argv[i], 2);
+        if (explicit_contracts && assume != assume_contracts)
+            return report_error("P0-CLI-CONTRACTS",
+                                "conflicting contracts modes", argv[i], 2);
+        explicit_contracts = true;
+        assume_contracts = assume;
+    }
+    argc = positional;
+    if (explicit_contracts && argc == 1)
+        return report_error("P0-CLI-ARGUMENT", "contracts mode needs a source",
+                            "use --help", 2);
+    if (argc == 1 || (argc == 2 && strcmp(arguments[1], "--help") == 0)) {
         return fputs(help, stdout) >= 0 && fflush(stdout) == 0 ? 0 : 1;
     }
-    if (argc == 3 && strcmp(argv[1], "--check") == 0 && argv[2][0] != '-') {
-        return compile_v0(argv[2], true, NULL);
+    if (argc == 3 && strcmp(arguments[1], "--check") == 0 &&
+        arguments[2][0] != '-') {
+        return compile_v0(arguments[2], true, NULL);
     }
-    if (argc == 4 && strcmp(argv[1], "--emit-c17-to") == 0 &&
-        argv[2][0] != '-' && argv[3][0] != '-') {
-        return emit_c17_to(argv[2], argv[3]);
+    if (argc == 4 && strcmp(arguments[1], "--emit-c17-to") == 0 &&
+        arguments[2][0] != '-' && arguments[3][0] != '-') {
+        return assume_contracts ? emit_c17_to_with_contracts(arguments[2],
+                                                             arguments[3], true)
+                                : emit_c17_to(arguments[2], arguments[3]);
     }
-    if (argc == 4 && strcmp(argv[1], "--experimental-c17-u8-export") == 0 &&
-        argv[3][0] != '-') {
-        return compile_v0(argv[3], false, argv[2]);
+    if (argc == 4 &&
+        strcmp(arguments[1], "--experimental-c17-u8-export") == 0 &&
+        arguments[3][0] != '-') {
+        if (assume_contracts)
+            return report_error("P0-CLI-CONTRACTS",
+                                "assume mode requires an ordinary entry",
+                                arguments[1], 2);
+        return compile_v0(arguments[3], false, arguments[2]);
     }
     if (argc != 2) {
         return report_error("P0-CLI-ARGUMENT", "expected exactly one argument",
                             "use --help for usage", 2);
     }
-    if (strcmp(argv[1], "--version") == 0) {
+    if (strcmp(arguments[1], "--version") == 0) {
         return fputs("newlangc 0.1.0 (P0 bootstrap)\n", stdout) >= 0 &&
                        fflush(stdout) == 0
                    ? 0
                    : 1;
     }
-    if (argv[1][0] == '-') {
-        return report_error("P0-CLI-OPTION", "unknown option", argv[1], 2);
+    if (arguments[1][0] == '-') {
+        return report_error("P0-CLI-OPTION", "unknown option", arguments[1], 2);
     }
-    return compile_v0(argv[1], false, NULL);
+    return assume_contracts
+               ? compile_v0_with_contracts(arguments[1], false, NULL, true)
+               : compile_v0(arguments[1], false, NULL);
 }

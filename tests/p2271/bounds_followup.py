@@ -89,7 +89,8 @@ fn main() -> unit {
                   "    x + u8(1)", formals="x: u8, take: bool",
                   actuals="u8(254), usize(1) == usize(1)"), 255)
 
-    conjunction = "assert(x < u8(255) && { x + u8(1) } == u8(255));\n    x"
+    conjunction = ("let condition = x < u8(255) && { x + u8(1) } == u8(255);\n"
+                   "    assert(condition);\n    x")
     yield "and-reached-bounded", scalar(conjunction), 254
     yield "and-skips-overflow", scalar(conjunction, value=255), None
     yield "and-reaches-false", scalar(conjunction, value=253), None
@@ -102,19 +103,24 @@ fn main() -> unit {
     yield ("or-possible-overflow", scalar(disjunction.replace("x >=", "x <"), value=255),
            "INTEGER-ARITHMETIC-PRECISION")
     yield ("or-static-overflow",
-           scalar("assert(u8(1) == u8(1) || { i64(9223372036854775807) + i64(1) } == i64(0));\n"
-                  "    x"), 254)
+           scalar("let condition = u8(1) == u8(1) || "
+                  "{ i64(9223372036854775807) + i64(1) } == i64(0);\n"
+                  "    assert(condition);\n    x"), 254)
     yield ("and-static-multiply",
-           scalar("assert(u8(1) == u8(0) && { i64(9223372036854775807) * i64(2) } == i64(0));\n"
-                  "    x"), None)
+           scalar("let condition = u8(1) == u8(0) && "
+                  "{ i64(9223372036854775807) * i64(2) } == i64(0);\n"
+                  "    assert(condition);\n    x"), None)
     yield ("or-static-subtract",
-           scalar("assert(u8(1) == u8(1) || { i64(-9223372036854775808) - i64(1) } == i64(0));\n"
-                  "    x"), 254)
+           scalar("let condition = u8(1) == u8(1) || "
+                  "{ i64(-9223372036854775808) - i64(1) } == i64(0);\n"
+                  "    assert(condition);\n    x"), 254)
     yield ("or-possibly-reached-overflow",
-           scalar("assert(x == u8(0) || { i64(9223372036854775807) + i64(1) } == i64(0));\n"
-                  "    x"), "INTEGER-ARITHMETIC-RANGE")
+           scalar("let condition = x == u8(0) || "
+                  "{ i64(9223372036854775807) + i64(1) } == i64(0);\n"
+                  "    assert(condition);\n    x"), "INTEGER-ARITHMETIC-RANGE")
     yield ("static-type-error",
-           scalar("assert(u8(1) == u8(1) || { x + u16(1) } == u8(0));\n    x"),
+           scalar("let condition = u8(1) == u8(1) || { x + u16(1) } == u8(0);\n"
+                  "    assert(condition);\n    x"),
            "INTEGER-OPERAND-TYPE")
 
 

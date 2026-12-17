@@ -1,0 +1,9 @@
+fn add_next(value: u8) -> u8 {
+    assert(value <= u8(254));
+    value + u8(1)
+}
+fn main() -> unit {
+    let observed = add_next(u8(254));
+    observed;
+    unit
+}

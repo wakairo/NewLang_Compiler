@@ -2602,6 +2602,12 @@ include(tests/p1455/CMakeLists.txt)
         "${p2300_division}")
     add_test(NAME p2300_loop_range_facts_named_output.unit COMMAND p694_fault_test
         "${p2300_division}" "${CMAKE_CURRENT_BINARY_DIR}/p2300-division-output.c")
+    add_test(NAME p2304_contracts.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2304/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2304_assume_named_output.unit COMMAND p694_fault_test
+        "${p2271_quotient}" "${CMAKE_CURRENT_BINARY_DIR}/p2304-assume-output.c" assume)
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
