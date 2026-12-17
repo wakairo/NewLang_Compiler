@@ -1678,6 +1678,7 @@ static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
                                      NLRawOperationKind);
 static NLCheckedNodeId allocated_ref(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId link_read(Check *, const NLSyntaxView *);
+static NLCheckedNodeId ordinary_integer_read(Check *, const NLSyntaxView *);
 
 /* §18.1a admission is read-only. Arguments have undergone ordinary Copy/move
  * in the private transaction, but no callee bindings/effects exist yet. */
@@ -3334,11 +3335,11 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
 {
     const bool assertion =
         equal_name(check, syntax->data.call.callee, "assert");
-    if ((check->lexical_octet_calls || assertion) &&
+    const bool reading = equal_name(check, syntax->data.call.callee, "read");
+    if ((check->lexical_octet_calls || assertion || reading) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
-    if (qualified_active(check) &&
-        !equal_name(check, syntax->data.call.callee, "read")) {
+    if (qualified_active(check) && !reading) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "UNCHECKED-LOAN-CONFLICT",
              "unknown active referent cannot certify a mutating/call effect");
@@ -3347,8 +3348,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     NLSemanticContext *const c = check->context;
     if (equal_name(check, syntax->data.call.callee, "deallocate"))
         return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
-    if (check->allocated_slice &&
-        equal_name(check, syntax->data.call.callee, "read"))
+    if (check->allocated_slice && reading)
         return link_read(check, syntax);
     if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
         if (!check->allocated_slice || syntax->data.call.argument_count != 0) {
@@ -3384,6 +3384,8 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     if (function_id == 0) {
         if (assertion)
             return core_assertion(check, syntax);
+        if (reading)
+            return ordinary_integer_read(check, syntax);
         const bool to_byte =
             equal_name(check, syntax->data.call.callee, "byte");
         const bool to_address =
@@ -3828,6 +3830,61 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s)
         !host(check, nl_captured_read_end(check->artifact, id, c), s->span))
         return 0;
     return id;
+}
+
+static NLCheckedNodeId ordinary_integer_read(Check *check, const NLSyntaxView *s)
+{
+    if (s->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P3-ARITY",
+             "read requires one reference operand");
+        return 0;
+    }
+    const NLCheckedNodeId arg = expression(check, s->data.call.arguments);
+    if (!arg || check->terminated)
+        return arg;
+    const NLValueId ref = one_result(check, arg);
+    if (!ref)
+        return 0;
+    NLSemanticContext *c = check->context;
+    const NLSemanticTypeView type = c->types[c->values[ref - 1].type - 1].view;
+    const NLSourceSpan span = view(check, arg)->span;
+    if (type.kind != NL_TYPE_REF || type.is_exclusive) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P3-READ-REF-REQUIRED",
+             "read requires an ordinary ref with read access");
+        return 0;
+    }
+    if (!concrete_ref(check, ref, span) || !reference_live(check, ref, span))
+        return 0;
+    const NLPlaceId referent = c->values[ref - 1].reference.place;
+    const NLSemanticPlaceView place = c->places[referent - 1];
+    if (!nl_ordinary_integer_loan_type(c, place.type) ||
+        !place.implicit_local || !place.independent_root ||
+        place.parent_aggregate || place.parent_sum || place.governing_domain ||
+        place.placement.region) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span, "LOCAL-READ-PROFILE",
+             "ordinary integer read requires a current lexical root");
+        return 0;
+    }
+    if (conflicts(check, referent, false, false, ref, span))
+        return 0;
+    NLValueId copy;
+    if (!host(check, nl_sem_copy_value(c, place.current_value, &copy), s->span))
+        return 0;
+    const NLSemanticValueView value = c->values[copy - 1];
+    end_temporary(check, ref);
+    return add(check, (NLCheckedNodeView){.kind = NL_CHECKED_LINK_READ,
+                                         .span = s->span,
+                                         .name = s->data.call.callee,
+                                         .type = place.type,
+                                         .first_argument = arg,
+                                         .argument_count = 1,
+                                         .value_use = NL_VALUE_COPIED,
+                                         .result_count = 1,
+                                         .results = {{place.type, copy}},
+                                         .has_scalar_result = value.scalar_known,
+                                         .scalar_result = {place.type,
+                                                           value.scalar_known,
+                                                           value.scalar_value}});
 }
 
 static NLCheckedNodeId field_read(Check *check, const NLSyntaxView *s)
@@ -14182,8 +14239,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     const bool array_loan = nl_array4_type(c, root.type) &&
                             array4_loan_source(check, s, source, &array_read);
     const bool supported_type =
-        root.type == nl_semantic_core_type(c, NL_TYPE_U8) || field ||
-        (write && nl_ordinary_integer_loan_type(c, root.type)) ||
+        field || nl_ordinary_integer_loan_type(c, root.type) ||
         (check->allocated_slice && custody_type(c, root.type)) ||
         (!write && nl_recursive_local_type(c, root.type)) || array_loan;
     if (!stability_root.implicit_local || !visible || !root.live ||

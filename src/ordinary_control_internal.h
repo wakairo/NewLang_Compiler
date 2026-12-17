@@ -13,7 +13,7 @@
 
 typedef struct {
     bool selection, predicate_call, scalar_operation, integer_expression,
-        product_value, result_value, scoped_write, root_write, retained_loan,
+        product_value, result_value, scoped_loan, root_loan, retained_loan,
         assertion, dedicated;
 } NLOrdinaryControlProfile;
 
@@ -110,17 +110,15 @@ static inline NLCheckStatus nl_control_profile_tree(
             result_match || nl_ordinary_result_type(world, node->type);
         profile->predicate_call |=
             predicate_body && nl_checked_usize_comparison_kind(node->kind);
-        profile->scoped_write |=
+        profile->scoped_loan |=
             node->kind == NL_CHECKED_LOAN_HEADER &&
             node->loan.access == NL_ACCESS_WRITE && node->loan.implicit_local &&
             node->field.present &&
             nl_ordinary_copy_product_type(world, node->field.nominal);
         if (node->kind == NL_CHECKED_LOAN_HEADER) {
             const NLCheckedLoanPlan *loan = &node->loan;
-            const bool root_write =
-                loan->access == NL_ACCESS_WRITE && !node->field.present;
-            profile->root_write |= root_write;
-            if (root_write) {
+            if (!node->field.present) {
+                profile->root_loan = true;
                 NLSemanticPlaceView place;
                 profile->retained_loan |=
                     !loan->implicit_local || loan->from_ptr ||
@@ -132,7 +130,6 @@ static inline NLCheckStatus nl_control_profile_tree(
             }
         }
         profile->retained_loan |= node->kind == NL_CHECKED_PTR_FROM_REF ||
-                                  node->kind == NL_CHECKED_STORE ||
                                   node->kind == NL_CHECKED_SWAP;
         profile->dedicated |=
             (node->kind == NL_CHECKED_LOOP && !scalar_loop) ||
@@ -186,11 +183,10 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         return NL_CHECK_OK;
     const NLCheckStatus status =
         nl_control_profile_tree(f, f->context, c, profile, false, 0);
-    /* Ordinary lexical integer replace and fixed-field Change share the
-     * owned-world consumer. The existing pointer and store routes retain
-     * their own admission when they accompany a scalar loan. */
-    profile->scoped_write |= profile->root_write && !profile->retained_loan;
-    profile->dedicated |= profile->root_write && !profile->scoped_write;
+    /* Direct lexical integer loans and fixed-field Change use the same
+     * owned-world consumer. Pointer and swap still have their own plans. */
+    profile->scoped_loan |= profile->root_loan && !profile->retained_loan;
+    profile->dedicated |= profile->root_loan && !profile->scoped_loan;
     return status;
 }
 
@@ -198,7 +194,7 @@ static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
     return !p.dedicated &&
            (p.selection || p.predicate_call || p.result_value ||
-            p.scoped_write || p.integer_expression || p.assertion);
+            p.scoped_loan || p.integer_expression || p.assertion);
 }
 
 #endif
