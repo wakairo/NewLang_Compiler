@@ -395,6 +395,7 @@ NLCheckStatus nl_fixed_change_dependencies(const NLSemanticContext *, NLPlaceId,
 NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *, NLPlaceId,
                                         size_t ending_binding_floor);
 NLCheckStatus nl_fixed_change(NLSemanticContext *, NLPlaceId, NLValueId, bool);
+NLCheckStatus nl_fixed_refresh_product(NLSemanticContext *, NLPlaceId);
 static inline bool nl_fixed_frame_same(NLSemanticPlaceView a,
                                        NLSemanticPlaceView b)
 {

@@ -9,6 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 FIRST = ROOT / "first"
+REPAIR = ROOT / "repair"
 SENTINEL = b"/* previous output */\n"
 STRICT = ("-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror")
 
@@ -23,7 +24,7 @@ def success(*command):
     return result.stdout
 
 
-def rejected(compiler, path, directory, code, status=3):
+def rejected(compiler, path, directory, code, status=3, error_line=None):
     named = directory / "existing.c"
     absent = directory / "absent.c"
     named.write_bytes(SENTINEL)
@@ -33,6 +34,8 @@ def rejected(compiler, path, directory, code, status=3):
         result = run(compiler, *options, path)
         assert result.returncode == status and not result.stdout, result
         assert f"[{code}]".encode() in result.stderr, result
+        if error_line is not None:
+            assert f"{path}:{error_line}:".encode() in result.stderr, result
     after = named.stat()
     assert before.st_ino == after.st_ino and before.st_mtime_ns == after.st_mtime_ns
     assert named.read_bytes() == SENTINEL and set(directory.iterdir()) == {named}
@@ -60,9 +63,11 @@ def native(compiler, host, sanitizer, path, directory):
 
 def main(compiler, host, sanitizer):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    for line in (FIRST / "inputs.sha256").read_text().splitlines():
-        digest, name = line.split()
-        assert sha256((FIRST / name).read_bytes()).hexdigest() == digest, name
+    for manifest in (FIRST / "inputs.sha256", REPAIR / "inputs.sha256",
+                     REPAIR / "siblings.sha256"):
+        for line in manifest.read_text().splitlines():
+            digest, name = line.split()
+            assert sha256((manifest.parent / name).read_bytes()).hexdigest() == digest, name
     library = FIRST / "reading-original.nl"
     assert (FIRST / "reading-entry.nl").read_bytes().startswith(library.read_bytes())
     assert not success(compiler, "--check", library)
@@ -90,6 +95,13 @@ def main(compiler, host, sanitizer):
             rejected(compiler, FIRST / f"{name}.nl", case(name), code)
         name = "nested-conflict"
         rejected(compiler, ROOT / f"{name}.nl", case(name), "P6-OCCURRENCE-CONFLICT")
+        for name in ("payload-place", "tag-reobserve", "tag-and-store"):
+            native(compiler, host, sanitizer, REPAIR / f"{name}.nl", case(name))
+        for name in ("tag-then-whole-replace", "tag-then-whole-store"):
+            rejected(compiler, REPAIR / f"{name}.nl", case(name), "P6-OCCURRENCE-CONFLICT")
+        name = "tag-then-whole-direct"
+        rejected(compiler, REPAIR / f"{name}.nl", case(name), "P6-OCCURRENCE-CONFLICT",
+                 error_line=18)
 
 
 if __name__ == "__main__":

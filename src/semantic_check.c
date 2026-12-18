@@ -613,12 +613,20 @@ static bool concrete_ref(Check *check, NLValueId value, NLSourceSpan span)
     return true;
 }
 
-/* Explicit ref scopes are modeled separately from unsupported hidden value
- * dependencies. Unknown active referents cannot establish disjointness. */
-static bool conflicts(Check *check, NLPlaceId place, bool exclusive,
-                      bool ending, NLValueId except, NLSourceSpan span)
+typedef enum {
+    PLACE_ACCESS,
+    PLACE_EXCLUSIVE,
+    PLACE_CHANGE,
+    PLACE_END
+} PlaceUse;
+
+/* Ordinary observation leaves the current occurrence intact. Change and
+ * End checks also protect the dependent capabilities of its descendants. */
+static bool conflicts(Check *check, NLPlaceId place, PlaceUse use,
+                      NLValueId except, NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
+    const bool exclusive = use == PLACE_EXCLUSIVE, ending = use == PLACE_END;
     for (size_t i = 0; i < c->value_count; ++i) {
         const NLSemanticValueView v = c->values[i];
         const NLSemanticTypeView t = c->types[v.type - 1].view;
@@ -635,16 +643,21 @@ static bool conflicts(Check *check, NLPlaceId place, bool exclusive,
             if (t.is_exclusive && suspended(c, i + 1)) {
                 continue;
             }
-            if (fact.occurrence_dependency != 0 &&
-                c->occurrences[fact.occurrence_dependency - 1].live &&
-                nl_fixed_contains(
-                    c, place,
-                    c->occurrences[fact.occurrence_dependency - 1].root)) {
-                fail(check, NL_CHECK_SEMANTIC_ERROR, span,
-                     "P6-OCCURRENCE-CONFLICT",
-                     "whole-sum transition would end a live payload ref "
-                     "dependency");
-                return true;
+            if (use != PLACE_ACCESS && fact.occurrence_dependency != 0) {
+                NLSemanticOccurrenceView occurrence;
+                if (!nl_semantic_occurrence_view(c, fact.occurrence_dependency,
+                                                 &occurrence)) {
+                    (void)host(check, NL_CHECK_INTERNAL_ERROR, span);
+                    return true;
+                }
+                if (occurrence.live &&
+                    nl_fixed_contains(c, place, occurrence.root)) {
+                    fail(check, NL_CHECK_SEMANTIC_ERROR, span,
+                         "P6-OCCURRENCE-CONFLICT",
+                         "operation conflicts with a live payload ref "
+                         "dependency");
+                    return true;
+                }
             }
             if (fact.place == 0 || fact.scope == 0) {
                 if (exclusive || ending || t.is_exclusive) {
@@ -729,7 +742,7 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
     if (type.is_copy) {
         if ((nl_fixed_type(c, binding.type) ||
              nl_nominal_instance(c, binding.type)) &&
-            conflicts(check, binding.place, false, false, 0, span))
+            conflicts(check, binding.place, PLACE_ACCESS, 0, span))
             return 0;
         if (!host(check, nl_sem_copy_value(c, binding.value, &value), span)) {
             return 0;
@@ -742,7 +755,7 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                  "surviving value depends on the ending root");
             return 0;
         }
-        if (conflicts(check, binding.place, false, true, 0, span)) {
+        if (conflicts(check, binding.place, PLACE_END, 0, span)) {
             return 0;
         }
         nl_sum_detach(c, binding.place);
@@ -849,7 +862,7 @@ static NLCheckedNodeId binding_argument(Check *check, NLSymbolId symbol,
             if (!concrete_ref(check, binding.value, span))
                 return 0;
             if (conflicts(check, c->values[binding.value - 1].reference.place,
-                          true, false, binding.value, span)) {
+                          PLACE_EXCLUSIVE, binding.value, span)) {
                 return 0;
             }
             NLScopeId child_scope;
@@ -1099,7 +1112,7 @@ static bool write_ref(Check *check, NLValueId value, NLSourceSpan span)
     if (!concrete_ref(check, value, span))
         return false;
     return !conflicts(check, check->context->values[value - 1].reference.place,
-                      false, false, value, span);
+                      PLACE_CHANGE, value, span);
 }
 
 /* Bindings designate places. Change(place) updates their current package;
@@ -1359,8 +1372,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "lifetime-ending authority refers to wrong LifetimeDomain");
             return false;
         }
-        if (conflicts(check, place, false, true, 0,
-                      view(check, args[0])->span)) {
+        if (conflicts(check, place, PLACE_END, 0, view(check, args[0])->span)) {
             return false;
         }
         if (kind == NL_CHECKED_DESTROY &&
@@ -1508,9 +1520,6 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                      "store requires Discardable(T)");
                 return false;
             }
-            if (c->types[old.type - 1].view.kind == NL_TYPE_SUM &&
-                conflicts(check, place, false, false, first, span))
-                return false;
             const NLCheckStatus dep = nl_fixed_change_dependencies(
                 c, place, kind == NL_CHECKED_STORE ? old.current_value : 0);
             if (dep != NL_CHECK_OK) {
@@ -1658,9 +1667,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                 operation.custody_extraction.old_occurrence =
                     old.payload_occurrence;
             }
-            nl_sum_detach(c, place);
-            if (ordinary_payload)
-                nl_fixed_detach(c, place);
+            if (!ordinary_payload)
+                nl_sum_detach(c, place);
             c->places[place - 1].current_value = second;
             c->places[place - 1].current_fact = fact;
             c->values[second - 1].carrier = NL_CARRIER_PLACE;
@@ -1672,9 +1680,10 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             c->values[old.current_value - 1].sum_owner = 0;
             if (kind == NL_CHECKED_STORE)
                 nl_sem_end_value(c, old.current_value);
-            if (!host(check, nl_sum_attach(c, place), span) ||
-                (ordinary_payload &&
-                 !host(check, nl_fixed_attach(c, place), span)) ||
+            if (!host(check,
+                      ordinary_payload ? nl_fixed_refresh_product(c, place)
+                                       : nl_sum_attach(c, place),
+                      span) ||
                 !host(check, nl_sum_payload_changed(c, place), span))
                 return false;
             refresh_sum_bindings(check, place);
@@ -1783,7 +1792,7 @@ static bool owner_entry(Check *check, NLCheckedNodeId id,
      * against all surviving Value/Occurrence blockers, not only selected p. */
     if (!host(check, nl_raw_validate(c), span))
         return false;
-    if (conflicts(check, f.place, false, true, 0, span))
+    if (conflicts(check, f.place, PLACE_END, 0, span))
         return false;
     NLCheckStatus blockers = nl_fixed_end_dependencies(c, f.place, SIZE_MAX);
     if (blockers != NL_CHECK_OK) {
@@ -1861,7 +1870,7 @@ static bool producer_entry(Check *check, NLCheckedNodeId id,
     const NLReferenceFacts tail = c->values[values[1] - 1].reference;
     if (!reference_live(check, values[1], span) ||
         !host(check, nl_raw_validate(c), span) ||
-        conflicts(check, tail.place, false, true, 0, span))
+        conflicts(check, tail.place, PLACE_END, 0, span))
         return false;
     NLCheckStatus blockers = nl_fixed_end_dependencies(c, tail.place, SIZE_MAX);
     if (blockers != NL_CHECK_OK) {
@@ -3685,7 +3694,7 @@ static NLCheckedNodeId field_ref(Check *check, const NLSyntaxView *s,
     NLCheckedField field;
     NLValueId parent;
     if (!ref_field_selection(check, s, scalar_read, &field, &parent) ||
-        conflicts(check, field.child, false, false, parent, s->span))
+        conflicts(check, field.child, PLACE_ACCESS, parent, s->span))
         return 0;
     /* Copy exactly the parent's dependency evidence. Fixed projection changes
      * the referent site/type, not scope, permission or authority. Ordinary refs
@@ -3961,7 +3970,7 @@ static NLCheckedNodeId ordinary_integer_read(Check *check,
              "ordinary integer read requires a current lexical root");
         return 0;
     }
-    if (conflicts(check, referent, false, false, ref, span))
+    if (conflicts(check, referent, PLACE_ACCESS, ref, span))
         return 0;
     NLValueId copy;
     if (!host(check, nl_sem_copy_value(c, place.current_value, &copy), s->span))
@@ -3994,7 +4003,7 @@ static NLCheckedNodeId field_read(Check *check, const NLSyntaxView *s)
     NLCheckedField evidence;
     if (!fixed_selection(check, s, NL_ACCESS_READ, &evidence))
         return 0;
-    if (conflicts(check, evidence.child, false, false, 0, s->span))
+    if (conflicts(check, evidence.child, PLACE_ACCESS, 0, s->span))
         return 0;
     NLValueId copy;
     if (!host(check, nl_sem_copy_value(c, evidence.old_value, &copy), s->span))
@@ -4904,7 +4913,7 @@ static NLCheckedNodeId array4_read(Check *check, const Array4ReadCheck *active)
         (void)host(check, NL_CHECK_INTERNAL_ERROR, projection_span);
         return 0;
     }
-    if (conflicts(check, child, false, false, parent_value, projection_span))
+    if (conflicts(check, child, PLACE_ACCESS, parent_value, projection_span))
         return 0;
 
     const NLCheckedField field = {
@@ -5905,7 +5914,7 @@ static bool end_bindings(Check *check, size_t floor, NLSourceSpan span)
             const NLCheckStatus ending =
                 nl_fixed_end_dependencies(c, entry->view.place, floor);
             if (!host(check, ending, span) ||
-                conflicts(check, entry->view.place, false, true,
+                conflicts(check, entry->view.place, PLACE_END,
                           entry->view.value, span))
                 return false;
             end_temporary(check, entry->view.value);
@@ -5934,7 +5943,7 @@ static bool end_bindings(Check *check, size_t floor, NLSourceSpan span)
                      "surviving value depends on ending local");
                 return false;
             }
-            if (conflicts(check, entry->view.place, false, true, 0, span))
+            if (conflicts(check, entry->view.place, PLACE_END, 0, span))
                 return false;
             nl_sum_detach(c, entry->view.place);
             nl_fixed_detach(c, entry->view.place);
@@ -12413,6 +12422,9 @@ static bool borrowed_function_arm(Check *check, const NLSyntaxView *arm,
     const NLPlaceId place = ref.reference.place;
     const NLTypeId target =
         c->types[mode.target - 1].variant_types[variant - 1];
+    /* An alternate tag is only a hypothesis in the arm's cloned world.
+     * Ref uses there still check currentness. The parent replay below uses
+     * only the actual tag and retains its installed occurrence. */
     if (c->values[c->places[place - 1].current_value - 1].variant != variant) {
         const NLValueId payload =
             target ? unknown_product_member(check, target, arm->span, 0) : 0;
@@ -12534,7 +12546,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                  "match needs the current lexical sum or its actual payload");
             return 0;
         }
-        if (conflicts(check, place, false, false, input, syntax->span))
+        if (conflicts(check, place, PLACE_ACCESS, input, syntax->span))
             return 0;
         if (!check->branch_budget)
             check->branch_budget = &check->branch_steps;
@@ -14469,7 +14481,7 @@ static NLCheckedNodeId sum_match(Check *check, const NLSyntaxView *s)
                 .type = type, .variant = incoming_variant, .sum_payload = p},
             s->span);
         if (next == 0 ||
-            conflicts(check, root, false, false, scrutinee, s->span))
+            conflicts(check, root, PLACE_CHANGE, scrutinee, s->span))
             return 0;
         NLValueId old = c->places[root - 1].current_value;
         nl_sum_detach(c, root);
@@ -14675,7 +14687,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
              "P3-DEPENDENCIES-UNSUPPORTED", "local dependencies need proof");
         return 0;
     }
-    if (conflicts(check, place, false, false, 0, operand))
+    if (conflicts(check, place, PLACE_ACCESS, 0, operand))
         return 0;
     char *name = source_name_copy(check, s->data.loan.binding);
     if (name == NULL)
@@ -14945,7 +14957,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
             return 0;
         }
     }
-    if (conflicts(check, facts.place, false, false, 0, syntax->span))
+    if (conflicts(check, facts.place, PLACE_ACCESS, 0, syntax->span))
         return 0;
     facts.scope = c->values[sv - 1].reference.scope;
     facts.writable = write;
@@ -15084,7 +15096,7 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
                  "neither actual source operand can name this incarnation");
             return 0;
         }
-        if (conflicts(check, target, false, false, 0, syntax->span))
+        if (conflicts(check, target, PLACE_ACCESS, 0, syntax->span))
             return 0;
         const NLTypeId type = compound(check, NL_TYPE_REF, pt.target,
                                        NL_ACCESS_READ, false, syntax->span);
@@ -15352,8 +15364,9 @@ static NLCheckedNodeId loan(Check *check, const NLSyntaxView *syntax)
             domain = source_value.domain;
         }
     }
-    if (conflicts(check, place, syntax->data.loan.is_exclusive, false, 0,
-                  source_span)) {
+    const PlaceUse acquisition =
+        syntax->data.loan.is_exclusive ? PLACE_EXCLUSIVE : PLACE_ACCESS;
+    if (conflicts(check, place, acquisition, 0, source_span)) {
         return 0;
     }
     const NLTypeId ref_type =
@@ -15768,8 +15781,8 @@ NLCheckStatus nl_semantic_check_raw_operation(NLSemanticContext *context,
         if (actual.kind == NL_TYPE_REF &&
             (!reference_live(&check, values[i], operation->operands[i].span) ||
              !concrete_ref(&check, values[i], operation->operands[i].span) ||
-             conflicts(&check, c->values[values[i] - 1].reference.place, false,
-                       false, values[i], operation->operands[i].span))) {
+             conflicts(&check, c->values[values[i] - 1].reference.place,
+                       PLACE_ACCESS, values[i], operation->operands[i].span))) {
             goto failure;
         }
         if (i == 0) {

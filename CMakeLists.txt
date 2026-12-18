@@ -2675,6 +2675,8 @@ include(tests/p1455/CMakeLists.txt)
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2327_owned_occurrence.unit COMMAND p2327_sum_loan_probe
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/first/reading-entry.nl")
+    add_test(NAME p2327_payload_place_identity.unit COMMAND p2327_sum_loan_probe
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/repair/payload-place.nl" places)
     add_test(NAME p2327_copy_sum_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/borrow-rollback.nl")
     add_test(NAME p2327_copy_sum_named_output.unit COMMAND p694_fault_test
@@ -2682,6 +2684,10 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_BINARY_DIR}/p2327-sum.c")
     add_test(NAME p2327_copy_sum_cycle_rollback.unit COMMAND p733_driver_test reject
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/first/cycle.nl")
+    add_test(NAME p2327_tag_reobservation_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/repair/tag-and-store.nl")
+    add_test(NAME p2327_tag_whole_conflict_rollback.unit COMMAND p733_driver_test reject
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/repair/tag-then-whole-direct.nl")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

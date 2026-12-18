@@ -30,23 +30,26 @@ static const NLCheckedNodeView *find_node(const NLCheckedFragment *f,
     return NULL;
 }
 
-static bool observe(const TestNode *loaded)
+static const NLCheckedFragment *called_body(const TestNode *loaded,
+                                            const char *callee)
 {
-    CHECK(nl_h_custody_entry_evidence(loaded->entry) ==
-          NL_ENTRY_EVIDENCE_WORLD);
     const NLCheckedFragment *entry =
         nl_checked_call_body(loaded->entry, nl_checked_root(loaded->entry));
-    const NLCheckedFragment *process = NULL;
     for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(entry); ++id) {
         const NLCheckedNodeView *node = nl_checked_node_view(entry, id);
         NLSourceView name;
         if (node->kind == NL_CHECKED_REGISTERED_CALL &&
             nl_source_view(nl_checked_source(entry), node->name, &name) &&
-            name.length == 7 && memcmp(name.bytes, "process", 7) == 0) {
-            process = nl_checked_call_body(entry, id);
-            break;
-        }
+            name.length == strlen(callee) &&
+            memcmp(name.bytes, callee, name.length) == 0)
+            return nl_checked_call_body(entry, id);
     }
+    return NULL;
+}
+
+static bool observe(const TestNode *loaded)
+{
+    const NLCheckedFragment *process = called_body(loaded, "process");
     CHECK(process);
     const NLSemanticContext *c = nl_checked_context(process);
     const NLCheckedNodeView *before =
@@ -131,11 +134,126 @@ static bool observe(const TestNode *loaded)
     return true;
 }
 
+enum {
+    PAYLOAD,
+    DATA,
+    COUNT,
+    OTHER,
+    SIBLING,
+    SUBOBJECT_COUNT
+};
+
+typedef struct {
+    NLOccurrenceId occurrence;
+    NLPlaceId root, ids[SUBOBJECT_COUNT];
+    NLSemanticPlaceView places[SUBOBJECT_COUNT];
+} PayloadTree;
+
+static bool observe_tree(const NLCheckedFragment *body,
+                         const NLCheckedNodeView *init, PayloadTree *out)
+{
+    const NLCheckedNodeView *block =
+        nl_checked_node_view(body, init->initializer);
+    CHECK(block && init->loan.body_nonescape_proved);
+    const NLCheckedNodeView *match = nl_checked_node_view(body, block->tail);
+    CHECK(match && match->borrowed_match);
+    const NLCheckedFragment *arm = nl_checked_match_arm(body, block->tail, 1);
+    const NLCheckedNodeView *pattern =
+        nl_checked_node_view(arm, nl_checked_root(arm));
+    const NLSemanticContext *c = nl_checked_context(arm);
+    NLSemanticBindingView binding;
+    NLSemanticValueView ref;
+    NLSemanticOccurrenceView occurrence;
+    NLSemanticPlaceView root;
+    CHECK(pattern && pattern->variant == 2 && pattern->symbol &&
+          nl_semantic_binding_view(c, pattern->symbol, &binding) &&
+          nl_semantic_value_view(c, binding.value, &ref) &&
+          nl_semantic_occurrence_view(c, ref.reference.occurrence_dependency,
+                                      &occurrence) &&
+          occurrence.live && occurrence.payload_place == ref.reference.place &&
+          occurrence.root == init->loan.place &&
+          nl_semantic_place_view(c, occurrence.root, &root) &&
+          root.payload_occurrence == ref.reference.occurrence_dependency);
+    out->root = occurrence.root;
+    out->occurrence = ref.reference.occurrence_dependency;
+    out->ids[PAYLOAD] = occurrence.payload_place;
+    CHECK(nl_semantic_place_view(c, out->ids[PAYLOAD], &out->places[PAYLOAD]) &&
+          out->places[PAYLOAD].fixed_field_count == 2 &&
+          out->places[PAYLOAD].incarnation == ref.reference.incarnation);
+    out->ids[DATA] = out->places[PAYLOAD].fixed_fields[0];
+    out->ids[SIBLING] = out->places[PAYLOAD].fixed_fields[1];
+    CHECK(nl_semantic_place_view(c, out->ids[DATA], &out->places[DATA]) &&
+          out->places[DATA].fixed_field_count == 2);
+    out->ids[COUNT] = out->places[DATA].fixed_fields[0];
+    out->ids[OTHER] = out->places[DATA].fixed_fields[1];
+    for (size_t i = COUNT; i < SUBOBJECT_COUNT; ++i)
+        CHECK(nl_semantic_place_view(c, out->ids[i], &out->places[i]) &&
+              out->places[i].fixed_field_count == 0);
+    for (size_t i = 0; i < SUBOBJECT_COUNT; ++i)
+        CHECK(out->places[i].live && out->places[i].current_fact);
+    return true;
+}
+
+static bool observe_places(const TestNode *loaded)
+{
+    const NLCheckedFragment *body = called_body(loaded, "rotate");
+    CHECK(body);
+    const NLCheckedNodeView *block =
+        nl_checked_node_view(body, nl_checked_root(body));
+    CHECK(block && block->kind == NL_CHECKED_BLOCK);
+    PayloadTree observed[4] = {0};
+    size_t count = 0;
+    for (NLCheckedNodeId id = block->first_item; id;) {
+        const NLCheckedNodeView *item = nl_checked_node_view(body, id);
+        CHECK(item);
+        const NLCheckedNodeView *init =
+            nl_checked_node_view(body, item->initializer);
+        if (init && init->kind == NL_CHECKED_LOAN_HEADER) {
+            const NLCheckedNodeView *loan =
+                nl_checked_node_view(body, init->initializer);
+            CHECK(loan);
+            const NLCheckedNodeView *tail =
+                nl_checked_node_view(body, loan->tail);
+            if (tail && tail->kind == NL_CHECKED_MATCH) {
+                CHECK(count < 4 && observe_tree(body, init, &observed[count]));
+                ++count;
+            }
+        }
+        id = item->next_item;
+    }
+    CHECK(count == 4);
+    for (size_t i = 0; i < count; ++i) {
+        const PayloadTree *tree = &observed[i];
+        printf("observation %zu root %zu occurrence %zu", i, tree->root,
+               tree->occurrence);
+        for (size_t j = 0; j < SUBOBJECT_COUNT; ++j)
+            printf(" %zu/%zu fact=%zu", tree->ids[j],
+                   tree->places[j].incarnation, tree->places[j].current_fact);
+        puts("");
+    }
+    for (size_t i = 1; i < count; ++i) {
+        const PayloadTree *prior = &observed[i - 1], *tree = &observed[i];
+        const bool whole = i == count - 1;
+        CHECK(prior->root == tree->root &&
+              (prior->occurrence != tree->occurrence) == whole);
+        for (size_t j = 0; j < SUBOBJECT_COUNT; ++j)
+            CHECK(
+                (prior->ids[j] != tree->ids[j]) == whole &&
+                (prior->places[j].incarnation != tree->places[j].incarnation) ==
+                    whole &&
+                prior->places[j].current_fact != tree->places[j].current_fact);
+    }
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     TestNode checked = {0};
+    const bool places = argc == 3 && strcmp(argv[2], "places") == 0;
     const bool ok =
-        argc == 2 && node_checked_load(argv[1], &checked) && observe(&checked);
+        (argc == 2 || places) && node_checked_load(argv[1], &checked) &&
+        nl_h_custody_entry_evidence(checked.entry) == NL_ENTRY_EVIDENCE_WORLD &&
+        (places ? observe_places(&checked) : observe(&checked));
     node_checked_destroy(&checked);
     return ok ? 0 : 1;
 }
