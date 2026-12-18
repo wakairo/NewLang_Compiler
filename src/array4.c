@@ -23,7 +23,7 @@ NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)
 {
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     NLTypeId target = 0;
-    const NLCheckStatus status = nl_scalar_option_registry(c, u8, &target);
+    const NLCheckStatus status = nl_ordinary_option_registry(c, u8, &target);
     if (status != NL_CHECK_OK)
         return status;
     for (size_t i = 0; i < c->type_count; ++i)

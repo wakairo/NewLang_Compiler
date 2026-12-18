@@ -205,6 +205,7 @@ static bool mode(NLParser *parser, NLAccessSyntax *out_mode)
 
 static NLSyntaxNode *type_application(NLParser *, NLSourceSpan,
                                       const NLSyntaxNode *);
+static NLSyntaxNode *type_in_context(NLParser *, bool);
 
 /* Closed Option spellings; current token is < after Option. */
 static NLSyntaxNode *option_type(NLParser *parser, NLSourceSpan start)
@@ -212,24 +213,6 @@ static NLSyntaxNode *option_type(NLParser *parser, NLSourceSpan start)
     if (!expect_punct(parser, '<', "REC-TYPE-PROFILE",
                       "expected Option argument"))
         goto profile;
-    if (word(parser, "u8") || word(parser, "usize")) {
-        NLSyntaxNode *payload =
-            node(parser, NL_SYNTAX_TYPE_NAME, parser->token.span);
-        if (!payload)
-            return NULL;
-        payload->view.data.name = parser->token.span;
-        consume(parser);
-        if (!peek(parser))
-            return NULL;
-        const size_t end = parser->token.span.end_byte;
-        if (!expect_punct(parser, '>', "ARRAY4-OPTION-TYPE",
-                          "expected scalar Option close"))
-            return NULL;
-        NLSyntaxNode *result = type_application(parser, start, payload);
-        if (result)
-            result->view.span.end_byte = end;
-        return result;
-    }
     if (word(parser, "OneBacking")) {
         consume(parser);
         size_t end = parser->token.span.end_byte;
@@ -248,8 +231,19 @@ static NLSyntaxNode *option_type(NLParser *parser, NLSourceSpan start)
         return node(parser, NL_SYNTAX_OPTION_LIVE_TAIL,
                     (NLSourceSpan){start.start_byte, end});
     }
-    if (!word(parser, "ptr"))
-        goto profile;
+    if (!word(parser, "ptr")) {
+        NLSyntaxNode *payload = type_in_context(parser, true);
+        if (!payload || !peek(parser))
+            return NULL;
+        const size_t end = parser->token.span.end_byte;
+        if (!expect_punct(parser, '>', "ARRAY4-OPTION-TYPE",
+                          "expected Option close"))
+            return NULL;
+        NLSyntaxNode *apply = type_application(parser, start, payload);
+        if (apply)
+            apply->view.span.end_byte = end;
+        return apply;
+    }
     consume(parser);
     if (!expect_punct(parser, '<', "REC-TYPE-PROFILE", "expected ptr<H>") ||
         !peek(parser) || parser->token.kind != NL_TOKEN_WORD)
@@ -293,7 +287,8 @@ static NLSyntaxNode *array4_type(NLParser *parser, NLSourceSpan start)
         element->view.kind == NL_SYNTAX_TYPE_APPLICATION
             ? nl_syntax_node_view(element->view.data.aggregate.type_arguments)
             : NULL;
-    if (!payload || !nl_array4_word(parser->source, payload->data.name, "u8") ||
+    if (!payload || payload->kind != NL_SYNTAX_TYPE_NAME ||
+        !nl_array4_word(parser->source, payload->data.name, "u8") ||
         !expect_punct(parser, ',', "ARRAY4-TYPE", "expected static count") ||
         !peek(parser) || parser->token.kind != NL_TOKEN_DIGITS)
         goto unsupported;
@@ -332,18 +327,6 @@ static NLSyntaxNode *type_application(NLParser *parser, NLSourceSpan name,
         result->view.data.aggregate.type_arguments = arguments;
     }
     return result;
-}
-
-/* The selected constructor syntax is a closed instance of the ordinary sum
- * form. Keep the old source rejection for other Result applications. */
-static bool result_constructor_argument(const NLParser *parser,
-                                        const NLSyntaxNode *argument)
-{
-    NLSourceView name;
-    return argument && argument->view.kind == NL_SYNTAX_TYPE_NAME &&
-           nl_source_view(parser->source, argument->view.data.name, &name) &&
-           ((name.length == 2 && memcmp(name.bytes, "u8", 2) == 0) ||
-            (name.length == 5 && memcmp(name.bytes, "usize", 5) == 0));
 }
 
 static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
@@ -1458,13 +1441,10 @@ ordinary_name:
         if (type_arguments) {
             const NLSyntaxNode *second =
                 nl_syntax_next_argument(type_arguments);
-            if (!result_constructor_argument(parser, type_arguments) ||
-                !result_constructor_argument(parser, second) ||
-                nl_syntax_next_argument(second)) {
+            if (!second || nl_syntax_next_argument(second)) {
                 fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, name,
                      "RESULT-CONSTRUCTOR-TYPE-PROFILE",
-                     "Result constructor requires two u8 or usize payload "
-                     "types");
+                     "Result constructor requires two payload types");
                 goto done;
             }
             qualified_type = type_application(parser, name, type_arguments);
@@ -2184,6 +2164,63 @@ static NLSyntaxNode *avs_struct(NLParser *parser)
     return decl;
 }
 
+static NLSyntaxNode *sum_declaration(NLParser *parser)
+{
+    const NLSourceSpan start = parser->token.span;
+    consume(parser);
+    const NLSyntaxNode *name = source_name(parser, NL_SYNTAX_RECEIVER, true);
+    if (!name || !expect_punct(parser, '{', "SUM-DECL-OPEN",
+                               "expected { after nominal sum name"))
+        return NULL;
+    NLSyntaxNode *decl = node(parser, NL_SYNTAX_SUM_DECLARATION, start);
+    if (!decl)
+        return NULL;
+    decl->view.data.sum_declaration.name = name->view.data.name;
+    NLSyntaxNode *head = NULL, *tail = NULL;
+    if (punct(parser, '}')) {
+        fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+             "SUM-DECL-EMPTY", "a closed sum needs at least one variant");
+        return NULL;
+    }
+    do {
+        if (word(parser, "_")) {
+            fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+                 "SUM-VARIANT-LABEL", "_ is reserved for patterns");
+            return NULL;
+        }
+        NLSyntaxNode *variant = source_name(parser, NL_SYNTAX_PARAMETER, false);
+        if (!variant)
+            return NULL;
+        const NLSourceSpan label = variant->view.data.name;
+        const NLSyntaxNode *type = NULL;
+        if (punct(parser, '(')) {
+            consume(parser);
+            type = type_in_context(parser, true);
+            if (!type || !peek(parser))
+                return NULL;
+            variant->view.span.end_byte = parser->token.span.end_byte;
+            if (!expect_punct(parser, ')', "SUM-DECL-PAYLOAD",
+                              "a variant takes exactly one payload type"))
+                return NULL;
+        }
+        variant->view.data.parameter.name = label;
+        variant->view.data.parameter.type = type;
+        link_node(&head, &tail, variant);
+        ++decl->view.data.sum_declaration.count;
+        if (!punct(parser, ','))
+            break;
+        consume(parser);
+    } while (!punct(parser, '}'));
+    if (!peek(parser))
+        return NULL;
+    decl->view.span.end_byte = parser->token.span.end_byte;
+    if (!expect_punct(parser, '}', "SUM-DECL-CLOSE",
+                      "expected , or } after variant"))
+        return NULL;
+    decl->view.data.sum_declaration.variants = head;
+    return decl;
+}
+
 static NLSyntaxNode *function_unit(NLParser *parser)
 {
     NLSyntaxNode *root =
@@ -2193,13 +2230,15 @@ static NLSyntaxNode *function_unit(NLParser *parser)
         return NULL;
     NLSyntaxNode *head = NULL, *tail = NULL;
     size_t functions = 0, recursive = 0;
-    size_t products = 0, families = 0;
+    size_t products = 0, families = 0, sums = 0;
     bool one_link = true;
     const NLSyntaxView *product = NULL;
     while (peek(parser) && parser->token.kind != NL_TOKEN_EOF) {
         const bool structure = word(parser, "struct");
-        NLSyntaxNode *declaration =
-            structure ? avs_struct(parser) : function_declaration(parser);
+        const bool sum = word(parser, "sum");
+        NLSyntaxNode *declaration = structure ? avs_struct(parser)
+                                    : sum     ? sum_declaration(parser)
+                                              : function_declaration(parser);
         if (declaration == NULL)
             return NULL;
         if (structure) {
@@ -2213,6 +2252,8 @@ static NLSyntaxNode *function_unit(NLParser *parser)
             } else {
                 ++families;
             }
+        } else if (sum) {
+            ++sums;
         } else {
             ++functions;
         }
@@ -2224,7 +2265,7 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     /* Keep the old exact H+T composition outside the ordinary category. */
     if (products && recursive) {
         bool exact = products == 1 && recursive == 1 && one_link && functions &&
-                     product->data.avs_struct.count == 2 && !families;
+                     product->data.avs_struct.count == 2 && !families && !sums;
         for (const NLSyntaxNode *n = product->data.avs_struct.fields;
              exact && n; n = n->argument_next) {
             const NLSyntaxView *t =
@@ -2254,7 +2295,7 @@ static NLSyntaxNode *function_unit(NLParser *parser)
                      "explicit application needs a declared nominal family");
                 return NULL;
             }
-    if (!functions && !recursive && !products && !families) {
+    if (!root->view.data.function_unit.count) {
         fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
              "P11-DECLARATION", "expected a declaration");
         return NULL;

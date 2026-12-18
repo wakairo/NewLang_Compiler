@@ -127,6 +127,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 .incomplete = source->types[i].incomplete,
                 .recursive_header = source->types[i].recursive_header,
                 .ordinary_result = source->types[i].ordinary_result,
+                .ordinary_sum_depth = source->types[i].ordinary_sum_depth,
                 .option_target = source->types[i].option_target,
                 .allocated_target = source->types[i].allocated_target,
                 .one_backing_target = source->types[i].one_backing_target,
@@ -1446,70 +1447,150 @@ NLCheckStatus nl_semantic_seed_scalar(NLSemanticContext *c, const char *name,
     return status;
 }
 
-static bool scalar_sum_payload(const NLSemanticContext *c, NLTypeId type)
-{
-    return type && (type == nl_semantic_core_type(c, NL_TYPE_U8) ||
-                    type == nl_semantic_core_type(c, NL_TYPE_USIZE));
-}
-
-bool nl_ordinary_scalar_sum_type(const NLSemanticContext *c, NLTypeId type)
+bool nl_ordinary_copy_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!c || !type || type > c->type_count)
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
-    if ((!entry->ordinary_result && !entry->option_target) ||
-        entry->view.kind != NL_TYPE_SUM || !entry->view.is_copy ||
-        !entry->view.is_discardable || entry->view.variant_count != 2 ||
-        !scalar_sum_payload(c, entry->variant_types[1]))
+    return entry->ordinary_sum_depth && !entry->incomplete &&
+           entry->view.kind == NL_TYPE_SUM && entry->view.is_copy &&
+           entry->view.is_discardable && entry->view.layout_known &&
+           entry->view.variant_count &&
+           entry->view.variant_count <= NL_SEMANTIC_MAX_VARIANTS;
+}
+
+/* The ordinary carrier is an octet tag followed by the aligned union of
+ * registered payload carriers. Case labels do not affect representation. */
+bool nl_ordinary_sum_layout(const NLSemanticContext *c,
+                            const NLTypeId *payloads, size_t count,
+                            NLSumLayout *out)
+{
+    _Static_assert(NL_SEMANTIC_MAX_VARIANTS <= UINT8_MAX,
+                   "all variant IDs fit the ordinary sum tag");
+    if (!count || count > NL_SEMANTIC_MAX_VARIANTS)
         return false;
-    return entry->ordinary_result
-               ? !entry->option_target &&
-                     scalar_sum_payload(c, entry->variant_types[0])
-               : !entry->variant_types[0] &&
-                     entry->variant_types[1] == entry->option_target;
+    size_t largest = 0, alignment = 1;
+    for (size_t i = 0; i < count; ++i) {
+        const NLTypeId payload = payloads[i];
+        if (!payload)
+            continue;
+        NLNominalLayout layout;
+        if (!nl_ordinary_copy_sum_type(c, payload) &&
+            (!nl_ordinary_copy_member_type(c, payload) ||
+             c->types[payload - 1].view.field_count))
+            return false;
+        if (!nl_nominal_layout(c, &payload, 1, &layout))
+            return false;
+        if (layout.size > largest)
+            largest = layout.size;
+        if (layout.alignment > alignment)
+            alignment = layout.alignment;
+    }
+    size_t offset = 0, extent = 0, size = 1;
+    if (largest && (!align_native(1, alignment, &offset) ||
+                    !align_native(largest, alignment, &extent) ||
+                    extent > SIZE_MAX - offset ||
+                    !align_native(offset + extent, alignment, &size)))
+        return false;
+    *out = (NLSumLayout){size, alignment, offset};
+    return true;
+}
+
+static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
+                                           NLTypeEntry *entry,
+                                           const NLSumVariant *variants,
+                                           size_t count)
+{
+    if (!count || count > NL_SEMANTIC_MAX_VARIANTS)
+        return NL_CHECK_RESOURCE_LIMIT;
+    NLTypeEntry completed = *entry;
+    for (size_t i = 0; i < count; ++i)
+        completed.variant_types[i] = variants[i].payload;
+    NLSumLayout layout;
+    if (!nl_ordinary_sum_layout(c, completed.variant_types, count, &layout))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    size_t depth = 1;
+    for (size_t i = 0; i < count; ++i) {
+        const NLTypeId payload = variants[i].payload;
+        if (payload) {
+            const size_t children = c->types[payload - 1].ordinary_sum_depth;
+            const size_t path = children ? children + 1 : 2;
+            if (path > depth)
+                depth = path;
+        }
+    }
+    if (depth > NL_SEMANTIC_MAX_DEPTH)
+        return NL_CHECK_RESOURCE_LIMIT;
+    for (size_t i = 0; i < count; ++i) {
+        const NLCheckStatus status =
+            copy_name(variants[i].name, &completed.variant_names[i]);
+        if (status != NL_CHECK_OK) {
+            for (size_t j = 0; j < i; ++j)
+                free(completed.variant_names[j]);
+            return status;
+        }
+    }
+    completed.incomplete = false;
+    completed.ordinary_sum_depth = depth;
+    completed.view = (NLSemanticTypeView){.kind = NL_TYPE_SUM,
+                                          .is_copy = true,
+                                          .is_discardable = true,
+                                          .layout_known = true,
+                                          .size = layout.size,
+                                          .alignment = layout.alignment,
+                                          .variant_count = count};
+    *entry = completed;
+    return NL_CHECK_OK;
+}
+
+/* The source-unit transaction owns the incomplete identity, and can neither
+ * commit it nor issue a value until its dependencies have completed. */
+NLCheckStatus nl_complete_source_sum(NLSemanticContext *c, NLTypeId id,
+                                     const NLSumVariant *variants, size_t count)
+{
+    if (!id || id > c->type_count)
+        return NL_CHECK_INTERNAL_ERROR;
+    NLTypeEntry *entry = &c->types[id - 1];
+    if (!entry->incomplete || entry->view.kind != NL_TYPE_SUM || !entry->name)
+        return NL_CHECK_INTERNAL_ERROR;
+    return complete_ordinary_sum(c, entry, variants, count);
 }
 
 /* The family marker and ordered payload types determine nominal identity.
  * Array4 and ordinary Option share this Option instance. */
-static NLCheckStatus scalar_sum_registry(NLSemanticContext *c, bool result,
-                                         NLTypeId first, NLTypeId second,
-                                         NLTypeId *out)
+static NLCheckStatus ordinary_sum_instance(NLSemanticContext *c, bool result,
+                                           NLTypeId first, NLTypeId second,
+                                           NLTypeId *out)
 {
-    if ((result ? !scalar_sum_payload(c, first) : first != 0) ||
-        !scalar_sum_payload(c, second))
+    if (!second || (result ? !first : first != 0))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     const NLTypeId option_target = result ? 0 : second;
     for (size_t i = 0; i < c->type_count; ++i)
-        if (c->types[i].ordinary_result == result &&
+        if (c->types[i].ordinary_sum_depth &&
+            c->types[i].ordinary_result == result &&
             c->types[i].option_target == option_target &&
             c->types[i].variant_types[0] == first &&
-            c->types[i].variant_types[1] == second &&
-            c->types[i].view.kind == NL_TYPE_SUM) {
+            c->types[i].variant_types[1] == second) {
             *out = i + 1;
             return NL_CHECK_OK;
         }
-    NLTypeEntry type = {.ordinary_result = result,
-                        .option_target = option_target,
-                        .view = {.kind = NL_TYPE_SUM,
-                                 .is_copy = true,
-                                 .is_discardable = true,
-                                 .variant_count = 2},
-                        .variant_types = {first, second}};
-    NLCheckStatus status =
-        copy_name(result ? "Ok" : "None", &type.variant_names[0]);
-    if (status == NL_CHECK_OK)
-        status = copy_name(result ? "Err" : "Some", &type.variant_names[1]);
+    NLTypeEntry entry = {.ordinary_result = result,
+                         .option_target = option_target};
+    const NLSumVariant variants[] = {{result ? "Ok" : "None", first},
+                                     {result ? "Err" : "Some", second}};
+    NLCheckStatus status = complete_ordinary_sum(c, &entry, variants, 2);
+    if (status != NL_CHECK_OK)
+        return status;
     void *storage = NULL;
-    if (status == NL_CHECK_OK)
-        status = append_storage(c->types, c->type_count, sizeof(*c->types),
-                                &storage);
+    status =
+        append_storage(c->types, c->type_count, sizeof(*c->types), &storage);
     if (status != NL_CHECK_OK) {
-        free(type.variant_names[0]);
-        free(type.variant_names[1]);
+        free(entry.variant_names[0]);
+        free(entry.variant_names[1]);
         return status;
     }
     c->types = storage;
-    c->types[c->type_count++] = type;
+    c->types[c->type_count++] = entry;
     *out = c->type_count;
     return NL_CHECK_OK;
 }
@@ -1517,13 +1598,13 @@ static NLCheckStatus scalar_sum_registry(NLSemanticContext *c, bool result,
 NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *c, NLTypeId ok,
                                           NLTypeId err, NLTypeId *out)
 {
-    return scalar_sum_registry(c, true, ok, err, out);
+    return ordinary_sum_instance(c, true, ok, err, out);
 }
 
-NLCheckStatus nl_scalar_option_registry(NLSemanticContext *c, NLTypeId payload,
-                                        NLTypeId *out)
+NLCheckStatus nl_ordinary_option_registry(NLSemanticContext *c,
+                                          NLTypeId payload, NLTypeId *out)
 {
-    return scalar_sum_registry(c, false, 0, payload, out);
+    return ordinary_sum_instance(c, false, 0, payload, out);
 }
 
 NLCheckStatus nl_semantic_register_sum(NLSemanticContext *c, const char *name,
