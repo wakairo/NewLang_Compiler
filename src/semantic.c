@@ -1476,8 +1476,7 @@ bool nl_ordinary_sum_layout(const NLSemanticContext *c,
             continue;
         NLNominalLayout layout;
         if (!nl_ordinary_copy_sum_type(c, payload) &&
-            (!nl_ordinary_copy_member_type(c, payload) ||
-             c->types[payload - 1].view.field_count))
+            !nl_ordinary_copy_member_type(c, payload))
             return false;
         if (!nl_nominal_layout(c, &payload, 1, &layout))
             return false;

@@ -40,19 +40,20 @@ bool nl_ordinary_sum_unknown(const NLSemanticContext *c, NLSemanticValueView v)
     return nl_ordinary_copy_sum_type(c, v.type) && unknown_sum(v);
 }
 
-/* CHECK and emission both inspect the same active lineage. Ended parents
- * can retain historical IDs; a live parent still owns its exact payload. */
-static bool ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
-                                 NLValueId id, size_t depth)
+/* A transported package keeps exact live member ownership. Ended carriers
+ * can still describe historical member IDs in the checked expression. */
+static bool ordinary_transport_package(const NLSemanticContext *c,
+                                       NLTypeId type, NLValueId id,
+                                       size_t depth)
 {
     NLSemanticValueView value;
     if (depth >= NL_SEMANTIC_MAX_DEPTH ||
         !nl_semantic_value_view(c, id, &value) || value.type != type)
         return false;
     const bool sum = nl_ordinary_copy_sum_type(c, type);
-    if (!sum && (!nl_ordinary_copy_member_type(c, type) ||
-                 c->types[type - 1].view.field_count))
+    if (!sum && !nl_ordinary_copy_member_type(c, type))
         return false;
+    const NLTypeEntry *entry = &c->types[type - 1];
     if (value.sum_owner) {
         NLSemanticValueView owner;
         if (!nl_semantic_value_view(c, value.sum_owner, &owner) ||
@@ -60,29 +61,57 @@ static bool ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
             owner.sum_payload != id)
             return false;
     }
-    const NLSemanticValueView expected = {
+    if (value.aggregate_owner) {
+        NLSemanticValueView owner;
+        if (sum || value.sum_owner ||
+            !nl_semantic_value_view(c, value.aggregate_owner, &owner) ||
+            !nl_ordinary_copy_product_type(c, owner.type))
+            return false;
+        bool owns = false;
+        for (size_t i = 0; i < c->types[owner.type - 1].view.field_count; ++i)
+            owns |= owner.fields[i] == id;
+        if (!owns)
+            return false;
+    }
+    NLSemanticValueView expected = {
         .type = type,
         .carrier = value.carrier,
         .owner_place = value.owner_place,
         .sum_owner = value.sum_owner,
+        .aggregate_owner = value.aggregate_owner,
+        .field_count = nl_ordinary_copy_product_type(c, type)
+                           ? entry->view.field_count
+                           : 0,
         .variant = sum ? value.variant : 0,
         .sum_payload = sum ? value.sum_payload : 0,
-        .scalar_known = !sum && value.scalar_known,
-        .scalar_value = sum ? 0 : value.scalar_value};
+        .scalar_known = !sum && !entry->view.field_count && value.scalar_known,
+        .scalar_value =
+            !sum && !entry->view.field_count ? value.scalar_value : 0};
+    for (size_t i = 0; i < expected.field_count; ++i)
+        expected.fields[i] = value.fields[i];
     if (!nl_node_value_same(value, expected))
         return false;
+    for (size_t i = 0; i < expected.field_count; ++i) {
+        for (size_t j = 0; j < i; ++j)
+            if (value.fields[i] == value.fields[j])
+                return false;
+        if (!ordinary_transport_package(c, entry->field_types[i],
+                                        value.fields[i], depth + 1) ||
+            (value.carrier != NL_CARRIER_ENDED &&
+             c->values[value.fields[i] - 1].aggregate_owner != id))
+            return false;
+    }
     if (!sum)
         return true;
     if (!value.variant)
         return nl_ordinary_sum_unknown(c, value);
-    const NLTypeEntry *entry = &c->types[type - 1];
     if (value.variant > entry->view.variant_count)
         return false;
     const NLTypeId payload_type = entry->variant_types[value.variant - 1];
     if (!payload_type)
         return !value.sum_payload;
-    return ordinary_sum_package(c, payload_type, value.sum_payload,
-                                depth + 1) &&
+    return ordinary_transport_package(c, payload_type, value.sum_payload,
+                                      depth + 1) &&
            (value.carrier == NL_CARRIER_ENDED ||
             c->values[value.sum_payload - 1].sum_owner == id);
 }
@@ -91,7 +120,45 @@ bool nl_ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
                              NLValueId id)
 {
     return nl_ordinary_copy_sum_type(c, type) &&
-           ordinary_sum_package(c, type, id, 0);
+           ordinary_transport_package(c, type, id, 0);
+}
+
+/* A nested payload borrow follows the actual installed chain back to the
+ * lexical sum. The reference itself records the last occurrence and its
+ * child scope. Earlier occurrences are checked through the live places. */
+NLPlaceId nl_ordinary_sum_loan_root(const NLSemanticContext *c,
+                                    NLReferenceFacts ref)
+{
+    NLPlaceId place = ref.place;
+    for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (!place || place > c->place_count)
+            return 0;
+        const NLSemanticPlaceView p = c->places[place - 1];
+        if (!p.live || p.parent_aggregate || p.governing_domain ||
+            p.placement.region ||
+            (depth == 0 && p.incarnation != ref.incarnation))
+            return 0;
+        if (!p.parent_sum)
+            return p.implicit_local && p.independent_root &&
+                           nl_ordinary_copy_sum_type(c, p.type) &&
+                           (depth || !ref.occurrence_dependency)
+                       ? place
+                       : 0;
+        if (p.parent_sum > c->place_count)
+            return 0;
+        const NLSemanticPlaceView parent = c->places[p.parent_sum - 1];
+        const NLOccurrenceId id = parent.payload_occurrence;
+        if (!nl_ordinary_copy_sum_type(c, parent.type) || !id ||
+            id > c->occurrence_count ||
+            (depth == 0 && id != ref.occurrence_dependency))
+            return 0;
+        const NLSemanticOccurrenceView occurrence = c->occurrences[id - 1];
+        if (!occurrence.live || occurrence.root != p.parent_sum ||
+            occurrence.payload_place != place)
+            return 0;
+        place = p.parent_sum;
+    }
+    return 0;
 }
 
 bool nl_sum_unknown_node_option(const NLSemanticContext *c,
@@ -156,6 +223,7 @@ void nl_sum_detach(NLSemanticContext *c, NLPlaceId root)
     NLPlaceId child = e->payload_place;
     NLValueId payload = c->places[child - 1].current_value;
     nl_sum_detach(c, child);
+    nl_fixed_detach(c, child);
     e->live = false;
     c->places[child - 1].live = false;
     c->places[child - 1].current_value = 0;
@@ -187,7 +255,7 @@ NLCheckStatus nl_sum_payload_changed(NLSemanticContext *c, NLPlaceId child)
     c->values[old - 1].owner_place = 0;
     c->places[root - 1].current_value = next;
     c->places[root - 1].current_fact = fact;
-    return NL_CHECK_OK;
+    return nl_sum_payload_changed(c, root);
 }
 
 /* Structural ownership/occurrence invariant for committed states. Historical

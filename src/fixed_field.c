@@ -254,7 +254,7 @@ static NLPlaceId parent(const NLSemanticContext *c, NLPlaceId id)
     const NLSemanticPlaceView p = c->places[id - 1];
     return p.parent_aggregate != 0 ? p.parent_aggregate : p.parent_sum;
 }
-static bool contains(const NLSemanticContext *c, NLPlaceId root, NLPlaceId id)
+bool nl_fixed_contains(const NLSemanticContext *c, NLPlaceId root, NLPlaceId id)
 {
     for (size_t n = 0; id != 0 && id <= c->place_count && n <= c->place_count;
          ++n) {
@@ -268,7 +268,7 @@ bool nl_fixed_overlap(const NLSemanticContext *c, NLPlaceId a, NLPlaceId b)
 {
     if (a == 0 || b == 0 || a > c->place_count || b > c->place_count)
         return true; /* unknown never establishes disjointness */
-    return contains(c, a, b) || contains(c, b, a);
+    return nl_fixed_contains(c, a, b) || nl_fixed_contains(c, b, a);
 }
 bool nl_fixed_live(const NLSemanticContext *c, NLPlaceId id)
 {
@@ -351,7 +351,7 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
              ++n)
             owner = c->values[owner - 1].aggregate_owner;
         const NLPlaceId p = c->values[owner - 1].owner_place;
-        if (p != 0 && contains(c, place, p))
+        if (p != 0 && nl_fixed_contains(c, place, p))
             continue; /* package is unconditionally ended with root */
         bool ending = false;
         for (size_t b = floor; b < c->binding_count; ++b)
@@ -361,7 +361,7 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
         if (ending)
             continue;
         for (size_t j = 0; j < v.value_dependency_count; ++j)
-            if (contains(c, place, v.value_dependencies[j].place))
+            if (nl_fixed_contains(c, place, v.value_dependencies[j].place))
                 return NL_CHECK_SEMANTIC_ERROR;
     }
     return NL_CHECK_OK;

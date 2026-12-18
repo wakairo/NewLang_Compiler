@@ -387,6 +387,7 @@ void nl_fixed_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_fixed_validate(const NLSemanticContext *);
 NLCheckStatus nl_sem_validate(const NLSemanticContext *);
 bool nl_fixed_overlap(const NLSemanticContext *, NLPlaceId, NLPlaceId);
+bool nl_fixed_contains(const NLSemanticContext *, NLPlaceId, NLPlaceId);
 bool nl_fixed_live(const NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_fixed_dependencies(const NLSemanticContext *);
 NLCheckStatus nl_fixed_change_dependencies(const NLSemanticContext *, NLPlaceId,
@@ -416,6 +417,8 @@ void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
+NLPlaceId nl_ordinary_sum_loan_root(const NLSemanticContext *,
+                                    NLReferenceFacts);
 bool nl_ordinary_sum_package(const NLSemanticContext *, NLTypeId, NLValueId);
 bool nl_ordinary_sum_layout(const NLSemanticContext *, const NLTypeId *, size_t,
                             NLSumLayout *);
