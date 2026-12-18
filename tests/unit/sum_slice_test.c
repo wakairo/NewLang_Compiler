@@ -93,6 +93,8 @@ static bool parse(const char *text, NLParseStatus expected)
 static bool parser_tests(void)
 {
     const char *valid[] = {"Option::None",
+                           "Option<u32>::None",
+                           "Result<u32,Error>::Ok(x)",
                            "Option::Some(x)",
                            "Option \n:: Some(x)",
                            "Option::Some()",
@@ -116,8 +118,6 @@ static bool parser_tests(void)
                                  "Option.Some(x)",
                                  "Option::Some(x).f()",
                                  "Option<u32>.None",
-                                 "Option<u32>::None",
-                                 "Result<u32,Error>::Ok(x)",
                                  "match x {_=>{}}",
                                  "match x {Some(Some(y))=>{}}",
                                  "match x {Other::Some(y)=>{}}",

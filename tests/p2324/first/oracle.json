@@ -1,0 +1,114 @@
+{
+  "missing-arm": {
+    "expected": "exhaustiveness"
+  },
+  "duplicate-arm": {
+    "expected": "exhaustiveness"
+  },
+  "wrong-arm": {
+    "expected": "unknown variant"
+  },
+  "wrong-actual": {
+    "expected": "nominal mismatch"
+  },
+  "wrong-payload": {
+    "expected": "payload type"
+  },
+  "absent-payload": {
+    "expected": "payload arity"
+  },
+  "extra-payload": {
+    "expected": "payload arity"
+  },
+  "wrong-constructor": {
+    "expected": "unknown variant"
+  },
+  "duplicate-variant": {
+    "expected": "duplicate variant"
+  },
+  "duplicate-name": {
+    "expected": "shared namespace"
+  },
+  "function-collision": {
+    "expected": "shared namespace"
+  },
+  "unknown-type": {
+    "expected": "unknown type even when unused"
+  },
+  "cycle": {
+    "expected": "by-value cycle even when unused"
+  },
+  "wrapped-cycle": {
+    "expected": "by-value cycle through Option"
+  },
+  "empty": {
+    "expected": "empty variant list at source"
+  },
+  "underscore": {
+    "expected": "reserved variant label"
+  },
+  "transport": {
+    "assertions": [
+      71,
+      71,
+      83,
+      23,
+      89,
+      41,
+      39,
+      103,
+      101,
+      9
+    ],
+    "evaluation": {
+      "select_payload_calls": [
+        71,
+        71
+      ],
+      "observe_tags": [
+        2,
+        2,
+        3,
+        1,
+        4,
+        5,
+        5
+      ],
+      "detail_tags": [
+        1
+      ],
+      "option_tags": [
+        2,
+        1
+      ],
+      "marker_tags": [
+        2,
+        1
+      ]
+    }
+  },
+  "no-entry": {
+    "check": 0,
+    "c17": "no executable entry"
+  },
+  "entry-control": {
+    "check": 0,
+    "c17": "no executable entry"
+  },
+  "one-empty": {
+    "assertions": [
+      true
+    ]
+  },
+  "spec-reading": {
+    "basis": "verbatim first §26.1 example",
+    "outside": "product payload and borrowed payload and whole replacement"
+  },
+  "spec-reading-entry": {
+    "basis": "verbatim lexical definitions plus separate entry harness",
+    "outside": "same as spec-reading",
+    "intended": [
+      2
+    ]
+  }
+}

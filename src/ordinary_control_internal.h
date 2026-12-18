@@ -105,7 +105,7 @@ static inline NLCheckStatus nl_control_profile_tree(
              node->type == nl_semantic_core_type(world, NL_TYPE_USIZE));
         const bool result_match =
             matched && !node->borrowed_match &&
-            nl_ordinary_scalar_sum_type(world, matched->type);
+            nl_ordinary_copy_sum_type(world, matched->type);
         const bool integer_conversion =
             nl_ordinary_integer_conversion(f, world, node);
         profile->selection |= node->kind == NL_CHECKED_IF;
@@ -121,7 +121,7 @@ static inline NLCheckStatus nl_control_profile_tree(
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
         profile->result_value |=
-            result_match || nl_ordinary_scalar_sum_type(world, node->type);
+            result_match || nl_ordinary_copy_sum_type(world, node->type);
         profile->predicate_call |=
             predicate_body && nl_checked_usize_comparison_kind(node->kind);
         profile->scoped_loan |=
@@ -200,7 +200,7 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         const NLPlaceId root = c->occurrences[i].root;
         profile->dedicated |=
             !root || root > c->place_count ||
-            !nl_ordinary_scalar_sum_type(c, c->places[root - 1].type);
+            !nl_ordinary_copy_sum_type(c, c->places[root - 1].type);
     }
     for (size_t i = 0; i < c->type_count; ++i)
         profile->dedicated |= c->types[i].recursive_header;

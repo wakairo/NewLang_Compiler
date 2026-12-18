@@ -6555,18 +6555,31 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         goto cleanup;
     }
 
-    if (check_only) {
-        bool product = context->nominal_family != NULL;
-        bool has_main = false;
-        for (NLTypeId i = 1; i <= context->type_count; ++i)
+    if (export_name == NULL) {
+        bool product = context->nominal_family != NULL, sum = false;
+        for (NLTypeId i = 1; i <= context->type_count; ++i) {
             product |= nl_ordinary_copy_product_type(context, i);
-        for (size_t i = 0; i < context->function_count; ++i) {
-            const NLFunctionEntry *fn = &context->functions[i];
-            has_main |= fn->body && strcmp(fn->name, "main") == 0;
+            sum |= context->types[i - 1].name &&
+                   nl_ordinary_copy_sum_type(context, i);
         }
+        const NLFunctionEntry *main_definition = NULL;
+        for (size_t i = 0; i < context->function_count; ++i)
+            if (context->functions[i].body &&
+                strcmp(context->functions[i].name, "main") == 0)
+                main_definition = &context->functions[i];
         /* Registration already completed every definition using symbolic
-         * formals. A product library has no entry activation to replay. */
-        if (product && !has_main) {
+         * formals. A library unit needs no entry activation to replay. */
+        if (sum &&
+            (!main_definition || main_definition->count ||
+             main_definition->result != nl_semantic_unit_type(context))) {
+            result = check_only
+                         ? 0
+                         : report_error("C17-ENTRY-SIGNATURE",
+                                        "executable requires fn main() -> unit",
+                                        path, 4);
+            goto cleanup;
+        }
+        if (check_only && product && !main_definition) {
             result = 0;
             goto cleanup;
         }

@@ -57,14 +57,15 @@ typedef enum {
     NL_SYNTAX_USIZE_DIVISION,       /* C1247: one flat name / usize literal */
     NL_SYNTAX_USIZE_REMAINDER,      /* C1274: one flat name % usize literal */
     NL_SYNTAX_USIZE_MULTIPLICATION, /* one flat * of quantity atoms */
-    NL_SYNTAX_ADDR_INEQUALITY,   /* flat !=; operand types select comparison */
-    NL_SYNTAX_USIZE_ORDERING,    /* flat <=, >, >=; data.equality atoms */
-    NL_SYNTAX_NOMINAL_FAMILY,    /* avs_struct union with scoped formals */
-    NL_SYNTAX_TYPE_APPLICATION,  /* aggregate union, explicit type arguments */
-    NL_SYNTAX_U16_LITERAL,       /* §6 checked decimal payload */
-    NL_SYNTAX_INTEGER_LITERAL,   /* §6 typed decimal payload */
-    NL_SYNTAX_LOGICAL_IF,        /* §7.4 short circuit, conditional union */
-    NL_SYNTAX_SHORT_CIRCUIT_BOOL /* synthetic decisive value, operator span */
+    NL_SYNTAX_ADDR_INEQUALITY,    /* flat !=; operand types select comparison */
+    NL_SYNTAX_USIZE_ORDERING,     /* flat <=, >, >=; data.equality atoms */
+    NL_SYNTAX_NOMINAL_FAMILY,     /* avs_struct union with scoped formals */
+    NL_SYNTAX_TYPE_APPLICATION,   /* aggregate union, explicit type arguments */
+    NL_SYNTAX_U16_LITERAL,        /* §6 checked decimal payload */
+    NL_SYNTAX_INTEGER_LITERAL,    /* §6 typed decimal payload */
+    NL_SYNTAX_LOGICAL_IF,         /* §7.4 short circuit, conditional union */
+    NL_SYNTAX_SHORT_CIRCUIT_BOOL, /* synthetic decisive value, operator span */
+    NL_SYNTAX_SUM_DECLARATION
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */
@@ -88,6 +89,12 @@ typedef struct {
             size_t count;
             const NLSyntaxNode *formals; /* scoped type names */
         } avs_struct;
+        struct {
+            NLSourceSpan name;
+            /* PARAMETER nodes with a null type for payloadless variants. */
+            const NLSyntaxNode *variants;
+            size_t count;
+        } sum_declaration;
         struct {
             const NLSyntaxNode *declarations;
             size_t count;

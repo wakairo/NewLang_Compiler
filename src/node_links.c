@@ -34,6 +34,7 @@ static bool same_types(const NLSemanticContext *issued,
             a->incomplete != b->incomplete ||
             a->recursive_header != b->recursive_header ||
             a->ordinary_result != b->ordinary_result ||
+            a->ordinary_sum_depth != b->ordinary_sum_depth ||
             a->option_target != b->option_target ||
             a->allocated_target != b->allocated_target ||
             a->one_backing_target != b->one_backing_target ||

@@ -1,3 +1,4 @@
+#include "fixed_field_internal.h"
 #include "semantic_internal.h"
 
 #include <stdlib.h>
@@ -34,9 +35,63 @@ static bool unknown_sum(NLSemanticValueView v)
            !v.occupancy.length;
 }
 
-bool nl_scalar_sum_unknown(const NLSemanticContext *c, NLSemanticValueView v)
+bool nl_ordinary_sum_unknown(const NLSemanticContext *c, NLSemanticValueView v)
 {
-    return nl_ordinary_scalar_sum_type(c, v.type) && unknown_sum(v);
+    return nl_ordinary_copy_sum_type(c, v.type) && unknown_sum(v);
+}
+
+/* CHECK and emission both inspect the same active lineage. Ended parents
+ * can retain historical IDs; a live parent still owns its exact payload. */
+static bool ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
+                                 NLValueId id, size_t depth)
+{
+    NLSemanticValueView value;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH ||
+        !nl_semantic_value_view(c, id, &value) || value.type != type)
+        return false;
+    const bool sum = nl_ordinary_copy_sum_type(c, type);
+    if (!sum && (!nl_ordinary_copy_member_type(c, type) ||
+                 c->types[type - 1].view.field_count))
+        return false;
+    if (value.sum_owner) {
+        NLSemanticValueView owner;
+        if (!nl_semantic_value_view(c, value.sum_owner, &owner) ||
+            !nl_ordinary_copy_sum_type(c, owner.type) ||
+            owner.sum_payload != id)
+            return false;
+    }
+    const NLSemanticValueView expected = {
+        .type = type,
+        .carrier = value.carrier,
+        .owner_place = value.owner_place,
+        .sum_owner = value.sum_owner,
+        .variant = sum ? value.variant : 0,
+        .sum_payload = sum ? value.sum_payload : 0,
+        .scalar_known = !sum && value.scalar_known,
+        .scalar_value = sum ? 0 : value.scalar_value};
+    if (!nl_node_value_same(value, expected))
+        return false;
+    if (!sum)
+        return true;
+    if (!value.variant)
+        return nl_ordinary_sum_unknown(c, value);
+    const NLTypeEntry *entry = &c->types[type - 1];
+    if (value.variant > entry->view.variant_count)
+        return false;
+    const NLTypeId payload_type = entry->variant_types[value.variant - 1];
+    if (!payload_type)
+        return !value.sum_payload;
+    return ordinary_sum_package(c, payload_type, value.sum_payload,
+                                depth + 1) &&
+           (value.carrier == NL_CARRIER_ENDED ||
+            c->values[value.sum_payload - 1].sum_owner == id);
+}
+
+bool nl_ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
+                             NLValueId id)
+{
+    return nl_ordinary_copy_sum_type(c, type) &&
+           ordinary_sum_package(c, type, id, 0);
 }
 
 bool nl_sum_unknown_node_option(const NLSemanticContext *c,
@@ -61,7 +116,8 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *c, NLPlaceId root)
         return NL_CHECK_OK;
     const NLSemanticValueView v = c->values[r.current_value - 1];
     if (v.variant == 0)
-        return (nl_sum_unknown_node_option(c, v) || nl_scalar_sum_unknown(c, v))
+        return (nl_sum_unknown_node_option(c, v) ||
+                nl_ordinary_sum_unknown(c, v))
                    ? NL_CHECK_OK /* no unconditionally present occurrence */
                    : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (v.sum_payload == 0)
@@ -99,6 +155,7 @@ void nl_sum_detach(NLSemanticContext *c, NLPlaceId root)
     NLSemanticOccurrenceView *e = &c->occurrences[o - 1];
     NLPlaceId child = e->payload_place;
     NLValueId payload = c->places[child - 1].current_value;
+    nl_sum_detach(c, child);
     e->live = false;
     c->places[child - 1].live = false;
     c->places[child - 1].current_value = 0;
@@ -142,7 +199,7 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         const NLTypeEntry *t = &c->types[v.type - 1];
         if (v.carrier == NL_CARRIER_ENDED || t->view.kind != NL_TYPE_SUM)
             continue;
-        if (nl_sum_unknown_node_option(c, v) || nl_scalar_sum_unknown(c, v))
+        if (nl_sum_unknown_node_option(c, v) || nl_ordinary_sum_unknown(c, v))
             continue;
         if (v.variant == 0 || v.variant > t->view.variant_count)
             return NL_CHECK_INTERNAL_ERROR;

@@ -33,7 +33,7 @@ const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
     return match && match->kind == NL_CHECKED_MATCH && !match->borrowed_match &&
                    match->item_count == 2 && *index < match->item_count &&
                    input &&
-                   nl_ordinary_scalar_sum_type(parent->context, input->type) &&
+                   nl_ordinary_copy_sum_type(parent->context, input->type) &&
                    nl_checked_match_arm(parent, *site, *index) == arm
                ? parent
                : NULL;
