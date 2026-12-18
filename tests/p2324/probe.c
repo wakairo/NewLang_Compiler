@@ -161,14 +161,15 @@ static bool layout_rollback(const char *path)
           before.values == after.values && before.places == after.places &&
           context->types == types && context->functions == functions);
     nl_semantic_destroy(context);
-    CHECK(nl_semantic_create(&context) == NL_CHECK_OK &&
-          nl_semantic_register_function_unit(context, inputs, 1, NULL) ==
-              NL_CHECK_OK);
-    nl_semantic_destroy(context);
+    NLSemanticContext *native = NULL;
+    const bool native_completed = nl_semantic_create(&native) == NL_CHECK_OK &&
+                                  nl_semantic_register_function_unit(
+                                      native, inputs, 1, NULL) == NL_CHECK_OK;
+    nl_semantic_destroy(native);
     nl_syntax_tree_destroy(unit);
     nl_parser_destroy(parser);
     nl_source_destroy(source);
-    return true;
+    return native_completed;
 }
 
 int main(int argc, char **argv)
