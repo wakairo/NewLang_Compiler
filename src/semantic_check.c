@@ -3847,6 +3847,35 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s)
     return id;
 }
 
+/* Definition checking can inspect a symbolic formal. Only invocation replay
+ * can establish that the actual referent is a current lexical root. */
+static bool integer_read_formal(const Check *check, NLTypeId type,
+                                NLReferenceFacts reference)
+{
+    const NLSemanticContext *c = check->context;
+    if (!check->definition || !check->body_function ||
+        check->body_function > c->function_count ||
+        reference.place > check->function_place_floor ||
+        reference.scope > check->function_scope_floor ||
+        reference.occurrence_dependency)
+        return false;
+    const NLFunctionEntry *function = &c->functions[check->body_function - 1];
+    for (size_t i = 0; i < function->count; ++i) {
+        NLSemanticBindingView binding;
+        NLSemanticValueView formal;
+        if (function->parameters[i] != type ||
+            !nl_semantic_binding_view(c, check->function_binding_floor + i + 1,
+                                      &binding) ||
+            !nl_semantic_value_view(c, binding.value, &formal))
+            continue;
+        if (formal.reference.place == reference.place &&
+            formal.reference.incarnation == reference.incarnation &&
+            formal.reference.scope == reference.scope)
+            return true;
+    }
+    return false;
+}
+
 static NLCheckedNodeId ordinary_integer_read(Check *check,
                                              const NLSyntaxView *s)
 {
@@ -3871,12 +3900,14 @@ static NLCheckedNodeId ordinary_integer_read(Check *check,
     }
     if (!concrete_ref(check, ref, span) || !reference_live(check, ref, span))
         return 0;
-    const NLPlaceId referent = c->values[ref - 1].reference.place;
+    const NLReferenceFacts reference = c->values[ref - 1].reference;
+    const NLPlaceId referent = reference.place;
     const NLSemanticPlaceView place = c->places[referent - 1];
     if (!nl_ordinary_integer_loan_type(c, place.type) ||
-        !place.implicit_local || !place.independent_root ||
-        place.parent_aggregate || place.parent_sum || place.governing_domain ||
-        place.placement.region) {
+        !place.independent_root || place.parent_aggregate || place.parent_sum ||
+        place.governing_domain || place.placement.region ||
+        (!place.implicit_local &&
+         !integer_read_formal(check, c->values[ref - 1].type, reference))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span, "LOCAL-READ-PROFILE",
              "ordinary integer read requires a current lexical root");
         return 0;

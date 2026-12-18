@@ -137,6 +137,27 @@ static bool observe_read(const Frame *frame, const NLCheckedNodeView *read)
     return true;
 }
 
+static bool observe_pointer(const Frame *frame, const NLCheckedNodeView *node)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = nl_checked_context(f);
+    const NLCheckedNodeView *actual =
+        nl_checked_node_view(f, node->first_argument);
+    NLSemanticValueView ref, pointer;
+    CHECK(actual && actual->result_count == 1 && node->result_count == 1 &&
+          nl_semantic_value_view(c, actual->results[0].value, &ref) &&
+          nl_semantic_value_view(c, node->results[0].value, &pointer) &&
+          active_loan(frame, &ref.reference) && ref.reference.readable &&
+          pointer.reference.provenance == NL_PROVENANCE_VALID &&
+          pointer.reference.readable && !pointer.reference.scope &&
+          pointer.reference.place == ref.reference.place &&
+          pointer.reference.incarnation == ref.reference.incarnation);
+    if (frame->executing)
+        printf("pointer-origin %zu %zu %zu\n", ref.reference.place,
+               ref.reference.incarnation, ref.reference.scope);
+    return true;
+}
+
 static bool observe_call(Observation *o, Frame *frame, NLCheckedNodeId id,
                          const NLCheckedNodeView *call)
 {
@@ -344,15 +365,34 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
         } else {
             NLSemanticPlaceView root;
             NLSemanticBindingView original;
-            CHECK(n->loan.implicit_local && !n->loan.from_ptr &&
+            CHECK(n->loan.implicit_local &&
                   (n->loan.access == NL_ACCESS_READ ||
                    n->loan.access == NL_ACCESS_WRITE) &&
                   nl_semantic_binding_view(c, n->loan.source, &original) &&
-                  original.place == n->loan.place &&
-                  nl_semantic_place_view(c, original.place, &root) &&
-                  root.type == original.type && root.independent_root &&
-                  root.implicit_local &&
+                  nl_semantic_place_view(c, n->loan.place, &root) &&
+                  root.independent_root && root.implicit_local &&
                   root.incarnation == n->loan.incarnation);
+            if (n->loan.from_ptr) {
+                NLSemanticTypeView type;
+                NLSemanticValueView pointer;
+                CHECK(n->loan.access == NL_ACCESS_READ &&
+                      nl_semantic_type_view(c, original.type, &type) &&
+                      type.kind == NL_TYPE_PTR && type.target == root.type &&
+                      nl_semantic_value_view(c, original.value, &pointer) &&
+                      pointer.type == original.type &&
+                      !pointer.reference_count &&
+                      pointer.reference.provenance == NL_PROVENANCE_VALID &&
+                      pointer.reference.readable && !pointer.reference.scope &&
+                      pointer.reference.place == n->loan.place &&
+                      pointer.reference.incarnation == n->loan.incarnation);
+                if (frame->executing)
+                    printf("pointer-reloan %zu %zu %zu %zu\n", n->loan.place,
+                           n->loan.incarnation, n->loan.scope,
+                           n->loan.ref_symbol);
+            } else {
+                CHECK(original.place == n->loan.place &&
+                      root.type == original.type);
+            }
         }
         const Loan active = {n, c, frame->loan};
         frame->loan = &active;
@@ -362,6 +402,8 @@ static bool observe_node(Observation *o, Frame *frame, NLCheckedNodeId id)
     }
     case NL_CHECKED_REPLACE:
         return observe_change(o, frame, n);
+    case NL_CHECKED_PTR_FROM_REF:
+        return observe_pointer(frame, n);
     case NL_CHECKED_REGISTERED_CALL:
         return observe_call(o, frame, id, n);
     default:

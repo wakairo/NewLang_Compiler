@@ -14,7 +14,7 @@
 typedef struct {
     bool selection, predicate_call, scalar_operation, integer_expression,
         product_value, result_value, scoped_loan, root_loan, retained_loan,
-        assertion, dedicated;
+        integer_pointer, integer_read, assertion, dedicated;
 } NLOrdinaryControlProfile;
 
 static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
@@ -24,6 +24,16 @@ static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
     return nl_semantic_type_view(c, type, &view) && view.is_copy &&
            view.is_discardable &&
            nl_integer_representation(nl_integer_kind(view.kind));
+}
+
+static inline bool nl_ordinary_integer_pointer_type(const NLSemanticContext *c,
+                                                    NLTypeId type,
+                                                    NLSemanticTypeView *pointer)
+{
+    return nl_semantic_type_view(c, type, pointer) &&
+           pointer->kind == NL_TYPE_PTR && !pointer->is_exclusive &&
+           pointer->access == NL_ACCESS_READ &&
+           nl_ordinary_integer_loan_type(c, pointer->target);
 }
 
 /* Inspect the whole owned input before selecting a specialized emitter. The
@@ -99,6 +109,9 @@ static inline NLCheckStatus nl_control_profile_tree(
             nl_ordinary_integer_conversion(f, world, node);
         profile->selection |= node->kind == NL_CHECKED_IF;
         profile->assertion |= node->kind == NL_CHECKED_ASSERT;
+        profile->integer_read |=
+            node->kind == NL_CHECKED_LINK_READ && !node->field.present &&
+            nl_ordinary_integer_loan_type(world, node->type);
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->integer_expression |=
             scalar_loop || integer_conversion ||
@@ -120,17 +133,28 @@ static inline NLCheckStatus nl_control_profile_tree(
             if (!node->field.present) {
                 profile->root_loan = true;
                 NLSemanticPlaceView place;
+                const bool integer =
+                    loan->implicit_local && !loan->is_exclusive &&
+                    nl_semantic_place_view(world, loan->place, &place) &&
+                    nl_ordinary_integer_loan_type(world, place.type);
                 profile->retained_loan |=
-                    !loan->implicit_local || loan->from_ptr ||
-                    loan->is_exclusive ||
-                    !nl_semantic_place_view(world, loan->place, &place) ||
-                    !nl_ordinary_integer_loan_type(world, place.type);
+                    !integer ||
+                    (loan->from_ptr && loan->access != NL_ACCESS_READ);
+                profile->integer_pointer |= integer && loan->from_ptr;
             } else if (loan->access != NL_ACCESS_WRITE) {
                 profile->retained_loan = true;
             }
         }
-        profile->retained_loan |= node->kind == NL_CHECKED_PTR_FROM_REF ||
-                                  node->kind == NL_CHECKED_SWAP;
+        if (node->kind == NL_CHECKED_PTR_FROM_REF) {
+            NLSemanticTypeView type;
+            if (node->has_reference_result &&
+                !node->reference_result.writable &&
+                nl_ordinary_integer_pointer_type(world, node->type, &type))
+                profile->integer_pointer = true;
+            else
+                profile->retained_loan = true;
+        }
+        profile->retained_loan |= node->kind == NL_CHECKED_SWAP;
         profile->dedicated |=
             (node->kind == NL_CHECKED_LOOP && !scalar_loop) ||
             (node->kind == NL_CHECKED_MATCH && !result_match) ||
@@ -183,8 +207,11 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         return NL_CHECK_OK;
     const NLCheckStatus status =
         nl_control_profile_tree(f, f->context, c, profile, false, 0);
-    /* Direct lexical integer loans and fixed-field Change use the same
-     * owned-world consumer. Pointer and swap still have their own plans. */
+    /* Ordinary integer reads can use a pointer-backed loan in the same
+     * owned-world consumer. Keep the existing plans for pointer observation
+     * without an integer read, swap, and other retained loans. */
+    profile->retained_loan |=
+        profile->integer_pointer && !profile->integer_read;
     profile->scoped_loan |= profile->root_loan && !profile->retained_loan;
     profile->dedicated |= profile->root_loan && !profile->scoped_loan;
     return status;
