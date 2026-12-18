@@ -2635,6 +2635,10 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2316/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2316_pointer_storage_lifetime.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2316/pointer-lifetime/run.py"
+        $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2316_integer_ref_helpers_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2316/named-write-usize.nl")
     add_test(NAME p2316_pointer_read_named_output.unit COMMAND p694_fault_test

@@ -230,10 +230,42 @@ static bool copy_call_reference_copy(NLSemanticValueView original,
     return nl_node_value_same(original, copy);
 }
 
+/* A valid pointer package may outlive its pointee as an opaque source value.
+ * C17 cannot evaluate that pointer after the storage duration ends. Require
+ * its exact integer root to have an already emitted declaration in the
+ * destination's lexical C scope, including the same place incarnation.
+ * A caller is a separate C function, so it is never a lexical ancestor. */
+static bool copy_call_pointer_storage(const CopyCallPlan *plan,
+                                      const CopyCallFrame *frame,
+                                      NLReferenceFacts reference)
+{
+    const NLSemanticContext *current = frame->fragment->context;
+    size_t last = plan->visible_count;
+    for (; frame; frame = frame->outer) {
+        const NLSemanticContext *owner = frame->fragment->context;
+        while (last > frame->first_local) {
+            const NLSymbolId symbol = plan->visible[--last];
+            NLSemanticBindingView in_scope, declared;
+            NLSemanticPlaceView root;
+            if (nl_semantic_binding_view(current, symbol, &in_scope) &&
+                in_scope.place == reference.place &&
+                nl_semantic_binding_view(owner, symbol, &declared) &&
+                declared.place == in_scope.place &&
+                declared.type == in_scope.type &&
+                copy_call_integer_root(owner, declared.place, declared.type,
+                                       &root) &&
+                root.incarnation == reference.incarnation)
+                return true;
+        }
+    }
+    return false;
+}
+
 static bool copy_call_value(const CopyCallPlan *plan,
-                            const NLCheckedFragment *f,
+                            const CopyCallFrame *frame,
                             const NLCheckedNodeView *node)
 {
+    const NLCheckedFragment *f = frame->fragment;
     NLSemanticValueView view;
     if (!node || node->terminates)
         return false;
@@ -258,7 +290,8 @@ static bool copy_call_value(const CopyCallPlan *plan,
         return plan->world_sealed && node->result_count == 1 &&
                node->results[0].type == node->type &&
                copy_call_pointer(f->context, node->type, node->results[0].value,
-                                 &view);
+                                 &view) &&
+               copy_call_pointer_storage(plan, frame, view.reference);
     return node->result_count == 1 && node->results[0].type == node->type &&
            copy_call_product(f->context, node->type, node->results[0].value,
                              &view);
@@ -1515,7 +1548,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         (node->terminates
              ? (node->kind != NL_CHECKED_BLOCK && node->kind != NL_CHECKED_IF &&
                 node->kind != NL_CHECKED_MATCH && node->kind != NL_CHECKED_LOOP)
-             : !copy_call_value(plan, f, node)))
+             : !copy_call_value(plan, frame, node)))
         return false;
     plan->uses_usize |= node->type == plan->usize;
     const bool product = nl_ordinary_copy_product_type(f->context, node->type);
