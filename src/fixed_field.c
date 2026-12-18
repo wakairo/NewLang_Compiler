@@ -254,7 +254,7 @@ static NLPlaceId parent(const NLSemanticContext *c, NLPlaceId id)
     const NLSemanticPlaceView p = c->places[id - 1];
     return p.parent_aggregate != 0 ? p.parent_aggregate : p.parent_sum;
 }
-static bool contains(const NLSemanticContext *c, NLPlaceId root, NLPlaceId id)
+bool nl_fixed_contains(const NLSemanticContext *c, NLPlaceId root, NLPlaceId id)
 {
     for (size_t n = 0; id != 0 && id <= c->place_count && n <= c->place_count;
          ++n) {
@@ -268,7 +268,7 @@ bool nl_fixed_overlap(const NLSemanticContext *c, NLPlaceId a, NLPlaceId b)
 {
     if (a == 0 || b == 0 || a > c->place_count || b > c->place_count)
         return true; /* unknown never establishes disjointness */
-    return contains(c, a, b) || contains(c, b, a);
+    return nl_fixed_contains(c, a, b) || nl_fixed_contains(c, b, a);
 }
 bool nl_fixed_live(const NLSemanticContext *c, NLPlaceId id)
 {
@@ -351,7 +351,7 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
              ++n)
             owner = c->values[owner - 1].aggregate_owner;
         const NLPlaceId p = c->values[owner - 1].owner_place;
-        if (p != 0 && contains(c, place, p))
+        if (p != 0 && nl_fixed_contains(c, place, p))
             continue; /* package is unconditionally ended with root */
         bool ending = false;
         for (size_t b = floor; b < c->binding_count; ++b)
@@ -361,13 +361,13 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
         if (ending)
             continue;
         for (size_t j = 0; j < v.value_dependency_count; ++j)
-            if (contains(c, place, v.value_dependencies[j].place))
+            if (nl_fixed_contains(c, place, v.value_dependencies[j].place))
                 return NL_CHECK_SEMANTIC_ERROR;
     }
     return NL_CHECK_OK;
 }
 
-/* A product replacement changes all fixed descendants of that child. The
+/* A product replacement changes all fixed descendants of its target. The
  * places and incarnations belong to the destination, the packages to the
  * incoming value. The caller owns the transaction if a fact cannot be issued.
  */
@@ -375,14 +375,22 @@ static NLCheckStatus refresh_fixed_descendants(NLSemanticContext *c,
                                                NLPlaceId root)
 {
     const NLSemanticPlaceView *p = &c->places[root - 1];
+    if (!p->live || !p->current_value || p->current_value > c->value_count ||
+        p->fixed_field_count > NL_SEMANTIC_MAX_FIELDS)
+        return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticValueView *v = &c->values[p->current_value - 1];
     if (v->type != p->type || v->field_count != p->fixed_field_count)
         return NL_CHECK_INTERNAL_ERROR;
     for (size_t i = 0; i < v->field_count; ++i) {
         const NLPlaceId child = p->fixed_fields[i];
         const NLValueId value = v->fields[i];
+        if (!child || child > c->place_count || !value ||
+            value > c->value_count)
+            return NL_CHECK_INTERNAL_ERROR;
         NLSemanticPlaceView *member = &c->places[child - 1];
-        if (!value || value > c->value_count ||
+        if (!member->live || member->parent_aggregate != root ||
+            member->parent_incarnation != p->incarnation ||
+            member->parent_field_index != i ||
             c->values[value - 1].type != member->type)
             return NL_CHECK_INTERNAL_ERROR;
         NLCheckStatus s = nl_sem_fresh_fact(c, &member->current_fact);
@@ -396,6 +404,14 @@ static NLCheckStatus refresh_fixed_descendants(NLSemanticContext *c,
         }
     }
     return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_fixed_refresh_product(NLSemanticContext *c, NLPlaceId place)
+{
+    if (!place || place > c->place_count)
+        return NL_CHECK_INTERNAL_ERROR;
+    const NLCheckStatus status = refresh_fixed_descendants(c, place);
+    return status == NL_CHECK_OK ? nl_fixed_validate(c) : status;
 }
 
 NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
@@ -454,11 +470,8 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
     c->places[root - 1].current_fact = rf;
     c->places[child - 1].current_value = incoming;
     c->places[child - 1].current_fact = cf;
-    if (product) {
-        s = refresh_fixed_descendants(c, child);
-        return s == NL_CHECK_OK ? nl_fixed_validate(c) : s;
-    }
-    return nl_sum_attach(c, child);
+    return product ? nl_fixed_refresh_product(c, child)
+                   : nl_sum_attach(c, child);
 }
 
 NLCheckStatus nl_fixed_validate(const NLSemanticContext *c)

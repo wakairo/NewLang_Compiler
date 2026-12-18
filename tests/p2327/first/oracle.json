@@ -1,0 +1,49 @@
+{
+  "reading-original": {
+    "spec": "\u00a726.1 first fenced newlang, byte exact",
+    "check": 0,
+    "entry": false
+  },
+  "reading-entry": {
+    "check": 0,
+    "native": 2,
+    "entry_append": true
+  },
+  "reading-observed": {
+    "ready": [
+      2,
+      2,
+      3,
+      4
+    ],
+    "cached": [
+      7,
+      3,
+      7,
+      4
+    ],
+    "empty": [
+      0,
+      1,
+      0,
+      4
+    ],
+    "source_unchanged": 2
+  },
+  "nested-product-transport": {
+    "native": [
+      513,
+      13,
+      13,
+      513,
+      17
+    ]
+  },
+  "ref-payload": "ineligible ref payload",
+  "cycle": "by-value containment cycle",
+  "product-sum-member": "deferred ordinary product sum member",
+  "nominal-actual": "distinct nominal type",
+  "read-mode": "write access required",
+  "invalidating-live-child": "cannot invalidate a live payload occurrence",
+  "escape-payload": "payload capability cannot leave the arm/loan scope"
+}

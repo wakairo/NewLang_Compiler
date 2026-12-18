@@ -99,8 +99,8 @@ def positive(compiler, probe, host, sanitizer, directory, path, observer=None):
     if path.stem == "transport":
         # Negative: the backend asserts the completed compiler-side layout.
         wrong, edits = re.subn(
-            rb"sizeof\((nl_type_\d+)\) == (\d+)",
-            lambda m: b"sizeof(" + m[1] + b") == " + str(int(m[2]) + 1).encode(),
+            rb'(sizeof\(nl_type_\d+\) == )(\d+)([^\n]*"NewLang closed sum target layout")',
+            lambda m: m[1] + str(int(m[2]) + 1).encode() + m[3],
             emitted, count=1)
         assert edits == 1
         incompatible = directory / "incompatible.c"
@@ -127,8 +127,6 @@ def main(compiler, probe, host, sanitizer):
         "function-collision": "SUM-DECL-REGISTRATION",
         "missing-arm": "P6-EXHAUSTIVENESS",
         "one-empty": "P3-UNKNOWN-BINDING",  # Frozen uses a Bool literal spelling.
-        "spec-reading": "SUM-PAYLOAD-PROFILE",
-        "spec-reading-entry": "SUM-PAYLOAD-PROFILE",
         "underscore": "SUM-VARIANT-LABEL",
         "unknown-type": "P3-UNKNOWN-TYPE",
         "wrapped-cycle": "SUM-CONTAINMENT-CYCLE",
@@ -139,7 +137,6 @@ def main(compiler, probe, host, sanitizer):
     }
     siblings = {
         "authority-payload": "SUM-PAYLOAD-PROFILE",
-        "borrowed": "LOCAL-LOAN-PROFILE",
         "option-result-unknown": "P3-UNKNOWN-TYPE",
         "wrong-actual-distinct-name": "P3-TYPE-MISMATCH",
     }
@@ -167,15 +164,18 @@ def main(compiler, probe, host, sanitizer):
         for name in ("one-empty-comparison", "unit-loose", "nested-match",
                      "case-sensitive", "ordinary-u32-option", "ordered-actuals",
                      "wide-scalars-named-byte", "mixed-return",
-                     "sixteen-return", "option-all-return", "rollback"):
+                     "sixteen-return", "option-all-return", "rollback",
+                     "borrowed"):
             positive(compiler, probe, host, sanitizer, case(name),
                      SOURCE / f"{name}.nl", observers.get(name))
+        positive(compiler, probe, host, sanitizer, case("spec-reading-entry"),
+                 FIRST / "spec-reading-entry.nl")
         for name, code in negative.items():
             refuse(compiler, FIRST / f"{name}.nl", case(name), code)
         for name, code in siblings.items():
             refuse(compiler, SOURCE / f"{name}.nl", case(name), code)
-        for path in (FIRST / "no-entry.nl", SOURCE / "invalid-entry.nl",
-                     SOURCE / "forward-layout.nl"):
+        for path in (FIRST / "no-entry.nl", FIRST / "spec-reading.nl",
+                     SOURCE / "invalid-entry.nl", SOURCE / "forward-layout.nl"):
             refuse(compiler, path, case(path.stem), "C17-ENTRY-SIGNATURE", 4, True)
         success(probe, "layout", SOURCE / "forward-layout.nl")
 

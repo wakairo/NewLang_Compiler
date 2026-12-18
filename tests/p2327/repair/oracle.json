@@ -1,0 +1,15 @@
+{
+  "payload-place": {
+    "replace": {"old": [2, 11, 12], "current": [3, 7, 8]},
+    "store": {"current": [4, 9, 10]},
+    "same_fixed_place_and_incarnation": ["payload", "data", "data.count", "data.other", "sibling"],
+    "new_facts_after_each_update": true,
+    "whole_same_tag": {"old": [4, 9, 10], "current": [6, 13, 14]},
+    "whole_fresh_occurrence_and_descendants": true,
+    "result": 2
+  },
+  "tag-reobserve": {"normal_output": 17, "unaffected_marker": 13},
+  "tag-and-store": {"current_through_original_payload_ref": 8},
+  "tag-then-whole-replace": {"reject_at": "replace(alias, ...)", "output_preserved": true},
+  "tag-then-whole-store": {"reject_at": "store(alias, ...)", "output_preserved": true}
+}

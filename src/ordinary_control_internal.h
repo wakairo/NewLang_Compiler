@@ -103,9 +103,21 @@ static inline NLCheckStatus nl_control_profile_tree(
             iteration->scalar_loop_site == i + 1 &&
             (node->terminates || node->type == nl_semantic_unit_type(world) ||
              node->type == nl_semantic_core_type(world, NL_TYPE_USIZE));
+        NLSemanticTypeView matched_type;
+        const NLCheckedFragment *borrowed_arm =
+            matched && node->borrowed_match ? nl_checked_match_arm(f, i + 1, 0)
+                                            : NULL;
         const bool result_match =
-            matched && !node->borrowed_match &&
-            nl_ordinary_copy_sum_type(world, matched->type);
+            matched &&
+            (!node->borrowed_match
+                 ? nl_ordinary_copy_sum_type(world, matched->type)
+                 : borrowed_arm && borrowed_arm->result_match_parent == f &&
+                       borrowed_arm->result_match_node == i + 1 &&
+                       nl_semantic_type_view(world, matched->type,
+                                             &matched_type) &&
+                       matched_type.kind == NL_TYPE_REF &&
+                       !matched_type.is_exclusive &&
+                       nl_ordinary_copy_sum_type(world, matched_type.target));
         const bool integer_conversion =
             nl_ordinary_integer_conversion(f, world, node);
         profile->selection |= node->kind == NL_CHECKED_IF;
@@ -134,12 +146,15 @@ static inline NLCheckStatus nl_control_profile_tree(
             if (!node->field.present) {
                 profile->root_loan = true;
                 NLSemanticPlaceView place;
-                const bool integer =
+                const bool lexical =
                     loan->implicit_local && !loan->is_exclusive &&
-                    nl_semantic_place_view(world, loan->place, &place) &&
-                    nl_ordinary_integer_loan_type(world, place.type);
+                    nl_semantic_place_view(world, loan->place, &place);
+                const bool integer =
+                    lexical && nl_ordinary_integer_loan_type(world, place.type);
+                const bool sum = lexical && !loan->from_ptr &&
+                                 nl_ordinary_copy_sum_type(world, place.type);
                 profile->retained_loan |=
-                    !integer ||
+                    (!integer && !sum) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);
                 profile->integer_pointer |= integer && loan->from_ptr;
             } else if (loan->access != NL_ACCESS_WRITE) {
