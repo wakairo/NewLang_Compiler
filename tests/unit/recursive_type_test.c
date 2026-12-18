@@ -3,6 +3,8 @@
 #include <stdlib.h>
 
 static const char decl[] = "struct Node{next:Option<ptr<Node>>,payload:u8,}";
+static const char value_cycle[] = "struct N{a:Option<N>,b:u8}";
+static const char ref_payload[] = "struct N{a:Option<ref<read,N>>,b:u8}";
 static const char body[] =
     "fn main()->unit{let n=Node{next:Option<ptr<Node>>::None,payload:u8(7)};"
     "let Node{next,payload}=n;next;payload;unit}";
@@ -46,12 +48,13 @@ static bool register_text(NLSemanticContext *c, const char *text,
     NLFunctionUnitDiagnostic d = {0};
     const NLCheckStatus status =
         nl_semantic_register_function_unit(c, inputs, 1, &d);
-    if (status != expected)
-        fprintf(stderr, "status %d expected %d: %s\n", status, expected,
-                d.diagnostic.diagnostic.code);
-    CHECK(status == expected);
-    if (code != NULL)
-        CHECK(strcmp(code, d.diagnostic.diagnostic.code) == 0);
+    const char *actual = d.diagnostic.diagnostic.code;
+    const bool matches =
+        status == expected && (!code || (actual && strcmp(code, actual) == 0));
+    if (!matches)
+        fprintf(stderr, "%s: CHECK %d (%s), expected %d (%s)\n", text, status,
+                actual ? actual : "-", expected, code ? code : "-");
+    CHECK(matches);
     nl_syntax_tree_destroy(t);
     nl_source_destroy(s);
     return true;
@@ -86,23 +89,43 @@ static bool parser_tests(void)
             ->kind == NL_SYNTAX_OPTION_PTR);
     nl_syntax_tree_destroy(t);
     nl_source_destroy(s);
-    const char *outside[] = {"struct N{a:Foo<ptr<N>>,b:u8}",
-                             "struct N{a:Option<N>,b:u8}",
-                             "struct N{a:Option<ref<read,N>>,b:u8}",
-                             "struct N{a:Option<ptr<ptr<N>>>,b:u8}",
-                             "struct N{a:u8,b:Option<ptr<N>>}",
-                             "struct N{a:Option<ptr<N>>,b:u8,c:u8}",
-                             "struct N{a:Option<ptr<N>>,b:bool}",
-                             "struct N;"};
-    for (size_t i = 0; i < sizeof(outside) / sizeof(outside[0]); ++i) {
+    const struct {
+        const char *text;
+        NLParseStatus status;
+        const char *code;
+    } cases[] = {{"struct N{a:Foo<ptr<N>>,b:u8}", NL_PARSE_SYNTAX_UNSUPPORTED,
+                  "P2-SYNTAX-UNSUPPORTED"},
+                 {value_cycle, NL_PARSE_OK, NULL},
+                 {ref_payload, NL_PARSE_OK, NULL},
+                 {"struct N{a:Option<ptr<ptr<N>>>,b:u8}", NL_PARSE_SYNTAX_ERROR,
+                  "REC-TYPE-PROFILE"},
+                 {"struct N{a:u8,b:Option<ptr<N>>}",
+                  NL_PARSE_SYNTAX_UNSUPPORTED, "AVS-DECL-PROFILE"},
+                 {"struct N{a:Option<ptr<N>>,b:u8,c:u8}",
+                  NL_PARSE_SYNTAX_UNSUPPORTED, "AVS-DECL-PROFILE"},
+                 {"struct N{a:Option<ptr<N>>,b:bool}",
+                  NL_PARSE_SYNTAX_UNSUPPORTED, "AVS-DECL-PROFILE"},
+                 {"struct N;", NL_PARSE_SYNTAX_ERROR, "AVS-DECL-OPEN"}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         NLParser *p = NULL;
         s = NULL;
         t = NULL;
-        CHECK(nl_source_create(outside[i], strlen(outside[i]), "outside", &s) ==
-              NL_SOURCE_OK);
+        NLParseDiagnostic diagnostic = {0};
+        CHECK(nl_source_create(cases[i].text, strlen(cases[i].text),
+                               "recursive parser case", &s) == NL_SOURCE_OK);
         CHECK(nl_parser_create(s, &p) == NL_PARSE_OK);
-        CHECK(nl_parser_parse_function_unit(p, &t, NULL) != NL_PARSE_OK &&
-              t == NULL);
+        const NLParseStatus status =
+            nl_parser_parse_function_unit(p, &t, &diagnostic);
+        const char *actual = diagnostic.diagnostic.code;
+        const bool matches =
+            status == cases[i].status &&
+            (!cases[i].code || (actual && strcmp(cases[i].code, actual) == 0));
+        if (!matches)
+            fprintf(stderr, "%s: SOURCE %d (%s), expected %d (%s)\n",
+                    cases[i].text, status, actual ? actual : "-",
+                    cases[i].status, cases[i].code ? cases[i].code : "-");
+        CHECK(matches && ((t != NULL) == (status == NL_PARSE_OK)));
+        nl_syntax_tree_destroy(t);
         nl_parser_destroy(p);
         nl_source_destroy(s);
     }
@@ -295,22 +318,38 @@ static bool cycle(void)
 }
 static bool negatives(void)
 {
-    const char *text[] = {
-        "struct N{a:Option<ptr<Missing>>,b:u8}",
-        "struct N{a:Option<ptr<u8>>,b:u8}",
-        "struct N{a:Option<ptr<N>>,a:u8}",
-        "struct N{a:Option<ptr<N>>,b:u8}struct N{a:Option<ptr<N>>,b:u8}",
-        "struct N{a:Option<ptr<N>>,b:u8}fn N()->unit{unit}",
-        "struct unit{a:Option<ptr<unit>>,b:u8}"};
-    for (size_t i = 0; i < sizeof(text) / sizeof(text[0]); ++i) {
+    const struct {
+        const char *text;
+        NLCheckStatus status;
+        const char *code;
+    } cases[] = {
+        {"struct N{a:Option<ptr<Missing>>,b:u8}", NL_CHECK_SEMANTIC_ERROR,
+         "P3-UNKNOWN-TYPE"},
+        {"struct N{a:Option<ptr<u8>>,b:u8}", NL_CHECK_SEMANTIC_UNSUPPORTED,
+         "REC-SELF-TARGET"},
+        {"struct N{a:Option<ptr<N>>,a:u8}", NL_CHECK_SEMANTIC_ERROR, NULL},
+        {"struct N{a:Option<ptr<N>>,b:u8}struct N{a:Option<ptr<N>>,b:u8}",
+         NL_CHECK_SEMANTIC_ERROR, NULL},
+        {"struct N{a:Option<ptr<N>>,b:u8}fn N()->unit{unit}",
+         NL_CHECK_SEMANTIC_ERROR, NULL},
+        {"struct unit{a:Option<ptr<unit>>,b:u8}", NL_CHECK_SEMANTIC_ERROR,
+         NULL},
+        {value_cycle, NL_CHECK_SEMANTIC_ERROR, "PRODUCT-CONTAINMENT-CYCLE"},
+        {ref_payload, NL_CHECK_SEMANTIC_UNSUPPORTED, "OPTION-TYPE-PROFILE"},
+        {"struct N{a:Option<ref<read,u8>>,b:u8}", NL_CHECK_SEMANTIC_UNSUPPORTED,
+         "OPTION-TYPE-PROFILE"},
+        {"sum Named { Next(Result<u8, ref<read,Named>>) }",
+         NL_CHECK_SEMANTIC_UNSUPPORTED, "RESULT-TYPE-PROFILE"},
+        {"sum Named { Next(ref<read,Named>) }", NL_CHECK_SEMANTIC_UNSUPPORTED,
+         "SUM-PAYLOAD-PROFILE"},
+        {"sum Named { Next(ptr<Named>) }", NL_CHECK_SEMANTIC_UNSUPPORTED,
+         "SUM-PAYLOAD-PROFILE"}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         NLSemanticContext *c = NULL;
         CHECK(nl_semantic_create(&c) == NL_CHECK_OK);
         TestState before;
         CHECK(test_state(c, &before));
-        CHECK(register_text(c, text[i],
-                            i == 1 ? NL_CHECK_SEMANTIC_UNSUPPORTED
-                                   : NL_CHECK_SEMANTIC_ERROR,
-                            NULL));
+        CHECK(register_text(c, cases[i].text, cases[i].status, cases[i].code));
         CHECK(test_unchanged(c, &before));
         nl_semantic_destroy(c);
     }

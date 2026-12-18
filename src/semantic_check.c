@@ -7175,6 +7175,23 @@ static size_t sum_variant(Check *check, NLTypeId type, NLSourceSpan name)
     return 0;
 }
 
+static NLTypeId ordinary_sum_payload_type(Check *check,
+                                          const NLSyntaxNode *syntax,
+                                          const char *code)
+{
+    const NLSyntaxView *type = nl_syntax_node_view(syntax);
+    const bool ref = type->kind == NL_SYNTAX_TYPE_REF;
+    if (!ref && type->kind != NL_SYNTAX_TYPE_PTR)
+        return check_type(check, syntax);
+    /* A capability's referent is not a by-value containment edge. Neither
+     * capability qualifies for this carrier. The selected recursive
+     * Option<ptr<H>> has its own registration path. */
+    fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, type->span, code,
+         ref ? "ref is not a storable sum payload"
+             : "ptr is outside the ordinary Copy sum payload profile");
+    return 0;
+}
+
 static NLTypeId result_application(Check *check, const NLSyntaxView *s)
 {
     const NLSyntaxNode *ok = s->data.aggregate.type_arguments;
@@ -7184,15 +7201,17 @@ static NLTypeId result_application(Check *check, const NLSyntaxView *s)
              "Result requires exactly two type arguments");
         return 0;
     }
-    const NLTypeId success = check_type(check, ok);
-    const NLTypeId failure = success ? check_type(check, err) : 0;
+    const char *const code = "RESULT-TYPE-PROFILE";
+    const NLTypeId success = ordinary_sum_payload_type(check, ok, code);
+    const NLTypeId failure =
+        success ? ordinary_sum_payload_type(check, err, code) : 0;
     if (!failure)
         return 0;
     NLTypeId type;
     const NLCheckStatus status =
         nl_ordinary_result_registry(check->context, success, failure, &type);
     if (status == NL_CHECK_SEMANTIC_UNSUPPORTED)
-        fail(check, status, s->span, "RESULT-TYPE-PROFILE",
+        fail(check, status, s->span, code,
              "ordinary Result needs completed Copy payload carriers");
     else if (host(check, status, s->span))
         return type;
@@ -7207,14 +7226,15 @@ static NLTypeId scalar_option_application(Check *check, const NLSyntaxView *s)
              "Option requires exactly one type argument");
         return 0;
     }
-    const NLTypeId payload = check_type(check, argument);
+    const char *const code = "OPTION-TYPE-PROFILE";
+    const NLTypeId payload = ordinary_sum_payload_type(check, argument, code);
     if (!payload)
         return 0;
     NLTypeId type = 0;
     const NLCheckStatus status =
         nl_ordinary_option_registry(check->context, payload, &type);
     if (status == NL_CHECK_SEMANTIC_UNSUPPORTED)
-        fail(check, status, s->span, "OPTION-TYPE-PROFILE",
+        fail(check, status, s->span, code,
              "ordinary Option needs a completed Copy payload carrier");
     else if (host(check, status, s->span))
         return type;
@@ -16448,6 +16468,7 @@ done:
 static NLTypeId complete_copy_sum(Check *check, const UnitTypeDeclaration *d)
 {
     const NLSyntaxView *s = d->syntax;
+    const char *const code = "SUM-PAYLOAD-PROFILE";
     const size_t count = s->data.sum_declaration.count;
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS) {
         (void)host(check, NL_CHECK_RESOURCE_LIMIT, s->span);
@@ -16469,8 +16490,8 @@ static NLTypeId complete_copy_sum(Check *check, const UnitTypeDeclaration *d)
         if (!variants[i].name)
             goto done;
         if (variant->data.parameter.type) {
-            variants[i].payload =
-                check_type(check, variant->data.parameter.type);
+            variants[i].payload = ordinary_sum_payload_type(
+                check, variant->data.parameter.type, code);
             if (!variants[i].payload)
                 goto done;
         }
@@ -16478,7 +16499,7 @@ static NLTypeId complete_copy_sum(Check *check, const UnitTypeDeclaration *d)
     const NLCheckStatus status =
         nl_complete_source_sum(check->context, d->type, variants, count);
     if (status == NL_CHECK_SEMANTIC_UNSUPPORTED)
-        fail(check, status, s->span, "SUM-PAYLOAD-PROFILE",
+        fail(check, status, s->span, code,
              "sum payload needs a completed ordinary Copy carrier and "
              "coherent target layout");
     else if (host(check, status, s->span))
