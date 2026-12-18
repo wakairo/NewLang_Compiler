@@ -327,6 +327,18 @@ static bool predefined_result_application(Check *check, const NLSyntaxView *s)
             nl_syntax_next_argument(s->data.aggregate.type_arguments));
 }
 
+static NLTypeId scalar_option_application(Check *, const NLSyntaxView *);
+
+static NLTypeId check_type_application(Check *check, const NLSyntaxView *node,
+                                       bool completing)
+{
+    if (equal_name(check, node->data.aggregate.type_name, "Option"))
+        return scalar_option_application(check, node);
+    if (predefined_result_application(check, node))
+        return result_application(check, node);
+    return nominal_application(check, node, completing);
+}
+
 static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
 {
     const NLSyntaxView *const node = nl_syntax_node_view(syntax);
@@ -334,17 +346,18 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
         return 0;
     }
     NLTypeId result = 0;
-    if (node->kind == NL_SYNTAX_OPTION_U8 ||
-        node->kind == NL_SYNTAX_ARRAY4_TYPE) {
+    if (node->kind == NL_SYNTAX_ARRAY4_TYPE) {
+        (void)host(check, nl_array4_registry(check->context, &result),
+                   node->span);
+    } else if (node->kind == NL_SYNTAX_OPTION_U8) {
         (void)host(check,
-                   nl_array4_registry(check->context,
-                                      node->kind == NL_SYNTAX_ARRAY4_TYPE,
-                                      &result),
+                   nl_scalar_option_registry(
+                       check->context,
+                       nl_semantic_core_type(check->context, NL_TYPE_U8),
+                       &result),
                    node->span);
     } else if (node->kind == NL_SYNTAX_TYPE_APPLICATION) {
-        result = predefined_result_application(check, node)
-                     ? result_application(check, node)
-                     : nominal_application(check, node, false);
+        result = check_type_application(check, node, false);
     } else if (node->kind == NL_SYNTAX_TYPE_NAME) {
         const NLIntegerType *integer =
             nl_integer_type_name(check->source, node->data.name);
@@ -773,7 +786,7 @@ static bool ref_compatible(NLSemanticTypeView actual,
 
 static NLCheckedNodeId expression(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId expression_for_parameter(Check *, const NLSyntaxNode *,
-                                                NLTypeId, bool);
+                                                NLTypeId);
 
 static NLCheckedNodeId binding_argument(Check *check, NLSymbolId symbol,
                                         NLTypeId expected, NLSourceSpan span,
@@ -898,7 +911,7 @@ static NLCheckedNodeId argument(Check *check, const NLSyntaxNode *syntax,
         id = binding_argument(check, symbol, expected, node->span,
                               node->data.name);
     } else {
-        id = expression_for_parameter(check, syntax, expected, false);
+        id = expression_for_parameter(check, syntax, expected);
     }
     if (check->terminated)
         return id;
@@ -3448,7 +3461,7 @@ static bool avs_type(const NLSemanticContext *c, NLTypeId type)
 }
 
 static NLCheckedNodeId aggregate(Check *, const NLSyntaxView *);
-static NLCheckedNodeId sum_constructor(Check *, const NLSyntaxView *, bool);
+static NLCheckedNodeId sum_constructor(Check *, const NLSyntaxView *);
 static NLCheckedNodeId array4_constructor(Check *, const NLSyntaxView *);
 static NLCheckedNodeId sum_match(Check *, const NLSyntaxView *);
 static NLCheckedNodeId source_if(Check *, const NLSyntaxView *);
@@ -4933,7 +4946,7 @@ static NLCheckedNodeId array4_read(Check *check, const Array4ReadCheck *active)
 
 static NLCheckedNodeId expression(Check *check, const NLSyntaxNode *syntax)
 {
-    return expression_for_parameter(check, syntax, 0, false);
+    return expression_for_parameter(check, syntax, 0);
 }
 
 static bool assertion_operand_syntax(const NLSyntaxView *node)
@@ -4961,8 +4974,7 @@ static bool assertion_operand_syntax(const NLSyntaxView *node)
 
 static NLCheckedNodeId expression_for_parameter(Check *check,
                                                 const NLSyntaxNode *syntax,
-                                                NLTypeId expected_parameter,
-                                                bool array_element)
+                                                NLTypeId expected_parameter)
 {
     /* Seed before any branch copies Check, so distinct syntactic trials in
      * sibling worlds share the finite source-profile counter. */
@@ -5076,7 +5088,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
     } else if (node->kind == NL_SYNTAX_BLOCK) {
         result = source_block(check, node);
     } else if (node->kind == NL_SYNTAX_SUM_CONSTRUCTOR) {
-        result = sum_constructor(check, node, array_element);
+        result = sum_constructor(check, node);
     } else if (node->kind == NL_SYNTAX_ARRAY4_CONSTRUCTOR) {
         result = array4_constructor(check, node);
     } else if (node->kind == NL_SYNTAX_FIELD_DESIGNATOR) {
@@ -7168,21 +7180,40 @@ static NLTypeId result_application(Check *check, const NLSyntaxView *s)
     return 0;
 }
 
-static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s,
-                                       bool array_element)
+static NLTypeId scalar_option_application(Check *check, const NLSyntaxView *s)
+{
+    const NLSyntaxNode *argument = s->data.aggregate.type_arguments;
+    if (!argument || nl_syntax_next_argument(argument)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "OPTION-TYPE-ARITY",
+             "Option requires exactly one type argument");
+        return 0;
+    }
+    const NLTypeId payload = check_type(check, argument);
+    if (!payload)
+        return 0;
+    NLTypeId type = 0;
+    const NLCheckStatus status =
+        nl_scalar_option_registry(check->context, payload, &type);
+    if (status == NL_CHECK_SEMANTIC_UNSUPPORTED)
+        fail(check, status, s->span, "OPTION-TYPE-PROFILE",
+             "ordinary scalar Option currently supports u8 and usize payloads");
+    else if (host(check, status, s->span))
+        return type;
+    return 0;
+}
+
+static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s)
 {
     NLSemanticContext *c = check->context;
     NLTypeId type = 0;
     const NLSyntaxView *qualifier =
         nl_syntax_node_view(s->data.constructor.type);
-    if (qualifier && qualifier->kind == NL_SYNTAX_TYPE_APPLICATION) {
-        type = result_application(check, qualifier);
-        if (!type)
-            return 0;
-    } else if (qualifier) {
+    if (qualifier) {
         type = check_type(check, s->data.constructor.type);
         if (type == 0)
             return 0;
+    }
+    if (qualifier && !nl_ordinary_scalar_sum_type(c, type)) {
         const NLTypeId ptr = c->types[type - 1].option_target;
         const bool custody =
             ptr != 0 && c->types[ptr - 1].live_tail_target != 0;
@@ -7197,7 +7228,7 @@ static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s,
             return 0;
         }
         if (ptr == 0 ||
-            (ptr != nl_semantic_core_type(c, NL_TYPE_U8) && !custody &&
+            (!custody &&
              c->types[c->types[ptr - 1].view.target - 1].incomplete)) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "REC-INCOMPLETE-TYPE",
                  "Option value construction needs header completion");
@@ -7227,14 +7258,6 @@ static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s,
         fail(check, NL_CHECK_SEMANTIC_ERROR, s->data.constructor.variant,
              "P6-CONSTRUCTOR-SHAPE",
              "constructor payload shape/arity does not match variant");
-        return 0;
-    }
-    if (c->types[type - 1].option_target ==
-            nl_semantic_core_type(c, NL_TYPE_U8) &&
-        variant != 1 && !array_element) {
-        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, s->span,
-             "ARRAY4-OPTION-VARIANT",
-             "speculative Option<u8> construction permits only None");
         return 0;
     }
     NLCheckedNodeId init = 0;
@@ -7314,17 +7337,9 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
     bool has_some = false;
     for (size_t i = 0; i < 4; ++i) {
         const NLSyntaxView *syntax = nl_syntax_node_view(element);
-        const NLSyntaxView *qualifier =
-            syntax->kind == NL_SYNTAX_SUM_CONSTRUCTOR
-                ? nl_syntax_node_view(syntax->data.constructor.type)
-                : NULL;
-        /* Only an immediate qualified leaf gets the Array construction
-         * context. The operand itself goes through ordinary expression CHECK.
-         */
-        const bool direct_option =
-            qualifier && qualifier->kind == NL_SYNTAX_OPTION_U8;
-        NLCheckedNodeId child =
-            expression_for_parameter(check, element, 0, direct_option);
+        /* Check the ordinary constructor, then enforce the Array4 profile on
+         * its already resolved type and direct source form. */
+        NLCheckedNodeId child = expression(check, element);
         if (!child)
             return 0;
         const NLValueId value = one_result(check, child);
@@ -7334,7 +7349,8 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
                  "initializer must have exact Option<u8> type");
             return 0;
         }
-        if (!direct_option ||
+        if (syntax->kind != NL_SYNTAX_SUM_CONSTRUCTOR ||
+            !syntax->data.constructor.type ||
             view(check, child)->kind != NL_CHECKED_SUM_CONSTRUCTOR) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, child)->span,
                  "ARRAY4-ELEMENT-CONSTRUCTOR",
@@ -8489,7 +8505,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     NLSemanticValueView joined_ref = {.type = types[0]};
     const bool reference = c->types[types[0] - 1].view.kind == NL_TYPE_REF;
     const bool copying =
-        flat_copy(c, types[0]) || nl_ordinary_result_type(c, types[0]);
+        flat_copy(c, types[0]) || nl_ordinary_scalar_sum_type(c, types[0]);
     const bool pointer = c->types[types[0] - 1].view.kind == NL_TYPE_PTR;
     NLValueId pointer_prefix = 0;
     NLValueId opaque_prefix[2] = {0};
@@ -8706,7 +8722,7 @@ static bool branch_exit_evidence(Check *check,
                 : NULL;
         if (parent->kind != NL_CHECKED_IF &&
             (!input ||
-             !nl_ordinary_result_type(artifact->context, input->type)))
+             !nl_ordinary_scalar_sum_type(artifact->context, input->type)))
             continue;
         if (nl_h_owner_replay(artifact, artifact->arms[i].match, NULL))
             continue;
@@ -8733,7 +8749,7 @@ static bool branch_exit_evidence(Check *check,
         }
         const bool product = nl_ordinary_copy_product_type(c, final.type);
         if (!product && !flat_copy(c, final.type) &&
-            !nl_ordinary_result_type(c, final.type) &&
+            !nl_ordinary_scalar_sum_type(c, final.type) &&
             (final.value == 0 || final.value != result->returned.value ||
              final.value > arm_prefix)) {
             if_precision(check, parent->span);
@@ -8860,7 +8876,7 @@ static bool join_if_function_exits(Check *check)
             final.value = joined;
         }
     } else if ((flat_copy(check->context, final.type) ||
-                nl_ordinary_result_type(check->context, final.type)) &&
+                nl_ordinary_scalar_sum_type(check->context, final.type)) &&
                final.value != 0) {
         nl_sem_end_value(check->context, final.value);
         final.value = new_value(
@@ -11196,21 +11212,23 @@ static bool normal_scalar_result(const NLSemanticContext *c,
            !v.field_count && !v.variant && !v.sum_payload && !v.sum_owner;
 }
 
-/* A normal Result match arm may carry a scalar or an ordinary Result by
- * value. The frame check separately accounts for the scrutinee and locals. */
+/* A normal scalar-sum match arm may carry a scalar or a scalar sum by value.
+ * The frame check separately accounts for the scrutinee and locals. */
 static bool normal_match_value(const NLSemanticContext *c,
                                const NLCheckedNodeView *result)
 {
     const NLTypeId type = result->type;
     if (type == nl_semantic_unit_type(c))
         return true;
-    if (!nl_ordinary_result_type(c, type))
+    if (!nl_ordinary_scalar_sum_type(c, type))
         return nl_ordinary_copy_member_type(c, type) &&
                normal_scalar_result(c, result, c->types[type - 1].view.kind);
     const NLCheckedResult output = result->results[0];
     NLSemanticValueView value;
+    const NLTypeEntry *entry = &c->types[type - 1];
     if (result->result_count != 1 || output.type != type ||
-        !nl_semantic_value_view(c, output.value, &value) || value.variant > 2 ||
+        !nl_semantic_value_view(c, output.value, &value) ||
+        value.variant > entry->view.variant_count ||
         !nl_node_value_same(
             value, (NLSemanticValueView){.type = type,
                                          .carrier = NL_CARRIER_LOOSE,
@@ -11218,17 +11236,19 @@ static bool normal_match_value(const NLSemanticContext *c,
                                          .sum_payload = value.sum_payload}))
         return false;
     if (!value.variant)
-        return nl_sum_unknown_result(c, value);
+        return nl_scalar_sum_unknown(c, value);
+    const NLTypeId payload_type = entry->variant_types[value.variant - 1];
+    if (!payload_type)
+        return value.sum_payload == 0;
     NLSemanticValueView payload;
     return nl_semantic_value_view(c, value.sum_payload, &payload) &&
            nl_node_value_same(
                payload,
-               (NLSemanticValueView){
-                   .type = c->types[type - 1].variant_types[value.variant - 1],
-                   .carrier = NL_CARRIER_SUM,
-                   .sum_owner = output.value,
-                   .scalar_known = payload.scalar_known,
-                   .scalar_value = payload.scalar_value});
+               (NLSemanticValueView){.type = payload_type,
+                                     .carrier = NL_CARRIER_SUM,
+                                     .sum_owner = output.value,
+                                     .scalar_known = payload.scalar_known,
+                                     .scalar_value = payload.scalar_value});
 }
 
 static bool normal_u8_result(const NLSemanticContext *c,
@@ -12273,11 +12293,18 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     NLSemanticContext *c = check->context;
     const NLSemanticValueView value = c->values[input - 1];
     const NLTypeId type = value.type;
-    const bool result_match = nl_ordinary_result_type(c, type);
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    const bool array_match =
+        check->array4_read && check->in_source_loan &&
+        nl_syntax_node_view(check->array4_read->syntax.match) == syntax &&
+        init == check->artifact->array4_read &&
+        c->types[type - 1].option_target == u8;
+    const bool result_match =
+        !array_match && nl_ordinary_scalar_sum_type(c, type);
     if (result_match && (check->in_source_loan || check->loop)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "RESULT-MATCH-PROFILE",
-             "ordinary Result match requires an unloaned function body");
+             "ordinary scalar-sum match requires an unloaned function body");
         return 0;
     }
     if (nl_sum_unknown_node_option(c, value)) {
@@ -12287,7 +12314,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         return 0;
     }
     if (c->types[type - 1].view.kind != NL_TYPE_SUM ||
-        (!value.variant && !nl_sum_unknown_result(c, value))) {
+        (!value.variant && !nl_scalar_sum_unknown(c, value))) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "P9-MATCH-PRECISION",
              "function match requires a concrete registered sum value");
@@ -12355,12 +12382,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "every variant requires exactly one arm");
         return 0;
     }
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    const bool array_copy =
-        check->array4_read && check->in_source_loan &&
-        nl_syntax_node_view(check->array4_read->syntax.match) == syntax &&
-        init == check->artifact->array4_read && count == 2 &&
-        c->types[type - 1].option_target == u8;
+    const bool array_copy = array_match && count == 2;
     const bool array_update = array_copy && check->array4_read->destination;
     if (array_copy)
         for (size_t i = 0; i < count; ++i)
@@ -12570,7 +12592,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              !normal_match_value(branch.context, &result))) {
             fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
                  "RESULT-MATCH-CONTINUATION",
-                 "normal Result arm requires a plain Copy result and an "
+                 "normal scalar-sum arm requires a plain Copy result and an "
                  "unchanged caller frame");
             goto failure;
         }
@@ -12753,7 +12775,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "multiple normal function-match states require a richer join");
         return 0;
     }
-    /* An ordinary Result has a runtime tag. Only a normal arm feeds the
+    /* An ordinary scalar sum has a runtime tag. Only a normal arm feeds the
      * lexical continuation. The Return edge stays in the function exit set.
      * The older concrete match still replays its actual variant. */
     const bool normal_replay =
@@ -15532,7 +15554,7 @@ static bool body_signature(const NLSemanticContext *c,
         return false;
     bool has_product = nl_ordinary_copy_product_type(c, result);
     bool by_value = has_product || nl_ordinary_copy_member_type(c, result);
-    bool has_result = nl_ordinary_result_type(c, result);
+    bool has_result = nl_ordinary_scalar_sum_type(c, result);
     bool scalar_or_result = has_result || result == nl_semantic_unit_type(c) ||
                             nl_ordinary_copy_member_type(c, result);
     for (size_t i = 0; i < count; ++i) {
@@ -15540,7 +15562,7 @@ static bool body_signature(const NLSemanticContext *c,
         if (!body_signature_type(c, type, true))
             return false;
         const bool product = nl_ordinary_copy_product_type(c, type);
-        const bool sum = nl_ordinary_result_type(c, type);
+        const bool sum = nl_ordinary_scalar_sum_type(c, type);
         has_product |= product;
         has_result |= sum;
         by_value &= product || nl_ordinary_copy_member_type(c, type);
@@ -15744,7 +15766,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
                 true,  t.kind == NL_TYPE_PTR || t.access == NL_ACCESS_WRITE,
                 0};
         }
-        if (t.kind == NL_TYPE_SUM && !nl_ordinary_result_type(c, type)) {
+        if (t.kind == NL_TYPE_SUM && !nl_ordinary_scalar_sum_type(c, type)) {
             value.variant = 1;
             NLTypeId payload_type = c->types[type - 1].variant_types[0];
             if (payload_type != 0) {
@@ -16412,9 +16434,8 @@ static bool complete_nominal_applications(Check *check,
              v->kind == NL_SYNTAX_AGGREGATE ||
              v->kind == NL_SYNTAX_AGGREGATE_BINDING) &&
             v->data.aggregate.type_arguments &&
-            !(v->kind == NL_SYNTAX_TYPE_APPLICATION &&
-                      predefined_result_application(check, v)
-                  ? result_application(check, v)
+            !(v->kind == NL_SYNTAX_TYPE_APPLICATION
+                  ? check_type_application(check, v, true)
                   : nominal_application(check, v, true)))
             return false;
     }

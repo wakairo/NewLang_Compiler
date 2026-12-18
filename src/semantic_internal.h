@@ -142,7 +142,7 @@ typedef struct NLNodeJoinProof {
     bool complete;
     struct NLNodeJoinProof *next;
 } NLNodeJoinProof;
-NLCheckStatus nl_array4_registry(NLSemanticContext *, bool, NLTypeId *);
+NLCheckStatus nl_array4_registry(NLSemanticContext *, NLTypeId *);
 bool nl_array4_type(const NLSemanticContext *, NLTypeId);
 
 NLCheckStatus nl_array4_capture(NLCheckedFragment *, NLCheckedNodeId,
@@ -410,10 +410,12 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *, NLPlaceId);
 void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
-bool nl_ordinary_result_type(const NLSemanticContext *, NLTypeId);
-bool nl_sum_unknown_result(const NLSemanticContext *, NLSemanticValueView);
+bool nl_ordinary_scalar_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_scalar_sum_unknown(const NLSemanticContext *, NLSemanticValueView);
 NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *, NLTypeId,
                                           NLTypeId, NLTypeId *);
+NLCheckStatus nl_scalar_option_registry(NLSemanticContext *, NLTypeId,
+                                        NLTypeId *);
 
 void nl_raw_dispose(NLSemanticContext *);
 NLCheckStatus nl_raw_clone(const NLSemanticContext *, NLSemanticContext *);
