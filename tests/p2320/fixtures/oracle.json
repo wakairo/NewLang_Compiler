@@ -1,0 +1,95 @@
+{
+  "u8-transport": {
+    "native": [
+      37,
+      91,
+      37
+    ],
+    "constructors": [
+      [
+        2,
+        37
+      ],
+      [
+        1,
+        null
+      ]
+    ],
+    "observer_arms": [
+      2,
+      1,
+      2
+    ],
+    "payload_calls": 1
+  },
+  "usize-transport": {
+    "native": [
+      613,
+      1003,
+      613
+    ],
+    "constructors": [
+      [
+        2,
+        613
+      ],
+      [
+        1,
+        null
+      ]
+    ],
+    "observer_arms": [
+      2,
+      1,
+      2
+    ],
+    "payload_calls": 1
+  },
+  "spec-construct": {
+    "native": [
+      7,
+      42
+    ],
+    "basis": "\u00a726.3 uses u32; this is the selected usize instantiation with a separate unit entry and an assertion harness"
+  },
+  "constructor-unknown": {
+    "check": 3,
+    "diagnostic": "P6-UNKNOWN-VARIANT"
+  },
+  "constructor-wrong-variant": {
+    "check": 3,
+    "diagnostic": "P6-UNKNOWN-VARIANT"
+  },
+  "none-with-payload": {
+    "check": 3,
+    "diagnostic": "P6-CONSTRUCTOR-SHAPE"
+  },
+  "some-without-payload": {
+    "check": 3,
+    "diagnostic": "P6-CONSTRUCTOR-SHAPE"
+  },
+  "some-wrong-payload": {
+    "check": 3,
+    "diagnostic": "P6-PAYLOAD-TYPE"
+  },
+  "missing-arm": {
+    "check": 3,
+    "diagnostic": "P6-EXHAUSTIVENESS"
+  },
+  "duplicate-arm": {
+    "check": 3,
+    "diagnostic": "P6-EXHAUSTIVENESS"
+  },
+  "wrong-variant-arm": {
+    "check": 3,
+    "diagnostic": "P6-UNKNOWN-VARIANT"
+  },
+  "none-binding": {
+    "check": 3,
+    "diagnostic": "P6-PATTERN-SHAPE"
+  },
+  "wrong-actual": {
+    "check": 3,
+    "diagnostic": "P3-TYPE-MISMATCH"
+  }
+}

@@ -19,8 +19,7 @@ struct NLParser {
     bool have_token;
     size_t depth;
     bool match_scrutinee;
-    bool array4_initializer; /* Ordinary direct-constructor context only. */
-    NLSyntaxTree *tree;      /* Owned only while a fragment call is active. */
+    NLSyntaxTree *tree; /* Owned only while a fragment call is active. */
     NLParseStatus status;
     NLParseDiagnostic failure;
 };
@@ -204,29 +203,32 @@ static bool mode(NLParser *parser, NLAccessSyntax *out_mode)
     return true;
 }
 
-/* Closed committed Option spellings; current token is < after Option. */
-static NLSyntaxNode *option_ptr(NLParser *parser, NLSourceSpan start)
+static NLSyntaxNode *type_application(NLParser *, NLSourceSpan,
+                                      const NLSyntaxNode *);
+
+/* Closed Option spellings; current token is < after Option. */
+static NLSyntaxNode *option_type(NLParser *parser, NLSourceSpan start)
 {
     if (!expect_punct(parser, '<', "REC-TYPE-PROFILE",
                       "expected Option argument"))
         goto profile;
-    if (word(parser, "u8")) {
-        if (!NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE &&
-            !parser->array4_initializer) {
-            fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, start,
-                 "ARRAY4-FORM-UNSUPPORTED",
-                 "standalone Option<u8> source support is not implemented");
+    if (word(parser, "u8") || word(parser, "usize")) {
+        NLSyntaxNode *payload =
+            node(parser, NL_SYNTAX_TYPE_NAME, parser->token.span);
+        if (!payload)
             return NULL;
-        }
+        payload->view.data.name = parser->token.span;
         consume(parser);
         if (!peek(parser))
             return NULL;
         const size_t end = parser->token.span.end_byte;
         if (!expect_punct(parser, '>', "ARRAY4-OPTION-TYPE",
-                          "expected Option<u8> close"))
+                          "expected scalar Option close"))
             return NULL;
-        return node(parser, NL_SYNTAX_OPTION_U8,
-                    (NLSourceSpan){start.start_byte, end});
+        NLSyntaxNode *result = type_application(parser, start, payload);
+        if (result)
+            result->view.span.end_byte = end;
+        return result;
     }
     if (word(parser, "OneBacking")) {
         consume(parser);
@@ -284,10 +286,14 @@ static NLSyntaxNode *array4_type(NLParser *parser, NLSourceSpan start)
         goto unsupported;
     const NLSourceSpan option = parser->token.span;
     consume(parser);
-    NLSyntaxNode *element = option_ptr(parser, option);
+    NLSyntaxNode *element = option_type(parser, option);
     if (element == NULL)
         return NULL;
-    if (element->view.kind != NL_SYNTAX_OPTION_U8 ||
+    const NLSyntaxView *payload =
+        element->view.kind == NL_SYNTAX_TYPE_APPLICATION
+            ? nl_syntax_node_view(element->view.data.aggregate.type_arguments)
+            : NULL;
+    if (!payload || !nl_array4_word(parser->source, payload->data.name, "u8") ||
         !expect_punct(parser, ',', "ARRAY4-TYPE", "expected static count") ||
         !peek(parser) || parser->token.kind != NL_TOKEN_DIGITS)
         goto unsupported;
@@ -386,7 +392,7 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
         goto done;
     }
     if (!is_exclusive && is_option && punct(parser, '<')) {
-        result = option_ptr(parser, name_span);
+        result = option_type(parser, name_span);
         goto done;
     }
     if ((nominal_position || is_result) && !is_exclusive && !is_ptr &&
@@ -1268,7 +1274,6 @@ static NLSyntaxNode *source_primary(NLParser *parser)
 {
     if (!enter(parser))
         return NULL;
-    const bool saved_array = parser->array4_initializer;
     NLSyntaxNode *result = NULL;
     bool ordinary_unchecked = false;
     NLSourceSpan unchecked_name = {0};
@@ -1363,7 +1368,6 @@ ordinary_name:
         consume(parser);
     const bool applied = applied_constructor(parser, exact_result);
     if (exact_array && !applied && punct(parser, '<')) {
-        parser->array4_initializer = true;
         NLSyntaxNode *t = array4_type(parser, name);
         if (t == NULL || !expect_punct(parser, '{', "ARRAY4-OPEN",
                                        "expected Array initializer"))
@@ -1422,7 +1426,7 @@ ordinary_name:
         goto done;
     NLSyntaxNode *qualified_type = NULL;
     if (!applied && exact_option && punct(parser, '<')) {
-        qualified_type = option_ptr(parser, name);
+        qualified_type = option_type(parser, name);
         if (qualified_type == NULL)
             goto done;
         if (!punct(parser, ':') && !punct(parser, '.')) {
@@ -1666,7 +1670,6 @@ ordinary_name:
              "P5-EXPRESSION-UNSUPPORTED", "expression extension outside P5");
     }
 done:
-    parser->array4_initializer = saved_array;
     --parser->depth;
     return parser->status == NL_PARSE_OK ? result : NULL;
 }
@@ -2242,11 +2245,9 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     if (!families)
         for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next)
             if (n->view.kind == NL_SYNTAX_TYPE_APPLICATION) {
-                NLSourceView name;
-                if (nl_source_view(parser->source,
-                                   n->view.data.aggregate.type_name, &name) &&
-                    name.length == sizeof("Result") - 1 &&
-                    memcmp(name.bytes, "Result", name.length) == 0)
+                const NLSourceSpan name = n->view.data.aggregate.type_name;
+                if (nl_array4_word(parser->source, name, "Result") ||
+                    nl_array4_word(parser->source, name, "Option"))
                     continue;
                 fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, n->view.span,
                      "P2-SYNTAX-UNSUPPORTED",
@@ -2262,9 +2263,8 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     return root;
 }
 
-/* An implementation-support fence, not a prohibition of Array Copy or
- * standalone Option in the language. Keep the broader historical test parser
- * unchanged. Both unit parsing and retained-body reparsing use this fence. */
+/* Both unit parsing and retained-body reparsing enforce the selected Array4
+ * source profile. The broader historical test parser skips this fence. */
 static void array4_support(NLParser *parser)
 {
     if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE)
@@ -2334,7 +2334,6 @@ static NLParseStatus fragment(NLParser *parser, NLSyntaxTree **out_tree,
         (void)nl_lexer_init(&parser->lexer, parser->source);
     parser->have_token = false;
     parser->depth = 0;
-    parser->array4_initializer = false;
     parser->status = NL_PARSE_OK;
     parser->tree = nl_syntax_tree_create(parser->source);
     if (parser->tree == NULL) {

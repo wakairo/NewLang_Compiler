@@ -19,48 +19,34 @@ static char *owned(const char *s)
         memcpy(p, s, strlen(s) + 1);
     return p;
 }
-NLCheckStatus nl_array4_registry(NLSemanticContext *c, bool array,
-                                 NLTypeId *out)
+NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)
 {
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    NLTypeId target = u8;
-    if (array) {
-        NLCheckStatus s = nl_array4_registry(c, false, &target);
-        if (s != NL_CHECK_OK)
-            return s;
-    }
+    NLTypeId target = 0;
+    const NLCheckStatus status = nl_scalar_option_registry(c, u8, &target);
+    if (status != NL_CHECK_OK)
+        return status;
     for (size_t i = 0; i < c->type_count; ++i)
-        if (array ? (c->types[i].view.kind == NL_TYPE_ARRAY &&
-                     c->types[i].view.target == target &&
-                     c->types[i].view.element_count == 4)
-                  : c->types[i].option_target == u8) {
+        if (c->types[i].view.kind == NL_TYPE_ARRAY &&
+            c->types[i].view.target == target &&
+            c->types[i].view.element_count == 4) {
             *out = i + 1;
             return NL_CHECK_OK;
         }
     if (c->type_count >= NL_SEMANTIC_MAX_ENTRIES)
         return NL_CHECK_RESOURCE_LIMIT;
     NLTypeEntry t = {
-        .option_target = array ? 0 : u8,
-        .view = {.kind = array ? NL_TYPE_ARRAY : NL_TYPE_SUM,
+        .view = {.kind = NL_TYPE_ARRAY,
                  .is_copy = c->types[target - 1].view.is_copy,
                  .is_discardable = c->types[target - 1].view.is_discardable,
-                 .target = array ? target : 0,
-                 .variant_count = array ? 0 : 2,
-                 .field_count = array ? 4 : 0,
-                 .element_count = array ? 4 : 0}};
-    if (array) {
-        const char *indices[] = {"0", "1", "2", "3"};
-        for (size_t i = 0; i < 4; ++i) {
-            t.field_names[i] = owned(indices[i]);
-            t.field_types[i] = target;
-            if (!t.field_names[i])
-                goto oom;
-        }
-    } else {
-        t.variant_names[0] = owned("None");
-        t.variant_names[1] = owned("Some");
-        t.variant_types[1] = u8;
-        if (!t.variant_names[0] || !t.variant_names[1])
+                 .target = target,
+                 .field_count = 4,
+                 .element_count = 4}};
+    const char *indices[] = {"0", "1", "2", "3"};
+    for (size_t i = 0; i < 4; ++i) {
+        t.field_names[i] = owned(indices[i]);
+        t.field_types[i] = target;
+        if (!t.field_names[i])
             goto oom;
     }
     NLTypeEntry *table =
@@ -74,8 +60,6 @@ NLCheckStatus nl_array4_registry(NLSemanticContext *c, bool array,
 oom:
     for (size_t i = 0; i < 4; ++i)
         free(t.field_names[i]);
-    free(t.variant_names[0]);
-    free(t.variant_names[1]);
     return NL_CHECK_OUT_OF_MEMORY;
 }
 bool nl_array4_type(const NLSemanticContext *c, NLTypeId id)

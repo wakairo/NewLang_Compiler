@@ -33,6 +33,19 @@ with tempfile.TemporaryDirectory(prefix='p791-') as tmp:
         emitted = run([compiler, source])
         target.write_text('correct C sentinel')
         named = run([compiler, '--emit-c17-to', target, source])
+        if name in ('standalone_option.nl', 'option_function.nl'):
+            # The frozen oracle records the original missing capability.
+            # The original sources now exercise the ordinary None carrier.
+            require(check); require(emitted); require(named)
+            assert not (check.stdout or check.stderr or emitted.stderr or
+                        named.stdout or named.stderr)
+            assert emitted.stdout and target.read_text() == emitted.stdout
+            native = helpers[0].execute(tmp, cc, source.stem, emitted.stdout,
+                                        True, sanitizer)
+            print(json.dumps({'source': name, 'sha256': digest, 'check': 0,
+                              'C17_sha256': hashlib.sha256(emitted.stdout.encode()).hexdigest(),
+                              'native': native}))
+            continue
         if name not in ('one.nl', 'two.nl'):
             assert check.returncode == emitted.returncode == named.returncode == 3
             assert not check.stdout and not emitted.stdout and not named.stdout

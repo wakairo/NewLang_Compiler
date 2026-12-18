@@ -1446,45 +1446,59 @@ NLCheckStatus nl_semantic_seed_scalar(NLSemanticContext *c, const char *name,
     return status;
 }
 
-static bool result_scalar(const NLSemanticContext *c, NLTypeId type)
+static bool scalar_sum_payload(const NLSemanticContext *c, NLTypeId type)
 {
     return type && (type == nl_semantic_core_type(c, NL_TYPE_U8) ||
                     type == nl_semantic_core_type(c, NL_TYPE_USIZE));
 }
 
-bool nl_ordinary_result_type(const NLSemanticContext *c, NLTypeId type)
+bool nl_ordinary_scalar_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!c || !type || type > c->type_count)
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
-    return entry->ordinary_result && entry->view.kind == NL_TYPE_SUM &&
-           entry->view.is_copy && entry->view.is_discardable &&
-           entry->view.variant_count == 2 &&
-           result_scalar(c, entry->variant_types[0]) &&
-           result_scalar(c, entry->variant_types[1]);
+    if ((!entry->ordinary_result && !entry->option_target) ||
+        entry->view.kind != NL_TYPE_SUM || !entry->view.is_copy ||
+        !entry->view.is_discardable || entry->view.variant_count != 2 ||
+        !scalar_sum_payload(c, entry->variant_types[1]))
+        return false;
+    return entry->ordinary_result
+               ? !entry->option_target &&
+                     scalar_sum_payload(c, entry->variant_types[0])
+               : !entry->variant_types[0] &&
+                     entry->variant_types[1] == entry->option_target;
 }
 
-NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *c, NLTypeId ok,
-                                          NLTypeId err, NLTypeId *out)
+/* The family marker and ordered payload types determine nominal identity.
+ * Array4 and ordinary Option share this Option instance. */
+static NLCheckStatus scalar_sum_registry(NLSemanticContext *c, bool result,
+                                         NLTypeId first, NLTypeId second,
+                                         NLTypeId *out)
 {
-    if (!result_scalar(c, ok) || !result_scalar(c, err))
+    if ((result ? !scalar_sum_payload(c, first) : first != 0) ||
+        !scalar_sum_payload(c, second))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
-    /* Intern by the ordered pair. Equal payload types still have two tags. */
+    const NLTypeId option_target = result ? 0 : second;
     for (size_t i = 0; i < c->type_count; ++i)
-        if (c->types[i].ordinary_result && c->types[i].variant_types[0] == ok &&
-            c->types[i].variant_types[1] == err) {
+        if (c->types[i].ordinary_result == result &&
+            c->types[i].option_target == option_target &&
+            c->types[i].variant_types[0] == first &&
+            c->types[i].variant_types[1] == second &&
+            c->types[i].view.kind == NL_TYPE_SUM) {
             *out = i + 1;
             return NL_CHECK_OK;
         }
-    NLTypeEntry type = {.ordinary_result = true,
+    NLTypeEntry type = {.ordinary_result = result,
+                        .option_target = option_target,
                         .view = {.kind = NL_TYPE_SUM,
                                  .is_copy = true,
                                  .is_discardable = true,
                                  .variant_count = 2},
-                        .variant_types = {ok, err}};
-    NLCheckStatus status = copy_name("Ok", &type.variant_names[0]);
+                        .variant_types = {first, second}};
+    NLCheckStatus status =
+        copy_name(result ? "Ok" : "None", &type.variant_names[0]);
     if (status == NL_CHECK_OK)
-        status = copy_name("Err", &type.variant_names[1]);
+        status = copy_name(result ? "Err" : "Some", &type.variant_names[1]);
     void *storage = NULL;
     if (status == NL_CHECK_OK)
         status = append_storage(c->types, c->type_count, sizeof(*c->types),
@@ -1498,6 +1512,18 @@ NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *c, NLTypeId ok,
     c->types[c->type_count++] = type;
     *out = c->type_count;
     return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_ordinary_result_registry(NLSemanticContext *c, NLTypeId ok,
+                                          NLTypeId err, NLTypeId *out)
+{
+    return scalar_sum_registry(c, true, ok, err, out);
+}
+
+NLCheckStatus nl_scalar_option_registry(NLSemanticContext *c, NLTypeId payload,
+                                        NLTypeId *out)
+{
+    return scalar_sum_registry(c, false, 0, payload, out);
 }
 
 NLCheckStatus nl_semantic_register_sum(NLSemanticContext *c, const char *name,
