@@ -6,6 +6,7 @@
 #include "guarded_usize_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
+#include "linear_break_internal.h"
 #include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
@@ -14,7 +15,8 @@
 typedef struct {
     bool selection, predicate_call, scalar_operation, integer_expression,
         product_value, result_value, scoped_loan, root_loan, retained_loan,
-        integer_pointer, integer_read, assertion, dedicated;
+        integer_pointer, integer_read, assertion, dedicated,
+        retained_scalar_loop;
 } NLOrdinaryControlProfile;
 
 static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
@@ -34,6 +36,15 @@ static inline bool nl_ordinary_integer_pointer_type(const NLSemanticContext *c,
            pointer->kind == NL_TYPE_PTR && !pointer->is_exclusive &&
            pointer->access == NL_ACCESS_READ &&
            nl_ordinary_integer_loan_type(c, pointer->target);
+}
+
+static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
+                                           const NLCheckedNodeView *loop)
+{
+    NLSemanticTypeView type;
+    return loop->terminates || loop->type == nl_semantic_unit_type(c) ||
+           (nl_semantic_type_view(c, loop->type, &type) &&
+            nl_integer_conversion_type(nl_integer_kind(type.kind)));
 }
 
 /* Inspect the whole owned input before selecting a specialized emitter. The
@@ -97,12 +108,10 @@ static inline NLCheckStatus nl_control_profile_tree(
         const NLCheckedFragment *iteration =
             node->kind == NL_CHECKED_LOOP ? nl_checked_loop_body(f, i + 1)
                                           : NULL;
-        const bool scalar_loop =
-            iteration && iteration->scalar_loop_header &&
-            iteration->scalar_loop_owner == f &&
-            iteration->scalar_loop_site == i + 1 &&
-            (node->terminates || node->type == nl_semantic_unit_type(world) ||
-             node->type == nl_semantic_core_type(world, NL_TYPE_USIZE));
+        const bool scalar_loop = iteration && iteration->scalar_loop_header &&
+                                 iteration->scalar_loop_owner == f &&
+                                 iteration->scalar_loop_site == i + 1 &&
+                                 nl_ordinary_loop_result(world, node);
         NLSemanticTypeView matched_type;
         const NLCheckedFragment *borrowed_arm =
             matched && node->borrowed_match ? nl_checked_match_arm(f, i + 1, 0)
@@ -121,6 +130,8 @@ static inline NLCheckStatus nl_control_profile_tree(
         const bool integer_conversion =
             nl_ordinary_integer_conversion(f, world, node);
         profile->selection |= node->kind == NL_CHECKED_IF;
+        profile->retained_scalar_loop |=
+            scalar_loop && nl_linear_break_scalar_cycle(f, i + 1);
         profile->assertion |= node->kind == NL_CHECKED_ASSERT;
         profile->integer_read |=
             node->kind == NL_CHECKED_LINK_READ && !node->field.present &&

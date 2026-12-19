@@ -815,6 +815,24 @@ static NLCheckedNodeId source_stutter_loop(Check *check,
      * operation establishes real caller IDs; abstract arm IDs are not copied.
      * Runtime lowering emits the transfer only at the actual loop exit. */
     if (s->scalar) {
+        /* Keep the old receipt for its existing observers. The same exact
+         * carry and the same owned exits can also close an ordinary header. */
+        const NLCheckedNodeView *initial = view(check, s->initial_node);
+        NLLoopHeader *header = NULL;
+        NLCheckStatus status = nl_loop_header_create_bounded(
+            s->entry, target, &initial->results[0].value, 1, true, false,
+            &header);
+        if (status == NL_CHECK_OK)
+            status = nl_loop_header_closure(header, s->graph->exits);
+        if (status != NL_CHECK_OK) {
+            nl_loop_header_destroy(header);
+            header = NULL;
+            if (status != NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
+                (void)host(check, status, syntax->span);
+                goto cleanup;
+            }
+        }
+        s->graph->scalar_loop_header = header;
         LoopControl normal = {.source_parent = check->artifact,
                               .target = target};
         if (!host(check, nl_control_state_create(check->context, &normal.entry),
@@ -841,6 +859,13 @@ static NLCheckedNodeId source_stutter_loop(Check *check,
              !host(check, retain_linear_break(check, &normal, id, breaking, s),
                    syntax->span)))
             id = 0;
+        if (id && header) {
+            s->graph->scalar_loop_owner = check->artifact;
+            s->graph->scalar_loop_site = id;
+            s->graph->scalar_loop_parameter = s->parameter;
+            s->graph->branch_value_prefix =
+                nl_control_state_context(s->entry)->value_count;
+        }
         nl_control_state_destroy(normal.entry);
     } else {
         NLSyntaxView normal = *syntax;

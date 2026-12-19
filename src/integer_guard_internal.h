@@ -120,12 +120,18 @@ bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
 typedef bool (*NLIntegerRangeRefine)(void *, const NLCheckedFragment *,
                                      const NLCheckedNodeView *,
                                      NLIntegerRange *);
-/* Bounds for a checked value, using facts on the actual normal path and
- * representable Add/Sub/Mul results. False signals workspace OOM. */
+/* Bounds for a checked value on its normal path, including representable
+ * conversions and Add/Sub/Mul results. False signals workspace OOM. */
 bool nl_integer_expression_range(const NLCheckedFragment *,
                                  const NLSemanticContext *, NLCheckedNodeId,
                                  const NLIntegerType *, NLIntegerRangeRefine,
                                  void *, NLIntegerRange *);
+bool nl_integer_replay_expression_range(const NLCheckedFragment *,
+                                        NLCheckedNodeId site,
+                                        const NLCheckedFragment *body,
+                                        NLCheckedNodeId operand,
+                                        const NLIntegerType *,
+                                        NLIntegerRange *);
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
                                     const NLSemanticContext *,
                                     const NLCheckedNodeView *);

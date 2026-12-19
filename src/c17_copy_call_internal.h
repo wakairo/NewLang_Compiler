@@ -463,16 +463,31 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
            before.scalar_value == after.scalar_value;
 }
 
+static const NLCheckedFragment *copy_call_iteration(const NLCheckedFragment *f)
+{
+    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (f->scalar_loop_header)
+            return f;
+        NLCheckedNodeId site;
+        size_t arm;
+        f = nl_integer_guard_parent(f, &site, &arm);
+    }
+    return NULL;
+}
+
 static bool copy_call_iteration_ends_binding(const CopyCallFrame *frame,
                                              NLSymbolId symbol)
 {
     const NLScalarLoopView *loop = frame->loop;
-    if (!loop || frame->fragment != loop->body ||
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
+    if (!loop || !root || !root->terminates ||
+        copy_call_iteration(f) != loop->body ||
         symbol < loop->parameter + loop->count)
         return false;
-    /* A terminating selection retains its pre-branch iteration snapshot.
-     * The actual projected exits must all have closed this local binding. */
-    const NLControlExits *exits = loop->body->exits;
+    /* A terminating iteration or arm retains its pre-branch bindings.
+     * Its projected exits must all close the local before control leaves. */
+    const NLControlExits *exits = f->exits;
     const size_t count = nl_control_exits_count(exits);
     for (size_t i = 0; i < count; ++i) {
         const NLControlExitView *edge = nl_control_exit_view(exits, i);
@@ -590,18 +605,6 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
 
 static bool copy_call_block(CopyCallPlan *, CopyCallFrame *,
                             const NLCheckedNodeView *, size_t);
-
-static const NLCheckedFragment *copy_call_iteration(const NLCheckedFragment *f)
-{
-    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        if (f->scalar_loop_header)
-            return f;
-        NLCheckedNodeId site;
-        size_t arm;
-        f = nl_integer_guard_parent(f, &site, &arm);
-    }
-    return NULL;
-}
 
 static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
                                 NLCheckedNodeId id,
@@ -1036,12 +1039,15 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     NLScalarLoopView loop;
     if (!plan->world_sealed || frame->loop || frame->loan ||
-        (!node->terminates && node->type != plan->unit &&
-         node->type != plan->usize) ||
+        !nl_ordinary_loop_result(f->context, node) ||
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
-    const NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
+    NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
+    if (status == NL_CHECK_OK && nl_linear_break_scalar_cycle(f, id)) {
+        NLLinearBreakView receipt;
+        status = nl_linear_break_validate(f, id, &receipt);
+    }
     if (status != NL_CHECK_OK) {
         plan->range_oom |= status == NL_CHECK_OUT_OF_MEMORY;
         return false;
@@ -1273,11 +1279,20 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     return match->normal_arms == normal && match->terminates == (normal == 0);
 }
 
+static bool copy_call_integer_binary(CopyCallPlan *, CopyCallFrame *,
+                                     NLCheckedNodeId, size_t depth);
+
 static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                                       NLCheckedNodeId id, size_t depth)
 {
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    if (frame->loop && !node->scalar_result.known &&
+        ((node->kind == NL_CHECKED_USIZE_ADDITION &&
+          nl_integer_read_op(f->source, node->name) == NL_INTEGER_ADD) ||
+         (node->kind == NL_CHECKED_USIZE_SUBTRACTION &&
+          nl_integer_read_op(f->source, node->name) == NL_INTEGER_SUB)))
+        return copy_call_integer_binary(plan, frame, id, depth);
     NLCheckedUsizeOperands operands;
     if (!nl_checked_usize_operands(f, id, node, plan->usize, &operands) ||
         !copy_call_expression(plan, frame, node->first_argument, depth + 1) ||
@@ -1343,16 +1358,27 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                 const NLLoopLowerBound *lower =
                     frame->loop ? &frame->loop->lower : NULL;
                 const NLCheckedFragment *iteration = lower ? lower->body : NULL;
-                const NLIntegerOperandRange left_range =
-                    nl_integer_range_operand(
-                        iteration, f, f->context, left,
-                        nl_integer_value_range(integer, a, lhs));
-                const NLIntegerOperandRange right_range =
-                    nl_integer_range_operand(
-                        iteration, f, f->context, operands.right,
-                        nl_integer_value_range(integer, b, rhs));
+                NLIntegerOperandRange left_range = nl_integer_range_operand(
+                    iteration, f, f->context, left,
+                    nl_integer_value_range(integer, a, lhs));
+                NLIntegerOperandRange right_range = nl_integer_range_operand(
+                    iteration, f, f->context, operands.right,
+                    nl_integer_value_range(integer, b, rhs));
                 range_proven = nl_integer_arithmetic_range_fits(
                     integer, op, left_range, right_range, lower);
+                if (!range_proven) {
+                    if (!nl_integer_replay_expression_range(
+                            f, id, body, node->first_argument, integer, &lhs) ||
+                        !nl_integer_replay_expression_range(
+                            f, id, body, left->next_argument, integer, &rhs)) {
+                        plan->range_oom = true;
+                        return false;
+                    }
+                    left_range.local = nl_integer_value_range(integer, a, lhs);
+                    right_range.local = nl_integer_value_range(integer, b, rhs);
+                    range_proven = nl_integer_arithmetic_range_fits(
+                        integer, op, left_range, right_range, lower);
+                }
             }
             if (!range_proven) {
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
