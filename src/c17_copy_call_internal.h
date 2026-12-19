@@ -32,7 +32,7 @@ typedef struct CopyCallLoan {
     const NLCheckedNodeView *node;
     const struct CopyCallLoan *outer;
     NLReferenceFacts payload;
-    NLTypeId array_read_member;
+    bool array_read_loan;
 } CopyCallLoan;
 
 typedef struct CopyCallFrame {
@@ -1234,6 +1234,9 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     NLTypeId type = input->type;
     const bool array_value_match = !borrowed && frame->loan;
+    const bool loop_value_match =
+        !borrowed && frame->loop && frame->loan == frame->loop_loan;
+    const bool loop_exit_match = loop_value_match && !frame->loan;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1244,7 +1247,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         type = mode.target;
         plan->uses_sum = true;
     } else if ((array_value_match &&
-                (frame->loan->array_read_member != type ||
+                (!frame->loan->array_read_loan ||
                  match->normal_arms != match->item_count)) ||
                !copy_call_expression(plan, frame, match->initializer,
                                      depth + 1) ||
@@ -1281,9 +1284,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             seen[root->variant - 1] ||
             nl_control_exits_count(arm->loop_returns))
             return false;
-        if ((borrowed || array_value_match) &&
+        if ((borrowed || array_value_match || loop_value_match) &&
             (arm->result_match_parent != f || arm->result_match_node != id ||
-             arm->result_match_arm_index != i || root->terminates))
+             arm->result_match_arm_index != i ||
+             (root->terminates && !loop_exit_match)))
             return false;
         seen[root->variant - 1] = true;
         const NLCheckedNodeView *block =
@@ -1302,8 +1306,16 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .outer = frame,
                                 .function = frame->function,
                                 .loan = frame->loan,
+                                .loop = loop_value_match ? frame->loop : NULL,
+                                .loop_loan =
+                                    loop_value_match ? frame->loop_loan : NULL,
                                 .first_local = plan->visible_count};
-        CopyCallLoan payload_scope = {.node = root, .outer = frame->loan};
+        /* The implicit payload scope adds a reference without opening a
+         * source loan. Keep the eligibility of the nearest lexical loan. */
+        CopyCallLoan payload_scope = {
+            .node = root,
+            .outer = frame->loan,
+            .array_read_loan = frame->loan && frame->loan->array_read_loan};
         if (root->symbol) {
             const NLTypeId type = sum->variant_types[root->variant - 1];
             if (!type || root->symbol != match->match_binding_prefix + 1 ||
@@ -1323,10 +1335,14 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         }
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            branch.returns != nl_control_exits_count(arm->exits) ||
-            (root->terminates && !branch.returns))
+            copy_call_exits(&branch) != nl_control_exits_count(arm->exits) ||
+            (!loop_exit_match && (branch.breaks || branch.continues)) ||
+            (loop_value_match && branch.returns) ||
+            (root->terminates && !copy_call_exits(&branch)))
             return false;
         frame->returns += branch.returns;
+        frame->breaks += branch.breaks;
+        frame->continues += branch.continues;
         plan->visible_count = branch.first_local;
     }
     return match->normal_arms == normal && match->terminates == (normal == 0);
@@ -1955,7 +1971,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedField *field = &node->field;
     const NLCheckedLoanPlan *loan = &node->loan;
     NLSemanticScopeView scope;
-    NLTypeId array_read_member = 0;
+    bool array_read_loan = false;
     if (!plan->world_sealed || !nl_c17_completed_loan(node, body) ||
         !nl_semantic_scope_view(f->context, loan->scope, &scope) ||
         scope.active || body->type != node->type ||
@@ -2014,15 +2030,12 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
             plan->uses_sum |= sum;
             plan->uses_array |= array;
-            if (array && loan->access == NL_ACCESS_READ)
-                array_read_member =
-                    f->context->types[binding.type - 1].view.target;
+            array_read_loan = array && loan->access == NL_ACCESS_READ;
         }
     }
     const size_t visible = plan->visible_count;
-    const CopyCallLoan active = {.node = node,
-                                 .outer = frame->loan,
-                                 .array_read_member = array_read_member};
+    const CopyCallLoan active = {
+        .node = node, .outer = frame->loan, .array_read_loan = array_read_loan};
     frame->loan = &active;
     const bool valid = copy_call_block(plan, frame, body, depth + 1);
     frame->loan = active.outer;
@@ -2678,9 +2691,12 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
           !copy_call_emit_type(stream, f->context, node->type) ||
           fprintf(stream, " nl_match_value_%zu_%zu;\n", depth, id) < 0)))
         return false;
-    if (!v0_indent(stream, depth) ||
-        fprintf(stream, "switch (nl_matched_%zu_%zu%stag) {\n", depth, id,
-                member) < 0)
+    /* A C switch would capture a Break targeting the enclosing iteration.
+     * Select the dispatch form from the validated lexical loop ancestry. */
+    const bool in_loop = copy_call_iteration(f) != NULL;
+    if (!in_loop && (!v0_indent(stream, depth) ||
+                     fprintf(stream, "switch (nl_matched_%zu_%zu%stag) {\n",
+                             depth, id, member) < 0))
         return false;
     const size_t inside = depth + 1;
     for (size_t i = 0; i < node->item_count; ++i) {
@@ -2689,8 +2705,12 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
             nl_checked_node_view(arm, nl_checked_root(arm));
         const NLCheckedNodeView *body =
             nl_checked_node_view(arm, root->initializer);
-        if (!v0_indent(stream, depth) ||
-            fprintf(stream, "case %zu: {\n", root->variant) < 0)
+        if (!v0_indent(stream, depth))
+            return false;
+        if ((in_loop
+                 ? fprintf(stream, "%sif (nl_matched_%zu_%zu%stag == %zu) {\n",
+                           i ? "else " : "", depth, id, member, root->variant)
+                 : fprintf(stream, "case %zu: {\n", root->variant)) < 0)
             return false;
         if (root->symbol &&
             (!v0_indent(stream, inside) ||
@@ -2714,11 +2734,14 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
              !copy_call_emit_value(stream, arm, body->tail, inside) ||
              fputs(";\n", stream) < 0))
             return false;
-        if ((!root->terminates &&
+        if ((!in_loop && !root->terminates &&
              (!v0_indent(stream, inside) || fputs("break;\n", stream) < 0)) ||
             !v0_indent(stream, depth) || fputs("}\n", stream) < 0)
             return false;
     }
+    if (in_loop)
+        return v0_indent(stream, depth) &&
+               fputs("else { abort(); }\n", stream) >= 0;
     return v0_indent(stream, depth) &&
            fputs("default: abort();\n", stream) >= 0 &&
            v0_indent(stream, depth) && fputs("}\n", stream) >= 0;

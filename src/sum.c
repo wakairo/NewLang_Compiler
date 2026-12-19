@@ -293,16 +293,19 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         const NLSemanticValueView v = c->values[r.current_value - 1];
         /* A fixed-field place is a borrowed view of an aggregate-owned sum,
          * not a second package owner. Validate the exact ownership path. */
+        const NLSemanticPlaceView *parent =
+            r.parent_aggregate && nl_fixed_live(c, i + 1)
+                ? &c->places[r.parent_aggregate - 1]
+                : NULL;
         const bool field_owned =
-            r.parent_aggregate != 0 && nl_fixed_live(c, i + 1) &&
-            ((nl_recursive_local_type(c,
-                                      c->places[r.parent_aggregate - 1].type) &&
-              r.parent_field_index + 1 <
-                  c->places[r.parent_aggregate - 1].fixed_field_count) ||
-             nl_array4_type(c, c->places[r.parent_aggregate - 1].type)) &&
+            parent &&
+            ((nl_recursive_local_type(c, parent->type) &&
+              r.parent_field_index + 1 < parent->fixed_field_count) ||
+             (nl_fixed_array_type(c, parent->type) &&
+              c->types[parent->type - 1].view.target == r.type)) &&
             v.carrier == NL_CARRIER_AGGREGATE && v.owner_place == 0 &&
-            v.aggregate_owner ==
-                c->places[r.parent_aggregate - 1].current_value &&
+            v.aggregate_owner && v.aggregate_owner <= c->value_count &&
+            v.aggregate_owner == parent->current_value &&
             c->values[v.aggregate_owner - 1].fields[r.parent_field_index] ==
                 r.current_value;
         if (v.type != r.type ||
