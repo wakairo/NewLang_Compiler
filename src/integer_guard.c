@@ -1435,8 +1435,11 @@ static bool expression_range(ExpressionRangeWalk *walk,
      * Its specialized operands do not describe this edge. */
     const uint64_t ordered = value.scalar_value ^ nl_integer_sign(type);
     if (value.scalar_known && !nl_integer_range_empty(*range) &&
-        (ordered < range->lower || ordered > range->upper))
+        (ordered < range->lower || ordered > range->upper)) {
+        if (specialize)
+            walk->contradictory = true;
         specialize = false;
+    }
     if (depth < NL_SEMANTIC_MAX_DEPTH && !nl_integer_range_empty(*range) &&
         !intersect_copy_producer(walk, f, id, node, type, depth + 1, specialize,
                                  range))
@@ -1509,6 +1512,10 @@ bool nl_integer_span_element_range(const NLCheckedFragment *f,
     free(actual.producers.entries);
     if (!success || !actual.contradictory)
         return success;
+    /* Once this call's values contradict an arm, no specialized position
+     * can stand in for its retained source proof. Both CHECK and C17 must
+     * discard it before trying the same lexical loan and span. */
+    *range = (NLIntegerRange){1, 0};
     const NLCheckedNodeView *operand = nl_checked_node_view(f, id);
     const NLCheckedNodeView *loan =
         operand ? span_loan(f, operand->span, span->reference) : NULL;
@@ -1526,7 +1533,7 @@ bool nl_integer_span_element_range(const NLCheckedFragment *f,
     NLIntegerRange bounds = nl_integer_type_range(usize);
     success = expression_range(&lexical, f, id, usize, 0, false, &bounds);
     free(lexical.producers.entries);
-    if (success && !nl_integer_range_empty(bounds) &&
+    if (success && !lexical.contradictory && !nl_integer_range_empty(bounds) &&
         bounds.upper < span->span_length)
         *range = bounds;
     return success;

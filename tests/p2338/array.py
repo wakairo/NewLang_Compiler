@@ -38,6 +38,7 @@ def main(compiler, host, sanitizer):
             "ordered-subspan-replace", "array-call-lexical",
             "array-call-retained-body", "array-match-in-loan", "array-write-join",
             "array-value-write-offset", "array-write-skipped-normal",
+            "array-branch-copy-offset", "array-branch-whole-span",
         ):
             native(compiler, host, sanitizer, HERE / (name + ".nl"), case(name))
 
@@ -52,6 +53,7 @@ def main(compiler, host, sanitizer):
             ("array-wrong-extent", "P3-TYPE-MISMATCH"),
             ("array-wrong-member", "ARRAY-ELEMENT-TYPE"),
             ("guarded-replace", "P7-SINGULAR-REF-PRECISION"),
+            ("array-branch-other-span", "SPAN-ELEMENT-BOUNDS"),
         ):
             reject(compiler, HERE / (name + ".nl"), case(name), code)
 
@@ -83,6 +85,14 @@ def main(compiler, host, sanitizer):
             unit
         } else { unit };""", """if (index >= len(view) || index != requested) { unit }
         else { replace(element(view, index), incoming); unit };"""),
+            )),
+            ("array-branch-other-with-literal", "array-branch-other-span", (
+                ("i == requested && i < len(other)",
+                 "i == requested && i < usize(1) && i < len(other)"),
+            )),
+            ("array-branch-copy-reversed", "array-branch-copy-offset", (
+                ("checked_i == requested && checked_i < usize(1)",
+                 "checked_i < usize(1) && requested == checked_i"),
             )),
         ):
             native(compiler, host, sanitizer, derived(name, original, *edits), case(name))
@@ -126,6 +136,16 @@ def main(compiler, host, sanitizer):
             ("array-write-skipped-oob", "array-write-skipped-normal", "SPAN-ELEMENT-BOUNDS", (
                 ("index == requested && index < len(view)",
                  "index == requested && index <= len(view)"),
+            )),
+            ("array-branch-other-copy", "array-branch-other-span", "SPAN-ELEMENT-BOUNDS", (
+                ("if (i == requested && i < len(other)) {",
+                 "let checked_i = i;\n        if (checked_i == requested && checked_i < len(other)) {"),
+                ("let index = i + usize(1);",
+                 "let index = checked_i + usize(1);"),
+            )),
+            ("array-branch-other-reversed", "array-branch-other-span", "SPAN-ELEMENT-BOUNDS", (
+                ("i == requested && i < len(other)",
+                 "i < len(other) && i == requested"),
             )),
         ):
             reject(compiler, derived(name, original, *edits), case(name), code)
