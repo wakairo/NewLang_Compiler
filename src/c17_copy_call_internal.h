@@ -2077,6 +2077,17 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         return copy_call_scalar_loop(plan, frame, id, depth);
     case NL_CHECKED_UNIT:
         return node->type == plan->unit;
+    case NL_CHECKED_BOOL_LITERAL: {
+        NLSemanticValueView value;
+        return plan->world_sealed && node->type == plan->boolean &&
+               copy_call_scalar_value(f, node, &value) && value.scalar_known &&
+               value.scalar_value <= 1 && node->has_scalar_result &&
+               node->scalar_result.type == plan->boolean &&
+               node->scalar_result.known &&
+               node->scalar_result.value == value.scalar_value &&
+               predicate_name(f, node->span,
+                              value.scalar_value ? "true" : "false");
+    }
     case NL_CHECKED_SHORT_CIRCUIT_BOOL: {
         const NLCheckedFragment *parent = f->if_parent;
         const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
@@ -2245,6 +2256,9 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
                        node->scalar_result.value) >= 0;
     if (node->kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)
         return fputs(node->scalar_result.value ? "1" : "0", stream) >= 0;
+    if (node->kind == NL_CHECKED_BOOL_LITERAL)
+        return fputs(node->scalar_result.value ? "((_Bool)1)" : "((_Bool)0)",
+                     stream) >= 0;
     if (node->kind == NL_CHECKED_REPLACE)
         return fprintf(stream, "nl_replace_old_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_LINK_READ)

@@ -1345,6 +1345,8 @@ ordinary_name:
     const bool exact_array = !ordinary_unchecked && word(parser, "Array");
     const bool exact_option = !ordinary_unchecked && word(parser, "Option");
     const bool exact_result = !ordinary_unchecked && word(parser, "Result");
+    const bool bool_literal =
+        !ordinary_unchecked && (word(parser, "true") || word(parser, "false"));
     const NLIntegerType *integer =
         ordinary_unchecked
             ? NULL
@@ -1654,8 +1656,10 @@ ordinary_name:
             goto done;
         result->view.span.end_byte = end;
     } else {
-        result = node(parser, NL_SYNTAX_EXPR_NAME, name);
-        if (result != NULL)
+        result = node(
+            parser, bool_literal ? NL_SYNTAX_BOOL_LITERAL : NL_SYNTAX_EXPR_NAME,
+            name);
+        if (result != NULL && !bool_literal)
             result->view.data.name = name;
     }
     if (peek(parser) && expression_extension(parser) && !punct(parser, ';') &&

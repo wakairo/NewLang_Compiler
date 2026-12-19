@@ -126,7 +126,6 @@ def main(compiler, probe, host, sanitizer):
         "extra-payload": "P6-CONSTRUCTOR-SHAPE",
         "function-collision": "SUM-DECL-REGISTRATION",
         "missing-arm": "P6-EXHAUSTIVENESS",
-        "one-empty": "P3-UNKNOWN-BINDING",  # Frozen uses a Bool literal spelling.
         "underscore": "SUM-VARIANT-LABEL",
         "unknown-type": "P3-UNKNOWN-TYPE",
         "wrapped-cycle": "SUM-CONTAINMENT-CYCLE",
@@ -161,6 +160,8 @@ def main(compiler, probe, host, sanitizer):
 
         positive(compiler, probe, host, sanitizer, case("transport"),
                  FIRST / "transport.nl", observers["transport"])
+        positive(compiler, probe, host, sanitizer, case("one-empty"),
+                 FIRST / "one-empty.nl")
         for name in ("one-empty-comparison", "unit-loose", "nested-match",
                      "case-sensitive", "ordinary-u32-option", "ordered-actuals",
                      "wide-scalars-named-byte", "mixed-return",

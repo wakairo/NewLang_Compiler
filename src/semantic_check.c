@@ -5365,11 +5365,32 @@ static NLCheckedNodeId expression(Check *check, const NLSyntaxNode *syntax)
     return expression_for_parameter(check, syntax, 0);
 }
 
+static NLCheckedNodeId constant_bool(Check *check, NLCheckedKind kind,
+                                     NLSourceSpan span, bool bit)
+{
+    const NLTypeId type = nl_semantic_core_type(check->context, NL_TYPE_BOOL);
+    const NLValueId value =
+        new_value(check,
+                  (NLSemanticValueView){
+                      .type = type, .scalar_known = true, .scalar_value = bit},
+                  span);
+    return value ? add(check,
+                       (NLCheckedNodeView){.kind = kind,
+                                           .span = span,
+                                           .type = type,
+                                           .result_count = 1,
+                                           .results = {{type, value}},
+                                           .has_scalar_result = true,
+                                           .scalar_result = {type, true, bit}})
+                 : 0;
+}
+
 static bool assertion_operand_syntax(const NLSyntaxView *node)
 {
     switch (node->kind) {
     case NL_SYNTAX_EXPR_NAME:
     case NL_SYNTAX_FIELD_DESIGNATOR:
+    case NL_SYNTAX_BOOL_LITERAL:
     case NL_SYNTAX_U8_LITERAL:
     case NL_SYNTAX_U16_LITERAL:
     case NL_SYNTAX_INTEGER_LITERAL:
@@ -5415,6 +5436,7 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         node->kind != NL_SYNTAX_FIELD_DESIGNATOR &&
         node->kind != NL_SYNTAX_MATCH && node->kind != NL_SYNTAX_IF &&
         node->kind != NL_SYNTAX_LOGICAL_IF &&
+        node->kind != NL_SYNTAX_BOOL_LITERAL &&
         node->kind != NL_SYNTAX_SHORT_CIRCUIT_BOOL &&
         node->kind != NL_SYNTAX_LOOP && node->kind != NL_SYNTAX_U8_LITERAL &&
         node->kind != NL_SYNTAX_U16_LITERAL &&
@@ -5513,30 +5535,17 @@ static NLCheckedNodeId expression_for_parameter(Check *check,
         result = field_read(check, node);
     } else if (node->kind == NL_SYNTAX_MATCH) {
         result = sum_match(check, node);
+    } else if (node->kind == NL_SYNTAX_BOOL_LITERAL) {
+        result = constant_bool(check, NL_CHECKED_BOOL_LITERAL, node->span,
+                               equal_name(check, node->span, "true"));
     } else if (node->kind == NL_SYNTAX_SHORT_CIRCUIT_BOOL) {
         const size_t arm = nl_logical_decisive_arm(check->source, node->span);
-        const NLTypeId type =
-            nl_semantic_core_type(check->context, NL_TYPE_BOOL);
         if (arm >= 2) {
             fail(check, NL_CHECK_INTERNAL_ERROR, node->span, "LOGICAL-OPERATOR",
                  "invalid short-circuit origin");
         } else {
-            const NLValueId value =
-                new_value(check,
-                          (NLSemanticValueView){.type = type,
-                                                .scalar_known = true,
-                                                .scalar_value = arm == 0},
-                          node->span);
-            if (value)
-                result =
-                    add(check, (NLCheckedNodeView){
-                                   .kind = NL_CHECKED_SHORT_CIRCUIT_BOOL,
-                                   .span = node->span,
-                                   .type = type,
-                                   .result_count = 1,
-                                   .results = {{type, value}},
-                                   .has_scalar_result = true,
-                                   .scalar_result = {type, true, arm == 0}});
+            result = constant_bool(check, NL_CHECKED_SHORT_CIRCUIT_BOOL,
+                                   node->span, arm == 0);
         }
     } else if (node->kind == NL_SYNTAX_IF ||
                node->kind == NL_SYNTAX_LOGICAL_IF) {
@@ -15043,6 +15052,8 @@ static bool array4_loan_source(Check *check, const NLSyntaxView *loan,
 
 static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
 {
+    if (!lexical_source_name(check, s->data.loan.binding))
+        return 0;
     NLSemanticContext *c = check->context;
     const NLSyntaxView *operand_node = nl_syntax_node_view(s->data.loan.source);
     const bool field = operand_node->kind == NL_SYNTAX_FIELD_DESIGNATOR;
@@ -15888,6 +15899,7 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
          root->kind != NL_SYNTAX_MATCH && root->kind != NL_SYNTAX_IF &&
          root->kind != NL_SYNTAX_LOGICAL_IF && root->kind != NL_SYNTAX_LOOP &&
          root->kind != NL_SYNTAX_BLOCK && root->kind != NL_SYNTAX_STATEMENT &&
+         root->kind != NL_SYNTAX_BOOL_LITERAL &&
          root->kind != NL_SYNTAX_U8_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_EQUALITY &&
@@ -17176,12 +17188,16 @@ static NLTypeId complete_copy_product(Check *check, UnitTypeDeclaration *d)
         if (!nl_ordinary_copy_member_type(check->context, fields[i].type)) {
             const NLSemanticTypeView type =
                 check->context->types[fields[i].type - 1].view;
+            const char *reason =
+                "member needs a completed ordinary storable Copy type";
+            if (type.kind == NL_TYPE_ARRAY)
+                reason = "fixed Array as a struct field is Deferred under "
+                         "section 25.2b";
+            else if (type.kind == NL_TYPE_SUM)
+                reason = "sum members of ordinary Copy products are Deferred "
+                         "under section 16.4";
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, t->span,
-                 "PRODUCT-MEMBER-TYPE",
-                 type.kind == NL_TYPE_SUM
-                     ? "sum members of ordinary Copy products are Deferred "
-                       "under section 16.4"
-                     : "member needs a completed ordinary storable Copy type");
+                 "PRODUCT-MEMBER-TYPE", reason);
             goto done;
         }
     }
