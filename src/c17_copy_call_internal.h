@@ -32,7 +32,7 @@ typedef struct CopyCallLoan {
     const NLCheckedNodeView *node;
     const struct CopyCallLoan *outer;
     NLReferenceFacts payload;
-    NLTypeId array_read_member;
+    bool array_read_loan;
 } CopyCallLoan;
 
 typedef struct CopyCallFrame {
@@ -1244,7 +1244,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         type = mode.target;
         plan->uses_sum = true;
     } else if ((array_value_match &&
-                (frame->loan->array_read_member != type ||
+                (!frame->loan->array_read_loan ||
                  match->normal_arms != match->item_count)) ||
                !copy_call_expression(plan, frame, match->initializer,
                                      depth + 1) ||
@@ -1955,7 +1955,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedField *field = &node->field;
     const NLCheckedLoanPlan *loan = &node->loan;
     NLSemanticScopeView scope;
-    NLTypeId array_read_member = 0;
+    bool array_read_loan = false;
     if (!plan->world_sealed || !nl_c17_completed_loan(node, body) ||
         !nl_semantic_scope_view(f->context, loan->scope, &scope) ||
         scope.active || body->type != node->type ||
@@ -2014,15 +2014,12 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
             plan->uses_sum |= sum;
             plan->uses_array |= array;
-            if (array && loan->access == NL_ACCESS_READ)
-                array_read_member =
-                    f->context->types[binding.type - 1].view.target;
+            array_read_loan = array && loan->access == NL_ACCESS_READ;
         }
     }
     const size_t visible = plan->visible_count;
-    const CopyCallLoan active = {.node = node,
-                                 .outer = frame->loan,
-                                 .array_read_member = array_read_member};
+    const CopyCallLoan active = {
+        .node = node, .outer = frame->loan, .array_read_loan = array_read_loan};
     frame->loan = &active;
     const bool valid = copy_call_block(plan, frame, body, depth + 1);
     frame->loan = active.outer;

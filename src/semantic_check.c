@@ -115,8 +115,9 @@ typedef struct Check {
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
-    NLTypeId array_read_member; /* direct lexical read loan of a fixed Array */
-    bool capture_copy_body;     /* actual or unpublished local-Copy contents */
+    bool
+        array_read_loan; /* current direct lexical read loan of a fixed Array */
+    bool capture_copy_body; /* actual or unpublished local-Copy contents */
     NLSymbolId nominal_octet_symbol;
     NLSymbolId readonly_u8_parameter;
     NLSemanticBindingView readonly_binding;
@@ -12999,17 +13000,18 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
     }
-    /* A loose Copy sum of the Array element type can be matched during the
-     * read loan. Each arm still has to preserve the frame and loan state. */
+    /* A fixed Array read loan can enclose an ordinary match on a detached
+     * Copy sum. The actual package and each arm's frame are checked below. */
     const bool array_value_match = !check->allocated_slice &&
-                                   type == check->array_read_member &&
+                                   check->array_read_loan &&
                                    value.carrier == NL_CARRIER_LOOSE &&
                                    nl_ordinary_sum_package(c, type, input);
     if (result_match && !borrowed &&
         (check->loop || (check->in_source_loan && !array_value_match))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "RESULT-MATCH-PROFILE",
-             "ordinary scalar-sum match requires an unloaned function body");
+             "Copy sum match needs an unloaned function body or an eligible "
+             "fixed Array read loan");
         return 0;
     }
     if (nl_sum_unknown_node_option(c, value)) {
@@ -15173,13 +15175,12 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     const bool saved_loan = check->in_source_loan;
     const bool saved_loan_in_loop = check->loan_in_loop;
     const Array4ReadCheck *saved_array = check->array4_read;
-    const NLTypeId saved_array_member = check->array_read_member;
+    const bool saved_array_read_loan = check->array_read_loan;
     LoopControl *saved_loop = check->loop;
     check->has_arm_floor = true;
     check->arm_floor = bindings;
     check->in_source_loan = true;
-    check->array_read_member =
-        fixed_array && !field && !write ? type.target : 0;
+    check->array_read_loan = fixed_array && !field && !write;
     if (array_loan) {
         array_read.loan = id;
         check->array4_read = &array_read;
@@ -15193,7 +15194,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     check->in_source_loan = saved_loan;
     check->loan_in_loop = saved_loan_in_loop;
     check->array4_read = saved_array;
-    check->array_read_member = saved_array_member;
+    check->array_read_loan = saved_array_read_loan;
     check->loop = saved_loop;
     if (body == 0) {
         id = 0;
