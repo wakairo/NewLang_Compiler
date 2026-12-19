@@ -2733,6 +2733,14 @@ include(tests/p1455/CMakeLists.txt)
             "${p2338_source}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-${p2338_case}.c"
             "${p2338_fault_mode}")
     endforeach()
+    add_test(NAME p2356_exact_grant.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2356/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2356_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2356/mixed.nl")
+    add_test(NAME p2356_exact_grant_rollback.unit COMMAND p2119_owned rollback
+        "${p2356_input}")
+    add_test(NAME p2356_exact_grant_named_output.unit COMMAND p694_fault_test
+        "${p2356_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2356-grant.c" resource)
     add_test(NAME p2353_copy_break.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2353/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

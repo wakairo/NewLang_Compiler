@@ -1375,7 +1375,9 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "initialize requires a typed empty slot responsibility");
             return false;
         }
-        if (!scalar_root_type(check, slot_type.target,
+        if (!(check->allocated_slice && slot_value.occupancy.region &&
+              nl_allocated_type(c, slot_type.target)) &&
+            !scalar_root_type(check, slot_type.target,
                               view(check, args[0])->span)) {
             return false;
         }
@@ -1482,7 +1484,9 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "target is not an independently lifetime-ending root");
             return false;
         }
-        if (!scalar_root_type(check, old.type, view(check, args[0])->span)) {
+        if (!(check->allocated_slice && old.placement.region &&
+              nl_allocated_type(c, old.type)) &&
+            !scalar_root_type(check, old.type, view(check, args[0])->span)) {
             return false;
         }
         const NLDomainId domain =
@@ -1586,12 +1590,16 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             kind != NL_CHECKED_SWAP && check->in_source_loan &&
             old.parent_sum && nl_ordinary_copy_product_type(c, old.type) &&
             nl_ordinary_sum_loan_root(c, c->values[first - 1].reference);
-        if (!copy_child && !ordinary_payload &&
+        const bool allocated_product =
+            check->allocated_slice && check->in_source_loan &&
+            old.independent_root && old.placement.region &&
+            old.governing_domain && nl_ordinary_copy_product_type(c, old.type);
+        if (!copy_child && !ordinary_payload && !allocated_product &&
             !scalar_root_type(check, old.type, view(check, args[0])->span)) {
             return false;
         }
         if (kind == NL_CHECKED_SWAP) {
-            if (old.parent_aggregate != 0) {
+            if (old.parent_aggregate != 0 || allocated_product) {
                 fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
                      "FIELD-SWAP-PROFILE",
                      "fixed-field swap is outside the bounded mutation slice");
@@ -1812,8 +1820,9 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             if (kind == NL_CHECKED_STORE)
                 nl_sem_end_value(c, old.current_value);
             if (!host(check,
-                      ordinary_payload ? nl_fixed_refresh_product(c, place)
-                                       : nl_sum_attach(c, place),
+                      (ordinary_payload || allocated_product)
+                          ? nl_fixed_refresh_product(c, place)
+                          : nl_sum_attach(c, place),
                       span) ||
                 !host(check, nl_sum_payload_changed(c, place), span))
                 return false;
@@ -1864,7 +1873,7 @@ static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
                                      NLRawOperationKind);
 static NLCheckedNodeId allocated_ref(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId link_read(Check *, const NLSyntaxView *);
-static NLCheckedNodeId ordinary_integer_read(Check *, const NLSyntaxView *);
+static NLCheckedNodeId ordinary_copy_read(Check *, const NLSyntaxView *);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
 
@@ -3568,8 +3577,22 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     NLSemanticContext *const c = check->context;
     if (equal_name(check, syntax->data.call.callee, "deallocate"))
         return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
-    if (check->allocated_slice && reading)
+    if (check->allocated_slice && reading) {
+        const NLSyntaxView *arg =
+            nl_syntax_node_view(syntax->data.call.arguments);
+        const NLSymbolId sym = arg && arg->kind == NL_SYNTAX_EXPR_NAME
+                                   ? lexical_binding(check, arg->data.name)
+                                   : 0;
+        const NLValueId value = sym ? c->bindings[sym - 1].view.value : 0;
+        if (value &&
+            nl_ordinary_copy_product_type(
+                c, c->types[c->values[value - 1].type - 1].view.target)) {
+            if (!unshadowed_call_name(check, syntax->data.call.callee))
+                return 0;
+            return ordinary_copy_read(check, syntax);
+        }
         return link_read(check, syntax);
+    }
     if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
         if (!check->allocated_slice || syntax->data.call.argument_count != 0) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
@@ -3605,7 +3628,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         if (assertion)
             return core_assertion(check, syntax);
         if (integer_read)
-            return ordinary_integer_read(check, syntax);
+            return ordinary_copy_read(check, syntax);
         const struct {
             const char *name;
             NLCheckedKind kind;
@@ -4101,8 +4124,7 @@ static bool integer_read_formal(const Check *check, NLTypeId type,
     return false;
 }
 
-static NLCheckedNodeId ordinary_integer_read(Check *check,
-                                             const NLSyntaxView *s)
+static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
 {
     if (s->data.call.argument_count != 1) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P3-ARITY",
@@ -4147,7 +4169,11 @@ static NLCheckedNodeId ordinary_integer_read(Check *check,
     const bool sum_loan =
         array_root ||
         (check->in_source_loan && nl_ordinary_sum_loan_root(c, reference));
-    if (!sum_loan &&
+    const bool allocated_product =
+        check->allocated_slice && check->in_source_loan && reference.readable &&
+        place.independent_root && place.governing_domain &&
+        place.placement.region && nl_ordinary_copy_product_type(c, place.type);
+    if (!sum_loan && !allocated_product &&
         (!nl_ordinary_integer_loan_type(c, place.type) ||
          !place.independent_root || place.parent_aggregate ||
          place.parent_sum || place.governing_domain || place.placement.region ||
@@ -12543,7 +12569,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     NLCheckStatus registry = nl_allocated_registry(check->context, h, &option);
     if (registry == NL_CHECK_SEMANTIC_UNSUPPORTED) {
         fail(check, registry, trial->span, "ALLOCATED-TARGET-PROFILE",
-             "both trials require the same completed recursive nominal H");
+             "allocation requires a complete supported target layout");
         return 0;
     }
     if (!host(check, registry, trial->span))
@@ -12670,7 +12696,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         if (closure != NULL)
             closure->branches[i].entry_origin = closure->branches[i].entry;
         NLCheckedNodeView grant = {.span = trial->span};
-        branch.status = nl_allocated_grant(branch.context, option, i == 1,
+        branch.status = nl_allocated_grant(branch.context, option, h, i == 1,
                                            &grant, &branch.diagnostic);
         if (branch.status != NL_CHECK_OK)
             goto failure;
@@ -12796,7 +12822,9 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         nl_h_origin_take_arm(check->artifact, id, i, ownership_slot);
         continue;
     failure:
-        if (branch.status != NL_CHECK_OK) {
+        if (branch.status == NL_CHECK_OUT_OF_MEMORY)
+            (void)host(check, branch.status, arms[i]->span);
+        else if (branch.status != NL_CHECK_OK) {
             check->status = branch.status;
             check->diagnostic = branch.diagnostic;
         }
@@ -15386,10 +15414,10 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
         target = check_type(check, syntax->data.call.type);
         if (target == 0)
             return 0;
-        if (!nl_recursive_local_type(c, target)) {
+        if (!nl_allocated_type(c, target)) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "ALLOCATED-TARGET-PROFILE",
-                 "slot target must be the completed recursive H");
+                 "slot target requires a complete supported layout");
             return 0;
         }
         operation.data.slot_target = target;
@@ -15461,7 +15489,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
               sv = c->bindings[stable - 1].view.value;
     NLSemanticTypeView pt = c->types[c->values[pv - 1].type - 1].view,
                        st = c->types[c->values[sv - 1].type - 1].view;
-    if (pt.kind != NL_TYPE_PTR || !nl_recursive_local_type(c, pt.target) ||
+    if (pt.kind != NL_TYPE_PTR || !nl_allocated_type(c, pt.target) ||
         st.kind != NL_TYPE_REF || st.is_exclusive) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span, "ALLOCATED-REF-TYPE",
              "requires H pointer and ordinary domain stability ref");
@@ -16677,8 +16705,9 @@ static bool check_definition_path(Check *registration, size_t function_id,
             /* Hypothetical formals belong only to this definition check.
              * Every invocation checks the actual source-issued grants. */
             NLCheckedNodeView grant = {.span = span};
-            definition.status = nl_allocated_grant(c, option, true, &grant,
-                                                   &definition.diagnostic);
+            definition.status = nl_allocated_grant(
+                c, option, c->types[option - 1].allocated_target, true, &grant,
+                &definition.diagnostic);
             if (definition.status != NL_CHECK_OK)
                 goto failure;
             const NLValueId sum = grant.results[0].value;
