@@ -86,7 +86,7 @@ def main(compiler, host, sanitizer):
             "proposal-usize-break", "proposal-u32-loop", "signed-decrease-named",
             "return-and-break-named", "two-carries", "initializer-order",
             "expand-named", "range-boundaries", "loop-converted-initializer",
-            "width-rollback", "combined",
+            "width-rollback", "combined", "proposal-bool",
         ):
             native(compiler, host, sanitizer, HERE / (name + ".nl"), case(name))
 
@@ -101,7 +101,6 @@ def main(compiler, host, sanitizer):
             ("changed-expand", "INTEGER-ARITHMETIC-PRECISION"),
             ("overflow-width", "INTEGER-ARITHMETIC-PRECISION"),
             ("out-of-range-expand", "NUMERIC-CONVERSION-PRECISION"),
-            ("proposal-bool", "P3-UNKNOWN-BINDING"),
         ):
             reject(compiler, HERE / (name + ".nl"), case(name), code)
         name = "proposal-deferred"

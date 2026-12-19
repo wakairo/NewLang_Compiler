@@ -91,7 +91,8 @@ typedef enum {
     NL_CHECKED_ARRAY_SPAN,
     NL_CHECKED_SPAN_LENGTH,
     NL_CHECKED_SUBSPAN,
-    NL_CHECKED_SPAN_ELEMENT
+    NL_CHECKED_SPAN_ELEMENT,
+    NL_CHECKED_BOOL_LITERAL /* §6.2, known core bool with its exact span */
 } NLCheckedKind;
 typedef enum {
     NL_VALUE_USE_NONE,
