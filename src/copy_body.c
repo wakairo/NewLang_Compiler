@@ -1,4 +1,5 @@
 #include "newlang/copy_body.h"
+#include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "semantic_internal.h"
 #include "unchecked_ref_internal.h"
@@ -232,11 +233,6 @@ static void destroy(NLCheckedFragment *f)
     free(p->caller_signatures.entries);
     free(p);
 }
-static bool nominal(const NLSemanticContext *c, NLTypeId t)
-{
-    return nl_fixed_type(c, t) && !nl_recursive_local_type(c, t) &&
-           !nl_array4_type(c, t);
-}
 static NLCheckStatus scopes(const NLSemanticContext *c,
                             NLSemanticScopeView **out, size_t *count)
 {
@@ -259,7 +255,7 @@ bool nl_copy_trio(const NLSemanticContext *c, NLPlaceId root,
         r.parent_aggregate || r.parent_sum || r.governing_domain ||
         r.placement.region || !r.current_fact || !r.current_value ||
         r.current_value > c->value_count || r.fixed_field_count != 2 ||
-        !nominal(c, r.type))
+        !nl_ordinary_copy_product_type(c, r.type))
         return false;
     out[0] = r;
     for (size_t i = 0; i < 2; ++i) {
@@ -457,9 +453,12 @@ NLCheckStatus nl_copy_body_event(NLCheckedFragment *f, NLCheckedNodeId id,
     NLSymbolId binding = 0;
     NLPlaceId root = 0;
     if (placement) {
+        /* This record receipt describes nominal fields. Fixed Array
+         * placement stays in the ordinary Copy and element checks. */
         if (n->kind != NL_CHECKED_BINDING || !n->symbol ||
             n->symbol > c->binding_count ||
-            !nominal(c, c->bindings[n->symbol - 1].view.type))
+            !nl_ordinary_copy_product_type(
+                c, c->bindings[n->symbol - 1].view.type))
             return NL_CHECK_OK;
         binding = n->symbol;
         root = c->bindings[binding - 1].view.place;
@@ -1531,7 +1530,8 @@ static bool expression(Replay *r, NLCheckedNodeId id,
         break;
     }
     case NL_CHECKED_AGGREGATE: {
-        if (!nominal(r->proof->exit, n->type) || n->argument_count != 2)
+        if (!nl_ordinary_copy_product_type(r->proof->exit, n->type) ||
+            n->argument_count != 2)
             break;
         bool indices[2] = {false, false};
         size_t count = 0;
