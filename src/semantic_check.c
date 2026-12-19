@@ -12930,6 +12930,23 @@ static bool close_borrowed_arm(Check *check, NLReferenceFacts child,
     return true;
 }
 
+static bool ordinary_loop_match_arm(const Check *arm)
+{
+    const NLControlExits *exits = arm->artifact->exits;
+    const size_t count = nl_control_exits_count(exits);
+    if (nl_control_exits_count(arm->artifact->loop_returns))
+        return false;
+    if (arm->in_source_loan)
+        return !arm->terminated && count == 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLControlExitView *exit = nl_control_exit_view(exits, i);
+        if ((exit->kind != NL_EXIT_BREAK && exit->kind != NL_EXIT_CONTINUE) ||
+            !nl_control_target_same(exit->target, arm->loop->target))
+            return false;
+    }
+    return !arm->terminated || count != 0;
+}
+
 static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
 {
     if (nl_syntax_node_view(syntax->data.match.scrutinee)->kind ==
@@ -13299,15 +13316,11 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
-        /* A value match inside the active loop rejoins the current iteration.
-         * Each forked arm must complete normally in that frame. */
-        if (loop_value_match &&
-            (branch.terminated ||
-             nl_control_exits_count(branch.artifact->exits) ||
-             nl_control_exits_count(branch.artifact->loop_returns))) {
+        if (loop_value_match && !ordinary_loop_match_arm(&branch)) {
             fail(&branch, NL_CHECK_SEMANTIC_UNSUPPORTED, a->span,
                  "RESULT-MATCH-PROFILE",
-                 "Copy sum match in an ordinary loop requires normal arms");
+                 "Copy sum match in an ordinary loop requires normal arms "
+                 "or unloaned break/continue to that loop");
             goto failure;
         }
         if (borrowed &&

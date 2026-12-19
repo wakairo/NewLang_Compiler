@@ -21,7 +21,7 @@ def replace_once(text, before, after):
 def decoder_bounds(code):
     decoder = re.search(
         r"^static (?:nl_type_\d+|uint8_t) nl_fn_\d+\(const nl_type_\d+ (nl_local_\d+), "
-        r"const size_t (nl_local_\d+)\)\n\{\n",
+        r"const size_t (nl_local_\d+)(?:, const uint8_t nl_local_\d+)?\)\n\{\n",
         code, re.M,
     )
     assert decoder is not None
@@ -77,13 +77,13 @@ static void finish(void) {{
     return (observer + code).encode()
 
 
-def observe_sum_loop_reads(code, end_cursor):
+def observe_sum_loop_reads(code, visits):
     code = code.decode()
     array, cursor, start, end = decoder_bounds(code)
 
     def check_read(match):
         indent, address = match.groups()
-        return (f"{indent}if (reads >= expected || {address} != &{array}.elements[reads]) abort();\n"
+        return (f"{indent}if (reads >= expected || {address} != &{array}.elements[{cursor} + reads]) abort();\n"
                 f"{indent}++reads;\n" + match[0])
 
     body, sites = re.subn(r"(?m)^( +)const nl_type_\d+ nl_read_\d+ = \*(nl_span_\d+);$",
@@ -92,13 +92,17 @@ def observe_sum_loop_reads(code, end_cursor):
     body, exits = re.subn(r"(?m)^    return nl_(?:local|loop_value)_\d+;$",
                          lambda m: "    if (reads != expected) abort();\n" + m[0], body)
     assert exits == 1
-    begin = (f"    if (++scan_calls > 2 || {cursor} != (scan_calls == 1 ? 0 : {end_cursor})) abort();\n"
+    begin = (f"    if (scan_calls >= {len(visits)} || {cursor} != cursors[scan_calls]) abort();\n"
              "    size_t reads = 0;\n"
-             "    const size_t expected = scan_calls == 1 ? 2 : 0;\n")
+             "    const size_t expected = read_counts[scan_calls++];\n")
     code = code[:start] + begin + body + code[end:]
     end_of_main = code.index("    return 0;", code.index("int main(void)"))
-    code = code[:end_of_main] + "    if (scan_calls != 2) abort();\n" + code[end_of_main:]
-    return ("#include <stddef.h>\n#include <stdlib.h>\nstatic size_t scan_calls;\n" + code).encode()
+    code = code[:end_of_main] + f"    if (scan_calls != {len(visits)}) abort();\n" + code[end_of_main:]
+    cursors = ", ".join(str(cursor) for cursor, _ in visits)
+    counts = ", ".join(str(count) for _, count in visits)
+    return ("#include <stddef.h>\n#include <stdlib.h>\nstatic size_t scan_calls;\n"
+            f"static const size_t cursors[] = {{ {cursors} }};\n"
+            f"static const size_t read_counts[] = {{ {counts} }};\n" + code).encode()
 
 
 def main(compiler, host, sanitizer):
@@ -136,7 +140,7 @@ def main(compiler, host, sanitizer):
         iteration = case("loop-copy-sum")
         positive(compiler, host, sanitizer, loop, iteration)
         code = (iteration / "generated.c").read_bytes()
-        NATIVE_C(host, sanitizer, iteration, "observed", observe_sum_loop_reads(code, 3), [])
+        NATIVE_C(host, sanitizer, iteration, "observed", observe_sum_loop_reads(code, ((0, 2), (3, 0))), [])
         positive(compiler, host, sanitizer, HERE / "loop-call-sum.nl", case("loop-call-sum"))
 
         after_loan = HERE / "loop-match-after-loan.nl"
@@ -144,18 +148,62 @@ def main(compiler, host, sanitizer):
         positive(compiler, host, sanitizer, after_loan, after_loan_output)
         generated = (after_loan_output / "generated.c").read_bytes()
         NATIVE_C(host, sanitizer, after_loan_output, "observed",
-                 observe_sum_loop_reads(generated, 2), [])
+                 observe_sum_loop_reads(generated, ((0, 2), (2, 0))), [])
         after_loan_source = after_loan.read_text()
         copied = replace_once(after_loan_source, "let byte = match token",
                               "let detached = token;\n        let byte = match detached")
         positive(compiler, host, sanitizer, source("post-loan-copy", copied), case("post-loan-copy"))
-        for name, original_arm, moved_exit in (
-            ("post-loan-break", "Some(present) => { present }", "Some(present) => { break present; }"),
-            ("post-loan-continue", "None => { u8(0) }", "None => { continue(usize(2)); }"),
+        early_break = replace_once(after_loan_source, "Some(present) => { present }",
+                                   "Some(present) => { break present; }")
+        early_continue = replace_once(after_loan_source, "None => { u8(0) }", """None => {
+                if (offset < usize(2)) { continue(offset + usize(1)); }
+                else { break u8(229); }
+            }""")
+        for name, early in (("post-loan-break", early_break), ("post-loan-continue", early_continue)):
+            positive(compiler, host, sanitizer, source(name, early), case(name))
+
+        edges = HERE / "loop-match-edges.nl"
+        output = case(edges.stem)
+        positive(compiler, host, sanitizer, edges, output)
+        code = (output / "generated.c").read_bytes()
+        NATIVE_C(host, sanitizer, output, "observed",
+                 observe_sum_loop_reads(code, ((0, 2), (1, 1), (2, 1), (3, 1), (4, 0))), [])
+        edge_source = edges.read_text()
+        continuation = """        if (carry == u8(42)) { break byte; }
+        else { break u8(167); }"""
+        alternatives = (
+            ("post-loan-mixed-block",
+             replace_once(replace_once(edge_source, continuation, "        break byte;"),
+                          "Octet(value) => { value }",
+                          "Octet(value) => { { if (carry == u8(42)) { value } else { break u8(167); } } }")),
+            ("post-loan-two-normal",
+             replace_once(replace_once(edge_source, "End => { break u8(229); }",
+                                       "End => { u8(229) }"),
+                          continuation, "        break byte;").replace("normal == u8(167)", "normal == u8(113)")),
+            ("post-loan-no-normal",
+             replace_once(replace_once(edge_source, "let byte = match copied", "match copied"),
+                          "Octet(value) => { value }", "Octet(value) => { break value; }")
+             .replace("        };\n" + continuation, "        }").replace("normal == u8(167)", "normal == u8(113)")),
+            ("post-loan-reordered",
+             replace_once(edge_source,
+                          "            Stop(value) => { break value; },\n"
+                          "            Octet(value) => { value },\n"
+                          "            End => { break u8(229); },",
+                          "            End => { break u8(229); },\n"
+                          "            Octet(value) => { value },\n"
+                          "            Stop(value) => { break value; },")),
+        )
+        for name, alternative in alternatives:
+            positive(compiler, host, sanitizer, source(name, alternative), case(name))
+        for name, before, after, diagnostic in (
+            ("post-loan-arity", "offset + usize(1), u8(42)", "offset + usize(1)", "P14-CONTINUE-ARITY"),
+            ("post-loan-carry-type", "offset + usize(1), u8(42)", "usize(1), usize(42)", "P14-CONTINUE-TYPE"),
+            ("post-loan-break-type", "End => { break u8(229); }", "End => { break usize(229); }", "P14-BREAK-TYPE"),
+            ("crosses-loan", "else { Cell::End }", "else { break u8(229); }", "P14-CONTROL-CONTEXT"),
+            ("post-loan-return", "Stop(value) => { break value; }", "Stop(value) => { return value; }", "RESULT-MATCH-PROFILE"),
         ):
-            early = replace_once(after_loan_source, original_arm, moved_exit)
-            negative(compiler, source(name, early), case(name), "RESULT-MATCH-PROFILE",
-                     b"requires normal arms")
+            invalid = replace_once(edge_source, before, after)
+            negative(compiler, source(name, invalid), case(name), diagnostic)
 
         fault = (HERE / "loop-fault.nl").read_text()
         singleton = fault.replace("Array<Option<u8>,2>", "Array<Option<u8>,1>")
