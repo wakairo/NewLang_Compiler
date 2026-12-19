@@ -16751,9 +16751,14 @@ static NLTypeId complete_copy_product(Check *check, UnitTypeDeclaration *d)
         if (!fields[i].type)
             goto done;
         if (!nl_ordinary_copy_member_type(check->context, fields[i].type)) {
+            const NLSemanticTypeView type =
+                check->context->types[fields[i].type - 1].view;
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, t->span,
                  "PRODUCT-MEMBER-TYPE",
-                 "member needs a completed ordinary storable Copy type");
+                 type.kind == NL_TYPE_SUM
+                     ? "sum members of ordinary Copy products are Deferred "
+                       "under section 16.4"
+                     : "member needs a completed ordinary storable Copy type");
             goto done;
         }
     }

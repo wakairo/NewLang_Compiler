@@ -45,7 +45,7 @@ def native(compiler, host, sanitizer, path, directory):
     print(f"{path.stem}: CHECK, identical C17 outputs, strict native O0/O2", flush=True)
 
 
-def reject(compiler, path, directory, code):
+def reject(compiler, path, directory, code, explanation=None):
     old = directory / "old.c"
     absent = directory / "absent.c"
     old.write_bytes(PRIOR)
@@ -54,6 +54,8 @@ def reject(compiler, path, directory, code):
         result = run(compiler, *mode, path)
         assert result.returncode == 3 and not result.stdout, result
         assert f"[{code}]".encode() in result.stderr, result
+        if explanation is not None:
+            assert explanation in result.stderr, result
     after = old.stat()
     assert old.read_bytes() == PRIOR
     assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
@@ -99,10 +101,12 @@ def main(compiler, host, sanitizer):
             ("changed-expand", "INTEGER-ARITHMETIC-PRECISION"),
             ("overflow-width", "INTEGER-ARITHMETIC-PRECISION"),
             ("out-of-range-expand", "NUMERIC-CONVERSION-PRECISION"),
-            ("proposal-deferred", "PRODUCT-MEMBER-TYPE"),
             ("proposal-bool", "P3-UNKNOWN-BINDING"),
         ):
             reject(compiler, HERE / (name + ".nl"), case(name), code)
+        name = "proposal-deferred"
+        reject(compiler, HERE / (name + ".nl"), case(name), "PRODUCT-MEMBER-TYPE",
+               b"sum members of ordinary Copy products are Deferred under section 16.4")
 
 
 if __name__ == "__main__":
