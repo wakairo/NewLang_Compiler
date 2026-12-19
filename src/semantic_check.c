@@ -15887,6 +15887,7 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
          root->kind != NL_SYNTAX_MATCH && root->kind != NL_SYNTAX_IF &&
          root->kind != NL_SYNTAX_LOGICAL_IF && root->kind != NL_SYNTAX_LOOP &&
          root->kind != NL_SYNTAX_BLOCK && root->kind != NL_SYNTAX_STATEMENT &&
+         root->kind != NL_SYNTAX_BOOL_LITERAL &&
          root->kind != NL_SYNTAX_U8_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_LITERAL &&
          root->kind != NL_SYNTAX_USIZE_EQUALITY &&
