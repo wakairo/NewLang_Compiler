@@ -87,7 +87,7 @@ def main(compiler, host, sanitizer):
             path.write_text(text)
             return path
 
-        for name in ("scan", "scan-per-iteration-loan", "scan-fault"):
+        for name in ("scan", "scan-per-iteration-loan", "carry-rotation", "scan-fault"):
             native(compiler, host, sanitizer, HERE / f"{name}.nl", case(name))
 
         for mode in ("read", "write"):
