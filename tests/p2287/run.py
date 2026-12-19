@@ -34,6 +34,13 @@ LOOP_CLOSURE_DIAGNOSTICS = {
     "multi-entry-fact": "P14-CONTINUE-RANGE",
 }
 
+# Ordinary fixed-width and mixed-width headers now close. Keep the original
+# expectations above and in repair.py with their source cases.
+ORDINARY_INTEGER_HEADERS = {
+    "typed-carry-boundary": 2,
+    "multi-fixed-width-header-boundary": 0,
+}
+
 def emit(raw, source, compiler):
     assert not success(raw, "check", compiler, "--check", source)
     generated = success(raw, "emit", compiler, source)
@@ -75,7 +82,8 @@ def main(compiler, observer, legacy_observer, host, sanitizer, output=None):
             *repair, *return_conversions(),
         )
         run_cases(
-            ((name, text, LOOP_CLOSURE_DIAGNOSTICS.get(name, expected))
+            ((name, text, ORDINARY_INTEGER_HEADERS.get(
+                name, LOOP_CLOSURE_DIAGNOSTICS.get(name, expected)))
              for name, text, expected in current_cases),
             {}, compiler, observer, host, sanitizer, base,
         )

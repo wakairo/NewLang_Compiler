@@ -4195,36 +4195,49 @@ static bool loop_range_obligation(Check *check, const NLIntegerType *type,
     return false;
 }
 
-static bool
-integer_interval_precondition(Check *check, const NLIntegerType *type,
-                              NLIntegerOp op, const NLCheckedNodeView *left,
-                              const NLCheckedNodeView *right,
-                              NLSemanticValueView a, NLSemanticValueView b)
+static bool integer_interval_precondition(Check *check,
+                                          const NLIntegerType *type,
+                                          NLIntegerOp op, NLCheckedNodeId left,
+                                          NLCheckedNodeId right,
+                                          NLSemanticValueView a,
+                                          NLSemanticValueView b)
 {
     NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
     const NLCheckedFragment *owner = check->artifact;
     const NLSemanticContext *world = check->context;
-    if (!integer_range_on_path(check, owner, left, &lhs) ||
-        !integer_range_on_path(check, owner, right, &rhs))
+    const NLCheckedNodeView *lhs_node = view(check, left);
+    const NLCheckedNodeView *rhs_node = view(check, right);
+    if (!integer_range_on_path(check, owner, lhs_node, &lhs) ||
+        !integer_range_on_path(check, owner, rhs_node, &rhs))
         return false;
 
     const NLCheckedFragment *body =
         check->loop ? check->loop->lower.body : NULL;
-    const NLIntegerOperandRange left_range = nl_integer_range_operand(
-        body, owner, world, left, nl_integer_value_range(type, a, lhs));
-    const NLIntegerOperandRange right_range = nl_integer_range_operand(
-        body, owner, world, right, nl_integer_value_range(type, b, rhs));
+    NLIntegerOperandRange left_range = nl_integer_range_operand(
+        body, owner, world, lhs_node, nl_integer_value_range(type, a, lhs));
+    NLIntegerOperandRange right_range = nl_integer_range_operand(
+        body, owner, world, rhs_node, nl_integer_value_range(type, b, rhs));
+    if (nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
+                                         NULL))
+        return true;
+    if (!nl_integer_expression_range(owner, world, left, type,
+                                     conversion_range_on_path, check, &lhs) ||
+        !nl_integer_expression_range(owner, world, right, type,
+                                     conversion_range_on_path, check, &rhs)) {
+        return host(check, NL_CHECK_OUT_OF_MEMORY, lhs_node->span);
+    }
+    left_range.local = nl_integer_value_range(type, a, lhs);
+    right_range.local = nl_integer_value_range(type, b, rhs);
     return nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
                                             NULL) ||
            loop_range_obligation(check, type, op, left_range, right_range,
-                                 left->span);
+                                 lhs_node->span);
 }
 
 static bool
 integer_precondition_on_path(Check *check, const NLIntegerType *type,
                              NLIntegerOp op, NLIntegerEvaluation status,
-                             const NLCheckedNodeView *left,
-                             const NLCheckedNodeView *right,
+                             NLCheckedNodeId left, NLCheckedNodeId right,
                              NLSemanticValueView a, NLSemanticValueView b)
 {
     if (status == NL_INTEGER_PROVEN || status == NL_INTEGER_FORBIDDEN ||
@@ -4249,10 +4262,12 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
         return false;
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||
-            excluding_guard(check, right, 0)) &&
+            excluding_guard(check, view(check, right), 0)) &&
            (!nl_integer_needs_quotient_guard(type, op, a, b) ||
-            excluding_guard(check, left, (size_t)nl_integer_sign(type)) ||
-            excluding_guard(check, right, (size_t)nl_integer_mask(type)));
+            excluding_guard(check, view(check, left),
+                            (size_t)nl_integer_sign(type)) ||
+            excluding_guard(check, view(check, right),
+                            (size_t)nl_integer_mask(type)));
 }
 
 static NLCheckedNodeId usize_division_failure(Check *check, NLSourceSpan span,
@@ -4299,7 +4314,7 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     size_t bits;
     NLIntegerEvaluation result =
         nl_integer_eval(integer, op, a, b, &known, &bits);
-    if (integer_precondition_on_path(check, integer, op, result, &lhs, &rhs, a,
+    if (integer_precondition_on_path(check, integer, op, result, left, right, a,
                                      b)) {
         known = false;
         bits = 0;
@@ -4724,8 +4739,8 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
         const NLIntegerEvaluation status =
             nl_integer_eval(integer, op, a, b, &known_result, &bits);
         if ((!known && status == NL_INTEGER_PROVEN) ||
-            integer_precondition_on_path(check, integer, op, status, &lhs, &rhs,
-                                         a, b))
+            integer_precondition_on_path(check, integer, op, status, left,
+                                         right, a, b))
             return integer_binary(check, syntax, left, right);
         if (check->status != NL_CHECK_OK)
             return 0;
@@ -10358,6 +10373,15 @@ static bool linear_world_matches(const NLSemanticContext *c,
             return false;
     }
     return true;
+}
+
+bool nl_linear_break_scalar_cycle(const NLCheckedFragment *f,
+                                  NLCheckedNodeId id)
+{
+    for (const NLLinearBreakProof *p = f->linear_breaks; p; p = p->next)
+        if (p->loop == id)
+            return stutter_scalar(p);
+    return false;
 }
 
 NLCheckStatus nl_linear_break_validate(const NLCheckedFragment *f,
@@ -16727,9 +16751,14 @@ static NLTypeId complete_copy_product(Check *check, UnitTypeDeclaration *d)
         if (!fields[i].type)
             goto done;
         if (!nl_ordinary_copy_member_type(check->context, fields[i].type)) {
+            const NLSemanticTypeView type =
+                check->context->types[fields[i].type - 1].view;
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, t->span,
                  "PRODUCT-MEMBER-TYPE",
-                 "member needs a completed ordinary storable Copy type");
+                 type.kind == NL_TYPE_SUM
+                     ? "sum members of ordinary Copy products are Deferred "
+                       "under section 16.4"
+                     : "member needs a completed ordinary storable Copy type");
             goto done;
         }
     }

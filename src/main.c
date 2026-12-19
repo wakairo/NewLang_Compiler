@@ -6786,19 +6786,29 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         }
         if (profile_status != NL_CHECK_OK)
             goto invalid_evidence;
-        if (!profile.dedicated && !profile.scoped_loan &&
-            !profile.product_value && !profile.result_value &&
-            !needs_copy_emitter && retained_scalar_comparison(body, &program)) {
-            if (v0_validate_call(entry, root, &program))
+        /* The retained scalar-loop cohort has existing native observers.
+         * Prefer that complete plan where it applies. Assertions and other
+         * ordinary compositions still require authenticated ordinary lowering.
+         */
+        if (!profile.dedicated && !needs_copy_emitter &&
+            (profile.retained_scalar_loop ||
+             (!profile.scoped_loan && !profile.product_value &&
+              !profile.result_value &&
+              retained_scalar_comparison(body, &program)))) {
+            V0Program retained = program;
+            if (v0_validate_call(entry, root, &retained)) {
+                program = retained;
                 goto emit;
-            if (program.copy_body_status == NL_CHECK_OUT_OF_MEMORY ||
-                program.copy_body_status == NL_CHECK_RESOURCE_LIMIT) {
+            }
+            if (retained.copy_body_status == NL_CHECK_OUT_OF_MEMORY ||
+                retained.copy_body_status == NL_CHECK_RESOURCE_LIMIT) {
                 result =
                     report_error("COPY-BODY-C-RESOURCE",
                                  "scalar consumer validation failed", path, 1);
                 goto cleanup;
             }
-            goto copy_call;
+            if (!profile.retained_scalar_loop)
+                goto copy_call;
         }
         const bool ordinary_control = nl_control_profile_needs_world(profile);
         const bool ordinary_values =
