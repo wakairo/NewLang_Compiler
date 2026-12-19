@@ -2668,19 +2668,6 @@ static bool copy_call_emit_sum(FILE *stream, const NLCheckedFragment *f,
     return fputs("};\n", stream) >= 0;
 }
 
-/* A C switch would capture a Break targeting the surrounding source loop. */
-static bool copy_call_match_breaks_loop(const NLCheckedFragment *f,
-                                        NLCheckedNodeId id, size_t arms)
-{
-    for (size_t i = 0; i < arms; ++i) {
-        const NLCheckedFragment *arm = nl_checked_match_arm(f, id, i);
-        for (size_t j = 0; j < nl_control_exits_count(arm->exits); ++j)
-            if (nl_control_exit_view(arm->exits, j)->kind == NL_EXIT_BREAK)
-                return true;
-    }
-    return false;
-}
-
 static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
                                  NLCheckedNodeId id, size_t depth,
                                  const CopyCallPlan *plan)
@@ -2704,11 +2691,12 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
           !copy_call_emit_type(stream, f->context, node->type) ||
           fprintf(stream, " nl_match_value_%zu_%zu;\n", depth, id) < 0)))
         return false;
-    const bool loop_break =
-        copy_call_match_breaks_loop(f, id, node->item_count);
-    if (!loop_break && (!v0_indent(stream, depth) ||
-                        fprintf(stream, "switch (nl_matched_%zu_%zu%stag) {\n",
-                                depth, id, member) < 0))
+    /* A C switch would capture a Break targeting the enclosing iteration.
+     * Select the dispatch form from the validated lexical loop ancestry. */
+    const bool in_loop = copy_call_iteration(f) != NULL;
+    if (!in_loop && (!v0_indent(stream, depth) ||
+                     fprintf(stream, "switch (nl_matched_%zu_%zu%stag) {\n",
+                             depth, id, member) < 0))
         return false;
     const size_t inside = depth + 1;
     for (size_t i = 0; i < node->item_count; ++i) {
@@ -2719,7 +2707,7 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
             nl_checked_node_view(arm, root->initializer);
         if (!v0_indent(stream, depth))
             return false;
-        if ((loop_break
+        if ((in_loop
                  ? fprintf(stream, "%sif (nl_matched_%zu_%zu%stag == %zu) {\n",
                            i ? "else " : "", depth, id, member, root->variant)
                  : fprintf(stream, "case %zu: {\n", root->variant)) < 0)
@@ -2746,12 +2734,12 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
              !copy_call_emit_value(stream, arm, body->tail, inside) ||
              fputs(";\n", stream) < 0))
             return false;
-        if ((!loop_break && !root->terminates &&
+        if ((!in_loop && !root->terminates &&
              (!v0_indent(stream, inside) || fputs("break;\n", stream) < 0)) ||
             !v0_indent(stream, depth) || fputs("}\n", stream) < 0)
             return false;
     }
-    if (loop_break)
+    if (in_loop)
         return v0_indent(stream, depth) &&
                fputs("else { abort(); }\n", stream) >= 0;
     return v0_indent(stream, depth) &&
