@@ -6,6 +6,8 @@ Pank V-1.0 の整理裁定と旧経路・固定例の対応は [DI-042](../NewLa
 
 **PROPOSED (unmerged)**。凍結版 [`spec-minus-0.8`](https://github.com/wakairo/NewLang_Compiler/tree/spec-minus-0.8) に続く候補。§6.2／§21.8 で、既存の同名宣言・束縛を優先し、未束縛の非修飾値式に `true`／`false` を選ぶ。採用する版名と `CURRENT_SPEC` の更新は Coordination の裁定を要する。旧版での比較による `bool` の生成と、未束縛名を拒否した観測は当時の裁定・結果として参照する。 [DI-045](../NewLang_Design_Intent_Ledger.md#di-045)
 
+同じ候補の §§7.4、8.4、27.4 に、同種の `&&`／`||` の列と短絡時の条件を統合する。[Minus 0.8 への旧裁定](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7720305576) と [採用済みの実装 #2275](https://github.com/wakairo/NewLang_Compiler/pull/2275) は来歴を示す。
+
 ---
 
 固定パスへ移行する直前の Draft 17.49 に含まれていた前付けを、当時の表記のまま収録します。

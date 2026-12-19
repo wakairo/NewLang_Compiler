@@ -1,6 +1,6 @@
 # Pank Minus 0.8 仕様書
 
-> §6.2 の `bool` literal と対応する §21.8 の追記は、[#2334](https://github.com/wakairo/NewLang_Compiler/issues/2334) の公開 source 追加候補です。版名と採用は Coordination が裁定します。
+> §6.2 の `bool` literal と §§7.4、8.4、21.8、27.4 の対応する改訂は、[#2334](https://github.com/wakairo/NewLang_Compiler/issues/2334) の候補です。版名と採用は Coordination が裁定します。
 
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
@@ -1284,7 +1284,21 @@ field / element は source order で評価する。
 
 ## 7.4 lazy control operation
 
-`&&`, `||`, `if` は lazy / conditional operation とする。
+`&&`、`||`、`if` は lazy / conditional operation とする。`if` の公開形式は §27.4 に従う。`&&`／`||` の公開形式は次のとおり。
+
+```text
+bool_operand := selected_single_comparison | selected_bool_primary
+logical_expression := bool_operand ('&&' bool_operand)+
+                    | bool_operand ('||' bool_operand)+
+```
+
+各項は、適格な比較一つ、又はその位置で既に公開されている厳密な core `bool` の primary 一つとする。例えば、適格な局所束縛、選択済みの固定 Copy field の読出し、又は §6.2 に従って解決した `bool` literal を使える。比較の左右には、それぞれの型と source の条件を適用する。比較は `&&`／`||` より強く結合し、論理式は core `bool` を一つ返す。
+
+一つの列で `&&` と `||` を混在させない。両方が必要なら、一方の式の結果を同じ `bool` 型の `let` 束縛で受けて使える。初期化式はその `let` の位置で評価するため、ガードを必要とする式はガードが成立する辺に置く。`if` の条件、`assert(...)`、型付き literal の括弧は各構文の区切りである。一般のグループ化括弧、比較の連鎖、算術との一般的な優先順位は選ばない。
+
+到達する項を左から右へ一度ずつ完全に評価する。比較の左右も記述順に評価する。`&&` は最初の偽で偽、`||` は最初の真で真を返し、後続の項を評価しない。全項に到達した場合は最後の項の値が結果になる。
+
+短絡で評価しない項にも、構文、名前解決、静的型、その文脈の適格性の検査を適用する。演算の評価時前提は、実際にその演算へ到達する全ての実行辺で成立する必要がある。`&&` の後続項には先行する全項が真の辺から、`||` の後続項には先行する全項が偽の辺から入る。その辺で同じ実値又は有効な memory version に結びつく失効していない事実を使える。短絡で演算に到達しない実行には、その演算の評価時前提を要求しない。
 
 `++` / `--` は v0 に入れない。
 
@@ -1346,14 +1360,14 @@ P が false なら contract violation / NewLang UB である。
 
 実行モード:
 
-- `contracts=check`: P を評価し、false なら diagnostic trap
-- `contracts=assume`: runtime check を省略でき、compiler は P を仮定する
+- `contracts=check`: §7.4 に従って P を一度評価する。偽なら診断 trap、真なら `unit` を返して続行する。
+- `contracts=assume`: runtime check を省略でき、compiler は P を仮定する。適格な P が真である責務と、P の評価で到達する演算の前提は適用する。
 
-公開 source の `P` は、既に選択済みの比較・論理演算・literal と、直接 lexical local の Copy 値の読出しから構成する。§17.1 が既に選ぶ直接 local の固定 Copy field の値を含む。関数呼出しを含む `P` は Deferred。各 operand は observable side effect を持たず、各演算の通常の precondition を満たす。
+公開 source の `P` は、選択済みの比較・literal、§7.4 の論理式、直接 lexical local の Copy 値の読出しから構成する。§17.1 が既に選ぶ直接 local の固定 Copy field の値を含む。全項にこの条件を適用する。関数呼出しを含む `P` は Deferred。各 operand は observable side effect を持たず、評価する各演算は §7.4 の到達辺で通常の precondition を満たす。
 
 ### fact propagation
 
-assert から得た fact は textual expression ではなく value / memory-location version に紐づく。
+正常な続行で使えるのは、P が真であることから従い、実値又は有効な memory version に結びつく事実とする。`A || B` が真であることだけから、個々の項が真であるとは仮定できない。
 
 依存する mutation / call / alias effect が発生した場合、fact は conservative に invalidate される。assertion は author の前提として位置・実値又は memory version に結びつける。§§34.1、34.7 の値の前提には、その操作で使う実値と一致して失効していない fact を使える。source issuer、権限、解放責務の履行、scope の延長、raw byte の Defined、EndRoot の条件を満たした証拠にはならない。§20.4 の ordinary API では到達し得る全合法呼出しでその前提が真になる責務がある。
 
@@ -7155,7 +7169,7 @@ if_expression :=
 - `if_expression` 自体はtrailing semicolonを持たない。
   block itemとしてresultをdiscardする場合の `;` は§19.1のordinary expression-item ruleに従う。
 
-condition expressionはexactly once評価し、static type `bool` を要求する。
+condition expression は一度評価し、厳密な core `bool` を要求する。条件に §7.4 の論理式を使う場合は、その公開構文と短絡の規則を適用する。
 condition resultに従ってexactly one lexical armを評価する。
 未選択armをruntimeで評価しない。
 
@@ -7253,7 +7267,7 @@ nested `if`、§26の `match`、§19.1 / §27.9のexplicit `return` は、
 例えばinner `match` armが `return` すれば、そのedgeはinner matchのnormal joinにもouter `if`のnormal joinにも参加しない。
 inner matchのnormal resultだけがその `if` armのlexical-block resultとしてouter joinへ参加する。
 
-本profileは `if let` / pattern condition / match guard / ternary conditional / short-circuit boolean syntaxを追加しない。
+`if` の固有構文には `if let` / pattern condition / match guard / ternary conditional を含めない。
 
 ## 27.5 loop expression
 
