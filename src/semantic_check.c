@@ -13006,8 +13006,12 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                    check->array_read_loan &&
                                    value.carrier == NL_CARRIER_LOOSE &&
                                    nl_ordinary_sum_package(c, type, input);
+    const bool loop_value_match = result_match && !borrowed &&
+                                  array_value_match &&
+                                  ordinary_loop_control(check->loop);
     if (result_match && !borrowed &&
-        (check->loop || (check->in_source_loan && !array_value_match))) {
+        ((check->loop && !loop_value_match) ||
+         (check->in_source_loan && !array_value_match))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "RESULT-MATCH-PROFILE",
              "Copy sum match needs an unloaned function body or an eligible "
@@ -13296,6 +13300,17 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
+        /* A value match inside the active loop rejoins the current iteration.
+         * Its forked arms cannot add exits to the enclosing loop. */
+        if (loop_value_match &&
+            (branch.terminated ||
+             nl_control_exits_count(branch.artifact->exits) ||
+             nl_control_exits_count(branch.artifact->loop_returns))) {
+            fail(&branch, NL_CHECK_SEMANTIC_UNSUPPORTED, a->span,
+                 "RESULT-MATCH-PROFILE",
+                 "Copy sum match in an Array read loop requires normal arms");
+            goto failure;
+        }
         if (borrowed &&
             (nl_control_exits_count(branch.artifact->exits) ||
              nl_control_exits_count(branch.artifact->loop_returns))) {

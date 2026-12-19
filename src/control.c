@@ -1170,8 +1170,22 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (a->domains[i].live != b->domains[i].live ||
             a->domains[i].value != b->domains[i].value)
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (a->region_count != 0 || a->occurrence_count != 0)
+    if (a->region_count != 0 ||
+        (a->occurrence_count != 0 && !copy_slots_exact_memory))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    /* A captured Copy sum's installed payload stays in the exact frame,
+     * including when the sum is a fixed Array child. Slot widening gives no
+     * permission to change a captured occurrence. */
+    for (size_t i = 0; i < a->occurrence_count; ++i) {
+        const NLSemanticOccurrenceView x = a->occurrences[i],
+                                       y = b->occurrences[i];
+        if (x.live != y.live || x.root != y.root ||
+            x.payload_place != y.payload_place || x.variant != y.variant ||
+            (x.live &&
+             (!x.root || x.root > a->place_count ||
+              !nl_ordinary_copy_sum_type(a, a->places[x.root - 1].type))))
+            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    }
     for (size_t i = 0; i < a->value_count; ++i) {
         const NLSemanticValueView v = a->values[i];
         if (v.carrier != NL_CARRIER_ENDED &&

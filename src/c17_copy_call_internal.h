@@ -1234,6 +1234,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     NLTypeId type = input->type;
     const bool array_value_match = !borrowed && frame->loan;
+    const bool loop_value_match =
+        array_value_match && frame->loop && frame->loan == frame->loop_loan;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1285,6 +1287,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             (arm->result_match_parent != f || arm->result_match_node != id ||
              arm->result_match_arm_index != i || root->terminates))
             return false;
+        if (loop_value_match && nl_control_exits_count(arm->exits))
+            return false;
         seen[root->variant - 1] = true;
         const NLCheckedNodeView *block =
             nl_checked_node_view(arm, root->initializer);
@@ -1302,6 +1306,9 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .outer = frame,
                                 .function = frame->function,
                                 .loan = frame->loan,
+                                .loop = loop_value_match ? frame->loop : NULL,
+                                .loop_loan =
+                                    loop_value_match ? frame->loop_loan : NULL,
                                 .first_local = plan->visible_count};
         /* The implicit payload scope adds a reference without opening a
          * source loan. Keep the eligibility of the nearest lexical loan. */
