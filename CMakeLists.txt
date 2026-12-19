@@ -1687,7 +1687,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/native_current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1146_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        "${CMAKE_CURRENT_BINARY_DIR}/p1146-native")
+        "${CMAKE_CURRENT_BINARY_DIR}/p1146-native" "$<TARGET_FILE:p2227_observe>")
     add_executable(p1176_safety tests/p1176/safety.c)
     add_executable(p1176_oom tests/p1176/safety.c)
     add_executable(p1176_census tests/p1176/census.c)
