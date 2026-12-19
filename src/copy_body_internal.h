@@ -95,7 +95,7 @@ typedef struct NLCopyBodyProof {
 NLCheckStatus nl_copy_body_event(NLCheckedFragment *, NLCheckedNodeId,
                                  const NLSemanticContext *, bool placement);
 NLCheckStatus nl_copy_body_before(NLCheckedFragment *, NLCheckedNodeId,
-                                  const NLSemanticContext *);
+                                  const NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_copy_body_exit(NLCheckedFragment *, const NLSemanticContext *,
                                 NLCheckedResult);
 NLCheckStatus nl_copy_body_seal(NLCheckedFragment *, const NLCheckedFragment *,

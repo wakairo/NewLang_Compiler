@@ -16,6 +16,7 @@ def main(compiler, host, sanitizer):
         for name in (
             "zero_args", "one", "two", "two_zero_args", "changed_width",
             "formal", "main_local", "returned", "empty",
+            "before", "after", "alone", "interleave",
         ):
             directory = base / name
             directory.mkdir()

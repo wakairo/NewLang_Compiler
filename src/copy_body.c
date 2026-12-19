@@ -432,11 +432,16 @@ NLCheckStatus nl_copy_body_parameters(NLCheckedFragment *f,
     p->parameters.entry = p->entry;
     return status;
 }
+static bool copy_record_root(const NLSemanticContext *c, NLPlaceId root)
+{
+    NLSemanticPlaceView members[3];
+    return nl_copy_trio(c, root, members);
+}
 NLCheckStatus nl_copy_body_before(NLCheckedFragment *f, NLCheckedNodeId id,
-                                  const NLSemanticContext *c)
+                                  const NLSemanticContext *c, NLPlaceId root)
 {
     NLCopyBodyProof *p = f->copy_body;
-    if (!p)
+    if (!p || !copy_record_root(c, root))
         return NL_CHECK_OK;
     if (p->pending || p->sealed)
         return NL_CHECK_INTERNAL_ERROR;
@@ -476,6 +481,8 @@ NLCheckStatus nl_copy_body_event(NLCheckedFragment *f, NLCheckedNodeId id,
         if (!p)
             return NL_CHECK_OK;
         root = n->field.parent;
+        if (!copy_record_root(c, root))
+            return NL_CHECK_OK;
     }
     if (p->sealed || p->view.event_count >= NL_SEMANTIC_MAX_ENTRIES)
         return NL_CHECK_RESOURCE_LIMIT;
