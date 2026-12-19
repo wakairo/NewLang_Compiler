@@ -2,6 +2,18 @@
 
 Pank V-1.0 の整理裁定と旧経路・固定例の対応は [DI-042](../NewLang_Design_Intent_Ledger.md#di-042--pank-v-10-の凍結に向けた経路整理と完成分母) を参照する。
 
+## Pank Minus 0.7（Issue #2334）
+
+保護された `main` の [CURRENT_SPEC](CURRENT_SPEC.md) がこの版を選択した時点で規範となる。比較元の凍結版は [Pank Minus 0.8](https://github.com/wakairo/NewLang_Compiler/tree/spec-minus-0.8)。
+
+- §§5.6、6、21.8。 `true`／`false`、core 整数型、`byte` の意味を、周囲の宣言に依存しないよう確定した。普通の字句 namespace への導入制限は §21.8 に集約し、field／variant label は実型で解決する。
+- §§7.4、8.4、27.4。[旧短絡裁定](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7720305576) を本文へ統合し、項の範囲、通常直接呼出しの評価、全項の静的検査と到達辺の前提を明記した。assert 述語の追加制約を維持する。
+- §§18.1、25.2b、25.9、34.6。固定 Array を完結した具体的な Copy 要素型と固定長に基づく通常の値とし、公開構築、local、全体 Copy、普通の値引数／結果、実貸出からの span の範囲を定めた。
+
+[設計判断 DI-045–047](../NewLang_Design_Intent_Ledger.md#di-045) · [設計レビュー #2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)
+
+---
+
 固定パスへ移行する直前の Draft 17.49 に含まれていた前付けを、当時の表記のまま収録します。
 現行の規範は [v0 仕様書](NewLang_v0_spec.md) で確認できます。
 旧版と行参照は [Draft 17.49 の元ファイル](NewLang_v0_spec_Draft17_49.md) で参照できます。

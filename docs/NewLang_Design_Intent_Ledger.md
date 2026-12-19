@@ -659,3 +659,28 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **選択範囲の確定**。§17.4 に四操作の既存の意味論を軸にした一つの公開表を置く。適格な普通の ref・source の実 access を照合し、read と write、旧値を返す replace と旧値を終える store、same-place と distinct-place の swap を区別する。ref の取得経路に固有の whitelist を追加しない。
 - **KEEP／DEFER**。既存の整数二項算術と型付き負数 literal を区別し、通常整数の単項マイナスと assertion 内の関数呼出しは Deferred。固定 Copy 積の field の一般集合は §16.4 に揃える。§18.1c の実責務 carrier の locator pointer は既存の使用を保持し、普通の Copy 積の field を拡張しない。
 - 旧規範ラベルの来歴と固定観測は旧版に保持する。新しい構文、解析の下限、`unchecked`、`try_*` はこの裁定の範囲から外す。
+
+<a id="di-045"></a>
+
+### DI-045 — bool literal と短絡（Issue #2334）
+
+この記録は、独立審査を経た保護 `main` が Pank Minus 0.7 を選択した時点で **ADOPTED** となる。候補は [#2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)。
+- **KEEP** 比較、厳密な型、普通の名前の字句 lookup、実型で解決する field／variant label（DI-001）と、[#2265 の短絡裁定](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7720305576) の静的検査・評価順。全項の適格性と、到達辺での演算前提は §§7.4、8.4、27.4 に規定する。
+- **INTENTIONALLY REPLACE** 旧 [P13 #84](https://github.com/wakairo/NewLang_Compiler/issues/84) と [M #834](https://github.com/wakairo/NewLang_Compiler/issues/834#issuecomment-6379833647) の未束縛拒否、及び今回の旧候補の字句優先。`true`／`false` は §4.9 の `unit` と同様に周囲の ordinary 宣言で意味を変えない（§§6.2、21.8）。同名の普通の束縛を禁止し、label の位置は実型で決める。短絡項の公開範囲は §7.4 に列挙し、普通の直接 bool 呼出しを実際に到達した辺で評価する。assert の関数呼出し、bool literal pattern、数値からの真偽化は **DEFER**。 [core 綴りのレビュー](https://github.com/wakairo/NewLang_Compiler/pull/2335#issuecomment-7859714040)
+
+<a id="di-046"></a>
+
+### DI-046 — 数値型の core 綴り（Issue #2334）
+
+この記録は、独立審査を経た保護 `main` が Pank Minus 0.7 を選択した時点で **ADOPTED** となる。候補は [#2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)。
+- **KEEP** DI-041 の型付き十進 literal、厳密な型と値域、§5.6 の値保存と `byte`／`u8` の相互変換。
+- **INTENTIONALLY REPLACE** [同綴りの ordinary 宣言との競合](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7702426649)。旧候補の「decimal では型、通常引数では同名 callable を先に探す」分岐に代わり、§21.8 に列挙する型綴りを ordinary 宣言・束縛から外す。相互変換の両方向を同じ規則で読めるよう `byte` も含める。§§5.6、6.1 が引数形から literal 又は変換を決める。従来の同名宣言の置換を許容し、型、値域、値、label namespace を個別に検査する。
+
+<a id="di-047"></a>
+
+### DI-047 — 固定 Copy Array の公開値境界（Issue #2334）
+
+この記録は、独立審査を経た保護 `main` が Pank Minus 0.7 を選択した時点で **ADOPTED** となる。候補は [#2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)。
+- **KEEP** DI-016／027–029／040／042 の固定領域・要素・実貸出の区別、実 target layout、§25.2a の全体値消費、§25.9 の lexical span を通る明示アクセス。
+- **INTENTIONALLY REPLACE** 要素型と長さを `Array<Option<u8>,4>` に固定した公開構築。具体的で完結した storable・Sized・Copy の `T`、固定長 `N`、厳密型の全初期化を共通条件にする。ordinary local、Copy、普通の by-value parameter／result を同じ値規則で扱い、別配置と実 child・依存を保持する。個別型だけに値渡しを加える案では同じ性質を持つ他の固定 Array を区別する根拠がない。 [Array の裁定候補](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7838982602)
+- **DEFER** non-Copy Array の新規公開構築・普通の値境界、追加 field と generic の位置、一般の ref／span 署名。規範は §§18.1、25.2b、25.9、34.6 に置く。
