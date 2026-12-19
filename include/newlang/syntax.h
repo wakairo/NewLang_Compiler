@@ -65,7 +65,9 @@ typedef enum {
     NL_SYNTAX_INTEGER_LITERAL,    /* §6 typed decimal payload */
     NL_SYNTAX_LOGICAL_IF,         /* §7.4 short circuit, conditional union */
     NL_SYNTAX_SHORT_CIRCUIT_BOOL, /* synthetic decisive value, operator span */
-    NL_SYNTAX_SUM_DECLARATION
+    NL_SYNTAX_SUM_DECLARATION,
+    NL_SYNTAX_FIXED_ARRAY_TYPE,
+    NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */
@@ -119,7 +121,8 @@ typedef struct {
         NLSourceSpan name; /* TYPE_NAME / EXPR_NAME / RECEIVER. */
         struct {
             const NLSyntaxNode *type, *elements;
-            size_t count; /* ordered initializer vector, not type count */
+            size_t count; /* declared extent for a type, initializer count for a
+                             value */
         } array4;
         struct {
             const NLSyntaxNode *left, *right;

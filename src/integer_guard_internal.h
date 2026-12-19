@@ -13,6 +13,12 @@ typedef struct {
     size_t arm;
 } NLIntegerGuard;
 
+typedef struct {
+    const NLCheckedNodeView *loan;
+    const NLSemanticValueView *span;
+    const NLCheckedNodeView *exact_source;
+} NLIntegerSpanBounds;
+
 enum {
     NL_INTEGER_GUARD_JOIN = 2
 };
@@ -64,6 +70,11 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
 bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *, NLIntegerRange *);
+bool nl_integer_guard_span_range(const NLIntegerGuard *,
+                                 const NLCheckedFragment *,
+                                 const NLSemanticContext *,
+                                 const NLCheckedNodeView *,
+                                 const NLIntegerSpanBounds *, NLIntegerRange *);
 /* Both operands must be the observed values on the same reachable edge.
  * False signals workspace OOM. */
 bool nl_integer_guard_order(const NLIntegerGuard *, const NLCheckedFragment *,
@@ -131,6 +142,7 @@ bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
 typedef bool (*NLIntegerRangeRefine)(void *, const NLCheckedFragment *,
                                      const NLCheckedNodeView *,
+                                     const NLIntegerSpanBounds *,
                                      NLIntegerRange *);
 /* Bounds for a checked value on its normal path, including representable
  * conversions and Add/Sub/Mul results. False signals workspace OOM. */
@@ -144,6 +156,35 @@ bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLCheckedNodeId operand,
                                         const NLIntegerType *,
                                         NLIntegerRange *);
+/* A contradictory call specialization cannot stand in for the proof of an
+ * element in the retained arm. The span belongs to the checked operation. */
+bool nl_integer_span_element_range(const NLCheckedFragment *,
+                                   const NLSemanticContext *,
+                                   NLCheckedNodeId operand,
+                                   const NLSemanticValueView *span,
+                                   NLIntegerRangeRefine, void *,
+                                   NLIntegerRange *);
+bool nl_integer_replay_span_element_range(const NLCheckedFragment *,
+                                          NLCheckedNodeId site,
+                                          const NLCheckedFragment *body,
+                                          NLCheckedNodeId operand,
+                                          const NLSemanticValueView *span,
+                                          NLIntegerRange *);
+/* A guarded point projection is bounded by the length of its actual span,
+ * independently of any particular actual index. A known excluded index can
+ * describe a skipped write, never a child on the retained source edge. */
+typedef struct {
+    bool bounded;
+    bool skipped;
+} NLIntegerSpanPoint;
+bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
+                           NLCheckedNodeId reference, NLIntegerRangeRefine,
+                           void *, NLIntegerSpanPoint *);
+bool nl_integer_replay_span_point(const NLCheckedFragment *,
+                                  NLCheckedNodeId site,
+                                  const NLCheckedFragment *body,
+                                  NLCheckedNodeId reference,
+                                  NLIntegerSpanPoint *);
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
                                     const NLSemanticContext *,
                                     const NLCheckedNodeView *);

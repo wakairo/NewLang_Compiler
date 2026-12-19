@@ -149,6 +149,9 @@ typedef struct NLNodeJoinProof {
 } NLNodeJoinProof;
 NLCheckStatus nl_array4_registry(NLSemanticContext *, NLTypeId *);
 bool nl_array4_type(const NLSemanticContext *, NLTypeId);
+NLCheckStatus nl_fixed_array_registry(NLSemanticContext *, NLTypeId, size_t,
+                                      NLTypeId *);
+bool nl_fixed_array_type(const NLSemanticContext *, NLTypeId);
 
 NLCheckStatus nl_array4_capture(NLCheckedFragment *, NLCheckedNodeId,
                                 const NLSemanticContext *);

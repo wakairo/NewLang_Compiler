@@ -95,12 +95,15 @@ def main(compiler, probe, faults, host, sanitizer):
         ("payload-range", changed(ctor, "u8(83)", "u8(256)"), "V1-U8-LITERAL-RANGE"),
         ("missing-payload", changed(ctor, some, "Option<u8>::Some"), "P6-CONSTRUCTOR-SHAPE"),
         ("wrong-variant", changed(ctor, some, "Option<u8>::Other(u8(83))"), "P6-UNKNOWN-VARIANT"),
-        ("two-some", changed(ctor, vector(original_slots), vector([some, none, some, none])), "ARRAY4-SOME-INITIALIZER"),
-        ("nonliteral", changed(ctor, some, "Option<u8>::Some({ u8(83) })"), "ARRAY4-SOME-INITIALIZER"),
         ("index-bounds", changed(source, "usize(2)", "usize(4)"), "ARRAY4-INDEX-BOUNDS"),
         ("index-type", changed(source, "usize(2)", "u8(2)"), "ARRAY4-INDEX-TYPE"),
         ("nonliteral-index", changed(source, "usize(2)", "usize(0) + usize(2)"), "ARRAY4-INDEX-PROFILE"),
         ("missing-arm", changed(source, "            Some(active_byte) => { active_byte },\n", ""), "P6-EXHAUSTIVENESS"),
+    )
+    ordinary_constructors = (
+        ("two-some", changed(ctor, vector(original_slots),
+                             vector([some, none, some, none]))),
+        ("nonliteral", changed(ctor, some, "Option<u8>::Some({ u8(83) })")),
     )
     with TemporaryDirectory(prefix="p2050-present-") as temp:
         temp = Path(temp)
@@ -124,6 +127,12 @@ def main(compiler, probe, faults, host, sanitizer):
             folder = temp / name
             folder.mkdir()
             refused(compiler, folder, text, reason)
+        # Both old constructor-only limitations have ordinary native cases.
+        # The separate legacy array_element cases above retain their checks.
+        for name, text in ordinary_constructors:
+            folder = temp / name
+            folder.mkdir()
+            native(folder, host, sanitizer, emit(compiler, folder, text, True), b"")
         folder = temp / "constructor"
         folder.mkdir()
         native(folder, host, sanitizer, emit(compiler, folder, ctor, True), b"")

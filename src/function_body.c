@@ -110,7 +110,8 @@ NLCheckStatus nl_sem_function_exit(const NLSemanticContext *c,
                         v.value_dependencies[d].fact)
                     return NL_CHECK_SEMANTIC_ERROR;
         }
-        if (c->types[v.type - 1].view.kind != NL_TYPE_REF)
+        const NLSemanticTypeKind kind = c->types[v.type - 1].view.kind;
+        if (kind != NL_TYPE_REF && kind != NL_TYPE_SPAN)
             continue;
         for (size_t j = 0; j < nl_sem_ref_count(v); ++j) {
             const NLReferenceFacts fact = nl_sem_ref_fact(v, j);

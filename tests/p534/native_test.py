@@ -131,11 +131,24 @@ def main():
             check_present_constructor(compilers, file, cc, sanitizer)
         else:
             check_refusal(compilers, semantic_gate, file, expected[name], case['sha256'])
-    for name, diagnostic in [('unknown_variant', 'P6-UNKNOWN-VARIANT'),
-                             ('two_some', 'ARRAY4-SOME-INITIALIZER')]:
-        file = directory / (name + '.nl')
-        check_refusal(compilers, semantic_gate, file, diagnostic,
-                      hashlib.sha256(file.read_bytes()).hexdigest())
+    file = directory / 'unknown_variant.nl'
+    check_refusal(compilers, semantic_gate, file, 'P6-UNKNOWN-VARIANT',
+                  hashlib.sha256(file.read_bytes()).hexdigest())
+    # The opt-in legacy compiler retains its original selection and rollback.
+    # Minus 0.7 allows any correctly typed initializer in the ordinary Array.
+    file = directory / 'two_some.nl'
+    digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    check_refusal((compiler,), semantic_gate, file, 'ARRAY4-SOME-INITIALIZER',
+                  digest)
+    check = run([regular, '--check', str(file)])
+    emitted = run([regular, str(file)])
+    require(check.returncode == 0 and not (check.stdout or check.stderr), check)
+    require(emitted.returncode == 0 and emitted.stdout and not emitted.stderr,
+            emitted)
+    with tempfile.TemporaryDirectory(prefix='p534-two-some-') as tmp:
+        native = execute(Path(tmp), cc, 'two-some', emitted.stdout, True, sanitizer)
+    print(json.dumps({'case': file.stem, 'sha256': digest, 'check': 0,
+                      'c17': 0, 'ordinary_native': native}))
     print('P534 Option Array4 all-None and constructor-only Some PASS')
 
 

@@ -100,7 +100,7 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
-/* A result is loose and an installed product names its actual local place.
+/* A result is loose and an installed aggregate names its actual local place.
  * Each resolved member belongs to its actual parent in this same world. */
 static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
                              NLValueId id, NLPlaceId place, NLValueId owner,
@@ -112,8 +112,9 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
         !nl_semantic_value_view(c, id, &value))
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
-    const bool product = nl_ordinary_copy_product_type(c, type);
-    if (!product && !ordinary_copy_scalar(t->view.kind))
+    const bool aggregate =
+        nl_ordinary_copy_product_type(c, type) || nl_fixed_array_type(c, type);
+    if (!aggregate && !ordinary_copy_scalar(t->view.kind))
         return false;
     NLSemanticValueView expected = {.type = type,
                                     .carrier = place   ? NL_CARRIER_PLACE
@@ -122,7 +123,7 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
                                     .owner_place = place,
                                     .aggregate_owner = owner,
                                     .field_count =
-                                        product ? t->view.field_count : 0,
+                                        aggregate ? t->view.field_count : 0,
                                     .scalar_known = value.scalar_known,
                                     .scalar_value = value.scalar_value};
     memcpy(expected.fields, value.fields,
@@ -134,7 +135,7 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
     if (value.scalar_known) {
         const NLNominalUsizeTarget *target = nl_nominal_usize_target(c);
         const NLIntegerType *integer = nl_integer_kind(t->view.kind);
-        if (product || t->view.kind == NL_TYPE_UNIT ||
+        if (aggregate || t->view.kind == NL_TYPE_UNIT ||
             (t->view.kind == NL_TYPE_BOOL && value.scalar_value > 1) ||
             (t->view.kind == NL_TYPE_BYTE && value.scalar_value > UINT8_MAX) ||
             (integer && value.scalar_value > nl_integer_mask(integer)) ||
@@ -168,7 +169,7 @@ bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
 
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
 {
-    return nl_recursive_local_type(c, type) || nl_array4_type(c, type) ||
+    return nl_recursive_local_type(c, type) || nl_fixed_array_type(c, type) ||
            nl_ordinary_copy_product_type(c, type);
 }
 
@@ -219,7 +220,8 @@ static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
                                   .parent_field_index = i};
         c->places[root - 1].fixed_fields[i] = child;
         ++c->places[root - 1].fixed_field_count;
-        s = nl_ordinary_copy_product_type(c, type)
+        s = (nl_ordinary_copy_product_type(c, type) ||
+             nl_fixed_array_type(c, type))
                 ? attach_fixed(c, child, depth + 1)
                 : nl_sum_attach(c, child);
         if (s != NL_CHECK_OK)

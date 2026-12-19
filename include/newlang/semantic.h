@@ -66,7 +66,8 @@ typedef enum {
     NL_TYPE_M8,
     NL_TYPE_M16,
     NL_TYPE_M32,
-    NL_TYPE_M64
+    NL_TYPE_M64,
+    NL_TYPE_SPAN
 } NLSemanticTypeKind;
 typedef struct {
     NLSemanticTypeKind kind;
@@ -141,6 +142,7 @@ typedef struct {
     NLReferenceFacts reference;
     size_t reference_count; /* zero: concrete reference; nonzero: joined ref */
     NLReferenceFacts references[NL_SEMANTIC_MAX_REF_ALTERNATIVES];
+    size_t span_start, span_length; /* relative to the scoped Array root */
     NLPlaceId slot_place; /* unique empty typed occupancy responsibility */
     NLBackingRegionId allocation_region; /* final-deallocation authority */
     NLBackingRange occupancy; /* Storage/slot responsibility, value-owned */
