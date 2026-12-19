@@ -158,9 +158,13 @@ ROWS = {
     })},
     "p1152": {
         "80-known-condition": finish(1, old=66, updated=137, sibling=192, old_copy=66),
+        "82-different-child-control": finish(1, result=14, copied=14, decision=1,
+                                             old=66, updated=137, sibling=192, old_copy=66),
     },
     "p1158": {
         "80-known-return-control": leave(0, **{"original.f0": 83, "original.f1": 151}),
+        "82-extra-return-control": finish(1, result=16, copied=16, decision=0,
+                                          old=109, updated=182, sibling=37, old_copy=109),
     },
     "p1169": {
         "81-existing-return-control": leave(0, **{"original.f0": 83, "original.f1": 151}),
@@ -221,6 +225,12 @@ OTHER_BRANCH = {
                                 leave(0, **{"parcel.f0": 57, "parcel.f1": 218})),
     ("p2106", "unit-outer-write"): ("input_end = usize(146)", "input_end = usize(144)",
                                    leave(0, **{"tag.f0": 41, "tag.f1": 207})),
+    ("p1152", "82-different-child-control"): (
+        "copied < usize(15)", "copied < usize(14)",
+        finish(1, result=14, copied=14, decision=0, old=192, updated=66, sibling=23, old_copy=192)),
+    ("p1158", "82-extra-return-control"): (
+        "copied < usize(16)", "copied < usize(17)",
+        leave(0, result=16, copied=16, decision=1, **{"original.f0": 37, "original.f1": 109})),
 }
 
 
