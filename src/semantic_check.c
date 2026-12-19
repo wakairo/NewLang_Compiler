@@ -2701,6 +2701,21 @@ static bool integer_range_on_path(Check *check,
     return true;
 }
 
+static bool integer_order_on_path(Check *check, const NLCheckedNodeView *lower,
+                                  const NLCheckedNodeView *upper, bool strict)
+{
+    for (const IntegerGuardPath *p = check->integer_guard_path; p;
+         p = p->outer) {
+        bool found;
+        if (!nl_integer_guard_order(&p->guard, check->artifact, check->context,
+                                    lower, upper, strict, &found))
+            return host(check, NL_CHECK_OUT_OF_MEMORY, lower->span);
+        if (found)
+            return true;
+    }
+    return false;
+}
+
 static bool conversion_range_on_path(void *context,
                                      const NLCheckedFragment *operand_owner,
                                      const NLCheckedNodeView *operand,
@@ -4220,6 +4235,11 @@ static bool integer_interval_precondition(Check *check,
     if (nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
                                          NULL))
         return true;
+    if (op == NL_INTEGER_SUB && type->family == NL_INTEGER_UNSIGNED &&
+        integer_order_on_path(check, rhs_node, lhs_node, false))
+        return true;
+    if (check->status != NL_CHECK_OK)
+        return false;
     if (!nl_integer_expression_range(owner, world, left, type,
                                      conversion_range_on_path, check, &lhs) ||
         !nl_integer_expression_range(owner, world, right, type,
