@@ -1,10 +1,8 @@
-# Pank Minus 0.8 仕様書
-
-> §6.2 の `bool` literal と §§7.4、8.4、21.8、27.4 の対応する改訂は、[#2334](https://github.com/wakairo/NewLang_Compiler/issues/2334) の候補です。版名と採用は Coordination が裁定します。
+# Pank Minus 0.7 仕様書
 
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
-> Pank Minus 0.8 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
+> Pank Minus 0.7 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
 > ISO 規格相当の網羅性・厳密性・用語整備を目標としない。
 >
 > v0 で最も重要なのは、**実装可能な意味論の核を明示し、設計上の仮定を検証可能にすること**である。
@@ -1166,7 +1164,9 @@ signed shift は v0 では提供しない。
 T(x)
 ```
 
-は数学的な値を保つ変換であり、`x` が `T` で表現可能であることを precondition とする。
+は、§21.8 に列挙する core 整数型又は `byte` の綴り `T` と、通常の値式 `x` を一つ持つ明示的な値変換である。対象型はその core 型に確定し、同じ綴りの普通の callable を探さない。引数が §6.1 の十進 payload なら整数 literal の規則を適用する。
+
+値変換はこの節で定義する型の組について数学的な値を保ち、`x` が `T` で表現可能であることを precondition とする。型の組・引数形・値域が不適格ならその理由で拒否する。
 
 `usize` と他の数値型の間でも、変換先で表現できる場合に限り値を変換できる。
 整数の値変換から ptr provenance、`Storage`、BackingRegion identity は得られない。
@@ -1182,7 +1182,7 @@ byte(x: u8) -> byte
 
 両conversionはbijectionであり、全256 valuesに対してtotalである。
 
-conceptual source spellingはordinary explicit conversion formを使用する。
+公開 source は上記の明示的な値変換の形を使う。`byte` は整数 literal の対象型にならない。
 
 ```text
 let n = u8(b)
@@ -1219,20 +1219,19 @@ usize(3)
 m32(10)
 ```
 
-整数 literal は解決した整数型を指定した形で用い、明示した数を数学的整数として対象型の範囲と照合する。Array の型引数の定数は通常の値式としての bare literal ではない。literal・値変換・普通の呼出しは既に選択した字句 lookup と各引数形に従う。型・値域の失敗で別の構築や呼出しへ読み替えない。
+整数 literal は、§21.8 に列挙する core 整数型の正確な綴りと、括弧内の十進 payload の組である。payload は十進数字列又は負号に続く十進数字列とし、数学的整数として対象型の値域と照合する。Array の長さの十進記法は型引数に属する（§25.2b）。
+
+同じ core 整数型の綴りに通常の値式を渡す形は §5.6 の明示変換となる。例えば `u8(1)` は literal、`u8(x)` は値変換である。引数の個数・型・値域で失敗した経路から別の経路へ切り替えない。普通の callable の呼出しは §21.8 の字句 lookup に従う。名義型は、layout が一致しても整数 literal の対象型にならない。
 
 wrap / saturate / modulo は行わない。
 
-`i32(-2)` の `-2` は「unary minus applied to 2」ではなく、typed literal construction として扱ってよい。
-これにより signed minimum も自然に表現できる。
+`i32(-2)` の負号は literal の payload に属する。同じ形式で signed minimum を表現できる。
 
 ## 6.2 `bool` literal
 
-普通の式で一つの非修飾名を値として使う位置に、大小文字を区別した正確な綴り `true` 又は `false` を書ける。§21.8 の普通の字句 lookup を先に行い、同名の宣言又は束縛が無い場合にだけ、この式を `bool` literal として解決する。同名が見つかった場合はその普通の名前の規則を適用し、値に使えない名前、型の不一致又は利用不能を literal に読み替えない。
+値式の大小文字を区別した正確な綴り `true` と `false` は、それぞれ厳密な core `bool` の真と偽を表す literal である。副作用や依存を持たず、通常の Copy および Discardable の規則を適用する。宣言・束縛と label の位置は §21.8 に従う。
 
-literal `true` は真、`false` は偽を表す。両方とも厳密な core `bool` の値を一つ生じ、副作用や依存を持たない。その値には通常の Copy および Discardable の規則を適用する。`if` の型検査と分岐の規則は §27.4、`assert` の規則は §8.4 に従う。
-
-本節は数値との暗黙変換や `bool(y)` による数値変換を追加しない。`bool` と数値型の区別は §5.1 に従う。
+`if` の型検査と分岐は §27.4、`assert` は §8.4 に従う。数値との暗黙変換及び `bool(y)` による数値変換は v0 の公開 source に含めない。
 
 ---
 
@@ -1287,18 +1286,24 @@ field / element は source order で評価する。
 `&&`、`||`、`if` は lazy / conditional operation とする。`if` の公開形式は §27.4 に従う。`&&`／`||` の公開形式は次のとおり。
 
 ```text
-bool_operand := selected_single_comparison | selected_bool_primary
+bool_operand := selected_single_comparison
+              | bool_literal
+              | lexical_value
+              | selected_copy_field_read
+              | ordinary_direct_call
 logical_expression := bool_operand ('&&' bool_operand)+
                     | bool_operand ('||' bool_operand)+
 ```
 
-各項は、適格な比較一つ、又はその位置で既に公開されている厳密な core `bool` の primary 一つとする。例えば、適格な局所束縛、選択済みの固定 Copy field の読出し、又は §6.2 に従って解決した `bool` literal を使える。比較の左右には、それぞれの型と source の条件を適用する。比較は `&&`／`||` より強く結合し、論理式は core `bool` を一つ返す。
+各項は厳密な core `bool` 値を一つ生じる。比較は既存規則で適格な一つの比較、literal は §6.2、lexical value は利用可能な普通の束縛の読出し、field read は §17.1 の選択済みの固定 Copy field の読出し、direct call は §18 の選択済みの通常直接呼出しとする。比較の両辺・call の実引数を含む各子式には、それぞれの型・source・効果・scope の規則を適用する。比較は `&&`／`||` より強く結合する。
+
+論理式は `if` の条件、`let` の初期化、関数の結果式や `return` の値など、その式の使用を既存規則が認める位置で core `bool` 値を一つ返す。通常の `if (ready && probe()) { … } else { … }` で `probe()` がその位置で適格な bool 戻り値の直接呼出しなら、`ready` が偽のとき呼出しは0回、真のとき1回。call の効果は実際に評価された辺にだけ生じる。`assert` の述語には §8.4 の追加制約を適用する。
 
 一つの列で `&&` と `||` を混在させない。両方が必要なら、一方の式の結果を同じ `bool` 型の `let` 束縛で受けて使える。初期化式はその `let` の位置で評価するため、ガードを必要とする式はガードが成立する辺に置く。`if` の条件、`assert(...)`、型付き literal の括弧は各構文の区切りである。一般のグループ化括弧、比較の連鎖、算術との一般的な優先順位は選ばない。
 
 到達する項を左から右へ一度ずつ完全に評価する。比較の左右も記述順に評価する。`&&` は最初の偽で偽、`||` は最初の真で真を返し、後続の項を評価しない。全項に到達した場合は最後の項の値が結果になる。
 
-短絡で評価しない項にも、構文、名前解決、静的型、その文脈の適格性の検査を適用する。演算の評価時前提は、実際にその演算へ到達する全ての実行辺で成立する必要がある。`&&` の後続項には先行する全項が真の辺から、`||` の後続項には先行する全項が偽の辺から入る。その辺で同じ実値又は有効な memory version に結びつく失効していない事実を使える。短絡で演算に到達しない実行には、その演算の評価時前提を要求しない。
+短絡で評価しない項にも、構文、名前解決、静的型、その文脈の適格性の検査を適用する。演算の評価時前提は、実際にその演算へ到達する全ての実行辺で成立する必要がある。`&&` の後続項には先行する全項が真の辺から、`||` の後続項には先行する全項が偽の辺から入る。その辺で同じ実値又は有効な memory version に結びつく失効していない事実を使える。すべての実行で評価されない項にも静的検査を適用する。既存規則で型と構文が適格な演算であれば、定数ゼロを除数とする場合でも、非ゼロの前提はその演算へ到達する実行辺で要求する。`false && (u8(1) / u8(0))` は静的に不適格である。括弧による一般のグループ化は選んでおらず、商の型も `bool` ではない。
 
 `++` / `--` は v0 に入れない。
 
@@ -1363,7 +1368,7 @@ P が false なら contract violation / NewLang UB である。
 - `contracts=check`: §7.4 に従って P を一度評価する。偽なら診断 trap、真なら `unit` を返して続行する。
 - `contracts=assume`: runtime check を省略でき、compiler は P を仮定する。適格な P が真である責務と、P の評価で到達する演算の前提は適用する。
 
-公開 source の `P` は、選択済みの比較・literal、§7.4 の論理式、直接 lexical local の Copy 値の読出しから構成する。§17.1 が既に選ぶ直接 local の固定 Copy field の値を含む。全項にこの条件を適用する。関数呼出しを含む `P` は Deferred。各 operand は observable side effect を持たず、評価する各演算は §7.4 の到達辺で通常の precondition を満たす。
+公開 source の `P` は、選択済みの比較・literal、§7.4 の論理式、直接 lexical local の Copy 値の読出しから構成する。§17.1 が既に選ぶ直接 local の固定 Copy field の値を含む。論理式を構成する全ての項、比較の両辺及びそれらの子式にこの条件を適用する。短絡で実行されない項も含む。通常の関数呼出しを含む `P` は Deferred。各 operand は observable side effect を持たず、評価する各演算は §7.4 の到達辺で通常の precondition を満たす。
 
 ### fact propagation
 
@@ -4250,8 +4255,7 @@ parameter :=
 - `fn` はこのtop-level declarationを導入するstructural source wordであり、§21.8のcurrent structural reserved setに属する。
   lexer-wide keyword token classは要求しないが、exact spelling `fn` をordinary lexical nameとして導入してはならない。
 - `function_name` / `parameter_name` はordinary lexical source nameであり、
-  §4.9のdistinguished spelling `unit` および§21.8のcurrent structural reserved set
-  `fn` / `let` / `return` / `match` / `if` / `else` / `loop` / `continue` / `break` を使用できない。
+  §21.8 の distinguished core 綴りと構造語を使用できない。
 - parameter nameは同一function signature内で互いにdistinctでなければならない。
 - zero parameterはexactly `()`。
 - parameter listのtrailing commaは本closed profileでは許可しない。
@@ -4293,6 +4297,8 @@ semantic unitへの所属とvisibilityは§28に従う。
 普通の積では、適格な名義型・明示適用型を値渡しの引数・結果の型に使える位置を §16.4 で定める。普通の評価、新しい仮引数束縛、scope と退出の規則を適用する。
 
 §26.1 で選ぶ concrete closed sum は同節に従い、この ordinary function の by-value parameter と result に使える。既存の評価順、formal、通常の scope と退出の規則を適用する。
+
+§25.2b の適格な `Array<T,N>` も、この普通の非 generic 関数の値 parameter と result に使える。引数と formal、返す値と result 型の実 `T` と `N` はそれぞれ厳密に一致させる。通常の全体値の Copy で元の値は Available のまま、callee は fresh formal を持つ。配置、依存、正常な尾部と明示 Return、異常時の責務は §§13.5a、18.2–8、19、27 に従う。値の受渡しから caller の元の Array への貸出は生じない。
 
 ### ordinary function declaration visibility
 
@@ -5054,15 +5060,25 @@ dispatch nominal typeのdefining module/homeへ制限してよい。
 
 ## 21.8 ordinary / future qualified lookup
 
-v0ではordinary non-dependent nameはsingle compilation unitのlexical namespaceからlookupする。
+v0 では ordinary non-dependent name を、一つの compilation unit の字句 namespace から解決する。
 
-ただし§4.9のdistinguished core spelling `unit` は例外であり、
-ordinary lexical candidate setへ入るpredeclared bindingとして扱わない。
-value expression `unit` は直接core singleton valueを表し、ordinary lexical bindingでshadowできない。
-ordinary lexical namespaceへ `unit` を導入するsource formはname-admissibility errorとする。
+### distinguished core 綴り
 
-この例外は `unit` のtargeted source ruleであり、
-他のordinary nameについてbuiltin-first lookupやgeneral reserved-name tableを導入しない。
+次の正確な綴りを ordinary lexical namespace に宣言・束縛として導入する source は、導入位置で拒否する。§4.9 の `unit`、§6.2 の bool literal、§5.6／§6.1 の型・変換・整数 literal を、周囲の宣言から独立して決めるための規則である。
+
+```text
+unit true false
+i8 i16 i32 i64
+u8 u16 u32 u64
+m8 m16 m32 m64
+usize byte
+```
+
+関数名、formal、local、loop parameter、貸出 binder、multi-result receiver、分解・match の payload binder など、普通の字句名を導入する全ての位置に適用する。型の位置の整数型と `byte` は該当する core 型に確定する。値式の `true` と `false` は literal で、`true()` や `false()` は呼出しとして不適格。整数型と `byte` を先頭に持つ括弧付きの式は §§5.6、6.1 で判定する。
+
+field や variant の label は、実型を解決した後にその型の label namespace で解決する。`s@true` や `Flag::true` は該当する field 又は variant を使う。既に選択した sum の match での variant pattern も、scrutinee の型が決める実 variant label を使う。label と同じ綴りの普通の束縛を受け手として導入する形には、上の導入制限を適用する。`bool` 値そのものを対象にする literal pattern は Deferred。
+
+この集合以外の普通の名前は字句優先で解決する。lexer の token class は実装で選べる。
 
 ### current structural source-word reservation
 
@@ -5102,15 +5118,7 @@ ordinary lexical name admissibility、lexer token class、member namespace、sem
   ただし、そのmember/payload spellingをfresh ordinary lexical bindingへ受けるsource formでは
   receiver binding nameとして上記spellingを使用できない。
 
-§4.9の `unit` は本structural setに含めない。
-`unit` もordinary lexical namespaceへ導入できないが、
-core singleton type/valueを直接表すdistinguished core spellingであり、reservationのsemantic reasonが異なる。
-
-本区別により、狭い文法位置だけで意味を持つtype/modifier-like wordまで自動的にordinary-name reservationへ昇格させない。
-例えばcurrent frontendでtype/loan syntaxに現れる `ptr` / `ref` / `read` / `write` / `exclusive` / `using` 等は、
-それぞれのclosed grammatical positionのruleに従い、本structural setへ自動追加しない。
-
-`true` と `false` は ordinary name に使用できる。§6.2 の literal 解決は非修飾名を単独で値として使う式の位置に限る。宣言名・束縛名、call の callee、型名、field／variant label、pattern はそれぞれ既存の規則に従う。call の解決又は適格性の失敗を literal へ読み替えない。
+上に定めた distinguished core 綴りは、型又は値の意味を直接決める集合である。ここで列挙した構造語は文法の区切りや構文の開始・終了を決める。`ptr`、`ref`、`read`、`write`、`exclusive`、`using` 等は、それぞれの type／loan 構文上の位置の規則に従う。
 
 <a id="draft-1738-c832--contextual-unchecked-without-global-name-reservation-current_spec選択時の限定source採用"></a>
 
@@ -5916,9 +5924,13 @@ v0ではrecoverable mid-decomposition failure protocolを導入しない。
 
 ## 25.2b 固定 Array の構築
 
-公開構築は `Array<Option<u8>,4>{e0, e1, e2, e3}`。各初期化子は、その位置で使える厳密に `Option<u8>` 型の式とする。要素数は型の長さに一致し、初期化子は左から一度ずつ評価する。実初期値を対応する fixed child に結びつけ、layout 検査と全初期化が済んだ一つの Array 値を生じる。子の個数は layout の条件であり、`Some` の数や配置、初期化式の形、Array の local 数に制限を設けない。型の異なる別の構築形は Deferred。
+公開構築の形は `Array<T,N>{e0, …}`。ここで `T` はこの位置で適格な、具体的で完結した storable・Sized・Copy 型とする。要素型の適格性と §23.1 の target size・alignment・stride を、実型と実長で確認する。入れ子の固定 Array を要素に使う場合も同じ規則を再帰的に適用し、型の完結と target layout を要する。`N` は `usize` で表現できる非負のコンパイル時要素数で、この構築では型引数に十進数字列で書く。
 
-要素は §25.9 の lexical span でアクセスする。`usize` の実値が範囲内にあること、実 child の access と mode、貸出の scope を確認する。得た `Option<u8>` の Copy を §26 の普通の match で分け、選んだ arm で §17 の通常の state change と組み合わせられる。実 payload、実旧値、影響しない sibling、各辺の post-state と依存を保つ。専用の `read(array_element(r,i))` lowering やその利用位置による特例は Deferred。
+各初期化子は厳密な `T` 型の適格な式で、個数は `N` と一致する。記述順に一度ずつ完全評価し、対応する index の実 fixed child を初期化する。全初期化と layout 検査が成立した一つの Array 値を得る。部分初期化を公開しない。`N=0` では初期化子はなく `{}` と書く。実要素と有効な index は0、Array 自体の object size は §25.1 に従う。
+
+完成した値は普通の local、全体の Copy、及び §18.1 の普通の非 generic 関数の値 parameter・result に使える。Copy した別の local は別配置で、その子への更新は元の Array の子を更新しない。通常の値や子が持つ依存は Copy や値の受渡しでも保つ。例えば `Array<u8,2>{u8(1), u8(2)}`、`Array<bool,0>{}`、`Array<Option<u8>,4>{e0, e1, e2, e3}` は同じ規則の例である。`consume_array` は §25.2a の全体値と実要素の規則に従う。
+
+要素の公開アクセスは §25.9 の実 lexical loan から得る span を使う。実 `usize` の範囲、child の identity、access mode、実 scope と依存を確認する。実 child の read や replace は §17.4、要素の match は該当する既存の規則に従い、実旧値・sibling・各到達辺の post-state を区別する。non-Copy Array の新しい公開構築と普通の関数値境界、Array の Copy 積 field（§16.4）、利用者定義 generic の新しい適格位置、一般の ref／span parameter・result は Deferred。
 
 ## 25.3 span type
 
@@ -6128,7 +6140,7 @@ array refが持つsemantic dependencyも継承する。
 Cのarray-to-pointer decayに相当するimplicit conversionは導入しない。
 Array から span への変換は、次に選ぶ明示的な typed operation とする。
 
-- 既に source で利用できる、完成した live 固定 Array が Available な直接 lexical local にあるとき、§13.8 の `loan_read(array) { |r| … }` 又は実 write access のある `loan_write(array) { |r| … }` を使える。`array_span(r)` はこの binder の実 Array と同じ mode・長さ・scope・依存をもつ span を返す。この経路だけで Array 構築や貸出 place の文法は広がらない。
+- 既に source で利用できる、完成した live 固定 Array が Available な直接 lexical local にあるとき、§13.8 の `loan_read(array) { |r| … }` 又は実 write access のある `loan_write(array) { |r| … }` を使える。`array_span(r)` はこの binder の実 Array と同じ mode・長さ・scope・依存をもつ span を返す。公開構築は §25.2b、貸出 place は §13.8 に従う。
 - 同じ loan body 内に、実 span を local に受けるか、`len(s)`、`element(s, i)`、`subspan(s, start, count)` の位置引数に渡せる。添字と部分範囲は `usize` 値と実際の bounds の証明で決める。§25.6–8 の mode と scope を保存する。長さゼロの span も元の lexical scope を越えない。
 - `element` が返した実 child ref に対する公開操作は §17.4 に従う。各操作は scope と実 mode を保ち、独立した element lifetime を始めたり終えたりしない。
 - 各 call は §24 冒頭の lexical-first lookup に従う。ユーザー関数の同じ綴りや同じ数値が、実 span 由来の mode、bounds 又は actual child の証拠になることはない。ref／span とそれに依存する値・状態は body 終了前に §13.8 の scope 検査を受ける。一般の span formal や function result の source、custom backing、暗黙の貸出や `unchecked` の新形式は追加しない。
@@ -7032,8 +7044,7 @@ ordinary lexical nameとして導入できない。
 block-item positionではclosed binding formのstructural introducerとして扱い、
 ordinary function/local name `let` とのsource ambiguityを作らない。
 
-binding nameはordinary lexical nameであり、§4.9のdistinguished core spelling `unit` および
-§21.8のcurrent structural reserved set `fn` / `let` / `return` / `match` / `if` / `else` / `loop` / `continue` / `break` を使用できない。
+binding name は普通の字句名であり、§21.8 の distinguished core 綴りと構造語を使用できない。
 従って:
 
 ```text
@@ -7078,8 +7089,7 @@ let (value, empty) = take(p, ending);
 - RHSのchecked result countはreceiver countとexactly一致しなければならない。
 - resultはchecked result orderに従ってleft-to-rightにreceiverへ対応する。
 - receiver名は互いにdistinctで、current lexical scopeに対するfresh binding名でなければならない。
-- receiver名に§4.9のdistinguished core spelling `unit` または
-  §21.8のcurrent structural reserved set `fn` / `let` / `return` / `match` / `if` / `else` / `loop` / `continue` / `break` を使用してはならない。
+- receiver 名に §21.8 の distinguished core 綴りと構造語を使用できない。
 - receiver bindingはRHS内ではscopeに入らない。
 - RHS evaluation / semantic applicability / arity check / receivingの全てが成功した後に、全receiver bindingが一括してAvailableになる。
 - failure時に一部receiverだけを成立させてはならない。
@@ -7295,7 +7305,7 @@ loop_parameter :=
 - parenthesisを省略した `loop lexical_block` / `loop { ... }` shorthandは本closed profileに含めない。
 - loop parameter listのtrailing commaは許可しない。
 - `parameter_name` はfresh ordinary lexical binding nameであり、同一loop parameter list内で互いにdistinctでなければならない。
-- `parameter_name` には§4.9の `unit` または§21.8のcurrent structural reserved setを使用できない。
+- `parameter_name` に §21.8 の distinguished core 綴りと構造語を使用できない。
 - admissibleなouter ordinary bindingと同じspellingを使う場合は、loop body内でそのouter nameを通常のinner lexical bindingとしてshadowする。
 
 ### parameter static type / initializer
@@ -8238,9 +8248,9 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 
 | 裁定 | 内容 |
 | --- | --- |
-| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。固定 Array の構築（§25.2b）、固定 Array 由来の lexical span と element／subspan（§25.9）、既に得た Array 値の `consume_array`（§25.2a）。 |
+| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、既に得た Array 値の `consume_array`（§25.2a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
-| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan／一般 Array 構築・span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref／span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 

@@ -662,9 +662,25 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 
 <a id="di-045"></a>
 
-### DI-045 — 普通の式で使う `true`／`false`（Issue #2334）
+### DI-045 — bool literal と短絡（Issue #2334）
 
-- **PROPOSED (unmerged)**。Pank Minus 0.8 の §6／§21.8、Draft 17.15 と 17.34、および [P13 #84](https://github.com/wakairo/NewLang_Compiler/issues/84) と [M #834 の C 裁定](https://github.com/wakairo/NewLang_Compiler/issues/834#issuecomment-6379833647) を照合した。旧 P13 は bool literal を範囲外とし、旧 M は当時の比較を使う方針と単独の未束縛名の拒否を確認した。
-- **KEEP** DI-001 の `@`／`::`、DI-041 の整数 literal、§21.8 の普通の字句優先と構造語の集合、既存の厳密な `bool` 条件と比較。**INTENTIONALLY REPLACE** は、非修飾の値式で同名が無い場合の `true`／`false` に限る。既存名を優先すると現在有効な束縛と呼出しを保存できる。予約化は同じ綴りの宣言や参照を壊す。整数の真偽化や型付き `bool(y)` の数値変換はこの裁定から外す。
-- 以前は拒否された単独の未束縛名を受理するため、その形式を使った固定観測は当時の結果として扱う。選定理由と source の期待値は [#2334](https://github.com/wakairo/NewLang_Compiler/issues/2334) に記録する。
-- **KEEP／本文への統合**。Minus 0.8 の §7.4 の遅延評価と [#2265 の M 裁定](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7720305576) が選んだ、同種演算子の列、単一比較又は `bool` primary、静的全項検査と評価時前提を §§7.4、8.4、27.4 に収める。一般の優先順位やグループ化を選ばず、§6.2 の literal は既存の名前解決を経た primary として使う。[採用済み #2275](https://github.com/wakairo/NewLang_Compiler/pull/2275) は従来の比較／束縛の経路に対する実装の来歴。
+この記録は、独立審査を経た保護 `main` が Pank Minus 0.7 を選択した時点で **ADOPTED** となる。候補は [#2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)。
+- **KEEP** 比較、厳密な型、普通の名前の字句 lookup、実型で解決する field／variant label（DI-001）と、[#2265 の短絡裁定](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7720305576) の静的検査・評価順。全項の適格性と、到達辺での演算前提は §§7.4、8.4、27.4 に規定する。
+- **INTENTIONALLY REPLACE** 旧 [P13 #84](https://github.com/wakairo/NewLang_Compiler/issues/84) と [M #834](https://github.com/wakairo/NewLang_Compiler/issues/834#issuecomment-6379833647) の未束縛拒否、及び今回の旧候補の字句優先。`true`／`false` は §4.9 の `unit` と同様に周囲の ordinary 宣言で意味を変えない（§§6.2、21.8）。同名の普通の束縛を禁止し、label の位置は実型で決める。短絡項の公開範囲は §7.4 に列挙し、普通の直接 bool 呼出しを実際に到達した辺で評価する。assert の関数呼出し、bool literal pattern、数値からの真偽化は **DEFER**。 [core 綴りのレビュー](https://github.com/wakairo/NewLang_Compiler/pull/2335#issuecomment-7859714040)
+
+<a id="di-046"></a>
+
+### DI-046 — 数値型の core 綴り（Issue #2334）
+
+この記録は、独立審査を経た保護 `main` が Pank Minus 0.7 を選択した時点で **ADOPTED** となる。候補は [#2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)。
+- **KEEP** DI-041 の型付き十進 literal、厳密な型と値域、§5.6 の値保存と `byte`／`u8` の相互変換。
+- **INTENTIONALLY REPLACE** [同綴りの ordinary 宣言との競合](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7702426649)。旧候補の「decimal では型、通常引数では同名 callable を先に探す」分岐に代わり、§21.8 に列挙する型綴りを ordinary 宣言・束縛から外す。相互変換の両方向を同じ規則で読めるよう `byte` も含める。§§5.6、6.1 が引数形から literal 又は変換を決める。従来の同名宣言の置換を許容し、型、値域、値、label namespace を個別に検査する。
+
+<a id="di-047"></a>
+
+### DI-047 — 固定 Copy Array の公開値境界（Issue #2334）
+
+この記録は、独立審査を経た保護 `main` が Pank Minus 0.7 を選択した時点で **ADOPTED** となる。候補は [#2335](https://github.com/wakairo/NewLang_Compiler/pull/2335)。
+- **KEEP** DI-016／027–029／040／042 の固定領域・要素・実貸出の区別、実 target layout、§25.2a の全体値消費、§25.9 の lexical span を通る明示アクセス。
+- **INTENTIONALLY REPLACE** 要素型と長さを `Array<Option<u8>,4>` に固定した公開構築。具体的で完結した storable・Sized・Copy の `T`、固定長 `N`、厳密型の全初期化を共通条件にする。ordinary local、Copy、普通の by-value parameter／result を同じ値規則で扱い、別配置と実 child・依存を保持する。個別型だけに値渡しを加える案では同じ性質を持つ他の固定 Array を区別する根拠がない。 [Array の裁定候補](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7838982602)
+- **DEFER** non-Copy Array の新規公開構築・普通の値境界、追加 field と generic の位置、一般の ref／span 署名。規範は §§18.1、25.2b、25.9、34.6 に置く。
