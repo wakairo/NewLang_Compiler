@@ -2746,7 +2746,7 @@ include(tests/p1455/CMakeLists.txt)
         "${p2349_sum}")
     add_test(NAME p2349_copy_sum_loan_named_output.unit COMMAND p694_fault_test
         "${p2349_sum}" "${CMAKE_CURRENT_BINARY_DIR}/p2349-copy-sum.c" resource)
-    set(p2349_iteration "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2349/loop-copy-sum.nl")
+    set(p2349_iteration "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2349/loop-fault.nl")
     add_test(NAME p2349_copy_sum_iteration_rollback.unit COMMAND p2119_owned rollback
         "${p2349_iteration}")
     add_test(NAME p2349_copy_sum_iteration_named_output.unit COMMAND p694_fault_test
@@ -3081,6 +3081,8 @@ include(tests/p1455/CMakeLists.txt)
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONHASHSEED=0;LC_ALL=C;ASAN_OPTIONS=detect_leaks=1:halt_on_error=1;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
     set_tests_properties(p2338_other_length_rollback.unit PROPERTIES TIMEOUT 240)
     set_tests_properties(p2338_other_length_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2349_copy_sum_iteration_rollback.unit
+        p2349_copy_sum_iteration_named_output.unit PROPERTIES TIMEOUT 180)
     # The two-producer matrix compiles original and observed C at O0 and O2.
     set_tests_properties(p1945_two_widening_if.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p1951_selected_byte_helper.integration PROPERTIES TIMEOUT 180)
