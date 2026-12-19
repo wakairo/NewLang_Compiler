@@ -1728,8 +1728,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                           span))
                     return false;
                 if (check->capture_copy_body &&
-                    !host(check, nl_copy_body_before(check->artifact, call, c,
-                                              root),
+                    !host(check,
+                          nl_copy_body_before(check->artifact, call, c, root),
                           span))
                     return false;
                 if (!host(check,
