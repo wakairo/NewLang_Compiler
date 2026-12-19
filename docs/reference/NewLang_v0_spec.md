@@ -1200,7 +1200,11 @@ reinterpret_bits<T>(x)
 
 ---
 
-# 6. 整数 literal
+<a id="6-整数-literal"></a>
+
+# 6. literal
+
+## 6.1 整数 literal
 
 v0 では bare integer literal を expression としない。
 
@@ -1219,6 +1223,14 @@ wrap / saturate / modulo は行わない。
 
 `i32(-2)` の `-2` は「unary minus applied to 2」ではなく、typed literal construction として扱ってよい。
 これにより signed minimum も自然に表現できる。
+
+## 6.2 `bool` literal
+
+普通の式で一つの非修飾名を値として使う位置に、大小文字を区別した正確な綴り `true` 又は `false` を書ける。§21.8 の普通の字句 lookup を先に行い、同名の宣言又は束縛が無い場合にだけ、この式を `bool` literal として解決する。同名が見つかった場合はその普通の名前の規則を適用し、値に使えない名前、型の不一致又は利用不能を literal に読み替えない。
+
+literal `true` は真、`false` は偽を表す。両方とも厳密な core `bool` の値を一つ生じ、副作用や依存を持たない。その値には通常の Copy および Discardable の規則を適用する。`if` の型検査と分岐の規則は §27.4、`assert` の規則は §8.4 に従う。
+
+本節は数値との暗黙変換や `bool(y)` による数値変換を追加しない。`bool` と数値型の区別は §5.1 に従う。
 
 ---
 
@@ -5081,6 +5093,8 @@ core singleton type/valueを直接表すdistinguished core spellingであり、r
 本区別により、狭い文法位置だけで意味を持つtype/modifier-like wordまで自動的にordinary-name reservationへ昇格させない。
 例えばcurrent frontendでtype/loan syntaxに現れる `ptr` / `ref` / `read` / `write` / `exclusive` / `using` 等は、
 それぞれのclosed grammatical positionのruleに従い、本structural setへ自動追加しない。
+
+`true` と `false` は ordinary name に使用できる。§6.2 の literal 解決は非修飾名を単独で値として使う式の位置に限る。宣言名・束縛名、call の callee、型名、field／variant label、pattern はそれぞれ既存の規則に従う。call の解決又は適格性の失敗を literal へ読み替えない。
 
 <a id="draft-1738-c832--contextual-unchecked-without-global-name-reservation-current_spec選択時の限定source採用"></a>
 

@@ -659,3 +659,9 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **選択範囲の確定**。§17.4 に四操作の既存の意味論を軸にした一つの公開表を置く。適格な普通の ref・source の実 access を照合し、read と write、旧値を返す replace と旧値を終える store、same-place と distinct-place の swap を区別する。ref の取得経路に固有の whitelist を追加しない。
 - **KEEP／DEFER**。既存の整数二項算術と型付き負数 literal を区別し、通常整数の単項マイナスと assertion 内の関数呼出しは Deferred。固定 Copy 積の field の一般集合は §16.4 に揃える。§18.1c の実責務 carrier の locator pointer は既存の使用を保持し、普通の Copy 積の field を拡張しない。
 - 旧規範ラベルの来歴と固定観測は旧版に保持する。新しい構文、解析の下限、`unchecked`、`try_*` はこの裁定の範囲から外す。
+
+### DI-045 — 普通の式で使う `true`／`false`（Issue #2334）
+
+- **PROPOSED (unmerged)**。Pank Minus 0.8 の §6／§21.8、Draft 17.15 と 17.34、および [P13 #84](https://github.com/wakairo/NewLang_Compiler/issues/84) と [M #834 の C 裁定](https://github.com/wakairo/NewLang_Compiler/issues/834#issuecomment-6379833647) を照合した。旧 P13 は bool literal を範囲外とし、旧 M は当時の比較を使う方針と単独の未束縛名の拒否を確認した。
+- **KEEP** DI-001 の `@`／`::`、DI-041 の整数 literal、§21.8 の普通の字句優先と構造語の集合、既存の厳密な `bool` 条件と比較。**INTENTIONALLY REPLACE** は、非修飾の値式で同名が無い場合の `true`／`false` に限る。既存名を優先すると現在有効な束縛と呼出しを保存できる。予約化は同じ綴りの宣言や参照を壊す。整数の真偽化や型付き `bool(y)` の数値変換はこの裁定から外す。
+- 以前は拒否された単独の未束縛名を受理するため、その形式を使った固定観測は当時の結果として扱う。選定理由と source の期待値は [#2334](https://github.com/wakairo/NewLang_Compiler/issues/2334) に記録する。
