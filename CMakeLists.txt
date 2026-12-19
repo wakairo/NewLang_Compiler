@@ -2733,6 +2733,14 @@ include(tests/p1455/CMakeLists.txt)
             "${p2338_source}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-${p2338_case}.c"
             "${p2338_fault_mode}")
     endforeach()
+    add_test(NAME p2353_copy_break.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2353/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2353_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2353/fault.nl")
+    add_test(NAME p2353_copy_break_rollback.unit COMMAND p2119_owned rollback
+        "${p2353_input}")
+    add_test(NAME p2353_copy_break_named_output.unit COMMAND p694_fault_test
+        "${p2353_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2353-copy-break.c" resource)
     add_test(NAME p2343_loan_scalar_control.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2343/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

@@ -8064,6 +8064,27 @@ static NLValueId join_copy_members(Check *check,
                               *b = &post[1]->values[right - 1];
     NLSemanticValueView value = {.type = a->type,
                                  .field_count = a->field_count};
+    /* A common tag carries the join of its real payloads. Different tags
+     * retain only the ordinary unknown sum, never one arm's private ID. */
+    if (nl_ordinary_copy_sum_type(check->context, value.type)) {
+        if (a->variant == b->variant) {
+            value.variant = a->variant;
+            if (a->sum_payload) {
+                value.sum_payload = join_copy_members(
+                    check, post, a->sum_payload, b->sum_payload, span);
+                if (!value.sum_payload)
+                    return 0;
+            }
+        }
+        NLValueId result = new_value(check, value, span);
+        if (result && value.sum_payload) {
+            NLSemanticValueView *payload =
+                &check->context->values[value.sum_payload - 1];
+            payload->carrier = NL_CARRIER_SUM;
+            payload->sum_owner = result;
+        }
+        return result;
+    }
     if (a->scalar_known && b->scalar_known &&
         a->scalar_value == b->scalar_value) {
         value.scalar_known = true;
@@ -11248,6 +11269,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                                         .argument_count = count});
     if (id == 0)
         goto cleanup;
+    bool package = false;
     if (breaks == 0) {
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
@@ -11307,6 +11329,9 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
             goto cleanup;
         }
         const bool ref = join_ref_type(c, type);
+        package = ordinary_loop_control(&loop) &&
+                  (nl_ordinary_copy_product_type(c, type) ||
+                   nl_ordinary_copy_sum_type(c, type));
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
                 nl_control_exit_view(body.artifact->exits, i);
@@ -11344,6 +11369,18 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
                         check->status = branch.status;
                         check->diagnostic = branch.diagnostic;
                     }
+                    goto cleanup;
+                }
+            } else if (package) {
+                const NLValueId input = edge->values[0].value;
+                NLSemanticValueView v;
+                if (!nl_copy_same_types(c, post) ||
+                    !nl_semantic_value_view(post, input, &v) ||
+                    v.carrier != NL_CARRIER_LOOSE || v.owner_place ||
+                    v.sum_owner || v.aggregate_owner ||
+                    !(nl_ordinary_copy_loose_product(post, type, input) ||
+                      nl_ordinary_sum_package(post, type, input))) {
+                    loop_precision(check, syntax->span);
                     goto cleanup;
                 }
             } else if (!flat_copy(c, type)) {
@@ -11405,6 +11442,27 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
             }
             ref_join.reference = ref_join.references[0];
             value = new_value(check, ref_join, syntax->span);
+        } else if (package) {
+            /* Fold only validated Break worlds. A self-join imports the
+             * first package without borrowing its iteration-local IDs. */
+            value = 0;
+            for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
+                const NLControlExitView *edge =
+                    nl_control_exit_view(body.artifact->exits, i);
+                if (edge->kind != NL_EXIT_BREAK)
+                    continue;
+                const NLSemanticContext *post =
+                    nl_control_state_context((NLControlState *)edge->state);
+                const NLValueId input = edge->values[0].value;
+                const NLSemanticContext *states[2] = {value ? c : post, post};
+                NLValueId next = join_copy_members(
+                    check, states, value ? value : input, input, syntax->span);
+                if (!next)
+                    goto cleanup;
+                if (value)
+                    end_temporary(check, value);
+                value = next;
+            }
         } else if (flat_copy(c, type)) {
             value = type == 1
                         ? 0
@@ -11423,9 +11481,9 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
      * P6's normal-current frame checks above remain mandatory. */
     if (!save_arm(check, id, body_artifact, syntax->span))
         goto cleanup;
-    /* The empty header has the same source-bound Continue obligations. Keep
-     * it for a loop with no normal result. */
-    if (retain_scalar_control ||
+    /* The empty header has the same source-bound exit obligations. Keep
+     * it for a finite package result or a loop with no normal result. */
+    if (retain_scalar_control || package ||
         (!count && !breaks && continues && ordinary_loop_control(&loop))) {
         for (i = 1; i < count; ++i)
             view(check, initials[i - 1])->next_argument = initials[i];
