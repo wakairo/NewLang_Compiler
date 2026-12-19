@@ -207,8 +207,23 @@ static bool bool_type(void)
     CHECK(register_unit(f.context, "fn id_bool(b:bool)->bool{b}", NL_CHECK_OK,
                         NULL));
     CHECK(body_ok(f.context, "id_bool(cond)"));
-    CHECK(test_rejected(f.context, "if(true){unit}else{unit}", TEST_SOURCE,
-                        NL_CHECK_SEMANTIC_ERROR, "P3-UNKNOWN-BINDING"));
+    const char *literal_ifs[] = {"if(true){unit}else{unit}",
+                                 "if(false){unit}else{unit}"};
+    for (size_t i = 0; i < sizeof(literal_ifs) / sizeof(literal_ifs[0]); ++i) {
+        TestChecked checked = {0};
+        CHECK(test_run(f.context, literal_ifs[i], TEST_SOURCE, NL_CHECK_OK,
+                       NULL, &checked));
+        const NLCheckedNodeView *branch = test_root(&checked);
+        CHECK(branch->kind == NL_CHECKED_IF &&
+              branch->type == nl_semantic_unit_type(f.context));
+        const NLCheckedNodeView *literal =
+            nl_checked_node_view(checked.artifact, branch->initializer);
+        CHECK(literal && literal->kind == NL_CHECKED_BOOL_LITERAL &&
+              literal->type == boolean && literal->has_scalar_result &&
+              literal->scalar_result.known &&
+              literal->scalar_result.value == (i == 0));
+        test_checked_destroy(&checked);
+    }
     NLPlaceId empty;
     CHECK(nl_semantic_seed_slot(f.context, "empty", boolean, &b, &empty) ==
           NL_CHECK_OK);
