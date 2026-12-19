@@ -653,6 +653,106 @@ static bool integer_conversion_tests(void)
     return true;
 }
 
+static bool bool_literal_tests(void)
+{
+    NLSemanticContext *context = NULL;
+    CHECK(nl_semantic_create(&context) == NL_CHECK_OK);
+    const NLTypeId boolean = nl_semantic_core_type(context, NL_TYPE_BOOL);
+    const char *inputs[] = {"false", "true"};
+    for (size_t expected = 0; expected < sizeof(inputs) / sizeof(*inputs);
+         ++expected) {
+        NLSource *source = NULL;
+        NLParser *parser = NULL;
+        NLSyntaxTree *tree = NULL;
+        const char *text = inputs[expected];
+        CHECK(nl_source_create(text, strlen(text), "bool-source", &source) ==
+              NL_SOURCE_OK);
+        CHECK(nl_parser_create(source, &parser) == NL_PARSE_OK);
+        CHECK(nl_parser_parse_source_fragment(parser, &tree, NULL) ==
+              NL_PARSE_OK);
+        nl_parser_destroy(parser);
+        const NLSyntaxView *syntax =
+            nl_syntax_node_view(nl_syntax_tree_root(tree));
+        CHECK(syntax->kind == NL_SYNTAX_BOOL_LITERAL);
+        CHECK(syntax->span.start_byte == 0 &&
+              syntax->span.end_byte == strlen(text));
+
+        TestState before;
+        CHECK(test_state(context, &before));
+        NLCheckedFragment *artifact = NULL;
+        for (fail_at = 0; fail_at < 500; ++fail_at) {
+            NLCheckDiagnostic diagnostic = {0};
+            injecting = true;
+            allocation_index = 0;
+            const NLCheckStatus status = nl_semantic_check_source_fragment(
+                context, tree, &artifact, &diagnostic);
+            injecting = false;
+            if (status == NL_CHECK_OK)
+                break;
+            CHECK(status == NL_CHECK_OUT_OF_MEMORY && artifact == NULL);
+            CHECK(diagnostic.diagnostic.code &&
+                  strcmp(diagnostic.diagnostic.code, "P3-OUT-OF-MEMORY") == 0);
+            CHECK(test_unchanged(context, &before));
+        }
+        CHECK(artifact && fail_at > 0);
+        const NLCheckedNodeView *node =
+            nl_checked_node_view(artifact, nl_checked_root(artifact));
+        CHECK(node && node->kind == NL_CHECKED_BOOL_LITERAL &&
+              node->type == boolean && node->result_count == 1 &&
+              node->results[0].type == boolean && node->has_scalar_result &&
+              node->scalar_result.type == boolean &&
+              node->scalar_result.known &&
+              node->scalar_result.value == expected);
+        NLSemanticValueView value;
+        CHECK(nl_semantic_value_view(context, node->results[0].value, &value) &&
+              value.type == boolean &&
+              value.dependencies == NL_DEPENDENCY_FREE && value.scalar_known &&
+              value.scalar_value == expected);
+        printf("%s: exact Bool, %zu CHECK allocation failures rolled back\n",
+               text, fail_at);
+        nl_checked_destroy(artifact);
+        nl_syntax_tree_destroy(tree);
+        nl_source_destroy(source);
+        CHECK(test_rejected(context, text, TEST_EXPRESSION,
+                            NL_CHECK_SEMANTIC_ERROR, "P3-UNKNOWN-BINDING"));
+    }
+    CHECK(test_rejected(context, "let true=false", TEST_SOURCE,
+                        NL_CHECK_SEMANTIC_ERROR, "P10-RESERVED-NAME"));
+    CHECK(test_rejected(context, "false()", TEST_SOURCE,
+                        NL_CHECK_SEMANTIC_ERROR, "P3-UNKNOWN-CALLEE"));
+    CHECK(test_rejected(context, "{let temporary=true; missing}", TEST_SOURCE,
+                        NL_CHECK_SEMANTIC_ERROR, "P3-UNKNOWN-BINDING"));
+    const NLAggregateField fields[] = {{"true", boolean}, {"false", boolean}};
+    NLTypeId flags;
+    CHECK(nl_semantic_register_aggregate(context, "Flags", fields, 2, &flags) ==
+          NL_CHECK_OK);
+    TestChecked named = {0};
+    CHECK(test_run(context, "Flags{true:true,false:false}", TEST_SOURCE,
+                   NL_CHECK_OK, NULL, &named));
+    const NLCheckedNodeView *root = test_root(&named);
+    NLSemanticValueView record;
+    CHECK(root->result_count == 1 && root->type == flags &&
+          nl_semantic_value_view(context, root->results[0].value, &record) &&
+          record.field_count == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        NLSemanticValueView field;
+        CHECK(nl_semantic_value_view(context, record.fields[i], &field) &&
+              field.type == boolean && field.scalar_known &&
+              field.scalar_value == (i == 0));
+    }
+    test_checked_destroy(&named);
+    CHECK(test_run(context, "{let True=false; True}", TEST_SOURCE, NL_CHECK_OK,
+                   NULL, &named));
+    root = test_root(&named);
+    NLSemanticValueView read;
+    CHECK(root->result_count == 1 && root->type == boolean &&
+          nl_semantic_value_view(context, root->results[0].value, &read) &&
+          read.scalar_known && read.scalar_value == 0);
+    test_checked_destroy(&named);
+    nl_semantic_destroy(context);
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2)
@@ -671,5 +771,7 @@ int main(int argc, char **argv)
         return diagnostic_tests() ? 0 : 1;
     if (strcmp(argv[1], "integer_conversion") == 0)
         return integer_conversion_tests() ? 0 : 1;
+    if (strcmp(argv[1], "bool_literal") == 0)
+        return bool_literal_tests() ? 0 : 1;
     return 2;
 }

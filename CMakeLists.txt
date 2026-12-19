@@ -912,7 +912,7 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(source_slice_test tests/unit/source_slice_test.c)
     target_link_libraries(source_slice_test PRIVATE newlang_semantic newlang_parser)
     target_link_options(source_slice_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    foreach(group parser binding receiving aggregate failure diagnostic integer_conversion)
+    foreach(group parser binding receiving aggregate failure diagnostic integer_conversion bool_literal)
         add_test(NAME p5_${group}.unit COMMAND source_slice_test ${group})
     endforeach()
 
@@ -2691,6 +2691,9 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/repair/tag-then-whole-direct.nl")
     add_test(NAME p2331_integer_loops_and_ranges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2331/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2344_bool_and_array_diagnostics.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2344/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     foreach(p2331_case IN ITEMS proposal-usize-break width-rollback)
         set(p2331_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2331/${p2331_case}.nl")
