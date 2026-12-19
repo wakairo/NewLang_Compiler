@@ -2730,11 +2730,13 @@ static bool logical_right_not_evaluated(const Check *);
 static bool integer_range_on_path(Check *check,
                                   const NLCheckedFragment *operand_owner,
                                   const NLCheckedNodeView *operand,
+                                  const NLIntegerSpanBounds *span_bounds,
                                   NLIntegerRange *range)
 {
     for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (!nl_integer_guard_range(&p->guard, operand_owner, check->context,
-                                    operand, range))
+        if (!nl_integer_guard_span_range(&p->guard, operand_owner,
+                                         check->context, operand, span_bounds,
+                                         range))
             return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
     return true;
 }
@@ -2754,12 +2756,14 @@ static bool integer_order_on_path(Check *check, const NLCheckedNodeView *lower,
     return false;
 }
 
-static bool conversion_range_on_path(void *context,
+static bool checked_expression_range(void *context,
                                      const NLCheckedFragment *operand_owner,
                                      const NLCheckedNodeView *operand,
+                                     const NLIntegerSpanBounds *span_bounds,
                                      NLIntegerRange *range)
 {
-    return integer_range_on_path(context, operand_owner, operand, range);
+    return integer_range_on_path(context, operand_owner, operand, span_bounds,
+                                 range);
 }
 
 static void integer_conversion_failure(Check *check, NLSourceSpan span,
@@ -2914,7 +2918,7 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     const bool total = nl_integer_conversion_fits(source, target, range);
     if (!known && !total) {
         if (!nl_integer_expression_range(check->artifact, c, arg, source,
-                                         conversion_range_on_path, check,
+                                         checked_expression_range, check,
                                          &range)) {
             (void)host(check, NL_CHECK_OUT_OF_MEMORY, call->span);
             return 0;
@@ -4296,8 +4300,8 @@ static bool integer_interval_precondition(Check *check,
     const NLSemanticContext *world = check->context;
     const NLCheckedNodeView *lhs_node = view(check, left);
     const NLCheckedNodeView *rhs_node = view(check, right);
-    if (!integer_range_on_path(check, owner, lhs_node, &lhs) ||
-        !integer_range_on_path(check, owner, rhs_node, &rhs))
+    if (!integer_range_on_path(check, owner, lhs_node, NULL, &lhs) ||
+        !integer_range_on_path(check, owner, rhs_node, NULL, &rhs))
         return false;
 
     const NLCheckedFragment *body =
@@ -4315,9 +4319,9 @@ static bool integer_interval_precondition(Check *check,
     if (check->status != NL_CHECK_OK)
         return false;
     if (!nl_integer_expression_range(owner, world, left, type,
-                                     conversion_range_on_path, check, &lhs) ||
+                                     checked_expression_range, check, &lhs) ||
         !nl_integer_expression_range(owner, world, right, type,
-                                     conversion_range_on_path, check, &rhs)) {
+                                     checked_expression_range, check, &rhs)) {
         return host(check, NL_CHECK_OUT_OF_MEMORY, lhs_node->span);
     }
     left_range.local = nl_integer_value_range(type, a, lhs);
@@ -4939,6 +4943,7 @@ static bool array4_ordinary_name(Check *check, const NLSyntaxNode *call_node)
 }
 
 static bool array_subscript_range(Check *check, NLCheckedNodeId operand,
+                                  const NLSemanticValueView *element_span,
                                   NLIntegerRange *range)
 {
     const NLIntegerType *usize = nl_integer_kind(NL_TYPE_USIZE);
@@ -4952,10 +4957,14 @@ static bool array_subscript_range(Check *check, NLCheckedNodeId operand,
         return false;
     }
     *range = nl_integer_type_range(usize);
-    return nl_integer_expression_range(check->artifact, check->context, operand,
-                                       usize, conversion_range_on_path, check,
-                                       range) ||
-           host(check, NL_CHECK_OUT_OF_MEMORY, node->span);
+    const bool proved =
+        element_span ? nl_integer_span_element_range(
+                           check->artifact, check->context, operand,
+                           element_span, checked_expression_range, check, range)
+                     : nl_integer_expression_range(
+                           check->artifact, check->context, operand, usize,
+                           checked_expression_range, check, range);
+    return proved || host(check, NL_CHECK_OUT_OF_MEMORY, node->span);
 }
 
 static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
@@ -5023,11 +5032,13 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
             .scalar_value = length};
     } else {
         NLIntegerRange index;
-        if (!array_subscript_range(check, args[1], &index))
+        const NLSemanticValueView *element_span =
+            kind == NL_CHECKED_SPAN_ELEMENT ? &base : NULL;
+        if (!array_subscript_range(check, args[1], element_span, &index))
             return 0;
         if (kind == NL_CHECKED_SUBSPAN) {
             NLIntegerRange extent;
-            if (!array_subscript_range(check, args[2], &extent))
+            if (!array_subscript_range(check, args[2], NULL, &extent))
                 return 0;
             if (index.lower != index.upper || extent.lower != extent.upper ||
                 index.upper > length || extent.upper > length - index.upper) {

@@ -37,6 +37,7 @@ def main(compiler, host, sanitizer):
             "guarded-index-named", "array-bound-element", "ordered-subspan-read",
             "ordered-subspan-replace", "array-call-lexical",
             "array-call-retained-body", "array-match-in-loan", "array-write-join",
+            "array-value-write-offset", "array-write-skipped-normal",
         ):
             native(compiler, host, sanitizer, HERE / (name + ".nl"), case(name))
 
@@ -70,6 +71,18 @@ def main(compiler, host, sanitizer):
                  "replace(element(array_span(root), usize(0)), u8(79))"),
                 ("assert(second == u8(79))", "assert(second == u8(54))"),
                 ("assert(sibling == u8(31))", "assert(sibling == u8(79))"),
+            )),
+            ("array-write-skipped-copy", "array-write-skipped-normal", (
+                ("if (index == requested && index < len(view))", """let count = len(view);
+        let limit = count;
+        if (index < limit && requested == index)"""),
+            )),
+            ("array-write-skipped-else", "array-write-skipped-normal", (
+                ("""if (index == requested && index < len(view)) {
+            replace(element(view, index), incoming);
+            unit
+        } else { unit };""", """if (index >= len(view) || index != requested) { unit }
+        else { replace(element(view, index), incoming); unit };"""),
             )),
         ):
             native(compiler, host, sanitizer, derived(name, original, *edits), case(name))
@@ -105,6 +118,14 @@ def main(compiler, host, sanitizer):
     observed + u8(180);
     copy
 """),
+            )),
+            ("array-write-offset-other-value", "array-value-write-offset", "P7-SINGULAR-REF-PRECISION", (
+                ("observation == requested && observation < usize(1) && index < len(view)",
+                 "requested < usize(1) && index < len(view)"),
+            )),
+            ("array-write-skipped-oob", "array-write-skipped-normal", "SPAN-ELEMENT-BOUNDS", (
+                ("index == requested && index < len(view)",
+                 "index == requested && index <= len(view)"),
             )),
         ):
             reject(compiler, derived(name, original, *edits), case(name), code)

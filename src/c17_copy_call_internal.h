@@ -1719,8 +1719,13 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
             !copy_call_expression(plan, frame, operand, depth + 1))
             return false;
         bound[i - 1] = nl_integer_type_range(usize);
-        if (!nl_integer_replay_expression_range(
-                f, id, frame->function->body, operand, usize, &bound[i - 1])) {
+        const bool proved = subspan ? nl_integer_replay_expression_range(
+                                          f, id, frame->function->body, operand,
+                                          usize, &bound[i - 1])
+                                    : nl_integer_replay_span_element_range(
+                                          f, id, frame->function->body, operand,
+                                          &input, &bound[0]);
+        if (!proved) {
             plan->range_oom = true;
             return false;
         }
