@@ -1,4 +1,5 @@
 #include "newlang/copy_body.h"
+#include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "semantic_internal.h"
 #include "unchecked_ref_internal.h"
@@ -232,11 +233,6 @@ static void destroy(NLCheckedFragment *f)
     free(p->caller_signatures.entries);
     free(p);
 }
-static bool nominal(const NLSemanticContext *c, NLTypeId t)
-{
-    return nl_fixed_type(c, t) && !nl_recursive_local_type(c, t) &&
-           !nl_array4_type(c, t);
-}
 static NLCheckStatus scopes(const NLSemanticContext *c,
                             NLSemanticScopeView **out, size_t *count)
 {
@@ -259,7 +255,7 @@ bool nl_copy_trio(const NLSemanticContext *c, NLPlaceId root,
         r.parent_aggregate || r.parent_sum || r.governing_domain ||
         r.placement.region || !r.current_fact || !r.current_value ||
         r.current_value > c->value_count || r.fixed_field_count != 2 ||
-        !nominal(c, r.type))
+        !nl_ordinary_copy_product_type(c, r.type))
         return false;
     out[0] = r;
     for (size_t i = 0; i < 2; ++i) {
@@ -436,11 +432,16 @@ NLCheckStatus nl_copy_body_parameters(NLCheckedFragment *f,
     p->parameters.entry = p->entry;
     return status;
 }
+static bool copy_record_root(const NLSemanticContext *c, NLPlaceId root)
+{
+    NLSemanticPlaceView members[3];
+    return nl_copy_trio(c, root, members);
+}
 NLCheckStatus nl_copy_body_before(NLCheckedFragment *f, NLCheckedNodeId id,
-                                  const NLSemanticContext *c)
+                                  const NLSemanticContext *c, NLPlaceId root)
 {
     NLCopyBodyProof *p = f->copy_body;
-    if (!p)
+    if (!p || !copy_record_root(c, root))
         return NL_CHECK_OK;
     if (p->pending || p->sealed)
         return NL_CHECK_INTERNAL_ERROR;
@@ -457,9 +458,12 @@ NLCheckStatus nl_copy_body_event(NLCheckedFragment *f, NLCheckedNodeId id,
     NLSymbolId binding = 0;
     NLPlaceId root = 0;
     if (placement) {
+        /* This record receipt describes nominal fields. Fixed Array
+         * placement stays in the ordinary Copy and element checks. */
         if (n->kind != NL_CHECKED_BINDING || !n->symbol ||
             n->symbol > c->binding_count ||
-            !nominal(c, c->bindings[n->symbol - 1].view.type))
+            !nl_ordinary_copy_product_type(
+                c, c->bindings[n->symbol - 1].view.type))
             return NL_CHECK_OK;
         binding = n->symbol;
         root = c->bindings[binding - 1].view.place;
@@ -477,6 +481,8 @@ NLCheckStatus nl_copy_body_event(NLCheckedFragment *f, NLCheckedNodeId id,
         if (!p)
             return NL_CHECK_OK;
         root = n->field.parent;
+        if (!copy_record_root(c, root))
+            return NL_CHECK_OK;
     }
     if (p->sealed || p->view.event_count >= NL_SEMANTIC_MAX_ENTRIES)
         return NL_CHECK_RESOURCE_LIMIT;
@@ -1531,7 +1537,8 @@ static bool expression(Replay *r, NLCheckedNodeId id,
         break;
     }
     case NL_CHECKED_AGGREGATE: {
-        if (!nominal(r->proof->exit, n->type) || n->argument_count != 2)
+        if (!nl_ordinary_copy_product_type(r->proof->exit, n->type) ||
+            n->argument_count != 2)
             break;
         bool indices[2] = {false, false};
         size_t count = 0;
