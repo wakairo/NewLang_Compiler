@@ -12,8 +12,16 @@ SUPPORT = runpy.run_path(str(HERE.parent / "p2234" / "run.py"))
 success = SUPPORT["success"]
 
 
+def within_loan(source):
+    return source.replace(
+        "    let observed = loop (cursor = usize(8)) {",
+        "    let octet = u8(1);\n    let observed = loan_read(octet) { |scope| loop (cursor = usize(8)) {",
+    ).replace("    };\n    assert", "    } };\n    assert")
+
+
 def positives(source):
     yield "division-only", source, 8, 2
+    yield "loop-within-loan", within_loan(source), 8, 2
     alias = source.replace(
         "let quotient = usize(24) / cursor;",
         "let divisor = cursor;\n        let quotient = usize(24) / divisor;",
@@ -59,11 +67,8 @@ def refusals(source):
         "continue(usize(3))", "continue(usize(3), unit)"
     )
     yield "mixed-unit", mixed, nonzero, 3
-    loan = source.replace(
-        "    let observed = loop (cursor = usize(8)) {",
-        "    let octet = u8(1);\n    let observed = loan_read(octet) { |scope| loop (cursor = usize(8)) {",
-    ).replace("    };\n    assert", "    } };\n    assert")
-    yield "loop-within-loan", loan, nonzero, 3
+    yield "loan-continue-zero", within_loan(source).replace("continue(usize(3))", "continue(usize(0))"), (
+        b"P14-CONTINUE-RANGE"), 3
     sequential = source.replace(
         "    assert(observed == usize(8));",
         "    let next = loop (cursor = usize(0)) {\n"

@@ -22,7 +22,7 @@ emit, invoke = SUPPORT["emit"], SUPPORT["invoke"]
 # An explicit Return inside an IF has a different C path from a normal
 # function epilogue. Observe it and the stores at the point of execution.
 RETURN = re.compile(r"^( {8,})return(?: [^;\n]*)?;$", re.M)
-CHANGE = re.compile(r"^( +)\*nl_local_\d+ = nl_incoming_\d+;$", re.M)
+CHANGE = re.compile(r"^( +)\*(nl_local_\d+) = (nl_incoming_\d+);$", re.M)
 MAIN = re.compile(r"^int main\(void\)\n\{\n    nl_fn_(\d+)\(\);\n", re.M)
 LOCAL = re.compile(r"^    (?:const )?\w+ (nl_local_\d+) = ", re.M)
 CALL = re.compile(r"^    const \w+ (nl_call_\d+) = nl_fn_\d+\(", re.M)
@@ -166,7 +166,7 @@ P_CASES = (
 )
 
 
-def instrument(code, source, changes, returns, expected, early=False, branch=None):
+def instrument(code, source, changes, returns, expected, early=False, branch=None, store=None):
     text = code.decode()
     main = MAIN.search(text)
     assert main, text
@@ -200,8 +200,26 @@ def instrument(code, source, changes, returns, expected, early=False, branch=Non
     else:
         index = start + generated.rindex("    return;")
     text = text[:index] + "".join(checks) + text[index:]
+    if store is None:
+        text = CHANGE.sub(lambda x: x[1] + "++seen_changes;\n" + x[0], text)
+    else:
+        place, values = store
+        root, field = place.split(".", 1)
+        assert values
+
+        def observe_store(match):
+            indent, pointer, incoming = match.groups()
+            alternatives = " || ".join(
+                f"(seen_changes == {i} && *{pointer} == {old} && {incoming} == {new})"
+                for i, (old, new) in enumerate(values)
+            )
+            return (f"{indent}if ({pointer} != &{loc[root]}.{field} || !({alternatives})) abort();\n"
+                    f"{indent}++seen_changes;\n{match[0]}")
+
+        finish = text.index("\n}\n", start)
+        observed = CHANGE.sub(observe_store, text[start:finish])
+        text = text[:start] + observed + text[finish:]
     text = RETURN.sub(lambda x: x[1] + "++seen_exits;\n" + x[0], text)
-    text = CHANGE.sub(lambda x: x[1] + "++seen_changes;\n" + x[0], text)
     entry = MAIN.search(text)
     text = (text[:entry.end()]
             + f"    if (seen_changes != {changes} || seen_exits != {returns}) abort();\n"
@@ -229,12 +247,12 @@ def native(folder, host, sanitizer, code, mode, expected=b""):
 
 
 def positive(folder, compiler, host, sanitizer, source, changes, returns, expected,
-             early=False, branch=None):
+             early=False, branch=None, store=None):
     folder.mkdir()
     code = emit(compiler, folder, source, True)
     native(folder, host, sanitizer, code, "plain")
     native(folder, host, sanitizer,
-           instrument(code, source, changes, returns, expected, early, branch), "observed")
+           instrument(code, source, changes, returns, expected, early, branch, store), "observed")
 
 
 def legacy(folder, compiler, host, sanitizer):

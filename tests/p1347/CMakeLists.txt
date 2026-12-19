@@ -30,7 +30,7 @@ add_test(NAME p1347_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/p1347-native"
     "${NEWLANG_SANITIZER}")
 add_test(NAME p1347_negative_cli_oom.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1347/failure.py" "$<TARGET_FILE:newlangc>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1359/failure-current.py" "$<TARGET_FILE:newlangc>"
     "$<TARGET_FILE:p1332_cli_oom>" "${CMAKE_CURRENT_BINARY_DIR}/p1347-negative" p1347)
 set_tests_properties(p1347_native.integration p1347_negative_cli_oom.integration
     p1339_two_input_calls_current.unit p1343_two_input_calls_current.unit
