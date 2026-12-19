@@ -13,7 +13,7 @@
 #include "unchecked_ref_internal.h"
 
 typedef struct {
-    bool selection, predicate_call, scalar_operation, integer_expression,
+    bool selection, predicate_call, scalar_operation, value_expression,
         product_value, result_value, scoped_loan, root_loan, retained_loan,
         integer_pointer, integer_read, assertion, dedicated,
         retained_scalar_loop;
@@ -56,6 +56,7 @@ static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
         return true;
     for (size_t i = 0; i < f->count; ++i)
         if (f->nodes[i].kind == NL_CHECKED_ASSERT ||
+            f->nodes[i].kind == NL_CHECKED_BOOL_LITERAL ||
             f->nodes[i].kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)
             return true;
     for (size_t i = 0; i < f->arm_count; ++i)
@@ -98,7 +99,7 @@ static inline NLCheckStatus nl_control_profile_tree(
     const NLSemanticContext *world =
         f->context == destination ? candidate : f->context;
     profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
-    profile->integer_expression |= nl_usize_has_ordinary_divrem(f);
+    profile->value_expression |= nl_usize_has_ordinary_divrem(f);
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i];
         const NLCheckedNodeView *matched =
@@ -137,9 +138,10 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->kind == NL_CHECKED_LINK_READ && !node->field.present &&
             nl_ordinary_integer_loan_type(world, node->type);
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
-        profile->integer_expression |=
+        profile->value_expression |=
             scalar_loop || integer_conversion ||
             node->kind == NL_CHECKED_FIXED_ARRAY_CONSTRUCTOR ||
+            node->kind == NL_CHECKED_BOOL_LITERAL ||
             node->kind == NL_CHECKED_INTEGER_LITERAL ||
             node->kind == NL_CHECKED_INTEGER_BINARY;
         profile->product_value |=
@@ -249,9 +251,8 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
 
 static inline bool nl_control_profile_needs_world(NLOrdinaryControlProfile p)
 {
-    return !p.dedicated &&
-           (p.selection || p.predicate_call || p.result_value ||
-            p.scoped_loan || p.integer_expression || p.assertion);
+    return !p.dedicated && (p.selection || p.predicate_call || p.result_value ||
+                            p.scoped_loan || p.value_expression || p.assertion);
 }
 
 #endif
