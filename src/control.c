@@ -1111,7 +1111,9 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         a->place_count != b->place_count || a->scope_count != b->scope_count ||
         a->domain_count != b->domain_count ||
         a->region_count != b->region_count ||
-        a->occurrence_count != b->occurrence_count ||
+        a->occurrence_count > b->occurrence_count ||
+        (!copy_slots_exact_memory &&
+         a->occurrence_count != b->occurrence_count) ||
         a->function_count != b->function_count)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     for (size_t i = 0; i < a->binding_count; ++i) {
@@ -1184,6 +1186,14 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             (x.live &&
              (!x.root || x.root > a->place_count ||
               !nl_ordinary_copy_sum_type(a, a->places[x.root - 1].type))))
+            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    }
+    /* Projection can retain the history of a sum bound in this iteration.
+     * Neither place of an ended local occurrence belongs to the loop frame. */
+    for (size_t i = a->occurrence_count; i < b->occurrence_count; ++i) {
+        const NLSemanticOccurrenceView v = b->occurrences[i];
+        if (v.live || v.root <= a->place_count ||
+            v.payload_place <= a->place_count)
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     for (size_t i = 0; i < a->value_count; ++i) {

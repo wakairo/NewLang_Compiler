@@ -138,6 +138,17 @@ def main(compiler, host, sanitizer):
         code = (iteration / "generated.c").read_bytes()
         NATIVE_C(host, sanitizer, iteration, "observed", observe_sum_loop_reads(code), [])
         positive(compiler, host, sanitizer, HERE / "loop-call-sum.nl", case("loop-call-sum"))
+
+        fault = (HERE / "loop-fault.nl").read_text()
+        singleton = fault.replace("Array<Option<u8>,2>", "Array<Option<u8>,1>")
+        singleton = replace_once(singleton, "Option<u8>::None, Option<u8>::Some(u8(83))",
+                                 "Option<u8>::Some(u8(83))")
+        positive(compiler, host, sanitizer, source("singleton-direct", singleton), case("singleton-direct"))
+        singleton_local = replace_once(singleton, "let byte = match read(element(view, index)) {",
+                                       "let cell = read(element(view, index));\n"
+                                       "                let byte = match cell {")
+        positive(compiler, host, sanitizer, source("singleton-local", singleton_local), case("singleton-local"))
+
         loop_source = loop.read_text()
         for name, before, after, diagnostic in (
             ("iteration-unproved-index", "cursor < limit", "cursor <= limit", "SPAN-ELEMENT-BOUNDS"),
