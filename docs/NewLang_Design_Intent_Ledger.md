@@ -660,6 +660,8 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **KEEP／DEFER**。既存の整数二項算術と型付き負数 literal を区別し、通常整数の単項マイナスと assertion 内の関数呼出しは Deferred。固定 Copy 積の field の一般集合は §16.4 に揃える。§18.1c の実責務 carrier の locator pointer は既存の使用を保持し、普通の Copy 積の field を拡張しない。
 - 旧規範ラベルの来歴と固定観測は旧版に保持する。新しい構文、解析の下限、`unchecked`、`try_*` はこの裁定の範囲から外す。
 
+<a id="di-045"></a>
+
 ### DI-045 — 普通の式で使う `true`／`false`（Issue #2334）
 
 - **PROPOSED (unmerged)**。Pank Minus 0.8 の §6／§21.8、Draft 17.15 と 17.34、および [P13 #84](https://github.com/wakairo/NewLang_Compiler/issues/84) と [M #834 の C 裁定](https://github.com/wakairo/NewLang_Compiler/issues/834#issuecomment-6379833647) を照合した。旧 P13 は bool literal を範囲外とし、旧 M は当時の比較を使う方針と単独の未束縛名の拒否を確認した。

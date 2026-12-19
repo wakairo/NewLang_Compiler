@@ -2,6 +2,12 @@
 
 Pank V-1.0 の整理裁定と旧経路・固定例の対応は [DI-042](../NewLang_Design_Intent_Ledger.md#di-042--pank-v-10-の凍結に向けた経路整理と完成分母) を参照する。
 
+## 公開 source の追加候補（Issue #2334）
+
+**PROPOSED (unmerged)**。凍結版 [`spec-minus-0.8`](https://github.com/wakairo/NewLang_Compiler/tree/spec-minus-0.8) に続く候補。§6.2／§21.8 で、既存の同名宣言・束縛を優先し、未束縛の非修飾値式に `true`／`false` を選ぶ。採用する版名と `CURRENT_SPEC` の更新は Coordination の裁定を要する。旧版での比較による `bool` の生成と、未束縛名を拒否した観測は当時の裁定・結果として参照する。 [DI-045](../NewLang_Design_Intent_Ledger.md#di-045)
+
+---
+
 固定パスへ移行する直前の Draft 17.49 に含まれていた前付けを、当時の表記のまま収録します。
 現行の規範は [v0 仕様書](NewLang_v0_spec.md) で確認できます。
 旧版と行参照は [Draft 17.49 の元ファイル](NewLang_v0_spec_Draft17_49.md) で参照できます。

@@ -1,5 +1,7 @@
 # Pank Minus 0.8 仕様書
 
+> §6.2 の `bool` literal と対応する §21.8 の追記は、[#2334](https://github.com/wakairo/NewLang_Compiler/issues/2334) の公開 source 追加候補です。版名と採用は Coordination が裁定します。
+
 > 正本と版の確認方法は [CURRENT_SPEC](CURRENT_SPEC.md) を参照してください。
 >
 > Pank Minus 0.8 は、初回のコンパイラ実装と価値検証の分母を定める版である。以下の「v0」はこの版で選んだ実装・公開範囲を指す。
