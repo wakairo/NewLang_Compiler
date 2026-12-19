@@ -15,10 +15,13 @@ assert sha256(original).hexdigest() == (
 source = original.decode()
 assert source.count(ANCHOR) == 1
 # The original runner still verifies every byte in freeze.json and checks all
-# remaining old refusals and prior native results. The projection consumes
-# one historical backend limitation in the current run.
+# remaining refusals and prior native results. Project the old flat-header
+# limitation and the current, later refusal of the writing Break.
 current = source.replace(ANCHOR, """previous = oracle['negative'].pop('05-flat-header-control')
 assert previous == dict(parse=0, check=0, emit=4, diagnostic='V1-BACKEND-UNSUPPORTED')
+previous = oracle['negative']['07-extra-source-continue']
+assert previous == dict(parse=0, check=3, emit=3, diagnostic='P14-LOOP-PRECISION')
+oracle['negative']['07-extra-source-continue'] = dict(previous, diagnostic='P6-JOIN-PRECISION')
 """ + ANCHOR, 1)
 scope = {"__file__": str(FROZEN), "__name__": "__main__"}
 exec(compile(current, str(FROZEN) + ":#2331-current", "exec"), scope)

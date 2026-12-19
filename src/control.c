@@ -1,4 +1,5 @@
 #include "control.h"
+#include "copy_body_internal.h"
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
 #include "semantic_internal.h"
@@ -1080,7 +1081,14 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         return status;
     const NLSemanticContext *a = h->entry->context, *b = state->context;
     const Origin *o = h->entry->origin;
-    if (state->origin != o || a->type_count != b->type_count)
+    const bool copy_slots_exact_memory = h->wide && !h->wide_memory;
+    if (state->origin != o || a->type_count > b->type_count)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    /* An exact-memory iteration may encounter an additional local type, for
+     * example the ref produced by an element projection. It cannot replace
+     * a header type or introduce a new captured package on the backedge. */
+    if (a->type_count != b->type_count &&
+        (!copy_slots_exact_memory || !nl_copy_same_types(a, b)))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     for (size_t i = 0; i < count; ++i) {
         NLSemanticValueView x = a->values[h->slots[i] - 1],
@@ -1183,8 +1191,15 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             if (i >= o->values || i >= a->value_count ||
                 !same_refs(a->values[i], v))
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-        } else if (!flat(b, v.type))
-            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        } else if (!flat(b, v.type)) {
+            /* Exact-memory loops can capture a stable Copy package (e.g. an
+             * Array or a lexical span). It is part of the entry frame, not
+             * a fresh cyclic slot or a newly surviving scoped value. */
+            if (!copy_slots_exact_memory ||
+                !b->types[v.type - 1].view.is_copy || i >= o->values ||
+                i >= a->value_count || !nl_node_value_same(a->values[i], v))
+                return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        }
         if (!b->types[v.type - 1].view.is_copy &&
             (i >= o->values || i >= a->value_count ||
              a->values[i].type != v.type || a->values[i].carrier != v.carrier ||
