@@ -2706,6 +2706,14 @@ include(tests/p1455/CMakeLists.txt)
         "${p2338_distance}")
     add_test(NAME p2338_distance_named_output.unit COMMAND p694_fault_test
         "${p2338_distance}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-distance.c")
+    add_test(NAME p2338_fixed_array_spans.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2338/array.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2338_array "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2338/array-option-replace.nl")
+    add_test(NAME p2338_array_rollback.unit COMMAND p2119_owned rollback
+        "${p2338_array}")
+    add_test(NAME p2338_array_named_output.unit COMMAND p694_fault_test
+        "${p2338_array}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-array.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

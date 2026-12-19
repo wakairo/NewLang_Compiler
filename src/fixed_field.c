@@ -168,7 +168,7 @@ bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
 
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
 {
-    return nl_recursive_local_type(c, type) || nl_array4_type(c, type) ||
+    return nl_recursive_local_type(c, type) || nl_fixed_array_type(c, type) ||
            nl_ordinary_copy_product_type(c, type);
 }
 
@@ -219,7 +219,8 @@ static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
                                   .parent_field_index = i};
         c->places[root - 1].fixed_fields[i] = child;
         ++c->places[root - 1].fixed_field_count;
-        s = nl_ordinary_copy_product_type(c, type)
+        s = (nl_ordinary_copy_product_type(c, type) ||
+             nl_fixed_array_type(c, type))
                 ? attach_fixed(c, child, depth + 1)
                 : nl_sum_attach(c, child);
         if (s != NL_CHECK_OK)

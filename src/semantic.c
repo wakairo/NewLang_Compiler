@@ -632,9 +632,13 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
                               bool exclusive, NLTypeId *out)
 {
     if (target == 0 || target > c->type_count ||
-        (kind != NL_TYPE_PTR && kind != NL_TYPE_REF && kind != NL_TYPE_SLOT) ||
+        (kind != NL_TYPE_PTR && kind != NL_TYPE_REF && kind != NL_TYPE_SLOT &&
+         kind != NL_TYPE_SPAN) ||
         (access != NL_ACCESS_READ && access != NL_ACCESS_WRITE) ||
-        (kind != NL_TYPE_REF && (exclusive || access != NL_ACCESS_READ))) {
+        (kind != NL_TYPE_REF && kind != NL_TYPE_SPAN &&
+         (exclusive || access != NL_ACCESS_READ)) ||
+        (kind == NL_TYPE_SPAN &&
+         (exclusive || !nl_fixed_array_type(c, target)))) {
         return NL_CHECK_INTERNAL_ERROR;
     }
     /* Only direct ptr<H> participates before H completion. */
@@ -657,14 +661,14 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
         return status;
     }
     c->types = storage;
-    c->types[c->type_count++] =
-        (NLTypeEntry){.view = {.kind = kind,
-                               .is_copy = kind == NL_TYPE_PTR ||
-                                          (kind == NL_TYPE_REF && !exclusive),
-                               .is_discardable = kind != NL_TYPE_SLOT,
-                               .target = target,
-                               .access = access,
-                               .is_exclusive = exclusive}};
+    c->types[c->type_count++] = (NLTypeEntry){
+        .view = {.kind = kind,
+                 .is_copy = kind == NL_TYPE_PTR || kind == NL_TYPE_SPAN ||
+                            (kind == NL_TYPE_REF && !exclusive),
+                 .is_discardable = kind != NL_TYPE_SLOT,
+                 .target = target,
+                 .access = access,
+                 .is_exclusive = exclusive}};
     *out = c->type_count;
     return NL_CHECK_OK;
 }
@@ -1191,9 +1195,11 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
         body && nl_transport_relay_signature(c, parameters, count, result);
     const bool choice =
         body && nl_owner_choice_signature(c, parameters, count, result);
-    if (c->types[result - 1].view.field_count != 0 &&
+    if ((c->types[result - 1].view.field_count != 0 ||
+         c->types[result - 1].view.kind == NL_TYPE_ARRAY) &&
         c->types[result - 1].live_tail_target == 0 && !relay && !choice &&
-        (!body || !nl_ordinary_copy_product_type(c, result))) {
+        (!body || (!nl_ordinary_copy_product_type(c, result) &&
+                   !nl_fixed_array_type(c, result)))) {
         return NL_CHECK_SEMANTIC_UNSUPPORTED; /* no opaque aggregate result mint
                                                */
     }
@@ -1371,7 +1377,7 @@ NLTypeId nl_semantic_core_type(const NLSemanticContext *c,
 {
     if (c != NULL && kind != NL_TYPE_NOMINAL && kind != NL_TYPE_PTR &&
         kind != NL_TYPE_REF && kind != NL_TYPE_SLOT && kind != NL_TYPE_SUM &&
-        kind != NL_TYPE_ARRAY) {
+        kind != NL_TYPE_ARRAY && kind != NL_TYPE_SPAN) {
         for (size_t i = 0; i < c->type_count; ++i) {
             if (c->types[i].view.kind == kind) {
                 return i + 1;

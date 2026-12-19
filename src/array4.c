@@ -2,8 +2,11 @@
  * machinery and no value/place/owner issuance in the type registry. */
 #include "array4_source_internal.h"
 #include "checked_c_target.h"
+#include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "semantic_internal.h"
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,32 +22,73 @@ static char *owned(const char *s)
         memcpy(p, s, strlen(s) + 1);
     return p;
 }
-NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)
+static bool array_element_layout(const NLSemanticContext *c, NLTypeId element,
+                                 NLNominalLayout *layout)
 {
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    NLTypeId target = 0;
-    const NLCheckStatus status = nl_ordinary_option_registry(c, u8, &target);
-    if (status != NL_CHECK_OK)
-        return status;
+    return (nl_ordinary_copy_member_type(c, element) ||
+            nl_ordinary_copy_sum_type(c, element) ||
+            (element && element <= c->type_count &&
+             c->types[element - 1].view.kind == NL_TYPE_ARRAY &&
+             c->types[element - 1].view.is_copy)) &&
+           nl_nominal_layout(c, &element, 1, layout);
+}
+
+bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!type || type > c->type_count)
+        return false;
+    const NLTypeEntry *entry = &c->types[type - 1];
+    const NLSemanticTypeView t = entry->view;
+    if (t.kind != NL_TYPE_ARRAY || entry->name || entry->incomplete ||
+        !t.target || t.target >= type || !t.is_copy || !t.is_discardable ||
+        !t.layout_known || t.element_count != t.field_count ||
+        t.element_count > NL_SEMANTIC_MAX_FIELDS)
+        return false;
+    NLNominalLayout layout;
+    if (!array_element_layout(c, t.target, &layout) ||
+        (t.element_count && layout.size > SIZE_MAX / t.element_count) ||
+        t.size != (t.element_count ? layout.size * t.element_count : 1) ||
+        t.alignment != (t.element_count ? layout.alignment : 1))
+        return false;
+    for (size_t i = 0; i < t.element_count; ++i)
+        if (entry->field_types[i] != t.target)
+            return false;
+    return true;
+}
+
+NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
+                                      size_t extent, NLTypeId *out)
+{
+    NLNominalLayout layout;
+    if (!array_element_layout(c, target, &layout))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    if (extent > NL_SEMANTIC_MAX_FIELDS ||
+        (extent && layout.size > SIZE_MAX / extent))
+        return NL_CHECK_RESOURCE_LIMIT;
     for (size_t i = 0; i < c->type_count; ++i)
         if (c->types[i].view.kind == NL_TYPE_ARRAY &&
             c->types[i].view.target == target &&
-            c->types[i].view.element_count == 4) {
+            c->types[i].view.element_count == extent) {
+            if (!nl_fixed_array_type(c, i + 1))
+                return NL_CHECK_INTERNAL_ERROR;
             *out = i + 1;
             return NL_CHECK_OK;
         }
     if (c->type_count >= NL_SEMANTIC_MAX_ENTRIES)
         return NL_CHECK_RESOURCE_LIMIT;
-    NLTypeEntry t = {
-        .view = {.kind = NL_TYPE_ARRAY,
-                 .is_copy = c->types[target - 1].view.is_copy,
-                 .is_discardable = c->types[target - 1].view.is_discardable,
-                 .target = target,
-                 .field_count = 4,
-                 .element_count = 4}};
-    const char *indices[] = {"0", "1", "2", "3"};
-    for (size_t i = 0; i < 4; ++i) {
-        t.field_names[i] = owned(indices[i]);
+    NLTypeEntry t = {.view = {.kind = NL_TYPE_ARRAY,
+                              .is_copy = true,
+                              .is_discardable = true,
+                              .target = target,
+                              .layout_known = true,
+                              .size = extent ? layout.size * extent : 1,
+                              .alignment = extent ? layout.alignment : 1,
+                              .field_count = extent,
+                              .element_count = extent}};
+    for (size_t i = 0; i < extent; ++i) {
+        char index[3 * sizeof(i) + 1];
+        (void)snprintf(index, sizeof(index), "%zu", i);
+        t.field_names[i] = owned(index);
         t.field_types[i] = target;
         if (!t.field_names[i])
             goto oom;
@@ -58,9 +102,18 @@ NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)
     *out = c->type_count;
     return NL_CHECK_OK;
 oom:
-    for (size_t i = 0; i < 4; ++i)
+    for (size_t i = 0; i < extent; ++i)
         free(t.field_names[i]);
     return NL_CHECK_OUT_OF_MEMORY;
+}
+
+NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)
+{
+    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
+    NLTypeId target = 0;
+    const NLCheckStatus status = nl_ordinary_option_registry(c, u8, &target);
+    return status == NL_CHECK_OK ? nl_fixed_array_registry(c, target, 4, out)
+                                 : status;
 }
 bool nl_array4_type(const NLSemanticContext *c, NLTypeId id)
 {
@@ -93,9 +146,6 @@ bool nl_array4_type(const NLSemanticContext *c, NLTypeId id)
 
 #include "newlang/array4.h"
 #include "newlang/lexer.h"
-#include <stdint.h>
-#include <stdio.h>
-
 static bool describe(const NLCheckedFragment *, NLCheckedNodeId,
                      const NLSemanticContext *, NLArray4Construction *);
 

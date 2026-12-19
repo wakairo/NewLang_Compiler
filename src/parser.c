@@ -272,46 +272,61 @@ profile:
     return NULL;
 }
 
-/* Concrete nested builtins only; no generic type expression engine. */
-static NLSyntaxNode *array4_type(NLParser *parser, NLSourceSpan start)
+static bool legacy_array_type(const NLSyntaxView *type, const NLSource *source)
 {
-    if (!expect_punct(parser, '<', "ARRAY4-TYPE", "expected Array argument") ||
-        !word(parser, "Option"))
-        goto unsupported;
-    const NLSourceSpan option = parser->token.span;
-    consume(parser);
-    NLSyntaxNode *element = option_type(parser, option);
-    if (element == NULL)
-        return NULL;
+    const NLSyntaxView *element = nl_syntax_node_view(type->data.array4.type);
     const NLSyntaxView *payload =
-        element->view.kind == NL_SYNTAX_TYPE_APPLICATION
-            ? nl_syntax_node_view(element->view.data.aggregate.type_arguments)
+        element && element->kind == NL_SYNTAX_TYPE_APPLICATION
+            ? nl_syntax_node_view(element->data.aggregate.type_arguments)
             : NULL;
-    if (!payload || payload->kind != NL_SYNTAX_TYPE_NAME ||
-        !nl_array4_word(parser->source, payload->data.name, "u8") ||
-        !expect_punct(parser, ',', "ARRAY4-TYPE", "expected static count") ||
-        !peek(parser) || parser->token.kind != NL_TOKEN_DIGITS)
-        goto unsupported;
-    NLSourceView count;
-    if (!nl_source_view(parser->source, parser->token.span, &count) ||
-        count.length != 1 || count.bytes[0] != '4')
-        goto unsupported;
+    return type->data.array4.count == 4 && payload &&
+           payload->kind == NL_SYNTAX_TYPE_NAME &&
+           nl_array4_word(source, element->data.aggregate.type_name,
+                          "Option") &&
+           nl_array4_word(source, payload->data.name, "u8");
+}
+
+static NLSyntaxNode *fixed_array_type(NLParser *parser, NLSourceSpan start)
+{
+    if (!expect_punct(parser, '<', "ARRAY-TYPE", "expected Array argument"))
+        return NULL;
+    NLSyntaxNode *element = type_in_context(parser, true);
+    if (!element ||
+        !expect_punct(parser, ',', "ARRAY-TYPE", "expected static count"))
+        return NULL;
+    NLSourceView digits;
+    if (!peek(parser) || parser->token.kind != NL_TOKEN_DIGITS ||
+        !nl_source_view(parser->source, parser->token.span, &digits)) {
+        fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span, "ARRAY-COUNT",
+             "expected a decimal Array extent");
+        return NULL;
+    }
+    size_t count = 0;
+    for (size_t i = 0; i < digits.length; ++i) {
+        const unsigned digit = digits.bytes[i] - '0';
+        if (count > (SIZE_MAX - digit) / 10) {
+            fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+                 "ARRAY-COUNT-RANGE", "Array extent exceeds native usize");
+            return NULL;
+        }
+        count = count * 10 + digit;
+    }
     consume(parser);
     if (!peek(parser))
         return NULL;
     const size_t end = parser->token.span.end_byte;
-    if (!expect_punct(parser, '>', "ARRAY4-TYPE", "expected Array close"))
+    if (!expect_punct(parser, '>', "ARRAY-TYPE", "expected Array close"))
         return NULL;
-    NLSyntaxNode *r = node(parser, NL_SYNTAX_ARRAY4_TYPE,
+    NLSyntaxNode *r = node(parser, NL_SYNTAX_FIXED_ARRAY_TYPE,
                            (NLSourceSpan){start.start_byte, end});
-    if (r != NULL)
-        r->view.data.array4.type = element;
+    if (!r)
+        return NULL;
+    r->view.data.array4.type = element;
+    r->view.data.array4.count = count;
+    if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE &&
+        legacy_array_type(&r->view, parser->source))
+        r->view.kind = NL_SYNTAX_ARRAY4_TYPE;
     return r;
-unsupported:
-    fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
-         "ARRAY4-TYPE-PROFILE",
-         "only speculative Array<Option<u8>,4> is enabled");
-    return NULL;
 }
 
 static NLSyntaxNode *nominal_type_list(NLParser *parser, bool formals);
@@ -360,8 +375,7 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
         }
     }
     const NLSourceSpan name_span = parser->token.span;
-    const bool is_array =
-        NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE && word(parser, "Array");
+    const bool is_array = word(parser, "Array");
     const bool is_option = word(parser, "Option");
     const bool is_result = word(parser, "Result");
     const bool is_ptr = word(parser, "ptr");
@@ -371,7 +385,7 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
         goto done;
     }
     if (!is_exclusive && is_array && punct(parser, '<')) {
-        result = array4_type(parser, name_span);
+        result = fixed_array_type(parser, name_span);
         goto done;
     }
     if (!is_exclusive && is_option && punct(parser, '<')) {
@@ -1351,7 +1365,7 @@ ordinary_name:
         consume(parser);
     const bool applied = applied_constructor(parser, exact_result);
     if (exact_array && !applied && punct(parser, '<')) {
-        NLSyntaxNode *t = array4_type(parser, name);
+        NLSyntaxNode *t = fixed_array_type(parser, name);
         if (t == NULL || !expect_punct(parser, '{', "ARRAY4-OPEN",
                                        "expected Array initializer"))
             goto done;
@@ -1375,8 +1389,10 @@ ordinary_name:
         if (!expect_punct(parser, '}', "ARRAY4-CLOSE",
                           "expected Array initializer close"))
             goto done;
-        result = node(parser, NL_SYNTAX_ARRAY4_CONSTRUCTOR,
-                      (NLSourceSpan){name.start_byte, end});
+        const NLSyntaxKind kind = t->view.kind == NL_SYNTAX_ARRAY4_TYPE
+                                      ? NL_SYNTAX_ARRAY4_CONSTRUCTOR
+                                      : NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR;
+        result = node(parser, kind, (NLSourceSpan){name.start_byte, end});
         if (result != NULL) {
             result->view.data.array4.type = t;
             result->view.data.array4.elements = head;
@@ -2311,10 +2327,46 @@ static void array4_support(NLParser *parser)
     if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE)
         return;
     size_t constructors = 0;
-    for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next)
-        constructors += n->view.kind == NL_SYNTAX_ARRAY4_CONSTRUCTOR;
-    if (!constructors)
+    bool uses_array_element = false;
+    bool legacy_initializers = true;
+    for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
+        if (n->view.kind == NL_SYNTAX_EXPR_CALL &&
+            nl_array4_word(parser->source, n->view.data.call.callee,
+                           "array_element"))
+            uses_array_element = true;
+        if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_TYPE &&
+            !legacy_array_type(&n->view, parser->source))
+            return;
+        if (n->view.kind != NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR)
+            continue;
+        ++constructors;
+        size_t some = 0;
+        for (const NLSyntaxNode *e = n->view.data.array4.elements; e;
+             e = e->argument_next) {
+            const NLSyntaxView *value = &e->view;
+            if (value->kind != NL_SYNTAX_SUM_CONSTRUCTOR ||
+                !value->data.constructor.type) {
+                legacy_initializers = false;
+                continue;
+            }
+            if (!nl_array4_word(parser->source, value->data.constructor.variant,
+                                "Some"))
+                continue;
+            const NLSyntaxView *payload =
+                nl_syntax_node_view(value->data.constructor.arguments);
+            if (++some > 1 ||
+                (payload && payload->kind != NL_SYNTAX_U8_LITERAL))
+                legacy_initializers = false;
+        }
+    }
+    if (!constructors || (!uses_array_element && !legacy_initializers))
         return;
+    for (NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
+        if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_TYPE)
+            n->view.kind = NL_SYNTAX_ARRAY4_TYPE;
+        if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR)
+            n->view.kind = NL_SYNTAX_ARRAY4_CONSTRUCTOR;
+    }
     const NLSyntaxView *root = &parser->tree->root->view;
     if (constructors == 1 &&
         (nl_array4_update_unit(parser->source, root) ||
@@ -2354,6 +2406,15 @@ static void array4_support(NLParser *parser)
              nl_syntax_node_view(item->view.data.statement.expression), NULL)))
         return;
 unsupported:
+    if (!uses_array_element) {
+        for (NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
+            if (n->view.kind == NL_SYNTAX_ARRAY4_TYPE)
+                n->view.kind = NL_SYNTAX_FIXED_ARRAY_TYPE;
+            if (n->view.kind == NL_SYNTAX_ARRAY4_CONSTRUCTOR)
+                n->view.kind = NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR;
+        }
+        return;
+    }
     fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, root->span,
          "ARRAY4-FORM-UNSUPPORTED",
          "normal Array4 implementation supports only one or two direct local "

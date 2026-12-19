@@ -63,9 +63,10 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
     }
     if (value.aggregate_owner) {
         NLSemanticValueView owner;
-        if (sum || value.sum_owner ||
+        if (value.sum_owner ||
             !nl_semantic_value_view(c, value.aggregate_owner, &owner) ||
-            !nl_ordinary_copy_product_type(c, owner.type))
+            (!nl_fixed_array_type(c, owner.type) &&
+             (sum || !nl_ordinary_copy_product_type(c, owner.type))))
             return false;
         bool owns = false;
         for (size_t i = 0; i < c->types[owner.type - 1].view.field_count; ++i)

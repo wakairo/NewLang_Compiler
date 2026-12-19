@@ -111,8 +111,29 @@ def main():
         source = directory / (name + '.nl')
         default = run([regular, '--check', str(source)])
         expected_regular = run([compiler, '--check', str(source)])
-        require(default.returncode == expected_regular.returncode and not default.stdout,
-                'P791 ordinary direct-constructor CHECK differs from opt-in')
+        if name == 'second_nonleaf':
+            # Minus 0.7 allows an ordinary Copy expression as an Array element.
+            # The frozen opt-in driver still has its constructor-only boundary.
+            require(default.returncode == 0 and not (default.stdout or default.stderr),
+                    f'{name}: ordinary Array CHECK failed: {default}')
+            emitted = run([regular, str(source)])
+            require(emitted.returncode == 0 and emitted.stdout and not emitted.stderr,
+                    f'{name}: ordinary Array C17 failed: {emitted}')
+            with tempfile.TemporaryDirectory(prefix='p541-ordinary-') as tmp:
+                root = Path(tmp)
+                output = root / 'named.c'
+                output.write_bytes(b'/* prior output */\n')
+                named = run([regular, '--emit-c17-to', str(output), str(source)])
+                require(named.returncode == 0 and not (named.stdout or named.stderr)
+                        and output.read_bytes() == emitted.stdout.encode(),
+                        f'{name}: ordinary named C17 differs: {named}')
+                native = execute(root, cc, 'ordinary', emitted.stdout, True, sanitizer)
+            print(json.dumps({'case': name, 'ordinary_check': 0, 'ordinary_c17': 0,
+                              'c17_sha256': hashlib.sha256(emitted.stdout.encode()).hexdigest(),
+                              'ordinary_native': native}))
+        else:
+            require(default.returncode == expected_regular.returncode and not default.stdout,
+                    'P791 ordinary direct-constructor CHECK differs from opt-in')
         expected = case['expected']
         if expected['check']:
             for args in [['--check'], []]:

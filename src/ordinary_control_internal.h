@@ -139,6 +139,7 @@ static inline NLCheckStatus nl_control_profile_tree(
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->integer_expression |=
             scalar_loop || integer_conversion ||
+            node->kind == NL_CHECKED_FIXED_ARRAY_CONSTRUCTOR ||
             node->kind == NL_CHECKED_INTEGER_LITERAL ||
             node->kind == NL_CHECKED_INTEGER_BINARY;
         profile->product_value |=
@@ -164,8 +165,10 @@ static inline NLCheckStatus nl_control_profile_tree(
                     lexical && nl_ordinary_integer_loan_type(world, place.type);
                 const bool sum = lexical && !loan->from_ptr &&
                                  nl_ordinary_copy_sum_type(world, place.type);
+                const bool array = lexical && !loan->from_ptr &&
+                                   nl_fixed_array_type(world, place.type);
                 profile->retained_loan |=
-                    (!integer && !sum) ||
+                    (!integer && !sum && !array) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);
                 profile->integer_pointer |= integer && loan->from_ptr;
             } else if (loan->access != NL_ACCESS_WRITE) {

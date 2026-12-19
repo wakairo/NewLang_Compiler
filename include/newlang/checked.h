@@ -86,7 +86,12 @@ typedef enum {
      * completion yields unit. This is neither Return nor an authority grant. */
     NL_CHECKED_ASSERT,
     /* Decisive Bool synthesized only in a logical IF's skipped arm. */
-    NL_CHECKED_SHORT_CIRCUIT_BOOL
+    NL_CHECKED_SHORT_CIRCUIT_BOOL,
+    NL_CHECKED_FIXED_ARRAY_CONSTRUCTOR,
+    NL_CHECKED_ARRAY_SPAN,
+    NL_CHECKED_SPAN_LENGTH,
+    NL_CHECKED_SUBSPAN,
+    NL_CHECKED_SPAN_ELEMENT
 } NLCheckedKind;
 typedef enum {
     NL_VALUE_USE_NONE,
