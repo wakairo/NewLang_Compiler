@@ -111,6 +111,7 @@ typedef struct Check {
     size_t *branch_budget; /* synchronous finite checking/replay work */
     size_t *body_budget;   /* borrowed counter for this synchronous body walk */
     bool in_function_body, definition, terminated, in_source_loan;
+    bool retained_array_skip; /* this fork checked a source-only write */
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
@@ -724,6 +725,8 @@ static bool qualified_active(const Check *check)
                NL_CARRIER_ENDED;
 }
 
+static NLPlaceId array_child_root(const NLSemanticContext *, NLPlaceId);
+
 static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                                    NLSourceSpan span, NLSourceSpan name)
 {
@@ -780,6 +783,11 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
         c->values[value - 1].carrier = NL_CARRIER_LOOSE;
         c->values[value - 1].owner_place = 0;
     }
+    const NLSemanticValueView original = c->values[binding.value - 1];
+    const bool array_point_copy =
+        type.kind == NL_TYPE_REF && !type.is_exclusive &&
+        original.reference_count &&
+        array_child_root(c, original.references[0].place);
     const NLCheckedNodeId id = add(
         check,
         (NLCheckedNodeView){
@@ -788,12 +796,13 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
             .name = name,
             .type = binding.type,
             .symbol = symbol,
-            .copied_from = type.is_copy && (type.kind == NL_TYPE_BOOL ||
-                                            type.kind == NL_TYPE_ARRAY ||
-                                            type.kind == NL_TYPE_SPAN ||
-                                            nl_integer_kind(type.kind))
-                               ? binding.value
-                               : 0,
+            .copied_from =
+                type.is_copy && (type.kind == NL_TYPE_BOOL ||
+                                 type.kind == NL_TYPE_ARRAY ||
+                                 type.kind == NL_TYPE_SPAN ||
+                                 array_point_copy || nl_integer_kind(type.kind))
+                    ? binding.value
+                    : 0,
             .value_use = type.is_copy ? NL_VALUE_COPIED : NL_VALUE_CONSUMED,
             .result_count = 1,
             .results = {{binding.type, value}},
@@ -1159,6 +1168,87 @@ static NLPlaceId array_child_root(const NLSemanticContext *c, NLPlaceId child)
                : 0;
 }
 
+static NLValueId unknown_product_member(Check *, NLTypeId, NLSourceSpan,
+                                        size_t);
+static bool checked_expression_range(void *, const NLCheckedFragment *,
+                                     const NLCheckedNodeView *,
+                                     const NLIntegerSpanBounds *,
+                                     NLIntegerRange *);
+
+/* A definition or a skipped actual still needs a valid retained source arm.
+ * Check every possible child of that point selection, observing all conflict
+ * and dependency rules. Its abstract result and state describe a choice of
+ * one Change. They do not certify any of the alternatives as an actual
+ * Change, and a reached invocation still needs the ordinary singular ref. */
+static bool retained_array_change(Check *check, NLCheckedNodeId call,
+                                  NLCheckedNodeView operation,
+                                  const NLCheckedNodeId *args, NLValueId ref,
+                                  NLValueId incoming)
+{
+    NLSemanticContext *c = check->context;
+    const NLSourceSpan span = view(check, args[0])->span;
+    const NLSemanticValueView capability = c->values[ref - 1];
+    const NLSemanticTypeView type = c->types[capability.type - 1].view;
+    const NLPlaceId root = array_child_root(c, capability.references[0].place);
+    if (!check->in_source_loan || !root ||
+        c->places[root - 1].type != check->function_result ||
+        type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
+        type.is_exclusive || !nl_ordinary_copy_member_type(c, type.target) ||
+        !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
+        return write_ref(check, ref, span);
+    NLIntegerSpanPoint point;
+    if (!nl_integer_span_point(check->artifact, c, args[0],
+                               checked_expression_range, check, &point))
+        return host(check, NL_CHECK_OUT_OF_MEMORY, span);
+    if (!point.bounded || (!check->definition && !point.skipped))
+        return write_ref(check, ref, span);
+    if (!reference_live(check, ref, span))
+        return false;
+    const NLReferenceFacts selected = capability.references[0];
+    const NLValueId original = c->places[root - 1].current_value;
+    for (size_t i = 0; i < capability.reference_count; ++i) {
+        const NLReferenceFacts target = capability.references[i];
+        if (array_child_root(c, target.place) != root ||
+            target.scope != selected.scope || !target.writable ||
+            target.occurrence_dependency ||
+            !nl_ordinary_copy_package(c, type.target,
+                                      c->places[target.place - 1].current_value,
+                                      0, original))
+            return write_ref(check, ref, span);
+        if (conflicts(check, target.place, PLACE_CHANGE, ref, span))
+            return false;
+        const NLCheckStatus status =
+            nl_fixed_change_dependencies(c, target.place, 0);
+        if (status != NL_CHECK_OK) {
+            fail(check, status, span, "FIELD-VALUE-DEPENDENCY",
+                 "Change conflicts with a surviving current-value dependency");
+            return false;
+        }
+    }
+    for (size_t i = 0; i < capability.reference_count; ++i) {
+        const NLValueId unknown =
+            unknown_product_member(check, type.target, span, 0);
+        if (!unknown || !host(check,
+                              nl_fixed_change(c, capability.references[i].place,
+                                              unknown, true),
+                              span))
+            return false;
+    }
+    refresh_bindings(check, root);
+    if (operation.kind == NL_CHECKED_REPLACE) {
+        const NLValueId old =
+            unknown_product_member(check, type.target, span, 0);
+        if (!old)
+            return false;
+        operation.type = type.target;
+        operation.result_count = 1;
+        operation.results[0] = (NLCheckedResult){type.target, old};
+    }
+    *view(check, call) = operation;
+    check->retained_array_skip |= point.skipped;
+    return true;
+}
+
 static bool primitive(Check *check, NLCheckedNodeId call,
                       const NLCheckedNodeId *args)
 {
@@ -1471,6 +1561,10 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             }
         }
         const NLValueId second = one_result(check, args[1]);
+        if (first && second && kind != NL_CHECKED_SWAP &&
+            c->values[first - 1].reference_count)
+            return retained_array_change(check, call, operation, args, first,
+                                         second);
         if (first == 0 || second == 0 ||
             !write_ref(check, first, view(check, args[0])->span)) {
             return false;
@@ -1768,8 +1862,6 @@ static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
 static NLCheckedNodeId allocated_ref(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId link_read(Check *, const NLSyntaxView *);
 static NLCheckedNodeId ordinary_integer_read(Check *, const NLSyntaxView *);
-static NLValueId unknown_product_member(Check *, NLTypeId, NLSourceSpan,
-                                        size_t);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
 
@@ -8118,17 +8210,25 @@ static bool ordinary_if_post(const NLSemanticContext *entry,
 
 static bool join_copy_changes(Check *check,
                               const NLSemanticContext *const post[2],
+                              const NLSemanticContext *selected_array_edge,
                               const bool *updates, NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
     for (size_t i = 0; i < c->place_count; ++i) {
         if (!updates[i])
             continue;
+        const NLSemanticContext *member_post[2] = {post[0], post[1]};
+        if (selected_array_edge && array_child_root(c, i + 1)) {
+            if (same_current_place(c->places[i],
+                                   selected_array_edge->places[i]))
+                continue;
+            member_post[0] = member_post[1] = selected_array_edge;
+        }
         if (!host(check, nl_fixed_change_dependencies(c, i + 1, 0), span))
             return false;
-        NLValueId member =
-            join_copy_members(check, post, post[0]->places[i].current_value,
-                              post[1]->places[i].current_value, span);
+        NLValueId member = join_copy_members(
+            check, member_post, member_post[0]->places[i].current_value,
+            member_post[1]->places[i].current_value, span);
         if (!member ||
             !host(check, nl_fixed_change(c, i + 1, member, true), span))
             return false;
@@ -8661,10 +8761,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                                   syntax->data.conditional.else_block};
     NLCheckedFragment *evidence[2] = {NULL, NULL};
     NLCheckedNodeView outcomes[2] = {{0}, {0}};
+    bool retained_array_skip[2] = {false, false};
     size_t normal = 0, sole = 0;
     for (size_t i = 0; i < 2; ++i) {
         Check branch = *check;
         branch.owner_choice = NULL;
+        branch.retained_array_skip = false;
         branch.guard_entry = c;
         if (guarded_edges[i].guard.owner)
             branch.integer_guard_path = &guarded_edges[i];
@@ -8729,6 +8831,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             !save_arm(check, id, branch.artifact, syntax->span))
             goto failure;
         evidence[i] = branch.artifact;
+        retained_array_skip[i] = branch.retained_array_skip;
         continue;
     failure:
         if (branch.status != NL_CHECK_OK) {
@@ -9004,7 +9107,21 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     for (size_t j = 0; j < c->place_count; ++j)
         if (changed[j] && !widen_place(check, j, syntax->span))
             return 0;
-    if (ordinary && !join_copy_changes(check, post, updates, syntax->span))
+    /* Both source arms still have to satisfy the frame proof. For a known
+     * condition on a by-value Array function's normal continuation, the
+     * hypothetical Change in a skipped write arm must not widen this Array. */
+    NLSemanticValueView observed;
+    const NLSemanticContext *selected_array_edge =
+        ordinary && copy_frame_update &&
+                nl_fixed_array_type(c, check->function_result) &&
+                nl_guard_scalar_value(c, cond.results[0].value, cond.type,
+                                      &observed) &&
+                observed.scalar_known && observed.scalar_value <= 1 &&
+                retained_array_skip[observed.scalar_value ? 1 : 0]
+            ? post[observed.scalar_value ? 0 : 1]
+            : NULL;
+    if (ordinary && !join_copy_changes(check, post, selected_array_edge,
+                                       updates, syntax->span))
         return 0;
     if (field_join_root) {
         if (!host(check, nl_if_field_commit(check->artifact, id, c),

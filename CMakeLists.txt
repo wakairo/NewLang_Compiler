@@ -765,6 +765,7 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(p694_fault_test tests/p694/fault_test.c)
     target_link_libraries(p694_fault_test PRIVATE newlang_checked_c_node newlang_semantic)
     target_link_options(p694_fault_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc
+        -Wl,--wrap=nl_diagnostic_render
         -Wl,--wrap=mkstemp -Wl,--wrap=fdopen -Wl,--wrap=fflush -Wl,--wrap=fclose -Wl,--wrap=rename)
     add_test(NAME p694_named_output.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p694/native.py"
@@ -2719,6 +2720,16 @@ include(tests/p1455/CMakeLists.txt)
         "${p2338_other_length}")
     add_test(NAME p2338_other_length_named_output.unit COMMAND p694_fault_test
         "${p2338_other_length}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-other-length.c")
+    set(p2338_cases same-span-fault copied-extent-fault)
+    set(p2338_fault_modes resource range-resource)
+    foreach(p2338_case p2338_fault_mode IN ZIP_LISTS p2338_cases p2338_fault_modes)
+        set(p2338_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2338/array-${p2338_case}.nl")
+        add_test(NAME p2338_array_${p2338_case}_rollback.unit COMMAND p2119_owned rollback
+            "${p2338_source}")
+        add_test(NAME p2338_array_${p2338_case}_named_output.unit COMMAND p694_fault_test
+            "${p2338_source}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-${p2338_case}.c"
+            "${p2338_fault_mode}")
+    endforeach()
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

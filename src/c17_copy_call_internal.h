@@ -1834,10 +1834,46 @@ static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
            copy_call_reference_copy(expected, pointer);
 }
 
-static bool copy_call_change(CopyCallPlan *plan, CopyCallFrame *frame,
-                             const NLCheckedNodeView *node, size_t depth)
+/* The source arm is emitted for the general function. In a retained actual
+ * with several possible children, replay must prove that this call skips
+ * the arm. Each participating actual that reaches it has a field Change. */
+static bool copy_call_retained_array_change(CopyCallPlan *plan,
+                                            CopyCallFrame *frame,
+                                            NLCheckedNodeId id,
+                                            const NLCheckedNodeView *incoming,
+                                            NLSemanticValueView capability)
 {
     const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLReferenceFacts first = capability.references[0];
+    NLSemanticPlaceView child, root;
+    NLSemanticValueView package;
+    if (!frame->function ||
+        !nl_ordinary_copy_member_type(f->context, incoming->type) ||
+        !nl_semantic_place_view(f->context, first.place, &child) ||
+        !nl_semantic_place_view(f->context, child.parent_aggregate, &root) ||
+        !nl_fixed_array_type(f->context, root.type) ||
+        frame->function->declaration->result != root.type ||
+        !copy_call_package(f->context, incoming->type,
+                           incoming->results[0].value, 0, &package))
+        return false;
+    NLIntegerSpanPoint point;
+    if (!nl_integer_replay_span_point(f, id, frame->function->body,
+                                      node->first_argument, &point)) {
+        plan->range_oom = true;
+        return false;
+    }
+    return point.skipped &&
+           (node->kind != NL_CHECKED_REPLACE ||
+            copy_call_package(f->context, node->type, node->results[0].value, 0,
+                              &package));
+}
+
+static bool copy_call_change(CopyCallPlan *plan, CopyCallFrame *frame,
+                             NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedField *change = &node->field;
     const NLCheckedNodeView *ref =
         nl_checked_node_view(f, node->first_argument);
@@ -1855,7 +1891,11 @@ static bool copy_call_change(CopyCallPlan *plan, CopyCallFrame *frame,
                             .view.is_discardable) ||
         incoming->next_argument || incoming->result_count != 1)
         return false;
-    if (array) {
+    const bool retained = !change->present && ref->result_count == 1 &&
+                          nl_semantic_value_view(
+                              f->context, ref->results[0].value, &capability) &&
+                          capability.reference_count;
+    if (array || retained) {
         NLSemanticTypeView type;
         const bool target =
             ref->kind == NL_CHECKED_SPAN_ELEMENT
@@ -1866,7 +1906,8 @@ static bool copy_call_change(CopyCallPlan *plan, CopyCallFrame *frame,
                 : copy_call_named_element(plan, frame, ref, &capability);
         if (!target || !copy_call_ref_type(f->context, ref->type, &type) ||
             type.target != incoming->type || type.access != NL_ACCESS_WRITE ||
-            capability.reference_count || !capability.reference.writable)
+            (capability.reference_count != 0) != retained ||
+            !nl_sem_ref_fact(capability, 0).writable)
             return false;
     } else if (!copy_call_reference(plan, frame, ref, &capability) ||
                !nl_c17_scalar_ref(f->context, ref->type, incoming->type,
@@ -1874,6 +1915,9 @@ static bool copy_call_change(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     if (!copy_call_expression(plan, frame, ref->next_argument, depth + 1))
         return false;
+    if (retained)
+        return copy_call_retained_array_change(plan, frame, id, incoming,
+                                               capability);
     if (!change->present) {
         /* A root Change uses the sealed operation and the actual
          * active loan, with no synthetic fixed-field evidence. */
@@ -2079,7 +2123,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         return copy_call_read(plan, frame, node, depth);
     case NL_CHECKED_REPLACE:
     case NL_CHECKED_STORE:
-        return copy_call_change(plan, frame, node, depth);
+        return copy_call_change(plan, frame, id, depth);
     case NL_CHECKED_INTEGER_LITERAL: {
         const NLIntegerType *integer =
             copy_call_integer_type(f->context, node->type);

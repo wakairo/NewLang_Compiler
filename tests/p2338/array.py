@@ -40,7 +40,7 @@ def main(compiler, host, sanitizer):
             "array-value-write-offset", "array-write-skipped-normal",
             "array-branch-copy-offset", "array-branch-whole-span",
             "array-branch-other-span", "array-other-length-skipped",
-            "array-other-length-only",
+            "array-other-length-only", "array-same-span-calls",
         ):
             native(compiler, host, sanitizer, HERE / (name + ".nl"), case(name))
 
@@ -111,6 +111,40 @@ def main(compiler, host, sanitizer):
                 ("index < len(other) && index < usize(2)",
                  "index < len(subspan(view, usize(0), usize(1))) && index < usize(2)"),
             )),
+            ("array-same-span-copy", "array-same-span-calls", (
+                ("if (index < len(window)) {\n            replace(element(window, index), incoming);",
+                 "let alias = window;\n        let count = len(alias);\n"
+                 "        let position = index;\n        if (count > position) {\n"
+                 "            let target = element(window, index);\n"
+                 "            let cell = target;\n            replace(cell, incoming);"),
+            )),
+            ("array-same-span-skip-first", "array-same-span-calls", (
+                ("    let written = update(original, usize(0), u8(72));",
+                 "    let first = update(original, usize(2), u8(199));\n"
+                 "    let written = update(first, usize(0), u8(72));"),
+            )),
+            ("array-same-span-whole", "array-same-span-calls", (
+                ("        let window = subspan(array_span(root), usize(1), usize(2));\n"
+                 "        if (index < len(window)) {\n"
+                 "            replace(element(window, index), incoming);",
+                 "        if (index < len(array_span(root))) {\n"
+                 "            replace(element(array_span(root), index), incoming);"),
+                ("update(original, usize(0), u8(72))",
+                 "update(original, usize(1), u8(72))"),
+                ("update(written, usize(2), u8(199))",
+                 "update(written, usize(3), u8(199))"),
+                ("update(skipped, usize(1), u8(97))",
+                 "update(skipped, usize(2), u8(97))"),
+            )),
+            ("array-same-span-current", "array-same-span-calls", (
+                ("    let later = update(skipped, usize(1), u8(97));",
+                 "    let also_skipped = update(original, usize(2), u8(199));\n"
+                 "    let same = loan_read(also_skipped) { |root|\n"
+                 "        read(element(array_span(root), usize(1)))\n    };\n"
+                 "    let total = same + u8(120);\n"
+                 "    assert(total == u8(174));\n"
+                 "    let later = update(skipped, usize(1), u8(97));"),
+            )),
             ("array-branch-copy-reversed", "array-branch-copy-offset", (
                 ("checked_i == requested && checked_i < usize(1)",
                  "checked_i < usize(1) && requested == checked_i"),
@@ -161,6 +195,15 @@ def main(compiler, host, sanitizer):
             ("array-other-length-equal", "array-other-length-skipped", "P7-SINGULAR-REF-PRECISION", (
                 ("index < len(other) && index < usize(2)",
                  "index <= len(other) && index < usize(2)"),
+            )),
+            ("array-same-span-inclusive", "array-same-span-calls", "SPAN-ELEMENT-BOUNDS", (
+                ("if (index < len(window)) {\n            replace",
+                 "if (index <= len(window)) {\n            replace"),
+            )),
+            ("array-same-span-reached-ambiguous", "array-same-span-calls", "P7-SINGULAR-REF-PRECISION", (
+                ("    let written = update(original, usize(0), u8(72));",
+                 "    let position = if (u8(12) < u8(13)) { usize(0) } else { usize(1) };\n"
+                 "    let written = update(original, position, u8(72));"),
             )),
         ):
             reject(compiler, derived(name, original, *edits), case(name), code)

@@ -16,6 +16,7 @@ typedef struct {
 typedef struct {
     const NLCheckedNodeView *loan;
     const NLSemanticValueView *span;
+    const NLCheckedNodeView *exact_source;
 } NLIntegerSpanBounds;
 
 enum {
@@ -169,6 +170,21 @@ bool nl_integer_replay_span_element_range(const NLCheckedFragment *,
                                           NLCheckedNodeId operand,
                                           const NLSemanticValueView *span,
                                           NLIntegerRange *);
+/* A guarded point projection is bounded by the length of its actual span,
+ * independently of any particular actual index. A known excluded index can
+ * describe a skipped write, never a child on the retained source edge. */
+typedef struct {
+    bool bounded;
+    bool skipped;
+} NLIntegerSpanPoint;
+bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
+                           NLCheckedNodeId reference, NLIntegerRangeRefine,
+                           void *, NLIntegerSpanPoint *);
+bool nl_integer_replay_span_point(const NLCheckedFragment *,
+                                  NLCheckedNodeId site,
+                                  const NLCheckedFragment *body,
+                                  NLCheckedNodeId reference,
+                                  NLIntegerSpanPoint *);
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
                                     const NLSemanticContext *,
                                     const NLCheckedNodeView *);
