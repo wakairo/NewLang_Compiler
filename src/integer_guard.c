@@ -11,7 +11,7 @@ static bool contains(NLSourceSpan outer, NLSourceSpan inner)
            inner.end_byte <= outer.end_byte;
 }
 
-/* Cross a retained IF or ordinary Result arm on its actual checked edge. */
+/* Cross a retained IF or ordinary Copy sum arm on its actual checked edge. */
 const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
                                                  NLCheckedNodeId *site,
                                                  size_t *index)
@@ -31,8 +31,7 @@ const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
     const NLCheckedNodeView *input =
         match ? nl_checked_node_view(parent, match->initializer) : NULL;
     return match && match->kind == NL_CHECKED_MATCH && !match->borrowed_match &&
-                   match->item_count == 2 && *index < match->item_count &&
-                   input &&
+                   *index < match->item_count && input &&
                    nl_ordinary_copy_sum_type(parent->context, input->type) &&
                    nl_checked_match_arm(parent, *site, *index) == arm
                ? parent

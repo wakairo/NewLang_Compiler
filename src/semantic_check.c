@@ -115,8 +115,9 @@ typedef struct Check {
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
-    NLTypeId array_read_member; /* direct lexical read loan of a fixed Array */
-    bool capture_copy_body;     /* actual or unpublished local-Copy contents */
+    bool
+        array_read_loan; /* current direct lexical read loan of a fixed Array */
+    bool capture_copy_body; /* actual or unpublished local-Copy contents */
     NLSymbolId nominal_octet_symbol;
     NLSymbolId readonly_u8_parameter;
     NLSemanticBindingView readonly_binding;
@@ -12996,6 +12997,23 @@ static bool close_borrowed_arm(Check *check, NLReferenceFacts child,
     return true;
 }
 
+static bool ordinary_loop_match_arm(const Check *arm)
+{
+    const NLControlExits *exits = arm->artifact->exits;
+    const size_t count = nl_control_exits_count(exits);
+    if (nl_control_exits_count(arm->artifact->loop_returns))
+        return false;
+    if (arm->in_source_loan)
+        return !arm->terminated && count == 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLControlExitView *exit = nl_control_exit_view(exits, i);
+        if ((exit->kind != NL_EXIT_BREAK && exit->kind != NL_EXIT_CONTINUE) ||
+            !nl_control_target_same(exit->target, arm->loop->target))
+            return false;
+    }
+    return !arm->terminated || count != 0;
+}
+
 static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
 {
     if (nl_syntax_node_view(syntax->data.match.scrutinee)->kind ==
@@ -13066,17 +13084,21 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
     }
-    /* A loose Copy sum of the Array element type can be matched during the
-     * read loan. Each arm still has to preserve the frame and loan state. */
-    const bool array_value_match = !check->allocated_slice &&
-                                   type == check->array_read_member &&
-                                   value.carrier == NL_CARRIER_LOOSE &&
-                                   nl_ordinary_sum_package(c, type, input);
-    if (result_match && !borrowed &&
-        (check->loop || (check->in_source_loan && !array_value_match))) {
+    /* A detached Copy sum can rejoin the current ordinary iteration after
+     * the loan that supplied it has closed. An active loan must still be
+     * an eligible fixed Array read loan. */
+    const bool detached_match = result_match && !borrowed;
+    const bool loop_value_match = detached_match && check->loop != NULL;
+    if (detached_match && (check->in_source_loan || loop_value_match) &&
+        ((check->in_source_loan &&
+          (check->allocated_slice || !check->array_read_loan)) ||
+         (loop_value_match && !ordinary_loop_control(check->loop)) ||
+         value.carrier != NL_CARRIER_LOOSE ||
+         !nl_ordinary_sum_package(c, type, input))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "RESULT-MATCH-PROFILE",
-             "ordinary scalar-sum match requires an unloaned function body");
+             "Copy sum match needs an unloaned function body or an eligible "
+             "fixed Array read loan");
         return 0;
     }
     if (nl_sum_unknown_node_option(c, value)) {
@@ -13361,6 +13383,13 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
+        if (loop_value_match && !ordinary_loop_match_arm(&branch)) {
+            fail(&branch, NL_CHECK_SEMANTIC_UNSUPPORTED, a->span,
+                 "RESULT-MATCH-PROFILE",
+                 "Copy sum match in an ordinary loop requires normal arms "
+                 "or unloaned break/continue to that loop");
+            goto failure;
+        }
         if (borrowed &&
             (nl_control_exits_count(branch.artifact->exits) ||
              nl_control_exits_count(branch.artifact->loop_returns))) {
@@ -15242,13 +15271,12 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     const bool saved_loan = check->in_source_loan;
     const bool saved_loan_in_loop = check->loan_in_loop;
     const Array4ReadCheck *saved_array = check->array4_read;
-    const NLTypeId saved_array_member = check->array_read_member;
+    const bool saved_array_read_loan = check->array_read_loan;
     LoopControl *saved_loop = check->loop;
     check->has_arm_floor = true;
     check->arm_floor = bindings;
     check->in_source_loan = true;
-    check->array_read_member =
-        fixed_array && !field && !write ? type.target : 0;
+    check->array_read_loan = fixed_array && !field && !write;
     if (array_loan) {
         array_read.loan = id;
         check->array4_read = &array_read;
@@ -15262,7 +15290,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     check->in_source_loan = saved_loan;
     check->loan_in_loop = saved_loan_in_loop;
     check->array4_read = saved_array;
-    check->array_read_member = saved_array_member;
+    check->array_read_loan = saved_array_read_loan;
     check->loop = saved_loop;
     if (body == 0) {
         id = 0;
