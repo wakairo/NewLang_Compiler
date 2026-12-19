@@ -8,7 +8,7 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from cases import cases
+from cases import case as scan_case, cases
 
 
 directory = Path(__file__).resolve().parent
@@ -175,8 +175,47 @@ def positive(compiler, probe, cc, sanitizer, path, case):
     }, sort_keys=True))
 
 
+def ordinary_scan_pair(native, root, compiler, cc, sanitizer, path, source, case):
+    name = path.stem
+    reverse = case["form"] == "reversed"
+    incoming = case["incoming"]
+    staged = case["staged"]
+    stores = [(67, staged)]
+    if incoming == "two-writes":
+        stores.append((staged, staged))
+    # The reversed comparison has different semantics. It returns at 15 < 18
+    # and reaches the normal path when the cursor is 21.
+    normal_cursor, return_cursor = (21, 15) if reverse else (15, 21)
+    _, sibling, _ = scan_case(name, 21, form=case["form"], incoming=incoming)
+    normal, terminal = (sibling, source) if reverse else (source, sibling)
+    after = dict(exit_cursor=normal_cursor, last_start=18, short=0,
+                 displaced=stores[-1][0], old=stores[-1][0],
+                 active=staged, staged=staged)
+    unchanged = {"destination.f0": 67, "destination.f1": staged,
+                 "exit_cursor": return_cursor, "last_start": 18, "short": 1}
+    if incoming == "other-original":
+        other = {"other.f0": 67, "other.f1": staged}
+        after.update(other)
+        unchanged.update(other)
+    store = ("destination.f0", stores)
+    native(root / (name + "-normal"), compiler, cc, sanitizer, normal,
+           len(stores), 0, after, branch=2, store=store)
+    native(root / (name + "-return"), compiler, cc, sanitizer, terminal,
+           0, 1, unchanged, early=True, branch=1, store=store)
+    if incoming == "other-original":
+        changed = normal.replace("let other = ModeState{active: u8(67), staged: u8(203)}",
+                                 "let other = ModeState{active: u8(67), staged: u8(121)}")
+        after.update(active=121, **{"other.f1": 121})
+        native(root / (name + "-distinguish-input"), compiler, cc, sanitizer, changed,
+               1, 0, after, branch=2, store=("destination.f0", [(67, 121)]))
+    print(f"{name} strict C17/native cursor={normal_cursor} old={stores[-1][0]} "
+          f"current={staged} sibling={staged} stores={len(stores)}; "
+          f"cursor={return_cursor} Return stores=0")
+
+
 def main():
     compiler, probe, cc, sanitizer = sys.argv[1:]
+    native = runpy.run_path(str(directory.parent / "p2177/run.py"))["positive"]
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         for name, source, case in cases():
@@ -184,6 +223,8 @@ def main():
             path.write_text(source)
             if case["c17"] == 0:
                 positive(compiler, probe, cc, sanitizer, path, case)
+            elif case["c17"] == 4:
+                ordinary_scan_pair(native, root, compiler, cc, sanitizer, path, source, case)
             else:
                 support["negative"](compiler, path, case["check"],
                                     f"[{case['diagnostic']}]".encode())

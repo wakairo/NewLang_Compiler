@@ -8,9 +8,9 @@ target_compile_options(p1217_oom PRIVATE -fno-pie)
 target_link_options(p1217_oom PRIVATE -no-pie
     -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
 add_test(NAME p1217_source.unit COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1217/source_gate_v3.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1217/source_gate_current.py"
     "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_BINARY_DIR}/p1217-source"
-    "${CMAKE_C_COMPILER}")
+    "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
 foreach(profile 03-postheap-current-loop 04-preheap-original-current-loop)
     add_test(NAME p1217_${profile}_current.unit COMMAND p1217_observe
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1217/sources/${profile}.nl")

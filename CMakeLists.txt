@@ -1837,7 +1837,7 @@ include(tests/p1455/CMakeLists.txt)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
     endforeach()
     add_test(NAME p1188_c254_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/native-v2.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/native-current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1188_c254_probe>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-c254-native")
