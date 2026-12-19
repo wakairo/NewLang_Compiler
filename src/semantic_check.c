@@ -13000,18 +13000,17 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
     }
-    /* A fixed Array read loan can enclose an ordinary match on a detached
-     * Copy sum. The actual package and each arm's frame are checked below. */
-    const bool array_value_match = !check->allocated_slice &&
-                                   check->array_read_loan &&
-                                   value.carrier == NL_CARRIER_LOOSE &&
-                                   nl_ordinary_sum_package(c, type, input);
-    const bool loop_value_match = result_match && !borrowed &&
-                                  array_value_match &&
-                                  ordinary_loop_control(check->loop);
-    if (result_match && !borrowed &&
-        ((check->loop && !loop_value_match) ||
-         (check->in_source_loan && !array_value_match))) {
+    /* A detached Copy sum can rejoin the current ordinary iteration after
+     * the loan that supplied it has closed. An active loan must still be
+     * an eligible fixed Array read loan. */
+    const bool detached_match = result_match && !borrowed;
+    const bool loop_value_match = detached_match && check->loop != NULL;
+    if (detached_match && (check->in_source_loan || loop_value_match) &&
+        ((check->in_source_loan &&
+          (check->allocated_slice || !check->array_read_loan)) ||
+         (loop_value_match && !ordinary_loop_control(check->loop)) ||
+         value.carrier != NL_CARRIER_LOOSE ||
+         !nl_ordinary_sum_package(c, type, input))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "RESULT-MATCH-PROFILE",
              "Copy sum match needs an unloaned function body or an eligible "
@@ -13301,14 +13300,14 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         if (body == 0)
             goto failure;
         /* A value match inside the active loop rejoins the current iteration.
-         * Its forked arms cannot add exits to the enclosing loop. */
+         * Each forked arm must complete normally in that frame. */
         if (loop_value_match &&
             (branch.terminated ||
              nl_control_exits_count(branch.artifact->exits) ||
              nl_control_exits_count(branch.artifact->loop_returns))) {
             fail(&branch, NL_CHECK_SEMANTIC_UNSUPPORTED, a->span,
                  "RESULT-MATCH-PROFILE",
-                 "Copy sum match in an Array read loop requires normal arms");
+                 "Copy sum match in an ordinary loop requires normal arms");
             goto failure;
         }
         if (borrowed &&

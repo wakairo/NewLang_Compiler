@@ -20,7 +20,7 @@ def replace_once(text, before, after):
 
 def decoder_bounds(code):
     decoder = re.search(
-        r"^static nl_type_\d+ nl_fn_\d+\(const nl_type_\d+ (nl_local_\d+), "
+        r"^static (?:nl_type_\d+|uint8_t) nl_fn_\d+\(const nl_type_\d+ (nl_local_\d+), "
         r"const size_t (nl_local_\d+)\)\n\{\n",
         code, re.M,
     )
@@ -77,7 +77,7 @@ static void finish(void) {{
     return (observer + code).encode()
 
 
-def observe_sum_loop_reads(code):
+def observe_sum_loop_reads(code, end_cursor):
     code = code.decode()
     array, cursor, start, end = decoder_bounds(code)
 
@@ -89,10 +89,10 @@ def observe_sum_loop_reads(code):
     body, sites = re.subn(r"(?m)^( +)const nl_type_\d+ nl_read_\d+ = \*(nl_span_\d+);$",
                          check_read, code[start:end])
     assert sites == 1
-    body, exits = re.subn(r"(?m)^    return nl_local_\d+;$",
+    body, exits = re.subn(r"(?m)^    return nl_(?:local|loop_value)_\d+;$",
                          lambda m: "    if (reads != expected) abort();\n" + m[0], body)
     assert exits == 1
-    begin = (f"    if (++scan_calls > 2 || {cursor} != (scan_calls == 1 ? 0 : 3)) abort();\n"
+    begin = (f"    if (++scan_calls > 2 || {cursor} != (scan_calls == 1 ? 0 : {end_cursor})) abort();\n"
              "    size_t reads = 0;\n"
              "    const size_t expected = scan_calls == 1 ? 2 : 0;\n")
     code = code[:start] + begin + body + code[end:]
@@ -136,8 +136,26 @@ def main(compiler, host, sanitizer):
         iteration = case("loop-copy-sum")
         positive(compiler, host, sanitizer, loop, iteration)
         code = (iteration / "generated.c").read_bytes()
-        NATIVE_C(host, sanitizer, iteration, "observed", observe_sum_loop_reads(code), [])
+        NATIVE_C(host, sanitizer, iteration, "observed", observe_sum_loop_reads(code, 3), [])
         positive(compiler, host, sanitizer, HERE / "loop-call-sum.nl", case("loop-call-sum"))
+
+        after_loan = HERE / "loop-match-after-loan.nl"
+        after_loan_output = case(after_loan.stem)
+        positive(compiler, host, sanitizer, after_loan, after_loan_output)
+        generated = (after_loan_output / "generated.c").read_bytes()
+        NATIVE_C(host, sanitizer, after_loan_output, "observed",
+                 observe_sum_loop_reads(generated, 2), [])
+        after_loan_source = after_loan.read_text()
+        copied = replace_once(after_loan_source, "let byte = match token",
+                              "let detached = token;\n        let byte = match detached")
+        positive(compiler, host, sanitizer, source("post-loan-copy", copied), case("post-loan-copy"))
+        for name, original_arm, moved_exit in (
+            ("post-loan-break", "Some(present) => { present }", "Some(present) => { break present; }"),
+            ("post-loan-continue", "None => { u8(0) }", "None => { continue(usize(2)); }"),
+        ):
+            early = replace_once(after_loan_source, original_arm, moved_exit)
+            negative(compiler, source(name, early), case(name), "RESULT-MATCH-PROFILE",
+                     b"requires normal arms")
 
         fault = (HERE / "loop-fault.nl").read_text()
         singleton = fault.replace("Array<Option<u8>,2>", "Array<Option<u8>,1>")

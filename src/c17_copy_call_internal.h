@@ -1235,7 +1235,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     NLTypeId type = input->type;
     const bool array_value_match = !borrowed && frame->loan;
     const bool loop_value_match =
-        array_value_match && frame->loop && frame->loan == frame->loop_loan;
+        !borrowed && frame->loop && frame->loan == frame->loop_loan;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1245,9 +1245,9 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         type = mode.target;
         plan->uses_sum = true;
-    } else if ((array_value_match &&
-                (!frame->loan->array_read_loan ||
-                 match->normal_arms != match->item_count)) ||
+    } else if ((array_value_match && !frame->loan->array_read_loan) ||
+               ((array_value_match || loop_value_match) &&
+                match->normal_arms != match->item_count) ||
                !copy_call_expression(plan, frame, match->initializer,
                                      depth + 1) ||
                !copy_call_package(f->context, type, input->results[0].value, 0,
@@ -1283,7 +1283,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             seen[root->variant - 1] ||
             nl_control_exits_count(arm->loop_returns))
             return false;
-        if ((borrowed || array_value_match) &&
+        if ((borrowed || array_value_match || loop_value_match) &&
             (arm->result_match_parent != f || arm->result_match_node != id ||
              arm->result_match_arm_index != i || root->terminates))
             return false;
