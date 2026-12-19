@@ -2714,6 +2714,11 @@ include(tests/p1455/CMakeLists.txt)
         "${p2338_array}")
     add_test(NAME p2338_array_named_output.unit COMMAND p694_fault_test
         "${p2338_array}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-array.c")
+    set(p2338_other_length "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2338/array-other-length-fault.nl")
+    add_test(NAME p2338_other_length_rollback.unit COMMAND p2119_owned rollback
+        "${p2338_other_length}")
+    add_test(NAME p2338_other_length_named_output.unit COMMAND p694_fault_test
+        "${p2338_other_length}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-other-length.c")
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
@@ -3042,6 +3047,8 @@ include(tests/p1455/CMakeLists.txt)
     get_property(p0_tests DIRECTORY PROPERTY TESTS)
     set_tests_properties(${p0_tests} PROPERTIES TIMEOUT 90
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONHASHSEED=0;LC_ALL=C;ASAN_OPTIONS=detect_leaks=1:halt_on_error=1;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
+    set_tests_properties(p2338_other_length_rollback.unit PROPERTIES TIMEOUT 240)
+    set_tests_properties(p2338_other_length_named_output.unit PROPERTIES TIMEOUT 180)
     # The two-producer matrix compiles original and observed C at O0 and O2.
     set_tests_properties(p1945_two_widening_if.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p1951_selected_byte_helper.integration PROPERTIES TIMEOUT 180)

@@ -39,6 +39,8 @@ def main(compiler, host, sanitizer):
             "array-call-retained-body", "array-match-in-loan", "array-write-join",
             "array-value-write-offset", "array-write-skipped-normal",
             "array-branch-copy-offset", "array-branch-whole-span",
+            "array-branch-other-span", "array-other-length-skipped",
+            "array-other-length-only",
         ):
             native(compiler, host, sanitizer, HERE / (name + ".nl"), case(name))
 
@@ -53,7 +55,7 @@ def main(compiler, host, sanitizer):
             ("array-wrong-extent", "P3-TYPE-MISMATCH"),
             ("array-wrong-member", "ARRAY-ELEMENT-TYPE"),
             ("guarded-replace", "P7-SINGULAR-REF-PRECISION"),
-            ("array-branch-other-span", "SPAN-ELEMENT-BOUNDS"),
+            ("array-other-length-ambiguous", "P7-SINGULAR-REF-PRECISION"),
         ):
             reject(compiler, HERE / (name + ".nl"), case(name), code)
 
@@ -89,6 +91,25 @@ def main(compiler, host, sanitizer):
             ("array-branch-other-with-literal", "array-branch-other-span", (
                 ("i == requested && i < len(other)",
                  "i == requested && i < usize(1) && i < len(other)"),
+            )),
+            ("array-branch-other-copy", "array-branch-other-span", (
+                ("if (i == requested && i < len(other)) {",
+                 "let checked_i = i;\n        if (checked_i == requested && checked_i < len(other)) {"),
+                ("let index = i + usize(1);",
+                 "let index = checked_i + usize(1);"),
+            )),
+            ("array-branch-other-reversed", "array-branch-other-span", (
+                ("i == requested && i < len(other)",
+                 "i < len(other) && i == requested"),
+            )),
+            ("array-other-length-copied", "array-other-length-skipped", (
+                ("if (index == requested && index < len(other) && index < usize(2)) {",
+                 "let count = len(other);\n        let limit = count;\n"
+                 "        if (index == requested && index < limit && index < usize(2)) {"),
+            )),
+            ("array-other-length-direct", "array-other-length-skipped", (
+                ("index < len(other) && index < usize(2)",
+                 "index < len(subspan(view, usize(0), usize(1))) && index < usize(2)"),
             )),
             ("array-branch-copy-reversed", "array-branch-copy-offset", (
                 ("checked_i == requested && checked_i < usize(1)",
@@ -137,15 +158,9 @@ def main(compiler, host, sanitizer):
                 ("index == requested && index < len(view)",
                  "index == requested && index <= len(view)"),
             )),
-            ("array-branch-other-copy", "array-branch-other-span", "SPAN-ELEMENT-BOUNDS", (
-                ("if (i == requested && i < len(other)) {",
-                 "let checked_i = i;\n        if (checked_i == requested && checked_i < len(other)) {"),
-                ("let index = i + usize(1);",
-                 "let index = checked_i + usize(1);"),
-            )),
-            ("array-branch-other-reversed", "array-branch-other-span", "SPAN-ELEMENT-BOUNDS", (
-                ("i == requested && i < len(other)",
-                 "i < len(other) && i == requested"),
+            ("array-other-length-equal", "array-other-length-skipped", "P7-SINGULAR-REF-PRECISION", (
+                ("index < len(other) && index < usize(2)",
+                 "index <= len(other) && index < usize(2)"),
             )),
         ):
             reject(compiler, derived(name, original, *edits), case(name), code)

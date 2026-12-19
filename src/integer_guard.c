@@ -1257,6 +1257,71 @@ span_loan(const NLCheckedFragment *f, NLSourceSpan use, NLReferenceFacts ref)
     return NULL;
 }
 
+/* A Copy of a span retains its geometry and lexical loan. Follow the checked
+ * value, not another span that happens to occupy the same coordinates in one
+ * invocation. A source-invariant length must belong to this very producer. */
+static bool same_span_value(NLSemanticValueView a, NLSemanticValueView b)
+{
+    return a.type == b.type && !a.reference_count && !b.reference_count &&
+           a.reference.place == b.reference.place &&
+           a.reference.incarnation == b.reference.incarnation &&
+           a.reference.scope == b.reference.scope &&
+           a.reference.provenance == b.reference.provenance &&
+           a.reference.readable == b.reference.readable &&
+           a.reference.writable == b.reference.writable &&
+           a.reference.occurrence_dependency ==
+               b.reference.occurrence_dependency &&
+           a.span_start == b.span_start && a.span_length == b.span_length;
+}
+
+static const NLCheckedNodeView *
+span_length_source(const NLCheckedFragment **owner,
+                   const NLSemanticContext *world, NLCheckedNodeId before,
+                   NLValueId value, NLTypeId type, NLSemanticValueView input)
+{
+    const NLCheckedFragment *f = *owner;
+    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        const NLCheckedFragment *parent =
+            f->if_parent ? f->if_parent : f->result_match_parent;
+        if (parent && value <= f->branch_value_prefix) {
+            f = parent;
+            before = f->count + 1;
+            continue;
+        }
+        const NLCheckedNodeView *copy = NULL, *source = NULL;
+        for (NLCheckedNodeId id = 1; id < before; ++id) {
+            const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+            if (!node || node->type != type || node->result_count != 1 ||
+                node->results[0].type != type ||
+                node->results[0].value != value)
+                continue;
+            if (node->kind == NL_CHECKED_IDENTIFIER &&
+                node->value_use == NL_VALUE_COPIED)
+                copy = node;
+            if (node->kind == NL_CHECKED_ARRAY_SPAN ||
+                node->kind == NL_CHECKED_SUBSPAN)
+                source = node;
+        }
+        if (copy) {
+            NLSemanticValueView prior;
+            if (!copy->copied_from || copy->copied_from >= value ||
+                !nl_semantic_value_view(world, copy->copied_from, &prior) ||
+                !same_span_value(input, prior))
+                return NULL;
+            value = copy->copied_from;
+            input = prior;
+            before = (NLCheckedNodeId)(copy - f->nodes) + 1;
+            continue;
+        }
+        if (source) {
+            *owner = f;
+            return source;
+        }
+        return NULL;
+    }
+    return NULL;
+}
+
 static bool same_span_length(const NLCheckedFragment *f,
                              const NLSemanticContext *world, NLCheckedNodeId id,
                              const NLCheckedNodeView *node,
@@ -1272,17 +1337,61 @@ static bool same_span_length(const NLCheckedFragment *f,
     const NLCheckedNodeView *arg =
         nl_checked_node_view(f, node->first_argument);
     NLSemanticValueView input;
-    return arg && arg->type == span->type && arg->result_count == 1 &&
-           arg->results[0].type == span->type && !arg->next_argument &&
-           nl_semantic_value_view(world, arg->results[0].value, &input) &&
-           input.type == span->type && !input.reference_count &&
-           input.reference.place == span->reference.place &&
-           input.reference.incarnation == span->reference.incarnation &&
-           input.reference.scope == span->reference.scope &&
-           input.span_start == span->span_start &&
-           input.span_length == span->span_length &&
-           node->scalar_result.value == input.span_length &&
-           span_loan(f, node->span, input.reference) == bounds->loan;
+    if (!(arg && arg->type == span->type && arg->result_count == 1 &&
+          arg->results[0].type == span->type && !arg->next_argument &&
+          nl_semantic_value_view(world, arg->results[0].value, &input) &&
+          input.type == span->type && !input.reference_count &&
+          input.reference.place == span->reference.place &&
+          input.reference.incarnation == span->reference.incarnation &&
+          input.reference.scope == span->reference.scope &&
+          input.reference.provenance == span->reference.provenance &&
+          input.reference.readable == span->reference.readable &&
+          input.reference.writable == span->reference.writable &&
+          node->scalar_result.value == input.span_length &&
+          span_loan(f, node->span, input.reference) == bounds->loan))
+        return false;
+    if (input.span_start == span->span_start &&
+        input.span_length == span->span_length)
+        return true;
+
+    /* A different span can give a numerical bound only if its own checked
+     * source fixes that length without a particular caller's scalar values.
+     * The target span and its placement remain separate obligations. */
+    NLSemanticTypeView span_type, array_type;
+    if (!nl_semantic_type_view(world, input.type, &span_type) ||
+        span_type.kind != NL_TYPE_SPAN ||
+        !nl_semantic_type_view(world, span_type.target, &array_type) ||
+        array_type.kind != NL_TYPE_ARRAY ||
+        input.span_start > array_type.element_count ||
+        input.span_length > array_type.element_count - input.span_start)
+        return false;
+    const NLCheckedFragment *owner = f;
+    const NLCheckedNodeView *producer =
+        span_length_source(&owner, world, node->first_argument + 1,
+                           arg->results[0].value, input.type, input);
+    if (!producer ||
+        span_loan(owner, producer->span, input.reference) != bounds->loan)
+        return false;
+    if (producer->kind == NL_CHECKED_ARRAY_SPAN)
+        return producer->argument_count == 1 && input.span_start == 0 &&
+               input.span_length == array_type.element_count;
+    if (producer->argument_count != 3)
+        return false;
+    const NLCheckedNodeView *base =
+        nl_checked_node_view(owner, producer->first_argument);
+    const NLCheckedNodeView *start =
+        base ? nl_checked_node_view(owner, base->next_argument) : NULL;
+    const NLCheckedNodeView *extent =
+        start ? nl_checked_node_view(owner, start->next_argument) : NULL;
+    if (!base || !start || !extent || extent->next_argument ||
+        extent->type != nl_semantic_core_type(world, NL_TYPE_USIZE))
+        return false;
+    const NLIntegerType *usize = nl_integer_kind(NL_TYPE_USIZE);
+    NLIntegerRange range = nl_integer_type_range(usize);
+    /* The sibling extent must stand without the target's specialized bounds. */
+    return lexical_expression_range(owner, world, start->next_argument, usize,
+                                    NULL, &range) &&
+           range.lower == input.span_length && range.upper == input.span_length;
 }
 
 /* Follow the exact evaluated package to a lexical producer that can supply
