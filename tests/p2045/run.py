@@ -105,6 +105,8 @@ def main(compiler, probe, faults, host, sanitizer):
             for suffix, source_form in (("-discard", text), ("-discard-implicit", implicit)):
                 variants.append((name + suffix, discarded_match(source_form), *expected))
                 twins.append((name, name + suffix))
+    # A use outside the historical projection shape reaches ordinary
+    # lookup, where the unresolved legacy callee is rejected.
     rejects = (
         ("bounds", "usize(1)", "usize(4)", "ARRAY4-INDEX-BOUNDS"),
         ("index-type", "usize(1)", "u8(1)", "ARRAY4-INDEX-TYPE"),
@@ -114,7 +116,7 @@ def main(compiler, probe, faults, host, sanitizer):
         ("shadow-read", "let tx_slots =", "let read =", "P3-UNKNOWN-CALLEE"),
         ("shadow-element", "let tx_slots =", "let array_element =", "P3-UNKNOWN-CALLEE"),
         ("twice", "        unit\n",
-         "        read(array_element(window, usize(1)));\n        unit\n", "ARRAY4-FORM-UNSUPPORTED"),
+         "        read(array_element(window, usize(1)));\n        unit\n", "P3-UNKNOWN-CALLEE"),
     )
     with TemporaryDirectory(prefix="p2045-array4-") as temp:
         temp = Path(temp)
@@ -157,7 +159,7 @@ def main(compiler, probe, faults, host, sanitizer):
             ("wrong-none-type", "u8(23)", "usize(23)", "ARRAY4-MATCH-PROFILE"),
             ("none-range", "u8(23)", "u8(256)", "V1-U8-LITERAL-RANGE"),
             ("match-bounds", "usize(1)", "usize(4)", "ARRAY4-INDEX-BOUNDS"),
-            ("unrelated-use", "        selected;", "        tx_slots;", "ARRAY4-FORM-UNSUPPORTED"),
+            ("unrelated-use", "        selected;", "        tx_slots;", "P3-UNKNOWN-CALLEE"),
         ):
             folder = temp / name
             folder.mkdir()
@@ -167,9 +169,9 @@ def main(compiler, probe, faults, host, sanitizer):
             ("discard-missing-some", discarded, some, "", "P6-EXHAUSTIVENESS"),
             ("discard-wrong-payload", discarded, "{ payload }", "{ unavailable }", "P3-UNKNOWN-BINDING"),
             ("discard-wrong-type", discarded, "u8(23)", "usize(23)", "ARRAY4-MATCH-PROFILE"),
-            ("discard-extra-item", discarded, "        };\n", "        };\n" + read + "\n", "ARRAY4-FORM-UNSUPPORTED"),
-            ("match-loan-tail", discarded, "        };\n", "        }\n", "ARRAY4-FORM-UNSUPPORTED"),
-            ("outer-no-tail", source, "\n    unit\n}\n", "\n}\n", "ARRAY4-FORM-UNSUPPORTED"),
+            ("discard-extra-item", discarded, "        };\n", "        };\n" + read + "\n", "P3-UNKNOWN-CALLEE"),
+            ("match-loan-tail", discarded, "        };\n", "        }\n", "P3-UNKNOWN-CALLEE"),
+            ("outer-no-tail", source, "\n    unit\n}\n", "\n}\n", "P3-UNKNOWN-CALLEE"),
         )
         for name, candidate, old, new, diagnostic in additional_rejects:
             folder = temp / name

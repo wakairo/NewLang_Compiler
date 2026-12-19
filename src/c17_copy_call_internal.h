@@ -32,6 +32,7 @@ typedef struct CopyCallLoan {
     const NLCheckedNodeView *node;
     const struct CopyCallLoan *outer;
     NLReferenceFacts payload;
+    NLTypeId array_read_member;
 } CopyCallLoan;
 
 typedef struct CopyCallFrame {
@@ -1228,6 +1229,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!plan->world_sealed || !input || input->result_count != 1)
         return false;
     NLTypeId type = input->type;
+    const bool array_value_match = !borrowed && frame->loan;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1237,7 +1239,9 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         type = mode.target;
         plan->uses_sum = true;
-    } else if (frame->loan ||
+    } else if ((array_value_match &&
+                (frame->loan->array_read_member != type ||
+                 match->normal_arms != match->item_count)) ||
                !copy_call_expression(plan, frame, match->initializer,
                                      depth + 1) ||
                !copy_call_package(f->context, type, input->results[0].value, 0,
@@ -1273,7 +1277,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             seen[root->variant - 1] ||
             nl_control_exits_count(arm->loop_returns))
             return false;
-        if (borrowed &&
+        if ((borrowed || array_value_match) &&
             (arm->result_match_parent != f || arm->result_match_node != id ||
              arm->result_match_arm_index != i || root->terminates))
             return false;
@@ -1898,6 +1902,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedField *field = &node->field;
     const NLCheckedLoanPlan *loan = &node->loan;
     NLSemanticScopeView scope;
+    NLTypeId array_read_member = 0;
     if (!plan->world_sealed || !nl_c17_completed_loan(node, body) ||
         !nl_semantic_scope_view(f->context, loan->scope, &scope) ||
         scope.active || body->type != node->type ||
@@ -1956,10 +1961,15 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
             plan->uses_sum |= sum;
             plan->uses_array |= array;
+            if (array && loan->access == NL_ACCESS_READ)
+                array_read_member =
+                    f->context->types[binding.type - 1].view.target;
         }
     }
     const size_t visible = plan->visible_count;
-    const CopyCallLoan active = {.node = node, .outer = frame->loan};
+    const CopyCallLoan active = {.node = node,
+                                 .outer = frame->loan,
+                                 .array_read_member = array_read_member};
     frame->loan = &active;
     const bool valid = copy_call_block(plan, frame, body, depth + 1);
     frame->loan = active.outer;

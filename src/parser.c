@@ -2320,20 +2320,16 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     return root;
 }
 
-/* Both unit parsing and retained-body reparsing enforce the selected Array4
- * source profile. The broader historical test parser skips this fence. */
+/* Preserve the historical Array4 shapes in unit and retained-body parsing.
+ * Other syntax keeps its ordinary Array types and calls for CHECK to resolve.
+ */
 static void array4_support(NLParser *parser)
 {
     if (NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE)
         return;
     size_t constructors = 0;
-    bool uses_array_element = false;
     bool legacy_initializers = true;
     for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
-        if (n->view.kind == NL_SYNTAX_EXPR_CALL &&
-            nl_array4_word(parser->source, n->view.data.call.callee,
-                           "array_element"))
-            uses_array_element = true;
         if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_TYPE &&
             !legacy_array_type(&n->view, parser->source))
             return;
@@ -2359,8 +2355,11 @@ static void array4_support(NLParser *parser)
                 legacy_initializers = false;
         }
     }
-    if (!constructors || (!uses_array_element && !legacy_initializers))
+    if (!constructors)
         return;
+    /* The legacy shape recognizers require legacy constructors. Restore the
+     * ordinary syntax if they do not recognize the complete shape. */
+    parser->tree->array4_promoted = true;
     for (NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
         if (n->view.kind == NL_SYNTAX_FIXED_ARRAY_TYPE)
             n->view.kind = NL_SYNTAX_ARRAY4_TYPE;
@@ -2381,45 +2380,34 @@ static void array4_support(NLParser *parser)
             fn->view.data.function.count ||
             !nl_array4_word(parser->source, fn->view.data.function.name,
                             "main"))
-            goto unsupported;
+            goto ordinary;
         body = fn->view.data.function.body;
     }
     if (!body || body->view.kind != NL_SYNTAX_BLOCK || constructors > 2)
-        goto unsupported;
+        goto ordinary;
     const NLSyntaxNode *item = body->view.data.block.items;
     for (size_t i = 0; i < constructors; ++i) {
         if (!item || item->view.kind != NL_SYNTAX_BINDING ||
             !item->view.data.binding.initializer ||
             item->view.data.binding.initializer->view.kind !=
                 NL_SYNTAX_ARRAY4_CONSTRUCTOR)
-            goto unsupported;
+            goto ordinary;
         item = item->argument_next;
     }
     const NLSyntaxNode *tail = body->view.data.block.tail;
     if (!tail || tail->view.kind != NL_SYNTAX_EXPR_NAME ||
         !nl_array4_word(parser->source, tail->view.data.name, "unit"))
-        goto unsupported;
-    if (!item ||
-        (!item->argument_next && item->view.kind == NL_SYNTAX_STATEMENT &&
-         nl_array4_read_source(
-             parser->source,
-             nl_syntax_node_view(item->view.data.statement.expression), NULL)))
+        goto ordinary;
+    if (item
+            ? !item->argument_next && item->view.kind == NL_SYNTAX_STATEMENT &&
+                  nl_array4_read_source(
+                      parser->source,
+                      nl_syntax_node_view(item->view.data.statement.expression),
+                      NULL)
+            : legacy_initializers)
         return;
-unsupported:
-    if (!uses_array_element) {
-        for (NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next) {
-            if (n->view.kind == NL_SYNTAX_ARRAY4_TYPE)
-                n->view.kind = NL_SYNTAX_FIXED_ARRAY_TYPE;
-            if (n->view.kind == NL_SYNTAX_ARRAY4_CONSTRUCTOR)
-                n->view.kind = NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR;
-        }
-        return;
-    }
-    fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, root->span,
-         "ARRAY4-FORM-UNSUPPORTED",
-         "normal Array4 implementation supports only one or two direct local "
-         "constructors followed by unit; other source forms are not "
-         "implemented");
+ordinary:
+    nl_syntax_use_fixed_arrays(parser->tree);
 }
 
 typedef NLSyntaxNode *(*Fragment)(NLParser *parser);

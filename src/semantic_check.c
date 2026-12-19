@@ -114,7 +114,8 @@ typedef struct Check {
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
-    bool capture_copy_body; /* actual or unpublished local-Copy contents */
+    NLTypeId array_read_member; /* direct lexical read loan of a fixed Array */
+    bool capture_copy_body;     /* actual or unpublished local-Copy contents */
     NLSymbolId nominal_octet_symbol;
     NLSymbolId readonly_u8_parameter;
     NLSemanticBindingView readonly_binding;
@@ -12861,7 +12862,14 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
     }
-    if (result_match && !borrowed && (check->in_source_loan || check->loop)) {
+    /* A loose Copy sum of the Array element type can be matched during the
+     * read loan. Each arm still has to preserve the frame and loan state. */
+    const bool array_value_match = !check->allocated_slice &&
+                                   type == check->array_read_member &&
+                                   value.carrier == NL_CARRIER_LOOSE &&
+                                   nl_ordinary_sum_package(c, type, input);
+    if (result_match && !borrowed &&
+        (check->loop || (check->in_source_loan && !array_value_match))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "RESULT-MATCH-PROFILE",
              "ordinary scalar-sum match requires an unloaned function body");
@@ -14957,9 +14965,10 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     Array4ReadCheck array_read = {0};
     const bool array_loan = nl_array4_type(c, root.type) &&
                             array4_loan_source(check, s, source, &array_read);
+    const bool fixed_array =
+        !s->data.loan.from_ptr && nl_fixed_array_type(c, root.type);
     const bool supported_type =
-        field || nl_ordinary_integer_loan_type(c, root.type) ||
-        (!s->data.loan.from_ptr && nl_fixed_array_type(c, root.type)) ||
+        field || nl_ordinary_integer_loan_type(c, root.type) || fixed_array ||
         (!s->data.loan.from_ptr && nl_ordinary_copy_sum_type(c, root.type)) ||
         (check->allocated_slice && custody_type(c, root.type)) ||
         (!write && nl_recursive_local_type(c, root.type)) || array_loan;
@@ -15026,10 +15035,13 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     const size_t saved_floor = check->arm_floor;
     const bool saved_loan = check->in_source_loan;
     const Array4ReadCheck *saved_array = check->array4_read;
+    const NLTypeId saved_array_member = check->array_read_member;
     LoopControl *saved_loop = check->loop;
     check->has_arm_floor = true;
     check->arm_floor = bindings;
     check->in_source_loan = true;
+    check->array_read_member =
+        fixed_array && !field && !write ? type.target : 0;
     if (array_loan) {
         array_read.loan = id;
         check->array4_read = &array_read;
@@ -15041,6 +15053,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     check->arm_floor = saved_floor;
     check->in_source_loan = saved_loan;
     check->array4_read = saved_array;
+    check->array_read_member = saved_array_member;
     check->loop = saved_loop;
     if (body == 0) {
         id = 0;
@@ -17618,6 +17631,8 @@ register_function_unit(NLSemanticContext *context,
                                           parameter, &body),
                       span))
                 goto failure;
+            if (count != 1 || total != 1 || !d->tree->array4_promoted)
+                nl_syntax_use_fixed_arrays(body->syntax);
             registered = nl_sem_register_source_function(
                 check.context, d->name, types, parameter, result, body);
             nl_body_release(body);
@@ -17688,7 +17703,10 @@ register_function_unit(NLSemanticContext *context,
         const NLSourceSpan span =
             nl_syntax_node_view(d->syntax->data.function.body)->span;
         NLFunctionEntry *f = &check.context->functions[d->function - 1];
-        if (nl_array4_update_body(
+        const bool legacy_unit =
+            count == 1 && total == 1 && d->tree->array4_promoted;
+        if ((!d->tree->array4_promoted || legacy_unit) &&
+            nl_array4_update_body(
                 check.source,
                 nl_syntax_node_view(d->syntax->data.function.body),
                 NL_ARRAY4_UPDATE_DEFER_COVERAGE, NULL) &&
@@ -17708,6 +17726,10 @@ register_function_unit(NLSemanticContext *context,
                                           f->count, &f->body);
         if (!host(&check, created, span))
             goto failure;
+        /* The retained fragment does not see the unit's other declarations.
+         * Keep the unit's choice even if the fragment fits a legacy shape. */
+        if (!legacy_unit)
+            nl_syntax_use_fixed_arrays(f->body->syntax);
         if (family && !avs && total == 1 && !f->count &&
             f->result == nl_semantic_unit_type(check.context) &&
             strcmp(d->name, "main") == 0) {

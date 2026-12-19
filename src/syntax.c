@@ -24,6 +24,19 @@ NLSyntaxNode *nl_syntax_node_create(NLSyntaxTree *tree, NLSyntaxKind kind,
     return node;
 }
 
+void nl_syntax_use_fixed_arrays(NLSyntaxTree *tree)
+{
+    if (!tree->array4_promoted)
+        return;
+    for (NLSyntaxNode *n = tree->nodes; n; n = n->owned_next) {
+        if (n->view.kind == NL_SYNTAX_ARRAY4_TYPE)
+            n->view.kind = NL_SYNTAX_FIXED_ARRAY_TYPE;
+        if (n->view.kind == NL_SYNTAX_ARRAY4_CONSTRUCTOR)
+            n->view.kind = NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR;
+    }
+    tree->array4_promoted = false;
+}
+
 void nl_syntax_tree_destroy(NLSyntaxTree *tree)
 {
     if (tree != NULL) {

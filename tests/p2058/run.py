@@ -148,6 +148,8 @@ def main(compiler, probe, faults, host, sanitizer):
     )
     missing = "[P6-EXHAUSTIVENESS]: every variant requires exactly one arm"
     duplicate = "[P6-EXHAUSTIVENESS]: duplicate variant arm"
+    # A use outside the historical projection shape reaches ordinary
+    # lookup, where the unresolved legacy callee is rejected.
     rejects = (
         ("missing-none", changed(source, none_arm, ""), missing),
         ("duplicate-none", changed(source, none_arm, none_arm * 2), duplicate),
@@ -155,15 +157,15 @@ def main(compiler, probe, faults, host, sanitizer):
         ("duplicate-some", changed(source, some_arm, some_arm * 2), duplicate),
         ("empty-match", changed(source, none_arm + some_arm, ""), missing),
         ("none-with-payload-pattern", changed(source, "None =>", "None(extra) =>"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("escaped-writer", changed(source,
             "                    replace(writer, incoming);\n                    unit\n                };",
             "                    unit\n                };\n                replace(writer, incoming);"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("unrelated-equal-literal", changed(source, "replace(writer, incoming)", "replace(writer, u8(43))"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("array-not-destination", changed(source, "loan_write(queue@mode)", "loan_write(cells@mode)"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("missing-field", changed(source, "loan_write(queue@mode)", "loan_write(queue@missing)"),
          "FIELD-UNKNOWN-FIELD"),
         ("bounds", changed(source, "usize(1)", "usize(4)"), "ARRAY4-INDEX-BOUNDS"),
@@ -172,26 +174,26 @@ def main(compiler, probe, faults, host, sanitizer):
          "ARRAY4-INDEX-BOUNDS"),
         ("destination-first-wrong-root",
          changed(destination_first, "loan_write(queue@mode)", "loan_write(cells@mode)"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("destination-after-loan", move_destination(source, "    let mode_after"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("direct-post-bounds", changed(direct_some, "usize(1)", "usize(4)"),
          "ARRAY4-INDEX-BOUNDS"),
         ("direct-post-duplicate", changed(direct_some, "    queue@reserve;", "    queue@mode;"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("direct-post-wrong-root", changed(direct_some, "    queue@reserve;", "    cells@reserve;"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("mixed-post-wrong-discard", changed(second_direct, "    mode_after;", "    queue;"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
     )
     rejects += (
         ("implicit-entry-bounds",
          changed(changed(source, entry_tail, "\n}\n"), "usize(1)", "usize(4)"),
          "ARRAY4-INDEX-BOUNDS"),
         ("scalar-entry-tail", changed(source, entry_tail, "\n    u8(71)\n}\n"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
         ("abrupt-entry-return", changed(source, entry_tail, "\n    return unit;\n}\n"),
-         "ARRAY4-FORM-UNSUPPORTED"),
+         "P3-UNKNOWN-CALLEE"),
     )
     with TemporaryDirectory(prefix="p2058-array4-update-") as directory:
         temp = Path(directory)
