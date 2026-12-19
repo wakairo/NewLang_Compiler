@@ -134,8 +134,9 @@ for name, expected in oracle["positive"].items():
 
 for name, expected in {**layers["controls"], **layers["negative"]}.items():
     if name == "82-different-child-control":
-        # The historical precision refusal remains in observed-layers-v1.
-        expected = {"check": 0, "emit": 4, "named": 4}
+        # The historical CHECK precision and C17 profile refusals remain in
+        # observed-layers-v1.json and oracle.json, respectively.
+        expected = {"check": 0, "emit": 0, "named": 0}
     source = p / "sources" / (name + ".nl")
     result = run([compiler, "--check", source], name + "-check")
     assert result.returncode == expected["check"] and not result.stdout
@@ -145,7 +146,7 @@ for name, expected in {**layers["controls"], **layers["negative"]}.items():
         assert not result.stdout
     else:
         assert not result.stderr
-        if name == "80-known-condition":
+        if name in ("80-known-condition", "82-different-child-control"):
             observe = runpy.run_path(str(p.parent / "p2177/if_coverage.py"))["observe"]
             for host in dict.fromkeys((gcc, clang)):
                 with tempfile.TemporaryDirectory() as observations:

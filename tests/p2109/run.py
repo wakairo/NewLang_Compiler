@@ -8,7 +8,7 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from cases import cases
+from cases import case as scan_case, cases
 
 
 directory = Path(__file__).resolve().parent
@@ -121,13 +121,33 @@ def positive(compiler, probe, cc, sanitizer, path, case, support):
 def main():
     compiler, probe, cc, sanitizer = sys.argv[1:]
     support = runpy.run_path(str(directory.parent / "p2095/run.py"))
+    native = runpy.run_path(str(directory.parent / "p2177/run.py"))["positive"]
     with TemporaryDirectory() as tmp:
+        root = Path(tmp)
         for name, source, case in cases():
-            path = Path(tmp) / f"{name}.nl"
+            path = root / f"{name}.nl"
             path.write_text(source)
             if case["after"] == 0:
                 row = positive(compiler, probe, cc, sanitizer, path, case, support)
                 print(json.dumps(row, sort_keys=True))
+            elif case["after"] == 4:
+                # Keep the old source and its C17 outcome in cases.py. Observe
+                # the generic loop lowering with both outcomes of its guard.
+                stores = [(61, 149)]
+                if name == "extra-write":
+                    stores.append((149, 149))
+                after = dict(exit_cursor=11, last_start=14, short=0,
+                             displaced=stores[-1][0], old=stores[-1][0],
+                             current=149, sibling=212)
+                native(root / name, compiler, cc, sanitizer, source,
+                       len(stores), 0, after, branch=2, store=("tag.f0", stores))
+                _, short, _ = scan_case(name, 17, case["form"])
+                unchanged = {"tag.f0": 61, "tag.f1": 212, "exit_cursor": 17,
+                             "last_start": 14, "short": 1}
+                native(root / (name + "-short"), compiler, cc, sanitizer, short, 0, 1,
+                       unchanged, early=True, branch=1, store=("tag.f0", stores))
+                print(f"{name} strict C17/native old={after['old']} current=149 "
+                      f"sibling=212 stores={len(stores)}; short stores=0")
             else:
                 support["negative"](compiler, path, case["check"],
                                     f"[{case['diagnostic']}]".encode())

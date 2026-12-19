@@ -132,6 +132,7 @@ typedef struct Check {
     NLCheckedResult
         returned;      /* compatibility summary, never exit classification */
     LoopControl *loop; /* synchronous borrowed nearest-loop context */
+    bool loan_in_loop; /* a lexical loan prevents inheriting its outer target */
     NLControlTarget *function_target; /* borrowed active function identity */
     size_t arm_floor;
     bool has_arm_floor, in_match_arm;
@@ -2893,7 +2894,7 @@ static bool path_qualifies_quantity_narrowing(Check *check, NLCheckedNodeId arg,
 static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
-    return entry && !loop->parent && !entry->in_source_loan &&
+    return entry && !loop->parent && !entry->loan_in_loop &&
            !entry->allocated_slice &&
            nl_control_ordinary_loop_header(loop->header);
 }
@@ -2944,13 +2945,17 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     }
     const bool narrow_quantity =
         source_kind == NL_TYPE_USIZE && target->kind == NL_TYPE_U8;
-    const bool octet_quantity =
-        narrow_quantity ||
-        (source_kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE);
+    const bool widen_quantity =
+        source_kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE;
+    const bool octet_quantity = narrow_quantity || widen_quantity;
+    /* Widening uses the evaluated, independent integer package in an
+     * ordinary function, including a lexical block or loan in that body. */
+    const bool ordinary_widening =
+        widen_quantity && check->in_function_body && !check->allocated_slice;
     /* An octet conversion in a selected scalar iteration is an ordinary
      * value operation. Its range still has to be proved below. Descriptor
      * selectors retain their separate current-formal contract. */
-    const bool ordinary = local_scalar_function(check) ||
+    const bool ordinary = local_scalar_function(check) || ordinary_widening ||
                           (octet_quantity && ordinary_loop_entry(check->loop));
     const bool descriptor =
         !ordinary && narrow_quantity && descriptor_selector_invocation(check);
@@ -9572,9 +9577,13 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
     NLCheckStatus status =
         nl_control_state_project(loop->entry, check->context, &post);
     if (status != NL_CHECK_OK) {
-        fail(check, status, syntax->span, "P14-ITERATION-ESCAPE",
-             "iteration-local responsibility/dependency cannot survive this "
-             "edge");
+        if (status == NL_CHECK_OUT_OF_MEMORY ||
+            status == NL_CHECK_RESOURCE_LIMIT)
+            (void)host(check, status, syntax->span);
+        else
+            fail(check, status, syntax->span, "P14-ITERATION-ESCAPE",
+                 "iteration-local responsibility/dependency cannot survive "
+                 "this edge");
         return 0;
     }
     /* Bind the real Break node before the owned exit is published.
@@ -11226,7 +11235,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
             goto cleanup;
         }
     }
-    if (loop.parent != NULL && continues != 0) {
+    if ((loop.parent || check->loan_in_loop) && continues != 0) {
         loop_precision(check, syntax->span); /* no nested convergence claim */
         goto cleanup;
     }
@@ -15173,6 +15182,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     const bool saved_arm = check->has_arm_floor;
     const size_t saved_floor = check->arm_floor;
     const bool saved_loan = check->in_source_loan;
+    const bool saved_loan_in_loop = check->loan_in_loop;
     const Array4ReadCheck *saved_array = check->array4_read;
     const NLTypeId saved_array_member = check->array_read_member;
     LoopControl *saved_loop = check->loop;
@@ -15185,12 +15195,14 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
         array_read.loan = id;
         check->array4_read = &array_read;
     }
+    check->loan_in_loop |= saved_loop != NULL;
     check->loop = NULL;
     const NLCheckedNodeId body =
         source_block(check, nl_syntax_node_view(s->data.loan.body));
     check->has_arm_floor = saved_arm;
     check->arm_floor = saved_floor;
     check->in_source_loan = saved_loan;
+    check->loan_in_loop = saved_loan_in_loop;
     check->array4_read = saved_array;
     check->array_read_member = saved_array_member;
     check->loop = saved_loop;

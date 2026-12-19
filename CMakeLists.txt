@@ -1837,7 +1837,7 @@ include(tests/p1455/CMakeLists.txt)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/sources/${profile}.nl")
     endforeach()
     add_test(NAME p1188_c254_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/native-v2.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/native-current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1188_c254_probe>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-c254-native")
@@ -2733,6 +2733,14 @@ include(tests/p1455/CMakeLists.txt)
             "${p2338_source}" "${CMAKE_CURRENT_BINARY_DIR}/p2338-${p2338_case}.c"
             "${p2338_fault_mode}")
     endforeach()
+    add_test(NAME p2343_loan_scalar_control.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2343/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2343_scan "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2343/scan-fault.nl")
+    add_test(NAME p2343_loan_scan_rollback.unit COMMAND p2119_owned rollback
+        "${p2343_scan}")
+    add_test(NAME p2343_loan_scan_named_output.unit COMMAND p694_fault_test
+        "${p2343_scan}" "${CMAKE_CURRENT_BINARY_DIR}/p2343-loan-scan.c" resource)
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)

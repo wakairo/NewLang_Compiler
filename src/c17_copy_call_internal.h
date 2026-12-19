@@ -41,6 +41,7 @@ typedef struct CopyCallFrame {
     const struct CopyCallFrame *caller;
     const CopyCallFunction *function;
     const CopyCallLoan *loan;
+    const CopyCallLoan *loop_loan; /* lexical boundary of the active loop */
     const NLScalarLoopView *loop;
     size_t first_local, calls, arms, returns, breaks, continues, loop_returns;
 } CopyCallFrame;
@@ -650,7 +651,7 @@ static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
                                 NLCheckedNodeId id,
                                 const NLCheckedNodeView *node, size_t depth)
 {
-    if (!frame->loop || frame->loan ||
+    if (!frame->loop || frame->loan != frame->loop_loan ||
         copy_call_iteration(frame->fragment) != frame->loop->body)
         return false;
     const bool continuing = node->kind == NL_CHECKED_CONTINUE;
@@ -1063,6 +1064,7 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .function = frame->function,
                                 .loan = frame->loan,
                                 .loop = frame->loop,
+                                .loop_loan = frame->loop_loan,
                                 .first_local = plan->visible_count};
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
@@ -1084,7 +1086,7 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     NLScalarLoopView loop;
-    if (!plan->world_sealed || frame->loop || frame->loan ||
+    if (!plan->world_sealed || frame->loop ||
         !nl_ordinary_loop_result(f->context, node) ||
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
@@ -1109,7 +1111,9 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
     CopyCallFrame iteration = {.fragment = loop.body,
                                .outer = frame,
                                .function = frame->function,
+                               .loan = frame->loan,
                                .loop = &loop,
+                               .loop_loan = frame->loan,
                                .first_local = plan->visible_count};
     for (size_t i = 0; i < loop.count; ++i)
         plan->visible[plan->visible_count++] = loop.parameter + i;
