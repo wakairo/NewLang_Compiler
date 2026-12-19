@@ -9568,9 +9568,13 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
     NLCheckStatus status =
         nl_control_state_project(loop->entry, check->context, &post);
     if (status != NL_CHECK_OK) {
-        fail(check, status, syntax->span, "P14-ITERATION-ESCAPE",
-             "iteration-local responsibility/dependency cannot survive this "
-             "edge");
+        if (status == NL_CHECK_OUT_OF_MEMORY ||
+            status == NL_CHECK_RESOURCE_LIMIT)
+            (void)host(check, status, syntax->span);
+        else
+            fail(check, status, syntax->span, "P14-ITERATION-ESCAPE",
+                 "iteration-local responsibility/dependency cannot survive "
+                 "this edge");
         return 0;
     }
     /* Bind the real Break node before the owned exit is published.
