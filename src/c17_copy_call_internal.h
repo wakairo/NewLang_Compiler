@@ -1303,7 +1303,12 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .function = frame->function,
                                 .loan = frame->loan,
                                 .first_local = plan->visible_count};
-        CopyCallLoan payload_scope = {.node = root, .outer = frame->loan};
+        /* The implicit payload scope adds a reference without opening a
+         * source loan. Keep the eligibility of the nearest lexical loan. */
+        CopyCallLoan payload_scope = {
+            .node = root,
+            .outer = frame->loan,
+            .array_read_loan = frame->loan && frame->loan->array_read_loan};
         if (root->symbol) {
             const NLTypeId type = sum->variant_types[root->variant - 1];
             if (!type || root->symbol != match->match_binding_prefix + 1 ||
