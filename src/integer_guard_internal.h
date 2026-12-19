@@ -64,6 +64,13 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
 bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *, NLIntegerRange *);
+/* Both operands must be the observed values on the same reachable edge.
+ * False signals workspace OOM. */
+bool nl_integer_guard_order(const NLIntegerGuard *, const NLCheckedFragment *,
+                            const NLSemanticContext *,
+                            const NLCheckedNodeView *lower,
+                            const NLCheckedNodeView *upper, bool strict,
+                            bool *proved);
 /* The retained short-circuit entry uses a checked lexical Copy. */
 static inline bool
 nl_integer_guard_lexical_copy(const NLCheckedNodeView *operand)
@@ -91,6 +98,11 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *, NLCheckedNodeId,
 bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedFragment *body,
                              const NLCheckedNodeView *, NLIntegerRange *);
+bool nl_integer_replay_order(const NLCheckedFragment *, NLCheckedNodeId,
+                             const NLCheckedFragment *body,
+                             const NLCheckedNodeView *lower,
+                             const NLCheckedNodeView *upper, bool strict,
+                             bool *proved);
 typedef struct {
     NLIntegerRange local;
     const NLCheckedFragment *loop_body;

@@ -306,6 +306,7 @@ typedef enum {
     FIND_COMPARISON,
     EXCLUDE_VALUE,
     INTEGER_RANGE,
+    INTEGER_ORDER,
     UNENTERED
 } GuardQuestion;
 typedef struct PredicateMemo PredicateMemo;
@@ -314,10 +315,12 @@ typedef struct {
     const NLCheckedFragment *fragment;
     const NLSemanticContext *world;
     const NLCheckedNodeView *operand;
+    const NLCheckedNodeView *upper_operand;
     GuardQuestion question;
     size_t bound;
     bool narrowing_entry;
     bool lexical_bounds; /* induction cannot specialize on caller values */
+    bool strict;
     const NLLoopLowerBound *loop_carry; /* optional direct observation */
     PredicateMemo *memo;
 } GuardQuery;
@@ -566,10 +569,31 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
         !nl_checked_comparison_result(op, test, operands, boolean, &values[0],
                                       &values[1], &result))
         return no_fact;
+    if (query->question == FIND_COMPARISON)
+        return proved;
+
+    const NLScalarComparison edge_op = arm ? opposite[op] : op;
+    if (query->question == INTEGER_ORDER) {
+        for (size_t i = 0; i < 2; ++i) {
+            const NLScalarComparison relation = i ? swapped[edge_op] : edge_op;
+            const bool implies =
+                relation == NL_COMPARE_LESS ||
+                (!query->strict && (relation == NL_COMPARE_LESS_EQUAL ||
+                                    relation == NL_COMPARE_EQUAL));
+            if (implies &&
+                same_observation(query->fragment, query->world, query->operand,
+                                 owner, world, nodes[i], assertion) &&
+                same_observation(query->fragment, query->world,
+                                 query->upper_operand, owner, world,
+                                 nodes[1 - i], assertion))
+                return proved;
+        }
+        return no_fact;
+    }
+
+    const NLCheckedNodeId ids[] = {test->first_argument, left->next_argument};
     bool lexical_constant[2] = {false, false};
     if (query->lexical_bounds) {
-        const NLCheckedNodeId ids[] = {test->first_argument,
-                                       left->next_argument};
         for (size_t i = 0; i < 2; ++i) {
             if (!values[i].scalar_known)
                 continue;
@@ -591,23 +615,45 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
     GuardAnswer answer = no_fact;
     for (size_t i = 0; i < 2; ++i) {
         const NLSemanticValueView bound = values[1 - i];
-        if (!bound.scalar_known ||
-            (query->lexical_bounds && !lexical_constant[1 - i]) ||
+        const bool bound_known =
+            bound.scalar_known &&
+            (!query->lexical_bounds || lexical_constant[1 - i]);
+        const NLScalarComparison relation = i ? swapped[edge_op] : edge_op;
+        /* A strict edge rules out one type endpoint even when the other
+         * actual has no known value. Its exact type supplies that endpoint. */
+        const bool type_bound =
+            query->question == INTEGER_RANGE &&
+            (relation == NL_COMPARE_LESS || relation == NL_COMPARE_GREATER);
+        if ((!bound_known && !type_bound) ||
             (query->operand &&
              !same_observation(query->fragment, query->world, query->operand,
                                owner, world, nodes[i], assertion)) ||
             (query->loop_carry &&
              !loop_observation(query->loop_carry, owner, world, nodes[i])))
             continue;
-        if (query->question == FIND_COMPARISON)
-            return proved;
         if (query->bound > mask)
             return no_fact;
-        const NLScalarComparison edge_op = arm ? opposite[op] : op;
-        const NLScalarComparison relation = i ? swapped[edge_op] : edge_op;
         if (query->question == INTEGER_RANGE) {
-            const GuardAnswer found = {
-                true, comparison_range(relation, bound.scalar_value, mask)};
+            const uint64_t endpoint = relation == NL_COMPARE_LESS ? mask : 0;
+            GuardAnswer found = {
+                true, comparison_range(
+                          relation, bound_known ? bound.scalar_value : endpoint,
+                          mask)};
+            if (type_bound && bound_known && !query->lexical_bounds &&
+                nl_integer_range_empty(found.range)) {
+                /* A particular caller can skip this edge, e.g. count(0).
+                 * Use the type bound if the known limit only comes from
+                 * specialization. Keep contradictions from source literals. */
+                NLIntegerRange lexical = nl_integer_type_range(integer);
+                if (!lexical_expression_range(owner, world, ids[1 - i], integer,
+                                              &lexical)) {
+                    query->memo->failed = true;
+                    return no_fact;
+                }
+                if (lexical.lower != bound.scalar_value ||
+                    lexical.upper != bound.scalar_value)
+                    found.range = comparison_range(relation, endpoint, mask);
+            }
             answer = meet_facts(answer, found);
             continue;
         }
@@ -901,6 +947,25 @@ bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
     return integer_guard_range(g, f, c, operand, false, current);
 }
 
+bool nl_integer_guard_order(const NLIntegerGuard *g, const NLCheckedFragment *f,
+                            const NLSemanticContext *c,
+                            const NLCheckedNodeView *lower,
+                            const NLCheckedNodeView *upper, bool strict,
+                            bool *found)
+{
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.fragment = f,
+                              .world = c,
+                              .operand = lower,
+                              .upper_operand = upper,
+                              .question = INTEGER_ORDER,
+                              .strict = strict,
+                              .memo = &memo};
+    *found = guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
+    free(memo.entries);
+    return !memo.failed;
+}
+
 bool nl_integer_guard_narrowing_range(const NLIntegerGuard *g,
                                       const NLCheckedFragment *f,
                                       const NLSemanticContext *c,
@@ -1090,6 +1155,25 @@ bool nl_integer_replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
                              NLIntegerRange *current)
 {
     return replay_range(f, id, body, f, operand, current);
+}
+
+bool nl_integer_replay_order(const NLCheckedFragment *f, NLCheckedNodeId id,
+                             const NLCheckedFragment *body,
+                             const NLCheckedNodeView *lower,
+                             const NLCheckedNodeView *upper, bool strict,
+                             bool *found)
+{
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.fragment = f,
+                              .world = f->context,
+                              .operand = lower,
+                              .upper_operand = upper,
+                              .question = INTEGER_ORDER,
+                              .strict = strict,
+                              .memo = &memo};
+    *found = prior_guard(f, id, body, &query).proved;
+    free(memo.entries);
+    return !memo.failed;
 }
 
 bool nl_integer_replay_unentered(const NLCheckedFragment *f, NLCheckedNodeId id,

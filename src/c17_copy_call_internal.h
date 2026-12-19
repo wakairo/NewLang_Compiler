@@ -1366,6 +1366,13 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     nl_integer_value_range(integer, b, rhs));
                 range_proven = nl_integer_arithmetic_range_fits(
                     integer, op, left_range, right_range, lower);
+                if (!range_proven && op == NL_INTEGER_SUB &&
+                    integer->family == NL_INTEGER_UNSIGNED &&
+                    !nl_integer_replay_order(f, id, body, operands.right, left,
+                                             false, &range_proven)) {
+                    plan->range_oom = true;
+                    return false;
+                }
                 if (!range_proven) {
                     if (!nl_integer_replay_expression_range(
                             f, id, body, node->first_argument, integer, &lhs) ||
