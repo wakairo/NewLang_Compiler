@@ -214,13 +214,13 @@ def entry_controls():
             else { break delta; }
         } else { break usize(0); }
     }"""
-    for name, initializer, actual, diagnostic, status in (
+    for name, initializer, actual, expected, status in (
         ("unit-mixed", "unit", "unit", "USIZE-SUBTRACTION-PRECISION", 3),
-        ("u16-mixed", "u16(0)", "observer", "USIZE-SUBTRACTION-PRECISION", 3),
-        ("usize-local-guard", "usize(0)", "observer", "V1-BACKEND-UNSUPPORTED", 0),
+        ("u16-mixed", "u16(0)", "observer", 2, 0),
+        ("usize-local-guard", "usize(0)", "observer", 2, 0),
     ):
         rendered = local.replace("PAD", initializer).replace("ACTUAL", actual)
-        yield name, source.replace(original, rendered), diagnostic, status
+        yield name, source.replace(original, rendered), expected, status
     check_only = """loop (needle = usize(1), observer = unit) {
         if (needle == usize(1)) { continue(usize(3), unit); }
         else { break needle; }
@@ -292,13 +292,17 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
             print(f"{name}: {expected} ({count} evaluations)" if count is not None
                   else f"{name}: {expected}, output preserved", flush=True)
 
-        for name, text, diagnostic, check_status in entry_controls():
+        for name, text, expected, check_status in entry_controls():
             raw = base / name
             raw.mkdir()
             source = raw / "source.pank"
             source.write_text(text)
-            SUPPORT["check_refusal"](raw, compiler, source, diagnostic.encode(), check_status=check_status)
-            print(f"{name}: CHECK {check_status}, {diagnostic}, output preserved", flush=True)
+            if isinstance(expected, int):
+                accept(raw, source, compiler, observer, host, sanitizer, expected, 3, 1)
+                print(f"{name}: {expected} (3 evaluations)", flush=True)
+            else:
+                SUPPORT["check_refusal"](raw, compiler, source, expected.encode(), check_status=check_status)
+                print(f"{name}: CHECK {check_status}, {expected}, output preserved", flush=True)
 
         first = (HERE / "entry-one.pank").read_text()
         second = (HERE / "entry-second.pank").read_text()

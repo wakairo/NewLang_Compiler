@@ -1597,7 +1597,7 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1123_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME p1123_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/run.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/current.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1123_safety>"
         "${CMAKE_CURRENT_BINARY_DIR}/p1123-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

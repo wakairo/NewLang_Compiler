@@ -463,16 +463,31 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
            before.scalar_value == after.scalar_value;
 }
 
+static const NLCheckedFragment *copy_call_iteration(const NLCheckedFragment *f)
+{
+    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (f->scalar_loop_header)
+            return f;
+        NLCheckedNodeId site;
+        size_t arm;
+        f = nl_integer_guard_parent(f, &site, &arm);
+    }
+    return NULL;
+}
+
 static bool copy_call_iteration_ends_binding(const CopyCallFrame *frame,
                                              NLSymbolId symbol)
 {
     const NLScalarLoopView *loop = frame->loop;
-    if (!loop || frame->fragment != loop->body ||
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
+    if (!loop || !root || !root->terminates ||
+        copy_call_iteration(f) != loop->body ||
         symbol < loop->parameter + loop->count)
         return false;
-    /* A terminating selection retains its pre-branch iteration snapshot.
-     * The actual projected exits must all have closed this local binding. */
-    const NLControlExits *exits = loop->body->exits;
+    /* A terminating iteration or arm retains its pre-branch bindings.
+     * Its projected exits must all close the local before control leaves. */
+    const NLControlExits *exits = f->exits;
     const size_t count = nl_control_exits_count(exits);
     for (size_t i = 0; i < count; ++i) {
         const NLControlExitView *edge = nl_control_exit_view(exits, i);
@@ -590,18 +605,6 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
 
 static bool copy_call_block(CopyCallPlan *, CopyCallFrame *,
                             const NLCheckedNodeView *, size_t);
-
-static const NLCheckedFragment *copy_call_iteration(const NLCheckedFragment *f)
-{
-    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        if (f->scalar_loop_header)
-            return f;
-        NLCheckedNodeId site;
-        size_t arm;
-        f = nl_integer_guard_parent(f, &site, &arm);
-    }
-    return NULL;
-}
 
 static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
                                 NLCheckedNodeId id,
