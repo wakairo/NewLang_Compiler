@@ -1336,6 +1336,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
             branch.returns != nl_control_exits_count(arm->exits) ||
+            (loop_value_match && copy_call_exits(&branch)) ||
             (root->terminates && !branch.returns))
             return false;
         frame->returns += branch.returns;

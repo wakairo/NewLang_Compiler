@@ -18,8 +18,7 @@ def replace_once(text, before, after):
     return text.replace(before, after, 1)
 
 
-def observe_reads(code, *, scan):
-    code = code.decode()
+def decoder_bounds(code):
     decoder = re.search(
         r"^static nl_type_\d+ nl_fn_\d+\(const nl_type_\d+ (nl_local_\d+), "
         r"const size_t (nl_local_\d+)\)\n\{\n",
@@ -28,7 +27,12 @@ def observe_reads(code, *, scan):
     assert decoder is not None
     array, cursor = decoder.groups()
     start = decoder.end()
-    end = code.index("\n}\n", start)
+    return array, cursor, start, code.index("\n}\n", start)
+
+
+def observe_reads(code, *, scan):
+    code = code.decode()
+    array, cursor, start, end = decoder_bounds(code)
     body, sites = re.subn(
         r"(?m)^( +const uint8_t nl_read_\d+ = )\*(nl_span_\d+);$",
         rf"\g<1>observe_read(\g<2>, {array}.elements);",
@@ -73,6 +77,30 @@ static void finish(void) {{
     return (observer + code).encode()
 
 
+def observe_sum_loop_reads(code):
+    code = code.decode()
+    array, cursor, start, end = decoder_bounds(code)
+
+    def check_read(match):
+        indent, address = match.groups()
+        return (f"{indent}if (reads >= expected || {address} != &{array}.elements[reads]) abort();\n"
+                f"{indent}++reads;\n" + match[0])
+
+    body, sites = re.subn(r"(?m)^( +)const nl_type_\d+ nl_read_\d+ = \*(nl_span_\d+);$",
+                         check_read, code[start:end])
+    assert sites == 1
+    body, exits = re.subn(r"(?m)^    return nl_local_\d+;$",
+                         lambda m: "    if (reads != expected) abort();\n" + m[0], body)
+    assert exits == 1
+    begin = (f"    if (++scan_calls > 2 || {cursor} != (scan_calls == 1 ? 0 : 3)) abort();\n"
+             "    size_t reads = 0;\n"
+             "    const size_t expected = scan_calls == 1 ? 2 : 0;\n")
+    code = code[:start] + begin + body + code[end:]
+    end_of_main = code.index("    return 0;", code.index("int main(void)"))
+    code = code[:end_of_main] + "    if (scan_calls != 2) abort();\n" + code[end_of_main:]
+    return ("#include <stddef.h>\n#include <stdlib.h>\nstatic size_t scan_calls;\n" + code).encode()
+
+
 def main(compiler, host, sanitizer):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     positive, negative = SUPPORT["native"], SUPPORT["reject"]
@@ -103,6 +131,34 @@ def main(compiler, host, sanitizer):
                                 "Some(occupied) => {\n                    let copy = read(occupied);\n                    assert(copy == u8(22));",
                                 "Some(_) => {")
         positive(compiler, host, sanitizer, source("borrowed-wildcard", wildcard), case("borrowed-wildcard"))
+
+        loop = HERE / "loop-copy-sum.nl"
+        iteration = case("loop-copy-sum")
+        positive(compiler, host, sanitizer, loop, iteration)
+        code = (iteration / "generated.c").read_bytes()
+        NATIVE_C(host, sanitizer, iteration, "observed", observe_sum_loop_reads(code), [])
+        positive(compiler, host, sanitizer, HERE / "loop-call-sum.nl", case("loop-call-sum"))
+        loop_source = loop.read_text()
+        for name, before, after, diagnostic in (
+            ("iteration-unproved-index", "cursor < limit", "cursor <= limit", "SPAN-ELEMENT-BOUNDS"),
+            ("iteration-write-loan", "loan_read(data)", "loan_write(data)", "RESULT-MATCH-PROFILE"),
+            ("iteration-break-in-arm", "                    Some(payload) => { payload },",
+             "                    Some(payload) => { break payload; },", "RESULT-MATCH-PROFILE"),
+            ("iteration-continue-in-arm", "                    None => { u8(0) },",
+             "                    None => { continue(cursor + usize(1)); },", "RESULT-MATCH-PROFILE"),
+        ):
+            negative(compiler, source(name, replace_once(loop_source, before, after)), case(name), diagnostic)
+
+        updated_capture = replace_once(loop_source, "    let answer = loan_read(data)",
+                                       "    let saved = Option<u8>::Some(u8(39));\n"
+                                       "    let answer = loan_read(data)")
+        updated_capture = replace_once(
+            updated_capture, "{ continue(cursor + usize(1)); }",
+            "{ loan_write(saved) { |dest| replace(dest, Option<u8>::Some(u8(39))); unit }; "
+            "continue(cursor + usize(1)); }",
+        )
+        negative(compiler, source("changed-captured-occurrence", updated_capture),
+                 case("changed-captured-occurrence"), "P14-ITERATION-ESCAPE")
 
         for name, before, after, diagnostic in (
             ("outside-element", "End => { u8(83) }", "End => { read(element(view, usize(2))) }", "SPAN-ELEMENT-BOUNDS"),
