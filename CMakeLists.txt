@@ -109,6 +109,10 @@ target_link_libraries(newlangc PRIVATE newlang_checked_c_node newlang_semantic n
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+    # Attribute both registration entries to the harness's registration phase.
+    set(newlang_registration_oom_wrap_options
+        -Wl,--wrap=nl_semantic_register_function_unit
+        -Wl,--wrap=nl_semantic_register_function_unit_with_cause)
     include(tests/p1507/CMakeLists.txt)
     include(tests/p1517/CMakeLists.txt)
     include(tests/p1529/CMakeLists.txt)
@@ -1487,7 +1491,7 @@ include(tests/p1455/CMakeLists.txt)
     target_link_options(p1107_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc
         -Wl,--wrap=calloc -no-pie
         -Wl,--wrap=nl_parser_parse_function_unit -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit -Wl,--wrap=nl_semantic_check_expression)
+        ${newlang_registration_oom_wrap_options} -Wl,--wrap=nl_semantic_check_expression)
     target_compile_options(p1107_oom PRIVATE -fno-pie)
     foreach(profile 01-bound 02-inline 03-no-caller-write 04-two-originals 05-equal-bits-old)
         if(profile STREQUAL "02-inline")
@@ -1531,7 +1535,7 @@ include(tests/p1455/CMakeLists.txt)
     target_compile_options(p1117_oom PRIVATE -fno-pie)
     target_link_options(p1117_oom PRIVATE -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit
+        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-equality 02-less-than 09-wide-equality)
         add_test(NAME p1117_${profile}_current.unit COMMAND p1117_safety
@@ -1585,7 +1589,7 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit
+        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-stutter-less 02-stutter-equality 11-prefix-current
                     13-reversed-arms 14-first-break)
@@ -1615,7 +1619,7 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit
+        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-three 02-sub-three)
         add_test(NAME p1133_${profile}_current.unit COMMAND p1133_safety
@@ -1646,7 +1650,7 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit
+        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-many 05-sub-many)
         add_test(NAME p1139_${profile}_current.unit COMMAND p1139_safety
@@ -1673,7 +1677,7 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit
+        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-many-first 02-add-zero-second 03-sub-many-second 04-add-one-first)
         add_test(NAME p1146_${profile}_current.unit COMMAND p1146_safety
@@ -1984,7 +1988,7 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit
+        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-less-true 02-zero-less-false 03-sub-equal-true 04-one-equal-false)
         add_test(NAME p1152_${profile}_current.unit COMMAND p1152_safety
@@ -2011,7 +2015,7 @@ include(tests/p1455/CMakeLists.txt)
     target_compile_options(p1098_oom PRIVATE -fno-pie)
     target_link_options(p1098_oom PRIVATE
         -Wl,--wrap=nl_parser_parse_function_unit -Wl,--wrap=nl_parser_parse_expression_fragment
-        -Wl,--wrap=nl_semantic_register_function_unit -Wl,--wrap=nl_semantic_check_expression)
+        ${newlang_registration_oom_wrap_options} -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-bound 02-inline 03-equal-bits 04-prefix 05-two-originals
                     11-no-caller-write 12-two-roots-no-caller-write)
         if(profile STREQUAL "02-inline")

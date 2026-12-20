@@ -307,10 +307,6 @@ NLParseStatus __real_nl_parser_parse_function_unit(NLParser *, NLSyntaxTree **,
 NLParseStatus __real_nl_parser_parse_expression_fragment(NLParser *,
                                                          NLSyntaxTree **,
                                                          NLParseDiagnostic *);
-NLCheckStatus
-__real_nl_semantic_register_function_unit(NLSemanticContext *,
-                                          const NLSyntaxTree *const *, size_t,
-                                          NLFunctionUnitDiagnostic *);
 NLCheckStatus __real_nl_semantic_check_expression(NLSemanticContext *,
                                                   const NLSyntaxTree *,
                                                   NLCheckedFragment **,
@@ -339,19 +335,9 @@ NLParseStatus __wrap_nl_parser_parse_expression_fragment(NLParser *p,
     phase = saved;
     return status;
 }
-NLCheckStatus __wrap_nl_semantic_register_function_unit(
-    NLSemanticContext *c, const NLSyntaxTree *const *inputs, size_t count,
-    NLFunctionUnitDiagnostic *d)
-{
-    int saved = phase;
-    phase = 2;
-    NLCheckStatus status =
-        __real_nl_semantic_register_function_unit(c, inputs, count, d);
-    if (reached && fault_phase == 2)
-        fault_status = (int)status;
-    phase = saved;
-    return status;
-}
+#define NL_TEST_REGISTRATION_FAULT_REACHED reached
+#include "../support/function_unit_oom_wrap.h"
+#undef NL_TEST_REGISTRATION_FAULT_REACHED
 NLCheckStatus __wrap_nl_semantic_check_expression(NLSemanticContext *c,
                                                   const NLSyntaxTree *t,
                                                   NLCheckedFragment **f,
