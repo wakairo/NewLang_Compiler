@@ -37,7 +37,7 @@ static void release(void *ptr)
         struct Record actual;
         memcpy(&actual, ptr, sizeof actual);
         assert(actual.code == (i ? 19 : 73));
-        assert(actual.amount == (i ? 47u : 2u));
+        assert(actual.amount == (i ? 47u : FIRST_AMOUNT));
     }
     live[i] = NULL;
     free(ptr);

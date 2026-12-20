@@ -9,6 +9,66 @@ SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
 success = SUPPORT["success"]
 
 
+def read_cases(bound):
+    first_read = "ref_from_ptr(read, q, stable)"
+    second_read = "ref_from_ptr(read, q2, stable)"
+    bound_first = f"let actual = {first_read};\n                read(actual)"
+    bound_second = f"let actual = {second_read};\n                        read(actual)"
+    assert bound_first in bound and bound_second in bound
+    direct = bound.replace(bound_first, f"read({first_read})")
+    direct = direct.replace(bound_second, f"read({second_read})")
+    yield "direct", direct, None
+
+    # A second evaluation would replace 59 with 59 and fail the old-value
+    # assertion. The following read must observe this update.
+    effect = """{
+                    let writer = ref_from_ptr(write, q, stable);
+                    let prior = replace(writer, Record { code: u8(73), amount: usize(59) });
+                    assert(prior@amount == usize(2));
+                    ref_from_ptr(read, q, stable)
+                }"""
+    for name, source in (("bound", bound), ("direct", direct)):
+        yield (
+            f"{name}-effect",
+            source.replace(first_read, effect, 1).replace(
+                "assert(observed@amount == usize(2))",
+                "assert(observed@amount == usize(59))",
+            ),
+            None,
+        )
+        second = bound if name == "bound" else bound.replace(
+            bound_second, f"read({second_read})"
+        )
+        yield (
+            f"{name}-wrong-domain",
+            second.replace("observed2 = loan_read(life2)", "observed2 = loan_read(life)"),
+            "ALLOCATED-DOMAIN-MISMATCH",
+        )
+        stale = (
+            f"let r = {second_read}; read(r)" if name == "bound"
+            else f"read({second_read})"
+        )
+        yield (
+            f"{name}-stale",
+            bound.replace(
+                "let full_raw2",
+                f"let expired = loan_read(life2) {{ |stable| {stale} }};\n"
+                "                    let full_raw2",
+            ),
+            "P3-STALE-POINTER",
+        )
+        yield (
+            f"{name}-shadowed-read",
+            source.replace(
+                ("read(actual)" if name == "bound" else f"read({first_read})"),
+                ("let read = u8(0); read(actual)" if name == "bound"
+                 else f"let read = u8(0); read({first_read})"),
+                1,
+            ),
+            "P3-NOT-CALLABLE",
+        )
+
+
 def main(compiler, host, sanitizer):
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -22,6 +82,13 @@ def main(compiler, host, sanitizer):
             SUPPORT["native"](compiler, host, sanitizer, HERE / (name + ".nl"),
                               case(name))
         mixed = (HERE / "mixed.nl").read_text()
+        for name, text, diagnostic in read_cases(mixed):
+            source = root / (name + ".nl")
+            source.write_text(text)
+            if diagnostic is None:
+                SUPPORT["native"](compiler, host, sanitizer, source, case(name))
+            else:
+                SUPPORT["reject"](compiler, source, case(name), diagnostic)
         same = mixed.replace("Tiny { amount: u8(31)", "Record { code: u8(13), amount: usize(31)")
         same = same.replace("Tiny { amount: u8(47)", "Record { code: u8(19), amount: usize(47)")
         same = same.replace("<Tiny>", "<Record>").replace("== u8(31)", "== usize(31)")
@@ -65,11 +132,13 @@ def main(compiler, host, sanitizer):
         if sanitizer != "none":
             flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all",
                       "-fno-omit-frame-pointer", "-fno-pie", "-no-pie"]
-        for name in ("mixed", "same"):
+        for name in ("mixed", "direct", "bound-effect", "direct-effect", "same"):
             for opt in ("-O0", "-O2"):
                 exe = root / "observe"
+                first_amount = 59 if name.endswith("-effect") else 2
                 success(host, *flags, opt, "-I", root / name,
                         "-DSAME=" + str(int(name == "same")),
+                        f"-DFIRST_AMOUNT={first_amount}u",
                         HERE / "observe.c", "-o", exe)
                 for fail in (1, 2, 0):
                     assert not success(exe, str(fail))

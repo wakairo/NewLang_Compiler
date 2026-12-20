@@ -1872,7 +1872,6 @@ static bool run_body(Check *, NLCheckedNodeId, const NLFunctionEntry *,
 static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
                                      NLRawOperationKind);
 static NLCheckedNodeId allocated_ref(Check *, const NLSyntaxNode *);
-static NLCheckedNodeId link_read(Check *, const NLSyntaxView *);
 static NLCheckedNodeId ordinary_copy_read(Check *, const NLSyntaxView *);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
@@ -3564,8 +3563,8 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     const bool array_read =
         check->array4_read &&
         syntax == nl_syntax_node_view(check->array4_read->syntax.read);
-    const bool integer_read = reading && !check->allocated_slice && !array_read;
-    if ((check->lexical_octet_calls || assertion || integer_read) &&
+    const bool copy_read = reading && (check->allocated_slice || !array_read);
+    if ((check->lexical_octet_calls || assertion || copy_read) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     if (qualified_active(check) && !reading) {
@@ -3577,22 +3576,6 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     NLSemanticContext *const c = check->context;
     if (equal_name(check, syntax->data.call.callee, "deallocate"))
         return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
-    if (check->allocated_slice && reading) {
-        const NLSyntaxView *arg =
-            nl_syntax_node_view(syntax->data.call.arguments);
-        const NLSymbolId sym = arg && arg->kind == NL_SYNTAX_EXPR_NAME
-                                   ? lexical_binding(check, arg->data.name)
-                                   : 0;
-        const NLValueId value = sym ? c->bindings[sym - 1].view.value : 0;
-        if (value &&
-            nl_ordinary_copy_product_type(
-                c, c->types[c->values[value - 1].type - 1].view.target)) {
-            if (!unshadowed_call_name(check, syntax->data.call.callee))
-                return 0;
-            return ordinary_copy_read(check, syntax);
-        }
-        return link_read(check, syntax);
-    }
     if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
         if (!check->allocated_slice || syntax->data.call.argument_count != 0) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
@@ -3627,7 +3610,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     if (function_id == 0) {
         if (assertion)
             return core_assertion(check, syntax);
-        if (integer_read)
+        if (copy_read)
             return ordinary_copy_read(check, syntax);
         const struct {
             const char *name;
@@ -4044,15 +4027,9 @@ static NLCheckedNodeId unchecked_link_read(Check *check, const NLSyntaxView *s,
     return id;
 }
 
-static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s)
+static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s,
+                                 const NLSyntaxView *operand)
 {
-    const NLSyntaxView *operand = nl_syntax_node_view(s->data.call.arguments);
-    if (s->data.call.argument_count != 1 || operand == NULL ||
-        operand->kind != NL_SYNTAX_FIELD_DESIGNATOR) {
-        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, s->span,
-             "HEAP-LINK-READ-PROFILE", "read requires the bounded ref@link");
-        return 0;
-    }
     const NLCheckedNodeId qualified = unchecked_link_read(check, s, operand);
     if (qualified || check->status != NL_CHECK_OK)
         return qualified;
@@ -4131,6 +4108,14 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
              "read requires one reference operand");
         return 0;
     }
+    const NLSyntaxView *operand = nl_syntax_node_view(s->data.call.arguments);
+    /* The legacy link projection supplies its own checked field evidence. */
+    if (check->allocated_slice && operand &&
+        operand->kind == NL_SYNTAX_FIELD_DESIGNATOR)
+        return link_read(check, s, operand);
+
+    /* Keep this operand as the read's single checked argument, including
+     * any effects of evaluating a temporary ref. */
     const NLCheckedNodeId arg = expression(check, s->data.call.arguments);
     if (!arg || check->terminated)
         return arg;
@@ -4143,6 +4128,14 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (type.kind != NL_TYPE_REF || type.is_exclusive) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P3-READ-REF-REQUIRED",
              "read requires an ordinary ref with read access");
+        return 0;
+    }
+    if (check->allocated_slice &&
+        !nl_ordinary_copy_product_type(c, type.target)) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
+             "HEAP-LINK-READ-PROFILE",
+             "allocated read requires a Copy product ref or a supported link "
+             "projection");
         return 0;
     }
     if (!reference_live(check, ref, span))
