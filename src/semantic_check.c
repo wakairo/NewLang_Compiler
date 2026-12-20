@@ -40,6 +40,7 @@ typedef struct LoopControl {
     const NLCheckedFragment
         *replay_body;       /* ordered control and generic C17 nodes */
     NLLoopLowerBound lower; /* greatest lower bound required by the body */
+    NLLoopCopies copies;
     size_t initial_minimum;
     NLReferenceFacts array_write;
     bool array_written, array_inductive;
@@ -82,6 +83,7 @@ typedef struct {
 
 typedef struct IntegerGuardPath {
     NLIntegerGuard guard;
+    const NLSemanticContext *world; /* evaluation world of the guard */
     struct IntegerGuardPath *outer;
 } IntegerGuardPath;
 
@@ -1219,6 +1221,7 @@ static bool loop_array_target(const Check *check, NLPlaceId root,
 static NLValueId unknown_product_member(Check *, NLTypeId, NLSourceSpan,
                                         size_t);
 static bool checked_expression_range(void *, const NLCheckedFragment *,
+                                     const NLSemanticContext *,
                                      const NLCheckedNodeView *,
                                      const NLIntegerSpanBounds *,
                                      NLIntegerRange *);
@@ -1247,7 +1250,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
         !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
         return write_ref(check, ref, span);
     NLIntegerSpanPoint point;
-    if (!nl_integer_span_point(check->artifact, c, args[0],
+    if (!nl_integer_span_point(check->artifact, c, args[0], loop_write,
                                checked_expression_range, check, &point))
         return host(check, NL_CHECK_OUT_OF_MEMORY, span);
     if (!point.bounded || (!loop_write && !check->definition && !point.skipped))
@@ -2894,18 +2897,29 @@ static NLCheckedNodeId local_conversion_result(Check *check, NLSourceSpan span,
 static bool unshadowed_call_name(Check *, NLSourceSpan);
 static bool logical_right_not_evaluated(const Check *);
 
+static bool range_on_path_in_world(Check *check,
+                                   const NLCheckedFragment *operand_owner,
+                                   const NLSemanticContext *operand_world,
+                                   const NLCheckedNodeView *operand,
+                                   const NLIntegerSpanBounds *span_bounds,
+                                   NLIntegerRange *range)
+{
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (!nl_integer_guard_span_range(&p->guard, p->world, operand_owner,
+                                         operand_world, operand, span_bounds,
+                                         range))
+            return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
+    return true;
+}
+
 static bool integer_range_on_path(Check *check,
                                   const NLCheckedFragment *operand_owner,
                                   const NLCheckedNodeView *operand,
                                   const NLIntegerSpanBounds *span_bounds,
                                   NLIntegerRange *range)
 {
-    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (!nl_integer_guard_span_range(&p->guard, operand_owner,
-                                         check->context, operand, span_bounds,
-                                         range))
-            return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
-    return true;
+    return range_on_path_in_world(check, operand_owner, check->context, operand,
+                                  span_bounds, range);
 }
 
 static bool integer_order_on_path(Check *check, const NLCheckedNodeView *lower,
@@ -2925,12 +2939,21 @@ static bool integer_order_on_path(Check *check, const NLCheckedNodeView *lower,
 
 static bool checked_expression_range(void *context,
                                      const NLCheckedFragment *operand_owner,
+                                     const NLSemanticContext *operand_world,
                                      const NLCheckedNodeView *operand,
                                      const NLIntegerSpanBounds *span_bounds,
                                      NLIntegerRange *range)
 {
-    return integer_range_on_path(context, operand_owner, operand, span_bounds,
-                                 range);
+    Check *check = context;
+    if (!range_on_path_in_world(check, operand_owner, operand_world, operand,
+                                span_bounds, range))
+        return false;
+    LoopControl *loop = check->loop;
+    return !span_bounds || !loop || !loop->replay_body || !loop->header ||
+           nl_integer_span_entry_range(loop->replay_body, loop->initials,
+                                       loop->count, &loop->copies, &loop->lower,
+                                       operand_owner, operand_world, operand,
+                                       span_bounds, range);
 }
 
 static void retain_body_diagnostic(Check *check, const NLFunctionEntry *fn,
@@ -4711,6 +4734,13 @@ static NLCheckedNodeId scalar_comparison(Check *check,
         return 0;
     const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
     NLSemanticContext *const c = check->context;
+    const NLTypeId boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
+    if (lhs.type == boolean && rhs.type == boolean) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operator_span,
+             "BOOL-COMPARISON-UNSUPPORTED",
+             "compare integer values or use a bool directly as a condition");
+        return 0;
+    }
     if (fixed_width_operands(c, lhs.type, rhs.type))
         return integer_binary(check, syntax, left, right);
     const NLTypeId quantity = nl_semantic_core_type(c, NL_TYPE_USIZE);
@@ -5243,6 +5273,16 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
         NLIntegerRange index;
         const NLCheckedNodeId element_span =
             kind == NL_CHECKED_SPAN_ELEMENT ? args[0] : 0;
+        if (element_span && check->loop && check->loop->lower.minimum) {
+            NLSpanFloor *floor = malloc(sizeof(*floor));
+            if (!floor) {
+                (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+                return 0;
+            }
+            *floor = (NLSpanFloor){args[1], check->loop->lower.minimum,
+                                   check->artifact->span_floors};
+            check->artifact->span_floors = floor;
+        }
         if (!array_subscript_range(check, args[1], element_span, &index))
             return 0;
         if (kind == NL_CHECKED_SUBSPAN) {
@@ -6707,7 +6747,7 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                 goto cleanup;
             }
             guard.continuation_block = id;
-            *path = (IntegerGuardPath){guard, check->integer_guard_path};
+            *path = (IntegerGuardPath){guard, c, check->integer_guard_path};
             check->integer_guard_path = path;
         }
         if (check->custody_pending != 0) {
@@ -8897,8 +8937,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (id == 0)
         return 0;
     NLSemanticContext *c = check->context;
-    IntegerGuardPath guarded_edges[2] = {{.outer = check->integer_guard_path},
-                                         {.outer = check->integer_guard_path}};
+    IntegerGuardPath guarded_edges[2] = {
+        {.world = c, .outer = check->integer_guard_path},
+        {.world = c, .outer = check->integer_guard_path}};
     for (size_t i = 0; i < 2; ++i)
         (void)nl_integer_guard_at(check->artifact, c, id, i,
                                   &guarded_edges[i].guard);
@@ -11280,6 +11321,7 @@ check_body:
     loop.replay_body = NULL;
     loop.lower = (NLLoopLowerBound){0};
     loop.initial_minimum = 0;
+    loop.copies = (NLLoopCopies){0};
     const bool retain_scalar_control =
         loop.array_inductive || ordinary_loop_entry(&loop);
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
@@ -11318,7 +11360,6 @@ check_body:
     if (retain_scalar_control) {
         loop.replay_body = body_artifact;
         loop.lower.body = body_artifact;
-        body.integer_guard_path = NULL;
         body_artifact->scalar_loop_owner = check->artifact;
         body_artifact->branch_value_prefix = c->value_count;
     }
@@ -11404,6 +11445,14 @@ check_body:
     /* A type-wide proof needs no induction. When an operation uses
      * the hypothesis, the complete same-target transfer must close before
      * any caller-visible exit or checked header is published. */
+    if (loop.replay_body && loop.header &&
+        nl_control_loop_close_copies(loop.header, body_artifact,
+                                     &loop.copies) != NL_CHECK_OK) {
+        fail(&body, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "P14-CONTINUE-COPY",
+             "continue does not preserve the guarded entry value");
+        goto body_failure;
+    }
     if (loop.lower.minimum) {
         status = nl_control_loop_close_lower(loop.header, &loop.lower,
                                              loop.initial_minimum);

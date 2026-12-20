@@ -94,6 +94,11 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         if (fragment->destroy_context != NULL)
             fragment->destroy_context((NLSemanticContext *)fragment->context);
         nl_h_origin_release_fragment(fragment);
+        while (fragment->span_floors) {
+            NLSpanFloor *floor = fragment->span_floors;
+            fragment->span_floors = floor->next;
+            free(floor);
+        }
         free(fragment->nodes);
         free(fragment);
     }

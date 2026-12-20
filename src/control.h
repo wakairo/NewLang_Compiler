@@ -165,6 +165,16 @@ typedef struct {
     size_t slot, minimum;
 } NLLoopLowerBound;
 
+/* An inherited entry fact requires the same Copy on every back edge.
+ * Zero means that no such obligation was used for this slot. */
+typedef struct {
+    NLCheckedNodeId initializer[NL_CONTROL_MAX_SLOTS];
+} NLLoopCopies;
+
+NLCheckStatus nl_control_loop_close_copies(NLLoopHeader *,
+                                           const NLCheckedFragment *,
+                                           const NLLoopCopies *);
+
 NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *,
                                           const NLLoopLowerBound *,
                                           size_t initial_minimum);
@@ -176,6 +186,7 @@ typedef struct {
     NLSymbolId parameter;
     size_t count;
     NLLoopLowerBound lower;
+    NLLoopCopies copies;
     NLReferenceFacts array_write;
 } NLScalarLoopView;
 

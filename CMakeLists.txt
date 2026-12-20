@@ -2815,6 +2815,16 @@ include(tests/p1455/CMakeLists.txt)
         "${p2367_input}")
     add_test(NAME p2367_span_bounds_named_output.unit COMMAND p694_fault_test
         "${p2367_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2367-span.c" range-resource)
+    add_test(NAME p2377_loop_entry.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2377/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(p2377_case IN ITEMS read write)
+        set(p2377_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2377/${p2377_case}-fault.nl")
+        add_test(NAME p2377_${p2377_case}_rollback.unit COMMAND p2119_owned rollback
+            "${p2377_input}")
+        add_test(NAME p2377_${p2377_case}_named_output.unit COMMAND p694_fault_test
+            "${p2377_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2377-${p2377_case}.c" resource)
+    endforeach()
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
