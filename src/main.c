@@ -6512,6 +6512,7 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
 
 #include "c17_guarded_usize_internal.h"
 
+#include "c17_grant_internal.h"
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
                                         bool assume_contracts)
@@ -6693,6 +6694,15 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                   path, 4);
         }
         free(qualified_c);
+        goto cleanup;
+    }
+
+    if (!export_name && entry_body && root_view &&
+        root_view->type == nl_semantic_unit_type(context) &&
+        nl_h_origin_has_sites(entry) && grant_program(entry_body)) {
+        if (assume_contracts)
+            goto unsupported_contracts;
+        result = emit_grants(output, entry, entry_body, path);
         goto cleanup;
     }
 

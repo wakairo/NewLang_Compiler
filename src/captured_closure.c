@@ -154,7 +154,7 @@ static NLCheckStatus collect(const NLSemanticContext *c,
             if (!root.live || root.placement.region != r + 1)
                 continue;
             if (o->root != 0 || !root.independent_root ||
-                !nl_recursive_local_type(c, root.type) ||
+                !nl_allocated_type(c, root.type) ||
                 !extent_same(root.placement, o->extent) ||
                 root.governing_domain == 0 ||
                 root.governing_domain > c->domain_count ||
