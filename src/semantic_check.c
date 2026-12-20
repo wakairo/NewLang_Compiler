@@ -54,10 +54,16 @@ typedef struct LoopControl {
     size_t count, bindings, places, scopes;
 } LoopControl;
 
+typedef enum {
+    BODY_DIAGNOSTIC_CONVERSION,
+    BODY_DIAGNOSTIC_ARITHMETIC
+} BodyDiagnosticKind;
+
 typedef struct {
     const NLFunctionBody *body; /* borrowed from the active registration */
     NLSourceSpan span;          /* relative to the retained body source */
-} ConversionFailure;
+    BodyDiagnosticKind kind;
+} BodyDiagnosticOrigin;
 
 typedef struct {
     NLArray4ReadSource syntax;
@@ -161,8 +167,16 @@ typedef struct Check {
     NLValueId custody_recovered, custody_saved;
     NLCheckStatus status;
     NLCheckDiagnostic diagnostic;
-    ConversionFailure conversion_failure;
+    BodyDiagnosticOrigin diagnostic_origin;
 } Check;
+
+/* A failed control snapshot owns the diagnostic and its expression origin. */
+static void inherit_check_diagnostic(Check *check, const Check *snapshot)
+{
+    check->status = snapshot->status;
+    check->diagnostic = snapshot->diagnostic;
+    check->diagnostic_origin = snapshot->diagnostic_origin;
+}
 
 static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
                  const char *code, const char *message)
@@ -184,7 +198,7 @@ static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
     check->status = status;
     check->diagnostic = (NLCheckDiagnostic){
         {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0}, span};
-    check->conversion_failure = (ConversionFailure){0};
+    check->diagnostic_origin = (BodyDiagnosticOrigin){0};
 }
 
 static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
@@ -2869,6 +2883,14 @@ static bool checked_expression_range(void *context,
                                  range);
 }
 
+static void retain_body_diagnostic(Check *check, const NLFunctionEntry *fn,
+                                   NLSourceSpan span, BodyDiagnosticKind kind)
+{
+    if (check->definition && fn && fn->body &&
+        fn->body->source == check->source)
+        check->diagnostic_origin = (BodyDiagnosticOrigin){fn->body, span, kind};
+}
+
 static void integer_conversion_failure(Check *check, NLSourceSpan span,
                                        bool out_of_range, const char *message)
 {
@@ -2879,10 +2901,8 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
          out_of_range ? "NUMERIC-CONVERSION-RANGE"
                       : "NUMERIC-CONVERSION-PRECISION",
          message);
-    const NLFunctionEntry *fn = local_body_function(check);
-    if (check->definition && fn && fn->body &&
-        fn->body->source == check->source)
-        check->conversion_failure = (ConversionFailure){fn->body, span};
+    retain_body_diagnostic(check, local_body_function(check), span,
+                           BODY_DIAGNOSTIC_CONVERSION);
 }
 
 /* Assertions and short-circuit edges qualify the evaluated scalar package. */
@@ -4560,6 +4580,12 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                  ? "the divisor must be nonzero"
                  : "the mathematical result is outside the integer type's "
                    "range");
+        /* A lexical loan keeps the same retained function source. */
+        if (result == NL_INTEGER_UNPROVEN && check->caller &&
+            check->body_function && check->body_function <= c->function_count)
+            retain_body_diagnostic(check,
+                                   &c->functions[check->body_function - 1],
+                                   syntax->span, BODY_DIAGNOSTIC_ARITHMETIC);
         return 0;
     }
     const NLTypeId type = nl_integer_comparison(op)
@@ -7585,12 +7611,12 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     return true;
 failure:
     nl_semantic_destroy(owner_before);
-    /* Keep the call span as the fallback. Unit registration can recover an
-     * exact guarded-narrowing span from a retained same-input body. */
+    /* Keep the call span. Registration can also resolve the original
+     * expression in the same input through the retained body. */
     if (caller->status == NL_CHECK_OK) {
         fail(caller, body.status, call_span, body.diagnostic.diagnostic.code,
              body.diagnostic.diagnostic.message);
-        caller->conversion_failure = body.conversion_failure;
+        caller->diagnostic_origin = body.diagnostic_origin;
     }
     nl_checked_destroy(body.artifact);
     return false;
@@ -8890,11 +8916,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         retained_array_skip[i] = branch.retained_array_skip;
         continue;
     failure:
-        if (branch.status != NL_CHECK_OK) {
-            check->status = branch.status;
-            check->diagnostic = branch.diagnostic;
-            check->conversion_failure = branch.conversion_failure;
-        }
+        if (branch.status != NL_CHECK_OK)
+            inherit_check_diagnostic(check, &branch);
         if (branch.artifact != NULL)
             nl_checked_destroy(branch.artifact);
         else
@@ -11012,8 +11035,7 @@ static NLCheckedNodeId source_linear_break(Check *check,
      * back to the abstract checker after partially executing the body. */
     fragment->root = expression(&body, syntax->data.loop.body);
     if (!fragment->root || body.status != NL_CHECK_OK) {
-        check->status = body.status;
-        check->diagnostic = body.diagnostic;
+        inherit_check_diagnostic(check, &body);
         if (check->status == NL_CHECK_OK)
             (void)host(check, NL_CHECK_INTERNAL_ERROR, syntax->span);
         goto cleanup;
@@ -11519,8 +11541,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     body_artifact = NULL;
     goto cleanup;
 body_failure:
-    check->status = body.status;
-    check->diagnostic = body.diagnostic;
+    inherit_check_diagnostic(check, &body);
 cleanup:
     for (i = 0; i < count; ++i)
         free(names[i]);
@@ -16211,27 +16232,23 @@ NLCheckStatus nl_semantic_check_source_fragment(NLSemanticContext *c,
     return check_fragment(c, t, out, d, CHECK_SOURCE);
 }
 
-bool nl_check_diagnostic_render(FILE *stream, const NLSource *source,
-                                const NLCheckDiagnostic *diagnostic)
+static bool diagnostic_range(const NLSource *source, NLSourceSpan span,
+                             NLSourceRange *range)
 {
-    if (diagnostic == NULL || !nl_source_span_valid(source, diagnostic->span)) {
-        return false;
-    }
     NLSourceView bytes;
-    if (!nl_source_view(source, (NLSourceSpan){0, diagnostic->span.end_byte},
-                        &bytes)) {
+    if (!nl_source_span_valid(source, span) ||
+        !nl_source_view(source, (NLSourceSpan){0, span.end_byte}, &bytes))
         return false;
-    }
-    NLSourceRange range = {nl_source_name(source), 1, 1, 1, 1};
+    *range = (NLSourceRange){nl_source_name(source), 1, 1, 1, 1};
     size_t line = 1, column = 1;
     for (size_t i = 0; i <= bytes.length; ++i) {
-        if (i == diagnostic->span.start_byte) {
-            range.start_line = line;
-            range.start_column = column;
+        if (i == span.start_byte) {
+            range->start_line = line;
+            range->start_column = column;
         }
-        if (i == diagnostic->span.end_byte) {
-            range.end_line = line;
-            range.end_column = column;
+        if (i == span.end_byte) {
+            range->end_line = line;
+            range->end_column = column;
             break;
         }
         if (bytes.bytes[i] == '\n') {
@@ -16241,9 +16258,34 @@ bool nl_check_diagnostic_render(FILE *stream, const NLSource *source,
             ++column;
         }
     }
+    return true;
+}
+
+bool nl_check_diagnostic_render_with_cause(FILE *stream, const NLSource *source,
+                                           const NLCheckDiagnostic *diagnostic,
+                                           NLSourceSpan cause)
+{
+    NLSourceRange range, cause_range;
+    if (diagnostic == NULL ||
+        !diagnostic_range(source, diagnostic->span, &range))
+        return false;
     NLDiagnostic rendered = diagnostic->diagnostic;
     rendered.range = &range;
+    const NLDiagnosticNote call = {"while checking this call", &range};
+    if (cause.start_byte != cause.end_byte && rendered.note_count == 0 &&
+        diagnostic_range(source, cause, &cause_range)) {
+        rendered.range = &cause_range;
+        rendered.notes = &call;
+        rendered.note_count = 1;
+    }
     return nl_diagnostic_render(stream, &rendered);
+}
+
+bool nl_check_diagnostic_render(FILE *stream, const NLSource *source,
+                                const NLCheckDiagnostic *diagnostic)
+{
+    return nl_check_diagnostic_render_with_cause(stream, source, diagnostic,
+                                                 (NLSourceSpan){0});
 }
 
 static size_t raw_operand_count(NLRawOperationKind kind)
@@ -16852,9 +16894,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     return true;
 failure:
     nl_semantic_destroy(owner_before);
-    registration->status = definition.status;
-    registration->diagnostic = definition.diagnostic;
-    registration->conversion_failure = definition.conversion_failure;
+    inherit_check_diagnostic(registration, &definition);
     nl_checked_destroy(definition.artifact);
     nl_semantic_destroy(definition.context);
     return false;
@@ -16960,11 +17000,12 @@ typedef struct {
     NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
 } FunctionDeclaration;
 
-static bool conversion_unit_span(Check *check,
-                                 const FunctionDeclaration *declarations,
-                                 size_t total, size_t input)
+static bool
+retained_unit_diagnostic_span(const Check *check,
+                              const FunctionDeclaration *declarations,
+                              size_t total, size_t input, NLSourceSpan *span)
 {
-    const ConversionFailure failure = check->conversion_failure;
+    const BodyDiagnosticOrigin failure = check->diagnostic_origin;
     if (!failure.body || failure.span.start_byte == failure.span.end_byte)
         return false;
     for (size_t i = 0; i < total; ++i) {
@@ -16984,9 +17025,8 @@ static bool conversion_unit_span(Check *check,
                             &checked) ||
             memcmp(declared.bytes, checked.bytes, checked.length) != 0)
             return false;
-        check->diagnostic.span =
-            (NLSourceSpan){block.start_byte + failure.span.start_byte,
-                           block.start_byte + failure.span.end_byte};
+        *span = (NLSourceSpan){block.start_byte + failure.span.start_byte,
+                               block.start_byte + failure.span.end_byte};
         return true;
     }
     return false;
@@ -17545,7 +17585,8 @@ cleanup:
 static NLCheckStatus
 register_function_unit(NLSemanticContext *context,
                        const NLSyntaxTree *const *inputs, size_t count,
-                       NLFunctionUnitDiagnostic *diagnostic, bool closure_probe)
+                       NLFunctionUnitDiagnostic *diagnostic, bool closure_probe,
+                       NLSourceSpan *cause)
 {
     if (context == NULL || inputs == NULL || count == 0)
         return NL_CHECK_INTERNAL_ERROR;
@@ -18109,12 +18150,20 @@ register_function_unit(NLSemanticContext *context,
                 continue;
             input = d->input;
             if (!check_definition(&check, d->function)) {
-                if (!conversion_unit_span(&check, declarations, total, input)) {
+                NLSourceSpan expression;
+                const bool found = retained_unit_diagnostic_span(
+                    &check, declarations, total, input, &expression);
+                if (found && check.diagnostic_origin.kind ==
+                                 BODY_DIAGNOSTIC_CONVERSION) {
+                    check.diagnostic.span = expression;
+                } else {
                     const size_t start =
                         nl_syntax_node_view(d->syntax->data.function.body)
                             ->span.start_byte;
                     check.diagnostic.span.start_byte += start;
                     check.diagnostic.span.end_byte += start;
+                    if (found && cause)
+                        *cause = expression;
                 }
                 goto failure;
             }
@@ -18151,7 +18200,18 @@ NLCheckStatus nl_semantic_register_function_unit(
     NLSemanticContext *context, const NLSyntaxTree *const *inputs, size_t count,
     NLFunctionUnitDiagnostic *diagnostic)
 {
-    return register_function_unit(context, inputs, count, diagnostic, false);
+    return register_function_unit(context, inputs, count, diagnostic, false,
+                                  NULL);
+}
+
+NLCheckStatus nl_semantic_register_function_unit_with_cause(
+    NLSemanticContext *context, const NLSyntaxTree *const *inputs, size_t count,
+    NLFunctionUnitDiagnostic *diagnostic, NLSourceSpan *cause)
+{
+    if (cause)
+        *cause = (NLSourceSpan){0};
+    return register_function_unit(context, inputs, count, diagnostic, false,
+                                  cause);
 }
 
 NLCheckStatus nl_captured_closure_probe(const NLSyntaxTree *unit,
@@ -18170,7 +18230,7 @@ NLCheckStatus nl_captured_closure_probe(const NLSyntaxTree *unit,
     NLFunctionUnitDiagnostic d = {0};
     if (s != NL_CHECK_OK)
         goto done;
-    s = register_function_unit(context, units, 1, &d, true);
+    s = register_function_unit(context, units, 1, &d, true, NULL);
     if (s != NL_CHECK_OK) {
         if (diagnostic != NULL)
             *diagnostic = d.diagnostic;
