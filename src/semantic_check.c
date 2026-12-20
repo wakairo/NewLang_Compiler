@@ -12615,26 +12615,6 @@ static bool allocated_retained_post_matches(const NLSemanticContext *before,
     return true;
 }
 
-/* An ordinary result travels separately from the closed resource frame.
- * The unit projection verifies that frame without importing arm-local IDs. */
-static bool allocated_value_post_matches(const NLSemanticContext *expected,
-                                         const NLSemanticContext *arm,
-                                         const NLCheckedNodeView *result,
-                                         bool one_copy_grant)
-{
-    const NLCheckedNodeView unit = {.type = 1};
-    const bool detached_sum = one_copy_grant && !result->terminates &&
-                              nl_ordinary_copy_sum_type(arm, result->type) &&
-                              normal_match_value(arm, result);
-    if ((!detached_sum && !normal_control_result(arm, result)) ||
-        arm->scope_count < expected->scope_count)
-        return false;
-    for (size_t i = expected->scope_count; i < arm->scope_count; ++i)
-        if (arm->scopes[i].active)
-            return false;
-    return nl_allocated_post_matches(expected, arm, &unit);
-}
-
 /* A terminal edge is not a normal arm. Reuse the function-exit kernel on
  * the ancestor-derived closed-H goal, then compare the actual ended world.
  * This lane has no caller-visible prefix or result package to transfer. */
@@ -12965,6 +12945,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         branch.artifact->source = check->source;
         branch.artifact->context = branch.context;
         branch.artifact->destroy_context = nl_semantic_destroy;
+        branch.artifact->branch_value_prefix = c->value_count;
         if (!host(&branch,
                   nl_h_custody_attach(check->artifact, branch.artifact),
                   arms[i]->span))
@@ -13002,10 +12983,19 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         if (body == 0)
             goto failure;
         NLCheckedNodeView result = *view(&branch, body);
+        const bool copy_result =
+            !certified && !branch.terminated && result.type != 1 &&
+            (branch.copy_grant
+                 ? normal_match_value(branch.context, &result)
+                 : normal_control_result(branch.context, &result));
+        /* Verify the exact resource frame independently of the loose Copy
+         * result. No arm-local value ID is installed in the parent world. */
+        const NLCheckedNodeView unit = {.type = 1};
+        const NLCheckedNodeView *frame_result = copy_result ? &unit : &result;
         const bool retained_arm =
             ordinary_capture && (!normal || retains_prefix) &&
             !branch.terminated &&
-            allocated_retained_post_matches(c, branch.context, &result);
+            allocated_retained_post_matches(c, branch.context, frame_result);
         if (retained_arm) {
             if (!host(&branch, nl_raw_validate(branch.context), arms[i]->span))
                 goto failure;
@@ -13029,13 +13019,12 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
                 ? retained_arm
                 : closure_goal && nl_allocated_post_matches(
                                       expected, branch.context, &result);
-        const bool one_copy_grant = !check->allocation_depth &&
-                                    *check->allocation_budget == 1 &&
-                                    nl_allocated_copy_type(c, h);
         const bool value_arm =
-            closure_goal && !certified &&
-            allocated_value_post_matches(expected, branch.context, &result,
-                                         one_copy_grant);
+            copy_result &&
+            (retains_prefix
+                 ? retained_arm
+                 : closure_goal && allocated_retained_post_matches(
+                                       expected, branch.context, frame_result));
         const bool terminal = closure_goal && branch.terminated && i == 0 &&
                               !certified &&
                               allocated_unit_return(&branch, expected, body);
@@ -13215,22 +13204,20 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     view(check, id)->normal_frame_unchanged =
         !certificate.captured_frame_closed && !current.present;
     if (normal_type != 1) {
-        const NLValueId value = new_value(
-            check, (NLSemanticValueView){.type = normal_type}, syntax->span);
+        const NLValueId value =
+            unknown_product_member(check, normal_type, syntax->span, 0);
         if (!value)
             return 0;
         view(check, id)->type = normal_type;
         view(check, id)->result_count = 1;
         view(check, id)->results[0] =
             (NLCheckedResult){.type = normal_type, .value = value};
-        if (normal_type == nl_semantic_core_type(c, NL_TYPE_BOOL) &&
-            check->result_world)
-            *check->result_world = true;
-        if (!check->definition && normal == 2 && !check->allocation_depth &&
-            *check->allocation_budget == 1 && nl_allocated_copy_type(c, h) &&
-            view(check, id)->normal_frame_unchanged && check->result_world)
-            retain_entry_world(check, check->result_world);
     }
+    /* The invocation shares its caller's world. Seal the final world at
+     * entry, after the caller has consumed the result and closed its locals. */
+    if (!check->definition && check->result_world &&
+        nl_allocated_copy_type(c, h) && view(check, id)->normal_frame_unchanged)
+        retain_entry_world(check, check->result_world);
     nl_h_origin_finish_site(check->artifact, id);
     return id;
 }

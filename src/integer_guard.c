@@ -1,4 +1,5 @@
 #include "control.h"
+#include "h_origin_internal.h"
 #include "integer_guard_internal.h"
 #include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
@@ -35,9 +36,10 @@ const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
     parent = arm->result_match_parent;
     if (!parent) {
         parent = arm->scalar_loop_owner;
+        if (!parent)
+            return nl_h_origin_copy_parent(arm, site, index);
         NLScalarLoopView loop;
-        if (!parent ||
-            !nl_control_scalar_loop(parent, arm->scalar_loop_site, &loop) ||
+        if (!nl_control_scalar_loop(parent, arm->scalar_loop_site, &loop) ||
             loop.body != arm)
             return NULL;
         *site = loop.site;

@@ -16,16 +16,17 @@ typedef struct {
 
 typedef struct {
     NLSymbolId visible[NL_SEMANTIC_MAX_ENTRIES];
+    bool grant_ref[NL_SEMANTIC_MAX_ENTRIES];
     size_t visible_count;
     CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
     size_t count, entry_function;
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
     NLTypeId unit, u8, u16, byte, usize, boolean;
-    GrantEmitter *grant;
+    const NLCheckedFragment *entry;
     bool uses_usize, uses_product, uses_sum, uses_array, uses_bool_layout;
     bool world_sealed;
-    bool uses_assertion, uses_division_trap, range_oom;
+    bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
 } CopyCallPlan;
 
@@ -45,11 +46,38 @@ typedef struct CopyCallFrame {
     const CopyCallLoan *loop_loan; /* lexical boundary of the active loop */
     const NLScalarLoopView *loop;
     size_t first_local, calls, arms, returns, breaks, continues, loop_returns;
+    bool allocated;
 } CopyCallFrame;
 
 static size_t copy_call_exits(const CopyCallFrame *frame)
 {
     return frame->returns + frame->breaks + frame->continues;
+}
+
+static void copy_call_remember(CopyCallPlan *plan, NLSymbolId symbol)
+{
+    plan->grant_ref[plan->visible_count] = false;
+    plan->visible[plan->visible_count++] = symbol;
+}
+
+static bool copy_grant_reference(const CopyCallPlan *plan,
+                                 const CopyCallFrame *frame,
+                                 const NLCheckedNodeView *ref)
+{
+    if (!frame->allocated || !ref)
+        return false;
+    if (ref->kind == NL_CHECKED_REF_FROM_PTR)
+        return true;
+    if (ref->kind != NL_CHECKED_IDENTIFIER)
+        return false;
+    size_t last = plan->visible_count;
+    for (; frame && frame->allocated; frame = frame->outer) {
+        for (size_t i = frame->first_local; i < last; ++i)
+            if (plan->visible[i] == ref->symbol)
+                return plan->grant_ref[i];
+        last = frame->first_local;
+    }
+    return false;
 }
 
 static bool copy_call_context(const NLSemanticContext *c)
@@ -80,6 +108,50 @@ static bool copy_call_scalar(const CopyCallPlan *plan,
 {
     return type && (type == plan->byte || type == plan->boolean ||
                     copy_call_integer_type(context, type));
+}
+
+static bool copy_grant_bundle(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && type <= c->type_count &&
+           c->types[type - 1].one_backing_target;
+}
+
+/* Slot and authority values use the real backing handle inside an
+ * authenticated allocation arm. They never become ordinary actuals. */
+static bool copy_grant_handle(const NLSemanticContext *c, NLTypeId type)
+{
+    NLSemanticTypeView t;
+    return nl_semantic_type_view(c, type, &t) &&
+           (t.kind == NL_TYPE_ALLOCATION || t.kind == NL_TYPE_STORAGE ||
+            (t.kind == NL_TYPE_SLOT && nl_allocated_copy_type(c, t.target)));
+}
+
+static bool copy_grant_package(const NLSemanticContext *c,
+                               const NLCheckedNodeView *node,
+                               NLSemanticValueView *value)
+{
+    return node->result_count == 1 && node->results[0].type == node->type &&
+           nl_semantic_value_view(c, node->results[0].value, value) &&
+           value->type == node->type;
+}
+
+/* A checked pointer to an explicit typed root carries the grant handle.
+ * The root's identity remains in the world after its lifetime ends. */
+static bool copy_grant_pointer(const NLCheckedFragment *f,
+                               const NLCheckedNodeView *node)
+{
+    NLSemanticTypeView type;
+    NLSemanticValueView value;
+    NLSemanticPlaceView root;
+    return nl_semantic_type_view(f->context, node->type, &type) &&
+           type.kind == NL_TYPE_PTR &&
+           nl_allocated_copy_type(f->context, type.target) &&
+           copy_grant_package(f->context, node, &value) &&
+           !value.reference_count &&
+           value.reference.provenance == NL_PROVENANCE_VALID &&
+           nl_semantic_place_view(f->context, value.reference.place, &root) &&
+           root.type == type.target && root.independent_root &&
+           !root.implicit_local && !root.parent_aggregate && !root.parent_sum;
 }
 
 static bool copy_call_layout(const NLSemanticContext *c, NLTypeId type,
@@ -268,6 +340,13 @@ static bool copy_call_value(const CopyCallPlan *plan,
     NLSemanticValueView view;
     if (!node || node->terminates)
         return false;
+    if (frame->allocated &&
+        (copy_grant_bundle(f->context, node->type) ||
+         copy_grant_handle(f->context, node->type) ||
+         copy_grant_pointer(f, node) ||
+         node->type == nl_semantic_domain_type(f->context) ||
+         copy_grant_reference(plan, frame, node)))
+        return copy_grant_package(f->context, node, &view);
     if (node->type == plan->unit && !node->result_count)
         return !node->results[0].value;
     if (node->type == plan->unit)
@@ -567,7 +646,7 @@ static bool copy_call_receive(CopyCallPlan *plan, const CopyCallFrame *frame,
         copy_call_visible(plan, frame, symbol) ||
         !predicate_name(f, receiver->name, binding->name))
         return false;
-    plan->visible[plan->visible_count++] = symbol;
+    copy_call_remember(plan, symbol);
     return true;
 }
 
@@ -582,9 +661,14 @@ static bool copy_call_binding(CopyCallPlan *plan, const CopyCallFrame *frame,
         if (item->argument_count != 1 || !receiver || receiver->next_argument ||
             receiver->symbol != item->symbol)
             return false;
-        if (init->result_count == 1)
-            return copy_call_receive(plan, frame, receiver, init->type,
-                                     init->results[0].value);
+        if (init->result_count == 1) {
+            const bool ref = copy_grant_reference(plan, frame, init);
+            if (!copy_call_receive(plan, frame, receiver, init->type,
+                                   init->results[0].value))
+                return false;
+            plan->grant_ref[plan->visible_count - 1] = ref;
+            return true;
+        }
         /* CHECK gives a zero-result unit expression its unit package when
          * binding it. The receiver still identifies the exact lexical slot. */
         if (!plan->world_sealed || init->type != plan->unit ||
@@ -599,8 +683,12 @@ static bool copy_call_binding(CopyCallPlan *plan, const CopyCallFrame *frame,
                copy_call_receive(plan, frame, receiver, plan->unit, value);
     }
     NLSemanticValueView product;
-    if (!copy_call_product(f->context, init->type, init->results[0].value,
-                           &product) ||
+    const bool grant =
+        frame->allocated && copy_grant_bundle(f->context, init->type);
+    if (!(grant ? copy_grant_package(f->context, init, &product) &&
+                      product.field_count == 2
+                : copy_call_product(f->context, init->type,
+                                    init->results[0].value, &product)) ||
         item->argument_count != product.field_count)
         return false;
     bool seen[NL_SEMANTIC_MAX_FIELDS] = {false};
@@ -711,6 +799,8 @@ static bool copy_call_item_input(CopyCallPlan *plan, CopyCallFrame *frame,
     NLSemanticTypeView type;
     if (item->kind == NL_CHECKED_BINDING &&
         copy_call_ref_type(frame->fragment->context, value->type, &type)) {
+        if (copy_grant_reference(plan, frame, value))
+            return copy_call_expression(plan, frame, item->initializer, depth);
         if (value->kind == NL_CHECKED_SPAN_ELEMENT)
             return copy_call_span_operation(plan, frame, item->initializer,
                                             depth);
@@ -805,6 +895,70 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     return terminates == root->terminates &&
            (terminates || root->tail || root->type == plan->unit);
+}
+
+/* The site owns its two post-worlds even for repeated calls to its source. */
+static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
+                                  NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *trial = nl_checked_node_view(f, node->initializer);
+    NLSemanticTypeView allocated;
+    const NLCheckedFragment *arms[2];
+    if (!plan->world_sealed || !trial || !trial->allocation_trial ||
+        node->initializer >= id || node->item_count != 2 ||
+        node->normal_arms != 2 || !node->normal_frame_unchanged ||
+        node->captured_frame_closed ||
+        !nl_allocated_copy_type(f->context, trial->allocation_target) ||
+        !nl_semantic_type_view(f->context, trial->allocation_target,
+                               &allocated) ||
+        allocated.size != trial->allocation_size ||
+        allocated.alignment != trial->allocation_alignment ||
+        !nl_h_origin_copy_arms(plan->entry, f, id, arms))
+        return false;
+
+    plan->uses_grants = true;
+    plan->uses_product |=
+        nl_ordinary_copy_product_type(f->context, trial->allocation_target);
+    plan->uses_usize |= trial->allocation_target == plan->usize;
+    frame->arms += 2;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = arms[i];
+        const NLCheckedNodeView *root = nl_checked_node_view(arm, arm->root);
+        const NLCheckedNodeView *block = nl_checked_node_view(arm, root->tail);
+        if (!block || block->kind != NL_CHECKED_BLOCK || root->terminates ||
+            !root->normal_frame_unchanged || root->type != node->type ||
+            root->type != block->type ||
+            root->result_count != node->result_count ||
+            root->result_count != block->result_count ||
+            !copy_call_same_result(root->results[0], block->results[0]) ||
+            nl_control_exits_count(arm->exits) ||
+            nl_control_exits_count(arm->loop_returns))
+            return false;
+        CopyCallFrame branch = {.fragment = arm,
+                                .outer = frame,
+                                .function = frame->function,
+                                .first_local = plan->visible_count,
+                                .allocated = frame->allocated || i == 1};
+        if (i) {
+            NLSemanticBindingView binding;
+            if (plan->visible_count == NL_SEMANTIC_MAX_ENTRIES ||
+                !nl_semantic_binding_view(arm->context, root->symbol,
+                                          &binding) ||
+                !copy_grant_bundle(arm->context, binding.type))
+                return false;
+            copy_call_remember(plan, root->symbol);
+        } else if (root->symbol) {
+            return false;
+        }
+        if (!copy_call_block(plan, &branch, block, depth + 1) ||
+            branch.calls > arm->body_count || branch.arms > arm->arm_count ||
+            copy_call_exits(&branch))
+            return false;
+        plan->visible_count = branch.first_local;
+    }
+    return true;
 }
 
 static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -921,6 +1075,9 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         decl->count != decl->body->count ||
         decl->count > NL_SEMANTIC_MAX_PARAMETERS ||
         (decl->count && !decl->parameters) || decl->result != call->type ||
+        copy_grant_handle(c, call->type) || copy_grant_bundle(c, call->type) ||
+        call->type == nl_semantic_domain_type(c) ||
+        copy_grant_pointer(f, call) ||
         nl_ordinary_integer_pointer_type(c, call->type, &pointer) ||
         decl->caller_effects || decl->hidden_dependencies ||
         decl->owner_receiver || decl->owner_producer ||
@@ -936,6 +1093,11 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!actual || arg == id ||
             actual->parameter_type != decl->parameters[i] ||
             actual->type != decl->parameters[i] ||
+            copy_grant_handle(c, actual->type) ||
+            copy_grant_bundle(c, actual->type) ||
+            actual->type == nl_semantic_domain_type(c) ||
+            copy_grant_pointer(f, actual) ||
+            copy_grant_reference(plan, frame, actual) ||
             nl_ordinary_integer_pointer_type(c, actual->type, &pointer))
             return false;
         const bool materialized_unit = actual->type == plan->unit &&
@@ -989,26 +1151,13 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     CopyCallFrame entered = {
         .fragment = body, .caller = frame, .first_local = plan->visible_count};
     for (size_t i = 0; i < decl->count; ++i)
-        plan->visible[plan->visible_count++] = first + i;
+        copy_call_remember(plan, first + i);
     CopyCallFunction fn = {.id = call->function,
                            .body = body,
                            .declaration = decl,
                            .first_formal = first};
     entered.function = &fn;
-    if (plan->grant && plan->grant->helper.body == body) {
-        for (size_t i = 0; i < decl->count; ++i) {
-            const NLTypeId t = decl->parameters[i];
-            if (t != plan->unit && !nl_ordinary_copy_member_type(c, t) &&
-                !nl_ordinary_copy_sum_type(c, t))
-                return false;
-        }
-        if (!grant_helper_body(plan->grant, body, call))
-            return false;
-        plan->uses_product |= plan->grant->uses_product;
-        plan->uses_sum |= plan->grant->uses_sum;
-        plan->uses_assertion |= plan->grant->uses_assertion;
-        plan->uses_usize = true;
-    } else if (!copy_call_body(plan, &entered, &fn, call, depth + 1))
+    if (!copy_call_body(plan, &entered, &fn, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
     /* All invocations above are checked even though identical registered
@@ -1079,6 +1228,7 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .loan = frame->loan,
                                 .loop = frame->loop,
                                 .loop_loan = frame->loop_loan,
+                                .allocated = frame->allocated,
                                 .first_local = plan->visible_count};
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
@@ -1143,7 +1293,7 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
                                .loop_loan = frame->loan,
                                .first_local = plan->visible_count};
     for (size_t i = 0; i < loop.count; ++i)
-        plan->visible[plan->visible_count++] = loop.parameter + i;
+        copy_call_remember(plan, loop.parameter + i);
     const bool valid = copy_call_block(plan, &iteration, root, depth + 1) &&
                        iteration.arms <= loop.body->arm_count &&
                        iteration.calls <= loop.body->body_count &&
@@ -1336,6 +1486,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .loop = loop_value_match ? frame->loop : NULL,
                                 .loop_loan =
                                     loop_value_match ? frame->loop_loan : NULL,
+                                .allocated = frame->allocated,
                                 .first_local = plan->visible_count};
         /* The implicit payload scope adds a reference without opening a
          * source loan. Keep the eligibility of the nearest lexical loan. */
@@ -1358,7 +1509,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
             if (borrowed)
                 branch.loan = &payload_scope;
-            plan->visible[plan->visible_count++] = root->symbol;
+            copy_call_remember(plan, root->symbol);
         }
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
@@ -2111,6 +2262,152 @@ static bool copy_call_byte_producer(CopyCallPlan *plan, CopyCallFrame *frame,
     return gate_numeric_conversion(f, id, &check);
 }
 
+static bool copy_grant_identifier(const CopyCallPlan *plan,
+                                  const CopyCallFrame *frame,
+                                  const NLCheckedNodeView *node)
+{
+    const NLSemanticContext *c = frame->fragment->context;
+    if (!frame->allocated || !(copy_grant_handle(c, node->type) ||
+                               copy_grant_pointer(frame->fragment, node) ||
+                               copy_grant_bundle(c, node->type) ||
+                               node->type == nl_semantic_domain_type(c) ||
+                               copy_grant_reference(plan, frame, node)))
+        return false;
+    const NLCheckedFragment *owner =
+        copy_call_visible(plan, frame, node->symbol);
+    NLSemanticBindingView actual, declared;
+    return owner && nl_semantic_binding_view(c, node->symbol, &actual) &&
+           nl_semantic_binding_view(owner->context, node->symbol, &declared) &&
+           actual.type == node->type && declared.type == actual.type &&
+           declared.place == actual.place && actual.value == declared.value;
+}
+
+static bool copy_grant_domain_loan(const NLCheckedFragment *f,
+                                   const NLCheckedNodeView *node)
+{
+    NLSemanticBindingView source;
+    return node->loan.domain && !node->loan.from_ptr &&
+           nl_semantic_binding_view(f->context, node->loan.source, &source) &&
+           source.type == nl_semantic_domain_type(f->context);
+}
+
+static bool copy_call_grant_loan(CopyCallPlan *plan, CopyCallFrame *frame,
+                                 const NLCheckedNodeView *node, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedLoanPlan *loan = &node->loan;
+    const NLCheckedNodeView *body = nl_checked_node_view(f, node->initializer);
+    NLSemanticScopeView scope;
+    if (!frame->allocated || loan->access != NL_ACCESS_READ ||
+        !loan->body_nonescape_proved || !loan->normal_result_forwarded ||
+        !copy_call_visible(plan, frame, loan->source) ||
+        !nl_semantic_scope_view(f->context, loan->scope, &scope) ||
+        scope.active || !body || body->kind != NL_CHECKED_BLOCK ||
+        body->terminates || body->type != node->type ||
+        body->result_count != node->result_count ||
+        !copy_call_same_result(body->results[0], node->results[0]))
+        return false;
+    CopyCallLoan active = {.node = node, .outer = frame->loan};
+    frame->loan = &active;
+    const bool valid = copy_call_nested_block(plan, frame, body, depth);
+    frame->loan = active.outer;
+    return valid;
+}
+
+static bool copy_grant_witness(const CopyCallFrame *frame,
+                               const NLCheckedNodeView *node, bool exclusive)
+{
+    if (!node || node->kind != NL_CHECKED_IDENTIFIER)
+        return false;
+    for (const CopyCallLoan *scope = frame->loan; scope; scope = scope->outer)
+        if (scope->node->kind == NL_CHECKED_LOAN_HEADER &&
+            scope->node->loan.ref_symbol == node->symbol)
+            return scope->node->loan.is_exclusive == exclusive &&
+                   copy_grant_domain_loan(frame->fragment, scope->node);
+    return false;
+}
+
+static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
+                                      NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    if (!frame->allocated)
+        return false;
+    if (node->kind == NL_CHECKED_DOMAIN_CREATE)
+        return node->type == nl_semantic_domain_type(c) &&
+               !node->argument_count;
+    const NLCheckedNodeId left = node->first_argument;
+    const NLCheckedNodeView *a = nl_checked_node_view(f, left);
+    const NLCheckedNodeView *b =
+        a ? nl_checked_node_view(f, a->next_argument) : NULL;
+    NLSemanticTypeView from, to;
+    if (!a || left == id || !nl_semantic_type_view(c, a->type, &from) ||
+        !nl_semantic_type_view(c, node->type, &to) ||
+        !copy_call_expression(plan, frame, left, depth + 1))
+        return false;
+    switch (node->kind) {
+    case NL_CHECKED_DOMAIN_FINALIZE:
+        return a->kind == NL_CHECKED_IDENTIFIER && !a->next_argument &&
+               a->type == nl_semantic_domain_type(c) &&
+               node->type == plan->unit;
+    case NL_CHECKED_INTO_SLOT:
+        return !a->next_argument && from.kind == NL_TYPE_STORAGE &&
+               to.kind == NL_TYPE_SLOT && nl_allocated_copy_type(c, to.target);
+    case NL_CHECKED_ERASE_SLOT:
+        return !a->next_argument && from.kind == NL_TYPE_SLOT &&
+               to.kind == NL_TYPE_STORAGE &&
+               nl_allocated_copy_type(c, from.target);
+    case NL_CHECKED_DESTROY:
+    case NL_CHECKED_REF_FROM_PTR: {
+        const bool ending = node->kind == NL_CHECKED_DESTROY;
+        return node->argument_count == 2 && left < a->next_argument &&
+               a->next_argument != id && b && !b->next_argument &&
+               copy_grant_witness(frame, b, ending) &&
+               copy_grant_pointer(f, a) && from.kind == NL_TYPE_PTR &&
+               to.kind == (ending ? NL_TYPE_SLOT : NL_TYPE_REF) &&
+               from.target == to.target &&
+               nl_allocated_copy_type(c, from.target);
+    }
+    case NL_CHECKED_INITIALIZE: {
+        const NLCheckedNodeView *stable =
+            b ? nl_checked_node_view(f, b->next_argument) : NULL;
+        return node->argument_count == 3 && left < a->next_argument && b &&
+               a->next_argument < b->next_argument && b->next_argument != id &&
+               stable && !stable->next_argument &&
+               copy_grant_witness(frame, stable, false) &&
+               copy_grant_pointer(f, node) && from.kind == NL_TYPE_SLOT &&
+               to.kind == NL_TYPE_PTR && from.target == to.target &&
+               b->type == to.target && nl_allocated_copy_type(c, to.target) &&
+               copy_call_expression(plan, frame, a->next_argument, depth + 1);
+    }
+    case NL_CHECKED_DEALLOCATE:
+        return node->argument_count == 2 && left < a->next_argument &&
+               a->next_argument != id && b && !b->next_argument &&
+               from.kind == NL_TYPE_ALLOCATION &&
+               b->type == nl_semantic_core_type(c, NL_TYPE_STORAGE) &&
+               node->type == plan->unit &&
+               copy_call_expression(plan, frame, a->next_argument, depth + 1);
+    case NL_CHECKED_LINK_READ:
+        return !a->next_argument && from.kind == NL_TYPE_REF &&
+               !from.is_exclusive && from.target == node->type &&
+               nl_allocated_copy_type(c, from.target);
+    case NL_CHECKED_REPLACE:
+    case NL_CHECKED_STORE:
+        return node->argument_count == 2 && left < a->next_argument &&
+               a->next_argument != id && b && !b->next_argument &&
+               from.kind == NL_TYPE_REF && !from.is_exclusive &&
+               from.access == NL_ACCESS_WRITE && from.target == b->type &&
+               node->type ==
+                   (node->kind == NL_CHECKED_REPLACE ? b->type : plan->unit) &&
+               nl_allocated_copy_type(c, from.target) &&
+               copy_call_expression(plan, frame, a->next_argument, depth + 1);
+    default:
+        return false;
+    }
+}
+
 static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                                  NLCheckedNodeId id, size_t depth)
 {
@@ -2175,7 +2472,9 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                copy_call_expression(plan, frame, node->initializer, depth + 1);
     }
     case NL_CHECKED_IDENTIFIER:
-        return node->result_count == 1 && copy_call_copy(plan, frame, node);
+        return node->result_count == 1 &&
+               (copy_grant_identifier(plan, frame, node) ||
+                copy_call_copy(plan, frame, node));
     case NL_CHECKED_AGGREGATE:
         return copy_call_construct(plan, frame, node, depth);
     case NL_CHECKED_FIXED_ARRAY_CONSTRUCTOR:
@@ -2188,14 +2487,31 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         plan->uses_product = true;
         return copy_call_field(plan, frame, node);
     case NL_CHECKED_LOAN_HEADER:
+        if (copy_grant_domain_loan(f, node))
+            return copy_call_grant_loan(plan, frame, node, depth);
         return copy_call_loan(plan, frame, node, depth);
     case NL_CHECKED_PTR_FROM_REF:
         return copy_call_pointer_from_ref(plan, frame, node);
     case NL_CHECKED_LINK_READ:
+        if (copy_grant_reference(plan, frame,
+                                 nl_checked_node_view(f, node->first_argument)))
+            return copy_call_grant_operation(plan, frame, id, depth);
         return copy_call_read(plan, frame, node, depth);
     case NL_CHECKED_REPLACE:
     case NL_CHECKED_STORE:
+        if (copy_grant_reference(plan, frame,
+                                 nl_checked_node_view(f, node->first_argument)))
+            return copy_call_grant_operation(plan, frame, id, depth);
         return copy_call_change(plan, frame, id, depth);
+    case NL_CHECKED_DOMAIN_CREATE:
+    case NL_CHECKED_DOMAIN_FINALIZE:
+    case NL_CHECKED_INTO_SLOT:
+    case NL_CHECKED_ERASE_SLOT:
+    case NL_CHECKED_INITIALIZE:
+    case NL_CHECKED_DESTROY:
+    case NL_CHECKED_REF_FROM_PTR:
+    case NL_CHECKED_DEALLOCATE:
+        return copy_call_grant_operation(plan, frame, id, depth);
     case NL_CHECKED_INTEGER_LITERAL: {
         const NLIntegerType *integer =
             copy_call_integer_type(f->context, node->type);
@@ -2223,6 +2539,10 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_SUM_CONSTRUCTOR:
         return copy_call_sum_constructor(plan, frame, node, depth);
     case NL_CHECKED_MATCH:
+        if (nl_checked_node_view(f, node->initializer) &&
+            nl_checked_node_view(f, node->initializer)->kind ==
+                NL_CHECKED_TRY_ALLOCATE_ONE)
+            return copy_call_grant_match(plan, frame, id, depth);
         return copy_call_sum_match(plan, frame, id, depth);
     case NL_CHECKED_NUMERIC_CONVERSION:
         if (nl_ordinary_integer_conversion(f, f->context, node)) {
@@ -2272,6 +2592,14 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (node->type == nl_semantic_unit_type(f->context))
         return fputs("0", stream) >= 0;
+    if (node->kind == NL_CHECKED_DOMAIN_CREATE)
+        return fputs("0", stream) >= 0;
+    if (node->kind == NL_CHECKED_INTO_SLOT ||
+        node->kind == NL_CHECKED_ERASE_SLOT ||
+        node->kind == NL_CHECKED_DESTROY || node->kind == NL_CHECKED_INITIALIZE)
+        return copy_call_emit_value(stream, f, node->first_argument, depth);
+    if (node->kind == NL_CHECKED_REF_FROM_PTR)
+        return fprintf(stream, "nl_grant_ref_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_REGISTERED_CALL)
         return fprintf(stream, "nl_call_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_IF)
@@ -2343,7 +2671,8 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
                                 NLTypeId type)
 {
     if (nl_ordinary_copy_product_type(c, type) ||
-        nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type))
+        nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type) ||
+        copy_grant_bundle(c, type))
         return fprintf(stream, "nl_type_%zu", type) >= 0;
     NLSemanticTypeView pointer;
     if (nl_ordinary_integer_pointer_type(c, type, &pointer)) {
@@ -2353,6 +2682,10 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
     NLSemanticTypeView scalar;
     if (!nl_semantic_type_view(c, type, &scalar))
         return false;
+    if (copy_grant_handle(c, type))
+        return fputs("nl_grant_box *", stream) >= 0;
+    if (type == nl_semantic_domain_type(c))
+        return fputs("uint8_t", stream) >= 0;
     const NLIntegerType *integer = copy_call_integer_type(c, type);
     if (integer)
         return fputs(integer->c_type, stream) >= 0;
@@ -2370,6 +2703,15 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
     }
 }
 
+static bool copy_call_emit_checked_type(FILE *stream,
+                                        const NLCheckedFragment *f,
+                                        const NLCheckedNodeView *node)
+{
+    return copy_grant_pointer(f, node)
+               ? fputs("nl_grant_box *", stream) >= 0
+               : copy_call_emit_type(stream, f->context, node->type);
+}
+
 static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
                                        NLTypeId type, bool writable)
 {
@@ -2382,6 +2724,9 @@ static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
     if (nl_ordinary_integer_pointer_type(c, type, &ref))
         return copy_call_emit_type(stream, c, type) &&
                fputs("const", stream) >= 0;
+    if (copy_grant_handle(c, type))
+        return fputs(writable ? "nl_grant_box *" : "nl_grant_box *const",
+                     stream) >= 0;
     return (writable || fputs("const ", stream) >= 0) &&
            copy_call_emit_type(stream, c, type);
 }
@@ -2442,9 +2787,9 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
     for (NLCheckedNodeId r = item->first_argument; r;) {
         const NLCheckedNodeView *receiver = nl_checked_node_view(f, r);
         if (!v0_indent(stream, depth) ||
-            (!copy_call_written(f, receiver->symbol) &&
-             fputs("const ", stream) < 0) ||
-            !copy_call_emit_type(stream, f->context, receiver->type) ||
+            !copy_call_emit_declaration(
+                stream, f->context, receiver->type,
+                copy_call_written(f, receiver->symbol)) ||
             fprintf(stream, " nl_local_%zu = nl_pattern_%zu.f%zu;\n",
                     receiver->symbol, id, receiver->field_index) < 0 ||
             !v0_indent(stream, depth) ||
@@ -2573,7 +2918,7 @@ static bool copy_call_emit_nested_block(FILE *stream,
     const bool result = !block->terminates && block->type != plan->unit;
     const size_t inside = depth + 1;
     return (!result || (v0_indent(stream, depth) &&
-                        copy_call_emit_type(stream, f->context, block->type) &&
+                        copy_call_emit_checked_type(stream, f, block) &&
                         fprintf(stream, " nl_block_result_%zu;\n", id) >= 0)) &&
            v0_indent(stream, depth) && fputs("{\n", stream) >= 0 &&
            copy_call_emit_block(stream, f, block, inside, plan) &&
@@ -2607,9 +2952,11 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
             return true;
         if (item->kind == NL_CHECKED_BINDING && value->type != plan->unit) {
             if (!v0_indent(stream, depth) ||
-                !copy_call_emit_declaration(
-                    stream, f->context, value->type,
-                    copy_call_written(f, item->symbol)) ||
+                !(copy_grant_pointer(f, value)
+                      ? fputs("nl_grant_box *const", stream) >= 0
+                      : copy_call_emit_declaration(
+                            stream, f->context, value->type,
+                            copy_call_written(f, item->symbol))) ||
                 fprintf(stream, " nl_local_%zu = ", item->symbol) < 0 ||
                 !copy_call_emit_value(stream, f, init, depth) ||
                 fputs(";\n", stream) < 0 || !v0_indent(stream, depth) ||
@@ -2650,7 +2997,7 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
     if (!copy_call_emit_expression(stream, f, node->initializer, depth, plan) ||
         (result &&
          (!v0_indent(stream, depth) ||
-          !copy_call_emit_type(stream, f->context, node->type) ||
+          !copy_call_emit_checked_type(stream, f, node) ||
           fprintf(stream, " nl_if_value_%zu_%zu;\n", depth, id) < 0)) ||
         !v0_indent(stream, depth) || fputs("if (", stream) < 0 ||
         !copy_call_emit_value(stream, f, node->initializer, depth) ||
@@ -3019,9 +3366,13 @@ static bool copy_call_emit_change(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeId incoming = ref->next_argument;
     const NLTypeId type = nl_checked_node_view(f, incoming)->type;
     const bool element = ref->kind == NL_CHECKED_SPAN_ELEMENT;
-    const char *origin = element ? "span" : "local";
-    const size_t target = element ? node->first_argument : ref->symbol;
+    const bool projected = ref->kind == NL_CHECKED_REF_FROM_PTR;
+    const char *origin = element ? "span" : projected ? "grant_ref" : "local";
+    const size_t target =
+        element || projected ? node->first_argument : ref->symbol;
     return (!element || copy_call_emit_span(stream, f, target, depth, plan)) &&
+           (!projected ||
+            copy_call_emit_expression(stream, f, target, depth, plan)) &&
            copy_call_emit_expression(stream, f, incoming, depth, plan) &&
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, type) &&
@@ -3093,6 +3444,121 @@ static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
            fprintf(stream, "(void)nl_span_%zu;\n", id) >= 0;
 }
 
+/* Source pointer copies keep the address of this automatic box. Only the
+ * checked lifetime operations load its heap address. The box outlives all
+ * of the arm's copies, even when the backing has already been released. */
+static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
+                                       NLCheckedNodeId id, size_t depth,
+                                       const CopyCallPlan *plan)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *trial = nl_checked_node_view(f, node->initializer);
+    const NLSemanticContext *c = f->context;
+    const NLTypeId type = trial->allocation_target;
+    const bool value = node->result_count && node->type != plan->unit;
+    if ((value &&
+         (!v0_indent(stream, depth) ||
+          !copy_call_emit_type(stream, c, node->type) ||
+          fprintf(stream, " nl_match_value_%zu_%zu;\n", depth, id) < 0)) ||
+        !v0_indent(stream, depth) ||
+        fputs("_Static_assert(sizeof(", stream) < 0 ||
+        !copy_call_emit_type(stream, c, type) ||
+        fprintf(stream, ") == %zu && _Alignof(", trial->allocation_size) < 0 ||
+        !copy_call_emit_type(stream, c, type) ||
+        fprintf(
+            stream,
+            ") == %zu && _Alignof(max_align_t) >= %zu, \"grant layout\");\n",
+            trial->allocation_alignment, trial->allocation_alignment) < 0 ||
+        !v0_indent(stream, depth) ||
+        fprintf(stream, "nl_grant_box nl_grant_%zu = {malloc(sizeof(", id) <
+            0 ||
+        !copy_call_emit_type(stream, c, type) || fputs("))};\n", stream) < 0 ||
+        !v0_indent(stream, depth) ||
+        fprintf(stream, "if (!nl_grant_%zu.address) {\n", id) < 0)
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_match_arm(f, id, i);
+        const NLCheckedNodeView *root = nl_checked_node_view(arm, arm->root);
+        const NLCheckedNodeView *block = nl_checked_node_view(arm, root->tail);
+        const size_t inside = depth + 1;
+        if (i) {
+            const NLTypeId bundle =
+                arm->context->bindings[root->symbol - 1].view.type;
+            if (!v0_indent(stream, inside) ||
+                fprintf(stream,
+                        "const nl_type_%zu nl_local_%zu = {&nl_grant_%zu, "
+                        "&nl_grant_%zu};\n",
+                        bundle, root->symbol, id, id) < 0 ||
+                !v0_indent(stream, inside) ||
+                fprintf(stream, "(void)nl_local_%zu;\n", root->symbol) < 0)
+                return false;
+        }
+        if (!copy_call_emit_block(stream, arm, block, inside, plan) ||
+            (value &&
+             (!v0_indent(stream, inside) ||
+              fprintf(stream, "nl_match_value_%zu_%zu = ", depth, id) < 0 ||
+              !copy_call_emit_value(stream, arm, block->tail, inside) ||
+              fputs(";\n", stream) < 0)) ||
+            !v0_indent(stream, depth) ||
+            fputs(i == 0 ? "} else {\n" : "}\n", stream) < 0)
+            return false;
+    }
+    return true;
+}
+
+static bool copy_call_emit_grant_operation(FILE *stream,
+                                           const NLCheckedFragment *f,
+                                           NLCheckedNodeId id, size_t depth,
+                                           const CopyCallPlan *plan)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    if (node->kind == NL_CHECKED_DOMAIN_CREATE ||
+        node->kind == NL_CHECKED_DOMAIN_FINALIZE)
+        return true;
+    const NLCheckedNodeId left = node->first_argument;
+    if (!copy_call_emit_expression(stream, f, left, depth, plan))
+        return false;
+    switch (node->kind) {
+    case NL_CHECKED_INTO_SLOT:
+    case NL_CHECKED_ERASE_SLOT:
+    case NL_CHECKED_DESTROY:
+        return true;
+    case NL_CHECKED_REF_FROM_PTR: {
+        const NLSemanticTypeView ref = f->context->types[node->type - 1].view;
+        return v0_indent(stream, depth) &&
+               copy_call_emit_declaration(stream, f->context, node->type,
+                                          false) &&
+               fprintf(stream, " nl_grant_ref_%zu = (%s", id,
+                       ref.access == NL_ACCESS_WRITE ? "" : "const ") >= 0 &&
+               copy_call_emit_type(stream, f->context, ref.target) &&
+               fputs(" *)", stream) >= 0 &&
+               copy_call_emit_value(stream, f, left, depth) &&
+               fputs("->address;\n", stream) >= 0;
+    }
+    default:
+        break;
+    }
+    const NLCheckedNodeId right = nl_checked_node_view(f, left)->next_argument;
+    if (!copy_call_emit_expression(stream, f, right, depth, plan) ||
+        !v0_indent(stream, depth))
+        return false;
+    if (node->kind == NL_CHECKED_DEALLOCATE)
+        return fputs("free(", stream) >= 0 &&
+               copy_call_emit_value(stream, f, left, depth) &&
+               fputs("->address);\n", stream) >= 0 &&
+               v0_indent(stream, depth) &&
+               copy_call_emit_value(stream, f, left, depth) &&
+               fputs("->address = NULL;\n", stream) >= 0;
+    return fputs("*(", stream) >= 0 &&
+           copy_call_emit_type(stream, f->context,
+                               nl_checked_node_view(f, right)->type) &&
+           fputs(" *)", stream) >= 0 &&
+           copy_call_emit_value(stream, f, left, depth) &&
+           fputs("->address = ", stream) >= 0 &&
+           copy_call_emit_value(stream, f, right, depth) &&
+           fputs(";\n", stream) >= 0;
+}
+
 static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
                                 NLCheckedNodeId id, size_t depth,
                                 const CopyCallPlan *plan)
@@ -3100,24 +3566,28 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedNodeView *body = nl_checked_node_view(f, node->initializer);
     const NLCheckedLoanPlan *loan = &node->loan;
+    const bool domain = copy_grant_domain_loan(f, node);
     const NLTypeId target = f->context->places[loan->place - 1].type;
     const bool result = node->result_count && node->type != plan->unit;
     if (result && (!v0_indent(stream, depth) ||
-                   !copy_call_emit_type(stream, f->context, node->type) ||
+                   !copy_call_emit_checked_type(stream, f, node) ||
                    fprintf(stream, " nl_loan_result_%zu;\n", id) < 0))
         return false;
-    if (!v0_indent(stream, depth) || fputs("{\n", stream) < 0 ||
-        !v0_indent(stream, depth + 1) ||
-        (loan->access == NL_ACCESS_READ && fputs("const ", stream) < 0) ||
-        !copy_call_emit_type(stream, f->context, target) ||
-        fprintf(stream, " *const nl_local_%zu = %snl_local_%zu",
-                loan->ref_symbol, loan->from_ptr ? "" : "&",
-                loan->source) < 0 ||
-        (node->field.present &&
-         fprintf(stream, ".f%zu", node->field.index) < 0) ||
-        fputs(";\n", stream) < 0 || !v0_indent(stream, depth + 1) ||
-        fprintf(stream, "(void)nl_local_%zu;\n", loan->ref_symbol) < 0 ||
-        !copy_call_emit_block(stream, f, body, depth + 1, plan))
+    if (!v0_indent(stream, depth) || fputs("{\n", stream) < 0)
+        return false;
+    if (!domain &&
+        (!v0_indent(stream, depth + 1) ||
+         (loan->access == NL_ACCESS_READ && fputs("const ", stream) < 0) ||
+         !copy_call_emit_type(stream, f->context, target) ||
+         fprintf(stream, " *const nl_local_%zu = %snl_local_%zu",
+                 loan->ref_symbol, loan->from_ptr ? "" : "&",
+                 loan->source) < 0 ||
+         (node->field.present &&
+          fprintf(stream, ".f%zu", node->field.index) < 0) ||
+         fputs(";\n", stream) < 0 || !v0_indent(stream, depth + 1) ||
+         fprintf(stream, "(void)nl_local_%zu;\n", loan->ref_symbol) < 0))
+        return false;
+    if (!copy_call_emit_block(stream, f, body, depth + 1, plan))
         return false;
     if (result && (!v0_indent(stream, depth + 1) ||
                    fprintf(stream, "nl_loan_result_%zu = ", id) < 0 ||
@@ -3163,9 +3633,22 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
         return copy_call_emit_span(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_LOAN_HEADER)
         return copy_call_emit_loan(stream, f, id, depth, plan);
+    if (kind == NL_CHECKED_DOMAIN_CREATE ||
+        kind == NL_CHECKED_DOMAIN_FINALIZE || kind == NL_CHECKED_INTO_SLOT ||
+        kind == NL_CHECKED_ERASE_SLOT || kind == NL_CHECKED_INITIALIZE ||
+        kind == NL_CHECKED_DESTROY || kind == NL_CHECKED_REF_FROM_PTR ||
+        kind == NL_CHECKED_DEALLOCATE)
+        return copy_call_emit_grant_operation(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_LINK_READ) {
         const NLCheckedNodeView *ref =
             nl_checked_node_view(f, node->first_argument);
+        if (ref->kind == NL_CHECKED_REF_FROM_PTR)
+            return copy_call_emit_expression(stream, f, node->first_argument,
+                                             depth, plan) &&
+                   v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
+                   copy_call_emit_type(stream, f->context, node->type) &&
+                   fprintf(stream, " nl_read_%zu = *nl_grant_ref_%zu;\n", id,
+                           node->first_argument) >= 0;
         if (ref->kind == NL_CHECKED_SPAN_ELEMENT)
             return copy_call_emit_span(stream, f, node->first_argument, depth,
                                        plan) &&
@@ -3185,7 +3668,10 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     if (kind == NL_CHECKED_SUM_CONSTRUCTOR)
         return copy_call_emit_sum(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_MATCH)
-        return copy_call_emit_match(stream, f, id, depth, plan);
+        return nl_checked_node_view(f, node->initializer)->kind ==
+                       NL_CHECKED_TRY_ALLOCATE_ONE
+                   ? copy_call_emit_grant_match(stream, f, id, depth, plan)
+                   : copy_call_emit_match(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_INTEGER_BINARY)
         return copy_call_emit_integer_binary(stream, f, id, depth, plan);
     if (nl_if_field_scalar_operation(kind))
@@ -3198,8 +3684,6 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
 {
     const NLCheckedFragment *f = fn->body;
     const NLFunctionEntry *decl = fn->declaration;
-    const bool grant = plan->grant && plan->grant->helper.body == f;
-    const char *formal = grant ? "b" : "nl_local_";
     if (fputs("static ", stream) < 0 ||
         (decl->result == plan->unit
              ? fputs("void", stream) < 0
@@ -3212,19 +3696,16 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
             !copy_call_emit_declaration(
                 stream, f->context, decl->parameters[i],
                 copy_call_written(f, fn->first_formal + i)) ||
-            fprintf(stream, " %s%zu", formal, fn->first_formal + i) < 0)
+            fprintf(stream, " nl_local_%zu", fn->first_formal + i) < 0)
             return false;
     if (!definition)
         return fputs(");\n", stream) >= 0;
     if (fputs(")\n{\n", stream) < 0)
         return false;
     for (size_t i = 0; i < decl->count; ++i)
-        if (fprintf(stream, "    (void)%s%zu;\n", formal,
-                    fn->first_formal + i) < 0)
+        if (fprintf(stream, "    (void)nl_local_%zu;\n", fn->first_formal + i) <
+            0)
             return false;
-    if (grant)
-        return fputs(plan->grant->text, stream) >= 0 &&
-               fputs("}\n\n", stream) >= 0;
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
     if (!copy_call_emit_block(stream, f, root, 1, plan))
         return false;
@@ -3321,7 +3802,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
         (runtime_assert && fputs("#include <stdio.h>\n", stream) < 0) ||
         ((runtime_assert || plan->uses_division_trap || plan->uses_sum ||
-          plan->grant) &&
+          plan->uses_grants) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native,
@@ -3334,10 +3815,23 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                  "\"NewLang requires the checked u16 target layout\");\n",
                  sizeof(uint16_t), _Alignof(uint16_t)) < 0))
         return false;
-    if ((plan->uses_product || plan->uses_array || plan->grant ||
+    if ((plan->uses_product || plan->uses_array || plan->uses_grants ||
          (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
         return false;
+    if (plan->uses_grants) {
+        const NLSemanticContext *c = nl_checked_context(plan->entry);
+        if (fputs("typedef struct { void *address; } nl_grant_box;\n", stream) <
+            0)
+            return false;
+        for (NLTypeId i = 1; i <= c->type_count; ++i)
+            if (copy_grant_bundle(c, i) &&
+                fprintf(
+                    stream,
+                    "typedef struct { nl_grant_box *f0, *f1; } nl_type_%zu;\n",
+                    i) < 0)
+                return false;
+    }
     if (plan->uses_product) {
         const NLSemanticContext *c =
             plan->functions[plan->count - 1].body->context;
@@ -3434,10 +3928,10 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
     if (evidence == NL_ENTRY_EVIDENCE_INVALID ||
         (ordinary_control && evidence != NL_ENTRY_EVIDENCE_WORLD))
         return COPY_CALL_INVALID;
-    /* An H site can enter only as the separately authenticated helper BODY. */
     if (!copy_call_context(c) || nl_h_unchecked_present(entry) ||
-        (nl_h_origin_has_sites(entry) && !plan->grant))
+        (nl_h_origin_has_sites(entry) && !nl_h_origin_copy_sites(entry)))
         return COPY_CALL_UNSUPPORTED;
+    plan->entry = entry;
     plan->unit = nl_semantic_unit_type(c);
     plan->u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     plan->u16 = nl_semantic_core_type(c, NL_TYPE_U16);
@@ -3459,11 +3953,7 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
     plan->entry_function = root->function;
     plan->world_sealed = evidence == NL_ENTRY_EVIDENCE_WORLD;
     if (!copy_call_expression(plan, &frame, id, 0))
-        return plan->range_oom || (plan->grant && plan->grant->full)
-                   ? COPY_CALL_RESOURCE
-                   : COPY_CALL_UNSUPPORTED;
-    if (plan->grant && !plan->grant->used)
-        return COPY_CALL_INVALID;
+        return plan->range_oom ? COPY_CALL_RESOURCE : COPY_CALL_UNSUPPORTED;
     if (plan->uses_array) {
         for (NLTypeId i = 1; i <= c->type_count; ++i) {
             if (!nl_fixed_array_type(c, i))
