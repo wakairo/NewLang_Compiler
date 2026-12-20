@@ -6,6 +6,8 @@
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
 #include "numeric_conversion_internal.h"
+#include "scalar_comparison_internal.h"
+#include "scalar_view_internal.h"
 #include <ctype.h>
 #include <stdarg.h>
 
@@ -16,7 +18,7 @@
 typedef struct {
     const NLCheckedFragment *entry;
     NLHCopyGrantView helper;
-    size_t used;
+    size_t used, selections;
     bool uses_product, uses_sum, uses_assertion;
     bool full;
     char text[131072];
@@ -146,6 +148,83 @@ static bool grant_node(GrantEmitter *, const NLCheckedFragment *,
                        NLCheckedNodeId);
 static bool grant_value(GrantEmitter *, const NLCheckedFragment *,
                         NLCheckedNodeId);
+
+static bool grant_selection(GrantEmitter *e, const NLCheckedFragment *f,
+                            NLCheckedNodeId id)
+{
+    NLCheckedIfParts parts;
+    if (!e->helper.body || !nl_checked_if_parts(f, id, &parts))
+        return false;
+    const NLCheckedNodeView *choice = parts.choice;
+    const NLSemanticContext *c = f->context;
+    if (choice->normal_arms != 2 || choice->tail || choice->result_count != 1 ||
+        !(nl_ordinary_copy_member_type(c, choice->type) ||
+          nl_ordinary_copy_sum_type(c, choice->type)))
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedIfArmParts *arm = &parts.arms[i];
+        const NLCheckedResult result = arm->root->results[0];
+        if (arm->root->type != choice->type || arm->root->result_count != 1 ||
+            arm->block->result_count != 1 ||
+            arm->block->results[0].type != result.type ||
+            arm->block->results[0].value != result.value ||
+            nl_control_exits_count(arm->fragment->exits) ||
+            nl_control_exits_count(arm->fragment->loop_returns) ||
+            !nl_h_custody_normal_if_edge(f, id, i, arm->fragment,
+                                         arm->fragment->context, result))
+            return false;
+    }
+    /* ARM node IDs are local to their fragments. The join storage must be
+     * distinct from temporaries in either arm and in any nested selection. */
+    const size_t selection = ++e->selections;
+    if (!grant_node(e, f, choice->initializer) ||
+        !grant_type(e, c, choice->type) ||
+        !grant_put(e, " selection%zu;\nif (t%zu) {\n", selection,
+                   choice->initializer))
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedIfArmParts *arm = &parts.arms[i];
+        const NLCheckedNodeId block = arm->root->initializer;
+        if (!grant_node(e, arm->fragment, block) ||
+            !grant_put(e, "selection%zu=", selection) ||
+            !grant_value(e, arm->fragment, block) ||
+            !grant_put(e, i == 0 ? ";\n} else {\n" : ";\n}\n"))
+            return false;
+    }
+    return grant_type(e, c, choice->type) &&
+           grant_put(e, " t%zu=selection%zu; (void)t%zu;\n", id, selection, id);
+}
+
+static bool grant_integer_value(GrantEmitter *e, const NLCheckedFragment *f,
+                                NLCheckedNodeId id,
+                                const NLCheckedNodeView *node)
+{
+    const NLCheckedNodeId left = node->first_argument;
+    const NLCheckedNodeView *a = nl_checked_node_view(f, left);
+    const NLCheckedNodeId right = a ? a->next_argument : 0;
+    const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
+    if (nl_integer_comparison(op))
+        return grant_put(e, "t%zu %s t%zu", left, nl_integer_operators[op],
+                         right);
+
+    NLSemanticTypeView view;
+    NLCheckedUsizeOperands operands;
+    if (!e->helper.body || node->kind != NL_CHECKED_INTEGER_BINARY ||
+        !nl_integer_bounded_arithmetic(op) ||
+        !nl_semantic_type_view(f->context, node->type, &view) ||
+        !nl_checked_usize_operands(f, id, node, node->type, &operands))
+        return false;
+    const NLIntegerType *integer = nl_integer_kind(view.kind);
+    if (!nl_integer_representation(integer) ||
+        integer->family == NL_INTEGER_SIGNED)
+        return false;
+    /* The sealed CHECK world proves the mathematical range on reached edges.
+     * Widen to unsigned C before the operation, including for promoted u8
+     * and u16. The operands are the already evaluated runtime values. */
+    return grant_put(e, "(%s)((uintmax_t)t%zu %s (uintmax_t)t%zu)",
+                     integer->c_type, left, nl_integer_operators[op], right);
+}
+
 static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
                         NLCheckedNodeId id, const NLCheckedNodeView *n)
 {
@@ -267,6 +346,8 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
             return false;
     }
     switch (n->kind) {
+    case NL_CHECKED_IF:
+        return grant_selection(e, f, id);
     case NL_CHECKED_MATCH:
         return grant_match(e, f, id, n);
     case NL_CHECKED_STATEMENT:
@@ -427,13 +508,9 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         break;
     }
     case NL_CHECKED_INTEGER_BINARY:
-    case NL_CHECKED_USIZE_EQUALITY: {
-        NLIntegerOp op = nl_integer_read_op(f->source, n->name);
-        ok =
-            nl_integer_comparison(op) &&
-            grant_put(e, "t%zu %s t%zu", arg, nl_integer_operators[op], second);
+    case NL_CHECKED_USIZE_EQUALITY:
+        ok = grant_integer_value(e, f, id, n);
         break;
-    }
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_REF_FROM_PTR:
     case NL_CHECKED_INTO_SLOT:

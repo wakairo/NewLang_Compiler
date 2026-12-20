@@ -81,6 +81,31 @@ fn main() -> unit {{
 """
 
 
+def scalar_replacement_result(closed, selected):
+    source = change(closed, "fn stage_contrast()", "fn stage_contrast(update: bool)")
+    source = source.replace("<ContrastDraft>", "<u8>")
+    source = change(source, "initialize(empty, ContrastDraft { value: u8(41) }, stable)",
+                    "initialize(empty, u8(41), stable)")
+    source = change(source, "            let actual = loan_read(life)", """\
+            let previous = loan_read(life) { |stable|
+                replace(ref_from_ptr(write, p, stable), u8(42))
+            };
+            assert(previous == u8(41));
+            let actual = loan_read(life)""")
+    source = change(source, "Present(ContrastDraft) }", "Present(ContrastDraft), Kept(ContrastDraft) }")
+    source = change(source, "            ContrastOutcome::Present(actual)", """\
+            if (update) {
+                let value = actual + u8(1);
+                ContrastOutcome::Present(ContrastDraft { value: value })
+            } else {
+                ContrastOutcome::Kept(ContrastDraft { value: previous })
+            }""")
+    source = change(source, "stage_contrast();", f"stage_contrast({str(selected).lower()});")
+    return change(source, "        Present(actual) => { actual@value },", """\
+        Present(actual) => { actual@value },
+        Kept(previous) => { previous@value },""")
+
+
 def observe(compiler, host, sanitizer, root, source, name, expected, backing_type,
             stored, fail):
     directory = root / name
@@ -117,26 +142,46 @@ def main(compiler, host, sanitizer):
             directory.mkdir()
             SUPPORT["native"](compiler, host, sanitizer, source, directory)
             originals[name] = source.read_text()
+        scalar, closed = originals["one_scalar"], originals["one_closed_copy"]
+        scalar_tail = "            actual@value\n"
+        sum_tail = "            ContrastOutcome::Present(actual)\n"
         for name, source, backing_type, stored, expected in (
-            ("scalar", originals["one_scalar"], "uint8_t", 41, 41),
-            ("closed-copy", originals["one_closed_copy"], "uint8_t", 41, 41),
+            ("scalar", scalar, "uint8_t", 41, 41),
+            ("closed-copy", closed, "uint8_t", 41, 41),
             ("wide-copy", wide_result(True), "uint16_t", 513, 153),
             ("wide-scalar", wide_result(False), "uint16_t", 153, 153),
+            ("read-add", change(scalar, scalar_tail, "            actual@value + u8(1)\n"),
+             "uint8_t", 41, 42),
+            ("literal-add", change(scalar, scalar_tail, "            u8(40) + u8(2)\n"),
+             "uint8_t", 41, 42),
+            ("payload-add", change(closed, sum_tail, """\
+            ContrastOutcome::Present(ContrastDraft { value: actual@value + u8(1) })
+"""), "uint8_t", 41, 42),
+            ("product-if-true", change(closed, sum_tail, """\
+            if (actual@value == u8(41)) { ContrastOutcome::Present(actual) }
+            else { ContrastOutcome::Missing }
+"""), "uint8_t", 41, 41),
+            ("product-if-false", change(closed, sum_tail, """\
+            if (actual@value == u8(42)) { ContrastOutcome::Present(actual) }
+            else { ContrastOutcome::Missing }
+"""), "uint8_t", 41, 0),
+            ("scalar-replace-if-true", scalar_replacement_result(closed, True), "uint8_t", 42, 43),
+            ("scalar-replace-if-false", scalar_replacement_result(closed, False), "uint8_t", 42, 41),
         ):
             for fail in (False, True):
                 observe(compiler, host, sanitizer, root, source,
                         f"{name}-{'failure' if fail else 'success'}",
                         0 if fail else expected, backing_type, stored, fail)
         for name, source, diagnostic in (
-            ("lost-grant", change(originals["one_closed_copy"],
-                                  "deallocate(allocation, full_raw);", ""),
+            ("overflow", change(scalar, scalar_tail, "            actual@value + u8(255)\n"),
+             "INTEGER-ARITHMETIC-RANGE"),
+            ("lost-grant", change(closed, "deallocate(allocation, full_raw);", ""),
              "P5-SCOPE-OBLIGATION"),
-            ("wrong-domain", change(originals["one_scalar"],
+            ("wrong-domain", change(scalar,
                                     "let actual = loan_read(life)",
                                     "let other = lifetime_domain();\n            let actual = loan_read(other)"),
              "ALLOCATED-DOMAIN-MISMATCH"),
-            ("escaping-read", change(originals["one_closed_copy"],
-                                     "read(current)", "current"),
+            ("escaping-read", change(closed, "read(current)", "current"),
              "P8-EXIT-DEPENDENCY"),
         ):
             path = root / (name + ".nl")
