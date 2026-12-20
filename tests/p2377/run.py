@@ -64,6 +64,13 @@ def main(compiler, host, sanitizer):
     write = (HERE / "write.nl").read_text()
     guard = (HERE / "guard.nl").read_text()
     subtract = (HERE / "subtract.nl").read_text()
+    floor = (HERE / "change-floor.nl").read_text()
+    store = "store(element(view, i - usize(1)), u8(8));"
+    once = change(change(change(floor, "i = usize(3)", "i = usize(2)"),
+                         "continue(i)", "continue(i + usize(1))"),
+                  "assert(b == u8(2))", "assert(b == u8(8))")
+    twice = change(change(once, "i = usize(2)", "i = usize(1)"),
+                   "assert(a == u8(1))", "assert(a == u8(8))")
     narrow = (HERE / "narrow.nl").read_text()
     previous = "                    let x = read(element(view, i - usize(1)));"
     current = "                    let current = read(element(view, i));"
@@ -99,6 +106,14 @@ def main(compiler, host, sanitizer):
             SUPPORT["native"](compiler, host, sanitizer, path, directory)
 
         for name, source in (
+            ("change-floor", floor),
+            ("change-bound", change(
+                floor, store, "let dest = element(view, i - usize(1)); store(dest, u8(8));")),
+            ("change-replace", change(
+                once, store, "let previous = replace(element(view, i - usize(1)), u8(8)); "
+                "assert(previous == u8(2));")),
+            ("change-once", once),
+            ("change-twice", twice),
             ("actual-read", read),
             ("outer-block-copy", change(
                 change(read, "        if (used <= len(view)) {",
@@ -156,6 +171,10 @@ def main(compiler, host, sanitizer):
                            directory, expected)
 
         negatives = (
+            ("change-below", change(floor, "i = usize(3)", "i = usize(0)"),
+             "USIZE-SUBTRACTION-PRECISION"),
+            ("change-past", change(floor, "i < usize(3)", "i <= usize(3)"),
+             "SPAN-ELEMENT-BOUNDS"),
             ("one-changed-edge", change(split, "continue(keep,", "continue(used,"),
              "P14-CONTINUE-COPY"),
             ("changed-index", change(carried, "continue(keep,", "continue(usize(8),"),

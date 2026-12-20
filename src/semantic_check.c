@@ -5273,6 +5273,16 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
         NLIntegerRange index;
         const NLCheckedNodeId element_span =
             kind == NL_CHECKED_SPAN_ELEMENT ? args[0] : 0;
+        if (element_span && check->loop && check->loop->lower.minimum) {
+            NLSpanFloor *floor = malloc(sizeof(*floor));
+            if (!floor) {
+                (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+                return 0;
+            }
+            *floor = (NLSpanFloor){args[1], check->loop->lower.minimum,
+                                   check->artifact->span_floors};
+            check->artifact->span_floors = floor;
+        }
         if (!array_subscript_range(check, args[1], element_span, &index))
             return 0;
         if (kind == NL_CHECKED_SUBSPAN) {
@@ -5294,16 +5304,6 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                      "SPAN-ELEMENT-BOUNDS",
                      "element needs an index below the span length");
                 return 0;
-            }
-            if (check->loop && check->loop->lower.minimum) {
-                NLSpanFloor *floor = malloc(sizeof(*floor));
-                if (!floor) {
-                    (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
-                    return 0;
-                }
-                *floor = (NLSpanFloor){args[1], check->loop->lower.minimum,
-                                       check->artifact->span_floors};
-                check->artifact->span_floors = floor;
             }
             const size_t alternatives = (size_t)(index.upper - index.lower + 1);
             result = (NLSemanticValueView){

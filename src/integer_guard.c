@@ -8,6 +8,7 @@
 struct NLIntegerSpanBounds {
     const NLCheckedNodeView *loan, *source;
     const NLSemanticValueView *span;
+    size_t minimum;
     bool direct_point, entry, nested;
     NLIntegerRangeRefine refine;
     void *path;
@@ -1521,6 +1522,16 @@ static bool lexical_element_range(const NLCheckedFragment *,
                                   NLIntegerRangeRefine, void *,
                                   NLIntegerRange *);
 
+/* Both projection and Change use the floor at the checked index in
+ * its issuing fragment, even when the reference reaches Change via Copy. */
+static size_t span_floor(const NLCheckedFragment *f, NLCheckedNodeId operand)
+{
+    for (const NLSpanFloor *floor = f->span_floors; floor; floor = floor->next)
+        if (floor->operand == operand)
+            return floor->minimum;
+    return 0;
+}
+
 bool nl_integer_span_point(const NLCheckedFragment *f,
                            const NLSemanticContext *world,
                            NLCheckedNodeId reference, bool inductive_loop,
@@ -1563,12 +1574,14 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
         loan->loan.access != NL_ACCESS_WRITE || loan->loan.from_ptr ||
         loan->field.present)
         return true;
-    const NLIntegerSpanBounds bounds = {.loan = loan,
-                                        .source = source,
-                                        .span = &span,
-                                        .direct_point = !inductive_loop,
-                                        .refine = refine,
-                                        .path = path};
+    const NLIntegerSpanBounds bounds = {
+        .loan = loan,
+        .source = source,
+        .span = &span,
+        .minimum = span_floor(owner, base->next_argument),
+        .direct_point = !inductive_loop,
+        .refine = refine,
+        .path = path};
     NLIntegerRange range =
         nl_integer_type_range(nl_integer_kind(NL_TYPE_USIZE));
     const bool success =
@@ -1801,6 +1814,7 @@ static bool span_comparison_bound(const NLCheckedFragment *f,
     const NLIntegerSpanBounds direct = {.loan = bounds->loan,
                                         .source = bounds->source,
                                         .span = bounds->span,
+                                        .minimum = bounds->minimum,
                                         .entry = bounds->entry,
                                         .nested = true,
                                         .refine = bounds->refine,
@@ -1900,7 +1914,8 @@ bool nl_integer_span_element_range(const NLCheckedFragment *f,
     if (!loan)
         return true;
 
-    NLIntegerSpanBounds bounds = {.loan = loan, .span = &span};
+    NLIntegerSpanBounds bounds = {
+        .loan = loan, .span = &span, .minimum = span_floor(f, id)};
     if (actual.contradictory) {
         success =
             lexical_element_range(f, world, id, &bounds, refine, path, range);
@@ -2002,7 +2017,13 @@ bool nl_integer_span_entry_range(
     if (!bounds->entry || bounds->direct_point ||
         nl_integer_range_empty(*range))
         return true;
-    nl_integer_apply_loop_minimum(lower, owner, world, operand, range);
+    if (bounds->minimum > lower->minimum) {
+        *range = (NLIntegerRange){1, 0};
+        return true;
+    }
+    NLLoopLowerBound at_use = *lower;
+    at_use.minimum = bounds->minimum;
+    nl_integer_apply_loop_minimum(&at_use, owner, world, operand, range);
     const NLValueId carry = loop_origin(body, owner, world, operand);
     if (carry <= body->branch_value_prefix ||
         carry - body->branch_value_prefix > count ||
@@ -2165,22 +2186,6 @@ bool nl_integer_replay_span_element_range(const NLCheckedFragment *f,
                                           const NLScalarLoopView *loop,
                                           NLIntegerRange *range)
 {
-    NLScalarLoopView at_use;
-    if (loop && loop->lower.minimum) {
-        at_use = *loop;
-        at_use.lower.minimum = 0;
-        for (const NLSpanFloor *floor = f->span_floors; floor;
-             floor = floor->next)
-            if (floor->operand == operand) {
-                if (floor->minimum > loop->lower.minimum) {
-                    *range = (NLIntegerRange){1, 0};
-                    return true;
-                }
-                at_use.lower.minimum = floor->minimum;
-                break;
-            }
-        loop = &at_use;
-    }
     ExpressionReplay path = {f, body, site, loop};
     return nl_integer_span_element_range(f, f->context, span, operand,
                                          expression_replay_range, &path, range);
