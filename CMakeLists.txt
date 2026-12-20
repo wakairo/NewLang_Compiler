@@ -2759,6 +2759,14 @@ include(tests/p1455/CMakeLists.txt)
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2356_retained_grant_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2356/retained-live.nl")
+    add_test(NAME p2373_scalar_grant.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2373/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2373_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2373/u16.nl")
+    add_test(NAME p2373_scalar_grant_rollback.unit COMMAND p2119_owned rollback
+        "${p2373_input}")
+    add_test(NAME p2373_scalar_grant_named_output.unit COMMAND p694_fault_test
+        "${p2373_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2373-grant.c" resource)
     add_test(NAME p2353_copy_break.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2353/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
