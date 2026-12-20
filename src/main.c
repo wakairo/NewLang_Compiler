@@ -7,6 +7,7 @@
 #include "checked_c_transport_internal.h"
 #include "copy_body_internal.h"
 #include "division_usize_internal.h"
+#include "function_body_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
 #include "linear_break_internal.h"
@@ -6392,10 +6393,12 @@ static int render_parse_failure(const NLSource *source,
 }
 
 static int render_check_failure(const NLSource *source,
-                                const NLCheckDiagnostic *diagnostic)
+                                const NLCheckDiagnostic *diagnostic,
+                                NLSourceSpan cause)
 {
     if (diagnostic->diagnostic.code != NULL &&
-        nl_check_diagnostic_render(stderr, source, diagnostic))
+        nl_check_diagnostic_render_with_cause(stderr, source, diagnostic,
+                                              cause))
         return 3;
     return report_error("V0-CHECK", "semantic validation failed",
                         nl_source_name(source), 3);
@@ -6548,10 +6551,13 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
-    const NLCheckStatus registered = nl_semantic_register_function_unit(
-        context, inputs, 1, &unit_diagnostic);
+    NLSourceSpan cause;
+    const NLCheckStatus registered =
+        nl_semantic_register_function_unit_with_cause(context, inputs, 1,
+                                                      &unit_diagnostic, &cause);
     if (registered != NL_CHECK_OK) {
-        result = render_check_failure(source, &unit_diagnostic.diagnostic);
+        result =
+            render_check_failure(source, &unit_diagnostic.diagnostic, cause);
         goto cleanup;
     }
 
@@ -6626,7 +6632,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     const NLCheckStatus checked = nl_semantic_check_expression(
         context, entry_tree, &entry, &check_diagnostic);
     if (checked != NL_CHECK_OK) {
-        result = render_check_failure(entry_source, &check_diagnostic);
+        result = render_check_failure(entry_source, &check_diagnostic,
+                                      (NLSourceSpan){0});
         goto cleanup;
     }
 
