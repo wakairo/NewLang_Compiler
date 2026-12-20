@@ -56,6 +56,53 @@ def verify_val(compiler, host, sanitizer, root, name, source, expected):
                        0 if fails else expected, "uint8_t", 41, fails)
 
 
+def scoped_ref_and_if_cases(scalar):
+    for name, read in (
+        ("read-block", "read({ current })"),
+        ("read-block-projection", "read({ ref_from_ptr(read, p, stable) })"),
+        ("read-bound-block", "let selected = { current }; read(selected)"),
+        ("read-shadowed-block",
+         "let selected = { let current = ref_from_ptr(read, p, stable); "
+         "{ current } }; read(selected)"),
+    ):
+        yield name, CHANGE(scalar, "read(current)", read)
+
+    helper, entry = scalar.split("\n\nfn main()", 1)
+    trial_start = helper.index("    match ")
+    trial = helper[trial_start:helper.rindex("\n}")]
+    nested_trial = "\n" + "\n".join("    " + line for line in trial.splitlines()) + "\n    "
+    for arm in ("true", "false"):
+        for mode, expression in (("call", " stage_contrast() "),
+                                 ("trial", nested_trial)):
+            yes, no = (expression, " u8(9) ") if arm == "true" else (" u8(9) ", expression)
+            selected = f"if ({arm}) {{{yes}}} else {{{no}}}"
+            if mode == "call":
+                source = CHANGE(scalar, "let observed = stage_contrast();",
+                                f"let observed = {selected};")
+            else:
+                source = helper[:trial_start] + f"    {selected}\n}}\n\nfn main()" + entry
+            yield f"if-{mode}-{arm}", source
+
+
+def same_nominal_scoped_refs(before):
+    source = CHANGE(before, "struct RouteDraft { route: u8, qos: u8 }\n", "")
+    source = source.replace("RouteDraft", "ChannelDraft")
+    source = CHANGE(source, "{ channel: u8 }", "{ channel: u8, qos: u8 }")
+    source = CHANGE(source, "channel: request@channel }, stable",
+                    "channel: request@channel, qos: u8(7) }, stable")
+    source = CHANGE(source, "route: request@route", "channel: request@route")
+    source = CHANGE(source, "route: rt@route", "route: rt@channel")
+    source = CHANGE(source, "ref_from_ptr(read, first_ptr, stable);\n"
+                    "                        read(current)",
+                    "ref_from_ptr(read, first_ptr, stable);\n"
+                    "                        read({ current })")
+    return CHANGE(source, "ref_from_ptr(read, second_ptr, stable);\n"
+                  "                        read(current)",
+                  "ref_from_ptr(read, second_ptr, stable);\n"
+                  "                        let selected = { current };\n"
+                  "                        read(selected)")
+
+
 def main(compiler, host, sanitizer):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     for name, digest in FROZEN.items():
@@ -83,6 +130,16 @@ withdrawn: A freed
                         probe, ("-DV2379_CHANGED",), trace + withdrawal)
 
         scalar = (HERE.parent / "p2383" / "one_scalar.nl").read_text()
+        for name, source in scoped_ref_and_if_cases(scalar):
+            verify_val(compiler, host, sanitizer, root, name, source, 41)
+
+        before = (HERE / "before.nl").read_text()
+        same_nominal = same_nominal_scoped_refs(before)
+        same_nominal_path = root / "same-nominal-scoped-refs.nl"
+        same_nominal_path.write_text(same_nominal)
+        observed_native(compiler, host, sanitizer, root / "same-nominal-scoped-refs",
+                        same_nominal_path, probe, (), trace)
+
         tail = "            actual@value\n"
         helper = scalar[:scalar.index("fn main()")].replace(
             "stage_contrast()", "stage_contrast(input: u8)").replace("value: u8(41)",
@@ -105,8 +162,7 @@ withdrawn: A freed
                               f"fn main() -> unit {{ verify({args}); }}\n")
             observed_native(compiler, host, sanitizer, root / label, source,
                             HERE / "repeated_probe.c",
-                            (f"-DATTEMPTS={count}", f"-DFAIL_ATTEMPT={failed}",
-                             "-fno-builtin-malloc", "-fno-builtin-free"), b"")
+                            (f"-DATTEMPTS={count}", f"-DFAIL_ATTEMPT={failed}"), b"")
 
         for name, expression, prefix, expected in (
             ("typed-division", "actual@value / u8(2)", "", 20),
@@ -133,7 +189,6 @@ deallocate(allocation, full_raw);
             let copied = expired;""")
         verify_val(compiler, host, sanitizer, root, "expired-pointer-copy", expired, 41)
 
-        before = (HERE / "before.nl").read_text()
         for name, source, diagnostic in (
             ("wrong-origin", CHANGE(before, "deallocate(allocation, second_raw);",
                                     "deallocate(first_allocation, second_raw);"),
@@ -143,6 +198,12 @@ deallocate(allocation, full_raw);
             ("wrong-nominal", CHANGE(before, "inspect_drafts(ch, rt)",
                                      "inspect_drafts(rt, ch)"), "P3-TYPE-MISMATCH"),
             ("scope-escape", CHANGE(scalar, "read(current)", "current"), "P8-EXIT-DEPENDENCY"),
+            ("block-scope-escape", CHANGE(scalar, "read(current)", "{ current }"),
+             "P8-EXIT-DEPENDENCY"),
+            ("same-type-wrong-domain",
+             CHANGE(same_nominal, "ref_from_ptr(read, first_ptr, stable)",
+                    "ref_from_ptr(read, second_ptr, stable)"),
+             "ALLOCATED-DOMAIN-MISMATCH"),
             ("out-of-range", CHANGE(scalar, tail, "            u8(usize(255) + usize(1))\n"),
              "NUMERIC-CONVERSION-RANGE"),
         ):

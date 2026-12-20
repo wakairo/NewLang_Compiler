@@ -16,7 +16,6 @@ typedef struct {
 
 typedef struct {
     NLSymbolId visible[NL_SEMANTIC_MAX_ENTRIES];
-    bool grant_ref[NL_SEMANTIC_MAX_ENTRIES];
     size_t visible_count;
     CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
     size_t count, entry_function;
@@ -34,6 +33,7 @@ typedef struct CopyCallLoan {
     const NLCheckedNodeView *node;
     const struct CopyCallLoan *outer;
     NLReferenceFacts payload;
+    NLDomainId grant_domain;
     bool array_read_loan;
 } CopyCallLoan;
 
@@ -56,28 +56,15 @@ static size_t copy_call_exits(const CopyCallFrame *frame)
 
 static void copy_call_remember(CopyCallPlan *plan, NLSymbolId symbol)
 {
-    plan->grant_ref[plan->visible_count] = false;
     plan->visible[plan->visible_count++] = symbol;
 }
 
-static bool copy_grant_reference(const CopyCallPlan *plan,
-                                 const CopyCallFrame *frame,
-                                 const NLCheckedNodeView *ref)
+static bool copy_call_ref_type(const NLSemanticContext *c, NLTypeId type,
+                               NLSemanticTypeView *ref)
 {
-    if (!frame->allocated || !ref)
-        return false;
-    if (ref->kind == NL_CHECKED_REF_FROM_PTR)
-        return true;
-    if (ref->kind != NL_CHECKED_IDENTIFIER)
-        return false;
-    size_t last = plan->visible_count;
-    for (; frame && frame->allocated; frame = frame->outer) {
-        for (size_t i = frame->first_local; i < last; ++i)
-            if (plan->visible[i] == ref->symbol)
-                return plan->grant_ref[i];
-        last = frame->first_local;
-    }
-    return false;
+    return nl_semantic_type_view(c, type, ref) && ref->kind == NL_TYPE_REF &&
+           !ref->is_exclusive &&
+           (ref->access == NL_ACCESS_READ || ref->access == NL_ACCESS_WRITE);
 }
 
 static bool copy_call_context(const NLSemanticContext *c)
@@ -133,6 +120,37 @@ static bool copy_grant_package(const NLSemanticContext *c,
     return node->result_count == 1 && node->results[0].type == node->type &&
            nl_semantic_value_view(c, node->results[0].value, value) &&
            value->type == node->type;
+}
+
+/* A lexical block may carry the same checked reference in its result. Its
+ * incarnation is the one at the use. The final world can already have
+ * destroyed that root and cleared its governing domain. */
+static NLDomainId copy_grant_ref_domain(const CopyCallFrame *frame,
+                                        const NLCheckedNodeView *node)
+{
+    const NLSemanticContext *c = frame->fragment->context;
+    NLSemanticTypeView type;
+    NLSemanticValueView value;
+    if (!frame->allocated || !node ||
+        !copy_call_ref_type(c, node->type, &type) ||
+        !nl_allocated_copy_type(c, type.target) ||
+        !copy_grant_package(c, node, &value) || value.reference_count)
+        return 0;
+    const NLReferenceFacts ref = value.reference;
+    NLSemanticPlaceView root;
+    if (!ref.scope || !ref.incarnation || ref.occurrence_dependency ||
+        ref.provenance != NL_PROVENANCE_VALID || !ref.readable ||
+        ref.writable != (type.access == NL_ACCESS_WRITE) ||
+        !nl_semantic_place_view(c, ref.place, &root) ||
+        root.type != type.target || !root.independent_root ||
+        root.implicit_local)
+        return 0;
+    for (const CopyCallLoan *loan = frame->loan; loan; loan = loan->outer)
+        if (loan->grant_domain && loan->node->loan.scope == ref.scope &&
+            (!root.live || root.incarnation != ref.incarnation ||
+             root.governing_domain == loan->grant_domain))
+            return loan->grant_domain;
+    return 0;
 }
 
 /* A checked pointer to an explicit typed root carries the grant handle.
@@ -345,7 +363,7 @@ static bool copy_call_value(const CopyCallPlan *plan,
          copy_grant_handle(f->context, node->type) ||
          copy_grant_pointer(f, node) ||
          node->type == nl_semantic_domain_type(f->context) ||
-         copy_grant_reference(plan, frame, node)))
+         copy_grant_ref_domain(frame, node)))
         return copy_grant_package(f->context, node, &view);
     if (node->type == plan->unit && !node->result_count)
         return !node->results[0].value;
@@ -394,13 +412,6 @@ static bool copy_call_same_result(NLCheckedResult a, NLCheckedResult b)
 
 static bool copy_call_expression(CopyCallPlan *, CopyCallFrame *,
                                  NLCheckedNodeId, size_t);
-static bool copy_call_ref_type(const NLSemanticContext *c, NLTypeId type,
-                               NLSemanticTypeView *ref)
-{
-    return nl_semantic_type_view(c, type, ref) && ref->kind == NL_TYPE_REF &&
-           !ref->is_exclusive &&
-           (ref->access == NL_ACCESS_READ || ref->access == NL_ACCESS_WRITE);
-}
 
 static bool copy_call_reference(const CopyCallPlan *, const CopyCallFrame *,
                                 const NLCheckedNodeView *,
@@ -661,14 +672,9 @@ static bool copy_call_binding(CopyCallPlan *plan, const CopyCallFrame *frame,
         if (item->argument_count != 1 || !receiver || receiver->next_argument ||
             receiver->symbol != item->symbol)
             return false;
-        if (init->result_count == 1) {
-            const bool ref = copy_grant_reference(plan, frame, init);
-            if (!copy_call_receive(plan, frame, receiver, init->type,
-                                   init->results[0].value))
-                return false;
-            plan->grant_ref[plan->visible_count - 1] = ref;
-            return true;
-        }
+        if (init->result_count == 1)
+            return copy_call_receive(plan, frame, receiver, init->type,
+                                     init->results[0].value);
         /* CHECK gives a zero-result unit expression its unit package when
          * binding it. The receiver still identifies the exact lexical slot. */
         if (!plan->world_sealed || init->type != plan->unit ||
@@ -799,7 +805,7 @@ static bool copy_call_item_input(CopyCallPlan *plan, CopyCallFrame *frame,
     NLSemanticTypeView type;
     if (item->kind == NL_CHECKED_BINDING &&
         copy_call_ref_type(frame->fragment->context, value->type, &type)) {
-        if (copy_grant_reference(plan, frame, value))
+        if (copy_grant_ref_domain(frame, value))
             return copy_call_expression(plan, frame, item->initializer, depth);
         if (value->kind == NL_CHECKED_SPAN_ELEMENT)
             return copy_call_span_operation(plan, frame, item->initializer,
@@ -1097,7 +1103,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             copy_grant_bundle(c, actual->type) ||
             actual->type == nl_semantic_domain_type(c) ||
             copy_grant_pointer(f, actual) ||
-            copy_grant_reference(plan, frame, actual) ||
+            copy_grant_ref_domain(frame, actual) ||
             nl_ordinary_integer_pointer_type(c, actual->type, &pointer))
             return false;
         const bool materialized_unit = actual->type == plan->unit &&
@@ -2267,19 +2273,26 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                                   const NLCheckedNodeView *node)
 {
     const NLSemanticContext *c = frame->fragment->context;
-    if (!frame->allocated || !(copy_grant_handle(c, node->type) ||
-                               copy_grant_pointer(frame->fragment, node) ||
-                               copy_grant_bundle(c, node->type) ||
-                               node->type == nl_semantic_domain_type(c) ||
-                               copy_grant_reference(plan, frame, node)))
+    const bool reference = copy_grant_ref_domain(frame, node) != 0;
+    if (!frame->allocated ||
+        !(copy_grant_handle(c, node->type) ||
+          copy_grant_pointer(frame->fragment, node) ||
+          copy_grant_bundle(c, node->type) ||
+          node->type == nl_semantic_domain_type(c) || reference))
         return false;
     const NLCheckedFragment *owner =
         copy_call_visible(plan, frame, node->symbol);
     NLSemanticBindingView actual, declared;
-    return owner && nl_semantic_binding_view(c, node->symbol, &actual) &&
-           nl_semantic_binding_view(owner->context, node->symbol, &declared) &&
-           actual.type == node->type && declared.type == actual.type &&
-           declared.place == actual.place && actual.value == declared.value;
+    if (!owner || !nl_semantic_binding_view(c, node->symbol, &actual) ||
+        !nl_semantic_binding_view(owner->context, node->symbol, &declared) ||
+        actual.type != node->type || declared.type != actual.type ||
+        declared.place != actual.place || actual.value != declared.value)
+        return false;
+    NLSemanticValueView bound, used;
+    return !reference || (node->value_use == NL_VALUE_COPIED &&
+                          nl_semantic_value_view(c, actual.value, &bound) &&
+                          copy_grant_package(c, node, &used) &&
+                          copy_call_reference_copy(bound, used));
 }
 
 static bool copy_grant_domain_loan(const NLCheckedFragment *f,
@@ -2297,17 +2310,23 @@ static bool copy_call_grant_loan(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedLoanPlan *loan = &node->loan;
     const NLCheckedNodeView *body = nl_checked_node_view(f, node->initializer);
+    NLSemanticBindingView source;
+    NLSemanticValueView domain;
     NLSemanticScopeView scope;
     if (!frame->allocated || loan->access != NL_ACCESS_READ ||
         !loan->body_nonescape_proved || !loan->normal_result_forwarded ||
         !copy_call_visible(plan, frame, loan->source) ||
+        !nl_semantic_binding_view(f->context, loan->source, &source) ||
+        !nl_semantic_value_view(f->context, source.value, &domain) ||
+        domain.type != nl_semantic_domain_type(f->context) || !domain.domain ||
         !nl_semantic_scope_view(f->context, loan->scope, &scope) ||
         scope.active || !body || body->kind != NL_CHECKED_BLOCK ||
         body->terminates || body->type != node->type ||
         body->result_count != node->result_count ||
         !copy_call_same_result(body->results[0], node->results[0]))
         return false;
-    CopyCallLoan active = {.node = node, .outer = frame->loan};
+    CopyCallLoan active = {
+        .node = node, .outer = frame->loan, .grant_domain = domain.domain};
     frame->loan = &active;
     const bool valid = copy_call_nested_block(plan, frame, body, depth);
     frame->loan = active.outer;
@@ -2362,13 +2381,28 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_REF_FROM_PTR: {
         const bool ending = node->kind == NL_CHECKED_DESTROY;
-        return node->argument_count == 2 && left < a->next_argument &&
-               a->next_argument != id && b && !b->next_argument &&
-               copy_grant_witness(frame, b, ending) &&
-               copy_grant_pointer(f, a) && from.kind == NL_TYPE_PTR &&
-               to.kind == (ending ? NL_TYPE_SLOT : NL_TYPE_REF) &&
-               from.target == to.target &&
-               nl_allocated_copy_type(c, from.target);
+        if (node->argument_count != 2 || left >= a->next_argument ||
+            a->next_argument == id || !b || b->next_argument ||
+            !copy_grant_witness(frame, b, ending) ||
+            !copy_grant_pointer(f, a) || from.kind != NL_TYPE_PTR ||
+            to.kind != (ending ? NL_TYPE_SLOT : NL_TYPE_REF) ||
+            from.target != to.target || !nl_allocated_copy_type(c, from.target))
+            return false;
+        if (ending)
+            return true;
+        const NLDomainId domain = copy_grant_ref_domain(frame, node);
+        NLSemanticValueView pointer, witness, reference;
+        return domain && node->has_reference_result &&
+               node->lifetime_domain == domain &&
+               copy_grant_package(c, a, &pointer) &&
+               copy_grant_package(c, b, &witness) &&
+               copy_grant_package(c, node, &reference) &&
+               node->lifetime_place == pointer.reference.place &&
+               node->lifetime_incarnation == pointer.reference.incarnation &&
+               reference.reference.place == pointer.reference.place &&
+               reference.reference.incarnation ==
+                   pointer.reference.incarnation &&
+               reference.reference.scope == witness.reference.scope;
     }
     case NL_CHECKED_INITIALIZE: {
         const NLCheckedNodeView *stable =
@@ -2493,14 +2527,14 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_PTR_FROM_REF:
         return copy_call_pointer_from_ref(plan, frame, node);
     case NL_CHECKED_LINK_READ:
-        if (copy_grant_reference(plan, frame,
-                                 nl_checked_node_view(f, node->first_argument)))
+        if (copy_grant_ref_domain(
+                frame, nl_checked_node_view(f, node->first_argument)))
             return copy_call_grant_operation(plan, frame, id, depth);
         return copy_call_read(plan, frame, node, depth);
     case NL_CHECKED_REPLACE:
     case NL_CHECKED_STORE:
-        if (copy_grant_reference(plan, frame,
-                                 nl_checked_node_view(f, node->first_argument)))
+        if (copy_grant_ref_domain(
+                frame, nl_checked_node_view(f, node->first_argument)))
             return copy_call_grant_operation(plan, frame, id, depth);
         return copy_call_change(plan, frame, id, depth);
     case NL_CHECKED_DOMAIN_CREATE:
@@ -2671,10 +2705,16 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
                                 NLTypeId type)
 {
     if (nl_ordinary_copy_product_type(c, type) ||
-        nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type) ||
-        copy_grant_bundle(c, type))
+        nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type))
         return fprintf(stream, "nl_type_%zu", type) >= 0;
+    if (copy_grant_bundle(c, type))
+        return fputs("nl_grant_bundle", stream) >= 0;
     NLSemanticTypeView pointer;
+    if (copy_call_ref_type(c, type, &pointer))
+        return (pointer.access == NL_ACCESS_WRITE ||
+                fputs("const ", stream) >= 0) &&
+               copy_call_emit_type(stream, c, pointer.target) &&
+               fputs(" *", stream) >= 0;
     if (nl_ordinary_integer_pointer_type(c, type, &pointer)) {
         const NLIntegerType *target = copy_call_integer_type(c, pointer.target);
         return target && fprintf(stream, "const %s *", target->c_type) >= 0;
@@ -2716,12 +2756,8 @@ static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
                                        NLTypeId type, bool writable)
 {
     NLSemanticTypeView ref;
-    if (copy_call_ref_type(c, type, &ref))
-        return (ref.access == NL_ACCESS_WRITE ||
-                fputs("const ", stream) >= 0) &&
-               copy_call_emit_type(stream, c, ref.target) &&
-               fputs(" *const", stream) >= 0;
-    if (nl_ordinary_integer_pointer_type(c, type, &ref))
+    if (copy_call_ref_type(c, type, &ref) ||
+        nl_ordinary_integer_pointer_type(c, type, &ref))
         return copy_call_emit_type(stream, c, type) &&
                fputs("const", stream) >= 0;
     if (copy_grant_handle(c, type))
@@ -2778,9 +2814,9 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
                                    const NLCheckedNodeView *item, size_t depth)
 {
     const NLCheckedNodeView *init = nl_checked_node_view(f, item->initializer);
-    if (!v0_indent(stream, depth) ||
-        fprintf(stream, "const nl_type_%zu nl_pattern_%zu = ", init->type, id) <
-            0 ||
+    if (!v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
+        !copy_call_emit_type(stream, f->context, init->type) ||
+        fprintf(stream, " nl_pattern_%zu = ", id) < 0 ||
         !copy_call_emit_value(stream, f, item->initializer, depth) ||
         fputs(";\n", stream) < 0)
         return false;
@@ -3353,26 +3389,16 @@ static bool copy_call_emit_array(FILE *stream, const NLCheckedFragment *f,
     return fputs(" } };\n", stream) >= 0;
 }
 
-static bool copy_call_emit_span(FILE *, const NLCheckedFragment *,
-                                NLCheckedNodeId, size_t, const CopyCallPlan *);
-
 static bool copy_call_emit_change(FILE *stream, const NLCheckedFragment *f,
                                   NLCheckedNodeId id, size_t depth,
                                   const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    const NLCheckedNodeView *ref =
-        nl_checked_node_view(f, node->first_argument);
-    const NLCheckedNodeId incoming = ref->next_argument;
+    const NLCheckedNodeId ref = node->first_argument;
+    const NLCheckedNodeId incoming =
+        nl_checked_node_view(f, ref)->next_argument;
     const NLTypeId type = nl_checked_node_view(f, incoming)->type;
-    const bool element = ref->kind == NL_CHECKED_SPAN_ELEMENT;
-    const bool projected = ref->kind == NL_CHECKED_REF_FROM_PTR;
-    const char *origin = element ? "span" : projected ? "grant_ref" : "local";
-    const size_t target =
-        element || projected ? node->first_argument : ref->symbol;
-    return (!element || copy_call_emit_span(stream, f, target, depth, plan)) &&
-           (!projected ||
-            copy_call_emit_expression(stream, f, target, depth, plan)) &&
+    return copy_call_emit_expression(stream, f, ref, depth, plan) &&
            copy_call_emit_expression(stream, f, incoming, depth, plan) &&
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, type) &&
@@ -3382,11 +3408,12 @@ static bool copy_call_emit_change(FILE *stream, const NLCheckedFragment *f,
            (node->kind == NL_CHECKED_STORE ||
             (v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
              copy_call_emit_type(stream, f->context, type) &&
-             fprintf(stream, " nl_replace_old_%zu = *nl_%s_%zu;\n", id, origin,
-                     target) >= 0)) &&
-           v0_indent(stream, depth) &&
-           fprintf(stream, "*nl_%s_%zu = nl_incoming_%zu;\n", origin, target,
-                   id) >= 0;
+             fprintf(stream, " nl_replace_old_%zu = *", id) >= 0 &&
+             copy_call_emit_value(stream, f, ref, depth) &&
+             fputs(";\n", stream) >= 0)) &&
+           v0_indent(stream, depth) && fputc('*', stream) != EOF &&
+           copy_call_emit_value(stream, f, ref, depth) &&
+           fprintf(stream, " = nl_incoming_%zu;\n", id) >= 0;
 }
 
 static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
@@ -3470,8 +3497,8 @@ static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
             ") == %zu && _Alignof(max_align_t) >= %zu, \"grant layout\");\n",
             trial->allocation_alignment, trial->allocation_alignment) < 0 ||
         !v0_indent(stream, depth) ||
-        fprintf(stream, "nl_grant_box nl_grant_%zu = {malloc(sizeof(", id) <
-            0 ||
+        fprintf(stream, "nl_grant_box nl_grant_%zu = {nl_allocate_one(sizeof(",
+                id) < 0 ||
         !copy_call_emit_type(stream, c, type) || fputs("))};\n", stream) < 0 ||
         !v0_indent(stream, depth) ||
         fprintf(stream, "if (!nl_grant_%zu.address) {\n", id) < 0)
@@ -3484,11 +3511,12 @@ static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
         if (i) {
             const NLTypeId bundle =
                 arm->context->bindings[root->symbol - 1].view.type;
-            if (!v0_indent(stream, inside) ||
+            if (!v0_indent(stream, inside) || fputs("const ", stream) < 0 ||
+                !copy_call_emit_type(stream, arm->context, bundle) ||
                 fprintf(stream,
-                        "const nl_type_%zu nl_local_%zu = {&nl_grant_%zu, "
+                        " nl_local_%zu = {&nl_grant_%zu, "
                         "&nl_grant_%zu};\n",
-                        bundle, root->symbol, id, id) < 0 ||
+                        root->symbol, id, id) < 0 ||
                 !v0_indent(stream, inside) ||
                 fprintf(stream, "(void)nl_local_%zu;\n", root->symbol) < 0)
                 return false;
@@ -3543,7 +3571,7 @@ static bool copy_call_emit_grant_operation(FILE *stream,
         !v0_indent(stream, depth))
         return false;
     if (node->kind == NL_CHECKED_DEALLOCATE)
-        return fputs("free(", stream) >= 0 &&
+        return fputs("nl_release_one(", stream) >= 0 &&
                copy_call_emit_value(stream, f, left, depth) &&
                fputs("->address);\n", stream) >= 0 &&
                v0_indent(stream, depth) &&
@@ -3639,28 +3667,14 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
         kind == NL_CHECKED_DESTROY || kind == NL_CHECKED_REF_FROM_PTR ||
         kind == NL_CHECKED_DEALLOCATE)
         return copy_call_emit_grant_operation(stream, f, id, depth, plan);
-    if (kind == NL_CHECKED_LINK_READ) {
-        const NLCheckedNodeView *ref =
-            nl_checked_node_view(f, node->first_argument);
-        if (ref->kind == NL_CHECKED_REF_FROM_PTR)
-            return copy_call_emit_expression(stream, f, node->first_argument,
-                                             depth, plan) &&
-                   v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
-                   copy_call_emit_type(stream, f->context, node->type) &&
-                   fprintf(stream, " nl_read_%zu = *nl_grant_ref_%zu;\n", id,
-                           node->first_argument) >= 0;
-        if (ref->kind == NL_CHECKED_SPAN_ELEMENT)
-            return copy_call_emit_span(stream, f, node->first_argument, depth,
-                                       plan) &&
-                   v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
-                   copy_call_emit_type(stream, f->context, node->type) &&
-                   fprintf(stream, " nl_read_%zu = *nl_span_%zu;\n", id,
-                           node->first_argument) >= 0;
-        return v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
+    if (kind == NL_CHECKED_LINK_READ)
+        return copy_call_emit_expression(stream, f, node->first_argument, depth,
+                                         plan) &&
+               v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
                copy_call_emit_type(stream, f->context, node->type) &&
-               fprintf(stream, " nl_read_%zu = *nl_local_%zu;\n", id,
-                       ref->symbol) >= 0;
-    }
+               fprintf(stream, " nl_read_%zu = *", id) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               fputs(";\n", stream) >= 0;
     if (kind == NL_CHECKED_REPLACE || kind == NL_CHECKED_STORE)
         return copy_call_emit_change(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_IF)
@@ -3819,19 +3833,18 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
          (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
         return false;
-    if (plan->uses_grants) {
-        const NLSemanticContext *c = nl_checked_context(plan->entry);
-        if (fputs("typedef struct { void *address; } nl_grant_box;\n", stream) <
-            0)
-            return false;
-        for (NLTypeId i = 1; i <= c->type_count; ++i)
-            if (copy_grant_bundle(c, i) &&
-                fprintf(
-                    stream,
-                    "typedef struct { nl_grant_box *f0, *f1; } nl_type_%zu;\n",
-                    i) < 0)
-                return false;
-    }
+    /* OneBacking is private to the checked success arm. Every such carrier
+     * uses two handles into its own box, even when its type was created in a
+     * fork of the entry world. */
+    if (plan->uses_grants &&
+        fputs("typedef struct { void *address; } nl_grant_box;\n"
+              "typedef struct { nl_grant_box *f0, *f1; } nl_grant_bundle;\n"
+              "/* Preserve actual allocator outcomes through host "
+              "optimization. */\n"
+              "static void *(*volatile nl_allocate_one)(size_t) = malloc;\n"
+              "static void (*volatile nl_release_one)(void *) = free;\n",
+              stream) < 0)
+        return false;
     if (plan->uses_product) {
         const NLSemanticContext *c =
             plan->functions[plan->count - 1].body->context;
