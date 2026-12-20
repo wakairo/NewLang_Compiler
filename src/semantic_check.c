@@ -146,6 +146,7 @@ typedef struct Check {
     bool has_arm_floor, in_match_arm;
     bool allocation_some_path; /* nearest trial outcome, not ancestor success */
     bool closure_probe; /* isolated #244 certificate integration, never CLI */
+    bool copy_grant;    /* Ordinary Copy trial, independent of success. */
     size_t allocation_depth; /* one-link gate two; certified profile five */
     size_t allocation_sites;
     size_t *allocation_budget; /* borrowed counter, active body walk only */
@@ -1046,6 +1047,19 @@ static NLValueId new_value(Check *check, NLSemanticValueView value,
     return id;
 }
 
+/* The unique unit needs a package at a storage boundary even when the
+ * expression itself produced no result. Never materialize a terminating edge.
+ */
+static NLValueId storage_operand(Check *check, NLCheckedNodeId id,
+                                 NLTypeId target)
+{
+    const NLCheckedNodeView *n = view(check, id);
+    if (target == nl_semantic_unit_type(check->context) && n->type == target &&
+        !n->terminates && !n->result_count)
+        return new_value(check, (NLSemanticValueView){.type = target}, n->span);
+    return one_result(check, id);
+}
+
 static void end_temporary(Check *check, NLValueId value)
 {
     nl_sem_end_value(check->context, value);
@@ -1402,7 +1416,11 @@ static bool primitive(Check *check, NLCheckedNodeId call,
         operation.reference_result = ptr.reference;
     } else if (kind == NL_CHECKED_INITIALIZE) {
         const NLValueId slot = one_result(check, args[0]);
-        const NLValueId incoming = one_result(check, args[1]);
+        const NLValueId incoming = storage_operand(
+            check, args[1],
+            check->copy_grant && slot
+                ? c->types[c->values[slot - 1].type - 1].view.target
+                : 0);
         const NLValueId stable = one_result(check, args[2]);
         if (slot == 0 || incoming == 0 || stable == 0) {
             return false;
@@ -1606,7 +1624,11 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                 return false;
             }
         }
-        const NLValueId second = one_result(check, args[1]);
+        const NLValueId second = storage_operand(
+            check, args[1],
+            check->copy_grant && first && kind != NL_CHECKED_SWAP
+                ? c->types[c->values[first - 1].type - 1].view.target
+                : 0);
         if (first && second && kind != NL_CHECKED_SWAP &&
             c->values[first - 1].reference_count)
             return retained_array_change(check, call, operation, args, first,
@@ -2986,6 +3008,10 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
      * Their operands have already been evaluated in this world. */
     const NLSyntaxView *operand =
         nl_syntax_node_view(call->data.call.arguments);
+    if (check->copy_grant &&
+        nl_byte_u8_conversion_pair(source_kind, target->kind))
+        return local_conversion_result(check, call->span, arg, target->kind,
+                                       true);
     if (!source && operand->kind == NL_SYNTAX_EXPR_NAME &&
         nl_scalar_conversion_pair(source_kind, target->kind)) {
         const bool octet =
@@ -3014,6 +3040,7 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
      * value operation. Its range still has to be proved below. Descriptor
      * selectors retain their separate current-formal contract. */
     const bool ordinary = local_scalar_function(check) || ordinary_widening ||
+                          check->copy_grant ||
                           (octet_quantity && ordinary_loop_entry(check->loop));
     const bool descriptor =
         !ordinary && narrow_quantity && descriptor_selector_invocation(check);
@@ -3684,6 +3711,19 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         if ((integer || to_byte || to_address || to_coordinate) &&
             !unshadowed_call_name(check, syntax->data.call.callee))
             return 0;
+        if (to_byte && check->copy_grant) {
+            if (syntax->data.call.argument_count != 1) {
+                fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
+                     "P3-ARITY", "byte conversion requires one operand");
+                return 0;
+            }
+            const NLCheckedNodeId arg =
+                expression(check, syntax->data.call.arguments);
+            if (!arg || check->terminated)
+                return arg;
+            return local_conversion_result(check, syntax->span, arg,
+                                           NL_TYPE_BYTE, true);
+        }
         if (to_byte && local_address_context(check))
             return local_byte_conversion(check, syntax, false);
         if (to_byte && local_octet_context(check))
@@ -5964,15 +6004,8 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
             return 0;
         const size_t index = indices[n];
         const NLTypeId member = c->types[type - 1].field_types[index];
-        const NLTypeId unit = nl_semantic_unit_type(c);
-        const NLCheckedNodeView *initializer = view(check, init);
-        const bool stored_unit =
-            ordinary && member == unit && initializer->type == unit &&
-            !initializer->terminates && initializer->result_count == 0;
         const NLValueId value =
-            stored_unit ? new_value(check, (NLSemanticValueView){.type = unit},
-                                    initializer->span)
-                        : one_result(check, init);
+            storage_operand(check, init, ordinary ? member : 0);
         if (value == 0)
             return 0;
         if (c->values[value - 1].type !=
@@ -12864,6 +12897,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         branch.context = NULL;
         branch.artifact = NULL;
         branch.allocated_slice = check->allocated_slice || i == 1;
+        branch.copy_grant = nl_allocated_copy_type(c, h);
         branch.allocation_depth = check->allocation_depth + 1;
         branch.allocation_some_path = i == 1;
         branch.in_match_arm = true;

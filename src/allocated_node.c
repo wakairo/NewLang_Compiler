@@ -89,7 +89,8 @@ NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *c, NLTypeId h)
     if (!nl_recursive_local_type(c, h)) {
         /* These core scalars get the same target layout used in ordinary
          * product members. Publish it in this private world for slot checks. */
-        if (view.kind == NL_TYPE_USIZE || view.kind == NL_TYPE_BOOL) {
+        if (view.kind == NL_TYPE_USIZE || view.kind == NL_TYPE_BOOL ||
+            view.kind == NL_TYPE_UNIT) {
             NLNominalLayout layout;
             if (!nl_nominal_layout(c, &h, 1, &layout))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;

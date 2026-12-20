@@ -2,6 +2,8 @@
 #define NL_C17_GRANT_INTERNAL_H
 #include "allocated_node_internal.h"
 #include "fixed_field_internal.h"
+#include "integer_guard_internal.h"
+#include "numeric_conversion_internal.h"
 #include <stdarg.h>
 
 /* Private CLI consumer of the just-checked allocation tree. Bindings carry
@@ -165,6 +167,19 @@ static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
     return true;
 }
 
+/* A normally completed unit block has no C temporary. Its effects have
+ * already run, so store the canonical octet at the same typed boundary. */
+static bool grant_assignment(GrantEmitter *e, const NLCheckedFragment *f,
+                             NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *n = nl_checked_node_view(f, id);
+    if (!n || n->terminates)
+        return false;
+    if (!n->result_count && n->type == nl_semantic_unit_type(f->context))
+        return grant_put(e, "=0");
+    return grant_put(e, "=t%zu", id);
+}
+
 static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
                        NLCheckedNodeId id)
 {
@@ -249,6 +264,17 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         if (!grant_node(e, f, arg) || !grant_node(e, f, second))
             return false;
         break;
+    case NL_CHECKED_NUMERIC_CONVERSION: {
+        NLSemanticTypeView from, to;
+        if (!a || arg >= id || n->argument_count != 1 || second ||
+            !nl_semantic_type_view(c, a->type, &from) ||
+            !nl_semantic_type_view(c, n->type, &to) ||
+            (!nl_byte_u8_conversion_pair(from.kind, to.kind) &&
+             nl_integer_conversion_validate(f, id, f) != NL_CHECK_OK) ||
+            !grant_node(e, f, arg))
+            return false;
+        break;
+    }
     case NL_CHECKED_LINK_READ:
     case NL_CHECKED_REF_FROM_PTR:
     case NL_CHECKED_DESTROY:
@@ -270,7 +296,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         return b &&
                grant_access(e, c, a, arg, b->type, NL_TYPE_REF,
                             NL_ACCESS_WRITE) &&
-               grant_put(e, "=t%zu;\n", second);
+               grant_assignment(e, f, second) && grant_put(e, ";\n");
     if (!grant_type(e, c, n->type) || !grant_put(e, " t%zu=", id))
         return false;
     bool ok = false;
@@ -278,6 +304,11 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
     case NL_CHECKED_UNIT:
     case NL_CHECKED_DOMAIN_CREATE:
         ok = grant_put(e, "0");
+        break;
+    case NL_CHECKED_NUMERIC_CONVERSION:
+        /* CHECK proves representability. Convert the evaluated operand once. */
+        ok = grant_put(e, "(") && grant_type(e, c, n->type) &&
+             grant_put(e, ")t%zu", arg);
         break;
     case NL_CHECKED_IDENTIFIER:
         ok = grant_put(e, "b%zu", n->symbol);
@@ -323,7 +354,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         ok =
             b && grant_put(e, "t%zu; ", arg) &&
             grant_access(e, c, a, arg, b->type, NL_TYPE_SLOT, NL_ACCESS_READ) &&
-            grant_put(e, "=t%zu", second);
+            grant_assignment(e, f, second);
         break;
     case NL_CHECKED_LINK_READ:
     case NL_CHECKED_REPLACE:
@@ -332,7 +363,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
             ok = b && b->type == n->type && grant_put(e, "; ") &&
                  grant_access(e, c, a, arg, n->type, NL_TYPE_REF,
                               NL_ACCESS_WRITE) &&
-                 grant_put(e, "=t%zu", second);
+                 grant_assignment(e, f, second);
         break;
     default:
         return false;

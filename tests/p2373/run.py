@@ -31,7 +31,42 @@ def mixed_origins():
             .replace("observed2@amount == u8(47)", "observed2 == u16(513)"))
 
 
+def converted(u16, target, first, second):
+    source = (u16.replace("<u16>", f"<{target}>")
+              .replace("let life =", "let octet = u8(129);\n            let life =")
+              .replace("empty, u16(257)", f"empty, {first}")
+              .replace("actual, u16(513)", f"actual, {second}"))
+    if target == "byte":
+        return (source.replace("assert(old == u16(257));", """let initial = u8(old);
+            let current = u8(observed);
+            let again = u8(direct);
+            assert(initial == u8(129));""")
+                .replace("observed == u16(513)", "current == u8(251)")
+                .replace("direct == observed", "again == current"))
+    return source.replace("u16(257)", f"{target}(129)").replace("u16(513)", f"{target}(251)")
+
+
+def conversions(u16):
+    byte = converted(u16, "byte", "byte(octet)", "byte(u8(251))")
+    yield "byte", byte, "uint8_t", 251
+    yield "nested", change(byte, "u8(direct)", "u8(byte(u8(direct)))"), "uint8_t", 251
+    direct = change(byte, "read(ref_from_ptr(read, p, stable))",
+                    "u8(read(ref_from_ptr(read, p, stable)))")
+    yield "direct-read", change(direct, "u8(direct)", "direct"), "uint8_t", 251
+    yield "quantity", change(byte, "byte(octet)", "byte(u8(usize(octet)))"), "uint8_t", 251
+    wide = converted(u16, "u16", "u16(octet)", "u16(u8(251))")
+    yield "widen", wide, "uint16_t", 251
+    yield "signed-wide", converted(u16, "i32", "i32(octet)", "i32(u8(251))"), "int32_t", 251
+    unit = ((HERE / "r4.nl").read_text().replace("<u8>", "<unit>")
+            .replace("u8(1)", "unit").replace("u8(2)", "unit"))
+    yield "unit", unit, "uint8_t", 0
+    block = unit.replace("empty, unit,", "empty, { unit },").replace(
+        "actual, unit)", "actual, { unit })")
+    yield "unit-block", block, "uint8_t", 0
+
+
 def positives(u16):
+    yield from conversions(u16)
     yield "u8-values", scalar(u16, "u8", 1, 2), "uint8_t", 2
     direct = change(
         u16,
@@ -67,6 +102,14 @@ def positives(u16):
 
 
 def refusals(u16, mixed):
+    byte = converted(u16, "byte", "byte(octet)", "byte(u8(251))")
+    for name, operand, diagnostic in (
+        ("wrong-byte", "byte(u16(129))", "NUMERIC-CONVERSION-TYPE"),
+        ("implicit", "octet", "P3-TYPE-MISMATCH"),
+        ("arity", "byte(octet, octet)", "P3-ARITY"),
+        ("range", "byte(u8(u16(256)))", "NUMERIC-CONVERSION-RANGE"),
+    ):
+        yield name, change(byte, "byte(octet)", operand), diagnostic
     yield "slot-extent", change(u16, "into_slot<u16>", "into_slot<u8>"), "P4-SLOT-SIZE"
     wrong = change(u16, "initialize(empty, u16(257)", "initialize(empty, i16(257)")
     yield "wrong-value-type", wrong, "P3-TYPE-MISMATCH"
