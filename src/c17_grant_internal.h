@@ -6,8 +6,6 @@
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
 #include "numeric_conversion_internal.h"
-#include "scalar_comparison_internal.h"
-#include "scalar_view_internal.h"
 #include <ctype.h>
 #include <stdarg.h>
 
@@ -17,9 +15,7 @@
  */
 typedef struct {
     const NLCheckedFragment *entry;
-    NLHCopyGrantView helper;
-    size_t used, selections;
-    bool uses_product, uses_sum, uses_assertion;
+    size_t used;
     bool full;
     char text[131072];
 } GrantEmitter;
@@ -68,16 +64,8 @@ static bool grant_type(GrantEmitter *e, const NLSemanticContext *c, NLTypeId t)
         return grant_put(e, "_Bool");
     if (v.kind == NL_TYPE_BYTE || t == nl_semantic_unit_type(c))
         return grant_put(e, "uint8_t");
-    if (nl_ordinary_copy_product_type(c, t)) {
-        if (!e->helper.body)
-            return grant_put(e, "struct g%zu", t);
-        e->uses_product = true;
-        return grant_put(e, "nl_type_%zu", t);
-    }
-    if (e->helper.body && nl_ordinary_copy_sum_type(c, t)) {
-        e->uses_sum = true;
-        return grant_put(e, "nl_type_%zu", t);
-    }
+    if (nl_ordinary_copy_product_type(c, t))
+        return grant_put(e, "struct g%zu", t);
     if (v.kind == NL_TYPE_PTR || v.kind == NL_TYPE_REF ||
         v.kind == NL_TYPE_SLOT || v.kind == NL_TYPE_ALLOCATION ||
         v.kind == NL_TYPE_STORAGE || v.kind == NL_TYPE_USIZE ||
@@ -149,102 +137,15 @@ static bool grant_node(GrantEmitter *, const NLCheckedFragment *,
 static bool grant_value(GrantEmitter *, const NLCheckedFragment *,
                         NLCheckedNodeId);
 
-static bool grant_selection(GrantEmitter *e, const NLCheckedFragment *f,
-                            NLCheckedNodeId id)
-{
-    NLCheckedIfParts parts;
-    if (!e->helper.body || !nl_checked_if_parts(f, id, &parts))
-        return false;
-    const NLCheckedNodeView *choice = parts.choice;
-    const NLSemanticContext *c = f->context;
-    if (choice->normal_arms != 2 || choice->tail || choice->result_count != 1 ||
-        !(nl_ordinary_copy_member_type(c, choice->type) ||
-          nl_ordinary_copy_sum_type(c, choice->type)))
-        return false;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedIfArmParts *arm = &parts.arms[i];
-        const NLCheckedResult result = arm->root->results[0];
-        if (arm->root->type != choice->type || arm->root->result_count != 1 ||
-            arm->block->result_count != 1 ||
-            arm->block->results[0].type != result.type ||
-            arm->block->results[0].value != result.value ||
-            nl_control_exits_count(arm->fragment->exits) ||
-            nl_control_exits_count(arm->fragment->loop_returns) ||
-            !nl_h_custody_normal_if_edge(f, id, i, arm->fragment,
-                                         arm->fragment->context, result))
-            return false;
-    }
-    /* ARM node IDs are local to their fragments. The join storage must be
-     * distinct from temporaries in either arm and in any nested selection. */
-    const size_t selection = ++e->selections;
-    if (!grant_node(e, f, choice->initializer) ||
-        !grant_type(e, c, choice->type) ||
-        !grant_put(e, " selection%zu;\nif (t%zu) {\n", selection,
-                   choice->initializer))
-        return false;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedIfArmParts *arm = &parts.arms[i];
-        const NLCheckedNodeId block = arm->root->initializer;
-        if (!grant_node(e, arm->fragment, block) ||
-            !grant_put(e, "selection%zu=", selection) ||
-            !grant_value(e, arm->fragment, block) ||
-            !grant_put(e, i == 0 ? ";\n} else {\n" : ";\n}\n"))
-            return false;
-    }
-    return grant_type(e, c, choice->type) &&
-           grant_put(e, " t%zu=selection%zu; (void)t%zu;\n", id, selection, id);
-}
-
-static bool grant_integer_value(GrantEmitter *e, const NLCheckedFragment *f,
-                                NLCheckedNodeId id,
-                                const NLCheckedNodeView *node)
-{
-    const NLCheckedNodeId left = node->first_argument;
-    const NLCheckedNodeView *a = nl_checked_node_view(f, left);
-    const NLCheckedNodeId right = a ? a->next_argument : 0;
-    const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
-    if (nl_integer_comparison(op))
-        return grant_put(e, "t%zu %s t%zu", left, nl_integer_operators[op],
-                         right);
-
-    NLSemanticTypeView view;
-    NLCheckedUsizeOperands operands;
-    if (!e->helper.body || node->kind != NL_CHECKED_INTEGER_BINARY ||
-        !nl_integer_bounded_arithmetic(op) ||
-        !nl_semantic_type_view(f->context, node->type, &view) ||
-        !nl_checked_usize_operands(f, id, node, node->type, &operands))
-        return false;
-    const NLIntegerType *integer = nl_integer_kind(view.kind);
-    if (!nl_integer_representation(integer) ||
-        integer->family == NL_INTEGER_SIGNED)
-        return false;
-    /* The sealed CHECK world proves the mathematical range on reached edges.
-     * Widen to unsigned C before the operation, including for promoted u8
-     * and u16. The operands are the already evaluated runtime values. */
-    return grant_put(e, "(%s)((uintmax_t)t%zu %s (uintmax_t)t%zu)",
-                     integer->c_type, left, nl_integer_operators[op], right);
-}
-
 static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
                         NLCheckedNodeId id, const NLCheckedNodeView *n)
 {
     const NLCheckedNodeView *trial = nl_checked_node_view(f, n->initializer);
     const NLSemanticContext *c = f->context;
-    const bool result = e->helper.body != NULL;
     if (!trial || trial->kind != NL_CHECKED_TRY_ALLOCATE_ONE ||
         !nl_allocated_copy_type(c, trial->allocation_target))
         return false;
-    if (result) {
-        if (e->helper.body != f || e->helper.site != id ||
-            n->normal_arms != 2 || !n->normal_frame_unchanged ||
-            n->captured_frame_closed || n->terminates || n->result_count != 1 ||
-            n->results[0].type != n->type ||
-            (n->type != nl_semantic_core_type(c, NL_TYPE_U8) &&
-             !nl_ordinary_copy_sum_type(c, n->type)) ||
-            !grant_type(e, c, n->type) ||
-            !grant_put(e, " grant_result_%zu;\n", id))
-            return false;
-    } else if (n->type != nl_semantic_unit_type(c))
+    if (n->type != nl_semantic_unit_type(c))
         return false;
     const NLTypeId t = trial->allocation_target;
     const NLSemanticTypeView type = f->context->types[t - 1].view;
@@ -253,7 +154,7 @@ static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
         return false;
     /* Products already have complete size, alignment and offset assertions.
      * Scalar roots use their actual C object type and malloc alignment. */
-    if ((result || !type.field_count) &&
+    if (!type.field_count &&
         (!grant_put(e, "_Static_assert(sizeof(") ||
          !grant_type(e, f->context, t) ||
          !grant_put(e, ")==%zu && _Alignof(", type.size) ||
@@ -268,8 +169,7 @@ static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
         return false;
     for (size_t k = 0; k < 2; k++) {
         const NLCheckedFragment *arm = nl_checked_match_arm(f, id, k);
-        if (result ? arm != e->helper.arms[k]
-                   : !nl_h_origin_edge(e->entry, f, id, k, arm))
+        if (!nl_h_origin_edge(e->entry, f, id, k, arm))
             return false;
         const NLCheckedNodeView *a =
             nl_checked_node_view(arm, nl_checked_root(arm));
@@ -286,28 +186,10 @@ static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
              !grant_put(e, "heap[%zu]=trial%zu; size_t b%zu=%zu; (void)b%zu;\n",
                         g->backing, id, a->symbol, g->backing, a->symbol)))
             return false;
-        /* The arm result is the actual checked block result. Its typed
-         * value belongs to this arm, and C carries only that value out. */
-        const NLCheckedNodeView *tail = nl_checked_node_view(arm, a->tail);
-        if (result && (!tail || a->terminates || !a->normal_frame_unchanged ||
-                       a->type != n->type || a->result_count != 1 ||
-                       tail->type != a->type || tail->result_count != 1 ||
-                       tail->results[0].type != a->results[0].type ||
-                       tail->results[0].value != a->results[0].value))
-            return false;
-        if (!grant_node(e, arm, a->tail) ||
-            (result &&
-             (!grant_put(e, "grant_result_%zu=", id) ||
-              !grant_value(e, arm, a->tail) || !grant_put(e, ";\n"))) ||
-            !grant_put(e, "}\n"))
+        if (!grant_node(e, arm, a->tail) || !grant_put(e, "}\n"))
             return false;
     }
-    if (!result)
-        return true;
-    /* Arm node numbers are local to the arm. Publish the ordinary operand
-     * name after both arm scopes have ended. */
-    return grant_type(e, c, n->type) &&
-           grant_put(e, " t%zu=grant_result_%zu; (void)t%zu;\n", id, id, id);
+    return true;
 }
 
 /* Expression lowering has already run the effects. Materialize the unique
@@ -346,8 +228,6 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
             return false;
     }
     switch (n->kind) {
-    case NL_CHECKED_IF:
-        return grant_selection(e, f, id);
     case NL_CHECKED_MATCH:
         return grant_match(e, f, id, n);
     case NL_CHECKED_STATEMENT:
@@ -382,7 +262,6 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         return true;
     }
     case NL_CHECKED_ASSERT:
-        e->uses_assertion = true;
         return grant_node(e, f, init) &&
                grant_put(e,
                          "if(!t%zu){fputs(\"NewLang: assertion "
@@ -421,10 +300,6 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
             return false;
         break;
     }
-    case NL_CHECKED_SUM_CONSTRUCTOR:
-        if (!e->helper.body || (init && !grant_node(e, f, init)))
-            return false;
-        break;
     case NL_CHECKED_LINK_READ:
     case NL_CHECKED_REF_FROM_PTR:
     case NL_CHECKED_DESTROY:
@@ -488,29 +363,14 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
                 return false;
         ok = grant_put(e, "}");
         break;
-    case NL_CHECKED_SUM_CONSTRUCTOR: {
-        const NLTypeEntry *sum = &c->types[n->type - 1];
-        if (!nl_ordinary_copy_sum_type(c, n->type) || !n->variant ||
-            n->variant > sum->view.variant_count ||
-            !grant_put(e, "{.tag=%zu", n->variant))
-            return false;
-        const size_t index = n->variant - 1;
-        const NLCheckedNodeView *payload = nl_checked_node_view(f, init);
-        if (sum->variant_types[index]) {
-            char name[64];
-            if (!payload || payload->type != sum->variant_types[index] ||
-                !c17_sum_member_name(sum, index, name, sizeof(name)) ||
-                !grant_put(e, ", .%s=", name) || !grant_value(e, f, init))
-                return false;
-        } else if (init)
-            return false;
-        ok = grant_put(e, "}");
+    case NL_CHECKED_INTEGER_BINARY:
+    case NL_CHECKED_USIZE_EQUALITY: {
+        const NLIntegerOp op = nl_integer_read_op(f->source, n->name);
+        ok =
+            nl_integer_comparison(op) &&
+            grant_put(e, "t%zu %s t%zu", arg, nl_integer_operators[op], second);
         break;
     }
-    case NL_CHECKED_INTEGER_BINARY:
-    case NL_CHECKED_USIZE_EQUALITY:
-        ok = grant_integer_value(e, f, id, n);
-        break;
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_REF_FROM_PTR:
     case NL_CHECKED_INTO_SLOT:
@@ -536,25 +396,6 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         return false;
     }
     return ok && grant_put(e, "; (void)t%zu;\n", id);
-}
-
-/* Stage this checked invocation before the ordinary caller writes any C.
- * The signature and result transport remain part of the ordinary call plan. */
-static bool grant_helper_body(GrantEmitter *e, const NLCheckedFragment *body,
-                              const NLCheckedNodeView *call)
-{
-    const NLCheckedNodeId root = nl_checked_root(body);
-    const NLCheckedNodeView *block = nl_checked_node_view(body, root);
-    if (e->helper.body != body || e->used || !block ||
-        block->kind != NL_CHECKED_BLOCK || block->terminates ||
-        body->body_count || nl_control_exits_count(body->exits) ||
-        block->type != call->type || block->result_count != 1 ||
-        call->result_count != 1 || block->results[0].type != call->type ||
-        block->results[0].value != call->results[0].value)
-        return false;
-    return grant_put(e, "void *heap[3]={0}; (void)heap;\n") &&
-           grant_node(e, body, root) && grant_put(e, "return ") &&
-           grant_value(e, body, root) && grant_put(e, ";\n");
 }
 
 static int emit_grants(FILE *out, const NLCheckedFragment *entry,
