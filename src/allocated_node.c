@@ -3,6 +3,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool nl_allocated_type(const NLSemanticContext *c, NLTypeId h)
+{
+    if (nl_recursive_local_type(c, h))
+        return true;
+    if (!nl_ordinary_copy_product_type(c, h))
+        return false;
+    const NLSemanticTypeView t = c->types[h - 1].view;
+    return t.layout_known && t.size && t.alignment && t.is_discardable;
+}
+
 NLCheckStatus nl_allocated_write_access(const NLSemanticContext *c,
                                         NLValueId pointer)
 {
@@ -13,7 +23,7 @@ NLCheckStatus nl_allocated_write_access(const NLSemanticContext *c,
     const NLReferenceFacts f = v.reference;
     if (v.reference_count != 0 || f.provenance == NL_PROVENANCE_UNKNOWN)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (t.kind != NL_TYPE_PTR || !nl_recursive_local_type(c, t.target) ||
+    if (t.kind != NL_TYPE_PTR || !nl_allocated_type(c, t.target) ||
         f.provenance != NL_PROVENANCE_VALID || !f.writable || !f.readable ||
         !nl_fixed_live(c, f.place))
         return NL_CHECK_SEMANTIC_ERROR;
@@ -58,9 +68,11 @@ static NLCheckStatus string_copy(const char *text, char **out)
  * acquire no layout knowledge here; actual allocation keeps its old fence. */
 NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *c, NLTypeId h)
 {
-    if (!nl_recursive_local_type(c, h))
+    if (!nl_allocated_type(c, h))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
 #if defined(__linux__) && defined(__x86_64__)
+    if (!nl_recursive_local_type(c, h))
+        return NL_CHECK_OK;
     const size_t size = c->types[h - 1].view.field_count == 4 ? 56 : 24;
     if (c->types[h - 1].view.layout_known &&
         (c->types[h - 1].view.size != size ||
@@ -75,14 +87,17 @@ NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *c, NLTypeId h)
 NLCheckStatus nl_allocated_registry(NLSemanticContext *c, NLTypeId h,
                                     NLTypeId *option)
 {
-    if (!nl_recursive_local_type(c, h))
+    if (!nl_allocated_type(c, h))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
 #if !defined(__linux__) || !defined(__x86_64__)
     return NL_CHECK_SEMANTIC_UNSUPPORTED;
 #endif
     for (size_t i = 0; i < c->type_count; ++i) {
         if (c->types[i].allocated_target != 0) {
-            if (c->types[i].allocated_target != h)
+            if (c->types[i].allocated_target != h &&
+                !(nl_ordinary_copy_product_type(c, h) &&
+                  nl_ordinary_copy_product_type(c,
+                                                c->types[i].allocated_target)))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
             *option = i + 1;
             return NL_CHECK_OK;
@@ -197,11 +212,12 @@ NLTypeId nl_transport_entry(const NLSemanticContext *c, size_t function)
 }
 
 NLCheckStatus nl_allocated_grant(NLSemanticContext *c, NLTypeId option,
-                                 bool success, NLCheckedNodeView *event,
+                                 NLTypeId h, bool success,
+                                 NLCheckedNodeView *event,
                                  NLCheckDiagnostic *diagnostic)
 {
-    NLTypeId h = c->types[option - 1].allocated_target;
-    if (h == 0 || !nl_recursive_local_type(c, h))
+    /* The Option carrier is shared. The trial selects the actual layout. */
+    if (h == 0 || !nl_allocated_type(c, h))
         return NL_CHECK_INTERNAL_ERROR;
     event->kind = NL_CHECKED_TRY_ALLOCATE_ONE;
     event->type = option;

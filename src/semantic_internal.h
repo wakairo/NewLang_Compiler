@@ -462,6 +462,7 @@ NLCheckStatus nl_sem_check_function_block(NLSemanticContext *,
 
 /* Private-candidate operations; caller rolls back the entire candidate on
  * failure. */
+bool nl_allocated_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_allocated_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
 NLTypeId nl_transport_target(const NLSemanticContext *, NLTypeId);
 NLTypeId nl_transport_entry(const NLSemanticContext *, size_t);
@@ -501,6 +502,6 @@ bool nl_packet_arm_closed(const NLCheckedFragment *, NLCheckedNodeId,
 bool nl_allocated_post_matches(const NLSemanticContext *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *);
-NLCheckStatus nl_allocated_grant(NLSemanticContext *, NLTypeId, bool,
+NLCheckStatus nl_allocated_grant(NLSemanticContext *, NLTypeId, NLTypeId, bool,
                                  NLCheckedNodeView *, NLCheckDiagnostic *);
 #endif

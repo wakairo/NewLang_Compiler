@@ -1,0 +1,348 @@
+#ifndef NL_C17_GRANT_INTERNAL_H
+#define NL_C17_GRANT_INTERNAL_H
+#include "fixed_field_internal.h"
+#include <stdarg.h>
+
+/* Private CLI consumer of the just-checked allocation tree. Bindings carry
+ * region indices through raw/slot/ptr/ref copies. Only a checked access
+ * evaluates the C pointer, so copying an expired ptr cannot read freed storage.
+ */
+typedef struct {
+    const NLCheckedFragment *entry;
+    size_t used;
+    bool full;
+    char text[131072];
+} GrantEmitter;
+
+static bool grant_put(GrantEmitter *e, const char *fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    size_t cap = sizeof(e->text) - e->used;
+    int n = vsnprintf(e->text + e->used, cap, fmt, args);
+    va_end(args);
+    if (n < 0 || (size_t)n >= cap) {
+        e->full = true;
+        return false;
+    }
+    e->used += (size_t)n;
+    return true;
+}
+
+static bool grant_program(const NLCheckedFragment *f)
+{
+    for (size_t i = 0; i < f->count; i++) {
+        const NLCheckedNodeView *n = &f->nodes[i];
+        if (n->kind == NL_CHECKED_TRY_ALLOCATE_ONE)
+            return nl_ordinary_copy_product_type(f->context,
+                                                 n->allocation_target);
+    }
+    return false;
+}
+
+static bool grant_type(GrantEmitter *e, const NLSemanticContext *c, NLTypeId t)
+{
+    NLSemanticTypeView v;
+    if (!nl_semantic_type_view(c, t, &v))
+        return false;
+    const NLIntegerType *integer = nl_integer_kind(v.kind);
+    if (integer)
+        return grant_put(e, "%s", integer->c_type);
+    if (v.kind == NL_TYPE_BOOL)
+        return grant_put(e, "_Bool");
+    if (v.kind == NL_TYPE_BYTE || t == nl_semantic_unit_type(c))
+        return grant_put(e, "uint8_t");
+    if (nl_ordinary_copy_product_type(c, t))
+        return grant_put(e, "struct g%zu", t);
+    if (v.kind == NL_TYPE_PTR || v.kind == NL_TYPE_REF ||
+        v.kind == NL_TYPE_SLOT || v.kind == NL_TYPE_ALLOCATION ||
+        v.kind == NL_TYPE_STORAGE || v.kind == NL_TYPE_USIZE ||
+        t == nl_semantic_domain_type(c) || c->types[t - 1].one_backing_target)
+        return grant_put(e, "size_t");
+    return false;
+}
+
+static bool grant_layout(GrantEmitter *e, const NLSemanticContext *c,
+                         NLTypeId t)
+{
+    const NLTypeEntry *type = &c->types[t - 1];
+    NLNominalLayout layout;
+    if (!nl_nominal_layout(c, type->field_types, type->view.field_count,
+                           &layout) ||
+        layout.size != type->view.size ||
+        layout.alignment != type->view.alignment ||
+        !grant_put(e, "struct g%zu {\n", t))
+        return false;
+    for (size_t i = 0; i < type->view.field_count; i++)
+        if (!grant_type(e, c, type->field_types[i]) ||
+            !grant_put(e, " f%zu;\n", i))
+            return false;
+    if (!grant_put(e,
+                   "};\n_Static_assert(sizeof(struct g%zu)==%zu && "
+                   "_Alignof(struct g%zu)==%zu, \"layout\");\n",
+                   t, layout.size, t, layout.alignment))
+        return false;
+    for (size_t i = 0; i < type->view.field_count; i++)
+        if (!grant_put(e,
+                       "_Static_assert(offsetof(struct g%zu, f%zu)==%zu, "
+                       "\"offset\");\n",
+                       t, i, layout.field_offsets[i]))
+            return false;
+    return true;
+}
+
+static bool grant_node(GrantEmitter *, const NLCheckedFragment *,
+                       NLCheckedNodeId);
+static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
+                        NLCheckedNodeId id, const NLCheckedNodeView *n)
+{
+    const NLCheckedNodeView *trial = nl_checked_node_view(f, n->initializer);
+    if (!trial || trial->kind != NL_CHECKED_TRY_ALLOCATE_ONE ||
+        n->type != nl_semantic_unit_type(f->context) ||
+        !nl_ordinary_copy_product_type(f->context, trial->allocation_target))
+        return false;
+    const NLTypeId t = trial->allocation_target;
+    const NLSemanticTypeView type = f->context->types[t - 1].view;
+    if (type.size != trial->allocation_size ||
+        type.alignment != trial->allocation_alignment ||
+        !grant_put(e, "void *trial%zu=malloc(sizeof(struct g%zu));\n", id, t))
+        return false;
+    for (size_t k = 0; k < 2; k++) {
+        const NLCheckedFragment *arm = nl_checked_match_arm(f, id, k);
+        if (!nl_h_origin_edge(e->entry, f, id, k, arm))
+            return false;
+        const NLCheckedNodeView *a =
+            nl_checked_node_view(arm, nl_checked_root(arm));
+        const NLCheckedNodeView *g =
+            a ? nl_checked_node_view(arm, a->initializer) : NULL;
+        if (!g || g->allocation_target != t ||
+            g->allocation_size != type.size ||
+            g->allocation_alignment != type.alignment ||
+            g->allocation_success != (k == 1) ||
+            !grant_put(e, k ? "else {\n" : "if(!trial%zu){\n", id))
+            return false;
+        if (k &&
+            (!g->backing || g->backing > 2 || !a->symbol ||
+             !grant_put(e, "heap[%zu]=trial%zu; size_t b%zu=%zu; (void)b%zu;\n",
+                        g->backing, id, a->symbol, g->backing, a->symbol)))
+            return false;
+        if (!grant_node(e, arm, a->tail) || !grant_put(e, "}\n"))
+            return false;
+    }
+    return true;
+}
+
+static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
+                       NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *n = nl_checked_node_view(f, id);
+    if (!n)
+        return false;
+    const NLSemanticContext *c = f->context;
+    size_t init = n->initializer, arg = n->first_argument;
+    const NLCheckedNodeView *a = nl_checked_node_view(f, arg);
+    size_t second = a ? a->next_argument : 0;
+    const NLCheckedNodeView *b = nl_checked_node_view(f, second);
+    /* Stability witnesses have no runtime representation. Never elide a
+     * computation in the witness position. */
+    if (n->kind == NL_CHECKED_INITIALIZE || n->kind == NL_CHECKED_DESTROY ||
+        n->kind == NL_CHECKED_REF_FROM_PTR) {
+        const NLCheckedNodeView *witness =
+            n->kind == NL_CHECKED_INITIALIZE && b
+                ? nl_checked_node_view(f, b->next_argument)
+                : b;
+        if (!witness || witness->kind != NL_CHECKED_IDENTIFIER)
+            return false;
+    }
+    switch (n->kind) {
+    case NL_CHECKED_MATCH:
+        return grant_match(e, f, id, n);
+    case NL_CHECKED_STATEMENT:
+        return grant_node(e, f, init);
+    case NL_CHECKED_BLOCK: {
+        size_t child = n->first_item;
+        for (size_t i = 0; i < n->item_count; i++) {
+            if (!grant_node(e, f, child))
+                return false;
+            child = nl_checked_node_view(f, child)->next_item;
+        }
+        init = n->tail;
+        if (!init)
+            return !n->result_count;
+        break;
+    }
+    case NL_CHECKED_BINDING:
+        return n->symbol && grant_node(e, f, init) &&
+               grant_type(e, c, nl_checked_node_view(f, init)->type) &&
+               grant_put(e, " b%zu=t%zu; (void)b%zu;\n", n->symbol, init,
+                         n->symbol);
+    case NL_CHECKED_AGGREGATE_BINDING: {
+        const NLCheckedNodeView *source = nl_checked_node_view(f, init);
+        if (!source || !source->type || source->type > c->type_count ||
+            !c->types[source->type - 1].one_backing_target ||
+            !grant_node(e, f, init))
+            return false;
+        for (; a; a = nl_checked_node_view(f, a->next_argument))
+            if (!grant_put(e, "size_t b%zu=t%zu; (void)b%zu;\n", a->symbol,
+                           init, a->symbol))
+                return false;
+        return true;
+    }
+    case NL_CHECKED_ASSERT:
+        return grant_node(e, f, init) &&
+               grant_put(e,
+                         "if(!t%zu){fputs(\"NewLang: assertion "
+                         "failed\\n\",stderr);abort();}\n",
+                         init);
+    case NL_CHECKED_DOMAIN_FINALIZE:
+        return a && a->kind == NL_CHECKED_IDENTIFIER;
+    case NL_CHECKED_DEALLOCATE:
+        return a && b && grant_node(e, f, arg) && grant_node(e, f, second) &&
+               grant_put(e, "free(heap[t%zu]);\n", arg);
+    case NL_CHECKED_LOAN_HEADER:
+        break;
+    case NL_CHECKED_AGGREGATE:
+        for (const NLCheckedNodeView *m = a; m;
+             m = nl_checked_node_view(f, m->next_argument))
+            if (m->kind != NL_CHECKED_AGGREGATE_FIELD ||
+                !grant_node(e, f, m->initializer))
+                return false;
+        break;
+    case NL_CHECKED_INITIALIZE:
+    case NL_CHECKED_REPLACE:
+    case NL_CHECKED_STORE:
+    case NL_CHECKED_INTEGER_BINARY:
+    case NL_CHECKED_USIZE_EQUALITY:
+        if (!grant_node(e, f, arg) || !grant_node(e, f, second))
+            return false;
+        break;
+    case NL_CHECKED_LINK_READ:
+    case NL_CHECKED_REF_FROM_PTR:
+    case NL_CHECKED_DESTROY:
+    case NL_CHECKED_INTO_SLOT:
+    case NL_CHECKED_ERASE_SLOT:
+        if (!grant_node(e, f, arg))
+            return false;
+        break;
+    default:
+        break;
+    }
+    if (n->kind == NL_CHECKED_BLOCK || n->kind == NL_CHECKED_LOAN_HEADER) {
+        if (!grant_node(e, f, init))
+            return false;
+        if (!n->result_count)
+            return true;
+    }
+    if (n->kind == NL_CHECKED_STORE)
+        return b && nl_ordinary_copy_product_type(c, b->type) &&
+               grant_put(e, "*(struct g%zu *)heap[t%zu]=t%zu;\n", b->type, arg,
+                         second);
+    if (!grant_type(e, c, n->type) || !grant_put(e, " t%zu=", id))
+        return false;
+    bool ok = false;
+    switch (n->kind) {
+    case NL_CHECKED_UNIT:
+    case NL_CHECKED_DOMAIN_CREATE:
+        ok = grant_put(e, "0");
+        break;
+    case NL_CHECKED_IDENTIFIER:
+        ok = grant_put(e, "b%zu", n->symbol);
+        break;
+    case NL_CHECKED_FIELD_READ:
+        ok = grant_put(e, "b%zu.f%zu", n->field.base, n->field.index);
+        break;
+    case NL_CHECKED_BLOCK:
+    case NL_CHECKED_LOAN_HEADER:
+        ok = grant_put(e, "t%zu", init);
+        break;
+    case NL_CHECKED_U8_LITERAL:
+    case NL_CHECKED_U16_LITERAL:
+    case NL_CHECKED_USIZE_LITERAL:
+    case NL_CHECKED_INTEGER_LITERAL:
+    case NL_CHECKED_BOOL_LITERAL:
+        ok = n->has_scalar_result && n->scalar_result.known &&
+             grant_put(e, "(") && grant_type(e, c, n->type) &&
+             grant_put(e, ")UINTMAX_C(%zu)", n->scalar_result.value);
+        break;
+    case NL_CHECKED_AGGREGATE:
+        if (!nl_ordinary_copy_product_type(c, n->type) ||
+            !grant_put(e, "(struct g%zu){", n->type))
+            return false;
+        for (; a; a = nl_checked_node_view(f, a->next_argument))
+            if (!grant_put(e, ".f%zu=t%zu,", a->field_index, a->initializer))
+                return false;
+        ok = grant_put(e, "}");
+        break;
+    case NL_CHECKED_INTEGER_BINARY:
+    case NL_CHECKED_USIZE_EQUALITY: {
+        NLIntegerOp op = nl_integer_read_op(f->source, n->name);
+        ok =
+            nl_integer_comparison(op) &&
+            grant_put(e, "t%zu %s t%zu", arg, nl_integer_operators[op], second);
+        break;
+    }
+    case NL_CHECKED_DESTROY:
+    case NL_CHECKED_REF_FROM_PTR:
+    case NL_CHECKED_INTO_SLOT:
+    case NL_CHECKED_ERASE_SLOT:
+        ok = grant_put(e, "t%zu", arg);
+        break;
+    case NL_CHECKED_INITIALIZE:
+        ok = b && nl_ordinary_copy_product_type(c, b->type) &&
+             grant_put(e, "t%zu; *(struct g%zu *)heap[t%zu]=t%zu", arg, b->type,
+                       arg, second);
+        break;
+    case NL_CHECKED_LINK_READ:
+    case NL_CHECKED_REPLACE:
+        ok = nl_ordinary_copy_product_type(c, n->type) &&
+             grant_put(e, "*(struct g%zu *)heap[t%zu]", n->type, arg);
+        if (ok && n->kind == NL_CHECKED_REPLACE)
+            ok = grant_put(e, "; *(struct g%zu *)heap[t%zu]=t%zu", n->type, arg,
+                           second);
+        break;
+    default:
+        return false;
+    }
+    return ok && grant_put(e, "; (void)t%zu;\n", id);
+}
+
+static int emit_grants(FILE *out, const NLCheckedFragment *entry,
+                       const NLCheckedFragment *body, const char *path)
+{
+    GrantEmitter *e = calloc(1, sizeof(*e));
+    if (!e)
+        return report_error("GRANT-C-RESOURCE", "allocation failed", path, 1);
+    e->entry = entry;
+    const NLSemanticContext *c = body->context;
+    const NLNominalUsizeTarget native = nl_native_usize_target();
+    bool ok = nl_h_origin_validate(entry) &&
+              nl_checked_proof_class(entry) == NL_CHECKED_MACHINE_PROVED &&
+              grant_put(e,
+                        "#include <stddef.h>\n#include <stdint.h>\n#include "
+                        "<stdlib.h>\n#include <stdio.h>\n"
+                        "_Static_assert(SIZE_MAX==UINTMAX_C(%zu) && "
+                        "sizeof(size_t)==%zu && _Alignof(size_t)==%zu,"
+                        " \"usize layout\");\n",
+                        native.maximum, native.size, native.alignment);
+    for (size_t i = 1; ok && i <= c->type_count; i++)
+        if (nl_ordinary_copy_product_type(c, i) &&
+            c->types[i - 1].view.layout_known)
+            ok = grant_layout(e, c, i);
+    ok = ok &&
+         grant_put(e, "int main(void){void *heap[3]={0}; (void)heap;\n") &&
+         grant_node(e, body, nl_checked_root(body)) &&
+         grant_put(e, "return 0;}\n");
+    int result = 0;
+    if (!ok)
+        result = e->full
+                     ? report_error("GRANT-C-RESOURCE", "output limit", path, 1)
+                     : report_error("V1-BACKEND-UNSUPPORTED",
+                                    "unsupported checked allocation operation",
+                                    path, 4);
+    else if (fwrite(e->text, 1, e->used, out) != e->used || fflush(out))
+        result =
+            report_error("V0-C-OUTPUT", "failed to emit Checked-C", path, 1);
+    free(e);
+    return result;
+}
+#endif
