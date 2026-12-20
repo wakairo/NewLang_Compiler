@@ -226,20 +226,29 @@ def entry_controls():
         else { break needle; }
     }"""
     yield "unit-check-only", source.replace(original, check_only), "V1-BACKEND-UNSUPPORTED", 0
+    boolean, chain_bool = bool_sources()
+    yield "invalid-bool-break", boolean.replace(
+        "continue(usize(3),", "continue(usize(1),"), "P14-CONTINUE-RANGE", 3
+    yield "candidate-bool-reachable-low", chain_bool.replace(
+        "continue(usize(3));", "continue(usize(1));"), "P14-CONTINUE-RANGE", 3
+
+
+def bool_sources():
     boolean = (HERE / "required-lower.pank").read_text().replace(
         "break distance;", "break distance == usize(1);").replace(
         "assert(observed == usize(1));", "assert(observed);")
-    yield "inductive-bool-break", boolean, "V1-BACKEND-UNSUPPORTED", 0
-    yield "guarded-bool-break", boolean.replace(
-        "let distance", "assert(cursor >= usize(2));\n        let distance"), "V1-BACKEND-UNSUPPORTED", 0
-    yield "invalid-bool-break", boolean.replace(
-        "continue(usize(3),", "continue(usize(1),"), "P14-CONTINUE-RANGE", 3
     chain_bool = (HERE / "exit-candidates.pank").read_text().replace(
         "break distance;", "break distance == usize(1);").replace(
         "assert(observed == usize(1));", "assert(observed);")
-    yield "candidate-bool-break", chain_bool, "V1-BACKEND-UNSUPPORTED", 0
-    yield "candidate-bool-reachable-low", chain_bool.replace(
-        "continue(usize(3));", "continue(usize(1));"), "P14-CONTINUE-RANGE", 3
+    return boolean, chain_bool
+
+
+def bool_results():
+    boolean, chain_bool = bool_sources()
+    yield "inductive-bool-break", boolean, 1, 2, 1
+    yield "guarded-bool-break", boolean.replace(
+        "let distance", "assert(cursor >= usize(2));\n        let distance"), 1, 2, 1
+    yield "candidate-bool-break", chain_bool, 1, 3, 1
 
 
 def accept(raw, source, compiler, observer, cc, sanitizer, expected, count, site_count):
@@ -280,7 +289,7 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
         base.mkdir(parents=True, exist_ok=True)
         single_site = ((*case, 1) for case in chain(cases(), slot_cases()))
         for name, text, expected, count, site_count in chain(
-                single_site, required_lowers(), candidate_lowers()):
+                single_site, required_lowers(), candidate_lowers(), bool_results()):
             raw = base / name
             raw.mkdir()
             source = raw / "source.pank"

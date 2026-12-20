@@ -43,6 +43,7 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
 {
     NLSemanticTypeView type;
     return loop->terminates || loop->type == nl_semantic_unit_type(c) ||
+           loop->type == nl_semantic_core_type(c, NL_TYPE_BOOL) ||
            nl_ordinary_copy_product_type(c, loop->type) ||
            nl_ordinary_copy_sum_type(c, loop->type) ||
            (nl_semantic_type_view(c, loop->type, &type) &&

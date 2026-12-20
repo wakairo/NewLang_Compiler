@@ -33,6 +33,14 @@ def named_replace(source):
 
 def main(compiler, host, sanitizer):
     public = (HERE / "public.nl").read_text()
+    boolean = (HERE / "bool-break.nl").read_text()
+    no_store = change(boolean, "store(element(s, usize(0)), u8(2));", "unit;")
+    no_store = change(no_store, "advanced == u8(1)", "advanced == u8(0)")
+    both_edges = change(
+        boolean, "break read(element(s, usize(0))) == u8(2);",
+        """let old = replace(element(s, usize(0)), u8(3));
+                break old == u8(2) && read(element(s, usize(0))) == u8(3);""",
+    )
     counts = (HERE / "positive-counts.nl").read_text()
     constant = change(public, "element(view, i)", "element(view, usize(0))")
     short = change(public, "let view = array_span(root);",
@@ -63,6 +71,9 @@ def main(compiler, host, sanitizer):
         root = Path(temp)
         for name, source in (
             ("public", public),
+            ("bool-break", boolean),
+            ("bool-break-no-store", no_store),
+            ("bool-break-both-edges", both_edges),
             ("constant-cycle", constant),
             ("dynamic-break", change(public, "continue(i + usize(1))", "break unit")),
             ("constant-break", change(constant, "continue(i + usize(1))", "break unit")),

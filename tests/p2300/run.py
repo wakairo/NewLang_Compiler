@@ -20,6 +20,10 @@ def within_loan(source):
 
 
 def positives(source):
+    boolean = source.replace(
+        "break quotient;", "break quotient == usize(8);"
+    ).replace("assert(observed == usize(8));", "assert(observed);")
+    yield "bool-break", boolean, 1, 2
     yield "division-only", source, 8, 2
     yield "loop-within-loan", within_loan(source), 8, 2
     alias = source.replace(
@@ -76,10 +80,6 @@ def refusals(source):
         "    };\n    next;\n    assert(observed == usize(8));",
     )
     yield "separate-loop-world", sequential, nonzero, 3
-    boolean = source.replace(
-        "break quotient;", "break quotient == usize(8);"
-    ).replace("assert(observed == usize(8));", "assert(observed);")
-    yield "bool-break", boolean, b"V1-BACKEND-UNSUPPORTED", 0
 
 
 def accept(raw, source, compiler, observer, host, sanitizer, expected, executions):
