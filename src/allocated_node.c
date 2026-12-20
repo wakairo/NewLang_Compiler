@@ -1,16 +1,31 @@
+#include "allocated_node_internal.h"
 #include "fixed_field_internal.h"
 #include "semantic_internal.h"
 #include <stdlib.h>
 #include <string.h>
 
-bool nl_allocated_type(const NLSemanticContext *c, NLTypeId h)
+bool nl_allocated_copy_type(const NLSemanticContext *c, NLTypeId type)
 {
-    if (nl_recursive_local_type(c, h))
-        return true;
-    if (!nl_ordinary_copy_product_type(c, h))
-        return false;
-    const NLSemanticTypeView t = c->types[h - 1].view;
-    return t.layout_known && t.size && t.alignment && t.is_discardable;
+    NLSemanticTypeView view;
+    return nl_semantic_type_view(c, type, &view) && view.layout_known &&
+           view.size && view.alignment && nl_ordinary_copy_member_type(c, type);
+}
+
+bool nl_allocated_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_allocated_copy_type(c, type) || nl_recursive_local_type(c, type);
+}
+
+bool nl_allocated_copy_body(const NLCheckedFragment *body,
+                            const NLSemanticContext *c)
+{
+    for (size_t i = 0; i < body->count; ++i) {
+        const NLCheckedNodeView *node = &body->nodes[i];
+        if (node->kind == NL_CHECKED_TRY_ALLOCATE_ONE)
+            return node->allocation_trial &&
+                   nl_allocated_copy_type(c, node->allocation_target);
+    }
+    return false;
 }
 
 NLCheckStatus nl_allocated_write_access(const NLSemanticContext *c,
@@ -68,11 +83,25 @@ static NLCheckStatus string_copy(const char *text, char **out)
  * acquire no layout knowledge here; actual allocation keeps its old fence. */
 NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *c, NLTypeId h)
 {
-    if (!nl_allocated_type(c, h))
+    NLSemanticTypeView view;
+    if (!nl_semantic_type_view(c, h, &view))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    if (!nl_recursive_local_type(c, h)) {
+        /* These core scalars get the same target layout used in ordinary
+         * product members. Publish it in this private world for slot checks. */
+        if (view.kind == NL_TYPE_USIZE || view.kind == NL_TYPE_BOOL ||
+            view.kind == NL_TYPE_UNIT) {
+            NLNominalLayout layout;
+            if (!nl_nominal_layout(c, &h, 1, &layout))
+                return NL_CHECK_SEMANTIC_UNSUPPORTED;
+            c->types[h - 1].view.layout_known = true;
+            c->types[h - 1].view.size = layout.size;
+            c->types[h - 1].view.alignment = layout.alignment;
+        }
+        return nl_allocated_copy_type(c, h) ? NL_CHECK_OK
+                                            : NL_CHECK_SEMANTIC_UNSUPPORTED;
+    }
 #if defined(__linux__) && defined(__x86_64__)
-    if (!nl_recursive_local_type(c, h))
-        return NL_CHECK_OK;
     const size_t size = c->types[h - 1].view.field_count == 4 ? 56 : 24;
     if (c->types[h - 1].view.layout_known &&
         (c->types[h - 1].view.size != size ||
@@ -87,25 +116,22 @@ NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *c, NLTypeId h)
 NLCheckStatus nl_allocated_registry(NLSemanticContext *c, NLTypeId h,
                                     NLTypeId *option)
 {
-    if (!nl_allocated_type(c, h))
-        return NL_CHECK_SEMANTIC_UNSUPPORTED;
 #if !defined(__linux__) || !defined(__x86_64__)
     return NL_CHECK_SEMANTIC_UNSUPPORTED;
 #endif
+    NLCheckStatus layout = nl_allocated_prepare_layout(c, h);
+    if (layout != NL_CHECK_OK)
+        return layout;
     for (size_t i = 0; i < c->type_count; ++i) {
         if (c->types[i].allocated_target != 0) {
             if (c->types[i].allocated_target != h &&
-                !(nl_ordinary_copy_product_type(c, h) &&
-                  nl_ordinary_copy_product_type(c,
-                                                c->types[i].allocated_target)))
+                !(nl_allocated_copy_type(c, h) &&
+                  nl_allocated_copy_type(c, c->types[i].allocated_target)))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
             *option = i + 1;
             return NL_CHECK_OK;
         }
     }
-    NLCheckStatus layout = nl_allocated_prepare_layout(c, h);
-    if (layout != NL_CHECK_OK)
-        return layout;
     NLTypeId bundle, sum;
     NLCheckStatus s = nl_sem_nominal(c, "OneBacking", false, false, &bundle);
     if (s != NL_CHECK_OK)

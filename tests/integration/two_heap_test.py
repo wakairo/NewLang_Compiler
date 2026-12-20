@@ -69,7 +69,9 @@ cases = [
     ("bundle-wildcard", source.replace("Some(tail_bundle)", "Some(_)"), 3, "ALLOCATED-PATTERN"),
     ("looped-allocation", looped, 3, "ALLOCATED-CARDINALITY-PROFILE"),
     ("repeated-outer-sites", repeated, 3, "ALLOCATED-CARDINALITY-PROFILE"),
-    ("non-H-target", source.replace("match try_allocate_one<Node>()", "match try_allocate_one<u8>()", 1), 3, "ALLOCATED-TARGET-PROFILE"),
+    # u8 is now an eligible exact-layout target. The unchanged Node slot
+    # remains invalid because its extent does not match sizeof(u8).
+    ("non-H-target", source.replace("match try_allocate_one<Node>()", "match try_allocate_one<u8>()", 1), 3, "P4-SLOT-SIZE"),
     ("third-root", source.replace("                    let empty_t =", "                    match try_allocate_one<Node>(){None=>{unit},Some(third)=>{unit}};let empty_t ="), 3, "ALLOCATED-CARDINALITY-PROFILE"),
     ("general-read", source.replace("read(head_r@next)", "read(head_r)"), 3, "HEAP-LINK-READ-PROFILE"),
     ("borrowed-option-change", source.replace("replace(head_w2@next, Option<ptr<Node>>::None)", "let field=head_w2@next;match field{None=>{unit},Some(r)=>{replace(head_w2@next,Option<ptr<Node>>::None);unit}};replace(head_w2@next,Option<ptr<Node>>::None)"), 3, "P9-MATCH-PRECISION"),
