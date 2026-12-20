@@ -42,6 +42,7 @@ typedef struct LoopControl {
     const NLCheckedFragment
         *replay_body;       /* ordered control and generic C17 nodes */
     NLLoopLowerBound lower; /* greatest lower bound required by the body */
+    NLLoopCopies copies;
     size_t initial_minimum;
     NLReferenceFacts array_write;
     bool array_written, array_inductive;
@@ -2916,11 +2917,15 @@ static bool checked_expression_range(void *context,
                                      NLIntegerRange *range)
 {
     Check *check = context;
-    if (span_bounds && check->loop)
-        nl_integer_apply_loop_minimum(&check->loop->lower, operand_owner,
-                                      operand_world, operand, range);
-    return range_on_path_in_world(check, operand_owner, operand_world, operand,
-                                  span_bounds, range);
+    if (!range_on_path_in_world(check, operand_owner, operand_world, operand,
+                                span_bounds, range))
+        return false;
+    LoopControl *loop = check->loop;
+    return !span_bounds || !loop || !loop->replay_body || !loop->header ||
+           nl_integer_span_entry_range(loop->replay_body, loop->initials,
+                                       loop->count, &loop->copies, &loop->lower,
+                                       operand_owner, operand_world, operand,
+                                       span_bounds, range);
 }
 
 static void retain_body_diagnostic(Check *check, const NLFunctionEntry *fn,
@@ -5246,6 +5251,16 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                      "SPAN-ELEMENT-BOUNDS",
                      "element needs an index below the span length");
                 return 0;
+            }
+            if (check->loop && check->loop->lower.minimum) {
+                NLSpanFloor *floor = malloc(sizeof(*floor));
+                if (!floor) {
+                    (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+                    return 0;
+                }
+                *floor = (NLSpanFloor){args[1], check->loop->lower.minimum,
+                                       check->artifact->span_floors};
+                check->artifact->span_floors = floor;
             }
             const size_t alternatives = (size_t)(index.upper - index.lower + 1);
             result = (NLSemanticValueView){
@@ -11263,6 +11278,7 @@ check_body:
     loop.replay_body = NULL;
     loop.lower = (NLLoopLowerBound){0};
     loop.initial_minimum = 0;
+    loop.copies = (NLLoopCopies){0};
     const bool retain_scalar_control =
         loop.array_inductive || ordinary_loop_entry(&loop);
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
@@ -11386,6 +11402,14 @@ check_body:
     /* A type-wide proof needs no induction. When an operation uses
      * the hypothesis, the complete same-target transfer must close before
      * any caller-visible exit or checked header is published. */
+    if (loop.replay_body && loop.header &&
+        nl_control_loop_close_copies(loop.header, body_artifact,
+                                     &loop.copies) != NL_CHECK_OK) {
+        fail(&body, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "P14-CONTINUE-COPY",
+             "continue does not preserve the guarded entry value");
+        goto body_failure;
+    }
     if (loop.lower.minimum) {
         status = nl_control_loop_close_lower(loop.header, &loop.lower,
                                              loop.initial_minimum);

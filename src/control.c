@@ -73,6 +73,7 @@ struct NLLoopHeader {
     NLValueId slots[NL_CONTROL_MAX_SLOTS];
     bool wide, wide_memory;
     NLLoopLowerBound lower;
+    NLLoopCopies copies;
     NLReferenceFacts array_write;
 };
 
@@ -1470,6 +1471,54 @@ static NLCheckedNodeId scalar_loop_argument(const NLCheckedFragment *f,
     return first;
 }
 
+static bool preserved_copies(const NLLoopHeader *header,
+                             const NLCheckedFragment *body,
+                             const NLLoopCopies *copies)
+{
+    const NLScalarLoopView loop = {.owner = body->scalar_loop_owner,
+                                   .body = body,
+                                   .target = header->target,
+                                   .count = header->count};
+    for (size_t slot = 0; slot < NL_CONTROL_MAX_SLOTS; ++slot) {
+        const NLCheckedNodeId init = copies->initializer[slot];
+        if (!init)
+            continue;
+        const NLCheckedNodeView *input = nl_checked_node_view(loop.owner, init);
+        if (slot >= header->count || !input || input->result_count != 1 ||
+            input->results[0].value != header->slots[slot] ||
+            input->type != nl_semantic_core_type(body->context, NL_TYPE_USIZE))
+            return false;
+        for (size_t i = 0; i < nl_control_exits_count(body->exits); ++i) {
+            const Exit *edge = &body->exits->edges[i];
+            if (edge->view.kind != NL_EXIT_CONTINUE)
+                continue;
+            const SourceBreak *source = &edge->source;
+            if (!source->owner ||
+                !scalar_loop_exit(edge, &loop, source->owner, source->node,
+                                  NL_EXIT_CONTINUE))
+                return false;
+            const NLCheckedNodeView *node =
+                nl_checked_node_view(source->owner, source->node);
+            const NLCheckedNodeId arg =
+                scalar_loop_argument(source->owner, node->initializer, slot);
+            if (!nl_integer_preserves_copy(body, slot, input, source->owner,
+                                           arg))
+                return false;
+        }
+    }
+    return true;
+}
+
+NLCheckStatus nl_control_loop_close_copies(NLLoopHeader *header,
+                                           const NLCheckedFragment *body,
+                                           const NLLoopCopies *copies)
+{
+    if (!header || !preserved_copies(header, body, copies))
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    header->copies = *copies;
+    return NL_CHECK_OK;
+}
+
 static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
                                        const NLLoopLowerBound *lower,
                                        size_t *continue_minimum,
@@ -1598,6 +1647,16 @@ NLCheckStatus nl_control_loop_close_lower(NLLoopHeader *header,
 NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *loop)
 {
     const NLLoopHeader *header = loop->body->scalar_loop_header;
+    const NLCheckedNodeView *site =
+        nl_checked_node_view(loop->owner, loop->site);
+    for (size_t i = 0; i < loop->count; ++i)
+        if (header->copies.initializer[i] &&
+            scalar_loop_argument(loop->owner, site->first_argument, i) !=
+                header->copies.initializer[i])
+            return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    if (!preserved_copies(header, loop->body, &header->copies))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    loop->copies = header->copies;
     if (!header->lower.minimum)
         return NL_CHECK_OK;
     const NLCheckedNodeView *node =

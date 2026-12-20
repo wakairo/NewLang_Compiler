@@ -65,6 +65,26 @@ def main(compiler, host, sanitizer):
     guard = (HERE / "guard.nl").read_text()
     subtract = (HERE / "subtract.nl").read_text()
     narrow = (HERE / "narrow.nl").read_text()
+    previous = "                    let x = read(element(view, i - usize(1)));"
+    current = "                    let current = read(element(view, i));"
+    paired = change(subtract, "continue(i + usize(1), x);",
+                    "assert(x < current); continue(i + usize(1), x);")
+    carried = change(guard, USE, """loop (i = cursor, step = usize(0)) {
+            let x = read(element(view, i));
+            let keep = i;
+            if (step < usize(2)) { continue(keep, step + usize(1)); }
+            else { break x; }
+        }""")
+    limit = change(change(guard, GUARD, "used < len(view)"), USE,
+                   """loop (bound = used, step = usize(0)) {
+            let x = if (cursor < bound) { read(element(view, cursor)) } else { u8(0) };
+            let keep = bound;
+            if (step < usize(2)) { continue(keep, step + usize(1)); }
+            else { break x; }
+        }""")
+    split = change(carried, "continue(keep, step + usize(1));",
+                   "if (step == usize(0)) { continue(i, usize(1)); } "
+                   "else { continue(keep, usize(2)); }")
     with TemporaryDirectory(prefix="p2377-") as temporary:
         root = Path(temporary)
 
@@ -106,6 +126,19 @@ def main(compiler, host, sanitizer):
                 guard, f"if ({GUARD}) {{ {USE} }} else {{ u8(0) }}",
                 f"let good = {GUARD}; if (good) {{ {USE} }} else {{ u8(0) }}")),
             ("positive-subtraction", subtract),
+            ("direct-first", change(paired, previous, current + "\n" + previous)),
+            ("subtract-first", change(paired, previous, previous + "\n" + current)),
+            ("stronger-entry", change(paired.replace(previous, previous + "\n" + current),
+                                      "i = usize(1)", "i = usize(2)")),
+            ("same-copy", carried),
+            ("same-limit", limit),
+            ("both-edges", split),
+            ("second-slot", change(change(carried, "i = cursor, step = usize(0)",
+                                           "step = usize(0), i = cursor"),
+                                   "continue(keep, step + usize(1))",
+                                   "continue(step + usize(1), keep)")),
+            ("same-direct", change(carried, "continue(keep,", "continue(i,")),
+            ("same-original", change(carried, "continue(keep,", "continue(cursor,")),
             ("retained-conversion", narrow),
         ):
             case(name, source, native)
@@ -123,6 +156,10 @@ def main(compiler, host, sanitizer):
                            directory, expected)
 
         negatives = (
+            ("one-changed-edge", change(split, "continue(keep,", "continue(used,"),
+             "P14-CONTINUE-COPY"),
+            ("changed-index", change(carried, "continue(keep,", "continue(usize(8),"),
+             "P14-CONTINUE-COPY"),
             ("missing-bound", change(read, "used <= len(view)",
                                      "used > usize(0)"), "SPAN-ELEMENT-BOUNDS"),
             ("equal-to-length", change(read, "i < used", "i <= used"),

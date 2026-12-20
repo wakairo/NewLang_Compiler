@@ -129,11 +129,17 @@ bool nl_integer_arithmetic_range_fits(const NLIntegerType *, NLIntegerOp,
 bool nl_integer_loop_initializer_minimum(const NLCheckedFragment *,
                                          const NLSemanticContext *,
                                          NLCheckedNodeId, size_t *);
+bool nl_integer_preserves_copy(const NLCheckedFragment *body, size_t slot,
+                               const NLCheckedNodeView *input,
+                               const NLCheckedFragment *edge,
+                               NLCheckedNodeId arg);
+bool nl_integer_span_entry_range(
+    const NLCheckedFragment *body, const NLCheckedNodeId *initials,
+    size_t count, NLLoopCopies *required, const NLLoopLowerBound *lower,
+    const NLCheckedFragment *owner, const NLSemanticContext *world,
+    const NLCheckedNodeView *operand, const NLIntegerSpanBounds *bounds,
+    NLIntegerRange *range);
 /* Accumulate the minimum from reachable actuals for the selected slot. */
-void nl_integer_apply_loop_minimum(const NLLoopLowerBound *,
-                                   const NLCheckedFragment *,
-                                   const NLSemanticContext *,
-                                   const NLCheckedNodeView *, NLIntegerRange *);
 NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *,
                                        const NLCheckedFragment *,
                                        NLCheckedNodeId site,
@@ -166,7 +172,7 @@ bool nl_integer_span_element_range(
 bool nl_integer_replay_span_element_range(
     const NLCheckedFragment *, NLCheckedNodeId site,
     const NLCheckedFragment *body, NLCheckedNodeId span,
-    NLCheckedNodeId operand, const NLLoopLowerBound *, NLIntegerRange *);
+    NLCheckedNodeId operand, const NLScalarLoopView *, NLIntegerRange *);
 /* A guarded point projection is bounded by the length of its actual span.
  * An inductive Array loop checks every possible child of that point; a
  * non-loop Change also needs the singular destination proof from its own
@@ -182,7 +188,7 @@ bool nl_integer_replay_span_point(const NLCheckedFragment *,
                                   NLCheckedNodeId site,
                                   const NLCheckedFragment *body,
                                   NLCheckedNodeId reference,
-                                  bool inductive_loop, const NLLoopLowerBound *,
+                                  bool inductive_loop, const NLScalarLoopView *,
                                   NLIntegerSpanPoint *);
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
                                     const NLSemanticContext *,
