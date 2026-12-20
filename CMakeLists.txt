@@ -109,10 +109,16 @@ target_link_libraries(newlangc PRIVATE newlang_checked_c_node newlang_semantic n
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
-    # Attribute both registration entries to the harness's registration phase.
-    set(newlang_registration_oom_wrap_options
-        -Wl,--wrap=nl_semantic_register_function_unit
-        -Wl,--wrap=nl_semantic_register_function_unit_with_cause)
+    # The OOM-only adapter shares the frozen harness's phase state.
+    function(newlang_add_registration_oom target harness hit_flag)
+        add_executable(${target} tests/support/function_unit_oom_wrap.c)
+        target_compile_definitions(${target} PRIVATE
+            NL_TEST_OOM_HARNESS="../${harness}"
+            NL_TEST_REGISTRATION_FAULT_REACHED=${hit_flag})
+        target_link_options(${target} PRIVATE
+            -Wl,--wrap=nl_semantic_register_function_unit
+            -Wl,--wrap=nl_semantic_register_function_unit_with_cause)
+    endfunction()
     include(tests/p1507/CMakeLists.txt)
     include(tests/p1517/CMakeLists.txt)
     include(tests/p1529/CMakeLists.txt)
@@ -1483,7 +1489,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p990/run.py" "$<TARGET_FILE:newlangc>"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p990" "negative")
     add_executable(p1107_probe tests/p1107/probe.c)
-    add_executable(p1107_oom tests/p1107/probe.c)
+    newlang_add_registration_oom(p1107_oom p1107/probe.c reached)
     target_compile_definitions(p1107_oom PRIVATE P1107_OOM)
     foreach(target p1107_probe p1107_oom)
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic newlang_parser)
@@ -1491,7 +1497,7 @@ include(tests/p1455/CMakeLists.txt)
     target_link_options(p1107_oom PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc
         -Wl,--wrap=calloc -no-pie
         -Wl,--wrap=nl_parser_parse_function_unit -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options} -Wl,--wrap=nl_semantic_check_expression)
+        -Wl,--wrap=nl_semantic_check_expression)
     target_compile_options(p1107_oom PRIVATE -fno-pie)
     foreach(profile 01-bound 02-inline 03-no-caller-write 04-two-originals 05-equal-bits-old)
         if(profile STREQUAL "02-inline")
@@ -1520,7 +1526,7 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(p1117_probe tests/p1117/probe.c)
     add_executable(p1117_lineage tests/p1117/lineage_v2.c)
     add_executable(p1117_safety tests/p1117/safety_v3.c)
-    add_executable(p1117_oom tests/p1117/safety_oom_v2.c)
+    newlang_add_registration_oom(p1117_oom p1117/safety_oom_v2.c fault_reached)
     foreach(target p1117_probe p1117_lineage p1117_safety p1117_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1535,7 +1541,6 @@ include(tests/p1455/CMakeLists.txt)
     target_compile_options(p1117_oom PRIVATE -fno-pie)
     target_link_options(p1117_oom PRIVATE -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-equality 02-less-than 09-wide-equality)
         add_test(NAME p1117_${profile}_current.unit COMMAND p1117_safety
@@ -1577,7 +1582,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_BINARY_DIR}/p1117-c217-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}")
     add_executable(p1123_safety tests/p1123/safety.c)
-    add_executable(p1123_oom tests/p1123/safety.c)
+    newlang_add_registration_oom(p1123_oom p1123/safety.c hit)
     foreach(target p1123_safety p1123_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1589,7 +1594,6 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-stutter-less 02-stutter-equality 11-prefix-current
                     13-reversed-arms 14-first-break)
@@ -1607,7 +1611,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_BINARY_DIR}/p1123-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p1133_safety tests/p1133/safety.c)
-    add_executable(p1133_oom tests/p1133/safety.c)
+    newlang_add_registration_oom(p1133_oom p1133/safety.c hit)
     foreach(target p1133_safety p1133_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1619,7 +1623,6 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-three 02-sub-three)
         add_test(NAME p1133_${profile}_current.unit COMMAND p1133_safety
@@ -1638,7 +1641,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1133-bounds")
     add_executable(p1139_safety tests/p1139/safety.c)
-    add_executable(p1139_oom tests/p1139/safety.c)
+    newlang_add_registration_oom(p1139_oom p1139/safety.c hit)
     foreach(target p1139_safety p1139_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1650,7 +1653,6 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-many 05-sub-many)
         add_test(NAME p1139_${profile}_current.unit COMMAND p1139_safety
@@ -1665,7 +1667,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1139-native")
     add_executable(p1146_safety tests/p1146/safety.c)
-    add_executable(p1146_oom tests/p1146/safety.c)
+    newlang_add_registration_oom(p1146_oom p1146/safety.c hit)
     foreach(target p1146_safety p1146_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1677,7 +1679,6 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-many-first 02-add-zero-second 03-sub-many-second 04-add-one-first)
         add_test(NAME p1146_${profile}_current.unit COMMAND p1146_safety
@@ -1976,7 +1977,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1158-native")
     add_executable(p1152_safety tests/p1152/safety.c)
-    add_executable(p1152_oom tests/p1152/safety.c)
+    newlang_add_registration_oom(p1152_oom p1152/safety.c hit)
     foreach(target p1152_safety p1152_oom)
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic)
@@ -1988,7 +1989,6 @@ include(tests/p1455/CMakeLists.txt)
         -Wl,--wrap=calloc -Wl,--wrap=realloc
         -Wl,--wrap=nl_parser_parse_function_unit
         -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options}
         -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-add-less-true 02-zero-less-false 03-sub-equal-true 04-one-equal-false)
         add_test(NAME p1152_${profile}_current.unit COMMAND p1152_safety
@@ -2005,7 +2005,7 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1152-native")
     add_executable(p1098_probe tests/p1098/probe.c)
-    add_executable(p1098_oom tests/p1098/probe.c)
+    newlang_add_registration_oom(p1098_oom p1098/probe.c reached)
     target_compile_definitions(p1098_oom PRIVATE P1098_OOM)
     foreach(target p1098_probe p1098_oom)
         target_link_libraries(${target} PRIVATE newlang_checked_c_node newlang_semantic newlang_parser)
@@ -2015,7 +2015,7 @@ include(tests/p1455/CMakeLists.txt)
     target_compile_options(p1098_oom PRIVATE -fno-pie)
     target_link_options(p1098_oom PRIVATE
         -Wl,--wrap=nl_parser_parse_function_unit -Wl,--wrap=nl_parser_parse_expression_fragment
-        ${newlang_registration_oom_wrap_options} -Wl,--wrap=nl_semantic_check_expression)
+        -Wl,--wrap=nl_semantic_check_expression)
     foreach(profile 01-bound 02-inline 03-equal-bits 04-prefix 05-two-originals
                     11-no-caller-write 12-two-roots-no-caller-write)
         if(profile STREQUAL "02-inline")
