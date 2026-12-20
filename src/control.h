@@ -136,6 +136,15 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *,
                                             const NLValueId *, size_t,
                                             bool wide_slots, bool wide_memory,
                                             NLLoopHeader **);
+bool nl_control_array_write_loan_valid(const NLSemanticContext *,
+                                       NLReferenceFacts);
+NLCheckStatus nl_loop_header_create_array_write(const NLControlState *,
+                                                NLControlTarget *,
+                                                const NLValueId *, size_t,
+                                                NLReferenceFacts,
+                                                NLLoopHeader **);
+NLCheckStatus nl_control_array_loop_break_frame(const NLLoopHeader *,
+                                                const NLControlState *);
 void nl_loop_header_destroy(NLLoopHeader *);
 NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
                                       const NLControlState *, const NLValueId *,
@@ -167,9 +176,11 @@ typedef struct {
     NLSymbolId parameter;
     size_t count;
     NLLoopLowerBound lower;
+    NLReferenceFacts array_write;
 } NLScalarLoopView;
 
 bool nl_control_ordinary_loop_header(const NLLoopHeader *);
+bool nl_control_loop_writes_array(const NLCheckedFragment *, NLCheckedNodeId);
 bool nl_control_scalar_loop(const NLCheckedFragment *, NLCheckedNodeId,
                             NLScalarLoopView *);
 NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *);

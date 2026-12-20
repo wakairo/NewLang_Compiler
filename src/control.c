@@ -1,5 +1,6 @@
 #include "control.h"
 #include "copy_body_internal.h"
+#include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
 #include "semantic_internal.h"
@@ -72,6 +73,7 @@ struct NLLoopHeader {
     NLValueId slots[NL_CONTROL_MAX_SLOTS];
     bool wide, wide_memory;
     NLLoopLowerBound lower;
+    NLReferenceFacts array_write;
 };
 
 NLCheckStatus nl_control_target_create(NLControlTargetKind kind,
@@ -1060,6 +1062,41 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *entry,
     *out = h;
     return NL_CHECK_OK;
 }
+
+bool nl_control_array_write_loan_valid(const NLSemanticContext *c,
+                                       NLReferenceFacts ref)
+{
+    if (!ref.place || ref.place > c->place_count || !ref.scope ||
+        ref.scope > c->scope_count || !c->scopes[ref.scope - 1].active ||
+        !ref.readable || !ref.writable || ref.occurrence_dependency ||
+        ref.provenance != NL_PROVENANCE_VALID)
+        return false;
+    const NLSemanticPlaceView root = c->places[ref.place - 1];
+    if (!root.live || root.incarnation != ref.incarnation ||
+        !root.implicit_local || !root.independent_root ||
+        root.parent_aggregate || root.parent_sum || root.governing_domain ||
+        root.placement.region || !nl_fixed_array_type(c, root.type))
+        return false;
+    const NLTypeId element = c->types[root.type - 1].view.target;
+    return nl_ordinary_copy_member_type(c, element) &&
+           !c->types[element - 1].view.field_count &&
+           nl_ordinary_copy_package(c, root.type, root.current_value, ref.place,
+                                    0);
+}
+
+NLCheckStatus nl_loop_header_create_array_write(
+    const NLControlState *entry, NLControlTarget *target, const NLValueId *ids,
+    size_t count, NLReferenceFacts loan, NLLoopHeader **out)
+{
+    if (!entry || !nl_control_array_write_loan_valid(entry->context, loan))
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    NLCheckStatus status = nl_loop_header_create_bounded(
+        entry, target, ids, count, true, false, out);
+    if (status == NL_CHECK_OK)
+        (*out)->array_write = loan;
+    return status;
+}
+
 void nl_loop_header_destroy(NLLoopHeader *h)
 {
     if (h != NULL) {
@@ -1068,6 +1105,10 @@ void nl_loop_header_destroy(NLLoopHeader *h)
         free(h);
     }
 }
+
+static NLCheckStatus loop_header_frame(const NLLoopHeader *,
+                                       const NLControlState *);
+
 NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
                                       const NLControlState *state,
                                       const NLValueId *ids, size_t count)
@@ -1107,6 +1148,18 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         }
     }
+    return loop_header_frame(h, state);
+}
+
+static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
+                                       const NLControlState *state)
+{
+    const NLSemanticContext *a = h->entry->context, *b = state->context;
+    const Origin *o = h->entry->origin;
+    const bool copy_slots_exact_memory = h->wide && !h->wide_memory;
+    const NLPlaceId array = h->array_write.place;
+    if (state->origin != o || (array && !nl_copy_same_types(a, b)))
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (a->binding_count != b->binding_count ||
         a->place_count != b->place_count || a->scope_count != b->scope_count ||
         a->domain_count != b->domain_count ||
@@ -1115,6 +1168,9 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         (!copy_slots_exact_memory &&
          a->occurrence_count != b->occurrence_count) ||
         a->function_count != b->function_count)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (array && (!nl_control_array_write_loan_valid(b, h->array_write) ||
+                  nl_fixed_validate(b) != NL_CHECK_OK))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     for (size_t i = 0; i < a->binding_count; ++i) {
         NLSemanticBindingView x = a->bindings[i].view, y = b->bindings[i].view;
@@ -1125,6 +1181,11 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             x.availability != y.availability)
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy && x.value != y.value)
+            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        if (array && (x.availability != y.availability ||
+                      (x.value != y.value &&
+                       (x.place != array ||
+                        y.value != b->places[array - 1].current_value))))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     for (size_t i = 0; i < a->place_count; ++i) {
@@ -1154,6 +1215,10 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
              x.placement.start != y.placement.start ||
              x.placement.length != y.placement.length))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        /* Only the installed package of this particular loan and its
+         * flat children have unknown current contents at this header. */
+        if (array && (i + 1 == array || x.parent_aggregate == array))
+            continue;
         if (!h->wide_memory || !flat(a, x.type) ||
             !a->types[x.type - 1].view.is_copy || x.current_value == 0 ||
             y.current_value == 0 ||
@@ -1215,7 +1280,8 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             if (i >= o->values || i >= a->value_count ||
                 !same_refs(a->values[i], v))
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-        } else if (!flat(b, v.type)) {
+        } else if (!flat(b, v.type) &&
+                   (!array || b->places[array - 1].current_value != i + 1)) {
             /* Exact-memory loops can capture a stable Copy package (e.g. an
              * Array or a lexical span). It is part of the entry frame, not
              * a fresh cyclic slot or a newly surviving scoped value. */
@@ -1232,6 +1298,15 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
     }
     return NL_CHECK_OK;
 }
+
+NLCheckStatus nl_control_array_loop_break_frame(const NLLoopHeader *header,
+                                                const NLControlState *state)
+{
+    if (!header || !header->array_write.place || !state)
+        return NL_CHECK_INTERNAL_ERROR;
+    return loop_header_frame(header, state);
+}
+
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
                                      const NLControlExits *set)
 {
@@ -1270,6 +1345,14 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
             return false;
     }
     return true;
+}
+
+bool nl_control_loop_writes_array(const NLCheckedFragment *owner,
+                                  NLCheckedNodeId id)
+{
+    const NLCheckedFragment *body = nl_checked_loop_body(owner, id);
+    return body && body->scalar_loop_header &&
+           body->scalar_loop_header->array_write.place;
 }
 
 bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
@@ -1315,12 +1398,25 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
     }
     if (arg || nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
         return false;
+    if (header->array_write.place) {
+        if (!loop->break_edges || loop->return_edges)
+            return false;
+        for (size_t i = 0; i < nl_control_exits_count(body->exits); ++i) {
+            const NLControlExitView *edge =
+                nl_control_exit_view(body->exits, i);
+            if (edge->kind == NL_EXIT_BREAK &&
+                nl_control_array_loop_break_frame(header, edge->state) !=
+                    NL_CHECK_OK)
+                return false;
+        }
+    }
     *out = (NLScalarLoopView){.owner = owner,
                               .body = body,
                               .target = header->target,
                               .site = id,
                               .parameter = parameter,
-                              .count = header->count};
+                              .count = header->count,
+                              .array_write = header->array_write};
     return true;
 }
 

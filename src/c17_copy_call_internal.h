@@ -1091,6 +1091,19 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
+    if (loop.array_write.place) {
+        const NLCheckedNodeView *header =
+            frame->loan ? frame->loan->node : NULL;
+        const NLReferenceFacts ref = loop.array_write;
+        if (!header || header->kind != NL_CHECKED_LOAN_HEADER ||
+            header->field.present || header->loan.from_ptr ||
+            header->loan.is_exclusive ||
+            header->loan.access != NL_ACCESS_WRITE ||
+            header->loan.place != ref.place ||
+            header->loan.scope != ref.scope ||
+            header->loan.incarnation != ref.incarnation)
+            return false;
+    }
     NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
     if (status == NL_CHECK_OK && nl_linear_break_scalar_cycle(f, id)) {
         NLLinearBreakView receipt;
@@ -1739,12 +1752,13 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
             !copy_call_expression(plan, frame, operand, depth + 1))
             return false;
         bound[i - 1] = nl_integer_type_range(usize);
-        const bool proved = subspan ? nl_integer_replay_expression_range(
-                                          f, id, frame->function->body, operand,
-                                          usize, &bound[i - 1])
-                                    : nl_integer_replay_span_element_range(
-                                          f, id, frame->function->body, operand,
-                                          &input, &bound[0]);
+        const bool proved = subspan
+                                ? nl_integer_replay_expression_range(
+                                      f, id, frame->function->body, operand,
+                                      usize, &bound[i - 1])
+                                : nl_integer_replay_span_element_range(
+                                      f, id, frame->function->body,
+                                      node->first_argument, operand, &bound[0]);
         if (!proved) {
             plan->range_oom = true;
             return false;
@@ -1854,9 +1868,8 @@ static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
            copy_call_reference_copy(expected, pointer);
 }
 
-/* The source arm is emitted for the general function. In a retained actual
- * with several possible children, replay must prove that this call skips
- * the arm. Each participating actual that reaches it has a field Change. */
+/* Replay either the skipped actual or the bounded point selection in the
+ * active Array loop. The generated expression writes the selected place. */
 static bool copy_call_retained_array_change(CopyCallPlan *plan,
                                             CopyCallFrame *frame,
                                             NLCheckedNodeId id,
@@ -1873,9 +1886,25 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
         !nl_semantic_place_view(f->context, first.place, &child) ||
         !nl_semantic_place_view(f->context, child.parent_aggregate, &root) ||
         !nl_fixed_array_type(f->context, root.type) ||
-        frame->function->declaration->result != root.type ||
         !copy_call_package(f->context, incoming->type,
                            incoming->results[0].value, 0, &package))
+        return false;
+    const NLReferenceFacts loan =
+        frame->loop ? frame->loop->array_write : (NLReferenceFacts){0};
+    const bool loop_write =
+        loan.place && child.parent_aggregate == loan.place &&
+        first.scope == loan.scope && root.incarnation == loan.incarnation;
+    if (loop_write) {
+        for (size_t i = 0; i < capability.reference_count; ++i) {
+            const NLReferenceFacts ref = capability.references[i];
+            NLSemanticPlaceView member;
+            if (ref.scope != loan.scope || !ref.writable ||
+                !nl_semantic_place_view(f->context, ref.place, &member) ||
+                member.parent_aggregate != loan.place ||
+                member.parent_incarnation != loan.incarnation)
+                return false;
+        }
+    } else if (frame->function->declaration->result != root.type)
         return false;
     NLIntegerSpanPoint point;
     if (!nl_integer_replay_span_point(f, id, frame->function->body,
@@ -1883,7 +1912,7 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
         plan->range_oom = true;
         return false;
     }
-    return point.skipped &&
+    return (loop_write ? point.bounded : point.skipped) &&
            (node->kind != NL_CHECKED_REPLACE ||
             copy_call_package(f->context, node->type, node->results[0].value, 0,
                               &package));

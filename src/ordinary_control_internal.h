@@ -43,6 +43,7 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
 {
     NLSemanticTypeView type;
     return loop->terminates || loop->type == nl_semantic_unit_type(c) ||
+           loop->type == nl_semantic_core_type(c, NL_TYPE_BOOL) ||
            nl_ordinary_copy_product_type(c, loop->type) ||
            nl_ordinary_copy_sum_type(c, loop->type) ||
            (nl_semantic_type_view(c, loop->type, &type) &&
@@ -57,7 +58,9 @@ static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
     if (!f || depth >= NL_SEMANTIC_MAX_DEPTH)
         return true;
     for (size_t i = 0; i < f->count; ++i)
-        if (f->nodes[i].kind == NL_CHECKED_ASSERT ||
+        if ((f->nodes[i].kind == NL_CHECKED_LOOP &&
+             nl_control_loop_writes_array(f, i + 1)) ||
+            f->nodes[i].kind == NL_CHECKED_ASSERT ||
             f->nodes[i].kind == NL_CHECKED_BOOL_LITERAL ||
             f->nodes[i].kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)
             return true;
