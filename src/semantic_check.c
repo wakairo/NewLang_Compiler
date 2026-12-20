@@ -1,4 +1,5 @@
 #include "address_data_internal.h"
+#include "allocated_node_internal.h"
 #include "array4_source_internal.h"
 #include "c17_local_field_internal.h"
 #include "captured_read_internal.h"
@@ -27,9 +28,6 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* Private cross-TU declaration; keep the historical shared header unchanged. */
-NLCheckStatus nl_allocated_prepare_layout(NLSemanticContext *, NLTypeId);
 
 typedef struct LoopControl {
     struct LoopControl *parent;             /* borrowed lexical target stack */
@@ -1138,6 +1136,15 @@ static bool scalar_root_type(Check *check, NLTypeId type, NLSourceSpan span)
     return true;
 }
 
+static bool allocated_copy_root(const Check *check, NLSemanticPlaceView place)
+{
+    return check->allocated_slice && check->in_source_loan &&
+           place.independent_root && !place.parent_aggregate &&
+           !place.parent_sum && place.placement.region &&
+           place.governing_domain &&
+           nl_allocated_copy_type(check->context, place.type);
+}
+
 static bool write_ref(Check *check, NLValueId value, NLSourceSpan span)
 {
     const NLSemanticTypeView t =
@@ -1623,16 +1630,13 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             kind != NL_CHECKED_SWAP && check->in_source_loan &&
             old.parent_sum && nl_ordinary_copy_product_type(c, old.type) &&
             nl_ordinary_sum_loan_root(c, c->values[first - 1].reference);
-        const bool allocated_product =
-            check->allocated_slice && check->in_source_loan &&
-            old.independent_root && old.placement.region &&
-            old.governing_domain && nl_ordinary_copy_product_type(c, old.type);
-        if (!copy_child && !ordinary_payload && !allocated_product &&
+        const bool allocated_copy = allocated_copy_root(check, old);
+        if (!copy_child && !ordinary_payload && !allocated_copy &&
             !scalar_root_type(check, old.type, view(check, args[0])->span)) {
             return false;
         }
         if (kind == NL_CHECKED_SWAP) {
-            if (old.parent_aggregate != 0 || allocated_product) {
+            if (old.parent_aggregate != 0 || allocated_copy) {
                 fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
                      "FIELD-SWAP-PROFILE",
                      "fixed-field swap is outside the bounded mutation slice");
@@ -1855,10 +1859,12 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             c->values[old.current_value - 1].sum_owner = 0;
             if (kind == NL_CHECKED_STORE)
                 nl_sem_end_value(c, old.current_value);
+            const bool refresh_product =
+                ordinary_payload ||
+                (allocated_copy && nl_ordinary_copy_product_type(c, old.type));
             if (!host(check,
-                      (ordinary_payload || allocated_product)
-                          ? nl_fixed_refresh_product(c, place)
-                          : nl_sum_attach(c, place),
+                      refresh_product ? nl_fixed_refresh_product(c, place)
+                                      : nl_sum_attach(c, place),
                       span) ||
                 !host(check, nl_sum_payload_changed(c, place), span))
                 return false;
@@ -4172,20 +4178,21 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
              "read requires an ordinary ref with read access");
         return 0;
     }
-    if (check->allocated_slice &&
-        !nl_ordinary_copy_product_type(c, type.target)) {
-        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
-             "HEAP-LINK-READ-PROFILE",
-             "allocated read requires a Copy product ref or a supported link "
-             "projection");
-        return 0;
-    }
     if (!reference_live(check, ref, span))
         return 0;
     const NLSemanticValueView capability = c->values[ref - 1];
     const NLReferenceFacts reference = nl_sem_ref_fact(capability, 0);
     const NLPlaceId referent = reference.place;
     const NLSemanticPlaceView place = c->places[referent - 1];
+    const bool allocated_copy = allocated_copy_root(check, place);
+    if (check->allocated_slice && !allocated_copy &&
+        !nl_ordinary_copy_product_type(c, type.target)) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
+             "HEAP-LINK-READ-PROFILE",
+             "allocated read requires a Copy root ref or a supported link "
+             "projection");
+        return 0;
+    }
     const NLPlaceId array_root =
         check->in_source_loan ? array_child_root(c, referent) : 0;
     if (!array_root && !concrete_ref(check, ref, span))
@@ -4204,11 +4211,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     const bool sum_loan =
         array_root ||
         (check->in_source_loan && nl_ordinary_sum_loan_root(c, reference));
-    const bool allocated_product =
-        check->allocated_slice && check->in_source_loan && reference.readable &&
-        place.independent_root && place.governing_domain &&
-        place.placement.region && nl_ordinary_copy_product_type(c, place.type);
-    if (!sum_loan && !allocated_product &&
+    if (!sum_loan && !allocated_copy &&
         (!nl_ordinary_integer_loan_type(c, place.type) ||
          !place.independent_root || place.parent_aggregate ||
          place.parent_sum || place.governing_domain || place.placement.region ||
@@ -7604,20 +7607,27 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     const bool transport_entry =
         entry_body && !body.definition && !body.artifact->linear_breaks &&
         body.allocation_sites == 2 && nl_transport_entry(c, body.body_function);
+    /* The grant consumer needs the existing machine-proved entry seal even
+     * when no product value or scalar control triggers an ordinary profile. */
+    const bool grant_result = entry_body && !body.definition &&
+                              body.function_result == unit &&
+                              nl_h_origin_has_sites(caller->artifact) &&
+                              nl_allocated_copy_body(body.artifact, c);
     if ((predicate_result || widening_result || scalar_unit_result ||
          scalar_h_read || current_result || result_world || ordinary_control ||
          quantity_result || nominal_result || five_tail_writer ||
-         array_update_result || transport_entry || transport_producer) &&
-        !host(
-            &body,
-            nl_h_custody_seal_result(caller->artifact, body.artifact, call_id,
-                                     result_world || ordinary_control ||
-                                             (quantity_result && entry_body) ||
-                                             array_update_result ||
-                                             nominal_result || transport_entry
-                                         ? c
-                                         : NULL),
-            call_span))
+         array_update_result || transport_entry || transport_producer ||
+         grant_result) &&
+        !host(&body,
+              nl_h_custody_seal_result(
+                  caller->artifact, body.artifact, call_id,
+                  result_world || ordinary_control ||
+                          (quantity_result && entry_body) ||
+                          array_update_result || nominal_result ||
+                          transport_entry || grant_result
+                      ? c
+                      : NULL),
+              call_span))
         goto failure;
     if (body.artifact->copy_body && body.artifact->copy_body->current_loop &&
         caller->capture_copy_body && caller->artifact->copy_body &&
@@ -12736,9 +12746,6 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     const bool certified = check->closure_probe ||
                            (nl_recursive_local_type(check->context, h) &&
                             check->context->types[h - 1].view.field_count == 4);
-    const bool ordinary_capture =
-        check->allocated_slice && !certified &&
-        nl_ordinary_copy_product_type(check->context, h);
     const size_t limit = certified ? 5 : 2;
     if (check->loop != NULL || *check->allocation_budget >= limit ||
         (*check->allocation_budget != 0 &&
@@ -12767,6 +12774,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     if (!host(check, registry, trial->span))
         return 0;
     NLSemanticContext *c = check->context;
+    const bool ordinary_capture =
+        check->allocated_slice && !certified && nl_allocated_copy_type(c, h);
     const NLSyntaxView *arms[2] = {0};
     for (const NLSyntaxNode *n = syntax->data.match.arms; n != NULL;
          n = nl_syntax_next_argument(n)) {
@@ -15640,12 +15649,14 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
         target = check_type(check, syntax->data.call.type);
         if (target == 0)
             return 0;
-        if (!nl_allocated_type(c, target)) {
-            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
-                 "ALLOCATED-TARGET-PROFILE",
+        NLCheckStatus layout = nl_allocated_prepare_layout(c, target);
+        if (layout == NL_CHECK_SEMANTIC_UNSUPPORTED) {
+            fail(check, layout, syntax->span, "ALLOCATED-TARGET-PROFILE",
                  "slot target requires a complete supported layout");
             return 0;
         }
+        if (!host(check, layout, syntax->span))
+            return 0;
         operation.data.slot_target = target;
     }
     size_t count = kind == NL_RAW_DEALLOCATE ? 2 : 1;
