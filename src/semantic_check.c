@@ -5109,7 +5109,7 @@ static bool array4_ordinary_name(Check *check, const NLSyntaxNode *call_node)
 }
 
 static bool array_subscript_range(Check *check, NLCheckedNodeId operand,
-                                  const NLSemanticValueView *element_span,
+                                  NLCheckedNodeId element_span,
                                   NLIntegerRange *range)
 {
     const NLIntegerType *usize = nl_integer_kind(NL_TYPE_USIZE);
@@ -5125,8 +5125,8 @@ static bool array_subscript_range(Check *check, NLCheckedNodeId operand,
     *range = nl_integer_type_range(usize);
     const bool proved =
         element_span ? nl_integer_span_element_range(
-                           check->artifact, check->context, operand,
-                           element_span, checked_expression_range, check, range)
+                           check->artifact, check->context, element_span,
+                           operand, checked_expression_range, check, range)
                      : nl_integer_expression_range(
                            check->artifact, check->context, operand, usize,
                            checked_expression_range, check, range);
@@ -5198,13 +5198,13 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
             .scalar_value = length};
     } else {
         NLIntegerRange index;
-        const NLSemanticValueView *element_span =
-            kind == NL_CHECKED_SPAN_ELEMENT ? &base : NULL;
+        const NLCheckedNodeId element_span =
+            kind == NL_CHECKED_SPAN_ELEMENT ? args[0] : 0;
         if (!array_subscript_range(check, args[1], element_span, &index))
             return 0;
         if (kind == NL_CHECKED_SUBSPAN) {
             NLIntegerRange extent;
-            if (!array_subscript_range(check, args[2], NULL, &extent))
+            if (!array_subscript_range(check, args[2], 0, &extent))
                 return 0;
             if (index.lower != index.upper || extent.lower != extent.upper ||
                 index.upper > length || extent.upper > length - index.upper) {
