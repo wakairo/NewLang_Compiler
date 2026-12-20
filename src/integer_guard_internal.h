@@ -67,6 +67,7 @@ bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
                             const NLCheckedNodeView *, NLIntegerRange *);
 bool nl_integer_guard_span_range(const NLIntegerGuard *,
+                                 const NLSemanticContext *guard_world,
                                  const NLCheckedFragment *,
                                  const NLSemanticContext *,
                                  const NLCheckedNodeView *,
@@ -129,6 +130,10 @@ bool nl_integer_loop_initializer_minimum(const NLCheckedFragment *,
                                          const NLSemanticContext *,
                                          NLCheckedNodeId, size_t *);
 /* Accumulate the minimum from reachable actuals for the selected slot. */
+void nl_integer_apply_loop_minimum(const NLLoopLowerBound *,
+                                   const NLCheckedFragment *,
+                                   const NLSemanticContext *,
+                                   const NLCheckedNodeView *, NLIntegerRange *);
 NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *,
                                        const NLCheckedFragment *,
                                        NLCheckedNodeId site,
@@ -137,6 +142,7 @@ NLCheckStatus nl_integer_loop_continue(const NLLoopLowerBound *,
 bool nl_integer_replay_unentered(const NLCheckedFragment *, NLCheckedNodeId,
                                  const NLCheckedFragment *body);
 typedef bool (*NLIntegerRangeRefine)(void *, const NLCheckedFragment *,
+                                     const NLSemanticContext *,
                                      const NLCheckedNodeView *,
                                      const NLIntegerSpanBounds *,
                                      NLIntegerRange *);
@@ -157,26 +163,26 @@ bool nl_integer_replay_expression_range(const NLCheckedFragment *,
 bool nl_integer_span_element_range(
     const NLCheckedFragment *, const NLSemanticContext *, NLCheckedNodeId span,
     NLCheckedNodeId operand, NLIntegerRangeRefine, void *, NLIntegerRange *);
-bool nl_integer_replay_span_element_range(const NLCheckedFragment *,
-                                          NLCheckedNodeId site,
-                                          const NLCheckedFragment *body,
-                                          NLCheckedNodeId span,
-                                          NLCheckedNodeId operand,
-                                          NLIntegerRange *);
-/* A guarded point projection is bounded by the length of its actual span,
- * independently of any particular actual index. A known excluded index can
- * describe a skipped write, never a child on the retained source edge. */
+bool nl_integer_replay_span_element_range(
+    const NLCheckedFragment *, NLCheckedNodeId site,
+    const NLCheckedFragment *body, NLCheckedNodeId span,
+    NLCheckedNodeId operand, const NLLoopLowerBound *, NLIntegerRange *);
+/* A guarded point projection is bounded by the length of its actual span.
+ * An inductive Array loop checks every possible child of that point; a
+ * non-loop Change also needs the singular destination proof from its own
+ * span's length. A known excluded index can describe a skipped write. */
 typedef struct {
     bool bounded;
     bool skipped;
 } NLIntegerSpanPoint;
 bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
-                           NLCheckedNodeId reference, NLIntegerRangeRefine,
-                           void *, NLIntegerSpanPoint *);
+                           NLCheckedNodeId reference, bool inductive_loop,
+                           NLIntegerRangeRefine, void *, NLIntegerSpanPoint *);
 bool nl_integer_replay_span_point(const NLCheckedFragment *,
                                   NLCheckedNodeId site,
                                   const NLCheckedFragment *body,
                                   NLCheckedNodeId reference,
+                                  bool inductive_loop, const NLLoopLowerBound *,
                                   NLIntegerSpanPoint *);
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
                                     const NLSemanticContext *,

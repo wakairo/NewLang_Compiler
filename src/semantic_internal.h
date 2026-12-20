@@ -234,7 +234,7 @@ struct NLCheckedFragment {
     NLControlExits *exits;        /* owned complete finite control evidence */
     NLControlTarget *function_target; /* owned boundary identity, if any */
     /* The ordinary scalar iteration retains its checked header and borrows
-     * its lexical owner. Numeric facts do not cross that loop boundary. */
+     * its lexical owner for replay of facts about preserved entry values. */
     NLLoopHeader *scalar_loop_header;
     const struct NLCheckedFragment *scalar_loop_owner;
     NLCheckedNodeId scalar_loop_site;

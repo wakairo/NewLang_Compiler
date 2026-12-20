@@ -1752,13 +1752,14 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
             !copy_call_expression(plan, frame, operand, depth + 1))
             return false;
         bound[i - 1] = nl_integer_type_range(usize);
-        const bool proved = subspan
-                                ? nl_integer_replay_expression_range(
-                                      f, id, frame->function->body, operand,
-                                      usize, &bound[i - 1])
-                                : nl_integer_replay_span_element_range(
-                                      f, id, frame->function->body,
-                                      node->first_argument, operand, &bound[0]);
+        const bool proved =
+            subspan ? nl_integer_replay_expression_range(
+                          f, id, frame->function->body, operand, usize,
+                          &bound[i - 1])
+                    : nl_integer_replay_span_element_range(
+                          f, id, frame->function->body, node->first_argument,
+                          operand, frame->loop ? &frame->loop->lower : NULL,
+                          &bound[0]);
         if (!proved) {
             plan->range_oom = true;
             return false;
@@ -1907,8 +1908,9 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     } else if (frame->function->declaration->result != root.type)
         return false;
     NLIntegerSpanPoint point;
-    if (!nl_integer_replay_span_point(f, id, frame->function->body,
-                                      node->first_argument, &point)) {
+    if (!nl_integer_replay_span_point(
+            f, id, frame->function->body, node->first_argument, loop_write,
+            frame->loop ? &frame->loop->lower : NULL, &point)) {
         plan->range_oom = true;
         return false;
     }
