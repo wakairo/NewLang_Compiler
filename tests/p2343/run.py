@@ -106,6 +106,11 @@ def main(compiler, host, sanitizer):
         ):
             native(compiler, host, sanitizer, source(name, text), case(name))
 
+        # The original stopped at P14-LOOP-PRECISION before #2363. The
+        # called variant checks the loop result and the caller's Copy.
+        for name in ("changing-backedge", "changing-backedge-called"):
+            native(compiler, host, sanitizer, HERE / f"{name}.nl", case(name))
+
         for name, text, diagnostic in (
             ("wrong-index", scan.replace("element(view, i)", "element(view, start)"), "SPAN-ELEMENT-BOUNDS"),
             ("inclusive-edge", scan.replace("i < len(view)", "i <= len(view)"), "SPAN-ELEMENT-BOUNDS"),
@@ -113,19 +118,6 @@ def main(compiler, host, sanitizer):
             ("break-across-loan", cross_loan_exit("break i;"), "P14-CONTROL-CONTEXT"),
             ("continue-across-loan", cross_loan_exit("continue(i);"), "P14-CONTROL-CONTEXT"),
             ("nested-through-loan", (HERE / "nested-through-loan.nl").read_text(), "USIZE-ADDITION-PRECISION"),
-            ("changing-backedge", """fn count(input: Array<u8,2>, n: usize) -> usize {
-    loan_write(input) { |root|
-        let view = array_span(root);
-        loop (i = usize(0)) {
-            if (i < n) {
-                store(element(view, usize(0)), u8(97));
-                continue(i + usize(1));
-            } else { break i; }
-        }
-    }
-}
-fn main() -> unit { unit }
-""", "P14-LOOP-PRECISION"),
             ("nonrepresentable", """fn main() -> unit {
     let input = Array<u8,2>{u8(17), u8(23)};
     let wide = u32(256);

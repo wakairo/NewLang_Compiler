@@ -92,6 +92,15 @@ const NLCheckedFragment *nl_logical_right_arm(const NLCheckedFragment *f,
     return arms[1 - stop];
 }
 
+static const NLCheckedFragment *range_parent(const NLCheckedFragment *f)
+{
+    if (f->if_parent)
+        return f->if_parent;
+    if (f->result_match_parent)
+        return f->result_match_parent;
+    return f->scalar_loop_owner;
+}
+
 /* Qualify value IDs by the actual fragment before following Copy origins.
  * Disjoint arms can allocate the same numeric ID. CHECK supplies its current
  * lexical ancestry and replay authenticates each crossing in that ancestry. */
@@ -104,8 +113,7 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
     if (!nl_guard_scalar_value(world, value, type, &current))
         return 0;
     for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        const NLCheckedFragment *parent =
-            f->if_parent ? f->if_parent : f->result_match_parent;
+        const NLCheckedFragment *parent = range_parent(f);
         if (parent && value <= f->branch_value_prefix) {
             f = parent;
             continue;
@@ -1270,7 +1278,7 @@ span_loan(const NLCheckedFragment *f, NLSourceSpan use, NLReferenceFacts ref)
                 contains(n->span, use))
                 return n;
         }
-        f = f->if_parent ? f->if_parent : f->result_match_parent;
+        f = range_parent(f);
     }
     return NULL;
 }
@@ -1291,8 +1299,7 @@ span_reference_source(const NLCheckedFragment **owner,
 {
     const NLCheckedFragment *f = *owner;
     for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        const NLCheckedFragment *parent =
-            f->if_parent ? f->if_parent : f->result_match_parent;
+        const NLCheckedFragment *parent = range_parent(f);
         if (parent && value <= f->branch_value_prefix) {
             f = parent;
             before = f->count + 1;
