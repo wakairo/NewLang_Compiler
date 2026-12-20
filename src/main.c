@@ -6699,7 +6699,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
 
     if (!export_name && entry_body && root_view &&
         root_view->type == nl_semantic_unit_type(context) &&
-        nl_h_origin_has_sites(entry) && grant_program(entry_body)) {
+        nl_h_origin_has_sites(entry) &&
+        nl_allocated_copy_body(entry_body, entry_body->context)) {
         if (assume_contracts)
             goto unsupported_contracts;
         result = emit_grants(output, entry, entry_body, path);
