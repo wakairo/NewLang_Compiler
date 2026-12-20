@@ -12342,6 +12342,20 @@ bool nl_allocated_post_matches(const NLSemanticContext *expected,
     return nl_node_unit_arm_frame(expected, &prefix, 0, result);
 }
 
+/* Keeping the ancestor needs exact equality of its live and ended state,
+ * including current facts and owners. Arm-local loans must also be closed. */
+static bool allocated_retained_post_matches(const NLSemanticContext *before,
+                                            const NLSemanticContext *arm,
+                                            const NLCheckedNodeView *result)
+{
+    if (!nl_allocated_post_matches(before, arm, result))
+        return false;
+    for (size_t i = before->scope_count; i < arm->scope_count; ++i)
+        if (arm->scopes[i].active)
+            return false;
+    return true;
+}
+
 /* Keep the existing shared unit-only closure validator unchanged. The
  * primitive result has no owner or hidden dependency to import; the exact
  * source arm must still close every suffix responsibility and prove the
@@ -12462,6 +12476,21 @@ static NLCheckStatus allocated_raw_prefix(Check *check, NLTypeId h,
     return NL_CHECK_OK;
 }
 
+static NLCheckStatus allocated_closed_goal(Check *check, NLTypeId target,
+                                           NLSourceSpan span,
+                                           NLSemanticContext **closed,
+                                           NLCheckedNodeView *certificate,
+                                           bool *raw_capture)
+{
+    NLCheckStatus status =
+        nl_allocated_closed_prefix(check->context, closed, certificate);
+    if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
+        status = allocated_raw_prefix(check, target, span, closed, certificate);
+        *raw_capture = status == NL_CHECK_OK;
+    }
+    return status;
+}
+
 static NLCheckedNodeId allocated_owner_choice(Check *branch,
                                               const NLSyntaxNode *syntax,
                                               NLValueId first, NLValueId second,
@@ -12540,6 +12569,9 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     const bool certified = check->closure_probe ||
                            (nl_recursive_local_type(check->context, h) &&
                             check->context->types[h - 1].view.field_count == 4);
+    const bool ordinary_capture =
+        check->allocated_slice && !certified &&
+        nl_ordinary_copy_product_type(check->context, h);
     const size_t limit = certified ? 5 : 2;
     if (check->loop != NULL || *check->allocation_budget >= limit ||
         (*check->allocation_budget != 0 &&
@@ -12634,14 +12666,9 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             closed_prefix = (NLSemanticContext *)closure->view.closed_post;
             certificate.captured_frame_closed = true;
         }
-    } else if (check->allocated_slice) {
-        NLCheckStatus s =
-            nl_allocated_closed_prefix(c, &closed_prefix, &certificate);
-        if (s == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
-            s = allocated_raw_prefix(check, h, trial->span, &closed_prefix,
-                                     &certificate);
-            raw_capture = s == NL_CHECK_OK;
-        }
+    } else if (check->allocated_slice && !ordinary_capture) {
+        const NLCheckStatus s = allocated_closed_goal(
+            check, h, trial->span, &closed_prefix, &certificate, &raw_capture);
         if (s != NL_CHECK_OK) {
             if (s == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
                 fail(check, s, trial->span, "ALLOCATED-CAPTURE-PRECISION",
@@ -12654,6 +12681,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     }
     NLTypeId normal_type = 0;
     size_t normal = 0;
+    bool retains_prefix = false;
     NLCheckedField current = {0};
     for (size_t i = 0; i < 2; ++i) {
         Check branch = *check;
@@ -12713,21 +12741,47 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         if (body == 0)
             goto failure;
         NLCheckedNodeView result = *view(&branch, body);
+        const bool retained_arm =
+            ordinary_capture && (!normal || retains_prefix) &&
+            !branch.terminated &&
+            allocated_retained_post_matches(c, branch.context, &result);
+        if (retained_arm) {
+            if (!host(&branch, nl_raw_validate(branch.context), arms[i]->span))
+                goto failure;
+            retains_prefix = true;
+        } else if (ordinary_capture && i == 0) {
+            /* Construct a closed goal from the ancestor only if the first
+             * arm does not keep it. The arm must still prove that goal. */
+            const NLCheckStatus s =
+                allocated_closed_goal(check, h, trial->span, &closed_prefix,
+                                      &certificate, &raw_capture);
+            if (s != NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
+                !host(&branch, s, arms[i]->span))
+                goto failure;
+        }
         const NLSemanticContext *expected =
-            closed_prefix != NULL ? closed_prefix : c;
+            closed_prefix && !retains_prefix ? closed_prefix : c;
+        const bool closure_goal =
+            !retains_prefix && (!ordinary_capture || closed_prefix != NULL);
+        const bool unit_frame =
+            retains_prefix
+                ? retained_arm
+                : closure_goal && nl_allocated_post_matches(
+                                      expected, branch.context, &result);
         const bool scalar =
-            !certified &&
+            closure_goal && !certified &&
             allocated_scalar_post_matches(expected, branch.context, &result);
-        const bool terminal = branch.terminated && i == 0 && !certified &&
+        const bool terminal = closure_goal && branch.terminated && i == 0 &&
+                              !certified &&
                               allocated_unit_return(&branch, expected, body);
         if (branch.status != NL_CHECK_OK)
             goto failure;
         bool current_arm = false, caller_sealed = false;
         NLCheckedField delta = {0};
-        if (!terminal && !branch.terminated && !certified && i == 1 &&
-            normal == 1 && result.type == 1 && result.result_count <= 1 &&
-            (!normal_type || normal_type == 1) &&
-            !nl_allocated_post_matches(expected, branch.context, &result) &&
+        if (closure_goal && !terminal && !branch.terminated && !certified &&
+            i == 1 && normal == 1 && result.type == 1 &&
+            result.result_count <= 1 && (!normal_type || normal_type == 1) &&
+            !unit_frame &&
             allocated_current_candidate(expected, branch.context, &delta)) {
             branch.artifact->root =
                 add(&branch, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH_ARM,
@@ -12758,12 +12812,11 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         }
         if ((branch.terminated && !terminal) ||
             (!terminal && ((normal_type && normal_type != result.type) ||
-                           (!current_arm && !scalar &&
-                            !nl_allocated_post_matches(expected, branch.context,
-                                                       &result))))) {
+                           (!current_arm && !scalar && !unit_frame)))) {
             fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, arms[i]->span,
-                 closed_prefix != NULL ? "ALLOCATED-CAPTURED-JOIN-PRECISION"
-                                       : "ALLOCATED-CLOSED-WORLD-PRECISION",
+                 closed_prefix != NULL || ordinary_capture
+                     ? "ALLOCATED-CAPTURED-JOIN-PRECISION"
+                     : "ALLOCATED-CLOSED-WORLD-PRECISION",
                  "each allocation world must close its own responsibilities "
                  "and prove the exact captured-prefix post-state");
             goto failure;
@@ -12785,7 +12838,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
                                                  .returned = branch.returned,
                                                  .normal_frame_unchanged =
                                                      !terminal &&
-                                                     closed_prefix == NULL});
+                                                     (retains_prefix ||
+                                                      closed_prefix == NULL)});
         if (scalar && branch.artifact->root) {
             NLCheckedNodeView *arm = view(&branch, branch.artifact->root);
             arm->type = result.type;
@@ -12828,6 +12882,13 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         if (closure == NULL)
             nl_semantic_destroy(closed_prefix);
         return 0;
+    }
+    if (retains_prefix) {
+        /* Exact agreement allows the parent to continue in its own world.
+         * Both checked arm graphs keep their private suffixes. */
+        nl_semantic_destroy(closed_prefix);
+        closed_prefix = NULL;
+        certificate = (NLCheckedNodeView){0};
     }
     if (current.present) {
         NLSemanticContext *joined = NULL;
