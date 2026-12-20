@@ -6425,6 +6425,7 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
 }
 
 #include "c17_copy_call_internal.h"
+#include "c17_grant_internal.h"
 
 /* The comparison consumer owns the selected scalar prefix and any suffix.
  * Find the inputs from the checked graph before choosing that consumer. A
@@ -6512,7 +6513,6 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
 
 #include "c17_guarded_usize_internal.h"
 
-#include "c17_grant_internal.h"
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
                                         bool assume_contracts)
@@ -6525,6 +6525,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     NLSyntaxTree *unit = NULL, *entry_tree = NULL;
     NLSemanticContext *context = NULL;
     NLCheckedFragment *entry = NULL;
+    GrantEmitter *helper_grant = NULL;
     int result = 1;
 
     if (nl_source_load(path, &source) != NL_SOURCE_OK) {
@@ -6792,6 +6793,32 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         !program.u8_export && root_view && root_view->type == program.unit
             ? entry_body
             : NULL;
+    NLHCopyGrantView grant = {0};
+    if (body && nl_h_origin_copy_grant(entry, &grant) &&
+        nl_allocated_copy_body(grant.body, grant.body->context) &&
+        nl_checked_node_view(grant.body, grant.site)->result_count == 1) {
+        if (assume_contracts)
+            goto unsupported_contracts;
+        helper_grant = calloc(1, sizeof(*helper_grant));
+        if (!helper_grant) {
+            result =
+                report_error("GRANT-C-RESOURCE", "allocation failed", path, 1);
+            goto cleanup;
+        }
+        helper_grant->entry = entry;
+        helper_grant->helper = grant;
+        copy_calls.grant = helper_grant;
+        admission = copy_call_prepare(&copy_calls, entry, evidence, true);
+        if (admission == COPY_CALL_RESOURCE) {
+            result =
+                report_error("GRANT-C-RESOURCE",
+                             "helper emission workspace unavailable", path, 1);
+            goto cleanup;
+        }
+        if (admission == COPY_CALL_INVALID)
+            goto invalid_evidence;
+        goto copy_call;
+    }
     if (body) {
         NLOrdinaryControlProfile profile;
         const NLCheckStatus profile_status =
@@ -6991,6 +7018,7 @@ invalid_evidence:
     result = report_error("V0-C-EVIDENCE", "invalid checked entry evidence",
                           path, 1);
 cleanup:
+    free(helper_grant);
     free(export_call);
     nl_checked_destroy(entry);
     nl_syntax_tree_destroy(entry_tree);

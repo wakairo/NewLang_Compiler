@@ -12615,16 +12615,18 @@ static bool allocated_retained_post_matches(const NLSemanticContext *before,
     return true;
 }
 
-/* Keep the existing shared unit-only closure validator unchanged. The
- * primitive result has no owner or hidden dependency to import; the exact
- * source arm must still close every suffix responsibility and prove the
- * same ancestor-derived post-frame as the unit lane. */
-static bool allocated_scalar_post_matches(const NLSemanticContext *expected,
-                                          const NLSemanticContext *arm,
-                                          const NLCheckedNodeView *result)
+/* An ordinary result travels separately from the closed resource frame.
+ * The unit projection verifies that frame without importing arm-local IDs. */
+static bool allocated_value_post_matches(const NLSemanticContext *expected,
+                                         const NLSemanticContext *arm,
+                                         const NLCheckedNodeView *result,
+                                         bool one_copy_grant)
 {
     const NLCheckedNodeView unit = {.type = 1};
-    if (!normal_control_result(arm, result) ||
+    const bool detached_sum = one_copy_grant && !result->terminates &&
+                              nl_ordinary_copy_sum_type(arm, result->type) &&
+                              normal_match_value(arm, result);
+    if ((!detached_sum && !normal_control_result(arm, result)) ||
         arm->scope_count < expected->scope_count)
         return false;
     for (size_t i = expected->scope_count; i < arm->scope_count; ++i)
@@ -13027,9 +13029,13 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
                 ? retained_arm
                 : closure_goal && nl_allocated_post_matches(
                                       expected, branch.context, &result);
-        const bool scalar =
+        const bool one_copy_grant = !check->allocation_depth &&
+                                    *check->allocation_budget == 1 &&
+                                    nl_allocated_copy_type(c, h);
+        const bool value_arm =
             closure_goal && !certified &&
-            allocated_scalar_post_matches(expected, branch.context, &result);
+            allocated_value_post_matches(expected, branch.context, &result,
+                                         one_copy_grant);
         const bool terminal = closure_goal && branch.terminated && i == 0 &&
                               !certified &&
                               allocated_unit_return(&branch, expected, body);
@@ -13071,7 +13077,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         }
         if ((branch.terminated && !terminal) ||
             (!terminal && ((normal_type && normal_type != result.type) ||
-                           (!current_arm && !scalar && !unit_frame)))) {
+                           (!current_arm && !value_arm && !unit_frame)))) {
             fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, arms[i]->span,
                  closed_prefix != NULL || ordinary_capture
                      ? "ALLOCATED-CAPTURED-JOIN-PRECISION"
@@ -13099,7 +13105,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
                                                      !terminal &&
                                                      (retains_prefix ||
                                                       closed_prefix == NULL)});
-        if (scalar && branch.artifact->root) {
+        if (value_arm && branch.artifact->root) {
             NLCheckedNodeView *arm = view(&branch, branch.artifact->root);
             arm->type = result.type;
             arm->result_count = 1;
@@ -13220,6 +13226,10 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         if (normal_type == nl_semantic_core_type(c, NL_TYPE_BOOL) &&
             check->result_world)
             *check->result_world = true;
+        if (!check->definition && normal == 2 && !check->allocation_depth &&
+            *check->allocation_budget == 1 && nl_allocated_copy_type(c, h) &&
+            view(check, id)->normal_frame_unchanged && check->result_world)
+            retain_entry_world(check, check->result_world);
     }
     nl_h_origin_finish_site(check->artifact, id);
     return id;

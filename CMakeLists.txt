@@ -2767,6 +2767,20 @@ include(tests/p1455/CMakeLists.txt)
         "${p2373_input}")
     add_test(NAME p2373_scalar_grant_named_output.unit COMMAND p694_fault_test
         "${p2373_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2373-grant.c" resource)
+    add_test(NAME p2383_one_resource_result.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2383/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_executable(p2383_receipt tests/p2383/receipt.c)
+    target_link_libraries(p2383_receipt PRIVATE newlang_semantic newlang_parser)
+    foreach(p2383_case IN ITEMS one_scalar one_closed_copy)
+        set(p2383_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2383/${p2383_case}.nl")
+        add_test(NAME p2383_${p2383_case}_receipt.unit COMMAND p2383_receipt
+            "${p2383_input}")
+        add_test(NAME p2383_${p2383_case}_rollback.unit COMMAND p2119_owned rollback
+            "${p2383_input}")
+        add_test(NAME p2383_${p2383_case}_named_output.unit COMMAND p694_fault_test
+            "${p2383_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2383-${p2383_case}.c" resource)
+    endforeach()
     add_test(NAME p2353_copy_break.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2353/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

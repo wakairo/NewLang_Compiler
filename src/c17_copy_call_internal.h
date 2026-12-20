@@ -1,9 +1,9 @@
 #ifndef NEWLANG_C17_COPY_CALL_INTERNAL_H
 #define NEWLANG_C17_COPY_CALL_INTERNAL_H
 
+#include "c17_grant_internal.h"
 #include "fixed_field_internal.h"
 #include "unchecked_ref_internal.h"
-#include <ctype.h>
 
 /* The ordinary Copy lowering walks the actual CHECK-owned BODY and ARM at
  * each site. Its temporary plan does not issue semantic evidence. */
@@ -22,6 +22,7 @@ typedef struct {
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
     NLTypeId unit, u8, u16, byte, usize, boolean;
+    GrantEmitter *grant;
     bool uses_usize, uses_product, uses_sum, uses_array, uses_bool_layout;
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom;
@@ -994,7 +995,20 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                            .declaration = decl,
                            .first_formal = first};
     entered.function = &fn;
-    if (!copy_call_body(plan, &entered, &fn, call, depth + 1))
+    if (plan->grant && plan->grant->helper.body == body) {
+        for (size_t i = 0; i < decl->count; ++i) {
+            const NLTypeId t = decl->parameters[i];
+            if (t != plan->unit && !nl_ordinary_copy_member_type(c, t) &&
+                !nl_ordinary_copy_sum_type(c, t))
+                return false;
+        }
+        if (!grant_helper_body(plan->grant, body, call))
+            return false;
+        plan->uses_product |= plan->grant->uses_product;
+        plan->uses_sum |= plan->grant->uses_sum;
+        plan->uses_assertion |= plan->grant->uses_assertion;
+        plan->uses_usize = true;
+    } else if (!copy_call_body(plan, &entered, &fn, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
     /* All invocations above are checked even though identical registered
@@ -2665,14 +2679,9 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
 static bool copy_call_emit_variant_field(FILE *stream, const NLTypeEntry *sum,
                                          size_t index)
 {
-    /* Keep existing C observers of Option and Result working. User labels
-     * have no C spelling constraints or case folding. */
-    if (sum->name)
-        return fprintf(stream, "variant_%zu", index + 1) >= 0;
-    const char *name = sum->variant_names[index];
-    return name && *name &&
-           fprintf(stream, "%c%s", tolower((unsigned char)*name), name + 1) >=
-               0;
+    char name[64];
+    return c17_sum_member_name(sum, index, name, sizeof(name)) &&
+           fputs(name, stream) >= 0;
 }
 
 static bool copy_call_emit_sum(FILE *stream, const NLCheckedFragment *f,
@@ -3189,6 +3198,8 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
 {
     const NLCheckedFragment *f = fn->body;
     const NLFunctionEntry *decl = fn->declaration;
+    const bool grant = plan->grant && plan->grant->helper.body == f;
+    const char *formal = grant ? "b" : "nl_local_";
     if (fputs("static ", stream) < 0 ||
         (decl->result == plan->unit
              ? fputs("void", stream) < 0
@@ -3201,16 +3212,19 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
             !copy_call_emit_declaration(
                 stream, f->context, decl->parameters[i],
                 copy_call_written(f, fn->first_formal + i)) ||
-            fprintf(stream, " nl_local_%zu", fn->first_formal + i) < 0)
+            fprintf(stream, " %s%zu", formal, fn->first_formal + i) < 0)
             return false;
     if (!definition)
         return fputs(");\n", stream) >= 0;
     if (fputs(")\n{\n", stream) < 0)
         return false;
     for (size_t i = 0; i < decl->count; ++i)
-        if (fprintf(stream, "    (void)nl_local_%zu;\n", fn->first_formal + i) <
-            0)
+        if (fprintf(stream, "    (void)%s%zu;\n", formal,
+                    fn->first_formal + i) < 0)
             return false;
+    if (grant)
+        return fputs(plan->grant->text, stream) >= 0 &&
+               fputs("}\n\n", stream) >= 0;
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
     if (!copy_call_emit_block(stream, f, root, 1, plan))
         return false;
@@ -3306,7 +3320,8 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     const bool runtime_assert = plan->uses_assertion && !plan->assume_contracts;
     if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
         (runtime_assert && fputs("#include <stdio.h>\n", stream) < 0) ||
-        ((runtime_assert || plan->uses_division_trap || plan->uses_sum) &&
+        ((runtime_assert || plan->uses_division_trap || plan->uses_sum ||
+          plan->grant) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native,
@@ -3319,7 +3334,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                  "\"NewLang requires the checked u16 target layout\");\n",
                  sizeof(uint16_t), _Alignof(uint16_t)) < 0))
         return false;
-    if ((plan->uses_product || plan->uses_array ||
+    if ((plan->uses_product || plan->uses_array || plan->grant ||
          (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
         return false;
@@ -3419,10 +3434,9 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
     if (evidence == NL_ENTRY_EVIDENCE_INVALID ||
         (ordinary_control && evidence != NL_ENTRY_EVIDENCE_WORLD))
         return COPY_CALL_INVALID;
-    /* Pure calls walk the already authenticated BODY graph with no
-     * unchecked read or H site. */
+    /* An H site can enter only as the separately authenticated helper BODY. */
     if (!copy_call_context(c) || nl_h_unchecked_present(entry) ||
-        nl_h_origin_has_sites(entry))
+        (nl_h_origin_has_sites(entry) && !plan->grant))
         return COPY_CALL_UNSUPPORTED;
     plan->unit = nl_semantic_unit_type(c);
     plan->u8 = nl_semantic_core_type(c, NL_TYPE_U8);
@@ -3445,7 +3459,11 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
     plan->entry_function = root->function;
     plan->world_sealed = evidence == NL_ENTRY_EVIDENCE_WORLD;
     if (!copy_call_expression(plan, &frame, id, 0))
-        return plan->range_oom ? COPY_CALL_RESOURCE : COPY_CALL_UNSUPPORTED;
+        return plan->range_oom || (plan->grant && plan->grant->full)
+                   ? COPY_CALL_RESOURCE
+                   : COPY_CALL_UNSUPPORTED;
+    if (plan->grant && !plan->grant->used)
+        return COPY_CALL_INVALID;
     if (plan->uses_array) {
         for (NLTypeId i = 1; i <= c->type_count; ++i) {
             if (!nl_fixed_array_type(c, i))
