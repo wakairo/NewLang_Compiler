@@ -2790,6 +2790,14 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2362_arithmetic_call_diagnostic.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2362/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2367_span_bounds.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2367/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2367_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2367/copied-bound.nl")
+    add_test(NAME p2367_span_bounds_rollback.unit COMMAND p2119_owned rollback
+        "${p2367_input}")
+    add_test(NAME p2367_span_bounds_named_output.unit COMMAND p694_fault_test
+        "${p2367_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2367-span.c" range-resource)
     add_executable(packet_fork_test tests/unit/packet_fork_test.c)
     target_link_libraries(packet_fork_test PRIVATE newlang_semantic newlang_checked_c_node)
     target_link_options(packet_fork_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
