@@ -121,6 +121,14 @@ void nl_h_origin_take_body(NLCheckedFragment *, NLCheckedFragment *,
                            NLCheckedNodeId, size_t);
 void nl_h_origin_close(NLCheckedFragment *);
 bool nl_h_origin_validate(const NLCheckedFragment *);
+typedef struct {
+    const NLCheckedFragment *body;
+    NLCheckedNodeId site;
+    const NLCheckedFragment *arms[2];
+} NLHCopyGrantView;
+
+/* Borrow the one checked origin inside an ordinary, sealed BODY call. */
+bool nl_h_origin_copy_grant(const NLCheckedFragment *, NLHCopyGrantView *);
 bool nl_h_origin_edge(const NLCheckedFragment *root,
                       const NLCheckedFragment *parent, NLCheckedNodeId match,
                       size_t ordinal, const NLCheckedFragment *child);

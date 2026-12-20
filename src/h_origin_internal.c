@@ -1004,12 +1004,14 @@ static bool same_node(const NLCheckedFragment *f, NLCheckedNodeId id,
     const NLCheckedNodeView *v = nl_checked_node_view(f, id);
     return v && !memcmp(v, saved, sizeof(*v));
 }
-bool nl_h_origin_validate(const NLCheckedFragment *root)
+static bool origin_validate(const NLCheckedFragment *root,
+                            const NLCheckedFragment *first_site_owner)
 {
     const struct NLHOriginOwner *o = root ? root->h_origin : NULL;
-    if (!nl_h_custody_validate(root) || !o->closed || o->aborted ||
-        root->context != o->registration || root->root != o->call ||
-        !o->body_owned || o->body_slot >= root->body_count ||
+    if (!first_site_owner || !nl_h_custody_validate(root) || !o->closed ||
+        o->aborted || root->context != o->registration ||
+        root->root != o->call || !o->body_owned ||
+        o->body_slot >= root->body_count ||
         root->bodies[o->body_slot] != o->invocation ||
         root->body_calls[o->body_slot] != o->call ||
         !same_node(root, o->call, &o->call_view))
@@ -1019,7 +1021,7 @@ bool nl_h_origin_validate(const NLCheckedFragment *root)
     for (size_t i = 0; i < o->count; ++i) {
         const HSite *p = &o->sites[i];
         const NLCheckedFragment *expected =
-            i == 0 ? o->invocation : o->sites[0].edges[1].child;
+            i == 0 ? first_site_owner : o->sites[0].edges[1].child;
         if (!p->complete || p->released || p->parent != expected)
             return false;
         for (size_t j = 0; j < 2; ++j) {
@@ -1034,12 +1036,15 @@ bool nl_h_origin_validate(const NLCheckedFragment *root)
         }
     }
     if (o->invocation->body_owner != o->plan ||
-        o->invocation->source != o->source || o->plan->source != o->source)
+        o->invocation->source != o->source || o->plan->source != o->source ||
+        !first_site_owner->body_owner ||
+        first_site_owner->source != first_site_owner->body_owner->source)
         return false;
     for (size_t i = 0; i < o->count; ++i) {
         const HSite *p = &o->sites[i];
         if (p->parent->context != p->world_owner ||
-            p->parent->source != p->source || p->source != o->source ||
+            p->parent->source != p->source ||
+            p->source != first_site_owner->source ||
             !same_node(p->parent, p->trial, &p->trial_view) ||
             !same_node(p->parent, p->match, &p->match_view) ||
             p->match_view.kind != NL_CHECKED_MATCH ||
@@ -1061,6 +1066,37 @@ bool nl_h_origin_validate(const NLCheckedFragment *root)
     }
     return true;
 }
+bool nl_h_origin_validate(const NLCheckedFragment *root)
+{
+    return root && root->h_origin &&
+           origin_validate(root, root->h_origin->invocation);
+}
+
+bool nl_h_origin_copy_grant(const NLCheckedFragment *root,
+                            NLHCopyGrantView *out)
+{
+    const struct NLHOriginOwner *o = root ? root->h_origin : NULL;
+    if (!out || !o || o->count != 1)
+        return false;
+    const HSite *site = &o->sites[0];
+    if (site->parent == o->invocation || site->regions ||
+        !origin_validate(root, site->parent))
+        return false;
+    const CustodyParent *body = custody_parent(o, site->parent);
+    const CustodyParent *caller = NULL;
+    if (!body || !body_invocation(o, body, &caller) ||
+        !custody_reaches_root(o, caller) ||
+        !nl_h_custody_result_world_present(root, o->call))
+        return false;
+    /* These are the same issued origin edges used by the entry grant lane.
+     * Here their owner is the actual, canonically attached helper BODY. */
+    *out = (NLHCopyGrantView){
+        .body = body->fragment,
+        .site = site->match,
+        .arms = {site->edges[0].child, site->edges[1].child}};
+    return true;
+}
+
 bool nl_h_origin_edge(const NLCheckedFragment *root,
                       const NLCheckedFragment *parent, NLCheckedNodeId match,
                       size_t ordinal, const NLCheckedFragment *child)
