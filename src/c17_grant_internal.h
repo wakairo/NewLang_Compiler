@@ -167,17 +167,17 @@ static bool grant_match(GrantEmitter *e, const NLCheckedFragment *f,
     return true;
 }
 
-/* A normally completed unit block has no C temporary. Its effects have
- * already run, so store the canonical octet at the same typed boundary. */
-static bool grant_assignment(GrantEmitter *e, const NLCheckedFragment *f,
-                             NLCheckedNodeId id)
+/* Expression lowering has already run the effects. Materialize the unique
+ * unit value when a consumer needs a value from a normal zero-result node. */
+static bool grant_value(GrantEmitter *e, const NLCheckedFragment *f,
+                        NLCheckedNodeId id)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(f, id);
     if (!n || n->terminates)
         return false;
     if (!n->result_count && n->type == nl_semantic_unit_type(f->context))
-        return grant_put(e, "=0");
-    return grant_put(e, "=t%zu", id);
+        return grant_put(e, "0");
+    return n->result_count == 1 && grant_put(e, "t%zu", id);
 }
 
 static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
@@ -222,8 +222,8 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
     case NL_CHECKED_BINDING:
         return n->symbol && grant_node(e, f, init) &&
                grant_type(e, c, nl_checked_node_view(f, init)->type) &&
-               grant_put(e, " b%zu=t%zu; (void)b%zu;\n", n->symbol, init,
-                         n->symbol);
+               grant_put(e, " b%zu=", n->symbol) && grant_value(e, f, init) &&
+               grant_put(e, "; (void)b%zu;\n", n->symbol);
     case NL_CHECKED_AGGREGATE_BINDING: {
         const NLCheckedNodeView *source = nl_checked_node_view(f, init);
         if (!source || !source->type || source->type > c->type_count ||
@@ -296,7 +296,8 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         return b &&
                grant_access(e, c, a, arg, b->type, NL_TYPE_REF,
                             NL_ACCESS_WRITE) &&
-               grant_assignment(e, f, second) && grant_put(e, ";\n");
+               grant_put(e, "=") && grant_value(e, f, second) &&
+               grant_put(e, ";\n");
     if (!grant_type(e, c, n->type) || !grant_put(e, " t%zu=", id))
         return false;
     bool ok = false;
@@ -318,7 +319,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         break;
     case NL_CHECKED_BLOCK:
     case NL_CHECKED_LOAN_HEADER:
-        ok = grant_put(e, "t%zu", init);
+        ok = grant_value(e, f, init);
         break;
     case NL_CHECKED_U8_LITERAL:
     case NL_CHECKED_U16_LITERAL:
@@ -332,7 +333,8 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
             !grant_put(e, "(struct g%zu){", n->type))
             return false;
         for (; a; a = nl_checked_node_view(f, a->next_argument))
-            if (!grant_put(e, ".f%zu=t%zu,", a->field_index, a->initializer))
+            if (!grant_put(e, ".f%zu=", a->field_index) ||
+                !grant_value(e, f, a->initializer) || !grant_put(e, ","))
                 return false;
         ok = grant_put(e, "}");
         break;
@@ -354,7 +356,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         ok =
             b && grant_put(e, "t%zu; ", arg) &&
             grant_access(e, c, a, arg, b->type, NL_TYPE_SLOT, NL_ACCESS_READ) &&
-            grant_assignment(e, f, second);
+            grant_put(e, "=") && grant_value(e, f, second);
         break;
     case NL_CHECKED_LINK_READ:
     case NL_CHECKED_REPLACE:
@@ -363,7 +365,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
             ok = b && b->type == n->type && grant_put(e, "; ") &&
                  grant_access(e, c, a, arg, n->type, NL_TYPE_REF,
                               NL_ACCESS_WRITE) &&
-                 grant_assignment(e, f, second);
+                 grant_put(e, "=") && grant_value(e, f, second);
         break;
     default:
         return false;

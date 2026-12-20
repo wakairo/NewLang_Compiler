@@ -63,6 +63,17 @@ def conversions(u16):
     block = unit.replace("empty, unit,", "empty, { unit },").replace(
         "actual, unit)", "actual, { unit })")
     yield "unit-block", block, "uint8_t", 0
+    bound = change(unit, "initialize(empty, unit, stable)",
+                   "let incoming = { unit };\n                initialize(empty, incoming, stable)")
+    yield "bound-unit", bound, "uint8_t", 0
+    store = change(change(unit, "let old =", "let stored ="),
+                   "replace(actual, unit)", "store(actual, unit)")
+    store = change(store, "            let observed", """            loan_read(life) { |stable|
+                store(ref_from_ptr(write, q, stable), stored)
+            };
+            let observed""")
+    yield "store-unit-result", store, "uint8_t", 0
+
 
 
 def positives(u16):
@@ -113,6 +124,9 @@ def refusals(u16, mixed):
     yield "slot-extent", change(u16, "into_slot<u16>", "into_slot<u8>"), "P4-SLOT-SIZE"
     wrong = change(u16, "initialize(empty, u16(257)", "initialize(empty, i16(257)")
     yield "wrong-value-type", wrong, "P3-TYPE-MISMATCH"
+    unit = next(source for name, source, *_ in conversions(u16) if name == "bound-unit")
+    yield "wrong-unit-incoming", change(unit, "let incoming = { unit };",
+                                        "let incoming = { u8(0) };"), "P3-TYPE-MISMATCH"
     wrong = change(u16, "ref_from_ptr(write, q, stable)", "ref_from_ptr(read, q, stable)")
     yield "read-mode", wrong, "P3-TYPE-MISMATCH"
     wrong = change(u16, "let direct = loan_read(life)",
@@ -162,6 +176,7 @@ def main(compiler, host, sanitizer):
             ("u16", u16, "uint16_t", 513),
             *positives(u16),
             ("mixed-origins", mixed, None, None),
+            ("effect-unit", (HERE / "effect-unit.nl").read_text(), None, None),
         ):
             case = root / name
             case.mkdir()
