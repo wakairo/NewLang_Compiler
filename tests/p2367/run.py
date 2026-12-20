@@ -59,6 +59,11 @@ def main(compiler, host, sanitizer):
         "cursor < used", "cursor < other")
     different_upper = change(different_upper, "usize(3), usize(2)",
                              "usize(3), usize(2), usize(9)")
+    inclusive = change(r2, "cursor < used", "cursor <= used")
+    at_end = change(inclusive, "usize(3), usize(2)", "usize(8), usize(8)")
+    last = change(inclusive, "used <= len(view)", "used < len(view)")
+    last = change(last, "usize(3), usize(2)", "usize(7), usize(7)")
+    last = change(last, ORACLE, "assert(r == u8(8));")
     shadowed = change(r2, READ, "let cursor = usize(8); " + READ)
 
     with TemporaryDirectory(prefix="p2367-") as temp:
@@ -69,6 +74,7 @@ def main(compiler, host, sanitizer):
             SUPPORT["native"](compiler, host, sanitizer, path, output)
         for name, source in (
             ("direct-guard", direct),
+            ("inclusive-last-index", last),
             ("span-length-endpoints", endpoints(r2)),
             ("literal-length-endpoints", endpoints(r3)),
             ("copied-length-endpoints", endpoints(copied)),
@@ -83,6 +89,7 @@ def main(compiler, host, sanitizer):
             SUPPORT["native"](compiler, host, sanitizer, path, directory)
 
         for name, source in (
+            ("inclusive-at-end", at_end),
             ("missing-bound", change(r2, "used <= len(view)", "used > usize(0)")),
             ("equal-to-length", change(r2, "cursor < used", "cursor == used")),
             ("longer-span", change(subspan, "used <= len(view)", "used <= len(all)")),
