@@ -15,8 +15,6 @@ from scalar_native import positive
 raw = Path(raw_arg).resolve()
 raw.mkdir(parents=True, exist_ok=True)
 freeze = json.loads((data / "freeze-v8.json").read_bytes())
-for name, digest in freeze["files"].items():
-    assert hashlib.sha256((data / name).read_bytes()).hexdigest() == digest
 
 # The frozen oracle retains the original refusal for 10. The current ordinary
 # lexical loan composes with the same predicate and direct helper.
@@ -33,6 +31,16 @@ cases = {
     "12-direct-return": (0, 0, [(259, 154), (260, 219), (261, 219)]),
     "13-direct-tail": (0, 0, [(1, 217), (1025, 136), (1026, 217)]),
 }
+case_sources = {name: data / "sources" / f"{name}.nl" for name in cases}
+control_sources = (
+    data / "sources/03-known-control.nl",
+    data / "sources/11-unsupported-two-arguments.nl",
+)
+for source in (*case_sources.values(), *control_sources, data / "probe.c"):
+    name = source.relative_to(data).as_posix()
+    if hashlib.sha256(source.read_bytes()).hexdigest() != freeze["files"].get(name):
+        raise SystemExit(f"P1117 current input SHA-256 mismatch: {name}")
+
 rows = []
 def run(args, label):
     args = list(map(str,args))
@@ -48,7 +56,7 @@ def run(args, label):
     return p
 
 for name, (check_status, c17_status, runtime) in cases.items():
-    source = data/'sources'/(name+'.nl')
+    source = case_sources[name]
     check = run([compiler,'--check',source],name+'-check')
     emitted = run([compiler,source],name+'-c17')
     assert (check.returncode, emitted.returncode) == (check_status, c17_status), name
@@ -115,8 +123,7 @@ flags = [] if sanitizer == "none" else [
 ]
 with TemporaryDirectory() as folder:
     work = Path(folder)
-    first = data / "sources/03-known-control.nl"
-    second = data / "sources/11-unsupported-two-arguments.nl"
+    first, second = control_sources
     for source in (first, second):
         assert run([probe, source], source.stem + "-owned").returncode == 0
     positive(compiler, host, flags, work, first, ("main",),
