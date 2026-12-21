@@ -1286,7 +1286,7 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
                                    const NLIntegerType *type)
 {
     const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
-    if (!nl_integer_bounded_arithmetic(op))
+    if (!nl_integer_arithmetic(op))
         return NL_INTEGER_INVALID;
     if (node->kind == NL_CHECKED_INTEGER_BINARY)
         return op;
@@ -1294,7 +1294,9 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
         ((node->kind == NL_CHECKED_USIZE_ADDITION && op == NL_INTEGER_ADD) ||
          (node->kind == NL_CHECKED_USIZE_SUBTRACTION && op == NL_INTEGER_SUB) ||
          (node->kind == NL_CHECKED_USIZE_MULTIPLICATION &&
-          op == NL_INTEGER_MUL)))
+          op == NL_INTEGER_MUL) ||
+         (node->kind == NL_CHECKED_USIZE_DIVISION && op == NL_INTEGER_DIV) ||
+         (node->kind == NL_CHECKED_USIZE_REMAINDER && op == NL_INTEGER_REM)))
         return op;
     return NL_INTEGER_INVALID;
 }
