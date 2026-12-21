@@ -552,14 +552,14 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!nl_copy_state_matches(c, &p->entry_anchor))
         return NL_CHECK_INTERNAL_ERROR;
     if (all_return) {
-        if (nl_control_exits_count(f->exits) != 2 ||
-            !nl_control_exits_only_return(f->exits, f->function_target))
+        const size_t exits = nl_control_exits_count(f->exits);
+        if (exits != 2)
             return NL_CHECK_OK;
         for (size_t a = 0; a < 2; ++a) {
-            const NLCheckedNodeView *arm =
-                nl_checked_node_view(p->arms[a], p->arms[a]->root);
-            if (!arm || !exit_matches(p, a, nl_control_exit_view(f->exits, a),
-                                      arm->returned))
+            size_t first;
+            if (!nl_h_custody_arm_exit_projection(f, id, a, p->arms[a],
+                                                  &first) ||
+                first != a)
                 return NL_CHECK_OK;
         }
         const NLCheckedNodeView *left =
@@ -575,6 +575,7 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
             if (status != NL_CHECK_OK)
                 return status == INVALID ? NL_CHECK_OK : status;
         }
+        p->return_exit_count = exits;
     }
     p->ready = true;
     p->all_return = all_return;
@@ -1284,8 +1285,7 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
                 choice->result_count ||
                 choice->returned.type != p->view.result.type ||
                 choice->returned.value != p->view.result.value ||
-                nl_control_exits_count(f->exits) != 2 ||
-                !nl_control_exits_only_return(f->exits, f->function_target))
+                nl_control_exits_count(f->exits) != p->return_exit_count)
              : (choice->normal_arms != 2 || choice->terminates ||
                 choice->type != p->view.result.type ||
                 choice->result_count != (p->view.result.value ? 1U : 0U) ||
@@ -1301,11 +1301,15 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
         NLCheckStatus s = validate_arm(p, a);
         if (s != NL_CHECK_OK)
             return s;
-        if (all_return &&
-            !exit_matches(
-                p, a, nl_control_exit_view(f->exits, a),
-                nl_checked_node_view(p->arms[a], p->arm_root[a])->returned))
-            return INVALID;
+        if (all_return) {
+            size_t first;
+            if (!nl_h_custody_arm_exit_projection(f, id, a, p->arms[a],
+                                                  &first) ||
+                !exit_matches(
+                    p, a, nl_control_exit_view(f->exits, first),
+                    nl_checked_node_view(p->arms[a], p->arm_root[a])->returned))
+                return INVALID;
+        }
     }
     if ((!p->view.arms[0].change_count && !p->view.arms[1].change_count) ||
         !readback(p))

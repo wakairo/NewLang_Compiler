@@ -162,7 +162,22 @@ def scoped_call_exits(tool, root):
     exercise(tool, wide, root, "u16-child-match")
 
     both_normal = change(match, "return Dial { reading: displaced, sibling: initial };", "displaced")
-    reject(tool, both_normal, root, "match-with-two-normal-writes", "RESULT-MATCH-CONTINUATION")
+    both_normal = change(both_normal, "assert(first@sibling == u8(13));",
+                         "assert(first@sibling == u8(37));")
+    exercise(tool, both_normal, root, "match-with-two-normal-writes")
+    joined = (HERE.parent / "p2404" / "two-normal-match.nl").read_text()
+    exercise(tool, joined, root, "same-field-match-replace-copy")
+    arm_start = joined.index("        Early =>")
+    arm_split = joined.index("        Later =>")
+    arm_end = joined.index("    };", arm_split)
+    reversed_arms = (joined[:arm_start] + joined[arm_split:arm_end]
+                     + joined[arm_start:arm_split] + joined[arm_end:])
+    exercise(tool, reversed_arms, root, "same-field-match-reversed")
+    exercise(tool, joined.replace("u8", "u16"), root, "same-field-match-u16")
+    reject(tool, change(joined, "dest: ref<write,u8>", "dest: ref<read,u8>"),
+           root, "same-field-match-read-mode", "P3-TYPE-MISMATCH")
+    reject(tool, change(joined, "            saved\n", "            usize(saved)\n"),
+           root, "match-incompatible-normal-result", "RESULT-MATCH-CONTINUATION")
 
     both_places = (HERE / "scalar-root-and-field.nl").read_text()
     exercise(tool, both_places, root, "if-with-lexical-root-and-field-changes")

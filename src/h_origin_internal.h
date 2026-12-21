@@ -97,6 +97,21 @@ nl_h_custody_if_body(const NLCheckedFragment *arm,
 bool nl_h_custody_normal_if_edge(const NLCheckedFragment *, NLCheckedNodeId,
                                  size_t, const NLCheckedFragment *,
                                  const NLSemanticContext *, NLCheckedResult);
+/* CHECK appends the canonical arm's exits and records their parent positions.
+ * Consumers check the same projection without independently counting exits
+ * in the enclosing function to decide what belongs to this arm. */
+NLCheckStatus nl_h_custody_merge_arm_exits(NLCheckedFragment *, NLCheckedNodeId,
+                                           const NLCheckedFragment *);
+bool nl_h_custody_arm_exit_projection(const NLCheckedFragment *,
+                                      NLCheckedNodeId, size_t,
+                                      const NLCheckedFragment *, size_t *);
+/* CHECK has joined the ordinary Copy result and current field from both
+ * canonical normal arms. The receipt lives with their existing custody. */
+NLCheckStatus nl_h_custody_record_copy_match_join(NLCheckedFragment *,
+                                                  NLCheckedNodeId,
+                                                  const NLSemanticContext *,
+                                                  NLPlaceId);
+bool nl_h_custody_copy_match_join(const NLCheckedFragment *, NLCheckedNodeId);
 /* Borrowed structural views only; never an owner/source-authority receipt. */
 bool nl_h_custody_borrow_valid(const NLCheckedFragment *fragment);
 bool nl_h_origin_has_sites(const NLCheckedFragment *root);

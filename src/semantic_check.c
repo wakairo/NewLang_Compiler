@@ -102,6 +102,7 @@ typedef struct Check {
     const struct Check *caller; /* borrowed synchronous active call chain */
     NLSemanticContext *context;
     NLCheckedFragment *artifact;
+    const NLCheckedFragment *replay_exit_owner; /* temporary exit set owner */
     const NLSource *source;
     UnitTypeDeclaration *unit_types; /* unpublished declaration graph */
     size_t unit_type_count;
@@ -9086,16 +9087,31 @@ static NLCheckedNodeId same_live_tail_if(Check *check, NLCheckedNodeId id,
 static NLCheckedNodeId replay_branch_state(Check *check,
                                            const NLSyntaxNode *syntax)
 {
-    NLControlExits *exits = check->artifact->exits;
-    NLControlExits *loop_returns = check->artifact->loop_returns;
-    check->artifact->exits = NULL;
-    check->artifact->loop_returns = NULL;
+    NLCheckedFragment *owner = check->artifact;
+    NLControlExits *exits = owner->exits;
+    NLControlExits *loop_returns = owner->loop_returns;
+    const NLCheckedFragment *outer_replay = check->replay_exit_owner;
+    owner->exits = NULL;
+    owner->loop_returns = NULL;
+    check->replay_exit_owner = owner;
     const NLCheckedNodeId body = expression(check, syntax);
-    nl_control_exits_destroy(check->artifact->exits);
-    nl_control_exits_destroy(check->artifact->loop_returns);
-    check->artifact->exits = exits;
-    check->artifact->loop_returns = loop_returns;
+    nl_control_exits_destroy(owner->exits);
+    nl_control_exits_destroy(owner->loop_returns);
+    owner->exits = exits;
+    owner->loop_returns = loop_returns;
+    check->replay_exit_owner = outer_replay;
     return body;
+}
+
+static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
+                                     const NLCheckedFragment *arm)
+{
+    NLCheckedFragment *owner = check->artifact;
+    /* While replaying into this fragment, the temporary set feeds only
+     * CHECK. Fresh child fragments still own their own checked exits. */
+    if (owner == check->replay_exit_owner)
+        return nl_control_exits_union(&owner->exits, arm->exits);
+    return nl_h_custody_merge_arm_exits(owner, choice, arm);
 }
 
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
@@ -9242,10 +9258,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         }
     }
     for (size_t i = 0; i < 2; ++i)
-        if (!host(check,
-                  nl_control_exits_union(&check->artifact->exits,
-                                         evidence[i]->exits),
-                  syntax->span))
+        if (!host(check, merge_arm_exits(check, id, evidence[i]), syntax->span))
             return 0;
     for (size_t i = 0; i < 2; ++i)
         if (!host(check,
@@ -14190,6 +14203,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->packet_fork.post_world = check->artifact->packet_post;
     }
     bool borrowed_changed = false, normal_copy_change = false;
+    NLPlaceId normal_targets[2] = {0, 0};
     NLSourceSpan changed_arm = {0};
     for (size_t i = 0; i < count; ++i) {
         if (variants[i] == value.variant)
@@ -14282,6 +14296,17 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                 if (frame) {
                     normal_copy_change = true;
                     changed_arm = a->span;
+                    if (count == 2) {
+                        for (size_t j = 0; j < c->place_count; ++j) {
+                            if (!updates[j])
+                                continue;
+                            if (normal_targets[i]) {
+                                normal_targets[i] = 0;
+                                break;
+                            }
+                            normal_targets[i] = j + 1;
+                        }
+                    }
                 }
             }
             if ((normal_type && normal_type != result.type) || !frame ||
@@ -14364,7 +14389,9 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             view(&branch, branch.artifact->root)->packet_origin.packet =
                 view(check, id)->packet_fork.packet;
         }
-        if (!host(check,
+        const bool projects_exits = result_match && !borrowed;
+        if (!projects_exits &&
+            !host(check,
                   nl_control_exits_union(&check->artifact->exits,
                                          branch.artifact->exits),
                   a->span))
@@ -14380,6 +14407,10 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             !host(&branch, nl_copy_body_seal_calls(branch.artifact), a->span) ||
             !save_arm(check, id, branch.artifact, a->span))
             goto failure;
+        /* After save_arm the enclosing artifact owns the arm on failure. */
+        if (projects_exits &&
+            !host(check, merge_arm_exits(check, id, branch.artifact), a->span))
+            return 0;
         continue;
     failure:
         if (branch.status != NL_CHECK_OK) {
@@ -14441,10 +14472,55 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         return id;
     }
     if (normal_copy_change && normal != 1) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, changed_arm,
-             "RESULT-MATCH-CONTINUATION",
-             "multiple normal sum arms with a Change need a common post-state");
-        return 0;
+        /* A scalar write formal starts at a symbolic root. The same arm
+         * proof uses the actual scalar root or fixed child at each call. */
+        const NLPlaceId target = normal_targets[0];
+        if (count != 2 || normal != 2 || !target ||
+            target != normal_targets[1] ||
+            normal_type == nl_semantic_unit_type(c)) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, changed_arm,
+                 "RESULT-MATCH-CONTINUATION",
+                 "multiple normal sum arms with a Change need a common "
+                 "post-state");
+            return 0;
+        }
+        const NLCheckedFragment *incoming[] = {
+            nl_checked_match_arm(check->artifact, id, 0),
+            nl_checked_match_arm(check->artifact, id, 1)};
+        NLCheckedResult result[2];
+        const NLSemanticContext *post[2];
+        for (size_t i = 0; i < 2; ++i) {
+            /* Both arms were proved against this entry. Narrow to the same
+             * selected incoming edge for both result and current when known. */
+            const NLCheckedFragment *arm =
+                incoming[value.variant ? actual_index : i];
+            const NLCheckedNodeView *root =
+                nl_checked_node_view(arm, arm->root);
+            post[i] = arm->context;
+            result[i] = root->results[0];
+        }
+        bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
+        updates[target - 1] = true;
+        if (!join_copy_changes(check, post, NULL, updates, syntax->span))
+            return 0;
+        const NLValueId joined = join_copy_members(
+            check, post, result[0].value, result[1].value, syntax->span);
+        if (!joined)
+            return 0;
+        end_temporary(check, input);
+        NLCheckedNodeView *match = view(check, id);
+        match->normal_arms = normal;
+        match->type = normal_type;
+        match->result_count = 1;
+        match->results[0] = (NLCheckedResult){normal_type, joined};
+        if (check->result_world)
+            retain_entry_world(check, check->result_world);
+        return host(check,
+                    nl_h_custody_record_copy_match_join(check->artifact, id, c,
+                                                        target),
+                    syntax->span)
+                   ? id
+                   : 0;
     }
     if (normal > 1 && !array_update) {
         if (result_match) {
