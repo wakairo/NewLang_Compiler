@@ -174,8 +174,11 @@ static inline NLCheckStatus nl_control_profile_tree(
                                  nl_ordinary_copy_sum_type(world, place.type);
                 const bool array = lexical && !loan->from_ptr &&
                                    nl_fixed_array_type(world, place.type);
+                const bool product =
+                    lexical && !loan->from_ptr &&
+                    nl_ordinary_copy_product_type(world, place.type);
                 profile->retained_loan |=
-                    (!integer && !sum && !array) ||
+                    (!integer && !sum && !array && !product) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);
                 profile->integer_pointer |= integer && loan->from_ptr;
             } else if (loan->access != NL_ACCESS_WRITE) {

@@ -1108,8 +1108,9 @@ bool nl_h_origin_copy_arms(const NLCheckedFragment *entry,
         !same_node(parent, id, &p->match_view) ||
         p->match_view.kind != NL_CHECKED_MATCH ||
         p->match_view.initializer != p->trial ||
-        p->match_view.normal_arms != 2 ||
-        !p->match_view.normal_frame_unchanged ||
+        p->match_view.normal_arms > 2 ||
+        p->match_view.terminates != (p->match_view.normal_arms == 0) ||
+        (p->match_view.normal_arms && !p->match_view.normal_frame_unchanged) ||
         p->match_view.captured_frame_closed ||
         p->trial_view.kind != NL_CHECKED_TRY_ALLOCATE_ONE ||
         !nl_allocated_copy_type(p->world_owner,
