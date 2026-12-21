@@ -362,9 +362,10 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
     return NL_INTEGER_PROVEN;
 }
 
-/* Addition, subtraction and multiplication reach their extrema at the
- * corners of the two operand intervals. Evaluate those corners with the
- * same overflow checks as concrete operands. */
+/* Addition, subtraction, multiplication and division by a sign-definite
+ * interval reach their extrema at the corners. Remainder instead has the
+ * dividend's sign and is bounded by its magnitude and the divisor magnitude
+ * minus one. Use the same ordered coordinates as the other range facts. */
 static inline bool nl_integer_range_result(const NLIntegerType *type,
                                            NLIntegerOp op, NLIntegerRange lhs,
                                            NLIntegerRange rhs,
@@ -372,11 +373,25 @@ static inline bool nl_integer_range_result(const NLIntegerType *type,
 {
     /* An empty interval does not witness a representable value. Unentered
      * expressions are handled by the existing control-flow proof. */
-    if (!nl_integer_bounded_arithmetic(op) ||
+    if (!nl_integer_arithmetic(op) || !nl_integer_representation(type) ||
         type->family == NL_INTEGER_MODULAR || nl_integer_range_empty(lhs) ||
-        nl_integer_range_empty(rhs))
+        nl_integer_range_empty(rhs) || lhs.upper > nl_integer_mask(type) ||
+        rhs.upper > nl_integer_mask(type))
         return false;
     const uint64_t sign = nl_integer_sign(type);
+    if (nl_integer_divrem(op) && rhs.lower <= sign && sign <= rhs.upper)
+        return false;
+    if (op == NL_INTEGER_REM) {
+        const uint64_t divisor =
+            rhs.upper < sign ? sign - rhs.lower : rhs.upper - sign;
+        const uint64_t below = lhs.lower < sign ? sign - lhs.lower : 0;
+        const uint64_t above = lhs.upper > sign ? lhs.upper - sign : 0;
+        const uint64_t limit = divisor - 1;
+        if (result)
+            *result = (NLIntegerRange){sign - (below < limit ? below : limit),
+                                       sign + (above < limit ? above : limit)};
+        return true;
+    }
     const uint64_t left[] = {lhs.lower ^ sign, lhs.upper ^ sign};
     const uint64_t right[] = {rhs.lower ^ sign, rhs.upper ^ sign};
     NLIntegerRange bounds = {UINT64_MAX, 0};
@@ -407,7 +422,9 @@ static inline bool nl_integer_range_fits(const NLIntegerType *type,
                                          NLIntegerOp op, NLIntegerRange lhs,
                                          NLIntegerRange rhs)
 {
-    return nl_integer_range_result(type, op, lhs, rhs, NULL);
+    /* Divisor and signed-quotient admission keep their own proof path. */
+    return nl_integer_bounded_arithmetic(op) &&
+           nl_integer_range_result(type, op, lhs, rhs, NULL);
 }
 
 #endif

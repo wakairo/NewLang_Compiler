@@ -48,6 +48,15 @@ typedef struct CustodyEdge {
     bool result_sealed;
     const NLCheckedNodeView *call_nodes;
     size_t call_count, call_capacity;
+    size_t first_exit, exit_count;
+    /* Stored once, on the first incoming arm of a completed Copy join. */
+    struct {
+        NLPlaceId target;
+        NLIncarnationId incarnation;
+        NLValueId current;
+        NLValueFactId fact;
+        NLCheckedResult result;
+    } copy_join;
 } CustodyEdge;
 typedef struct CustodyParent {
     struct CustodyParent *next;
@@ -357,7 +366,11 @@ static NLCheckStatus seal_nodes(struct NLHOriginOwner *o, NLCheckedFragment *f,
             return NL_CHECK_INTERNAL_ERROR;
     }
     for (CustodyEdge *e = p->edges; e; e = e->next) {
-        if (e->state != COMMITTED)
+        /* Only projections into the completed fragment can be sealed. */
+        if (e->state != COMMITTED ||
+            (e->exit_count &&
+             !nl_control_exit_projection_valid(f->exits, e->first_exit,
+                                               e->child->exits, e->exit_count)))
             return NL_CHECK_INTERNAL_ERROR;
         const NLCheckStatus status = seal_nodes(o, e->child, published, actual);
         if (status != NL_CHECK_OK)
@@ -832,6 +845,128 @@ bool nl_h_custody_normal_if_edge(const NLCheckedFragment *owner,
            root->results[0].value == result.value &&
            nl_semantic_value_view(post, result.value, &package) &&
            package.type == result.type;
+}
+
+static CustodyEdge *custody_arm(const CustodyParent *p, NLCheckedNodeId id,
+                                const NLCheckedFragment *arm)
+{
+    for (CustodyEdge *e = p ? p->edges : NULL; e; e = e->next)
+        if (e->child == arm && e->role == NL_CUSTODY_ARM && e->site == id &&
+            e->state == COMMITTED && e->slot < p->arm_count &&
+            p->arms[e->slot].artifact == arm && p->arms[e->slot].match == id &&
+            p->arms[e->slot].context_origin == e->world)
+            return e;
+    return NULL;
+}
+
+NLCheckStatus nl_h_custody_merge_arm_exits(NLCheckedFragment *owner,
+                                           NLCheckedNodeId id,
+                                           const NLCheckedFragment *arm)
+{
+    CustodyParent *p = owner ? custody_parent(owner->h_origin, owner) : NULL;
+    CustodyEdge *e = custody_arm(p, id, arm);
+    if (!e || owner->h_origin->published || p->nodes_sealed || e->exit_count ||
+        arm->source != p->source || arm->context != e->world)
+        return NL_CHECK_INTERNAL_ERROR;
+    const size_t count = nl_control_exits_count(arm->exits);
+    if (!count)
+        return NL_CHECK_OK;
+    const size_t first = nl_control_exits_count(owner->exits);
+    const NLCheckStatus status =
+        nl_control_exits_union(&owner->exits, arm->exits);
+    if (status == NL_CHECK_OK) {
+        e->first_exit = first;
+        e->exit_count = count;
+    }
+    return status;
+}
+
+bool nl_h_custody_arm_exit_projection(const NLCheckedFragment *owner,
+                                      NLCheckedNodeId id, size_t index,
+                                      const NLCheckedFragment *arm,
+                                      size_t *first)
+{
+    const CustodyParent *p =
+        owner ? custody_parent(owner->h_origin, owner) : NULL;
+    const CustodyEdge *e = custody_arm(p, id, arm);
+    if (!e || !e->exit_count || !first || owner->source != p->source ||
+        arm->source != p->source || arm->context != e->world ||
+        nl_checked_match_arm(owner, id, index) != arm ||
+        !nl_control_exit_projection_valid(owner->exits, e->first_exit,
+                                          arm->exits, e->exit_count))
+        return false;
+    *first = e->first_exit;
+    return true;
+}
+
+NLCheckStatus nl_h_custody_record_copy_match_join(
+    NLCheckedFragment *owner, NLCheckedNodeId id,
+    const NLSemanticContext *world, NLPlaceId target)
+{
+    CustodyParent *p = owner ? custody_parent(owner->h_origin, owner) : NULL;
+    const NLCheckedNodeView *choice = nl_checked_node_view(owner, id);
+    const NLCheckedFragment *left = nl_checked_match_arm(owner, id, 0);
+    const NLCheckedFragment *right = nl_checked_match_arm(owner, id, 1);
+    CustodyEdge *first = custody_arm(p, id, left);
+    const CustodyEdge *second = custody_arm(p, id, right);
+    if (!first || !second || owner->h_origin->published || p->nodes_sealed ||
+        first->copy_join.target || !world || !target ||
+        target > world->place_count || !choice ||
+        choice->kind != NL_CHECKED_MATCH || choice->item_count != 2 ||
+        choice->normal_arms != 2 || choice->terminates ||
+        choice->normal_frame_unchanged || choice->tail ||
+        choice->result_count != 1)
+        return NL_CHECK_INTERNAL_ERROR;
+    const NLSemanticPlaceView *place = &world->places[target - 1];
+    if (!place->live || !place->current_value || !place->current_fact)
+        return NL_CHECK_INTERNAL_ERROR;
+    first->copy_join.target = target;
+    first->copy_join.incarnation = place->incarnation;
+    first->copy_join.current = place->current_value;
+    first->copy_join.fact = place->current_fact;
+    first->copy_join.result = choice->results[0];
+    return NL_CHECK_OK;
+}
+
+bool nl_h_custody_copy_match_join(const NLCheckedFragment *owner,
+                                  NLCheckedNodeId id)
+{
+    const struct NLHOriginOwner *o = owner ? owner->h_origin : NULL;
+    const CustodyParent *p = custody_parent(o, owner);
+    if (!p || !o->published || !p->issued_state ||
+        !nl_h_custody_validate(o->root))
+        return false;
+    const NLCheckedFragment *arms[] = {nl_checked_match_arm(owner, id, 0),
+                                       nl_checked_match_arm(owner, id, 1)};
+    const CustodyEdge *e = custody_arm(p, id, arms[0]);
+    const NLCheckedNodeView *choice = nl_checked_node_view(owner, id);
+    const NLSemanticContext *world = owner->context;
+    if (!e || !e->copy_join.target || !choice || !e->copy_join.current ||
+        e->copy_join.target > world->place_count ||
+        e->copy_join.current > world->value_count ||
+        e->copy_join.fact > world->last_value_fact ||
+        choice->result_count != 1 ||
+        choice->results[0].type != e->copy_join.result.type ||
+        choice->results[0].value != e->copy_join.result.value)
+        return false;
+    const NLSemanticPlaceView *place = &world->places[e->copy_join.target - 1];
+    if (place->incarnation != e->copy_join.incarnation ||
+        world->values[e->copy_join.current - 1].type != place->type)
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const CustodyEdge *arm = custody_arm(p, id, arms[i]);
+        const NLCheckedNodeView *root =
+            arms[i] ? nl_checked_node_view(arms[i], arms[i]->root) : NULL;
+        if (!arm || arm->world != arms[i]->context || !root ||
+            root->kind != NL_CHECKED_MATCH_ARM || root->terminates ||
+            root->result_count != 1 ||
+            root->results[0].type != e->copy_join.result.type ||
+            e->copy_join.target > arm->world->place_count ||
+            arm->world->places[e->copy_join.target - 1].incarnation !=
+                e->copy_join.incarnation)
+            return false;
+    }
+    return true;
 }
 
 bool nl_h_origin_has_sites(const NLCheckedFragment *root)

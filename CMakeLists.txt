@@ -2696,6 +2696,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2331_integer_loops_and_ranges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2331/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2399_integer_divrem_result_ranges.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2399/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2344_bool_and_array_diagnostics.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2344/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2808,10 +2811,22 @@ include(tests/p1455/CMakeLists.txt)
     add_executable(p2397_if_field_replay tests/p2397/if_field_replay.c)
     target_include_directories(p2397_if_field_replay PRIVATE src)
     target_link_libraries(p2397_if_field_replay PRIVATE newlang_semantic)
+    set(p2404_match_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/two-normal-match.nl")
     add_test(NAME p2397_if_field_replay_owned.unit COMMAND p2397_if_field_replay
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-read-arm.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-early-sibling.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-early-sibling.nl"
+        "${p2404_match_input}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/nested-return.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/if-match-return.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/match-if-return.nl")
+    add_test(NAME p2404_checked_control_exits.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2404_copy_match_rollback.unit COMMAND p2119_owned rollback
+        "${p2404_match_input}")
+    add_test(NAME p2404_copy_match_named_output.unit COMMAND p694_fault_test
+        "${p2404_match_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2404-match.c" resource)
     add_test(NAME p2397_caller_exit_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/caller-exit.nl")
     add_test(NAME p2353_copy_break.integration
@@ -3206,6 +3221,8 @@ include(tests/p1455/CMakeLists.txt)
         p2397_closed_return_named_output.unit p2397_caller_exit_rollback.unit
         p2397_closed-prefix_repair.integration p2397_caller-exit_repair.integration
         PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2404_copy_match_rollback.unit
+        p2404_copy_match_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2349_copy_sum_iteration_rollback.unit
         p2349_copy_sum_iteration_named_output.unit PROPERTIES TIMEOUT 180)
     # The two-producer matrix compiles original and observed C at O0 and O2.

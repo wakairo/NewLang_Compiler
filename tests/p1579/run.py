@@ -229,7 +229,8 @@ def positive():
 
 def negative():
     # P2260 observes the original named-divisor input with its known divisor.
-    for name in ("equal-unrelated", "unknown-plus", "zero-inner", "recursive-call"):
+    # The frozen unknown-plus precision stop is now a native positive in p2399.
+    for name in ("equal-unrelated", "zero-inner", "recursive-call"):
         case = ORACLE[name]
         diagnostic = case["check"]
         checked = run([CLI, "--check", source(name)], success=diagnostic == "PASS")

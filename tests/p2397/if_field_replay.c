@@ -14,6 +14,20 @@ static bool scalar_is(const NLSemanticContext *world, NLValueId id,
            value.dependencies == NL_DEPENDENCY_FREE;
 }
 
+static bool projected_returns(const NLCheckedFragment *body,
+                              NLCheckedNodeId choice, size_t first)
+{
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_if_arm(body, choice, i);
+        size_t index;
+        CHECK(nl_h_custody_arm_exit_projection(body, choice, i, arm, &index) &&
+              index == first + i);
+        CHECK(!nl_h_custody_arm_exit_projection(body, choice, 1 - i, arm,
+                                                &index));
+    }
+    return true;
+}
+
 static bool read_exit(const NLCheckedFragment *body, NLCheckedNodeId choice)
 {
     const NLCheckedFragment *arm = nl_checked_if_arm(body, choice, 1);
@@ -95,7 +109,8 @@ static bool check_calls(const TestNode *program, bool has_read)
             CHECK(choice->terminates && !choice->normal_arms &&
                   !choice->result_count && call->result_count == 1 &&
                   nl_control_exits_count(exits) == 2 &&
-                  nl_control_exits_only_return(exits, body->function_target));
+                  nl_control_exits_only_return(exits, body->function_target) &&
+                  projected_returns(body, id, 0));
             NLIfFieldView proof;
             const bool issued = nl_checked_if_field_view(body, id, &proof);
             CHECK(has_read || issued);
@@ -133,7 +148,8 @@ static bool check_early_exit(const TestNode *program)
                   nl_control_exits_count(nl_checked_control_exits(right)) ==
                       1 &&
                   nl_control_exits_only_return(exits, body->function_target) &&
-                  !nl_checked_if_field_view(body, id, &proof));
+                  !nl_checked_if_field_view(body, id, &proof) &&
+                  projected_returns(body, id, 1));
             const size_t expected[] = {63, 12, 61};
             for (size_t edge = 0; edge < 3; ++edge) {
                 const NLControlExitView *actual =
@@ -159,16 +175,129 @@ static bool check_early_exit(const TestNode *program)
     return calls == 2;
 }
 
+static bool check_normal_match(const TestNode *program)
+{
+    CHECK(nl_h_custody_validate(program->entry));
+    const NLCheckedFragment *main_body =
+        nl_checked_call_body(program->entry, nl_checked_root(program->entry));
+    CHECK(main_body);
+    size_t calls = 0;
+    for (NLCheckedNodeId call = 1; call <= nl_checked_node_count(main_body);
+         ++call) {
+        const NLCheckedFragment *body = nl_checked_call_body(main_body, call);
+        for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(body); ++id) {
+            const NLCheckedNodeView *match = nl_checked_node_view(body, id);
+            if (match->kind != NL_CHECKED_MATCH)
+                continue;
+            CHECK(calls < 2 && nl_h_custody_copy_match_join(body, id) &&
+                  nl_control_exits_count(nl_checked_control_exits(body)) == 0 &&
+                  match->result_count == 1 &&
+                  scalar_is(body->context, match->results[0].value,
+                            calls ? 33 : 23));
+            NLPlaceId target = 0;
+            for (size_t i = 0; i < 2; ++i) {
+                const NLCheckedFragment *arm =
+                    nl_checked_match_arm(body, id, i);
+                const NLCheckedNodeView *root =
+                    nl_checked_node_view(arm, nl_checked_root(arm));
+                CHECK(root && !root->terminates && root->result_count == 1);
+                const NLCheckedField *field = NULL;
+                for (NLCheckedNodeId n = 1; n <= nl_checked_node_count(arm);
+                     ++n) {
+                    const NLCheckedNodeView *item =
+                        nl_checked_node_view(arm, n);
+                    if (item->kind != NL_CHECKED_REPLACE)
+                        continue;
+                    CHECK(!field && item->field.present);
+                    field = &item->field;
+                }
+                CHECK(field && (!target || target == field->child));
+                target = field->child;
+                const NLSemanticContext *world = arm->context;
+                NLSemanticPlaceView changed, parent, sibling;
+                CHECK(
+                    nl_semantic_place_view(world, target, &changed) &&
+                    changed.incarnation == field->child_incarnation &&
+                    changed.current_fact == field->child_post_fact &&
+                    scalar_is(world, changed.current_value, i ? 37 : 33) &&
+                    nl_semantic_place_view(world, field->parent, &parent) &&
+                    parent.fixed_field_count == 2 &&
+                    nl_semantic_place_view(world, parent.fixed_fields[1],
+                                           &sibling) &&
+                    scalar_is(world, sibling.current_value, 27) &&
+                    scalar_is(world, root->results[0].value, calls ? 33 : 23));
+            }
+            ++calls;
+        }
+    }
+    return calls == 2;
+}
+
+static bool check_nested_exits(const TestNode *program)
+{
+    CHECK(nl_h_custody_validate(program->entry));
+    const NLCheckedFragment *main_body =
+        nl_checked_call_body(program->entry, nl_checked_root(program->entry));
+    CHECK(main_body);
+    size_t calls = 0;
+    for (NLCheckedNodeId call = 1; call <= nl_checked_node_count(main_body);
+         ++call) {
+        const NLCheckedFragment *body = nl_checked_call_body(main_body, call);
+        if (!body)
+            continue;
+        const NLControlExits *exits = nl_checked_control_exits(body);
+        CHECK(nl_control_exits_count(exits) == 2 &&
+              nl_control_exits_only_return(exits, body->function_target));
+        const size_t expected[] = {61, 73};
+        for (size_t i = 0; i < 2; ++i) {
+            const NLControlExitView *exit = nl_control_exit_view(exits, i);
+            CHECK(exit && exit->count == 1 &&
+                  scalar_is(
+                      nl_control_state_context((NLControlState *)exit->state),
+                      exit->values[0].value, expected[i]));
+        }
+        bool seen[2] = {false, false};
+        size_t local = 0;
+        for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(body); ++id) {
+            for (size_t i = 0; i < 2; ++i) {
+                const NLCheckedFragment *arm =
+                    nl_checked_match_arm(body, id, i);
+                if (!arm || !nl_control_exits_count(arm->exits))
+                    continue;
+                CHECK(nl_control_exits_count(arm->exits) == 1);
+                size_t first;
+                if (nl_h_custody_arm_exit_projection(body, id, i, arm,
+                                                     &first)) {
+                    CHECK(first < 2 && !seen[first]);
+                    seen[first] = true;
+                } else {
+                    ++local;
+                }
+            }
+        }
+        CHECK(seen[0] && seen[1] && local == 1);
+        ++calls;
+    }
+    return calls == 3;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 4)
+    if (argc < 5)
         return EXIT_FAILURE;
-    TestNode original = {0}, sibling = {0}, early = {0};
-    const bool ok = node_checked_load(argv[1], &original) &&
-                    node_checked_load(argv[2], &sibling) &&
-                    node_checked_load(argv[3], &early) &&
-                    check_calls(&original, false) &&
-                    check_calls(&sibling, true) && check_early_exit(&early);
+    TestNode original = {0}, sibling = {0}, early = {0}, joined = {0};
+    bool ok = node_checked_load(argv[1], &original) &&
+              node_checked_load(argv[2], &sibling) &&
+              node_checked_load(argv[3], &early) &&
+              node_checked_load(argv[4], &joined) &&
+              check_calls(&original, false) && check_calls(&sibling, true) &&
+              check_early_exit(&early) && check_normal_match(&joined);
+    for (int i = 5; ok && i < argc; ++i) {
+        TestNode nested = {0};
+        ok = node_checked_load(argv[i], &nested) && check_nested_exits(&nested);
+        node_checked_destroy(&nested);
+    }
+    node_checked_destroy(&joined);
     node_checked_destroy(&early);
     node_checked_destroy(&sibling);
     node_checked_destroy(&original);

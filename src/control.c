@@ -248,6 +248,33 @@ static bool exit_binding_valid(const Exit *record)
     }
     return true;
 }
+
+bool nl_control_exit_projection_valid(const NLControlExits *parent,
+                                      size_t first, const NLControlExits *arm,
+                                      size_t count)
+{
+    const size_t total = nl_control_exits_count(parent);
+    if (first > total || count > total - first ||
+        count != nl_control_exits_count(arm))
+        return false;
+    for (size_t i = 0; i < count; ++i) {
+        const Exit *outer = &parent->edges[first + i], *inner = &arm->edges[i];
+        const NLControlExitView *a = &outer->view, *b = &inner->view;
+        if (!exit_binding_valid(outer) || !exit_binding_valid(inner) ||
+            a->kind != b->kind || a->target != b->target ||
+            outer->state->origin != inner->state->origin ||
+            a->source_owner != b->source_owner ||
+            a->source_node != b->source_node || a->count != b->count ||
+            a->count > NL_CONTROL_MAX_SLOTS)
+            return false;
+        for (size_t j = 0; j < a->count; ++j)
+            if (a->values[j].type != b->values[j].type ||
+                a->values[j].value != b->values[j].value)
+                return false;
+    }
+    return true;
+}
+
 const NLControlExitView *nl_control_exit_view(const NLControlExits *s, size_t i)
 {
     return s == NULL || i >= s->count ? NULL : &s->edges[i].view;
