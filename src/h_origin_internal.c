@@ -366,7 +366,11 @@ static NLCheckStatus seal_nodes(struct NLHOriginOwner *o, NLCheckedFragment *f,
             return NL_CHECK_INTERNAL_ERROR;
     }
     for (CustodyEdge *e = p->edges; e; e = e->next) {
-        if (e->state != COMMITTED)
+        /* Only projections into the completed fragment can be sealed. */
+        if (e->state != COMMITTED ||
+            (e->exit_count &&
+             !nl_control_exit_projection_valid(f->exits, e->first_exit,
+                                               e->child->exits, e->exit_count)))
             return NL_CHECK_INTERNAL_ERROR;
         const NLCheckStatus status = seal_nodes(o, e->child, published, actual);
         if (status != NL_CHECK_OK)

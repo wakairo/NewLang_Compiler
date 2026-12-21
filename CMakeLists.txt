@@ -2813,7 +2813,13 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-read-arm.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-early-sibling.nl"
-        "${p2404_match_input}")
+        "${p2404_match_input}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/nested-return.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/if-match-return.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/match-if-return.nl")
+    add_test(NAME p2404_checked_control_exits.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2404/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2404_copy_match_rollback.unit COMMAND p2119_owned rollback
         "${p2404_match_input}")
     add_test(NAME p2404_copy_match_named_output.unit COMMAND p694_fault_test

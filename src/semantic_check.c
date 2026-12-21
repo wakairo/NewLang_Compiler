@@ -102,6 +102,7 @@ typedef struct Check {
     const struct Check *caller; /* borrowed synchronous active call chain */
     NLSemanticContext *context;
     NLCheckedFragment *artifact;
+    const NLCheckedFragment *replay_exit_owner; /* temporary exit set owner */
     const NLSource *source;
     UnitTypeDeclaration *unit_types; /* unpublished declaration graph */
     size_t unit_type_count;
@@ -9086,16 +9087,31 @@ static NLCheckedNodeId same_live_tail_if(Check *check, NLCheckedNodeId id,
 static NLCheckedNodeId replay_branch_state(Check *check,
                                            const NLSyntaxNode *syntax)
 {
-    NLControlExits *exits = check->artifact->exits;
-    NLControlExits *loop_returns = check->artifact->loop_returns;
-    check->artifact->exits = NULL;
-    check->artifact->loop_returns = NULL;
+    NLCheckedFragment *owner = check->artifact;
+    NLControlExits *exits = owner->exits;
+    NLControlExits *loop_returns = owner->loop_returns;
+    const NLCheckedFragment *outer_replay = check->replay_exit_owner;
+    owner->exits = NULL;
+    owner->loop_returns = NULL;
+    check->replay_exit_owner = owner;
     const NLCheckedNodeId body = expression(check, syntax);
-    nl_control_exits_destroy(check->artifact->exits);
-    nl_control_exits_destroy(check->artifact->loop_returns);
-    check->artifact->exits = exits;
-    check->artifact->loop_returns = loop_returns;
+    nl_control_exits_destroy(owner->exits);
+    nl_control_exits_destroy(owner->loop_returns);
+    owner->exits = exits;
+    owner->loop_returns = loop_returns;
+    check->replay_exit_owner = outer_replay;
     return body;
+}
+
+static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
+                                     const NLCheckedFragment *arm)
+{
+    NLCheckedFragment *owner = check->artifact;
+    /* While replaying into this fragment, the temporary set feeds only
+     * CHECK. Fresh child fragments still own their own checked exits. */
+    if (owner == check->replay_exit_owner)
+        return nl_control_exits_union(&owner->exits, arm->exits);
+    return nl_h_custody_merge_arm_exits(owner, choice, arm);
 }
 
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
@@ -9242,10 +9258,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         }
     }
     for (size_t i = 0; i < 2; ++i)
-        if (!host(
-                check,
-                nl_h_custody_merge_arm_exits(check->artifact, id, evidence[i]),
-                syntax->span))
+        if (!host(check, merge_arm_exits(check, id, evidence[i]), syntax->span))
             return 0;
     for (size_t i = 0; i < 2; ++i)
         if (!host(check,
@@ -14395,10 +14408,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             !save_arm(check, id, branch.artifact, a->span))
             goto failure;
         /* After save_arm the enclosing artifact owns the arm on failure. */
-        if (projects_exits && !host(check,
-                                    nl_h_custody_merge_arm_exits(
-                                        check->artifact, id, branch.artifact),
-                                    a->span))
+        if (projects_exits &&
+            !host(check, merge_arm_exits(check, id, branch.artifact), a->span))
             return 0;
         continue;
     failure:
