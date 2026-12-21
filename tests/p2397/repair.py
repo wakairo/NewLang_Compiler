@@ -232,6 +232,26 @@ def scoped_call_exits(tool, root):
 }""")
     exercise(tool, nested, root, "if-nested-return-with-different-field-changes")
 
+    read_arm = (HERE / "all-return-read-arm.nl").read_text()
+    read_arm = change(read_arm, """    first;
+    after_first;
+    preserved_first;
+    second;
+    after_second;
+    preserved_second;""", """    assert(first == u8(12));
+    assert(after_first == u8(79));
+    assert(preserved_first == usize(95));
+    assert(second == u8(79));
+    assert(after_second == u8(79));
+    assert(preserved_second == usize(95));
+    assert(port@tag == u8(7));""")
+    exercise(tool, read_arm, root, "all-return-read-formal")
+    bound_read = change(read_arm, "        return read(destination);",
+                        "        let current = read(destination);\n"
+                        "        let copied = current;\n"
+                        "        return copied;")
+    exercise(tool, bound_read, root, "all-return-copy-of-read-formal")
+
     reject(tool, change(boolean, "    Status { ready: read(source), tag: incoming@tag }",
                         "    store(source, incoming@ready);\n"
                         "    Status { ready: read(source), tag: incoming@tag }"),
