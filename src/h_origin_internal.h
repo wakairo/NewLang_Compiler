@@ -105,8 +105,11 @@ NLCheckStatus nl_h_custody_merge_arm_exits(NLCheckedFragment *, NLCheckedNodeId,
 bool nl_h_custody_arm_exit_projection(const NLCheckedFragment *,
                                       NLCheckedNodeId, size_t,
                                       const NLCheckedFragment *, size_t *);
-/* CHECK has joined the ordinary Copy result and current field from both
- * canonical normal arms. The receipt lives with their existing custody. */
+bool nl_h_custody_consume_arm_exits(const NLCheckedFragment *, NLCheckedNodeId,
+                                    size_t, const NLCheckedFragment *,
+                                    size_t *);
+/* CHECK joined the ordinary Copy result and current field from the canonical
+ * normal arms. The choice's receipt lives with its existing custody. */
 NLCheckStatus nl_h_custody_record_copy_match_join(NLCheckedFragment *,
                                                   NLCheckedNodeId,
                                                   const NLSemanticContext *,

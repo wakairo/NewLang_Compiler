@@ -552,16 +552,15 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!nl_copy_state_matches(c, &p->entry_anchor))
         return NL_CHECK_INTERNAL_ERROR;
     if (all_return) {
-        const size_t exits = nl_control_exits_count(f->exits);
-        if (exits != 2)
-            return NL_CHECK_OK;
+        size_t next = 0;
         for (size_t a = 0; a < 2; ++a) {
-            size_t first;
-            if (!nl_h_custody_arm_exit_projection(f, id, a, p->arms[a],
-                                                  &first) ||
-                first != a)
+            /* The IfField trace holds one explicit Return per source arm. */
+            if (!nl_h_custody_consume_arm_exits(f, id, a, p->arms[a], &next) ||
+                next != a + 1)
                 return NL_CHECK_OK;
         }
+        if (next != nl_control_exits_count(f->exits))
+            return NL_CHECK_OK;
         const NLCheckedNodeView *left =
             nl_checked_node_view(p->arms[0], p->arms[0]->root);
         if (!left || !left->returned.type)
@@ -575,7 +574,7 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
             if (status != NL_CHECK_OK)
                 return status == INVALID ? NL_CHECK_OK : status;
         }
-        p->return_exit_count = exits;
+        p->return_exit_count = next;
     }
     p->ready = true;
     p->all_return = all_return;
@@ -1295,6 +1294,7 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
         cond->type != nl_semantic_core_type(f->context, NL_TYPE_BOOL) ||
         cond->result_count != 1)
         return INVALID;
+    size_t next_exit = 0;
     for (size_t a = 0; a < 2; ++a) {
         if (nl_checked_if_arm(f, id, a) != p->arms[a])
             return INVALID;
@@ -1302,9 +1302,9 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
         if (s != NL_CHECK_OK)
             return s;
         if (all_return) {
-            size_t first;
-            if (!nl_h_custody_arm_exit_projection(f, id, a, p->arms[a],
-                                                  &first) ||
+            const size_t first = next_exit;
+            if (!nl_h_custody_consume_arm_exits(f, id, a, p->arms[a],
+                                                &next_exit) ||
                 !exit_matches(
                     p, a, nl_control_exit_view(f->exits, first),
                     nl_checked_node_view(p->arms[a], p->arm_root[a])->returned))

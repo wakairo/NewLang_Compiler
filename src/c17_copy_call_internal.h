@@ -45,13 +45,34 @@ typedef struct CopyCallFrame {
     const CopyCallLoan *loan;
     const CopyCallLoan *loop_loan; /* lexical boundary of the active loop */
     const NLScalarLoopView *loop;
-    size_t first_local, calls, arms, returns, breaks, continues, loop_returns;
+    size_t first_local, calls, arms, next_exit, breaks, continues, loop_returns;
     bool allocated;
 } CopyCallFrame;
 
-static size_t copy_call_exits(const CopyCallFrame *frame)
+/* Walking an arm verifies its actual terminators and consumes that arm's
+ * complete exit sequence. Advance the parent by the issued projection.
+ * Confined loop and allocation profiles retain their own exit accounting. */
+static bool copy_call_consume_arm(CopyCallFrame *frame,
+                                  const CopyCallFrame *arm,
+                                  NLCheckedNodeId choice, size_t index,
+                                  bool projected)
 {
-    return frame->returns + frame->breaks + frame->continues;
+    if (arm->next_exit != nl_control_exits_count(arm->fragment->exits) ||
+        arm->loop_returns !=
+            nl_control_exits_count(arm->fragment->loop_returns))
+        return false;
+    if (projected) {
+        if (arm->next_exit &&
+            !nl_h_custody_consume_arm_exits(frame->fragment, choice, index,
+                                            arm->fragment, &frame->next_exit))
+            return false;
+    } else {
+        frame->next_exit += arm->next_exit;
+    }
+    frame->breaks += arm->breaks;
+    frame->continues += arm->continues;
+    frame->loop_returns += arm->loop_returns;
+    return true;
 }
 
 static void copy_call_remember(CopyCallPlan *plan, NLSymbolId symbol)
@@ -796,12 +817,12 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!value || !frame->function || frame->loan ||
         value->type != frame->function->declaration->result ||
         !copy_call_expression(plan, frame, item->initializer, depth) ||
-        !predicate_return_exit(f, item, value, copy_call_exits(frame),
+        !predicate_return_exit(f, item, value, frame->next_exit,
                                frame->function->body->function_target))
         return false;
 
     const NLControlExitView *exit =
-        nl_control_exit_view(f->exits, copy_call_exits(frame));
+        nl_control_exit_view(f->exits, frame->next_exit);
     const NLSemanticContext *post =
         nl_control_state_context((NLControlState *)exit->state);
     NLSemanticValueView package;
@@ -809,7 +830,7 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
                   !copy_call_package(post, value->type, exit->values[0].value,
                                      0, &package)))
         return false;
-    ++frame->returns;
+    ++frame->next_exit;
     return true;
 }
 
@@ -827,7 +848,7 @@ static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *loop =
         nl_checked_node_view(frame->loop->owner, frame->loop->site);
-    if (!nl_control_scalar_loop_exit(frame->loop, f, id, copy_call_exits(frame),
+    if (!nl_control_scalar_loop_exit(frame->loop, f, id, frame->next_exit,
                                      continuing ? NL_EXIT_CONTINUE
                                                 : NL_EXIT_BREAK))
         return false;
@@ -849,6 +870,7 @@ static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
         ++frame->continues;
     else
         ++frame->breaks;
+    ++frame->next_exit;
     return true;
 }
 
@@ -1042,9 +1064,9 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         }
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            branch.breaks || branch.continues || branch.returns != exits)
+            branch.breaks || branch.continues || branch.next_exit != exits)
             return false;
-        frame->returns += branch.returns;
+        frame->next_exit += exits;
         normal += !root->terminates;
         plan->visible_count = branch.first_local;
     }
@@ -1066,15 +1088,15 @@ static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
         f->custody_continuations[0] || f->custody_continuations[1] ||
         !copy_call_block(plan, frame, root, depth) ||
         frame->calls > f->body_count || frame->arms > f->arm_count ||
-        frame->returns != nl_control_exits_count(f->exits) ||
+        frame->next_exit != nl_control_exits_count(f->exits) ||
         frame->loop_returns != nl_control_exits_count(f->loop_returns) ||
-        (frame->returns &&
+        (frame->next_exit &&
          !nl_control_exits_only_return(f->exits, f->function_target)))
         return false;
     const bool unit = call->type == plan->unit;
     if ((!root->terminates && (root->type != call->type ||
                                root->result_count != call->result_count)) ||
-        (root->terminates && !frame->returns) ||
+        (root->terminates && !frame->next_exit) ||
         (!unit && !copy_call_same_result(root->terminates ? root->returned
                                                           : root->results[0],
                                          call->results[0])))
@@ -1329,12 +1351,6 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                              result))
                 return false;
         }
-        if (!frame->loop && nl_control_exits_count(arm->exits)) {
-            size_t first;
-            if (!nl_h_custody_arm_exit_projection(f, id, i, arm, &first) ||
-                first != copy_call_exits(frame))
-                return false;
-        }
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
                                 .function = frame->function,
@@ -1345,13 +1361,8 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .first_local = plan->visible_count};
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            copy_call_exits(&branch) != nl_control_exits_count(arm->exits) ||
-            branch.loop_returns != nl_control_exits_count(arm->loop_returns))
+            !copy_call_consume_arm(frame, &branch, id, i, !frame->loop))
             return false;
-        frame->returns += branch.returns;
-        frame->breaks += branch.breaks;
-        frame->continues += branch.continues;
-        frame->loop_returns += branch.loop_returns;
         plan->visible_count = branch.first_local;
     }
     return true;
@@ -1407,19 +1418,20 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
                                .first_local = plan->visible_count};
     for (size_t i = 0; i < loop.count; ++i)
         copy_call_remember(plan, loop.parameter + i);
-    const bool valid = copy_call_block(plan, &iteration, root, depth + 1) &&
-                       iteration.arms <= loop.body->arm_count &&
-                       iteration.calls <= loop.body->body_count &&
-                       copy_call_exits(&iteration) ==
-                           nl_control_exits_count(loop.body->exits) &&
-                       iteration.breaks == node->break_edges &&
-                       iteration.continues == node->continue_edges &&
-                       iteration.returns == node->return_edges;
+    const bool valid =
+        copy_call_block(plan, &iteration, root, depth + 1) &&
+        iteration.arms <= loop.body->arm_count &&
+        iteration.calls <= loop.body->body_count &&
+        iteration.next_exit == nl_control_exits_count(loop.body->exits) &&
+        iteration.breaks == node->break_edges &&
+        iteration.continues == node->continue_edges &&
+        iteration.next_exit ==
+            iteration.breaks + iteration.continues + node->return_edges;
     plan->visible_count = iteration.first_local;
     if (valid) {
         ++frame->arms;
-        frame->returns += iteration.returns;
-        frame->loop_returns += iteration.returns;
+        frame->next_exit += node->return_edges;
+        frame->loop_returns += node->return_edges;
     }
     return valid;
 }
@@ -1532,7 +1544,6 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const bool changed_normal =
         !match->terminates && !match->normal_frame_unchanged;
     const bool joined_change = !confined_match && changed_normal &&
-                               match->normal_arms > 1 &&
                                nl_h_custody_copy_match_join(f, id);
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
@@ -1561,7 +1572,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLTypeEntry *sum = &f->context->types[type - 1];
     if (match->item_count != sum->view.variant_count)
         return false;
-    if (!borrowed && match->normal_arms == 1) {
+    if (!borrowed && !joined_change && match->normal_arms == 1) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, match->tail);
         if (!replay || replay->kind != NL_CHECKED_BLOCK || replay->terminates ||
             replay->type != match->type ||
@@ -1600,13 +1611,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             (!root->terminates && (root->type != match->type ||
                                    root->result_count != match->result_count)))
             return false;
-        if (!confined_match && nl_control_exits_count(arm->exits)) {
-            size_t first;
-            if (!nl_h_custody_arm_exit_projection(f, id, i, arm, &first) ||
-                first != copy_call_exits(frame))
-                return false;
-        }
-        normal += !root->terminates;
+        normal += confined_match && !root->terminates;
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
                                 .function = frame->function,
@@ -1641,17 +1646,18 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         }
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            copy_call_exits(&branch) != nl_control_exits_count(arm->exits) ||
             (!loop_exit_match && (branch.breaks || branch.continues)) ||
-            (loop_value_match && branch.returns) ||
-            (root->terminates && !copy_call_exits(&branch)))
+            (loop_value_match &&
+             branch.next_exit != branch.breaks + branch.continues) ||
+            (root->terminates && !branch.next_exit) ||
+            !copy_call_consume_arm(frame, &branch, id, i, !confined_match))
             return false;
-        frame->returns += branch.returns;
-        frame->breaks += branch.breaks;
-        frame->continues += branch.continues;
         plan->visible_count = branch.first_local;
     }
-    return match->normal_arms == normal && match->terminates == (normal == 0);
+    /* Ordinary match classification comes from the sealed CHECK nodes.
+     * Confined profiles still relate their normal count to the local form. */
+    return !confined_match ||
+           (match->normal_arms == normal && match->terminates == (normal == 0));
 }
 
 static bool copy_call_integer_binary(CopyCallPlan *, CopyCallFrame *,
