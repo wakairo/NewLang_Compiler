@@ -1,0 +1,99 @@
+#include "../support/node_checked.h"
+
+#include <stdlib.h>
+
+static bool from_loan(NLReferenceFacts ref, const NLCheckedLoanPlan *loan)
+{
+    return ref.place == loan->place && ref.incarnation == loan->incarnation &&
+           ref.scope == loan->scope && !ref.occurrence_dependency &&
+           ref.provenance == NL_PROVENANCE_VALID && ref.readable &&
+           ref.writable == (loan->access == NL_ACCESS_WRITE);
+}
+
+static bool check_call(const NLCheckedFragment *main_body,
+                       const NLCheckedNodeView *node, NLCheckedNodeId call_id)
+{
+    const NLCheckedLoanPlan *loan = &node->loan;
+    const NLCheckedNodeView *call = nl_checked_node_view(main_body, call_id);
+    const NLCheckedNodeView *actual =
+        nl_checked_node_view(main_body, call->first_argument);
+    const NLCheckedFragment *body = nl_checked_call_body(main_body, call_id);
+    const NLSemanticContext *world = nl_checked_context(main_body);
+    const NLCheckedNodeView *block =
+        body ? nl_checked_node_view(body, nl_checked_root(body)) : NULL;
+    const NLCheckedNodeView *op =
+        block ? nl_checked_node_view(body, block->tail) : NULL;
+    const NLCheckedNodeView *target =
+        op ? nl_checked_node_view(body, op->first_argument) : NULL;
+    NLSemanticValueView argument, destination;
+    NLSemanticScopeView scope;
+    CHECK(body && nl_checked_source(body) &&
+          nl_checked_context(body) == world && loan->implicit_local &&
+          loan->normal_result_forwarded && loan->body_nonescape_proved &&
+          nl_semantic_scope_view(world, loan->scope, &scope) && !scope.active &&
+          actual && actual->symbol == loan->ref_symbol &&
+          actual->result_count == 1 &&
+          nl_semantic_value_view(world, actual->results[0].value, &argument) &&
+          !argument.reference_count && from_loan(argument.reference, loan));
+    const bool writes = loan->access == NL_ACCESS_WRITE;
+    CHECK(
+        op &&
+        op->kind == (writes ? NL_CHECKED_REPLACE : NL_CHECKED_LINK_READ) &&
+        op->result_count == 1 && call->result_count == 1 &&
+        node->result_count == 1 &&
+        op->results[0].value == call->results[0].value &&
+        op->results[0].type == call->results[0].type &&
+        node->results[0].value == call->results[0].value && target &&
+        target->result_count == 1 &&
+        nl_semantic_value_view(world, target->results[0].value, &destination) &&
+        !destination.reference_count);
+    if (destination.reference.place == loan->place)
+        return from_loan(destination.reference, loan);
+    NLSemanticPlaceView member;
+    CHECK(nl_semantic_place_view(world, destination.reference.place, &member) &&
+          member.parent_aggregate == loan->place &&
+          member.parent_incarnation == loan->incarnation &&
+          member.incarnation == destination.reference.incarnation);
+    NLReferenceFacts root = destination.reference;
+    root.place = member.parent_aggregate;
+    root.incarnation = member.parent_incarnation;
+    CHECK(from_loan(root, loan));
+    return !writes || (op->field.present && op->field.parent == loan->place &&
+                       op->field.child == destination.reference.place &&
+                       op->field.old_value == op->results[0].value &&
+                       op->field.child_fact != op->field.child_post_fact);
+}
+
+static bool check_unit(const TestNode *unit)
+{
+    CHECK(nl_checked_proof_class(unit->entry) == NL_CHECKED_MACHINE_PROVED);
+    const NLCheckedFragment *main_body =
+        nl_checked_call_body(unit->entry, nl_checked_root(unit->entry));
+    CHECK(main_body);
+    size_t reads = 0, writes = 0;
+    for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(main_body); ++id) {
+        const NLCheckedNodeView *node = nl_checked_node_view(main_body, id);
+        if (node->kind != NL_CHECKED_LOAN_HEADER)
+            continue;
+        const NLCheckedNodeView *block =
+            nl_checked_node_view(main_body, node->initializer);
+        const NLCheckedNodeView *call =
+            block ? nl_checked_node_view(main_body, block->tail) : NULL;
+        if (!call || call->kind != NL_CHECKED_REGISTERED_CALL)
+            continue;
+        CHECK(check_call(main_body, node, block->tail));
+        reads += node->loan.access == NL_ACCESS_READ;
+        writes += node->loan.access == NL_ACCESS_WRITE;
+    }
+    return reads == 2 && writes == 1;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 2)
+        return EXIT_FAILURE;
+    TestNode unit = {0};
+    const bool ok = node_checked_load(argv[1], &unit) && check_unit(&unit);
+    node_checked_destroy(&unit);
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}

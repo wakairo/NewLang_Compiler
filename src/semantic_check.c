@@ -869,6 +869,19 @@ static bool ordinary_product_ref(const NLSemanticContext *c, NLTypeId type)
            !ref.is_exclusive && nl_ordinary_copy_product_type(c, ref.target);
 }
 
+static bool copy_call_aggregate_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_product_type(c, type) ||
+           nl_fixed_array_type(c, type) || nl_ordinary_copy_sum_type(c, type);
+}
+
+static bool ordinary_aggregate_ref(const NLSemanticContext *c, NLTypeId type)
+{
+    NLSemanticTypeView ref;
+    return nl_semantic_type_view(c, type, &ref) && ref.kind == NL_TYPE_REF &&
+           !ref.is_exclusive && copy_call_aggregate_type(c, ref.target);
+}
+
 static bool ordinary_scalar_ref(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView ref;
@@ -890,12 +903,6 @@ static bool lexical_integer_root(const NLSemanticContext *c,
 {
     return place.implicit_local && unplaced_independent_root(place) &&
            nl_ordinary_integer_loan_type(c, place.type);
-}
-
-static bool copy_call_aggregate_type(const NLSemanticContext *c, NLTypeId type)
-{
-    return nl_ordinary_copy_product_type(c, type) ||
-           nl_fixed_array_type(c, type) || nl_ordinary_copy_sum_type(c, type);
 }
 
 static bool ordinary_product_ref_field(Check *check, const NLSyntaxView *field)
@@ -4253,8 +4260,8 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s,
 
 /* Definition checking can inspect the declared formal and the referent it
  * stands for. Invocation replay must still verify the actual scoped place. */
-static bool symbolic_formal(const Check *check, size_t index,
-                            NLSemanticValueView *formal)
+static bool scoped_formal(const Check *check, size_t index,
+                          NLSemanticValueView *formal)
 {
     const NLSemanticContext *c = check->context;
     NLSemanticBindingView binding;
@@ -4279,10 +4286,34 @@ static bool symbolic_ref_formal(const Check *check, NLTypeId type,
     for (size_t i = 0; i < function->count; ++i) {
         NLSemanticValueView formal;
         if (function->parameters[i] == type &&
-            symbolic_formal(check, i, &formal) &&
+            scoped_formal(check, i, &formal) &&
             formal.reference.place == reference.place &&
             formal.reference.incarnation == reference.incarnation &&
             formal.reference.scope == reference.scope)
+            return true;
+    }
+    return false;
+}
+
+/* An abstract definition and an actual body both have their own formals.
+ * A span or a Copy of a formal retains the formal's source loan. */
+static bool aggregate_formal_loan(const Check *check, NLTypeId target,
+                                  NLAccessSyntax access, NLReferenceFacts ref)
+{
+    const NLSemanticContext *c = check->context;
+    if (!check->body_function || check->body_function > c->function_count ||
+        !ref.scope || ref.occurrence_dependency)
+        return false;
+    const NLFunctionEntry *function = &c->functions[check->body_function - 1];
+    for (size_t i = 0; i < function->count; ++i) {
+        const NLTypeId type = function->parameters[i];
+        const NLSemanticTypeView parameter = c->types[type - 1].view;
+        NLSemanticValueView formal;
+        if (ordinary_aggregate_ref(c, type) && parameter.target == target &&
+            parameter.access == access && scoped_formal(check, i, &formal) &&
+            !formal.reference_count && formal.reference.place == ref.place &&
+            formal.reference.incarnation == ref.incarnation &&
+            formal.reference.scope == ref.scope)
             return true;
     }
     return false;
@@ -4301,7 +4332,7 @@ static bool symbolic_scalar_writer(const Check *check, NLPlaceId place)
         NLSemanticValueView formal;
         if (ordinary_scalar_ref(c, type) &&
             c->types[type - 1].view.access == NL_ACCESS_WRITE &&
-            symbolic_formal(check, i, &formal) && formal.reference.writable &&
+            scoped_formal(check, i, &formal) && formal.reference.writable &&
             formal.reference.place == place &&
             formal.reference.incarnation == c->places[place - 1].incarnation)
             return true;
@@ -4355,8 +4386,15 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
              "projection");
         return 0;
     }
-    const NLPlaceId array_root =
-        check->in_source_loan ? array_child_root(c, referent) : 0;
+    NLPlaceId array_root = array_child_root(c, referent);
+    if (array_root && !check->in_source_loan) {
+        NLReferenceFacts root = reference;
+        root.place = array_root;
+        root.incarnation = place.parent_incarnation;
+        if (!aggregate_formal_loan(check, c->places[array_root - 1].type,
+                                   type.access, root))
+            array_root = 0;
+    }
     if (!array_root && !concrete_ref(check, ref, span))
         return 0;
     for (size_t i = 1; i < capability.reference_count; ++i) {
@@ -4371,9 +4409,11 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
         }
     }
     const bool sum_loan =
-        array_root ||
-        (check->in_source_loan && nl_ordinary_sum_loan_root(c, reference));
-    if (!sum_loan && !allocated_copy && !ordinary_product &&
+        (check->in_source_loan && nl_ordinary_sum_loan_root(c, reference)) ||
+        (unplaced_independent_root(place) &&
+         nl_ordinary_copy_sum_type(c, place.type) &&
+         aggregate_formal_loan(check, place.type, type.access, reference));
+    if (!array_root && !sum_loan && !allocated_copy && !ordinary_product &&
         !lexical_integer_root(c, place) &&
         !(unplaced_independent_root(place) &&
           ordinary_scalar_ref(c, capability.type) &&
@@ -5335,7 +5375,10 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     const NLSemanticValueView base = c->values[values[0] - 1];
     const NLSemanticTypeView type = c->types[base.type - 1].view;
     const bool full = kind == NL_CHECKED_ARRAY_SPAN;
-    if (!check->in_source_loan || type.is_exclusive ||
+    const bool formal =
+        (!check->in_source_loan || check->definition) &&
+        aggregate_formal_loan(check, type.target, type.access, base.reference);
+    if ((!check->in_source_loan && !formal) || type.is_exclusive ||
         type.kind != (full ? NL_TYPE_REF : NL_TYPE_SPAN) ||
         !nl_fixed_array_type(c, type.target) || !base.reference.scope ||
         base.reference.occurrence_dependency) {
@@ -5348,9 +5391,8 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
         !reference_live(check, values[0], s->span))
         return 0;
     const NLSemanticPlaceView root = c->places[base.reference.place - 1];
-    if (!root.independent_root || !root.implicit_local ||
-        root.governing_domain || root.parent_aggregate || root.parent_sum ||
-        root.placement.region)
+    if (!unplaced_independent_root(root) ||
+        (!root.implicit_local && !(check->definition && formal)))
         return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0] : 0;
     const NLSemanticTypeView array = c->types[root.type - 1].view;
     const size_t length = full ? array.element_count : base.span_length;
@@ -7293,27 +7335,42 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     bool structured = copy_call_aggregate_type(c, function->result);
     for (size_t i = 0; i < function->count; ++i)
         structured |= copy_call_aggregate_type(c, function->parameters[i]);
-    if (structured) {
-        for (size_t i = 0; i < function->count; ++i) {
-            if (!ordinary_scalar_ref(c, function->parameters[i]))
+    for (size_t i = 0; i < function->count; ++i) {
+        const NLTypeId expected = function->parameters[i];
+        const bool lexical = ordinary_aggregate_ref(c, expected) &&
+                             !ordinary_product_ref(c, expected);
+        if (!lexical && !(structured && ordinary_scalar_ref(c, expected)))
+            continue;
+        const NLCheckedNodeView *actual = view(caller, arguments[i]);
+        const NLValueId id = actual->results[0].value;
+        if (!concrete_ref(caller, id, actual->span) ||
+            !reference_live(caller, id, actual->span))
+            return false;
+        const NLReferenceFacts ref = c->values[id - 1].reference;
+        const NLSemanticPlaceView place = c->places[ref.place - 1];
+        if (lexical) {
+            const NLSemanticTypeView type = c->types[actual->type - 1].view;
+            if (unplaced_independent_root(place) && ref.scope &&
+                !ref.occurrence_dependency &&
+                (place.implicit_local ||
+                 (caller->definition &&
+                  aggregate_formal_loan(caller, type.target, type.access,
+                                        ref))))
                 continue;
-            const NLCheckedNodeView *actual = view(caller, arguments[i]);
-            const NLValueId id = actual->results[0].value;
-            if (!concrete_ref(caller, id, actual->span) ||
-                !reference_live(caller, id, actual->span))
-                return false;
-            const NLReferenceFacts ref = c->values[id - 1].reference;
-            const NLSemanticPlaceView place = c->places[ref.place - 1];
-            const bool fixed_child =
-                place.parent_aggregate && ordinary_product_place(c, place);
-            if (!fixed_child && !lexical_integer_root(c, place) &&
-                !symbolic_ref_formal(caller, actual->type, ref)) {
-                fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
-                     "P8-SCOPED-SCALAR-ACTUAL",
-                     "cannot relate the scalar ref to an ordinary lexical "
-                     "root or Copy product field");
-                return false;
-            }
+            fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
+                 "P8-SCOPED-COPY-ACTUAL",
+                 "cannot relate the Copy ref to its current lexical root");
+            return false;
+        }
+        const bool fixed_child =
+            place.parent_aggregate && ordinary_product_place(c, place);
+        if (!fixed_child && !lexical_integer_root(c, place) &&
+            !symbolic_ref_formal(caller, actual->type, ref)) {
+            fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
+                 "P8-SCOPED-SCALAR-ACTUAL",
+                 "cannot relate the scalar ref to an ordinary lexical "
+                 "root or Copy product field");
+            return false;
         }
     }
     const bool five_tail_writer = nl_five_tail_writer_signature(
@@ -7454,17 +7511,18 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             if (value == 0)
                 goto failure;
         }
-        bool product_read_adaptation = false;
+        bool scoped_read_adaptation = false;
         /* Contextual ordinary write->read compatibility produces a fresh
          * parameter capability, retaining all facts and the caller package. */
         if (c->values[value - 1].type != function->parameters[i]) {
             NLSemanticValueView weakened = c->values[value - 1];
             NLSemanticPlaceView referent;
-            product_read_adaptation =
+            scoped_read_adaptation =
                 argument.contextually_weakened &&
                 nl_semantic_place_view(c, weakened.reference.place,
                                        &referent) &&
-                ordinary_product_place(c, referent);
+                (ordinary_product_place(c, referent) ||
+                 ordinary_aggregate_ref(c, function->parameters[i]));
             weakened.type = function->parameters[i];
             value = new_value(&body, weakened, (NLSourceSpan){0});
             if (value == 0)
@@ -7477,10 +7535,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   (NLSourceSpan){0}))
             goto failure;
         /* The receipt keeps the exact formal position. Unit gets its own
-         * package here, as does the read view of a product reference. */
+         * package here, as does an adapted read capability. */
         exact_formals &=
             symbol == binding_floor + i + 1 &&
-            (materialized_unit || product_read_adaptation ||
+            (materialized_unit || scoped_read_adaptation ||
              (argument.result_count == 1 &&
               argument.results[0].value == value &&
               argument.results[0].type == function->parameters[i]));
@@ -7493,7 +7551,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                 retain_entry_world(caller, &result_world);
         }
         if (!body.definition &&
-            (ordinary_product_ref(c, function->parameters[i]) ||
+            (ordinary_aggregate_ref(c, function->parameters[i]) ||
              (structured && ordinary_scalar_ref(c, function->parameters[i]))))
             retain_entry_world(caller, &result_world);
         if (i < 2)
@@ -17440,7 +17498,7 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
     return ((t.kind == NL_TYPE_PTR) ||
             (parameter && t.kind == NL_TYPE_REF && !t.is_exclusive)) &&
            (body_plain_type(c, t.target) ||
-            (parameter && ordinary_product_ref(c, type)));
+            (parameter && ordinary_aggregate_ref(c, type)));
 }
 
 static bool body_signature(const NLSemanticContext *c,
@@ -17458,7 +17516,7 @@ static bool body_signature(const NLSemanticContext *c,
         const bool aggregate = copy_call_aggregate_type(c, type);
         structured |= aggregate;
         by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
-                    ordinary_product_ref(c, type) ||
+                    ordinary_aggregate_ref(c, type) ||
                     ordinary_scalar_ref(c, type);
     }
     /* The definition checks the operation on a symbolic formal. A mixed
@@ -17641,7 +17699,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         NLSemanticValueView value = {.type = type};
         if (t.kind == NL_TYPE_REF || t.kind == NL_TYPE_PTR) {
             NLValueId referent =
-                ordinary_product_ref(c, type)
+                ordinary_aggregate_ref(c, type)
                     ? unknown_product_member(&definition, t.target, span, 0)
                     : new_value(&definition,
                                 (NLSemanticValueView){.type = t.target}, span);

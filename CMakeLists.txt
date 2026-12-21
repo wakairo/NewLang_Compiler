@@ -2693,6 +2693,17 @@ include(tests/p1455/CMakeLists.txt)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/repair/tag-and-store.nl")
     add_test(NAME p2327_tag_whole_conflict_rollback.unit COMMAND p733_driver_test reject
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2327/repair/tag-then-whole-direct.nl")
+    add_executable(p2412_scoped_ref_owned tests/p2412/owned.c)
+    target_link_libraries(p2412_scoped_ref_owned PRIVATE newlang_semantic)
+    add_test(NAME p2412_completed_scoped_refs.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2412/run.py"
+        $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        $<TARGET_FILE:p2412_scoped_ref_owned>)
+    add_test(NAME p2412_scoped_array_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2412/array-helper.nl")
+    add_test(NAME p2412_scoped_sum_named_output.unit COMMAND p694_fault_test
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2412/sum-helper.nl"
+        "${CMAKE_CURRENT_BINARY_DIR}/p2412-scoped-sum.c" resource)
     add_test(NAME p2331_integer_loops_and_ranges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2331/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3217,6 +3228,8 @@ include(tests/p1455/CMakeLists.txt)
         ENVIRONMENT "PYTHONDONTWRITEBYTECODE=1;PYTHONHASHSEED=0;LC_ALL=C;ASAN_OPTIONS=detect_leaks=1:halt_on_error=1;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1")
     set_tests_properties(p2338_other_length_rollback.unit PROPERTIES TIMEOUT 240)
     set_tests_properties(p2338_other_length_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2412_scoped_array_rollback.unit
+        p2412_scoped_sum_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2397_closed_return_rollback.unit
         p2397_closed_return_named_output.unit p2397_caller_exit_rollback.unit
         p2397_closed-prefix_repair.integration p2397_caller-exit_repair.integration

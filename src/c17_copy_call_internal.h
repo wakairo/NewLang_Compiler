@@ -168,12 +168,11 @@ static bool copy_call_root_loan(const CopyCallFrame *,
 static bool copy_call_lexical_loan(const CopyCallFrame *,
                                    const NLReferenceFacts *, bool);
 
-/* A product operation may use the root or one fixed child in its loan. A
- * callee's exact formal carries the capability from the caller's loan, while
- * the callee resolves and evaluates its own identifier or projection. */
-static bool copy_call_product_reference(const CopyCallFrame *frame,
-                                        const NLCheckedNodeView *node,
-                                        NLSemanticValueView *value)
+/* A callee's exact formal carries the original scoped capability. A product
+ * can also use its fixed child or an existing grant-backed root. */
+static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
+                                          const NLCheckedNodeView *node,
+                                          NLSemanticValueView *value)
 {
     const NLSemanticContext *c = frame->fragment->context;
     NLSemanticTypeView type;
@@ -198,18 +197,23 @@ static bool copy_call_product_reference(const CopyCallFrame *frame,
         ref.place = place.parent_aggregate;
         ref.incarnation = place.parent_incarnation;
     }
-    return root.independent_root &&
-           nl_ordinary_copy_product_type(c, root.type) &&
-           (copy_call_lexical_loan(frame, &actual, true) ||
-            copy_call_root_loan(frame, &ref) ||
-            copy_call_grant_scope(frame, ref, root));
+    if (!root.independent_root)
+        return false;
+    if (nl_ordinary_copy_product_type(c, root.type))
+        return copy_call_lexical_loan(frame, &actual, true) ||
+               copy_call_root_loan(frame, &ref) ||
+               copy_call_grant_scope(frame, ref, root);
+    return !place.parent_aggregate && root.implicit_local &&
+           (nl_ordinary_copy_sum_type(c, root.type) ||
+            nl_fixed_array_type(c, root.type)) &&
+           copy_call_root_loan(frame, &ref);
 }
 
 static bool copy_call_scoped_value(const CopyCallFrame *frame,
                                    const NLCheckedNodeView *node,
                                    NLSemanticValueView *value)
 {
-    return copy_call_product_reference(frame, node, value) ||
+    return copy_call_aggregate_reference(frame, node, value) ||
            (copy_grant_ref_domain(frame, node) &&
             copy_grant_package(frame->fragment->context, node, value));
 }
@@ -1101,7 +1105,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
         ref->results[0].type != ref->type ||
         (ref->contextually_weakened &&
          (!copy_call_read_adaptation(c, ref) ||
-          !copy_call_product_reference(frame, ref, capability))) ||
+          !copy_call_aggregate_reference(frame, ref, capability))) ||
         !nl_semantic_value_view(c, ref->results[0].value, capability) ||
         capability->type != ref->type || capability->reference_count ||
         !capability->reference.readable ||
@@ -1131,7 +1135,8 @@ static bool copy_call_reference(const CopyCallPlan *plan,
         copy_call_visible(plan, frame, ref->symbol);
     if ((!copy_call_scalar(plan, c, type.target) && !payload &&
          !nl_ordinary_copy_product_type(c, type.target) &&
-         !(nl_ordinary_copy_sum_type(c, type.target) &&
+         !((nl_ordinary_copy_sum_type(c, type.target) ||
+            nl_fixed_array_type(c, type.target)) &&
            copy_call_root_loan(frame, actual))) ||
         !owner)
         return false;
@@ -1194,9 +1199,9 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         NLSemanticValueView capability;
         const bool adapts = actual->type != decl->parameters[i];
-        const bool product_ref =
-            copy_call_product_reference(frame, actual, &capability);
-        if (adapts && (!product_ref || !copy_call_read_adaptation(c, actual)))
+        const bool aggregate_ref =
+            copy_call_aggregate_reference(frame, actual, &capability);
+        if (adapts && (!aggregate_ref || !copy_call_read_adaptation(c, actual)))
             return false;
         const bool materialized_unit = actual->type == plan->unit &&
                                        !actual->result_count &&
@@ -1205,7 +1210,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         NLSemanticTypeView ref;
         if (copy_call_ref_type(c, actual->type, &ref)) {
-            if (product_ref) {
+            if (aggregate_ref) {
                 if (!copy_call_expression(plan, frame, arg, depth + 1))
                     return false;
             } else if (copy_grant_ref_domain(frame, actual) ||
@@ -1922,8 +1927,9 @@ static bool copy_call_field_reference(CopyCallPlan *plan, CopyCallFrame *frame,
         base_type.target != field->nominal ||
         child_type.target != field->type || base_type.access != field->access ||
         child_type.access != field->access ||
-        !copy_call_product_reference(frame, parent, &base) ||
-        !copy_call_product_reference(frame, node, &child) ||
+        !nl_ordinary_copy_product_type(c, base_type.target) ||
+        !copy_call_aggregate_reference(frame, parent, &base) ||
+        !copy_call_aggregate_reference(frame, node, &child) ||
         base.reference.place != field->parent ||
         base.reference.incarnation != field->parent_incarnation ||
         node->lifetime_place != field->parent ||
@@ -2676,7 +2682,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     case NL_CHECKED_IDENTIFIER: {
         NLSemanticValueView capability;
-        if (copy_call_product_reference(frame, node, &capability))
+        if (copy_call_aggregate_reference(frame, node, &capability))
             return copy_call_reference(plan, frame, node, &capability);
         return node->result_count == 1 &&
                (copy_grant_identifier(plan, frame, node) ||
