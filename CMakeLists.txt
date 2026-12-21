@@ -2827,6 +2827,18 @@ include(tests/p1455/CMakeLists.txt)
         "${p2404_match_input}")
     add_test(NAME p2404_copy_match_named_output.unit COMMAND p694_fault_test
         "${p2404_match_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2404-match.c" resource)
+    add_executable(p2410_match_owned tests/p2410/owned.c)
+    target_include_directories(p2410_match_owned PRIVATE src)
+    target_link_libraries(p2410_match_owned PRIVATE newlang_semantic)
+    add_test(NAME p2410_match_exits.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2410/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        "$<TARGET_FILE:p2410_match_owned>")
+    set(p2410_match_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2410/mixed-return.nl")
+    add_test(NAME p2410_match_rollback.unit COMMAND p2119_owned rollback
+        "${p2410_match_input}")
+    add_test(NAME p2410_match_named_output.unit COMMAND p694_fault_test
+        "${p2410_match_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2410-match.c" resource)
     add_test(NAME p2397_caller_exit_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/caller-exit.nl")
     add_test(NAME p2353_copy_break.integration
@@ -3223,6 +3235,8 @@ include(tests/p1455/CMakeLists.txt)
         PROPERTIES TIMEOUT 180)
     set_tests_properties(p2404_copy_match_rollback.unit
         p2404_copy_match_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2410_match_rollback.unit
+        p2410_match_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2349_copy_sum_iteration_rollback.unit
         p2349_copy_sum_iteration_named_output.unit PROPERTIES TIMEOUT 180)
     # The two-producer matrix compiles original and observed C at O0 and O2.
