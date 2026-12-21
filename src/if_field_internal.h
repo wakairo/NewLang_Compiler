@@ -44,7 +44,8 @@ typedef struct NLIfFieldProof {
     NLIfReturnView return_view, return_issued;
     NLIfFieldArm replay;
     NLIfFieldExit exits[2];
-    size_t binding_floor, place_floor, scope_floor, return_arm;
+    size_t binding_floor, place_floor, scope_floor, return_arm,
+        return_exit_count;
     NLIfFieldTarget *targets;
     size_t target_count, target_capacity;
     bool ready, complete, sealed;

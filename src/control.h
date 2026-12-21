@@ -82,6 +82,11 @@ nl_control_source_break_append(NLControlExits **, NLControlTarget *,
 bool nl_control_source_break_body_valid(const NLCheckedFragment *,
                                         const NLControlTarget *);
 NLCheckStatus nl_control_exits_union(NLControlExits **, const NLControlExits *);
+/* A projection compares the ordered records retained by union. It confirms
+ * lineage and the issued result; the owning consumer authenticates the world.
+ */
+bool nl_control_exit_projection_valid(const NLControlExits *, size_t,
+                                      const NLControlExits *, size_t);
 size_t nl_control_exits_count(const NLControlExits *);
 const NLControlExitView *nl_control_exit_view(const NLControlExits *, size_t);
 void nl_control_exits_destroy(NLControlExits *);

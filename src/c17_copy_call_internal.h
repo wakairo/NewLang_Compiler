@@ -1329,6 +1329,12 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                              result))
                 return false;
         }
+        if (!frame->loop && nl_control_exits_count(arm->exits)) {
+            size_t first;
+            if (!nl_h_custody_arm_exit_projection(f, id, i, arm, &first) ||
+                first != copy_call_exits(frame))
+                return false;
+        }
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
                                 .function = frame->function,
@@ -1525,6 +1531,9 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         borrowed || array_value_match || loop_value_match;
     const bool changed_normal =
         !match->terminates && !match->normal_frame_unchanged;
+    const bool joined_change = !confined_match && changed_normal &&
+                               match->normal_arms > 1 &&
+                               nl_h_custody_copy_match_join(f, id);
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1541,9 +1550,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                      depth + 1) ||
                !copy_call_package(f->context, type, input->results[0].value, 0,
                                   &value) ||
-               (match->terminates ? (match->type || match->result_count)
-                                  : (!match->normal_frame_unchanged &&
-                                     match->normal_arms != 1))) {
+               (match->terminates
+                    ? (match->type || match->result_count)
+                    : (!match->normal_frame_unchanged &&
+                       match->normal_arms != 1 && !joined_change))) {
         return false;
     }
     if (!nl_ordinary_copy_sum_type(f->context, type))
@@ -1590,6 +1600,12 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             (!root->terminates && (root->type != match->type ||
                                    root->result_count != match->result_count)))
             return false;
+        if (!confined_match && nl_control_exits_count(arm->exits)) {
+            size_t first;
+            if (!nl_h_custody_arm_exit_projection(f, id, i, arm, &first) ||
+                first != copy_call_exits(frame))
+                return false;
+        }
         normal += !root->terminates;
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
