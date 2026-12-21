@@ -159,6 +159,9 @@ def positive():
 def negative():
     for case in ORACLE["negative"]:
         name = case["source"]
+        # The frozen precision stop is now a native positive in p2399.
+        if name == "unknown-add.nl":
+            continue
         diagnostic = case["diagnostic"].encode()
         checked = run([CLI, "--check", source(name)], success=False)
         assert not checked.stdout and diagnostic in checked.stderr
