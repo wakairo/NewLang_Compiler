@@ -9256,20 +9256,29 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     view(check, id)->normal_arms = normal;
     const NLSemanticContext *post[2] = {evidence[0]->context,
                                         evidence[1]->context};
+    const bool returning = normal == 0;
+    const bool all_return = returning &&
+                            nl_control_exits_only_return(
+                                evidence[0]->exits, check->function_target) &&
+                            nl_control_exits_only_return(
+                                evidence[1]->exits, check->function_target);
     const bool product_exit =
         nl_ordinary_copy_product_type(c, check->function_result);
     const bool caller_copy_change =
-        normal == 0 && check->in_function_body && !check->allocated_slice &&
+        returning && check->in_function_body && !check->allocated_slice &&
         nl_ordinary_copy_member_type(c, check->function_result) &&
         (return_updates_caller_field(check, evidence[0]->exits) ||
          return_updates_caller_field(check, evidence[1]->exits));
-    /* Caller-visible changes from explicit Return edges belong to the
-     * function exit, independently of the ordinary Copy result's shape. */
-    if (normal == 0 && (product_exit || caller_copy_change ||
-                        !(nl_control_exits_only_return(
-                              evidence[0]->exits, check->function_target) &&
-                          nl_control_exits_only_return(
-                              evidence[1]->exits, check->function_target)))) {
+    NLPlaceId field_join_root = 0;
+    /* A complete all-Return field proof owns its IF result and post-state.
+     * When the trace cannot supply that proof, the function exit still checks
+     * the actual Return states for ordinary Copy caller changes. */
+    if (all_return && caller_copy_change && !product_exit &&
+        !host(check, nl_if_field_plan(check->artifact, id, c, &field_join_root),
+              syntax->span))
+        return 0;
+    if (returning && (product_exit || !all_return ||
+                      (caller_copy_change && !field_join_root))) {
         if (caller_copy_change && check->result_world)
             retain_entry_world(check, check->result_world);
         check->terminated = true;
@@ -9315,7 +9324,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             retain_entry_world(check, check->result_world);
         return id;
     }
-    const bool returning = normal == 0;
     NLCheckedResult results[2];
     size_t counts[2];
     NLTypeId types[2];
@@ -9357,7 +9365,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         const NLCheckedFragment *arms[2] = {evidence[0], evidence[1]};
         return same_live_tail_if(check, id, results[0], arms, syntax->span);
     }
-    NLPlaceId field_join_root = 0;
     const bool product = !returning && counts[0] == 1 &&
                          nl_ordinary_copy_product_type(c, types[0]);
     bool returning_field_update =
@@ -9372,7 +9379,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
              c->places[i].current_fact != post[1]->places[i].current_fact))
             caller_field_changed = true;
     returning_field_update &= caller_field_changed;
-    if ((!returning || returning_field_update) && !product &&
+    if (!field_join_root && (!returning || returning_field_update) &&
+        !product &&
         !host(check, nl_if_field_plan(check->artifact, id, c, &field_join_root),
               syntax->span))
         return 0;
