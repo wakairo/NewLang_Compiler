@@ -2810,7 +2810,8 @@ include(tests/p1455/CMakeLists.txt)
     target_link_libraries(p2397_if_field_replay PRIVATE newlang_semantic)
     add_test(NAME p2397_if_field_replay_owned.unit COMMAND p2397_if_field_replay
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-read-arm.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-read-arm.nl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/all-return-early-sibling.nl")
     add_test(NAME p2397_caller_exit_rollback.unit COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/caller-exit.nl")
     add_test(NAME p2353_copy_break.integration

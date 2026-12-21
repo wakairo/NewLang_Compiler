@@ -252,6 +252,27 @@ def scoped_call_exits(tool, root):
                         "        return copied;")
     exercise(tool, bound_read, root, "all-return-copy-of-read-formal")
 
+    early = (HERE / "all-return-early-sibling.nl").read_text()
+    early = change(early, "    first;\n    after_first;\n    preserved_first;\n"
+                   "    second;\n    after_second;\n    preserved_second;",
+                   "    assert(first == u8(12));\n"
+                   "    assert(after_first == u8(79));\n"
+                   "    assert(preserved_first == usize(95));\n"
+                   "    assert(second == u8(61));\n"
+                   "    assert(after_second == u8(79));\n"
+                   "    assert(preserved_second == usize(95));\n"
+                   "    assert(port@tag == u8(7));")
+    exercise(tool, early, root, "early-return-before-field-if")
+    skipped = change(early, "choose_mode(writer, take_then, false)",
+                     "choose_mode(writer, take_then, true)")
+    skipped = change(skipped, "assert(first == u8(12));",
+                     "assert(first == u8(63));")
+    skipped = change(skipped, "assert(after_first == u8(79));",
+                     "assert(after_first == u8(12));")
+    skipped = change(skipped, "assert(after_second == u8(79));",
+                     "assert(after_second == u8(12));")
+    exercise(tool, skipped, root, "early-return-taken")
+
     reject(tool, change(boolean, "    Status { ready: read(source), tag: incoming@tag }",
                         "    store(source, incoming@ready);\n"
                         "    Status { ready: read(source), tag: incoming@tag }"),

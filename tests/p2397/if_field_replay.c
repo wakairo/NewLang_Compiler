@@ -110,15 +110,66 @@ static bool check_calls(const TestNode *program, bool has_read)
     return calls == 2;
 }
 
+static bool check_early_exit(const TestNode *program)
+{
+    CHECK(nl_h_custody_validate(program->entry));
+    const NLCheckedFragment *main_body =
+        nl_checked_call_body(program->entry, nl_checked_root(program->entry));
+    CHECK(main_body);
+    size_t calls = 0;
+    for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(main_body); ++i) {
+        const NLCheckedFragment *body = nl_checked_call_body(main_body, i);
+        for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(body); ++id) {
+            const NLCheckedNodeView *choice = nl_checked_node_view(body, id);
+            if (choice->kind != NL_CHECKED_IF || !choice->terminates ||
+                choice->normal_arms)
+                continue;
+            const NLControlExits *exits = nl_checked_control_exits(body);
+            const NLCheckedFragment *left = nl_checked_if_arm(body, id, 0);
+            const NLCheckedFragment *right = nl_checked_if_arm(body, id, 1);
+            NLIfFieldView proof;
+            CHECK(left && right && nl_control_exits_count(exits) == 3 &&
+                  nl_control_exits_count(nl_checked_control_exits(left)) == 1 &&
+                  nl_control_exits_count(nl_checked_control_exits(right)) ==
+                      1 &&
+                  nl_control_exits_only_return(exits, body->function_target) &&
+                  !nl_checked_if_field_view(body, id, &proof));
+            const size_t expected[] = {63, 12, 61};
+            for (size_t edge = 0; edge < 3; ++edge) {
+                const NLControlExitView *actual =
+                    nl_control_exit_view(exits, edge);
+                const NLSemanticContext *world =
+                    nl_control_state_context((NLControlState *)actual->state);
+                CHECK(actual->kind == NL_EXIT_RETURN && actual->count == 1 &&
+                      actual->target == body->function_target && world &&
+                      nl_fixed_validate(world) == NL_CHECK_OK);
+                if (calls && edge == 1) {
+                    NLSemanticValueView unknown;
+                    CHECK(nl_semantic_value_view(world, actual->values[0].value,
+                                                 &unknown) &&
+                          !unknown.scalar_known);
+                } else {
+                    CHECK(scalar_is(world, actual->values[0].value,
+                                    expected[edge]));
+                }
+            }
+            ++calls;
+        }
+    }
+    return calls == 2;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    if (argc != 4)
         return EXIT_FAILURE;
-    TestNode original = {0}, sibling = {0};
+    TestNode original = {0}, sibling = {0}, early = {0};
     const bool ok = node_checked_load(argv[1], &original) &&
                     node_checked_load(argv[2], &sibling) &&
+                    node_checked_load(argv[3], &early) &&
                     check_calls(&original, false) &&
-                    check_calls(&sibling, true);
+                    check_calls(&sibling, true) && check_early_exit(&early);
+    node_checked_destroy(&early);
     node_checked_destroy(&sibling);
     node_checked_destroy(&original);
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;

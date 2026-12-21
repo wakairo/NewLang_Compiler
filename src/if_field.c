@@ -514,6 +514,8 @@ static bool mixed_return_profile(const NLIfFieldProof *p)
 
 static NLCheckStatus replay_arm(const NLIfFieldProof *, size_t, bool, NLTypeId,
                                 bool);
+static bool exit_matches(const NLIfFieldProof *, size_t,
+                         const NLControlExitView *, NLCheckedResult);
 
 NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
                                const NLSemanticContext *c, NLPlaceId *out)
@@ -550,6 +552,16 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     if (!nl_copy_state_matches(c, &p->entry_anchor))
         return NL_CHECK_INTERNAL_ERROR;
     if (all_return) {
+        if (nl_control_exits_count(f->exits) != 2 ||
+            !nl_control_exits_only_return(f->exits, f->function_target))
+            return NL_CHECK_OK;
+        for (size_t a = 0; a < 2; ++a) {
+            const NLCheckedNodeView *arm =
+                nl_checked_node_view(p->arms[a], p->arms[a]->root);
+            if (!arm || !exit_matches(p, a, nl_control_exit_view(f->exits, a),
+                                      arm->returned))
+                return NL_CHECK_OK;
+        }
         const NLCheckedNodeView *left =
             nl_checked_node_view(p->arms[0], p->arms[0]->root);
         if (!left || !left->returned.type)
