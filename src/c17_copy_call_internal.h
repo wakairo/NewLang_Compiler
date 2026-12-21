@@ -2342,8 +2342,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
     if (field->present) {
         if (loan->from_ptr || !copy_call_field_place(plan, frame, field) ||
             !nl_ordinary_copy_member_type(f->context, field->type) ||
-            loan->access != NL_ACCESS_WRITE ||
-            field->access != NL_ACCESS_WRITE || field->base != loan->source ||
+            field->access != loan->access || field->base != loan->source ||
             field->child != loan->place ||
             field->child_incarnation != loan->incarnation)
             return false;

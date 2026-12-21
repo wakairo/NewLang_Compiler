@@ -491,7 +491,7 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p572_three_node_fault.unit COMMAND p572_fault_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")
     add_test(NAME p572_source_oom.unit COMMAND p534_semantic_gate oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")
     add_test(NAME p572_three_node_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/native_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p572
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p572_public_probe>"
         "$<TARGET_FILE:p534_semantic_gate>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572" "${NEWLANG_SANITIZER}")
@@ -627,7 +627,7 @@ include(tests/p1455/CMakeLists.txt)
     target_link_libraries(p628_public_probe PRIVATE newlang_semantic)
 
     add_test(NAME p628_cli_pair_if.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p628/native_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p628
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p628_public_probe>"
         "$<TARGET_FILE:p517_gate_test>" "$<TARGET_FILE:p626_comparison_gate>"
         "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
@@ -832,7 +832,7 @@ include(tests/p1455/CMakeLists.txt)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p514/compose_true.nl")
     endforeach()
     add_test(NAME p514_composition_native.integration
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p514/native_test.py"
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p514
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p514_public_probe>"
         "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p514" "${NEWLANG_SANITIZER}")
@@ -2800,6 +2800,13 @@ include(tests/p1455/CMakeLists.txt)
         "${p2397_grant_input}")
     add_test(NAME p2397_closed_return_named_output.unit COMMAND p694_fault_test
         "${p2397_grant_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2397-grant.c" resource)
+    foreach(p2397_case IN ITEMS closed-prefix caller-exit)
+        add_test(NAME p2397_${p2397_case}_repair.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/repair.py"
+            "${p2397_case}" "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    endforeach()
+    add_test(NAME p2397_caller_exit_rollback.unit COMMAND p2119_owned rollback
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/caller-exit.nl")
     add_test(NAME p2353_copy_break.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2353/run.py"
         $<TARGET_FILE:newlangc> "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3189,7 +3196,9 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2338_other_length_rollback.unit PROPERTIES TIMEOUT 240)
     set_tests_properties(p2338_other_length_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2397_closed_return_rollback.unit
-        p2397_closed_return_named_output.unit PROPERTIES TIMEOUT 180)
+        p2397_closed_return_named_output.unit p2397_caller_exit_rollback.unit
+        p2397_closed-prefix_repair.integration p2397_caller-exit_repair.integration
+        PROPERTIES TIMEOUT 180)
     set_tests_properties(p2349_copy_sum_iteration_rollback.unit
         p2349_copy_sum_iteration_named_output.unit PROPERTIES TIMEOUT 180)
     # The two-producer matrix compiles original and observed C at O0 and O2.

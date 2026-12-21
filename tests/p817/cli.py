@@ -49,9 +49,9 @@ with tempfile.TemporaryDirectory(prefix='p817-cli-') as directory:
                        ('escape', b'P8-EXIT-DEPENDENCY')]:
         negative.append((root / 'tests/p813/sources' / (name + '.nl'),
                          b'error(semantic)[' + code + b']'))
-    # Historical mismatch is preserved and explicitly NOT a semantic type proof.
+    # The field loan reaches the helper's write-parameter check.
     negative.append((root / 'tests/p813/sources/read_only.nl',
-                     b'error(unsupported)[LOCAL-LOAN-PROFILE]'))
+                     b'error(semantic)[P3-TYPE-MISMATCH]'))
     for source, diagnostic in negative:
         checked = run('--check', source)
         emitted = run(source)

@@ -868,6 +868,19 @@ static bool ordinary_product_ref(const NLSemanticContext *c, NLTypeId type)
            !ref.is_exclusive && nl_ordinary_copy_product_type(c, ref.target);
 }
 
+static bool ordinary_integer_ref(const NLSemanticContext *c, NLTypeId type)
+{
+    NLSemanticTypeView ref;
+    return nl_semantic_type_view(c, type, &ref) && ref.kind == NL_TYPE_REF &&
+           !ref.is_exclusive && nl_ordinary_integer_loan_type(c, ref.target);
+}
+
+static bool copy_call_aggregate_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_product_type(c, type) ||
+           nl_fixed_array_type(c, type) || nl_ordinary_copy_sum_type(c, type);
+}
+
 static bool ordinary_product_ref_field(Check *check, const NLSyntaxView *field)
 {
     if (!field || field->kind != NL_SYNTAX_FIELD_DESIGNATOR)
@@ -7232,6 +7245,31 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     const size_t binding_floor = c->binding_count, scope_floor = c->scope_count,
                  place_floor = c->place_count;
     const NLSourceSpan call_span = view(caller, call_id)->span;
+    bool structured = copy_call_aggregate_type(c, function->result);
+    for (size_t i = 0; i < function->count; ++i)
+        structured |= copy_call_aggregate_type(c, function->parameters[i]);
+    if (structured) {
+        for (size_t i = 0; i < function->count; ++i) {
+            if (!ordinary_integer_ref(c, function->parameters[i]))
+                continue;
+            const NLCheckedNodeView *actual = view(caller, arguments[i]);
+            const NLValueId id = actual->results[0].value;
+            if (!concrete_ref(caller, id, actual->span) ||
+                !reference_live(caller, id, actual->span))
+                return false;
+            const NLReferenceFacts ref = c->values[id - 1].reference;
+            const NLSemanticPlaceView place = c->places[ref.place - 1];
+            if ((!place.parent_aggregate || !ordinary_product_place(c, place) ||
+                 !nl_fixed_live(c, ref.place)) &&
+                !integer_read_formal(caller, actual->type, ref)) {
+                fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
+                     "P8-FIXED-CHILD-ACTUAL",
+                     "an integer ref beside a Copy aggregate requires a live "
+                     "fixed child");
+                return false;
+            }
+        }
+    }
     const bool five_tail_writer = nl_five_tail_writer_signature(
         c, function->parameters, function->count, function->result);
     if (five_tail_writer &&
@@ -7409,7 +7447,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                 retain_entry_world(caller, &result_world);
         }
         if (!body.definition &&
-            ordinary_product_ref(c, function->parameters[i]))
+            (ordinary_product_ref(c, function->parameters[i]) ||
+             (structured && ordinary_integer_ref(c, function->parameters[i]))))
             retain_entry_world(caller, &result_world);
         if (i < 2)
             copy_parameters[i] = symbol;
@@ -9437,6 +9476,102 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     return id;
 }
 
+/* On a function exit, compare a Copy aggregate through its installed
+ * packages in both worlds. Join only the affected direct children so the
+ * fixed-place Change kernel rebuilds the parent and preserves siblings. */
+static bool record_product_exit_fields(const Check *check,
+                                       const NLSemanticContext *post,
+                                       NLPlaceId place, size_t prefix,
+                                       NLValueFactId facts, bool *fields)
+{
+    const NLSemanticContext *c = check->context;
+    NLPlaceId root = place;
+    while (c->places[root - 1].parent_aggregate)
+        root = c->places[root - 1].parent_aggregate;
+    const NLSemanticPlaceView a = c->places[root - 1],
+                              b = post->places[root - 1];
+    if (!a.live || !a.independent_root || a.parent_sum ||
+        !nl_ordinary_copy_product_type(c, a.type) || !same_place_frame(a, b) ||
+        nl_if_call_effect_place(check->artifact, root) ||
+        !nl_ordinary_copy_package(c, a.type, a.current_value, root, 0) ||
+        !nl_ordinary_copy_package(post, b.type, b.current_value, root, 0))
+        return false;
+    bool changed = false;
+    for (size_t i = 0; i < a.fixed_field_count; ++i) {
+        const NLPlaceId child = a.fixed_fields[i];
+        if (!child || child > check->function_place_floor)
+            return false;
+        const NLSemanticPlaceView x = c->places[child - 1],
+                                  y = post->places[child - 1];
+        if (!same_place_frame(x, y))
+            return false;
+        if (!same_current_place(x, y) || x.current_value > prefix ||
+            x.current_fact > facts) {
+            fields[child - 1] = true;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+static bool check_function_return_effect(const Check *check,
+                                         const NLSemanticContext *post,
+                                         NLCheckedResult final,
+                                         NLCheckedResult returned,
+                                         size_t prefix, NLValueFactId facts,
+                                         bool *changed, bool *fields)
+{
+    const NLSemanticContext *c = check->context;
+    if (!post || final.type != returned.type ||
+        c->region_count != post->region_count ||
+        c->domain_count != post->domain_count ||
+        post->scope_count < check->function_scope_floor ||
+        post->place_count < check->function_place_floor)
+        return false;
+    const bool product = nl_ordinary_copy_product_type(c, final.type);
+    if (!product && !flat_copy(c, final.type) &&
+        !nl_ordinary_copy_sum_type(c, final.type) &&
+        (final.value == 0 || final.value != returned.value ||
+         final.value > prefix))
+        return false;
+    if (product
+            ? !nl_ordinary_copy_loose_product(post, final.type, returned.value)
+            : (returned.value &&
+               post->values[returned.value - 1].dependencies !=
+                   NL_DEPENDENCY_FREE))
+        return false;
+    for (size_t j = 0; j < c->domain_count; ++j)
+        if (c->domains[j].live != post->domains[j].live)
+            return false;
+    for (size_t j = 0; j < check->function_scope_floor; ++j)
+        if (!same_scope(c->scopes[j], post->scopes[j]))
+            return false;
+    bool fixed_validated = false;
+    for (size_t j = 0; j < check->function_place_floor; ++j) {
+        const NLSemanticPlaceView a = c->places[j], b = post->places[j];
+        if (!same_place_frame(a, b))
+            return false;
+        /* IDs assigned on opposite sides of a fork do not identify one fact. */
+        if (same_current_place(a, b) && a.current_value <= prefix &&
+            a.current_fact <= facts)
+            continue;
+        if (nl_if_call_effect_place(check->artifact, j + 1))
+            continue;
+        if (flat_copy(c, a.type) && !a.parent_aggregate) {
+            changed[j] = true;
+        } else {
+            if ((!fixed_validated &&
+                 (nl_fixed_validate(c) != NL_CHECK_OK ||
+                  nl_fixed_validate(post) != NL_CHECK_OK)) ||
+                !record_product_exit_fields(check, post, j + 1, prefix, facts,
+                                            fields))
+                return false;
+            fixed_validated = true;
+        }
+    }
+    return true;
+}
+
 /* Return edges bypass the local normal join, but still contribute to the
  * enclosing function's result and caller-visible effects. Ordinary Result
  * matches use the same exit rule as IF. P9 retains its concrete-variant path.
@@ -9445,7 +9580,7 @@ static bool branch_exit_evidence(Check *check,
                                  const NLCheckedFragment *artifact,
                                  NLCheckedResult final, size_t prefix,
                                  NLValueFactId fact_prefix, bool *found,
-                                 bool changed[NL_SEMANTIC_MAX_ENTRIES])
+                                 bool *changed, bool *fields)
 {
     NLSemanticContext *c = check->context;
     for (size_t i = 0; i < artifact->arm_count; ++i) {
@@ -9512,65 +9647,21 @@ static bool branch_exit_evidence(Check *check,
         if (!result->terminates || !result->returned.type ||
             !nl_control_exits_only_return(arm->exits, check->function_target)) {
             if (!branch_exit_evidence(check, arm, final, arm_prefix, arm_facts,
-                                      found, changed))
+                                      found, changed, fields))
                 return false;
             continue;
         }
         *found = true;
-        const NLSemanticContext *b = arm->context;
-        if (final.type != result->returned.type) {
-            if_precision(check, parent->span);
-            return false;
-        }
-        const bool product = nl_ordinary_copy_product_type(c, final.type);
-        if (!product && !flat_copy(c, final.type) &&
-            !nl_ordinary_copy_sum_type(c, final.type) &&
-            (final.value == 0 || final.value != result->returned.value ||
-             final.value > arm_prefix)) {
-            if_precision(check, parent->span);
-            return false;
-        }
-        if (product ? !nl_ordinary_copy_loose_product(b, final.type,
-                                                      result->returned.value)
-                    : (result->returned.value != 0 &&
-                       b->values[result->returned.value - 1].dependencies !=
-                           NL_DEPENDENCY_FREE)) {
-            if_precision(check, parent->span);
-            return false;
-        }
-        /* Only caller prefix sites/scopes survive this function boundary. */
-        if (c->region_count != b->region_count ||
-            c->domain_count != b->domain_count) {
-            if_precision(check, parent->span);
-            return false;
-        }
-        for (size_t j = 0; j < c->domain_count; ++j)
-            if (c->domains[j].live != b->domains[j].live) {
+        for (size_t k = 0; k < nl_control_exits_count(arm->exits); ++k) {
+            const NLControlExitView *edge = nl_control_exit_view(arm->exits, k);
+            const NLSemanticContext *post =
+                nl_control_state_context((NLControlState *)edge->state);
+            if (edge->count != 1 ||
+                !check_function_return_effect(check, post, final,
+                                              edge->values[0], arm_prefix,
+                                              arm_facts, changed, fields)) {
                 if_precision(check, parent->span);
                 return false;
-            }
-        for (size_t j = 0; j < check->function_scope_floor; ++j)
-            if (!same_scope(c->scopes[j], b->scopes[j])) {
-                if_precision(check, parent->span);
-                return false;
-            }
-        for (size_t j = 0; j < check->function_place_floor; ++j) {
-            const NLSemanticPlaceView a = c->places[j], other = b->places[j];
-            if (!same_place_frame(a, other)) {
-                if_precision(check, parent->span);
-                return false;
-            }
-            /* Equal numbers allocated AFTER a fork are not equal facts. A
-             * common value/current-fact must originate in the shared prefix. */
-            if (a.current_value != other.current_value ||
-                a.current_fact != other.current_fact ||
-                a.current_value > arm_prefix || a.current_fact > arm_facts) {
-                if (!flat_copy(c, a.type) &&
-                    !nl_if_call_effect_place(check->artifact, j + 1)) {
-                    if_precision(check, parent->span);
-                    return false;
-                }
-                changed[j] = true;
             }
         }
     }
@@ -9585,10 +9676,11 @@ static bool join_if_function_exits(Check *check)
                                 ? (NLCheckedResult){.type = root.type}
                                 : root.results[0];
     bool found = false, changed[NL_SEMANTIC_MAX_ENTRIES] = {false};
+    bool fields[NL_SEMANTIC_MAX_ENTRIES] = {false};
     NLPlaceId call_root = nl_if_call_root(check->artifact);
-    if (!branch_exit_evidence(check, check->artifact, final,
-                              check->context->value_count,
-                              check->context->last_value_fact, &found, changed))
+    if (!branch_exit_evidence(
+            check, check->artifact, final, check->context->value_count,
+            check->context->last_value_fact, &found, changed, fields))
         return false;
     for (size_t i = 0;
          i < nl_control_exits_count(check->artifact->loop_returns); ++i) {
@@ -9627,6 +9719,38 @@ static bool join_if_function_exits(Check *check)
             return false;
         for (size_t i = 0; i < nl_if_call_target_count(check->artifact); ++i)
             refresh_bindings(check, nl_if_call_root_at(check->artifact, i));
+    }
+    bool joins_fields = false;
+    for (size_t i = 0; i < check->function_place_floor; ++i)
+        joins_fields |= fields[i];
+    const NLControlExits *exits = check->artifact->exits;
+    for (size_t i = 0; joins_fields && i < nl_control_exits_count(exits); ++i) {
+        const NLControlExitView *exit = nl_control_exit_view(exits, i);
+        const NLSemanticContext *edge =
+            nl_control_state_context((NLControlState *)exit->state);
+        const NLSemanticContext *c = check->context;
+        if (!edge || edge->place_count < check->function_place_floor ||
+            nl_fixed_validate(edge) != NL_CHECK_OK) {
+            if_precision(check, root.span);
+            return false;
+        }
+        for (size_t j = 0; j < check->function_place_floor; ++j) {
+            if (!fields[j])
+                continue;
+            const NLPlaceId owner = c->places[j].parent_aggregate;
+            const NLSemanticPlaceView a = c->places[owner - 1];
+            const NLSemanticPlaceView b = edge->places[owner - 1];
+            if (!same_place_frame(c->places[j], edge->places[j]) ||
+                !same_place_frame(a, b) ||
+                !nl_ordinary_copy_package(edge, b.type, b.current_value, owner,
+                                          0)) {
+                if_precision(check, root.span);
+                return false;
+            }
+        }
+        const NLSemanticContext *post[2] = {check->context, edge};
+        if (!join_copy_changes(check, post, NULL, fields, root.span))
+            return false;
     }
     if (nl_ordinary_copy_product_type(check->context, final.type)) {
         NLSemanticContext *c = check->context;
@@ -12847,7 +12971,15 @@ static bool allocated_copy_returns(Check *check, Check *branch, NLTypeId h,
     NLSemanticContext *closed = NULL;
     NLCheckedNodeView certificate = {0};
     bool raw_capture = false;
-    if (captured) {
+    /* A prior trial can already have ended both its backing and lifetime.
+     * Keep that real ended prefix as the goal. Only a live captured
+     * responsibility needs the separately derived closure. */
+    bool live_capture = false;
+    for (size_t i = 0; i < check->context->region_count; ++i)
+        live_capture |= check->context->regions[i].view.live;
+    for (size_t i = 0; i < check->context->domain_count; ++i)
+        live_capture |= check->context->domains[i].live;
+    if (captured && live_capture) {
         const NLCheckStatus status = allocated_closed_goal(
             check, h, span, &closed, &certificate, &raw_capture);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
@@ -15670,12 +15802,21 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     NLSemanticContext *c = check->context;
     const NLSyntaxView *operand_node = nl_syntax_node_view(s->data.loan.source);
     const bool field = operand_node->kind == NL_SYNTAX_FIELD_DESIGNATOR;
+    const bool write = s->data.loan.access == NL_ACCESS_WRITE;
     const NLSourceSpan operand =
         field ? operand_node->data.field_designator.base : operand_node->span;
     NLCheckedField field_evidence = {0};
-    if (field &&
-        !fixed_selection(check, operand_node, NL_ACCESS_WRITE, &field_evidence))
+    if (field && !fixed_selection(check, operand_node, s->data.loan.access,
+                                  &field_evidence))
         return 0;
+    if (field && !write &&
+        (!nl_ordinary_copy_product_type(c, field_evidence.nominal) ||
+         !nl_ordinary_copy_member_type(c, field_evidence.type))) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
+             "LOCAL-LOAN-PROFILE",
+             "a fixed-child read loan requires an ordinary Copy product");
+        return 0;
+    }
     const NLSymbolId source = available(check, operand);
     if (source == 0)
         return 0;
@@ -15683,7 +15824,6 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
         return allocated_domain_loan(check, s);
     const NLSemanticBindingView binding = c->bindings[source - 1].view;
     const NLSemanticTypeView type = c->types[binding.type - 1].view;
-    const bool write = s->data.loan.access == NL_ACCESS_WRITE;
     NLPlaceId place = field ? field_evidence.child : binding.place;
     if (write && s->data.loan.from_ptr) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
@@ -17008,23 +17148,20 @@ static bool body_signature(const NLSemanticContext *c,
 {
     if (!body_signature_type(c, result, false))
         return false;
-    bool structured = nl_ordinary_copy_product_type(c, result) ||
-                      nl_fixed_array_type(c, result) ||
-                      nl_ordinary_copy_sum_type(c, result);
+    bool structured = copy_call_aggregate_type(c, result);
     bool by_value = structured || nl_ordinary_copy_member_type(c, result);
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
         if (!body_signature_type(c, type, true))
             return false;
-        const bool product = nl_ordinary_copy_product_type(c, type) ||
-                             nl_fixed_array_type(c, type);
-        const bool sum = nl_ordinary_copy_sum_type(c, type);
-        structured |= product || sum;
-        by_value &= product || sum || nl_ordinary_copy_member_type(c, type) ||
-                    ordinary_product_ref(c, type);
+        const bool aggregate = copy_call_aggregate_type(c, type);
+        structured |= aggregate;
+        by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
+                    ordinary_product_ref(c, type) ||
+                    ordinary_integer_ref(c, type);
     }
-    /* With product/sum values, only checked ordinary product references
-     * participate in the same finite actual-body protocol. */
+    /* The definition checks the operation on a symbolic formal. A mixed
+     * integer ref must resolve to a real fixed child at invocation. */
     return !structured || by_value;
 }
 

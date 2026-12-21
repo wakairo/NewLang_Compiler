@@ -173,6 +173,8 @@ def main():
             require(hashlib.sha256(source.read_bytes()).hexdigest() == o['sha256'], 'negative freeze')
             if current and current("p728", source, tmp, compiler, cc, sanitizer):
                 continue
+            if source.name == 'read_ref.nl':
+                o = dict(o, diagnostic='P3-TYPE-MISMATCH', classification='semantic')
             for mode, args in [('check',[compiler,'--check',source]),('emit',[compiler,source])]:
                 rejected = run(args)
                 require(rejected.returncode==o[mode] and not rejected.stdout and (not rejected.stderr if o[mode]==0 else o['diagnostic'].encode() in rejected.stderr), rejected.stderr)

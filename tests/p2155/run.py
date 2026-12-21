@@ -107,8 +107,8 @@ def main(compiler, owned, host, sanitizer):
                 {"before": 1, "after": 0, "copy_before": 1, "copy_after": 0},
                 hosts=(host,), sanitizer=sanitizer)
 
-        for name in ("unused-library", "byte-library",
-                     "ptr-selected", "ref-selected"):
+        for name in ("unused-library", "byte-library", "ptr-selected", "ref-selected",
+                     "product-ref", "product-applied-ref"):
             path = here / "source" / f"{name}.nl"
             check = invoke(compiler, "--check", path)
             assert check.returncode == 0 and not (check.stdout or check.stderr), check
@@ -121,8 +121,6 @@ def main(compiler, owned, host, sanitizer):
             ("escaping-loan", "P8-EXIT-DEPENDENCY"),
             ("unused-cycle", "PRODUCT-CONTAINMENT-CYCLE"),
             ("authority-member", "PRODUCT-MEMBER-TYPE"),
-            ("product-ref", "P8-SIGNATURE-PRECISION"),
-            ("product-applied-ref", "P8-SIGNATURE-PRECISION"),
             ("product-addr", "P8-SIGNATURE-PRECISION"),
             ("product-ptr-result", "P8-SIGNATURE-PRECISION"),
             ("product-ptr-return", "P8-SIGNATURE-PRECISION"),
