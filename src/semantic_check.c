@@ -877,6 +877,20 @@ static bool ordinary_scalar_ref(const NLSemanticContext *c, NLTypeId type)
             ref.target == nl_semantic_core_type(c, NL_TYPE_BOOL));
 }
 
+static bool unplaced_independent_root(NLSemanticPlaceView place)
+{
+    return place.independent_root && !place.parent_sum &&
+           !place.parent_aggregate && !place.governing_domain &&
+           !place.placement.region;
+}
+
+static bool lexical_integer_root(const NLSemanticContext *c,
+                                 NLSemanticPlaceView place)
+{
+    return place.implicit_local && unplaced_independent_root(place) &&
+           nl_ordinary_integer_loan_type(c, place.type);
+}
+
 static bool copy_call_aggregate_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_product_type(c, type) ||
@@ -4236,30 +4250,59 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s,
     return id;
 }
 
-/* Definition checking can inspect a symbolic formal. Only invocation replay
- * can establish that the actual referent is a current lexical root. */
+/* Definition checking can inspect the declared formal and the referent it
+ * stands for. Invocation replay must still verify the actual scoped place. */
+static bool symbolic_formal(const Check *check, size_t index,
+                            NLSemanticValueView *formal)
+{
+    const NLSemanticContext *c = check->context;
+    NLSemanticBindingView binding;
+    return nl_semantic_binding_view(
+               c, check->function_binding_floor + index + 1, &binding) &&
+           nl_semantic_value_view(c, binding.value, formal) &&
+           formal->reference.place != 0 &&
+           formal->reference.place <= check->function_place_floor &&
+           formal->reference.scope <= check->function_scope_floor &&
+           !formal->reference.occurrence_dependency;
+}
+
 static bool symbolic_ref_formal(const Check *check, NLTypeId type,
                                 NLReferenceFacts reference)
 {
     const NLSemanticContext *c = check->context;
     if (!check->definition || !check->body_function ||
         check->body_function > c->function_count ||
-        reference.place > check->function_place_floor ||
-        reference.scope > check->function_scope_floor ||
         reference.occurrence_dependency)
         return false;
     const NLFunctionEntry *function = &c->functions[check->body_function - 1];
     for (size_t i = 0; i < function->count; ++i) {
-        NLSemanticBindingView binding;
         NLSemanticValueView formal;
-        if (function->parameters[i] != type ||
-            !nl_semantic_binding_view(c, check->function_binding_floor + i + 1,
-                                      &binding) ||
-            !nl_semantic_value_view(c, binding.value, &formal))
-            continue;
-        if (formal.reference.place == reference.place &&
+        if (function->parameters[i] == type &&
+            symbolic_formal(check, i, &formal) &&
+            formal.reference.place == reference.place &&
             formal.reference.incarnation == reference.incarnation &&
             formal.reference.scope == reference.scope)
+            return true;
+    }
+    return false;
+}
+
+static bool symbolic_scalar_writer(const Check *check, NLPlaceId place)
+{
+    const NLSemanticContext *c = check->context;
+    if (!check->definition || !check->body_function ||
+        check->body_function > c->function_count ||
+        place > check->function_place_floor)
+        return false;
+    const NLFunctionEntry *function = &c->functions[check->body_function - 1];
+    for (size_t i = 0; i < function->count; ++i) {
+        const NLTypeId type = function->parameters[i];
+        NLSemanticValueView formal;
+        if (ordinary_scalar_ref(c, type) &&
+            c->types[type - 1].view.access == NL_ACCESS_WRITE &&
+            symbolic_formal(check, i, &formal) && formal.reference.writable &&
+            formal.reference.place == place &&
+            formal.reference.incarnation == c->places[place - 1].incarnation)
             return true;
     }
     return false;
@@ -4330,11 +4373,10 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
         array_root ||
         (check->in_source_loan && nl_ordinary_sum_loan_root(c, reference));
     if (!sum_loan && !allocated_copy && !ordinary_product &&
-        (!nl_ordinary_integer_loan_type(c, place.type) ||
-         !place.independent_root || place.parent_aggregate ||
-         place.parent_sum || place.governing_domain || place.placement.region ||
-         (!place.implicit_local &&
-          !symbolic_ref_formal(check, c->values[ref - 1].type, reference)))) {
+        !lexical_integer_root(c, place) &&
+        !(unplaced_independent_root(place) &&
+          ordinary_scalar_ref(c, capability.type) &&
+          symbolic_ref_formal(check, capability.type, reference))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span, "LOCAL-READ-PROFILE",
              "ordinary integer read requires a current lexical root");
         return 0;
@@ -6859,9 +6901,9 @@ cleanup:
     return check->status == NL_CHECK_OK ? id : 0;
 }
 
-/* A finite alternative can combine divergence with real Return edges. An
- * absent compatibility cache is not an empty exit set or a fake unit return.
- * This bounded summary requires flat Copy output and an exact caller frame. */
+/* A finite alternative can combine divergence with real Return edges. The
+ * caller frame and each Copy result are checked from the actual exits before
+ * constructing the function's result and post-state summary. */
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span);
 
@@ -7263,12 +7305,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             const NLSemanticPlaceView place = c->places[ref.place - 1];
             const bool fixed_child =
                 place.parent_aggregate && ordinary_product_place(c, place);
-            const bool lexical_root =
-                place.implicit_local && place.independent_root &&
-                !place.parent_sum && !place.parent_aggregate &&
-                !place.governing_domain && !place.placement.region &&
-                nl_ordinary_integer_loan_type(c, place.type);
-            if (!fixed_child && !lexical_root &&
+            if (!fixed_child && !lexical_integer_root(c, place) &&
                 !symbolic_ref_formal(caller, actual->type, ref)) {
                 fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
                      "P8-SCOPED-SCALAR-ACTUAL",
@@ -8391,16 +8428,24 @@ static bool changed_copy_tree(const NLSemanticContext *entry,
     return true;
 }
 
-static bool changed_copy_root(const NLSemanticContext *entry,
-                              const NLSemanticContext *edge, NLPlaceId place,
-                              bool symbolic, bool *updates,
+static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
+                              NLPlaceId place, bool *updates,
                               enum IfPrefixValue *values)
 {
+    const NLSemanticContext *entry = check->context;
     const NLSemanticPlaceView before = entry->places[place - 1],
                               after = edge->places[place - 1];
-    if (!before.live || (!before.implicit_local && !symbolic) ||
-        !before.independent_root || before.governing_domain ||
-        before.placement.region || !before.fixed_field_count ||
+    const bool product = before.fixed_field_count != 0;
+    /* A scalar formal has a root in the definition world. Invocation may
+     * instead supply a lexical root or a child of its actual product. */
+    const bool eligible =
+        product
+            ? before.implicit_local ||
+                  (check->definition && place <= check->function_place_floor &&
+                   nl_ordinary_copy_product_type(entry, before.type))
+            : lexical_integer_root(entry, before) ||
+                  symbolic_scalar_writer(check, place);
+    if (!before.live || !eligible || !unplaced_independent_root(before) ||
         !same_place_frame(before, after) ||
         after.current_value <= entry->value_count ||
         after.current_fact <= entry->last_value_fact ||
@@ -8410,6 +8455,10 @@ static bool changed_copy_root(const NLSemanticContext *entry,
                                   0))
         return false;
     values[before.current_value - 1] = IF_DISPLACED;
+    if (!product) {
+        updates[place - 1] = true;
+        return true;
+    }
     bool changed = false;
     for (size_t i = 0; i < before.fixed_field_count; ++i) {
         const NLPlaceId child = before.fixed_fields[i];
@@ -8451,13 +8500,8 @@ static bool ordinary_copy_arm_post(const Check *check,
     for (size_t i = 0; i < entry->place_count; ++i) {
         const NLSemanticPlaceView before = entry->places[i],
                                   after = edge->places[i];
-        /* Definition checking has no lexical owner for a formal's referent.
-         * Actual calls still have to prove the real root. */
-        const bool symbolic = check->definition &&
-                              i < check->function_place_floor &&
-                              nl_ordinary_copy_product_type(entry, before.type);
         if (!before.parent_aggregate && !same_current_place(before, after) &&
-            !changed_copy_root(entry, edge, i + 1, symbolic, updates, values))
+            !changed_copy_root(check, edge, i + 1, updates, values))
             return false;
     }
     for (size_t i = 0; i < entry->place_count; ++i) {
@@ -8511,6 +8555,21 @@ static bool ordinary_copy_arm_post(const Check *check,
     return true;
 }
 
+static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
+                                  NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    if (!host(check, nl_sem_fresh_fact(c, &c->places[index].current_fact),
+              span))
+        return false;
+    nl_sem_end_value(c, c->places[index].current_value);
+    c->places[index].current_value = value;
+    c->values[value - 1].carrier = NL_CARRIER_PLACE;
+    c->values[value - 1].owner_place = index + 1;
+    refresh_bindings(check, index + 1);
+    return true;
+}
+
 static bool join_copy_changes(Check *check,
                               const NLSemanticContext *const post[2],
                               const NLSemanticContext *selected_array_edge,
@@ -8527,30 +8586,62 @@ static bool join_copy_changes(Check *check,
                 continue;
             member_post[0] = member_post[1] = selected_array_edge;
         }
-        if (!host(check, nl_fixed_change_dependencies(c, i + 1, 0), span))
+        const NLPlaceId parent = c->places[i].parent_aggregate;
+        if (parent &&
+            !host(check, nl_fixed_change_dependencies(c, i + 1, 0), span))
             return false;
         NLValueId member = join_copy_members(
             check, member_post, member_post[0]->places[i].current_value,
             member_post[1]->places[i].current_value, span);
-        if (!member ||
-            !host(check, nl_fixed_change(c, i + 1, member, true), span))
+        if (!member)
             return false;
-        refresh_bindings(check, c->places[i].parent_aggregate);
+        if (parent) {
+            if (!host(check, nl_fixed_change(c, i + 1, member, true), span))
+                return false;
+            refresh_bindings(check, parent);
+        } else if (!install_joined_scalar(check, i, member, span)) {
+            return false;
+        }
     }
     return true;
 }
 
-static bool has_copy_field_update(const NLSemanticContext *entry,
-                                  const NLSemanticContext *const post[2])
+static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
 {
-    if (post[0]->place_count < entry->place_count ||
-        post[1]->place_count < entry->place_count)
+    /* The legacy H+T fields use a separate registration without an ordinary
+     * Copy product layout. Keep their existing field proof requirements. */
+    return parent &&
+           nl_ordinary_copy_member_type(c, c->places[parent - 1].type);
+}
+
+static bool has_copy_field_update(const NLSemanticContext *entry,
+                                  const NLSemanticContext *post,
+                                  size_t place_count, bool ordinary_only)
+{
+    if (!post || post->place_count < place_count)
         return false;
-    for (size_t i = 0; i < entry->place_count; ++i) {
+    for (size_t i = 0; i < place_count; ++i) {
         const NLSemanticPlaceView place = entry->places[i];
         if (place.live && place.parent_aggregate &&
-            (!same_current_place(place, post[0]->places[i]) ||
-             !same_current_place(place, post[1]->places[i])))
+            (!ordinary_only ||
+             ordinary_copy_parent(entry, place.parent_aggregate)) &&
+            !same_current_place(place, post->places[i]))
+            return true;
+    }
+    return false;
+}
+
+static bool return_updates_caller_field(const Check *check,
+                                        const NLControlExits *exits)
+{
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const NLControlExitView *exit = nl_control_exit_view(exits, i);
+        if (exit->kind == NL_EXIT_RETURN &&
+            exit->target == check->function_target &&
+            has_copy_field_update(
+                check->context,
+                nl_control_state_context((NLControlState *)exit->state),
+                check->function_place_floor, true))
             return true;
     }
     return false;
@@ -8741,16 +8832,7 @@ static bool widen_place(Check *check, size_t index, NLSourceSpan span)
     const NLSemanticPlaceView old = c->places[index];
     NLValueId next =
         new_value(check, (NLSemanticValueView){.type = old.type}, span);
-    if (next == 0 ||
-        !host(check, nl_sem_fresh_fact(c, &c->places[index].current_fact),
-              span))
-        return false;
-    nl_sem_end_value(c, old.current_value);
-    c->places[index].current_value = next;
-    c->values[next - 1].carrier = NL_CARRIER_PLACE;
-    c->values[next - 1].owner_place = index + 1;
-    refresh_bindings(check, index + 1);
-    return true;
+    return next != 0 && install_joined_scalar(check, index, next, span);
 }
 
 static NLSymbolId owner_carrier(const NLSemanticContext *c, NLValueId value)
@@ -9172,13 +9254,24 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             return 0;
     view(check, id)->normal_arms = normal;
+    const NLSemanticContext *post[2] = {evidence[0]->context,
+                                        evidence[1]->context};
     const bool product_exit =
         nl_ordinary_copy_product_type(c, check->function_result);
-    if (normal == 0 &&
-        (product_exit || !(nl_control_exits_only_return(
-                               evidence[0]->exits, check->function_target) &&
-                           nl_control_exits_only_return(
-                               evidence[1]->exits, check->function_target)))) {
+    const bool caller_copy_change =
+        normal == 0 && check->in_function_body && !check->allocated_slice &&
+        nl_ordinary_copy_member_type(c, check->function_result) &&
+        (return_updates_caller_field(check, evidence[0]->exits) ||
+         return_updates_caller_field(check, evidence[1]->exits));
+    /* Caller-visible changes from explicit Return edges belong to the
+     * function exit, independently of the ordinary Copy result's shape. */
+    if (normal == 0 && (product_exit || caller_copy_change ||
+                        !(nl_control_exits_only_return(
+                              evidence[0]->exits, check->function_target) &&
+                          nl_control_exits_only_return(
+                              evidence[1]->exits, check->function_target)))) {
+        if (caller_copy_change && check->result_world)
+            retain_entry_world(check, check->result_world);
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
         view(check, id)->terminates = true;
@@ -9223,8 +9316,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         return id;
     }
     const bool returning = normal == 0;
-    const NLSemanticContext *post[2] = {evidence[0]->context,
-                                        evidence[1]->context};
     NLCheckedResult results[2];
     size_t counts[2];
     NLTypeId types[2];
@@ -9300,7 +9391,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         !returning && !field_join_root && check->in_function_body &&
         !check->allocated_slice &&
         (product || nl_ordinary_copy_member_type(c, types[0])) &&
-        has_copy_field_update(c, post);
+        (has_copy_field_update(c, post[0], c->place_count, false) ||
+         has_copy_field_update(c, post[1], c->place_count, false));
     if (copy_frame_update &&
         ordinary_copy_arm_post(check, post[0], 0, updates) &&
         ordinary_copy_arm_post(check, post[1], 0, updates)) {
@@ -9852,12 +9944,16 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
             bool fields[NL_SEMANTIC_MAX_ENTRIES] = {false};
             /* The function boundary folds the actual Return snapshots even
              * when there is no lexical normal successor to supply a frame. */
-            if (!product || e->count != 1 ||
+            if (!nl_ordinary_copy_member_type(c, declared) || e->count != 1 ||
                 !check_function_return_effect(
                     check, b, (NLCheckedResult){.type = declared}, e->values[0],
                     check->function_value_prefix, check->function_fact_prefix,
                     changed, fields))
                 goto precision;
+            for (size_t j = 0; !product && j < check->function_place_floor; ++j)
+                if (fields[j] &&
+                    !ordinary_copy_parent(c, c->places[j].parent_aggregate))
+                    goto precision;
         }
         for (size_t j = 0; j < check->function_scope_floor; ++j)
             if (!same_scope(c->scopes[j], b->scopes[j]))

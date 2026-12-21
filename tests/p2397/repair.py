@@ -144,6 +144,103 @@ def caller_exit(tool, root):
     reject(tool, escaped, root, "field-read-scope-escape", "P8-EXIT-DEPENDENCY")
 
 
+def scoped_call_exits(tool, root):
+    match = (HERE / "child-match.nl").read_text()
+    exercise(tool, match, root, "u8-child-match")
+    projected = match.replace("loan_read(source@reading)", "loan_read(source)").replace(
+        "loan_write(dest@reading)", "loan_write(dest)").replace("relay(r, w,", "relay(r@reading, w@reading,")
+    exercise(tool, projected, root, "u8-projected-match")
+    lexical = match.replace("loan_write(dest@reading)", "loan_write(cell)")
+    lexical = change(lexical, "    let incoming", "    let cell = u8(23);\n    let incoming")
+    for value in (33, 37):
+        lexical = change(lexical, f"assert(dest@reading == u8({value}));",
+                         f"assert(cell == u8({value}));\n    assert(dest@reading == u8(23));")
+    exercise(tool, lexical, root, "u8-lexical-root-match")
+    wide = match.replace("u8", "u16")
+    for value in (13, 15, 23, 27, 33, 37):
+        wide = wide.replace(f"u16({value})", f"u16({500 + value})")
+    exercise(tool, wide, root, "u16-child-match")
+
+    both_normal = change(match, "return Dial { reading: displaced, sibling: initial };", "displaced")
+    reject(tool, both_normal, root, "match-with-two-normal-writes", "RESULT-MATCH-CONTINUATION")
+
+    both_places = (HERE / "scalar-root-and-field.nl").read_text()
+    exercise(tool, both_places, root, "if-with-lexical-root-and-field-changes")
+
+    boolean = (HERE / "bool-child-read.nl").read_text()
+    exercise(tool, boolean, root, "bool-child-read")
+    projected = boolean.replace("loan_read(active@ready)", "loan_read(active)").replace(
+        "loan_read(idle@ready)", "loan_read(idle)").replace("sample(r,", "sample(r@ready,")
+    exercise(tool, projected, root, "bool-projected-read")
+    forward = change(boolean, "fn main()",
+                     "fn forward(source: ref<read,bool>, incoming: Status) -> Status {\n"
+                     "    sample(source, incoming)\n}\n\nfn main()")
+    forward = change(forward, "sample(r, idle)", "forward(r, idle)")
+    exercise(tool, forward, root, "bool-forwarded-read")
+
+    combined = change(match, "sum Path", "struct Flag { ready: bool, tag: u8 }\n"
+                      "struct Report { previous: u8, ready: bool }\nsum Path")
+    combined = change(combined, "source: ref<read,u8>", "source: ref<read,bool>")
+    combined = change(combined, "incoming: Dial) -> Dial", "incoming: Dial) -> Report")
+    combined = combined.replace("loan_read(source@reading)", "loan_read(source@ready)")
+    combined = change(combined, "let source = Dial { reading: u8(13), sibling: u8(15) };",
+                      "let source = Flag { ready: true, tag: u8(15) };")
+    combined = change(combined, "Dial { reading: displaced, sibling: initial }",
+                      "Report { previous: displaced, ready: initial }")
+    combined = change(combined, "Dial { reading: old, sibling: incoming@sibling }",
+                      "Report { previous: old, ready: initial }")
+    combined = combined.replace("first@reading", "first@previous").replace(
+        "second@reading", "second@previous")
+    combined = change(combined, "assert(first@sibling == u8(13));", "assert(first@ready);")
+    combined = change(combined, "assert(second@sibling == u8(37));",
+                      "assert(second@ready);\n    assert(source@tag == u8(15));")
+    exercise(tool, combined, root, "bool-read-with-u8-match-change")
+
+    scalar = (HERE / "scalar-return.nl").read_text()
+    exercise(tool, scalar, root, "if-scalar-return-one-change")
+    both = change(scalar, "        return saved;",
+                  "        store(dest@reading, incoming@sibling);\n        return saved;")
+    both = change(both, "assert(second == u8(33));\n    assert(dest@reading == u8(33));",
+                  "assert(second == u8(33));\n    assert(dest@reading == u8(37));")
+    exercise(tool, both, root, "if-scalar-return-two-changes")
+    child = both.replace("ref<write,Dial>", "ref<write,u8>").replace(
+        "dest@reading,", "dest,").replace("read(dest@reading)", "read(dest)").replace(
+        "loan_write(dest)", "loan_write(dest@reading)")
+    exercise(tool, child, root, "if-scalar-return-on-fixed-child")
+    bool_result = change(scalar, "-> u8", "-> bool")
+    bool_result = change(bool_result, "return displaced;", "return displaced == u8(23);")
+    bool_result = change(bool_result, "return saved;", "return saved == u8(23);")
+    bool_result = change(bool_result, "assert(first == u8(23));", "assert(first);")
+    bool_result = change(bool_result, "assert(second == u8(33));",
+                         "if (second) { assert(false); } else { unit };")
+    exercise(tool, bool_result, root, "if-bool-return-with-field-change")
+
+    nested = change(scalar, """            let displaced = replace(dest@reading, incoming@reading);
+            return displaced;""", """        if (initial == u8(13)) {
+            return replace(dest@reading, incoming@reading);
+        } else {
+            return replace(dest@sibling, incoming@sibling);
+        }""")
+    nested = change(nested, "    unit\n}", """    let other = Dial { reading: u8(42), sibling: u8(45) };
+    let third = loan_read(other) { |r|
+        loan_write(dest) { |w| relay(r, w, true, incoming) }
+    };
+    assert(third == u8(27));
+    assert(dest@reading == u8(33));
+    assert(dest@sibling == u8(37));
+    unit
+}""")
+    exercise(tool, nested, root, "if-nested-return-with-different-field-changes")
+
+    reject(tool, change(boolean, "    Status { ready: read(source), tag: incoming@tag }",
+                        "    store(source, incoming@ready);\n"
+                        "    Status { ready: read(source), tag: incoming@tag }"),
+           root, "bool-read-formal-cannot-write", "P3-TYPE-MISMATCH")
+    reject(tool, change(match, "    let first = loan_read(source@reading) { |r|",
+                        "    let first = loan_read(source) { |r|"),
+           root, "caller-ref-wrong-target-in-match", "P3-TYPE-MISMATCH")
+
+
 if __name__ == "__main__":
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     lane, *tool = sys.argv[1:]
@@ -155,3 +252,4 @@ if __name__ == "__main__":
         else:
             assert lane == "caller-exit"
             caller_exit(tool, root)
+            scoped_call_exits(tool, root)
