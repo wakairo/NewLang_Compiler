@@ -8419,28 +8419,39 @@ static bool closed_copy_arm_frame(const NLSemanticContext *,
 static bool matched_package(const NLSemanticContext *, NLValueId, NLValueId,
                             NLValueId, bool *, size_t);
 
-/* Both packages have been verified in their own worlds. Assemble an entirely
- * new package in the continuation, keeping only scalar facts common to them. */
-static NLValueId join_copy_members(Check *check,
-                                   const NLSemanticContext *const post[2],
-                                   NLValueId left, NLValueId right,
-                                   NLSourceSpan span)
+typedef struct {
+    const NLSemanticContext *world;
+    NLValueId value;
+} CopyIncoming;
+
+/* Each package was verified in its own world. Import the facts that all
+ * incoming edges agree on, without carrying branch-local IDs across them. */
+static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
+                                    size_t count, NLSourceSpan span)
 {
-    const NLSemanticValueView *a = &post[0]->values[left - 1],
-                              *b = &post[1]->values[right - 1];
-    NLSemanticValueView value = {.type = a->type,
-                                 .field_count = a->field_count};
+    const NLSemanticValueView *first =
+        &incoming[0].world->values[incoming[0].value - 1];
+    NLSemanticValueView value = {.type = first->type,
+                                 .field_count = first->field_count};
+    CopyIncoming members[NL_SEMANTIC_MAX_VARIANTS];
     /* A common tag carries the join of its real payloads. Different tags
      * retain only the ordinary unknown sum, never one arm's private ID. */
     if (nl_ordinary_copy_sum_type(check->context, value.type)) {
-        if (a->variant == b->variant) {
-            value.variant = a->variant;
-            if (a->sum_payload) {
-                value.sum_payload = join_copy_members(
-                    check, post, a->sum_payload, b->sum_payload, span);
-                if (!value.sum_payload)
-                    return 0;
+        value.variant = first->variant;
+        for (size_t edge = 0; edge < count; ++edge) {
+            const CopyIncoming in = incoming[edge];
+            const NLSemanticValueView *package =
+                &in.world->values[in.value - 1];
+            if (package->variant != value.variant) {
+                value.variant = 0;
+                break;
             }
+            members[edge] = (CopyIncoming){in.world, package->sum_payload};
+        }
+        if (value.variant && first->sum_payload) {
+            value.sum_payload = join_copy_packages(check, members, count, span);
+            if (!value.sum_payload)
+                return 0;
         }
         NLValueId result = new_value(check, value, span);
         if (result && value.sum_payload) {
@@ -8451,22 +8462,37 @@ static NLValueId join_copy_members(Check *check,
         }
         return result;
     }
-    if (a->scalar_known && b->scalar_known &&
-        a->scalar_value == b->scalar_value) {
-        value.scalar_known = true;
-        value.scalar_value = a->scalar_value;
+    value.scalar_known = first->scalar_known;
+    for (size_t edge = 1; edge < count && value.scalar_known; ++edge) {
+        const CopyIncoming in = incoming[edge];
+        const NLSemanticValueView *package = &in.world->values[in.value - 1];
+        value.scalar_known = package->scalar_known &&
+                             package->scalar_value == first->scalar_value;
     }
+    if (value.scalar_known)
+        value.scalar_value = first->scalar_value;
     /* A Return fold can read the destination world. Resolve each member
      * by ID because a recursive join can resize that world's value table. */
     for (size_t i = 0; i < value.field_count; ++i) {
-        const NLValueId left_member = post[0]->values[left - 1].fields[i];
-        const NLValueId right_member = post[1]->values[right - 1].fields[i];
-        value.fields[i] =
-            join_copy_members(check, post, left_member, right_member, span);
+        for (size_t edge = 0; edge < count; ++edge) {
+            const CopyIncoming in = incoming[edge];
+            members[edge] = (CopyIncoming){
+                in.world, in.world->values[in.value - 1].fields[i]};
+        }
+        value.fields[i] = join_copy_packages(check, members, count, span);
         if (!value.fields[i])
             return 0;
     }
     return receive_aggregate_members(check, value, span);
+}
+
+static NLValueId join_copy_members(Check *check,
+                                   const NLSemanticContext *const post[2],
+                                   NLValueId left, NLValueId right,
+                                   NLSourceSpan span)
+{
+    const CopyIncoming incoming[] = {{post[0], left}, {post[1], right}};
+    return join_copy_packages(check, incoming, 2, span);
 }
 
 static bool same_current_place(NLSemanticPlaceView before,
@@ -8645,6 +8671,25 @@ static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
     return true;
 }
 
+static bool join_copy_place(Check *check, NLPlaceId place,
+                            const CopyIncoming *incoming, size_t count,
+                            NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLPlaceId parent = c->places[place - 1].parent_aggregate;
+    if (parent && !host(check, nl_fixed_change_dependencies(c, place, 0), span))
+        return false;
+    NLValueId member = join_copy_packages(check, incoming, count, span);
+    if (!member)
+        return false;
+    if (!parent)
+        return install_joined_scalar(check, place - 1, member, span);
+    if (!host(check, nl_fixed_change(c, place, member, true), span))
+        return false;
+    refresh_bindings(check, parent);
+    return true;
+}
+
 static bool join_copy_changes(Check *check,
                               const NLSemanticContext *const post[2],
                               const NLSemanticContext *selected_array_edge,
@@ -8661,22 +8706,11 @@ static bool join_copy_changes(Check *check,
                 continue;
             member_post[0] = member_post[1] = selected_array_edge;
         }
-        const NLPlaceId parent = c->places[i].parent_aggregate;
-        if (parent &&
-            !host(check, nl_fixed_change_dependencies(c, i + 1, 0), span))
+        const CopyIncoming incoming[] = {
+            {member_post[0], member_post[0]->places[i].current_value},
+            {member_post[1], member_post[1]->places[i].current_value}};
+        if (!join_copy_place(check, i + 1, incoming, 2, span))
             return false;
-        NLValueId member = join_copy_members(
-            check, member_post, member_post[0]->places[i].current_value,
-            member_post[1]->places[i].current_value, span);
-        if (!member)
-            return false;
-        if (parent) {
-            if (!host(check, nl_fixed_change(c, i + 1, member, true), span))
-                return false;
-            refresh_bindings(check, parent);
-        } else if (!install_joined_scalar(check, i, member, span)) {
-            return false;
-        }
     }
     return true;
 }
@@ -14278,7 +14312,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->packet_fork.post_world = check->artifact->packet_post;
     }
     bool borrowed_changed = false, normal_copy_change = false;
-    NLPlaceId normal_targets[2] = {0, 0};
+    bool common_change = true;
+    NLPlaceId common_target = 0;
     NLSourceSpan changed_arm = {0};
     for (size_t i = 0; i < count; ++i) {
         if (variants[i] == value.variant)
@@ -14360,6 +14395,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         }
         const NLCheckedNodeView result = *view(&branch, body);
         if (result_match && !branch.terminated) {
+            NLPlaceId target = 0;
             bool frame = complete_copy_arm_frame(
                 c, branch.context, borrowed ? 0 : input, NULL, borrowed_root);
             if (!frame && !borrowed && check->in_function_body &&
@@ -14371,19 +14407,21 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                 if (frame) {
                     normal_copy_change = true;
                     changed_arm = a->span;
-                    if (count == 2) {
-                        for (size_t j = 0; j < c->place_count; ++j) {
-                            if (!updates[j])
-                                continue;
-                            if (normal_targets[i]) {
-                                normal_targets[i] = 0;
-                                break;
-                            }
-                            normal_targets[i] = j + 1;
+                    for (size_t j = 0; j < c->place_count; ++j) {
+                        if (!updates[j])
+                            continue;
+                        if (target) {
+                            target = 0;
+                            break;
                         }
+                        target = j + 1;
                     }
                 }
             }
+            common_change &=
+                target && (!common_target || target == common_target);
+            if (!common_target)
+                common_target = target;
             if ((normal_type && normal_type != result.type) || !frame ||
                 !normal_match_value(branch.context, &result)) {
                 fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
@@ -14546,53 +14584,62 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->terminates = true;
         return id;
     }
-    if (normal_copy_change && normal != 1) {
+    if (normal_copy_change && normal > 1) {
         /* A scalar write formal starts at a symbolic root. The same arm
          * proof uses the actual scalar root or fixed child at each call. */
-        const NLPlaceId target = normal_targets[0];
-        if (count != 2 || normal != 2 || !target ||
-            target != normal_targets[1] ||
-            normal_type == nl_semantic_unit_type(c)) {
+        if (!common_change) {
             fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, changed_arm,
                  "RESULT-MATCH-CONTINUATION",
-                 "multiple normal sum arms with a Change need a common "
-                 "post-state");
+                 "normal sum arms must update the same single Copy place "
+                 "to prove a common post-state");
             return 0;
         }
-        const NLCheckedFragment *incoming[] = {
-            nl_checked_match_arm(check->artifact, id, 0),
-            nl_checked_match_arm(check->artifact, id, 1)};
-        NLCheckedResult result[2];
-        const NLSemanticContext *post[2];
-        for (size_t i = 0; i < 2; ++i) {
-            /* Both arms were proved against this entry. Narrow to the same
-             * selected incoming edge for both result and current when known. */
+        const NLCheckedFragment *actual =
+            nl_checked_match_arm(check->artifact, id, actual_index);
+        const bool selected_normal =
+            value.variant &&
+            !nl_checked_node_view(actual, actual->root)->terminates;
+        CopyIncoming incoming[NL_SEMANTIC_MAX_VARIANTS];
+        NLValueId results[NL_SEMANTIC_MAX_VARIANTS];
+        size_t edges = 0;
+        /* A known normal tag chooses one pair. A Return has its own exit
+         * world; the static continuation uses only completing arms. */
+        for (size_t i = 0; i < count; ++i) {
             const NLCheckedFragment *arm =
-                incoming[value.variant ? actual_index : i];
+                nl_checked_match_arm(check->artifact, id, i);
             const NLCheckedNodeView *root =
                 nl_checked_node_view(arm, arm->root);
-            post[i] = arm->context;
-            result[i] = root->results[0];
+            if (root->terminates || (selected_normal && i != actual_index))
+                continue;
+            const NLSemanticContext *world = arm->context;
+            incoming[edges] = (CopyIncoming){
+                world, world->places[common_target - 1].current_value};
+            results[edges++] = root->results[0].value;
         }
-        bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-        updates[target - 1] = true;
-        if (!join_copy_changes(check, post, NULL, updates, syntax->span))
+        if (!join_copy_place(check, common_target, incoming, edges,
+                             syntax->span))
             return 0;
-        const NLValueId joined = join_copy_members(
-            check, post, result[0].value, result[1].value, syntax->span);
-        if (!joined)
-            return 0;
+        NLValueId joined = 0;
+        if (normal_type != nl_semantic_unit_type(c)) {
+            for (size_t i = 0; i < edges; ++i)
+                incoming[i].value = results[i];
+            joined = join_copy_packages(check, incoming, edges, syntax->span);
+            if (!joined)
+                return 0;
+        }
         end_temporary(check, input);
         NLCheckedNodeView *match = view(check, id);
         match->normal_arms = normal;
         match->type = normal_type;
-        match->result_count = 1;
-        match->results[0] = (NLCheckedResult){normal_type, joined};
+        if (joined) {
+            match->result_count = 1;
+            match->results[0] = (NLCheckedResult){normal_type, joined};
+        }
         if (check->result_world)
             retain_entry_world(check, check->result_world);
         return host(check,
                     nl_h_custody_record_copy_match_join(check->artifact, id, c,
-                                                        target),
+                                                        common_target),
                     syntax->span)
                    ? id
                    : 0;
