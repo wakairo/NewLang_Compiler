@@ -926,8 +926,7 @@ static NLSyntaxNode *source_block(NLParser *parser)
     return source_block_contents(parser, start);
 }
 
-/* Provisional §13.8 simple-name local profiles. No general loan operand
- * grammar or ordinary lexical keyword reservation is introduced. */
+/* §13.8 local loans name a lexical root or one fixed field. */
 static NLSyntaxNode *source_local_loan(NLParser *parser, NLSourceSpan start,
                                        bool from_ptr, NLAccessSyntax access)
 {
@@ -941,7 +940,7 @@ static NLSyntaxNode *source_local_loan(NLParser *parser, NLSourceSpan start,
     NLSyntaxNode *operand = source_name(parser, NL_SYNTAX_EXPR_NAME, false);
     if (operand == NULL)
         return NULL;
-    if (access == NL_ACCESS_WRITE && !from_ptr && punct(parser, '@')) {
+    if (!from_ptr && punct(parser, '@')) {
         consume(parser);
         NLSyntaxNode *field = source_name(parser, NL_SYNTAX_RECEIVER, false);
         if (field == NULL)

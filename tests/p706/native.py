@@ -183,6 +183,8 @@ def exercise(compiler, probe, cc, sanitizer, folder):
             source = folder / name
             require(hashlib.sha256(source.read_bytes()).hexdigest() == sha[name], 'negative source freeze')
             diagnostic = contract['check']['diagnostic'].split('error(', 1)[1].split(':', 1)[0]
+            if name == 'read_authority.nl':
+                diagnostic = 'semantic)[P3-TYPE-MISMATCH]'
             for arguments in [['--check'], []]:
                 result = run([compiler] + arguments + [source])
                 require(result.returncode == 3 and not result.stdout and diagnostic.encode() in result.stderr, result)

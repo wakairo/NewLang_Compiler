@@ -19,6 +19,7 @@ typedef struct {
 typedef struct {
     NLCheckedFragment *parent;
     const NLSemanticContext *world_owner;
+    const NLSemanticContext *closed_prefix;
     const NLSource *source;
     NLCheckedNodeId match, trial;
     NLCheckedNodeView match_view, trial_view;
@@ -993,6 +994,9 @@ void nl_h_origin_finish_site(NLCheckedFragment *parent, NLCheckedNodeId match)
     HSite *p = site(parent->h_origin, parent, match);
     if (p) {
         p->match_view = *nl_checked_node_view(parent, match);
+        if (p->match_view.captured_frame_closed &&
+            parent->captured_match == match)
+            p->closed_prefix = parent->captured_post;
         p->complete = p->edges[0].owned && p->edges[1].owned;
     }
 }
@@ -1090,6 +1094,31 @@ static bool origin_validate(const NLCheckedFragment *root,
     return true;
 }
 
+static bool copy_closed_prefix(const HSite *p)
+{
+    const NLSemanticContext *closed = p->closed_prefix;
+    const NLBackingRegionId backing = p->match_view.captured_backing;
+    if (!closed || p->parent->captured_post != closed ||
+        p->parent->captured_match != p->match || !p->match_view.normal_arms ||
+        !backing || backing > p->regions ||
+        closed->region_count != p->regions ||
+        closed->regions[backing - 1].view.live)
+        return false;
+    const NLCheckedNodeView unit = {.type = 1};
+    for (size_t i = 0; i < 2; ++i) {
+        const HEdge *edge = &p->edges[i];
+        if (edge->arm_view.terminates)
+            continue;
+        if (edge->arm_view.normal_frame_unchanged ||
+            !nl_allocated_post_matches(closed, edge->world, &unit))
+            return false;
+        for (size_t j = closed->scope_count; j < edge->world->scope_count; ++j)
+            if (edge->world->scopes[j].active)
+                return false;
+    }
+    return true;
+}
+
 bool nl_h_origin_copy_arms(const NLCheckedFragment *entry,
                            const NLCheckedFragment *parent, NLCheckedNodeId id,
                            const NLCheckedFragment *arms[2])
@@ -1108,9 +1137,11 @@ bool nl_h_origin_copy_arms(const NLCheckedFragment *entry,
         !same_node(parent, id, &p->match_view) ||
         p->match_view.kind != NL_CHECKED_MATCH ||
         p->match_view.initializer != p->trial ||
-        p->match_view.normal_arms != 2 ||
-        !p->match_view.normal_frame_unchanged ||
-        p->match_view.captured_frame_closed ||
+        p->match_view.normal_arms > 2 ||
+        p->match_view.terminates != (p->match_view.normal_arms == 0) ||
+        (p->match_view.normal_arms &&
+         p->match_view.normal_frame_unchanged ==
+             p->match_view.captured_frame_closed) ||
         p->trial_view.kind != NL_CHECKED_TRY_ALLOCATE_ONE ||
         !nl_allocated_copy_type(p->world_owner,
                                 p->trial_view.allocation_target))
@@ -1139,7 +1170,7 @@ bool nl_h_origin_copy_arms(const NLCheckedFragment *entry,
             return false;
         arms[i] = a->child;
     }
-    return true;
+    return !p->match_view.captured_frame_closed || copy_closed_prefix(p);
 }
 
 bool nl_h_origin_copy_sites(const NLCheckedFragment *entry)

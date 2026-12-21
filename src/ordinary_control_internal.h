@@ -155,13 +155,13 @@ static inline NLCheckStatus nl_control_profile_tree(
             result_match || nl_ordinary_copy_sum_type(world, node->type);
         profile->predicate_call |=
             predicate_body && nl_checked_usize_comparison_kind(node->kind);
-        profile->scoped_loan |=
-            node->kind == NL_CHECKED_LOAN_HEADER &&
-            node->loan.access == NL_ACCESS_WRITE && node->loan.implicit_local &&
-            node->field.present &&
-            nl_ordinary_copy_product_type(world, node->field.nominal);
         if (node->kind == NL_CHECKED_LOAN_HEADER) {
             const NLCheckedLoanPlan *loan = &node->loan;
+            const bool product_field =
+                node->field.present && loan->implicit_local &&
+                !loan->from_ptr && !loan->is_exclusive &&
+                nl_ordinary_copy_product_type(world, node->field.nominal);
+            profile->scoped_loan |= product_field;
             if (!node->field.present) {
                 profile->root_loan = true;
                 NLSemanticPlaceView place;
@@ -174,11 +174,14 @@ static inline NLCheckStatus nl_control_profile_tree(
                                  nl_ordinary_copy_sum_type(world, place.type);
                 const bool array = lexical && !loan->from_ptr &&
                                    nl_fixed_array_type(world, place.type);
+                const bool product =
+                    lexical && !loan->from_ptr &&
+                    nl_ordinary_copy_product_type(world, place.type);
                 profile->retained_loan |=
-                    (!integer && !sum && !array) ||
+                    (!integer && !sum && !array && !product) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);
                 profile->integer_pointer |= integer && loan->from_ptr;
-            } else if (loan->access != NL_ACCESS_WRITE) {
+            } else if (loan->access != NL_ACCESS_WRITE && !product_field) {
                 profile->retained_loan = true;
             }
         }

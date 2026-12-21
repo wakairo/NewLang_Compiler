@@ -142,6 +142,8 @@ def exercise(compiler, probe, cc, sanitizer, folder, *mode):
             require(hashlib.sha256(source.read_bytes()).hexdigest() == contract['sha256'], 'negative freeze')
             if current and current("p701", source, root, compiler, cc, sanitizer):
                 continue
+            if name == 'read_only':
+                contract = dict(contract, code='P3-TYPE-MISMATCH', category='semantic')
             for mode, arguments in [('check', ['--check']), ('emit', [])]:
                 result = run([compiler] + arguments + [source])
                 require(result.returncode == contract[mode] and not result.stdout, result)

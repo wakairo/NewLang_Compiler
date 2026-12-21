@@ -17,7 +17,7 @@ expected = {
     'negative_fn_collision': 'P11-DUPLICATE-FUNCTION',
     'negative_h_fn_collision': 'P11-DUPLICATE-FUNCTION',
     'negative_late_definition': 'P8-BODY-RESULT',
-    'negative_read_only': 'LOCAL-LOAN-PROFILE',
+    'negative_read_only': 'P3-TYPE-MISMATCH',
     'negative_real_read_ref': 'P3-TYPE-MISMATCH',
     'negative_reversed_h': 'AVS-DECL-PROFILE',
     'negative_same_nominal': 'REC-DECL-DUPLICATE',

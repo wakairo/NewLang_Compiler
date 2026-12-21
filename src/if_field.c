@@ -512,6 +512,11 @@ static bool mixed_return_profile(const NLIfFieldProof *p)
            (p->target_count == 1 && p->replay.change_count);
 }
 
+static NLCheckStatus replay_arm(const NLIfFieldProof *, size_t, bool, NLTypeId,
+                                bool);
+static bool exit_matches(const NLIfFieldProof *, size_t,
+                         const NLControlExitView *, NLCheckedResult);
+
 NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
                                const NLSemanticContext *c, NLPlaceId *out)
 {
@@ -546,6 +551,31 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
     /* The common world is still exactly the source-issued entry. */
     if (!nl_copy_state_matches(c, &p->entry_anchor))
         return NL_CHECK_INTERNAL_ERROR;
+    if (all_return) {
+        if (nl_control_exits_count(f->exits) != 2 ||
+            !nl_control_exits_only_return(f->exits, f->function_target))
+            return NL_CHECK_OK;
+        for (size_t a = 0; a < 2; ++a) {
+            const NLCheckedNodeView *arm =
+                nl_checked_node_view(p->arms[a], p->arms[a]->root);
+            if (!arm || !exit_matches(p, a, nl_control_exit_view(f->exits, a),
+                                      arm->returned))
+                return NL_CHECK_OK;
+        }
+        const NLCheckedNodeView *left =
+            nl_checked_node_view(p->arms[0], p->arms[0]->root);
+        if (!left || !left->returned.type)
+            return NL_CHECK_OK;
+        /* The caller can use the ordinary function exits when these arms
+         * cannot be replayed as an IfField proof. Test the same owned arm
+         * semantics as the consumer before committing a structural join. */
+        for (size_t a = 0; a < 2; ++a) {
+            const NLCheckStatus status =
+                replay_arm(p, a, true, left->returned.type, false);
+            if (status != NL_CHECK_OK)
+                return status == INVALID ? NL_CHECK_OK : status;
+        }
+    }
     p->ready = true;
     p->all_return = all_return;
     *out = p->targets[0].root;
@@ -1083,34 +1113,31 @@ static NLCheckStatus close_exit(const NLIfFieldProof *p, size_t arm)
     nl_semantic_destroy(c);
     return s;
 }
-static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
+static NLCheckStatus replay_arm(const NLIfFieldProof *p, size_t a,
+                                bool all_return, NLTypeId result_type,
+                                bool result_value)
 {
     const NLCheckedFragment *f = p->arms[a];
     if (!f)
         return INVALID;
     const NLIfFieldExit *checkpoint = &p->exits[a];
-    const NLSemanticContext *world =
-        p->all_return ? checkpoint->live : f->context;
+    const NLSemanticContext *world = all_return ? checkpoint->live : f->context;
     if (f->context != p->view.arms[a].world || f->if_parent != p->owner ||
         f->if_parent_node != p->view.conditional || f->if_arm_index != a ||
-        f->source != p->source || f->root != p->arm_root[a] ||
-        f->nodes != p->node_origin[a] || f->count != p->count[a] ||
-        !p->nodes[a] || !f->nodes ||
-        memcmp(f->nodes, p->nodes[a], f->count * sizeof(*f->nodes)) ||
-        !nl_copy_state_matches(f->context, &p->arm_anchor[a]) ||
+        f->source != p->source || !f->nodes ||
         !nl_copy_same_types(f->context, p->entry) ||
         nl_sem_validate(f->context) != NL_CHECK_OK || !world ||
-        !frame_state(p, world, p->all_return))
+        !frame_state(p, world, all_return))
         return INVALID;
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
     const NLControlExitView *exit =
-        p->all_return ? nl_control_exit_view(f->exits, 0) : NULL;
+        all_return ? nl_control_exit_view(f->exits, 0) : NULL;
     const NLSemanticContext *exit_world =
         exit ? nl_control_state_context((NLControlState *)exit->state) : NULL;
     if (!root || root->kind != NL_CHECKED_IF_ARM ||
-        root->terminates != p->all_return ||
-        nl_control_exits_count(f->exits) != (p->all_return ? 1U : 0U) ||
-        (p->all_return &&
+        root->terminates != all_return ||
+        nl_control_exits_count(f->exits) != (all_return ? 1U : 0U) ||
+        (all_return &&
          (!nl_control_exits_only_return(f->exits, p->owner->function_target) ||
           !exit_matches(p, a, exit, root->returned) ||
           exit->state != checkpoint->state || !exit_world ||
@@ -1130,7 +1157,7 @@ static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
                 .f = f,
                 .world = world,
                 .model = p->entry,
-                .terminal = p->all_return,
+                .terminal = all_return,
                 .arm = a,
                 .next = p->first[a]};
     r.seen = calloc(f->count + 1, sizeof(*r.seen));
@@ -1147,29 +1174,40 @@ static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
     for (size_t i = 1; i <= f->count; ++i)
         if (!r.seen[i])
             goto done;
-    if (p->all_return) {
+    if (all_return) {
         if (!r.returned || root->result_count ||
             root->returned.type != r.returned_result.type ||
             root->returned.value != r.returned_result.value ||
-            root->returned.type != p->view.result.type ||
+            root->returned.type != result_type ||
             (root->returned.type != 1 &&
              !nl_ordinary_copy_package(f->context, root->returned.type,
                                        root->returned.value, 0, 0)))
             goto done;
     } else {
-        if (root->type != p->view.result.type ||
-            root->result_count != (p->view.result.value ? 1 : 0))
+        if (root->type != result_type ||
+            root->result_count != (result_value ? 1 : 0))
             goto done;
         if (root->result_count && !scalar(&r, root))
             goto done;
     }
-    s = p->all_return ? close_exit(p, a) : NL_CHECK_OK;
+    s = all_return ? close_exit(p, a) : NL_CHECK_OK;
 done:
     if (r.status != NL_CHECK_OK)
         s = r.status;
     free(r.seen);
     free(r.bound);
     return s;
+}
+static NLCheckStatus validate_arm(const NLIfFieldProof *p, size_t a)
+{
+    const NLCheckedFragment *f = p->arms[a];
+    if (!f || f->root != p->arm_root[a] || f->nodes != p->node_origin[a] ||
+        f->count != p->count[a] || !p->nodes[a] || !f->nodes ||
+        memcmp(f->nodes, p->nodes[a], f->count * sizeof(*f->nodes)) ||
+        !nl_copy_state_matches(f->context, &p->arm_anchor[a]))
+        return INVALID;
+    return replay_arm(p, a, p->all_return, p->view.result.type,
+                      p->view.result.value != 0);
 }
 /* Verify direct, subsequent reads until another source operation may change
  * memory. The immutable caller graph authenticates order and source origin;
