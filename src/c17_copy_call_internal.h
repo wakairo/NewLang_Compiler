@@ -989,8 +989,6 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!plan->world_sealed || !trial || !trial->allocation_trial ||
         node->initializer >= id || node->item_count != 2 ||
         node->normal_arms > 2 || node->terminates != (node->normal_arms == 0) ||
-        (node->normal_arms && !node->normal_frame_unchanged) ||
-        node->captured_frame_closed ||
         !nl_allocated_copy_type(f->context, trial->allocation_target) ||
         !nl_semantic_type_view(f->context, trial->allocation_target,
                                &allocated) ||
@@ -1013,7 +1011,8 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!block || block->kind != NL_CHECKED_BLOCK ||
             root->terminates != block->terminates ||
             (!root->terminates &&
-             (!root->normal_frame_unchanged || root->type != node->type ||
+             (root->normal_frame_unchanged != node->normal_frame_unchanged ||
+              root->type != node->type ||
               root->result_count != node->result_count)) ||
             root->type != block->type ||
             root->result_count != block->result_count ||
@@ -1522,6 +1521,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const bool loop_value_match =
         !borrowed && frame->loop && frame->loan == frame->loop_loan;
     const bool loop_exit_match = loop_value_match && !frame->loan;
+    const bool confined_match =
+        borrowed || array_value_match || loop_value_match;
+    const bool changed_normal =
+        !match->terminates && !match->normal_frame_unchanged;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1539,7 +1542,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                !copy_call_package(f->context, type, input->results[0].value, 0,
                                   &value) ||
                (match->terminates ? (match->type || match->result_count)
-                                  : !match->normal_frame_unchanged)) {
+                                  : (!match->normal_frame_unchanged &&
+                                     match->normal_arms != 1))) {
         return false;
     }
     if (!nl_ordinary_copy_sum_type(f->context, type))
@@ -1569,10 +1573,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             seen[root->variant - 1] ||
             nl_control_exits_count(arm->loop_returns))
             return false;
-        if ((borrowed || array_value_match || loop_value_match) &&
+        if ((confined_match || changed_normal) &&
             (arm->result_match_parent != f || arm->result_match_node != id ||
              arm->result_match_arm_index != i ||
-             (root->terminates && !loop_exit_match)))
+             (root->terminates && confined_match && !loop_exit_match)))
             return false;
         seen[root->variant - 1] = true;
         const NLCheckedNodeView *block =

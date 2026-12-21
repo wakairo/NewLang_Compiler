@@ -33,6 +33,12 @@ def current_p1013(path):
 def main(compiler, host, sanitizer):
     original = TESTS / "p1020"
     oracle = json.loads((original / "oracle-v2.json").read_bytes())
+    read_write = oracle["source_rejections"]["sources/negative_read_write.nl"]
+    assert (read_write["CHECK"], read_write["C17"], read_write["diagnostic"]) == (
+        3, 3, "LOCAL-LOAN-PROFILE")
+    oracle["source_rejections"]["sources/negative_read_write.nl"] = dict(
+        read_write, diagnostic="P3-TYPE-MISMATCH",
+        condition="fixed-field read loan reaches the ordinary write check")
     with TemporaryDirectory(prefix="p2177-current-p990-") as directory:
         root = Path(directory)
         # Verify the current replacement for both coverage rows before
