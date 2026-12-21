@@ -1,6 +1,7 @@
 #include "../support/node_checked.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 static bool from_loan(NLReferenceFacts ref, const NLCheckedLoanPlan *loan)
 {
@@ -64,7 +65,87 @@ static bool check_call(const NLCheckedFragment *main_body,
                        op->field.child_fact != op->field.child_post_fact);
 }
 
-static bool check_unit(const TestNode *unit)
+static bool check_payload(const NLCheckedFragment *arm,
+                          const NLCheckedNodeView *pattern,
+                          const NLCheckedLoanPlan *loan)
+{
+    const NLSemanticContext *world = nl_checked_context(arm);
+    const NLCheckedNodeView *block =
+        nl_checked_node_view(arm, pattern->initializer);
+    const NLCheckedNodeView *read =
+        block ? nl_checked_node_view(arm, block->tail) : NULL;
+    const NLCheckedNodeView *target =
+        read ? nl_checked_node_view(arm, read->first_argument) : NULL;
+    NLSemanticValueView payload;
+    CHECK(read && read->kind == NL_CHECKED_LINK_READ && target &&
+          target->symbol == pattern->symbol && target->result_count == 1 &&
+          nl_semantic_value_view(world, target->results[0].value, &payload) &&
+          !payload.reference_count);
+    const NLReferenceFacts ref = payload.reference;
+    NLSemanticScopeView scope;
+    NLSemanticPlaceView root, child;
+    NLSemanticOccurrenceView occurrence;
+    return ref.provenance == NL_PROVENANCE_VALID && ref.readable &&
+           ref.writable == (loan->access == NL_ACCESS_WRITE) &&
+           nl_semantic_scope_view(world, ref.scope, &scope) && !scope.active &&
+           scope.parent == loan->scope && !scope.parent_authority &&
+           nl_semantic_place_view(world, loan->place, &root) &&
+           root.incarnation == loan->incarnation &&
+           root.payload_occurrence == ref.occurrence_dependency &&
+           nl_semantic_occurrence_view(world, ref.occurrence_dependency,
+                                       &occurrence) &&
+           occurrence.live && occurrence.root == loan->place &&
+           occurrence.variant == pattern->variant &&
+           occurrence.payload_place == ref.place &&
+           nl_semantic_place_view(world, ref.place, &child) &&
+           child.parent_sum == loan->place &&
+           child.incarnation == ref.incarnation;
+}
+
+static bool check_match_call(const NLCheckedFragment *main_body,
+                             const NLCheckedNodeView *node, NLCheckedNodeId id)
+{
+    const NLCheckedFragment *body = nl_checked_call_body(main_body, id);
+    const NLSemanticContext *world = nl_checked_context(main_body);
+    const NLCheckedNodeView *block =
+        body ? nl_checked_node_view(body, nl_checked_root(body)) : NULL;
+    const NLCheckedNodeView *match =
+        block ? nl_checked_node_view(body, block->tail) : NULL;
+    const NLCheckedNodeView *ref =
+        match ? nl_checked_node_view(body, match->initializer) : NULL;
+    const NLCheckedNodeView *call = nl_checked_node_view(main_body, id);
+    NLSemanticScopeView scope;
+    NLSemanticValueView formal, result;
+    CHECK(body && nl_checked_context(body) == world && match &&
+          match->kind == NL_CHECKED_MATCH && match->borrowed_match && ref &&
+          ref->result_count == 1 && node->loan.normal_result_forwarded &&
+          node->loan.body_nonescape_proved &&
+          nl_semantic_scope_view(world, node->loan.scope, &scope) &&
+          !scope.active &&
+          nl_semantic_value_view(world, ref->results[0].value, &formal) &&
+          from_loan(formal.reference, &node->loan) &&
+          match->result_count == 1 && call->result_count == 1 &&
+          node->result_count == 1 &&
+          match->results[0].value == call->results[0].value &&
+          call->results[0].value == node->results[0].value &&
+          nl_semantic_value_view(world, match->results[0].value, &result) &&
+          result.scalar_known && result.scalar_value == 23);
+    size_t payloads = 0;
+    for (size_t i = 0; i < match->item_count; ++i) {
+        const NLCheckedFragment *arm =
+            nl_checked_match_arm(body, block->tail, i);
+        const NLCheckedNodeView *pattern =
+            arm ? nl_checked_node_view(arm, nl_checked_root(arm)) : NULL;
+        CHECK(pattern);
+        if (pattern->symbol) {
+            CHECK(check_payload(arm, pattern, &node->loan));
+            ++payloads;
+        }
+    }
+    return payloads == 1;
+}
+
+static bool check_unit(const TestNode *unit, bool borrowed_match)
 {
     CHECK(nl_checked_proof_class(unit->entry) == NL_CHECKED_MACHINE_PROVED);
     const NLCheckedFragment *main_body =
@@ -81,19 +162,23 @@ static bool check_unit(const TestNode *unit)
             block ? nl_checked_node_view(main_body, block->tail) : NULL;
         if (!call || call->kind != NL_CHECKED_REGISTERED_CALL)
             continue;
-        CHECK(check_call(main_body, node, block->tail));
+        CHECK(borrowed_match ? check_match_call(main_body, node, block->tail)
+                             : check_call(main_body, node, block->tail));
         reads += node->loan.access == NL_ACCESS_READ;
         writes += node->loan.access == NL_ACCESS_WRITE;
     }
-    return reads == 2 && writes == 1;
+    return borrowed_match ? reads == 1 && writes == 0
+                          : reads == 2 && writes == 1;
 }
 
 int main(int argc, char **argv)
 {
-    if (argc != 2)
+    const bool borrowed_match = argc == 3 && !strcmp(argv[2], "borrowed-match");
+    if (argc != 2 && !borrowed_match)
         return EXIT_FAILURE;
     TestNode unit = {0};
-    const bool ok = node_checked_load(argv[1], &unit) && check_unit(&unit);
+    const bool ok =
+        node_checked_load(argv[1], &unit) && check_unit(&unit, borrowed_match);
     node_checked_destroy(&unit);
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

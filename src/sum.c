@@ -124,42 +124,52 @@ bool nl_ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
            ordinary_transport_package(c, type, id, 0);
 }
 
-/* A nested payload borrow follows the actual installed chain back to the
- * lexical sum. The reference itself records the last occurrence and its
- * child scope. Earlier occurrences are checked through the live places. */
-NLPlaceId nl_ordinary_sum_loan_root(const NLSemanticContext *c,
-                                    NLReferenceFacts ref)
+/* Follow the installed payload chain and its ordinary child scopes together.
+ * The caller relates the resulting root to its lexical loan or scoped formal.
+ */
+bool nl_ordinary_sum_loan_origin(const NLSemanticContext *c,
+                                 NLReferenceFacts ref, NLReferenceFacts *origin)
 {
     NLPlaceId place = ref.place;
+    NLScopeId scope = ref.scope;
     for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        if (!place || place > c->place_count)
-            return 0;
+        NLSemanticScopeView current;
+        if (!place || place > c->place_count ||
+            !nl_semantic_scope_view(c, scope, &current) || !current.active)
+            return false;
         const NLSemanticPlaceView p = c->places[place - 1];
         if (!p.live || p.parent_aggregate || p.governing_domain ||
             p.placement.region ||
             (depth == 0 && p.incarnation != ref.incarnation))
-            return 0;
-        if (!p.parent_sum)
-            return p.implicit_local && p.independent_root &&
-                           nl_ordinary_copy_sum_type(c, p.type) &&
-                           (depth || !ref.occurrence_dependency)
-                       ? place
-                       : 0;
-        if (p.parent_sum > c->place_count)
-            return 0;
+            return false;
+        if (!p.parent_sum) {
+            if (!p.independent_root || !nl_ordinary_copy_sum_type(c, p.type) ||
+                (!depth && ref.occurrence_dependency))
+                return false;
+            *origin = ref;
+            origin->place = place;
+            origin->incarnation = p.incarnation;
+            origin->scope = scope;
+            origin->occurrence_dependency = 0;
+            return true;
+        }
+        if (p.parent_sum > c->place_count || !current.parent ||
+            current.parent_authority)
+            return false;
         const NLSemanticPlaceView parent = c->places[p.parent_sum - 1];
         const NLOccurrenceId id = parent.payload_occurrence;
         if (!nl_ordinary_copy_sum_type(c, parent.type) || !id ||
             id > c->occurrence_count ||
             (depth == 0 && id != ref.occurrence_dependency))
-            return 0;
+            return false;
         const NLSemanticOccurrenceView occurrence = c->occurrences[id - 1];
         if (!occurrence.live || occurrence.root != p.parent_sum ||
             occurrence.payload_place != place)
-            return 0;
+            return false;
         place = p.parent_sum;
+        scope = current.parent;
     }
-    return 0;
+    return false;
 }
 
 bool nl_sum_unknown_node_option(const NLSemanticContext *c,

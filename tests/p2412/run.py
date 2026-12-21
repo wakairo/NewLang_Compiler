@@ -26,6 +26,19 @@ def main(compiler, host, sanitizer, owned):
             assert not SUPPORT["success"](owned, helper)
             native(family + "-helper", helper)
 
+        helper_match = HERE / "borrowed-match-helper.nl"
+        assert not SUPPORT["success"](owned, helper_match, "borrowed-match")
+        for name in ("direct", "helper", "modes", "nested"):
+            program = "borrowed-match-" + name
+            native(program, HERE / (program + ".nl"))
+        for name, diagnostic in (
+            ("write-read-formal", "P3-TYPE-MISMATCH"),
+            ("scope", "SUM-PAYLOAD-SCOPE"),
+            ("conflict", "P6-OCCURRENCE-CONFLICT"),
+        ):
+            program = "borrowed-match-" + name
+            SUPPORT["reject"](compiler, HERE / (program + ".nl"), case(program), diagnostic)
+
         original = (HERE / "sum-helper.nl").read_text()
         array = (HERE / "array-helper.nl").read_text()
         sum_relay = original.replace("fn main() -> unit", """fn relay(input: ref<read,Signal>) -> Signal {
@@ -91,6 +104,13 @@ fn main() -> unit""").replace("loan_read(input) { |r| observe(r) }",
                                            "replace(element(array_span(output), usize(3))"),
              "SPAN-ELEMENT-BOUNDS"),
             ("live-payload", live_payload, "P6-OCCURRENCE-CONFLICT"),
+            ("borrowed-match-closed-actual", helper_match.read_text().replace(
+                "loan_read(a) { |r| observe(r) }", "observe(loan_read(a) { |r| r })"),
+             "P8-EXIT-DEPENDENCY"),
+            ("borrowed-match-read-actual", (HERE / "borrowed-match-modes.nl").read_text().replace(
+                "loan_write(first) { |w| revise(w, u8(53)) }",
+                "loan_read(first) { |w| revise(w, u8(53)) }"),
+             "P3-TYPE-MISMATCH"),
         ):
             source = Path(tmp) / (name + ".nl")
             source.write_text(program)

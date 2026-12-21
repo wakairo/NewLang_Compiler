@@ -747,6 +747,8 @@ static bool qualified_active(const Check *check)
 }
 
 static NLPlaceId array_child_root(const NLSemanticContext *, NLPlaceId);
+static NLPlaceId ordinary_sum_loan_root(const Check *, NLReferenceFacts,
+                                        NLAccessSyntax);
 
 static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                                    NLSourceSpan span, NLSourceSpan name)
@@ -1718,9 +1720,10 @@ static bool primitive(Check *check, NLCheckedNodeId call,
              (check->in_source_loan && array_child_root(c, place) &&
               nl_ordinary_copy_product_type(c, old.type)));
         const bool ordinary_payload =
-            kind != NL_CHECKED_SWAP && check->in_source_loan &&
-            old.parent_sum && nl_ordinary_copy_product_type(c, old.type) &&
-            nl_ordinary_sum_loan_root(c, c->values[first - 1].reference);
+            kind != NL_CHECKED_SWAP && old.parent_sum &&
+            nl_ordinary_copy_product_type(c, old.type) &&
+            ordinary_sum_loan_root(check, c->values[first - 1].reference,
+                                   NL_ACCESS_WRITE);
         const bool allocated_copy = allocated_copy_root(check, old);
         const bool ordinary_product = ordinary_product_place(c, old);
         if (!copy_child && !ordinary_payload && !allocated_copy &&
@@ -4319,6 +4322,23 @@ static bool aggregate_formal_loan(const Check *check, NLTypeId target,
     return false;
 }
 
+static NLPlaceId ordinary_sum_loan_root(const Check *check,
+                                        NLReferenceFacts ref,
+                                        NLAccessSyntax access)
+{
+    const NLSemanticContext *c = check->context;
+    NLReferenceFacts origin;
+    if (!nl_ordinary_sum_loan_origin(c, ref, &origin))
+        return 0;
+    const NLSemanticPlaceView root = c->places[origin.place - 1];
+    if (root.implicit_local && check->in_source_loan)
+        return origin.place;
+    return (root.implicit_local || check->definition) &&
+                   aggregate_formal_loan(check, root.type, access, origin)
+               ? origin.place
+               : 0;
+}
+
 static bool symbolic_scalar_writer(const Check *check, NLPlaceId place)
 {
     const NLSemanticContext *c = check->context;
@@ -4408,11 +4428,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
             return 0;
         }
     }
-    const bool sum_loan =
-        (check->in_source_loan && nl_ordinary_sum_loan_root(c, reference)) ||
-        (unplaced_independent_root(place) &&
-         nl_ordinary_copy_sum_type(c, place.type) &&
-         aggregate_formal_loan(check, place.type, type.access, reference));
+    const bool sum_loan = ordinary_sum_loan_root(check, reference, type.access);
     if (!array_root && !sum_loan && !allocated_copy && !ordinary_product &&
         !lexical_integer_root(c, place) &&
         !(unplaced_independent_root(place) &&
@@ -13972,7 +13988,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         mode.kind == NL_TYPE_REF && nl_ordinary_copy_sum_type(c, mode.target);
     NLPlaceId place = 0, borrowed_root = 0;
     if (borrowed) {
-        if (mode.is_exclusive || !check->in_source_loan) {
+        if (mode.is_exclusive) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "SUM-BORROWED-MATCH-PROFILE",
                  "borrowed Copy sum match requires an ordinary lexical loan");
@@ -13982,7 +13998,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             !reference_live(check, input, syntax->span))
             return 0;
         place = scrutinee.reference.place;
-        borrowed_root = nl_ordinary_sum_loan_root(c, scrutinee.reference);
+        borrowed_root =
+            ordinary_sum_loan_root(check, scrutinee.reference, mode.access);
         if (!borrowed_root) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "SUM-BORROWED-MATCH-PROFILE",
