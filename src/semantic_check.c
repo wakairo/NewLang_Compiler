@@ -8379,6 +8379,26 @@ static bool same_place_frame(NLSemanticPlaceView a, NLSemanticPlaceView b)
            a.placement.length == b.placement.length;
 }
 
+static bool same_region(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
+{
+    if (a->view.live != b->view.live || a->view.size != b->view.size ||
+        a->view.alignment != b->view.alignment ||
+        a->view.ordinary_read != b->view.ordinary_read ||
+        a->view.ordinary_write != b->view.ordinary_write ||
+        a->view.address_known != b->view.address_known ||
+        a->view.address != b->view.address || a->count != b->count)
+        return false;
+    for (size_t i = 0; i < a->count; ++i)
+        if (a->intervals[i].start != b->intervals[i].start ||
+            a->intervals[i].length != b->intervals[i].length ||
+            a->intervals[i].state.validity != b->intervals[i].state.validity ||
+            a->intervals[i].state.value_known !=
+                b->intervals[i].state.value_known ||
+            a->intervals[i].state.value != b->intervals[i].state.value)
+            return false;
+    return true;
+}
+
 static bool arm_frame_with_field(Check *check, const NLSemanticContext *before,
                                  const NLSemanticContext *after, NLPlaceId root,
                                  size_t persistent_places,
@@ -8397,21 +8417,9 @@ static bool arm_frame_with_field(Check *check, const NLSemanticContext *before,
     for (size_t i = 0; i < persistent_scopes; ++i)
         if (before->scopes[i].active != after->scopes[i].active)
             goto precision;
-    for (size_t i = 0; i < before->region_count; ++i) {
-        const NLRawRegionEntry *a = &before->regions[i],
-                               *b = &after->regions[i];
-        if (a->view.live != b->view.live || a->count != b->count)
+    for (size_t i = 0; i < before->region_count; ++i)
+        if (!same_region(&before->regions[i], &after->regions[i]))
             goto precision;
-        for (size_t j = 0; j < a->count; ++j)
-            if (a->intervals[j].start != b->intervals[j].start ||
-                a->intervals[j].length != b->intervals[j].length ||
-                a->intervals[j].state.validity !=
-                    b->intervals[j].state.validity ||
-                a->intervals[j].state.value_known !=
-                    b->intervals[j].state.value_known ||
-                a->intervals[j].state.value != b->intervals[j].state.value)
-                goto precision;
-    }
     for (size_t i = 0; i < persistent_places; ++i) {
         const NLSemanticPlaceView a = before->places[i], b = after->places[i];
         if ((aggregate &&
@@ -8666,7 +8674,12 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
                    nl_ordinary_copy_product_type(entry, before.type))
             : lexical_integer_root(entry, before) ||
                   symbolic_scalar_writer(check, place);
-    if (!before.live || !eligible || !unplaced_independent_root(before) ||
+    /* A typed object in a live grant is a root of its own as well. */
+    const bool granted = before.independent_root && before.governing_domain &&
+                         before.placement.region && !before.parent_sum &&
+                         nl_allocated_copy_type(entry, before.type);
+    if (!before.live ||
+        !(granted || (eligible && unplaced_independent_root(before))) ||
         !same_place_frame(before, after) ||
         after.current_value <= entry->value_count ||
         after.current_fact <= entry->last_value_fact ||
@@ -8695,6 +8708,35 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
     return changed;
 }
 
+static bool changed_copy_sum(const Check *check, const NLSemanticContext *edge,
+                             NLPlaceId place)
+{
+    const NLSemanticContext *entry = check->context;
+    const NLSemanticPlaceView before = entry->places[place - 1],
+                              after = edge->places[place - 1];
+    return (before.implicit_local ||
+            (check->definition && place <= check->function_place_floor)) &&
+           unplaced_independent_root(before) &&
+           same_place_frame(before, after) &&
+           after.current_value > entry->value_count &&
+           after.current_fact > entry->last_value_fact &&
+           nl_ordinary_sum_package(entry, before.type, before.current_value) &&
+           nl_ordinary_sum_package(edge, after.type, after.current_value);
+}
+
+/* A payload place of this edge can be newer than the entry world. Find the
+ * place that was already there and holds it. */
+static bool held_place(const NLSemanticContext *entry,
+                       const NLSemanticContext *edge, const bool *held,
+                       NLPlaceId place)
+{
+    while (place > entry->place_count) {
+        const NLSemanticPlaceView p = edge->places[place - 1];
+        place = p.parent_sum ? p.parent_sum : p.parent_aggregate;
+    }
+    return place && held[place - 1];
+}
+
 /* Compare a completed ordinary arm to its entry, allowing only independent
  * lexical Copy roots to have changed. Fixed validation relates all installed
  * packages to the actual places in this arm, including untouched siblings.
@@ -8704,41 +8746,75 @@ static bool ordinary_copy_arm_post(const Check *check,
                                    NLValueId input, bool *updates)
 {
     const NLSemanticContext *entry = check->context;
-    if (entry->domain_count || edge->domain_count || entry->region_count ||
-        edge->region_count ||
+    if (edge->domain_count < entry->domain_count ||
+        edge->region_count < entry->region_count ||
         edge->occurrence_count < entry->occurrence_count ||
         edge->place_count < entry->place_count ||
         edge->scope_count < entry->scope_count ||
-        edge->type_count < entry->type_count ||
         edge->value_count < entry->value_count ||
         edge->binding_count < entry->binding_count ||
-        !nl_copy_same_types(edge, entry) ||
+        !nl_copy_same_arm_types(edge, entry) ||
         nl_sem_validate(edge) != NL_CHECK_OK)
         return false;
+    for (size_t i = 0; i < edge->domain_count; ++i)
+        if (i < entry->domain_count
+                ? entry->domains[i].live != edge->domains[i].live ||
+                      entry->domains[i].value != edge->domains[i].value
+                : edge->domains[i].live)
+            return false;
+    for (size_t i = 0; i < edge->region_count; ++i)
+        if (i < entry->region_count
+                ? !same_region(&entry->regions[i], &edge->regions[i])
+                : edge->regions[i].view.live)
+            return false;
     enum IfPrefixValue values[NL_SEMANTIC_MAX_ENTRIES] = {IF_STABLE};
     bool consumed[NL_SEMANTIC_MAX_ENTRIES] = {false};
     if (input && !matched_package(entry, input, 0, 0, consumed, 0))
         return false;
+    /* A changed sum can hold another payload place in each world. It is one
+     * unit of change, joined at its own place with everything it holds. */
+    bool held[NL_SEMANTIC_MAX_ENTRIES] = {false};
+    for (size_t i = 0; i < entry->place_count; ++i) {
+        const NLSemanticPlaceView before = entry->places[i];
+        if (!before.live || before.parent_sum || before.parent_aggregate ||
+            !nl_ordinary_copy_sum_type(entry, before.type) ||
+            same_current_place(before, edge->places[i]))
+            continue;
+        if (!changed_copy_sum(check, edge, i + 1) ||
+            !matched_package(entry, before.current_value, 0, 0, consumed, 0))
+            return false;
+        updates[i] = true;
+        for (size_t j = 0; j < entry->place_count; ++j)
+            held[j] |= nl_fixed_contains(entry, i + 1, j + 1);
+    }
+    bool ended[NL_SEMANTIC_MAX_ENTRIES] = {false};
     for (size_t i = 0; i < entry->place_count; ++i) {
         const NLSemanticPlaceView before = entry->places[i],
                                   after = edge->places[i];
+        /* Nothing can still ask for the last value of an ended place. */
+        ended[i] = !before.live && !after.live;
+        if (held[i] || ended[i])
+            continue;
         if (!before.parent_aggregate && !same_current_place(before, after) &&
             !changed_copy_root(check, edge, i + 1, updates, values))
             return false;
     }
     for (size_t i = 0; i < entry->place_count; ++i) {
         const NLSemanticPlaceView before = entry->places[i];
+        if (held[i] || ended[i])
+            continue;
         if (!same_current_place(before, edge->places[i]) &&
             (!before.current_value ||
              values[before.current_value - 1] != IF_DISPLACED))
             return false;
     }
     for (size_t i = entry->place_count; i < edge->place_count; ++i)
-        if (edge->places[i].live)
+        if (edge->places[i].live && !held_place(entry, edge, held, i + 1))
             return false;
     for (size_t i = 0; i < edge->occurrence_count; ++i)
-        if (edge->occurrences[i].live !=
-            (i < entry->occurrence_count && entry->occurrences[i].live))
+        if (!held_place(entry, edge, held, edge->occurrences[i].root) &&
+            edge->occurrences[i].live !=
+                (i < entry->occurrence_count && entry->occurrences[i].live))
             return false;
     for (size_t i = 0; i < entry->scope_count; ++i)
         if (!same_scope(entry->scopes[i], edge->scopes[i]))
@@ -8752,6 +8828,9 @@ static bool ordinary_copy_arm_post(const Check *check,
             a.hidden != b.hidden || strcmp(a.name, b.name) ||
             a.view.availability != b.view.availability ||
             (a.view.value != b.view.value &&
+             !(a.view.place && ended[a.view.place - 1]) &&
+             !(a.view.place && held[a.view.place - 1] &&
+               b.view.value == edge->places[a.view.place - 1].current_value) &&
              (!a.view.place || !a.view.value ||
               values[a.view.value - 1] != IF_DISPLACED ||
               b.view.value != edge->places[a.view.place - 1].current_value)))
@@ -8761,7 +8840,9 @@ static bool ordinary_copy_arm_post(const Check *check,
         if (!edge->bindings[i].hidden)
             return false;
     for (size_t i = 0; i < entry->value_count; ++i) {
-        if (consumed[i])
+        if (consumed[i] ||
+            (entry->values[i].carrier == NL_CARRIER_ENDED &&
+             entry->types[entry->values[i].type - 1].view.is_discardable))
             continue;
         NLSemanticValueView expected = entry->values[i],
                             actual = edge->values[i];
@@ -8796,11 +8877,54 @@ static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
     return true;
 }
 
+/* While every edge keeps the occurrence of the entry, only its payload has
+ * changed. The refs that depend on that occurrence then stay current. */
+static bool join_copy_sum(Check *check, NLPlaceId place,
+                          const CopyIncoming *incoming, size_t count,
+                          NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLOccurrenceId kept = c->places[place - 1].payload_occurrence;
+    size_t same = 0;
+    while (kept && same < count &&
+           incoming[same].world->places[place - 1].payload_occurrence == kept)
+        ++same;
+    if (!kept || same != count) {
+        const NLValueId next = join_copy_packages(check, incoming, count, span);
+        return next && set_match_sum(check, place, next, span);
+    }
+    const NLPlaceId payload = c->occurrences[kept - 1].payload_place;
+    CopyIncoming members[NL_SEMANTIC_MAX_VARIANTS];
+    for (size_t i = 0; i < count; ++i)
+        members[i] = (CopyIncoming){
+            incoming[i].world,
+            incoming[i].world->places[payload - 1].current_value};
+    if (nl_ordinary_copy_sum_type(c, c->places[payload - 1].type))
+        return join_copy_sum(check, payload, members, count, span);
+    const NLValueId next = join_copy_packages(check, members, count, span);
+    if (!next ||
+        !host(check, nl_sem_fresh_fact(c, &c->places[payload - 1].current_fact),
+              span))
+        return false;
+    nl_sem_end_value(c, c->places[payload - 1].current_value);
+    c->places[payload - 1].current_value = next;
+    c->values[next - 1].carrier = NL_CARRIER_PLACE;
+    c->values[next - 1].owner_place = payload;
+    if (!host(check, nl_fixed_refresh_product(c, payload), span) ||
+        !host(check, nl_sum_payload_changed(c, payload), span))
+        return false;
+    refresh_sum_bindings(check, payload);
+    return true;
+}
+
 static bool join_copy_place(Check *check, NLPlaceId place,
                             const CopyIncoming *incoming, size_t count,
                             NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
+    if (!c->places[place - 1].parent_aggregate &&
+        nl_ordinary_copy_sum_type(c, c->places[place - 1].type))
+        return join_copy_sum(check, place, incoming, count, span);
     const NLPlaceId parent = c->places[place - 1].parent_aggregate;
     if (parent && !host(check, nl_fixed_change_dependencies(c, place, 0), span))
         return false;
@@ -8816,7 +8940,8 @@ static bool join_copy_place(Check *check, NLPlaceId place,
 }
 
 static bool join_copy_changes(Check *check,
-                              const NLSemanticContext *const post[2],
+                              const NLSemanticContext *const *post,
+                              size_t count,
                               const NLSemanticContext *selected_array_edge,
                               const bool *updates, NLSourceSpan span)
 {
@@ -8824,20 +8949,140 @@ static bool join_copy_changes(Check *check,
     for (size_t i = 0; i < c->place_count; ++i) {
         if (!updates[i])
             continue;
-        const NLSemanticContext *member_post[2] = {post[0], post[1]};
-        if (selected_array_edge && array_child_root(c, i + 1)) {
-            if (same_current_place(c->places[i],
-                                   selected_array_edge->places[i]))
-                continue;
-            member_post[0] = member_post[1] = selected_array_edge;
+        const bool selected = selected_array_edge && array_child_root(c, i + 1);
+        if (selected &&
+            same_current_place(c->places[i], selected_array_edge->places[i]))
+            continue;
+        CopyIncoming incoming[NL_SEMANTIC_MAX_VARIANTS];
+        for (size_t edge = 0; edge < count; ++edge) {
+            const NLSemanticContext *world =
+                selected ? selected_array_edge : post[edge];
+            incoming[edge] =
+                (CopyIncoming){world, world->places[i].current_value};
         }
-        const CopyIncoming incoming[] = {
-            {member_post[0], member_post[0]->places[i].current_value},
-            {member_post[1], member_post[1]->places[i].current_value}};
-        if (!join_copy_place(check, i + 1, incoming, 2, span))
+        if (!join_copy_place(check, i + 1, incoming, count, span))
             return false;
     }
     return true;
+}
+
+static void if_precision(Check *check, NLSourceSpan span)
+{
+    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "P13-JOIN-PRECISION",
+         "conditional package identity or correlated state is not "
+         "representable");
+}
+
+/* Every normal edge of an IF or a MATCH leaves the outer originals with one
+ * answer to who still owes them. The number of edges is no input. */
+static bool same_outer_availability(Check *check,
+                                    const NLSemanticContext *const *post,
+                                    size_t count, NLSourceSpan span)
+{
+    const NLSemanticContext *c = check->context;
+    for (size_t j = 0; j < c->binding_count; ++j)
+        for (size_t edge = 1;
+             edge < count &&
+             !c->types[c->bindings[j].view.type - 1].view.is_copy;
+             ++edge)
+            if (post[edge]->bindings[j].view.availability !=
+                post[0]->bindings[j].view.availability) {
+                fail(check, NL_CHECK_SEMANTIC_ERROR, span,
+                     "P6-AVAILABILITY-JOIN",
+                     "outer non-Copy availability differs between normal arms");
+                return false;
+            }
+    return true;
+}
+
+/* End in this world the outer originals that every normal edge has ended.
+ * The frame check of each edge then compares the whole prefix, so an end
+ * with any other effect cannot pass as this one. */
+static bool end_common_originals(Check *check,
+                                 const NLSemanticContext *const *post,
+                                 size_t count, NLValueId identity,
+                                 bool *changed, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    for (size_t j = 0; j < c->binding_count; ++j) {
+        const NLSemanticBindingView before = c->bindings[j].view;
+        if (c->types[before.type - 1].view.is_copy ||
+            before.availability != NL_AVAILABLE ||
+            post[0]->bindings[j].view.availability != NL_CONSUMED)
+            continue;
+        const NLCheckedNodeId consumed = binding_use(check, j + 1, span, span);
+        if (!consumed)
+            return false;
+        const NLValueId original = view(check, consumed)->results[0].value;
+        if (original != identity)
+            nl_sem_end_value(c, original);
+        *changed = true;
+    }
+    for (size_t i = 0; i < c->place_count; ++i) {
+        size_t ended = 0;
+        while (ended < count && !post[ended]->places[i].live)
+            ++ended;
+        if (!c->places[i].live || !c->places[i].independent_root ||
+            (c->places[i].implicit_local && !c->places[i].governing_domain) ||
+            ended != count)
+            continue;
+        const NLValueId original = c->places[i].current_value;
+        for (size_t j = 0; j < c->occurrence_count; ++j)
+            if (nl_fixed_contains(c, i + 1, c->occurrences[j].root))
+                c->occurrences[j].live = false;
+        for (size_t j = c->place_count; j-- > 0;)
+            if (j != i && nl_fixed_contains(c, i + 1, j + 1))
+                c->places[j] = post[0]->places[j];
+        c->places[i] = post[0]->places[i];
+        if (original)
+            nl_sem_end_value(c, original);
+        *changed = true;
+    }
+    for (size_t i = 0; i < c->domain_count; ++i) {
+        size_t ended = 0;
+        while (ended < count && !post[ended]->domains[i].live)
+            ++ended;
+        if (!c->domains[i].live || ended != count)
+            continue;
+        c->domains[i].live = false;
+        *changed = true;
+    }
+    for (size_t i = 0; i < c->region_count; ++i) {
+        size_t ended = 0;
+        while (ended < count && !post[ended]->regions[i].view.live)
+            ++ended;
+        NLRawRegionEntry *region = &c->regions[i];
+        if (!region->view.live || ended != count)
+            continue;
+        region->view.live = false;
+        c->raw_interval_count -= region->count;
+        free(region->intervals);
+        region->intervals = NULL;
+        region->count = 0;
+        *changed = true;
+    }
+    return true;
+}
+
+/* Compare each normal edge with this world and collect the outer Copy places
+ * that any of them changed. Returns the index of the first edge that does
+ * not fit, or their count. */
+static size_t normal_edge_frames(const Check *check,
+                                 const NLSemanticContext *const *post,
+                                 size_t count, NLValueId input, bool *updates,
+                                 NLPlaceId *first)
+{
+    const NLSemanticContext *c = check->context;
+    size_t edge = 0;
+    while (edge < count &&
+           (closed_copy_arm_frame(c, post[edge], input, NULL) ||
+            (check->in_function_body &&
+             ordinary_copy_arm_post(check, post[edge], input, updates))))
+        ++edge;
+    for (size_t i = c->place_count; i-- > 0;)
+        if (updates[i])
+            *first = i + 1;
+    return edge;
 }
 
 static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
@@ -8850,15 +9095,14 @@ static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
 
 static bool has_copy_field_update(const NLSemanticContext *entry,
                                   const NLSemanticContext *post,
-                                  size_t place_count, bool ordinary_only)
+                                  size_t place_count)
 {
     if (!post || post->place_count < place_count)
         return false;
     for (size_t i = 0; i < place_count; ++i) {
         const NLSemanticPlaceView place = entry->places[i];
         if (place.live && place.parent_aggregate &&
-            (!ordinary_only ||
-             ordinary_copy_parent(entry, place.parent_aggregate)) &&
+            ordinary_copy_parent(entry, place.parent_aggregate) &&
             !same_current_place(place, post->places[i]))
             return true;
     }
@@ -8875,7 +9119,7 @@ static bool return_updates_caller_field(const Check *check,
             has_copy_field_update(
                 check->context,
                 nl_control_state_context((NLControlState *)exit->state),
-                check->function_place_floor, true))
+                check->function_place_floor))
             return true;
     }
     return false;
@@ -8986,13 +9230,6 @@ static bool rebase_ref_result(Check *public_check, Check *branch,
 /* Finite IF joins reuse P6 frame/Copy widening and P7 complete ref facts.
  * Every branch is an owned hypothetical context. Public state is constructed
  * only from stable prefix identities or a proved sole continuation. */
-static void if_precision(Check *check, NLSourceSpan span)
-{
-    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "P13-JOIN-PRECISION",
-         "conditional package identity or correlated state is not "
-         "representable");
-}
-
 /* A Copy use gets a fresh package in each fork. Import only a complete ptr
  * value already issued in their common prefix, never an equal numeric value
  * ID from two hypothetical worlds. This is ordinary Copy of one existing
@@ -9318,9 +9555,6 @@ static NLCheckedNodeId same_live_tail_if(Check *check, NLCheckedNodeId id,
                                                                          : 0;
 }
 
-/* Rechecking a branch can establish a value in the parent ID space. Its
- * exits are already owned by the checked arms and must enter the function's
- * exit set only once. */
 static size_t allocation_sites(const Check *check)
 {
     return check->allocation_budget ? *check->allocation_budget
@@ -9339,6 +9573,9 @@ static NLCheckedNodeId replay_arm_body(Check *check, const NLSyntaxNode *syntax,
     return body;
 }
 
+/* Rechecking a branch can establish a value in the parent ID space. Its
+ * exits are already owned by the checked arms and must enter the function's
+ * exit set only once. */
 static NLCheckedNodeId
 replay_branch_state(Check *check, const NLSyntaxNode *syntax, size_t sites)
 {
@@ -9620,15 +9857,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
              "normal if arms require the same single result type");
         return 0;
     }
-    for (size_t j = 0; j < c->binding_count; ++j)
-        if (!c->types[c->bindings[j].view.type - 1].view.is_copy &&
-            post[0]->bindings[j].view.availability !=
-                post[1]->bindings[j].view.availability) {
-            fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
-                 "P6-AVAILABILITY-JOIN",
-                 "outer non-Copy availability differs between normal arms");
-            return 0;
-        }
+    if (!same_outer_availability(check, post, 2, syntax->span))
+        return 0;
     if (!returning && counts[0] == 1 &&
         c->types[types[0] - 1].live_tail_target &&
         results[0].value == results[1].value) {
@@ -9665,23 +9895,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     bool opaque = false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     bool ordinary = product;
-    const bool copy_frame_update =
-        !returning && !field_join_root && check->in_function_body &&
-        !check->allocated_slice &&
-        (product || nl_ordinary_copy_member_type(c, types[0])) &&
-        (has_copy_field_update(c, post[0], c->place_count, false) ||
-         has_copy_field_update(c, post[1], c->place_count, false));
-    if (copy_frame_update &&
-        ordinary_copy_arm_post(check, post[0], 0, updates) &&
-        ordinary_copy_arm_post(check, post[1], 0, updates)) {
-        ordinary = true;
-    } else if (product) {
-        if (!closed_copy_arm_frame(c, post[0], 0, NULL) ||
-            !closed_copy_arm_frame(c, post[1], 0, NULL)) {
-            if_precision(check, syntax->span);
-            return 0;
-        }
-    }
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
         if (pointer_prefix == 0) {
@@ -9727,6 +9940,20 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             return 0;
         }
     }
+    bool ended = false;
+    if (!end_common_originals(check, post, 2, identity, &ended, syntax->span))
+        return 0;
+    NLPlaceId updated = 0;
+    if (!returning && !field_join_root &&
+        (product || nl_ordinary_copy_member_type(c, types[0]))) {
+        const size_t frames =
+            normal_edge_frames(check, post, 2, 0, updates, &updated);
+        ordinary |= frames == 2 && updated;
+        if (product && frames != 2) {
+            if_precision(check, syntax->span);
+            return 0;
+        }
+    }
     for (size_t i = 0; i < 2; ++i) {
         if (ordinary) {
             if (counts[0] && (results[i].type != types[0] ||
@@ -9759,23 +9986,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                 c->scope_count, changed, syntax->span, field_join_root))
             return 0;
     }
-    for (size_t j = 0; j < c->binding_count; ++j) {
-        const NLSemanticBindingView before = c->bindings[j].view;
-        if (!c->types[before.type - 1].view.is_copy &&
-            before.availability == NL_AVAILABLE &&
-            post[0]->bindings[j].view.availability == NL_CONSUMED) {
-            if (nl_sum_authority(c, before.type)) {
-                if_precision(check, syntax->span);
-                return 0;
-            }
-            NLCheckedNodeId consumed =
-                binding_use(check, j + 1, syntax->span, syntax->span);
-            if (consumed == 0)
-                return 0;
-            if (view(check, consumed)->results[0].value != identity)
-                nl_sem_end_value(c, view(check, consumed)->results[0].value);
-        }
-    }
     for (size_t j = 0; j < c->place_count; ++j)
         if (changed[j] && !widen_place(check, j, syntax->span))
             return 0;
@@ -9784,15 +9994,14 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
      * hypothetical Change in a skipped write arm must not widen this Array. */
     NLSemanticValueView observed;
     const NLSemanticContext *selected_array_edge =
-        ordinary && copy_frame_update &&
-                nl_fixed_array_type(c, check->function_result) &&
+        ordinary && updated && nl_fixed_array_type(c, check->function_result) &&
                 nl_guard_scalar_value(c, cond.results[0].value, cond.type,
                                       &observed) &&
                 observed.scalar_known && observed.scalar_value <= 1 &&
                 retained_array_skip[observed.scalar_value ? 1 : 0]
             ? post[observed.scalar_value ? 0 : 1]
             : NULL;
-    if (ordinary && !join_copy_changes(check, post, selected_array_edge,
+    if (ordinary && !join_copy_changes(check, post, 2, selected_array_edge,
                                        updates, syntax->span))
         return 0;
     if (field_join_root) {
@@ -9946,8 +10155,6 @@ static bool check_function_return_effect(const Check *check,
 {
     const NLSemanticContext *c = check->context;
     if (!post || final.type != returned.type ||
-        c->region_count != post->region_count ||
-        c->domain_count != post->domain_count ||
         post->scope_count < check->function_scope_floor ||
         post->place_count < check->function_place_floor)
         return false;
@@ -9963,8 +10170,15 @@ static bool check_function_return_effect(const Check *check,
                post->values[returned.value - 1].dependencies !=
                    NL_DEPENDENCY_FREE))
         return false;
-    for (size_t j = 0; j < c->domain_count; ++j)
-        if (c->domains[j].live != post->domains[j].live)
+    /* One exit can pass allocations that the other never reached. What each
+     * of them opened alone has to be closed there. */
+    for (size_t j = 0; j < c->domain_count || j < post->domain_count; ++j)
+        if ((j < c->domain_count && c->domains[j].live) !=
+            (j < post->domain_count && post->domains[j].live))
+            return false;
+    for (size_t j = 0; j < c->region_count || j < post->region_count; ++j)
+        if ((j < c->region_count && c->regions[j].view.live) !=
+            (j < post->region_count && post->regions[j].view.live))
             return false;
     for (size_t j = 0; j < check->function_scope_floor; ++j)
         if (!same_scope(c->scopes[j], post->scopes[j]))
@@ -10045,51 +10259,17 @@ static bool branch_exit_evidence(Check *check,
         const NLValueFactId arm_facts = fact_prefix < arm->branch_fact_prefix
                                             ? fact_prefix
                                             : arm->branch_fact_prefix;
-        if (grant) {
-            /* Allocation sites already checked each actual Return's resource
-             * closure. Join its result with the function continuation only
-             * when the caller-visible prefix still agrees. */
-            if (final.type == 1)
-                continue;
-            for (size_t k = 0; k < nl_control_exits_count(arm->exits); ++k) {
-                const NLControlExitView *edge =
-                    nl_control_exit_view(arm->exits, k);
-                const NLSemanticContext *post =
-                    nl_control_state_context((NLControlState *)edge->state);
-                if (!post || post->scope_count < check->function_scope_floor ||
-                    post->place_count < check->function_place_floor) {
-                    if_precision(check, parent->span);
-                    return false;
-                }
-                for (size_t j = 0; j < check->function_scope_floor; ++j)
-                    if (!same_scope(c->scopes[j], post->scopes[j])) {
-                        if_precision(check, parent->span);
-                        return false;
-                    }
-                for (size_t j = 0; j < check->function_place_floor; ++j) {
-                    const NLSemanticPlaceView here = c->places[j];
-                    const NLSemanticPlaceView there = post->places[j];
-                    if (!same_place_frame(here, there) ||
-                        here.current_value != there.current_value ||
-                        here.current_fact != there.current_fact ||
-                        here.current_value > arm_prefix ||
-                        here.current_fact > arm_facts) {
-                        if_precision(check, parent->span);
-                        return false;
-                    }
-                }
-                *found = true;
-            }
-            continue;
-        }
-        if (!result->terminates || !result->returned.type ||
-            !nl_control_exits_only_return(arm->exits, check->function_target)) {
+        /* An allocation arm already holds every Return below it, each with its
+         * resources checked closed. Other arms are visited one by one. */
+        if (!grant && (!result->terminates || !result->returned.type ||
+                       !nl_control_exits_only_return(arm->exits,
+                                                     check->function_target))) {
             if (!branch_exit_evidence(check, arm, final, arm_prefix, arm_facts,
                                       found, changed, fields))
                 return false;
             continue;
         }
-        *found = true;
+        *found |= nl_control_exits_count(arm->exits) != 0;
         for (size_t k = 0; k < nl_control_exits_count(arm->exits); ++k) {
             const NLControlExitView *edge = nl_control_exit_view(arm->exits, k);
             const NLSemanticContext *post =
@@ -10188,7 +10368,7 @@ static bool join_if_function_exits(Check *check)
         }
         const NLSemanticContext *post[2] = {
             check->terminated && i == 0 ? edge : check->context, edge};
-        if (!join_copy_changes(check, post, NULL, fields, root.span))
+        if (!join_copy_changes(check, post, 2, NULL, fields, root.span))
             return false;
     }
     if (nl_ordinary_copy_product_type(check->context, final.type)) {
@@ -12607,8 +12787,7 @@ static bool matched_package(const NLSemanticContext *c, NLValueId id,
 
 static bool fixed_arm_frame(const NLSemanticContext *before,
                             const NLSemanticContext *after, NLValueId input,
-                            const NLCheckedField *change,
-                            NLPlaceId borrowed_root)
+                            const NLCheckedField *change)
 {
     if (before->domain_count != after->domain_count ||
         before->region_count != after->region_count)
@@ -12668,26 +12847,9 @@ static bool fixed_arm_frame(const NLSemanticContext *before,
         if (before->domains[i].live != after->domains[i].live ||
             before->domains[i].value != after->domains[i].value)
             return false;
-    for (size_t i = 0; i < before->region_count; ++i) {
-        const NLRawRegionEntry *a = &before->regions[i],
-                               *b = &after->regions[i];
-        if (a->view.live != b->view.live || a->view.size != b->view.size ||
-            a->view.alignment != b->view.alignment ||
-            a->view.ordinary_read != b->view.ordinary_read ||
-            a->view.ordinary_write != b->view.ordinary_write ||
-            a->view.address_known != b->view.address_known ||
-            a->view.address != b->view.address || a->count != b->count)
+    for (size_t i = 0; i < before->region_count; ++i)
+        if (!same_region(&before->regions[i], &after->regions[i]))
             return false;
-        for (size_t j = 0; j < a->count; ++j)
-            if (a->intervals[j].start != b->intervals[j].start ||
-                a->intervals[j].length != b->intervals[j].length ||
-                a->intervals[j].state.validity !=
-                    b->intervals[j].state.validity ||
-                a->intervals[j].state.value_known !=
-                    b->intervals[j].state.value_known ||
-                a->intervals[j].state.value != b->intervals[j].state.value)
-                return false;
-    }
     for (size_t i = 0; i < before->binding_count; ++i) {
         NLSemanticBindingView a = before->bindings[i].view;
         const NLSemanticBindingView b = after->bindings[i].view;
@@ -12696,16 +12858,12 @@ static bool fixed_arm_frame(const NLSemanticContext *before,
                 return false;
             a.value = new_root;
         }
-        if (borrowed_root && nl_fixed_contains(before, borrowed_root, a.place))
-            a.value = b.value;
         if (a.availability != b.availability || a.type != b.type ||
             a.value != b.value || a.place != b.place ||
             before->bindings[i].hidden != after->bindings[i].hidden)
             return false;
     }
     for (size_t i = 0; i < before->place_count; ++i) {
-        if (borrowed_root && nl_fixed_contains(before, borrowed_root, i + 1))
-            continue;
         NLSemanticPlaceView a = before->places[i];
         const NLSemanticPlaceView b = after->places[i];
         if (change && i + 1 == change->parent) {
@@ -12726,8 +12884,6 @@ static bool fixed_arm_frame(const NLSemanticContext *before,
     for (size_t i = 0; i < before->occurrence_count; ++i) {
         const NLSemanticOccurrenceView a = before->occurrences[i],
                                        b = after->occurrences[i];
-        if (borrowed_root && nl_fixed_contains(before, borrowed_root, a.root))
-            continue;
         if (a.live != b.live || a.root != b.root ||
             a.payload_place != b.payload_place || a.variant != b.variant)
             return false;
@@ -12736,11 +12892,6 @@ static bool fixed_arm_frame(const NLSemanticContext *before,
     /* Only the matched temporary and the members it owns can leave the frame.
      */
     if (input && !matched_package(before, input, 0, 0, consumed, 0))
-        return false;
-    if (borrowed_root &&
-        !matched_package(before,
-                         before->places[borrowed_root - 1].current_value, 0, 0,
-                         consumed, 0))
         return false;
     for (size_t i = 0; i < before->value_count; ++i) {
         if (consumed[i])
@@ -12770,7 +12921,7 @@ static bool unit_arm_frame(const NLSemanticContext *before,
            (!result->result_count ||
             (value && value <= after->value_count &&
              after->values[value - 1].dependencies == NL_DEPENDENCY_FREE)) &&
-           fixed_arm_frame(before, after, input, change, 0);
+           fixed_arm_frame(before, after, input, change);
 }
 
 bool nl_node_unit_arm_frame(const NLSemanticContext *before,
@@ -12842,11 +12993,9 @@ static bool normal_control_result(const NLSemanticContext *c,
            normal_scalar_result(c, result, NL_TYPE_BOOL);
 }
 
-static bool complete_copy_arm_frame(const NLSemanticContext *before,
-                                    const NLSemanticContext *after,
-                                    NLValueId input,
-                                    const NLCheckedField *change,
-                                    NLPlaceId borrowed_root)
+static bool closed_copy_arm_frame(const NLSemanticContext *before,
+                                  const NLSemanticContext *after,
+                                  NLValueId input, const NLCheckedField *change)
 {
     if (after->place_count < before->place_count ||
         after->scope_count < before->scope_count ||
@@ -12856,8 +13005,7 @@ static bool complete_copy_arm_frame(const NLSemanticContext *before,
         nl_sem_validate(after) != NL_CHECK_OK)
         return false;
     for (size_t i = before->place_count; i < after->place_count; ++i)
-        if (after->places[i].live &&
-            (!borrowed_root || !nl_fixed_contains(after, borrowed_root, i + 1)))
+        if (after->places[i].live)
             return false;
     for (size_t i = before->scope_count; i < after->scope_count; ++i)
         if (after->scopes[i].active)
@@ -12866,14 +13014,7 @@ static bool complete_copy_arm_frame(const NLSemanticContext *before,
         if (after->values[i].carrier != NL_CARRIER_ENDED &&
             !after->types[after->values[i].type - 1].view.is_discardable)
             return false;
-    return fixed_arm_frame(before, after, input, change, borrowed_root);
-}
-
-static bool closed_copy_arm_frame(const NLSemanticContext *before,
-                                  const NLSemanticContext *after,
-                                  NLValueId input, const NLCheckedField *change)
-{
-    return complete_copy_arm_frame(before, after, input, change, 0);
+    return fixed_arm_frame(before, after, input, change);
 }
 
 static bool scalar_copy_arm_frame(const NLSemanticContext *before,
@@ -13513,6 +13654,9 @@ static bool allocated_copy_returns(Check *check, Check *branch, bool captured,
     nl_semantic_destroy(closed);
     if (!host(branch, cloned, span))
         return false;
+    /* Each Return left the enclosing borrowed arms before its state was
+     * captured. The goal leaves them in the same way. */
+    leave_borrowed_arms(&goal, NULL);
     bool valid =
         end_bindings(&goal, branch->function_binding_floor, span) &&
         host(&goal,
@@ -13520,6 +13664,9 @@ static bool allocated_copy_returns(Check *check, Check *branch, bool captured,
                                   branch->function_place_floor),
              span);
     const NLCheckedNodeView unit = {.type = 1};
+    /* The function's own exit join decides what the caller learns from a
+     * changed Copy place. */
+    bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     for (size_t i = 0;
          valid && i < nl_control_exits_count(branch->artifact->exits); ++i) {
         const NLControlExitView *edge =
@@ -13531,7 +13678,8 @@ static bool allocated_copy_returns(Check *check, Check *branch, bool captured,
                                           .results = {edge->values[0]}};
         valid = edge->count == 1 && result.type == branch->function_result &&
                 normal_match_value(post, &result) &&
-                allocated_retained_post_matches(goal.context, post, &unit) &&
+                (allocated_retained_post_matches(goal.context, post, &unit) ||
+                 ordinary_copy_arm_post(&goal, post, 0, updates)) &&
                 host(branch, nl_raw_validate(post), span);
     }
     nl_semantic_destroy(goal.context);
@@ -13608,6 +13756,88 @@ failure:
     return 0;
 }
 
+typedef struct {
+    NLTypeId type; /* of every normal arm's result */
+    size_t actual; /* arm of a known tag, or no arm index */
+    NLValueId input;
+    bool borrowed;
+    const char *precision;
+} NormalMatch;
+
+/* Continue after several completing arms with the rule of an IF: the same
+ * originals ended on each edge, and one joined value for each Copy place that
+ * any of them changed. */
+static bool join_normal_arms(Check *check, NLCheckedNodeId id,
+                             const NormalMatch *match, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLSemanticContext *post[NL_SEMANTIC_MAX_VARIANTS];
+    NLCheckedResult result[NL_SEMANTIC_MAX_VARIANTS];
+    size_t arm[NL_SEMANTIC_MAX_VARIANTS], edges = 0, actual = SIZE_MAX;
+    for (size_t i = 0; i < view(check, id)->item_count; ++i) {
+        const NLCheckedFragment *body =
+            nl_checked_match_arm(check->artifact, id, i);
+        const NLCheckedNodeView *root = nl_checked_node_view(body, body->root);
+        if (root->terminates)
+            continue;
+        if (i == match->actual)
+            actual = edges;
+        arm[edges] = i;
+        post[edges] = body->context;
+        result[edges++] = root->results[0];
+    }
+    bool changed = false, updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
+    if (!same_outer_availability(check, post, edges, span) ||
+        !end_common_originals(check, post, edges, 0, &changed, span))
+        return false;
+    const NLValueId input = match->borrowed ? 0 : match->input;
+    NLPlaceId target = 0;
+    const size_t frames =
+        normal_edge_frames(check, post, edges, input, updates, &target);
+    if (frames != edges) {
+        const NLCheckedFragment *body =
+            nl_checked_match_arm(check->artifact, id, arm[frames]);
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+             nl_checked_node_view(body, body->root)->span, match->precision,
+             "normal arm changes more than its outer Copy places");
+        return false;
+    }
+    const size_t normal = edges;
+    /* A known normal tag chooses one edge. The others were still checked. */
+    if (actual != SIZE_MAX) {
+        post[0] = post[actual];
+        result[0] = result[actual];
+        edges = 1;
+    }
+    changed |= target != 0;
+    if (!join_copy_changes(check, post, edges, NULL, updates, span))
+        return false;
+    CopyIncoming incoming[NL_SEMANTIC_MAX_VARIANTS];
+    NLValueId joined = 0;
+    if (match->type != nl_semantic_unit_type(c)) {
+        for (size_t i = 0; i < edges; ++i)
+            incoming[i] = (CopyIncoming){post[i], result[i].value};
+        joined = changed || match->borrowed
+                     ? join_copy_packages(check, incoming, edges, span)
+                     : unknown_product_member(check, match->type, span, 0);
+        if (!joined)
+            return false;
+    }
+    if (match->input)
+        end_temporary(check, match->input);
+    NLCheckedNodeView *node = view(check, id);
+    node->normal_arms = normal;
+    node->normal_frame_unchanged = !changed;
+    node->type = match->type;
+    node->result_count = joined != 0;
+    node->results[0] = (NLCheckedResult){joined ? match->type : 0, joined};
+    return !changed || match->borrowed ||
+           host(check,
+                nl_h_custody_record_copy_match_join(check->artifact, id, c,
+                                                    target),
+                span);
+}
+
 static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
 {
     const NLSyntaxView *trial =
@@ -13648,8 +13878,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     if (!host(check, registry, trial->span))
         return 0;
     NLSemanticContext *c = check->context;
-    const bool ordinary_capture =
-        check->allocated_slice && !certified && nl_allocated_copy_type(c, h);
+    /* The arms of a Copy grant join by the rule of any other choice. */
+    const bool ordinary = !certified && nl_allocated_copy_type(c, h);
     const NLSyntaxView *arms[2] = {0};
     for (const NLSyntaxNode *n = syntax->data.match.arms; n != NULL;
          n = nl_syntax_next_argument(n)) {
@@ -13716,7 +13946,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             closed_prefix = (NLSemanticContext *)closure->view.closed_post;
             certificate.captured_frame_closed = true;
         }
-    } else if (check->allocated_slice && !ordinary_capture) {
+    } else if (check->allocated_slice && !ordinary) {
         const NLCheckStatus s = allocated_closed_goal(
             check, h, trial->span, &closed_prefix, &certificate, &raw_capture);
         if (s != NL_CHECK_OK) {
@@ -13731,7 +13961,6 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     }
     NLTypeId normal_type = 0;
     size_t normal = 0;
-    bool retains_prefix = false;
     bool has_copy_return = false;
     NLCheckedField current = {0};
     for (size_t i = 0; i < 2; ++i) {
@@ -13796,10 +14025,9 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             goto failure;
         NLCheckedNodeView result = *view(&branch, body);
         const bool copy_return =
-            !certified && branch.copy_grant && branch.function_result != 1 &&
-            nl_control_exits_count(branch.artifact->exits) != 0;
+            ordinary && nl_control_exits_count(branch.artifact->exits) != 0;
         if (copy_return &&
-            !allocated_copy_returns(check, &branch, ordinary_capture,
+            !allocated_copy_returns(check, &branch, check->allocated_slice,
                                     arms[i]->span)) {
             if (branch.status == NL_CHECK_OK)
                 fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, arms[i]->span,
@@ -13811,56 +14039,33 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         has_copy_return |= copy_return;
         const bool copy_result =
             !certified && !branch.terminated && result.type != 1 &&
-            (branch.copy_grant
-                 ? normal_match_value(branch.context, &result)
-                 : normal_control_result(branch.context, &result));
+            (ordinary ? normal_match_value(branch.context, &result)
+                      : normal_control_result(branch.context, &result));
         /* Verify the exact resource frame independently of the loose Copy
          * result. No arm-local value ID is installed in the parent world. */
         const NLCheckedNodeView unit = {.type = 1};
         const NLCheckedNodeView *frame_result = copy_result ? &unit : &result;
-        const bool retained_arm =
-            ordinary_capture && (!normal || retains_prefix) &&
-            !branch.terminated &&
-            allocated_retained_post_matches(c, branch.context, frame_result);
-        if (retained_arm) {
-            if (!host(&branch, nl_raw_validate(branch.context), arms[i]->span))
-                goto failure;
-            retains_prefix = true;
-        } else if (ordinary_capture && !normal && !closed_prefix &&
-                   (!branch.terminated || (!copy_return && i == 0))) {
-            /* The new Return proof has a separate goal. Preserve the
-             * previous closed comparison for the legacy unit edge. */
-            const NLCheckStatus s =
-                allocated_closed_goal(check, 0, trial->span, &closed_prefix,
-                                      &certificate, &raw_capture);
-            if (s != NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
-                !host(&branch, s, arms[i]->span))
-                goto failure;
-        }
-        const NLSemanticContext *expected =
-            closed_prefix && !retains_prefix ? closed_prefix : c;
-        const bool closure_goal =
-            !retains_prefix && (!ordinary_capture || closed_prefix != NULL);
+        if (ordinary && !branch.terminated &&
+            !host(&branch, nl_raw_validate(branch.context), arms[i]->span))
+            goto failure;
+        const NLSemanticContext *expected = closed_prefix ? closed_prefix : c;
         const bool unit_frame =
-            retains_prefix
-                ? retained_arm
-                : closure_goal && nl_allocated_post_matches(
-                                      expected, branch.context, &result);
+            ordinary
+                ? result.type == 1
+                : nl_allocated_post_matches(expected, branch.context, &result);
         const bool value_arm =
             copy_result &&
-            (retains_prefix
-                 ? retained_arm
-                 : closure_goal && allocated_retained_post_matches(
-                                       expected, branch.context, frame_result));
+            (ordinary || allocated_retained_post_matches(
+                             expected, branch.context, frame_result));
         const bool terminal =
             branch.terminated &&
-            (copy_return || (closure_goal && i == 0 && !certified &&
+            (copy_return || (!ordinary && i == 0 && !certified &&
                              allocated_unit_return(&branch, expected, body)));
         if (branch.status != NL_CHECK_OK)
             goto failure;
         bool current_arm = false, caller_sealed = false;
         NLCheckedField delta = {0};
-        if (closure_goal && !terminal && !branch.terminated && !certified &&
+        if (!ordinary && !terminal && !branch.terminated && !certified &&
             i == 1 && normal == 1 && result.type == 1 &&
             result.result_count <= 1 && (!normal_type || normal_type == 1) &&
             !unit_frame &&
@@ -13896,7 +14101,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             (!terminal && ((normal_type && normal_type != result.type) ||
                            (!current_arm && !value_arm && !unit_frame)))) {
             fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, arms[i]->span,
-                 closed_prefix != NULL || ordinary_capture
+                 closed_prefix != NULL || (ordinary && check->allocated_slice)
                      ? "ALLOCATED-CAPTURED-JOIN-PRECISION"
                      : "ALLOCATED-CLOSED-WORLD-PRECISION",
                  "each allocation world must close its own responsibilities "
@@ -13908,20 +14113,18 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             ++normal;
         }
         if (!branch.artifact->root)
-            branch.artifact->root =
-                add(&branch, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH_ARM,
-                                                 .span = arms[i]->span,
-                                                 .variant = i + 1,
-                                                 .symbol = binder,
-                                                 .initializer = event,
-                                                 .tail = body,
-                                                 .type = terminal ? 0 : 1,
-                                                 .terminates = terminal,
-                                                 .returned = branch.returned,
-                                                 .normal_frame_unchanged =
-                                                     !terminal &&
-                                                     (retains_prefix ||
-                                                      closed_prefix == NULL)});
+            branch.artifact->root = add(
+                &branch, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH_ARM,
+                                             .span = arms[i]->span,
+                                             .variant = i + 1,
+                                             .symbol = binder,
+                                             .initializer = event,
+                                             .tail = body,
+                                             .type = terminal ? 0 : 1,
+                                             .terminates = terminal,
+                                             .returned = branch.returned,
+                                             .normal_frame_unchanged =
+                                                 !terminal && !closed_prefix});
         if (value_arm && branch.artifact->root) {
             NLCheckedNodeView *arm = view(&branch, branch.artifact->root);
             arm->type = result.type;
@@ -13965,21 +14168,28 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             nl_semantic_destroy(closed_prefix);
         return 0;
     }
-    if (retains_prefix) {
-        /* Exact agreement allows the parent to continue in its own world.
-         * Both checked arm graphs keep their private suffixes. */
-        nl_semantic_destroy(closed_prefix);
-        closed_prefix = NULL;
-        certificate = (NLCheckedNodeView){0};
-    }
     if (!normal && has_copy_return) {
-        nl_semantic_destroy(closed_prefix);
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
         view(check, id)->terminates = true;
         nl_h_origin_finish_site(check->artifact, id);
         if (!check->definition && check->result_world)
             retain_entry_world(check, check->result_world);
+        return id;
+    }
+    if (ordinary) {
+        const NormalMatch match = {
+            .type = normal_type,
+            .actual = SIZE_MAX,
+            .precision = check->allocated_slice
+                             ? "ALLOCATED-CAPTURED-JOIN-PRECISION"
+                             : "ALLOCATED-CLOSED-WORLD-PRECISION"};
+        if (!join_normal_arms(check, id, &match, syntax->span))
+            return 0;
+        if (check->result_world &&
+            (!check->definition || !view(check, id)->normal_frame_unchanged))
+            retain_entry_world(check, check->result_world);
+        nl_h_origin_finish_site(check->artifact, id);
         return id;
     }
     if (current.present) {
@@ -14053,9 +14263,6 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     }
     /* The invocation shares its caller's world. Seal the final world at
      * entry, after the caller has consumed the result and closed its locals. */
-    if (!check->definition && check->result_world &&
-        nl_allocated_copy_type(c, h) && view(check, id)->normal_frame_unchanged)
-        retain_entry_world(check, check->result_world);
     nl_h_origin_finish_site(check->artifact, id);
     return id;
 }
@@ -14226,8 +14433,9 @@ static bool ordinary_loop_match_arm(const Check *arm)
         return false;
     for (size_t i = 0; i < count; ++i) {
         const NLControlExitView *exit = nl_control_exit_view(exits, i);
-        if ((exit->kind != NL_EXIT_BREAK && exit->kind != NL_EXIT_CONTINUE) ||
-            !nl_control_target_same(exit->target, arm->loop->target))
+        if (!nl_control_target_same(exit->target, exit->kind == NL_EXIT_RETURN
+                                                      ? arm->function_target
+                                                      : arm->loop->target))
             return false;
     }
     return !arm->terminated || count != 0;
@@ -14545,10 +14753,6 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         check->artifact->packet_post->values[input - 1].sum_payload = 0;
         view(check, id)->packet_fork.post_world = check->artifact->packet_post;
     }
-    bool borrowed_changed = false, normal_copy_change = false;
-    bool common_change = true;
-    NLPlaceId common_target = 0;
-    NLSourceSpan changed_arm = {0};
     size_t sites[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t i = 0; i < count; ++i) {
         if (variants[i] == value.variant)
@@ -14627,8 +14831,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             if (!branch.terminated &&
                 !close_borrowed_arm(&branch, child, a->span))
                 goto failure;
-            borrowed_changed |=
-                leave_borrowed_arm(&branch, &selected) && !branch.terminated;
+            (void)leave_borrowed_arm(&branch, &selected);
         }
         if (!branch.terminated) {
             ++normal;
@@ -14636,38 +14839,11 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         }
         const NLCheckedNodeView result = *view(&branch, body);
         if (result_match && !branch.terminated) {
-            NLPlaceId target = 0;
-            bool frame = complete_copy_arm_frame(
-                c, branch.context, borrowed ? 0 : input, NULL, borrowed_root);
-            if (!frame && check->in_function_body && !check->allocated_slice &&
-                !check->loop) {
-                bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-                frame = ordinary_copy_arm_post(check, branch.context,
-                                               borrowed ? 0 : input, updates);
-                if (frame) {
-                    normal_copy_change = true;
-                    changed_arm = a->span;
-                    for (size_t j = 0; j < c->place_count; ++j) {
-                        if (!updates[j])
-                            continue;
-                        if (target) {
-                            target = 0;
-                            break;
-                        }
-                        target = j + 1;
-                    }
-                }
-            }
-            common_change &=
-                target && (!common_target || target == common_target);
-            if (!common_target)
-                common_target = target;
-            if ((normal_type && normal_type != result.type) || !frame ||
+            if ((normal_type && normal_type != result.type) ||
                 !normal_match_value(branch.context, &result)) {
                 fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
                      "RESULT-MATCH-CONTINUATION",
-                     "normal sum arm requires a Copy result and a closed "
-                     "caller frame outside its borrowed sum");
+                     "normal sum arms require the same Copy result type");
                 goto failure;
             }
         }
@@ -14783,59 +14959,45 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->terminates = true;
         return id;
     }
-    /* A known normal tag, or the only arm that completes, decides the
-     * continuation. Its replay keeps that arm's exact state. */
+    if (result_match && normal > 1) {
+        const NormalMatch match = {.type = normal_type,
+                                   .actual =
+                                       value.variant ? actual_index : count,
+                                   .input = input,
+                                   .borrowed = borrowed,
+                                   .precision = "RESULT-MATCH-CONTINUATION"};
+        if (!join_normal_arms(check, id, &match, syntax->span) ||
+            (capture_read_match && normal_type == 1 &&
+             !host(check, nl_captured_read_end(check->artifact, id, c),
+                   syntax->span)))
+            return 0;
+        if (check->result_world) {
+            if (!view(check, id)->normal_frame_unchanged)
+                retain_entry_world(check, check->result_world);
+            else if (normal_type == nl_semantic_core_type(c, NL_TYPE_BOOL))
+                *check->result_world = true;
+        }
+        return id;
+    }
+    /* The only arm that completes decides the continuation. Its replay
+     * keeps that arm's exact state. */
     if (borrowed) {
-        const NLCheckedFragment *actual =
-            value.variant
-                ? nl_checked_match_arm(check->artifact, id, actual_index)
-                : NULL;
-        const bool actual_normal =
-            actual && !nl_checked_node_view(actual, actual->root)->terminates;
-        if (actual_normal || normal == 1 || !normal_copy_change) {
-            NLValueId result = 0;
-            if (actual_normal || normal == 1) {
-                const size_t index =
-                    actual_normal ? actual_index : normal_index;
-                if (!replay_borrowed_arm(
-                        check, nl_syntax_node_view(arms[index]), input,
-                        variants[index], borrowed_root, sites[index], &result))
-                    return 0;
-            } else {
-                if (borrowed_changed) {
-                    const NLValueId next =
-                        new_value(check, (NLSemanticValueView){.type = type},
-                                  syntax->span);
-                    if (!next ||
-                        !set_match_sum(check, place, next, syntax->span))
-                        return 0;
-                }
-                if (normal_type != nl_semantic_unit_type(c)) {
-                    result = unknown_product_member(check, normal_type,
-                                                    syntax->span, 0);
-                    if (!result)
-                        return 0;
-                }
-            }
-            end_temporary(check, input);
-            view(check, id)->normal_arms = normal;
-            view(check, id)->type = normal_type;
-            view(check, id)->result_count = result != 0;
+        NLValueId result = 0;
+        if (!replay_borrowed_arm(check, nl_syntax_node_view(arms[normal_index]),
+                                 input, variants[normal_index], borrowed_root,
+                                 sites[normal_index], &result))
+            return 0;
+        end_temporary(check, input);
+        view(check, id)->normal_arms = normal;
+        view(check, id)->type = normal_type;
+        view(check, id)->result_count = result != 0;
+        if (result)
             view(check, id)->results[0] =
                 (NLCheckedResult){normal_type, result};
-            view(check, id)->normal_frame_unchanged =
-                !normal_copy_change && !borrowed_changed;
-            if (normal_copy_change && check->result_world)
-                retain_entry_world(check, check->result_world);
-            return id;
-        }
-        if (borrowed_changed) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, changed_arm,
-                 "RESULT-MATCH-CONTINUATION",
-                 "borrowed sum and another Copy place both change across "
-                 "several normal arms");
-            return 0;
-        }
+        view(check, id)->normal_frame_unchanged = false;
+        if (check->result_world)
+            retain_entry_world(check, check->result_world);
+        return id;
     }
     if (check->loop != NULL && normal == 0) {
         check->terminated = true;
@@ -14843,71 +15005,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->terminates = true;
         return id;
     }
-    if (normal_copy_change && normal > 1) {
-        /* A scalar write formal starts at a symbolic root. The same arm
-         * proof uses the actual scalar root or fixed child at each call. */
-        if (!common_change) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, changed_arm,
-                 "RESULT-MATCH-CONTINUATION",
-                 "normal sum arms must update the same single Copy place "
-                 "to prove a common post-state");
-            return 0;
-        }
-        const NLCheckedFragment *actual =
-            nl_checked_match_arm(check->artifact, id, actual_index);
-        const bool selected_normal =
-            value.variant &&
-            !nl_checked_node_view(actual, actual->root)->terminates;
-        CopyIncoming incoming[NL_SEMANTIC_MAX_VARIANTS];
-        NLValueId results[NL_SEMANTIC_MAX_VARIANTS];
-        size_t edges = 0;
-        /* A known normal tag chooses one pair. A Return has its own exit
-         * world; the static continuation uses only completing arms. */
-        for (size_t i = 0; i < count; ++i) {
-            const NLCheckedFragment *arm =
-                nl_checked_match_arm(check->artifact, id, i);
-            const NLCheckedNodeView *root =
-                nl_checked_node_view(arm, arm->root);
-            if (root->terminates || (selected_normal && i != actual_index))
-                continue;
-            const NLSemanticContext *world = arm->context;
-            incoming[edges] = (CopyIncoming){
-                world, world->places[common_target - 1].current_value};
-            results[edges++] = root->results[0].value;
-        }
-        if (!join_copy_place(check, common_target, incoming, edges,
-                             syntax->span))
-            return 0;
-        NLValueId joined = 0;
-        if (normal_type != nl_semantic_unit_type(c)) {
-            for (size_t i = 0; i < edges; ++i)
-                incoming[i].value = results[i];
-            joined = join_copy_packages(check, incoming, edges, syntax->span);
-            if (!joined)
-                return 0;
-        }
-        end_temporary(check, input);
-        NLCheckedNodeView *match = view(check, id);
-        match->normal_arms = normal;
-        match->type = normal_type;
-        if (joined) {
-            match->result_count = 1;
-            match->results[0] = (NLCheckedResult){normal_type, joined};
-        }
-        if (check->result_world)
-            retain_entry_world(check, check->result_world);
-        return host(check,
-                    nl_h_custody_record_copy_match_join(check->artifact, id, c,
-                                                        common_target),
-                    syntax->span)
-                   ? id
-                   : 0;
-    }
     if (normal > 1 && !array_update) {
-        if (result_match) {
-            node_unit_join = normal_type == 1;
-            scalar_copy_join = normal_type != 1;
-        }
         if (packet_join && custody_symbol != 0) {
             check->custody_pending = id;
             check->artifact->custody_join = id;
@@ -15015,8 +15113,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     view(check, id)->returned = chosen.returned;
     view(check, id)->tail = body;
     if (result_match && !chosen.terminated) {
-        view(check, id)->normal_frame_unchanged = !normal_copy_change;
-        if (normal_copy_change && check->result_world)
+        view(check, id)->normal_frame_unchanged = false;
+        if (check->result_world)
             retain_entry_world(check, check->result_world);
     }
     if (!chosen.terminated) {

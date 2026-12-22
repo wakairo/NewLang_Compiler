@@ -1692,8 +1692,23 @@ static bool same_body_view(const NLCopyBodyView *a, const NLCopyBodyView *b)
            a->result.type == b->result.type &&
            a->result.value == b->result.value && a->live_exit == b->live_exit;
 }
-bool nl_copy_same_types(const NLSemanticContext *c,
-                        const NLSemanticContext *reference)
+static bool same_type_view(const NLSemanticTypeView *a,
+                           const NLSemanticTypeView *b, bool learned_core)
+{
+    return a->kind == b->kind && a->is_copy == b->is_copy &&
+           a->is_discardable == b->is_discardable && a->target == b->target &&
+           a->access == b->access && a->is_exclusive == b->is_exclusive &&
+           a->variant_count == b->variant_count &&
+           a->field_count == b->field_count &&
+           a->element_count == b->element_count &&
+           ((a->layout_known == b->layout_known && a->size == b->size &&
+             a->alignment == b->alignment) ||
+            (learned_core && a->kind != NL_TYPE_NOMINAL &&
+             a->layout_known != b->layout_known));
+}
+
+static bool same_types(const NLSemanticContext *c,
+                       const NLSemanticContext *reference, bool learned_core)
 {
     if (!c || !reference)
         return false;
@@ -1702,7 +1717,7 @@ bool nl_copy_same_types(const NLSemanticContext *c,
                                                     : c->type_count);
          ++i) {
         const NLTypeEntry *a = &c->types[i], *b = &reference->types[i];
-        if (memcmp(&a->view, &b->view, sizeof(a->view)) ||
+        if (!same_type_view(&a->view, &b->view, learned_core) ||
             memcmp(a->field_types, b->field_types, sizeof(a->field_types)) ||
             memcmp(a->variant_types, b->variant_types,
                    sizeof(a->variant_types)) ||
@@ -1720,6 +1735,21 @@ bool nl_copy_same_types(const NLSemanticContext *c,
     }
     return true;
 }
+
+bool nl_copy_same_types(const NLSemanticContext *c,
+                        const NLSemanticContext *reference)
+{
+    return same_types(c, reference, false);
+}
+
+/* A core layout is installed when one arm first allocates the type. It is a
+ * fact of the type, so an arm that never asked for it still agrees. */
+bool nl_copy_same_arm_types(const NLSemanticContext *arm,
+                            const NLSemanticContext *entry)
+{
+    return same_types(arm, entry, true);
+}
+
 /* Validate actual->formal substitution against the issuance-time caller
  * world, not final ended locals, equal scalars, or names as authority. */
 /* M5.1: a unit call may be the sole statement of the caller's scoped body.

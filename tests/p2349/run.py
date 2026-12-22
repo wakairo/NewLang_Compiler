@@ -192,6 +192,8 @@ def main(compiler, host, sanitizer):
                           "            End => { break u8(229); },\n"
                           "            Octet(value) => { value },\n"
                           "            Stop(value) => { break value; },")),
+            ("post-loan-return",
+             replace_once(edge_source, "Stop(value) => { break value; }", "Stop(value) => { return value; }")),
         )
         for name, alternative in alternatives:
             positive(compiler, host, sanitizer, source(name, alternative), case(name))
@@ -200,7 +202,6 @@ def main(compiler, host, sanitizer):
             ("post-loan-carry-type", "offset + usize(1), u8(42)", "usize(1), usize(42)", "P14-CONTINUE-TYPE"),
             ("post-loan-break-type", "End => { break u8(229); }", "End => { break usize(229); }", "P14-BREAK-TYPE"),
             ("crosses-loan", "else { Cell::End }", "else { break u8(229); }", "P14-CONTROL-CONTEXT"),
-            ("post-loan-return", "Stop(value) => { break value; }", "Stop(value) => { return value; }", "RESULT-MATCH-PROFILE"),
         ):
             invalid = replace_once(edge_source, before, after)
             negative(compiler, source(name, invalid), case(name), diagnostic)

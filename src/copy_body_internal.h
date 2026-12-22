@@ -162,4 +162,6 @@ bool nl_copy_state_matches(const NLSemanticContext *, const NLCopyCallAnchor *);
 bool nl_copy_trio(const NLSemanticContext *, NLPlaceId, NLSemanticPlaceView[3]);
 bool nl_copy_plain(const NLSemanticContext *, NLValueId, NLTypeId);
 bool nl_copy_same_types(const NLSemanticContext *, const NLSemanticContext *);
+bool nl_copy_same_arm_types(const NLSemanticContext *,
+                            const NLSemanticContext *);
 #endif

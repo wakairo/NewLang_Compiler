@@ -129,12 +129,16 @@ def main(compiler, host, sanitizer, owned):
                                    f"replace(writer@{child}, u8({value}))")
         for var in ("preset", "trim", "manual"):
             different = substitute(different, f"loan_write({var}@reading)", f"loan_write({var})")
+        different = substitute(different, "assert(trim@reading == u8(63))",
+                               "assert(trim@reading == u8(23))")
+        different = substitute(different, "assert(trim@sibling == u8(27))",
+                               "assert(trim@sibling == u8(63))")
+        native("different-child", different, inspect=False)
         wrong_mode = substitute(normal, "loan_write(preset@reading)", "loan_read(preset@reading)")
         escape = substitute(normal,
                             "loan_write(preset@reading) { |w| tune(w, Mode::Preset, true) }",
                             "tune(loan_write(preset@reading) { |w| w }, Mode::Preset, true)")
         for name, program, diagnostic in (
-            ("different-child", different, "RESULT-MATCH-CONTINUATION"),
             ("read-mode", wrong_mode, "P3-TYPE-MISMATCH"),
             ("scope-escape", escape, "P8-EXIT-DEPENDENCY"),
         ):

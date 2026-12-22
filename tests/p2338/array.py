@@ -111,6 +111,13 @@ def main(compiler, host, sanitizer):
                 ("index < len(other) && index < usize(2)",
                  "index < len(subspan(view, usize(0), usize(1))) && index < usize(2)"),
             )),
+            ("array-match-arm-write", "array-match-in-loan", (
+                ("    loan_read(input)", "    let status = u8(0);\n    loan_read(input)"),
+                ("Some(value) => { value }", """Some(value) => {
+                loan_write(status) { |target| store(target, u8(1)) };
+                value
+            }"""),
+            )),
             ("array-same-span-copy", "array-same-span-calls", (
                 ("if (index < len(window)) {\n            replace(element(window, index), incoming);",
                  "let alias = window;\n        let count = len(alias);\n"
@@ -168,13 +175,6 @@ def main(compiler, host, sanitizer):
             )),
             ("array-match-bounds", "array-match-in-loan", "SPAN-ELEMENT-BOUNDS", (
                 ("index < len", "index <= len"),
-            )),
-            ("array-match-arm-write", "array-match-in-loan", "RESULT-MATCH-CONTINUATION", (
-                ("    loan_read(input)", "    let status = u8(0);\n    loan_read(input)"),
-                ("Some(value) => { value }", """Some(value) => {
-                loan_write(status) { |target| store(target, u8(1)) };
-                value
-            }"""),
             )),
             ("array-write-join-range", "array-write-join", "INTEGER-ARITHMETIC-PRECISION", (
                 ("    copy\n", """    let observed = loan_read(copy) { |root|

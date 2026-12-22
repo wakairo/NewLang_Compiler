@@ -1038,6 +1038,8 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_h_origin_copy_arms(plan->entry, f, id, arms))
         return false;
 
+    const bool joined_change =
+        !node->normal_frame_unchanged && nl_h_custody_copy_match_join(f, id);
     plan->uses_grants = true;
     plan->uses_product |=
         nl_ordinary_copy_product_type(f->context, trial->allocation_target);
@@ -1052,7 +1054,8 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!block || block->kind != NL_CHECKED_BLOCK ||
             root->terminates != block->terminates ||
             (!root->terminates &&
-             (root->normal_frame_unchanged != node->normal_frame_unchanged ||
+             ((root->normal_frame_unchanged != node->normal_frame_unchanged &&
+               !joined_change) ||
               root->type != node->type ||
               root->result_count != node->result_count)) ||
             root->type != block->type ||
@@ -1060,9 +1063,8 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
             !copy_call_same_result(root->results[0], block->results[0]) ||
             (root->terminates && !exits) ||
             (exits &&
-             (frame->function->declaration->result == plan->unit ||
-              !nl_control_exits_only_return(
-                  arm->exits, frame->function->body->function_target))) ||
+             !nl_control_exits_only_return(
+                 arm->exits, frame->function->body->function_target)) ||
             nl_control_exits_count(arm->loop_returns))
             return false;
         CopyCallFrame branch = {.fragment = arm,
@@ -1611,9 +1613,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!arm || arm->h_origin != f->h_origin || arm->source != f->source ||
             !copy_call_context(arm->context) || arm->context == f->context ||
             !root || root->kind != NL_CHECKED_MATCH_ARM || !root->variant ||
-            root->variant > sum->view.variant_count ||
-            seen[root->variant - 1] ||
-            nl_control_exits_count(arm->loop_returns))
+            root->variant > sum->view.variant_count || seen[root->variant - 1])
             return false;
         if (arm->result_match_parent != f || arm->result_match_node != id ||
             arm->result_match_arm_index != i)
@@ -1661,9 +1661,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         }
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            (frame->loop &&
-             branch.next_exit != branch.breaks + branch.continues) ||
-            (root->terminates && !branch.next_exit) ||
+            (root->terminates && !branch.next_exit && !branch.loop_returns) ||
             !copy_call_consume_arm(frame, &branch, id, i, !frame->loop))
             return false;
         plan->visible_count = branch.first_local;
