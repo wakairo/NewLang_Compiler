@@ -1282,11 +1282,15 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     /* Projection can retain the history of a sum bound in this iteration.
-     * Neither place of an ended local occurrence belongs to the loop frame. */
+     * Neither place of an ended local occurrence belongs to the loop frame.
+     * An ended borrowed arm can also leave the tag it assumed for a captured
+     * sum, whose installed package is then still the entry's own. */
     for (size_t i = a->occurrence_count; i < b->occurrence_count; ++i) {
         const NLSemanticOccurrenceView v = b->occurrences[i];
-        if (v.live || v.root <= a->place_count ||
-            v.payload_place <= a->place_count)
+        const bool captured = v.root <= a->place_count;
+        if (v.live || !v.root || v.payload_place <= a->place_count ||
+            (captured && a->places[v.root - 1].current_fact !=
+                             b->places[v.root - 1].current_fact))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     for (size_t i = 0; i < a->value_count; ++i) {
