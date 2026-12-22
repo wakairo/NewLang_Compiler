@@ -3292,6 +3292,7 @@ include(tests/p1455/CMakeLists.txt)
         p2421_allocation_sites_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2422_join.integration p2422_join_rollback.unit
         p2422_join_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2422_join.integration PROPERTIES PROCESSORS 4)
     set_tests_properties(${p2394_sweeps} PROPERTIES TIMEOUT 180)
     set_tests_properties(p2394_processing_in_loans.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2349_copy_sum_iteration_rollback.unit
