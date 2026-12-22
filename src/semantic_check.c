@@ -9321,8 +9321,26 @@ static NLCheckedNodeId same_live_tail_if(Check *check, NLCheckedNodeId id,
 /* Rechecking a branch can establish a value in the parent ID space. Its
  * exits are already owned by the checked arms and must enter the function's
  * exit set only once. */
-static NLCheckedNodeId replay_branch_state(Check *check,
-                                           const NLSyntaxNode *syntax)
+static size_t allocation_sites(const Check *check)
+{
+    return check->allocation_budget ? *check->allocation_budget
+                                    : check->allocation_sites;
+}
+
+/* The arm's own check already counted its allocation sites. A replay visits
+ * the same sites again, starting from the count that its arm started from. */
+static NLCheckedNodeId replay_arm_body(Check *check, const NLSyntaxNode *syntax,
+                                       size_t sites)
+{
+    size_t *const counted = check->allocation_budget;
+    check->allocation_budget = &sites;
+    const NLCheckedNodeId body = expression(check, syntax);
+    check->allocation_budget = counted;
+    return body;
+}
+
+static NLCheckedNodeId
+replay_branch_state(Check *check, const NLSyntaxNode *syntax, size_t sites)
 {
     NLCheckedFragment *owner = check->artifact;
     NLControlExits *exits = owner->exits;
@@ -9331,7 +9349,7 @@ static NLCheckedNodeId replay_branch_state(Check *check,
     owner->exits = NULL;
     owner->loop_returns = NULL;
     check->replay_exit_owner = owner;
-    const NLCheckedNodeId body = expression(check, syntax);
+    const NLCheckedNodeId body = replay_arm_body(check, syntax, sites);
     nl_control_exits_destroy(owner->exits);
     nl_control_exits_destroy(owner->loop_returns);
     owner->exits = exits;
@@ -9401,7 +9419,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     NLCheckedFragment *evidence[2] = {NULL, NULL};
     NLCheckedNodeView outcomes[2] = {{0}, {0}};
     bool retained_array_skip[2] = {false, false};
-    size_t normal = 0, sole = 0;
+    size_t normal = 0, sole = 0, sites[2];
     for (size_t i = 0; i < 2; ++i) {
         Check branch = *check;
         branch.owner_choice = NULL;
@@ -9435,6 +9453,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   nl_if_field_fork(check->artifact, id, i, branch.artifact),
                   syntax->span))
             goto failure;
+        sites[i] = allocation_sites(check);
         NLCheckedNodeId body = expression(&branch, arms[i]);
         if (body == 0)
             goto failure;
@@ -9550,7 +9569,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         const bool guarded = edge->guard.owner != NULL;
         if (guarded)
             check->integer_guard_path = edge;
-        NLCheckedNodeId body = replay_branch_state(check, arms[sole]);
+        NLCheckedNodeId body =
+            replay_branch_state(check, arms[sole], sites[sole]);
         check->integer_guard_path = edge->outer;
         if (body == 0)
             return 0;
@@ -14165,7 +14185,7 @@ static BorrowedArm borrowed_arm_entry(const Check *arm,
  * the checked arm. */
 static bool replay_borrowed_arm(Check *check, const NLSyntaxView *arm,
                                 NLValueId input, size_t variant, NLPlaceId root,
-                                NLValueId *result)
+                                size_t sites, NLValueId *result)
 {
     NLSemanticContext *entry = NULL;
     if (!host(check, nl_sem_clone(check->context, &entry), arm->span))
@@ -14181,7 +14201,7 @@ static bool replay_borrowed_arm(Check *check, const NLSyntaxView *arm,
         const BorrowedArm selected =
             borrowed_arm_entry(&chosen, entry, root, child.scope, input);
         chosen.borrowed_arm = &selected;
-        body = replay_branch_state(&chosen, arm->data.arm.body);
+        body = replay_branch_state(&chosen, arm->data.arm.body, sites);
         if (body && close_borrowed_arm(&chosen, child, arm->span))
             (void)leave_borrowed_arm(&chosen, &selected);
         else
@@ -14529,6 +14549,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     bool common_change = true;
     NLPlaceId common_target = 0;
     NLSourceSpan changed_arm = {0};
+    size_t sites[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t i = 0; i < count; ++i) {
         if (variants[i] == value.variant)
             actual_index = i;
@@ -14584,6 +14605,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                           child.scope, input);
             branch.borrowed_arm = &selected;
         }
+        sites[i] = allocation_sites(check);
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
@@ -14777,7 +14799,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                     actual_normal ? actual_index : normal_index;
                 if (!replay_borrowed_arm(
                         check, nl_syntax_node_view(arms[index]), input,
-                        variants[index], borrowed_root, &result))
+                        variants[index], borrowed_root, sites[index], &result))
                     return 0;
             } else {
                 if (borrowed_changed) {
@@ -14980,8 +15002,10 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                       normal_replay, array_update ? &binder : NULL))
         goto chosen_failure;
     NLCheckedNodeId body =
-        result_match ? replay_branch_state(&chosen, chosen_arm->data.arm.body)
-                     : expression(&chosen, chosen_arm->data.arm.body);
+        result_match ? replay_branch_state(&chosen, chosen_arm->data.arm.body,
+                                           sites[chosen_index])
+                     : replay_arm_body(&chosen, chosen_arm->data.arm.body,
+                                       sites[chosen_index]);
     if (body == 0)
         goto chosen_failure;
     check->terminated = chosen.terminated;
