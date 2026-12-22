@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
-from fixtures import negative_cases, positive_cases
+from fixtures import variant_cases, positive_cases
 
 
 support = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1957" / "run.py"))
@@ -134,7 +134,7 @@ def positive(work, text, oracle, compiler, cc, sanitizer):
     print(work.name, expected.decode().strip().replace("\n", " -> "), flush=True)
 
 
-def negative(work, text, verdict, compiler):
+def variant(work, text, verdict, compiler, cc, sanitizer):
     source = work / "input.nl"
     source.write_text(text)
     check, emit, diagnostic = verdict
@@ -146,6 +146,15 @@ def negative(work, text, verdict, compiler):
     old, absent = named / "old.c", named / "absent.c"
     old.write_bytes(b"/* prior complete artifact */\n")
     before = state(old)
+    if not emit:
+        for target in (old, absent):
+            emitted = run(work, target.stem, [compiler, "--emit-c17-to", target, source], 0)
+            assert not (emitted.stdout or emitted.stderr)
+        assert old.read_bytes() == absent.read_bytes()
+        # No observation is modelled for a variant; the program itself runs.
+        native(work, cc, sanitizer, old, b"")
+        print(work.name, "original program runs", flush=True)
+        return
     for target in (old, absent):
         refused = run(work, target.stem, [compiler, "--emit-c17-to", target, source], emit)
         assert not refused.stdout and tag in refused.stderr
@@ -169,10 +178,10 @@ def main():
                 work = root / name
                 work.mkdir()
                 positive(work, text, oracle, args.compiler, args.cc, args.sanitizer)
-            for name, text, verdict in negative_cases(direct_count):
+            for name, text, verdict in variant_cases(direct_count):
                 work = root / name
                 work.mkdir()
-                negative(work, text, verdict, args.compiler)
+                variant(work, text, verdict, args.compiler, args.cc, args.sanitizer)
 
 
 if __name__ == "__main__":

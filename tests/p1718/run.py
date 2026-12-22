@@ -15,7 +15,8 @@ admitted = {
     "guarded-late-1024": (b"1024,0,41,11,41,213\n", b"0"),
     "reverse-declaration": (b"1023,65472,97,11,97,213\n", b"1"),
 }
-refused = ("literal-replacement", "wrong-old-copy", "wrong-sibling", "extra-change")
+# Variants without a modelled observation: the emitted program itself runs.
+variants = ("literal-replacement", "wrong-old-copy", "wrong-sibling", "extra-change")
 
 
 def one(pattern, code):
@@ -72,34 +73,29 @@ def observe(code, field, early=False):
             code[loan.end():old.end()] + after + code[old.end():])
 
 
-def verify(cli, sources, raw, positives=admitted, negatives=refused, early=False):
+def verify(cli, sources, raw, positives=admitted, others=variants, early=False):
     hosts = (shutil.which("gcc"), shutil.which("clang-23") or shutil.which("clang"))
     assert all(hosts)
-    for name in (*positives, *negatives):
+    for name in (*positives, *others):
         work = raw / name
         work.mkdir()
         source = sources / (name + ".nl")
-        status = 0 if name in positives else 4
         check = run(work, "check", [cli, "--check", source], 0)
         assert not check.stdout and not check.stderr
-        emit = run(work, "emit", [cli, source], status)
+        emit = run(work, "emit", [cli, source], 0)
         target, absent = work / "existing.c", work / "absent.c"
         sentinel = b"/* preserved output */\n"
         target.write_bytes(sentinel)
-        before = state(target)
-        existing = run(work, "named-existing", [cli, "--emit-c17-to", target, source], status)
-        created = run(work, "named-absent", [cli, "--emit-c17-to", absent, source], status)
+        existing = run(work, "named-existing", [cli, "--emit-c17-to", target, source], 0)
+        created = run(work, "named-absent", [cli, "--emit-c17-to", absent, source], 0)
         assert not existing.stdout and not created.stdout and not list(work.glob("*.tmp.*"))
-        if status:
-            assert not emit.stdout and not absent.exists()
-            assert before == state(target) and target.read_bytes() == sentinel
-            for result in (emit, existing, created):
-                assert b"[V1-BACKEND-UNSUPPORTED]" in result.stderr, result
-                assert b"Sanitizer" not in result.stderr and b"runtime error:" not in result.stderr
-            print(f"{name} C17=4, both destinations preserved")
-            continue
         assert not any(result.stderr for result in (emit, existing, created))
         assert emit.stdout == target.read_bytes() == absent.read_bytes()
+        if name in others:
+            for label, host in zip(("gcc", "clang"), hosts):
+                native(work, host, [(label + "-original", target, b"")])
+            print(f"{name} original program runs")
+            continue
         wanted, field = positives[name]
         observed = work / "observed.c"
         observed.write_bytes(observe(emit.stdout, field, early))

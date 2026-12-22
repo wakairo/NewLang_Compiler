@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1738" / "run.py"))
 verify, observe = support["verify"], support["observe"]
+# Accepted, but its scalar trace is not modelled: the emitted program itself runs.
+SAFE = (0, 0, b"")
 admitted = {
     "inline-policy-small": (b"1", b"4032,1,9,1,37\n"),
     "inline-policy-oversize": (b"1", b"0,1,9,1,37\n"),
@@ -39,8 +41,8 @@ reordered_named = {
 reordered_delegated = {
     "delegated-sibling-first": (b"1", b"4096,4,9,4,37\n"),
 }
-refused = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+variants = {
+    name: SAFE
     for name in ("named-independent-input", "delegated-independent-input",
                  "delegated-deeper-chain",
                  "forwarded-writer-bulk",
@@ -48,7 +50,7 @@ refused = {
                  "second-policy-change", "unrelated-budget", "unit-statement",
                  "unit-choice", "caller-duplicate-read", "caller-wrong-old")
 }
-refused["scope-exit"] = (3, 3, b"P8-EXIT-DEPENDENCY")
+variants["scope-exit"] = (3, 3, b"P8-EXIT-DEPENDENCY")
 
 
 if __name__ == "__main__":
@@ -60,7 +62,7 @@ if __name__ == "__main__":
     else:
         scope = TemporaryDirectory(prefix="p1745-")
     with scope as directory:
-        verify(cli, sources, Path(directory), admitted, refused,
+        verify(cli, sources, Path(directory), admitted, variants,
                partial(observe, local_policy=True))
         verify(cli, sources, Path(directory), named, {},
                partial(observe, local_policy=True, named_policy=True))

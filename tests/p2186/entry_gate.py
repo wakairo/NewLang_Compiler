@@ -41,7 +41,8 @@ def main():
     standalone = source.parents[1] / "p1694" / "source" / "tail-div.nl"
     observe(driver, scalar, plans=0, probes=0)
     observe(driver, source, plans=0, probes=0)
-    observe(driver, guarded, plans=1, probes=3)
+    # Its ordinary world is sealed, so CHECK needs no quantity plan for it.
+    observe(driver, guarded, plans=0, probes=3)
     observe(driver, standalone, plans=1, probes=3)
     with TemporaryDirectory(prefix="p2186-entry-") as directory:
         work = Path(directory)

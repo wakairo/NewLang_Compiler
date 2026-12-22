@@ -116,6 +116,12 @@ def verify(cli, fixtures, raw, positives=admitted, negatives=refused,
             continue
         assert not any(x.stderr for x in (emit, existing, created))
         assert emit.stdout == target.read_bytes() == absent.read_bytes()
+        if name in negatives:
+            # A variant without a modelled observation: the program itself runs.
+            for label, host in zip(("gcc", "clang"), hosts):
+                native(work, host, [(label + "-original", target, b"")])
+            print(f"{name} original program runs")
+            continue
         field, expected = positives[name]
         observed = work / "observed.c"
         observed.write_bytes(observe_case(emit.stdout, field))

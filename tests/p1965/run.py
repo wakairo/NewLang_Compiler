@@ -1,4 +1,4 @@
-"""Native and refusal checks for one late-descriptor scoped write."""
+"""Native, variant, and refusal checks for one late-descriptor scoped write."""
 from pathlib import Path
 import runpy
 import sys
@@ -35,6 +35,10 @@ def verify(work, text, compiler, cc, sanitizer, prediction, verdict=None, *,
         return
     assert not emit.stderr and emit.stdout == existing.read_bytes() == absent.read_bytes()
     assert set(names.iterdir()) == {existing, absent}
+    if verdict:
+        # No observation is modelled for a variant; the program itself runs.
+        native(work, cc, sanitizer, existing, b"")
+        return
     watched = work / "observed.c"
     index = str(prediction["index"]).encode()
     values = ("product", "incoming", "old_copy", "new_current", "unchanged_sibling")
@@ -51,11 +55,11 @@ def verify(work, text, compiler, cc, sanitizer, prediction, verdict=None, *,
 
 
 if __name__ == "__main__":
-    from fixtures import controls, direct_counts, more_boundaries, named_control, negatives, positives
+    from fixtures import controls, direct_counts, more_boundaries, named_control, variant_cases, positives
 
     cli, host, sanitizer = sys.argv[1:]
     for cases, positive in ((positives(), True), (controls(), True), (direct_counts(), True),
-                            (negatives(), False), (more_boundaries(), False)):
+                            (variant_cases(), False), (more_boundaries(), False)):
         for name, text, output in cases:
             with TemporaryDirectory(prefix="p1965-") as tmp:
                 work = Path(tmp) / name

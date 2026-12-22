@@ -201,8 +201,7 @@ cases["loan-stale-snapshot"] = (
     "P3-UNKNOWN-CALLEE",
 )
 cases["loan-unrelated-equal-value"] = (
-    field_loan.replace("let saved = amount;", "let saved = usize(42);"),
-    "P3-UNKNOWN-CALLEE",
+    field_loan.replace("let saved = amount;", "let saved = usize(42);"), 42,
 )
 cases["loan-unselected-block-operand"] = (
     field_loan.replace("u8(saved)", "u8({ saved })"), "P3-UNKNOWN-CALLEE",
@@ -273,11 +272,13 @@ for name, condition, width, expected, trace in (
 product_traces["loan-short-right"] = b"lc"
 product_traces["loan-short-skipped"] = b"l"
 
+cases["product-entered-block-copy"] = (
+    product_narrowing("n <= usize(255) && u8({ n }) == u8(42)", 42), 1,
+)
 for name, condition, width in (
     ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256),
     ("other-snapshot", "n <= usize(255) && u8(sibling) == u8(42)", 42),
     ("opposite-edge", "n <= usize(255) || u8(n) == u8(42)", 256),
-    ("entered-block-copy", "n <= usize(255) && u8({ n }) == u8(42)", 42),
     ("skipped-new-read", "usize(256) <= usize(255) && u8(place@width) == u8(42)", 256),
     ("skipped-computed", "usize(256) <= usize(255) && u8(n + usize(1)) == u8(42)", 256),
 ):

@@ -56,6 +56,41 @@ static inline bool nl_guard_scalar_value(const NLSemanticContext *c,
     return true;
 }
 
+/* Its function was proved on its own for every actual. One call can carry
+ * facts that contradict an arm. That arm then has no execution to prove. */
+static inline bool nl_integer_unentered(NLSemanticValueView value)
+{
+    return value.scalar_bounds.present && value.scalar_bounds.unentered;
+}
+
+/* Carried bounds that contradict the path say nothing more of its edge. */
+static inline NLIntegerRange nl_integer_carried_range(NLSemanticValueView value,
+                                                      NLIntegerRange path)
+{
+    const NLScalarBounds b = value.scalar_bounds;
+    if (!b.present)
+        return path;
+    const NLIntegerRange range =
+        nl_integer_range_intersect(path, (NLIntegerRange){b.lower, b.upper});
+    return nl_integer_range_empty(range) ? path : range;
+}
+
+/* The excluded pattern is zero, the sign bit, or all ones. */
+static inline bool nl_integer_carried_exclusion(const NLIntegerType *type,
+                                                NLSemanticValueView value,
+                                                size_t excluded)
+{
+    const NLScalarBounds b = value.scalar_bounds;
+    const uint64_t ordered = excluded ^ nl_integer_sign(type);
+    return b.present &&
+           (b.unentered || ordered < b.lower || ordered > b.upper ||
+            (b.excludes_zero && excluded == 0) ||
+            (b.excludes_ones && excluded == nl_integer_mask(type)));
+}
+
+/* The bounds that hold on every one of the joined edges. */
+NLScalarBounds nl_integer_join_bounds(const NLIntegerType *,
+                                      NLSemanticValueView, NLSemanticValueView);
 bool nl_integer_guard_at(const NLCheckedFragment *, const NLSemanticContext *,
                          NLCheckedNodeId, size_t arm, NLIntegerGuard *);
 bool nl_integer_guard_excludes(const NLIntegerGuard *,
@@ -70,7 +105,7 @@ bool nl_integer_guard_span_range(const NLIntegerGuard *,
                                  const NLSemanticContext *guard_world,
                                  const NLCheckedFragment *,
                                  const NLSemanticContext *,
-                                 const NLCheckedNodeView *,
+                                 const NLCheckedNodeView *, bool copies_only,
                                  const NLIntegerSpanBounds *, NLIntegerRange *);
 /* Both operands must be the observed values on the same reachable edge.
  * False signals workspace OOM. */
@@ -158,6 +193,12 @@ bool nl_integer_expression_range(const NLCheckedFragment *,
                                  const NLSemanticContext *, NLCheckedNodeId,
                                  const NLIntegerType *, NLIntegerRangeRefine,
                                  void *, NLIntegerRange *);
+/* The same bounds without the exact values of one particular call. They can
+ * contradict each other when that call does not reach the node. */
+bool nl_integer_retained_range(const NLCheckedFragment *,
+                               const NLSemanticContext *, NLCheckedNodeId,
+                               const NLIntegerType *, NLIntegerRangeRefine,
+                               void *, NLIntegerRange *, bool *contradictory);
 bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLCheckedNodeId site,
                                         const NLCheckedFragment *body,

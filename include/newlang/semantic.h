@@ -3,6 +3,7 @@
 
 #include "newlang/diagnostic.h"
 #include "newlang/syntax.h"
+#include <stdint.h>
 
 typedef struct NLSemanticContext NLSemanticContext;
 typedef struct NLCheckedFragment NLCheckedFragment;
@@ -127,6 +128,19 @@ typedef struct {
     NLOccurrenceId
         occurrence_dependency; /* refs only, separate from provenance */
 } NLReferenceFacts;
+#define NL_SEMANTIC_MAX_VARIANTS 16 /* host budget, not language limit */
+/* What was proved of an integer where it was evaluated. The endpoints are in
+ * the order of its type. Zero and the all-ones pattern can lie strictly
+ * between them, so each is excluded on its own. The proof belongs to the
+ * value: a Copy or a transfer keeps it, and a new value starts without one. */
+typedef struct {
+    bool present;
+    bool excludes_zero;
+    bool excludes_ones;
+    bool unentered; /* this call does not reach the evaluation */
+    uint64_t lower;
+    uint64_t upper;
+} NLScalarBounds;
 /* Bounded may-set, not a language limit. Inline facts are owned by the value
  * table; no borrowed pointers or branch snapshot IDs. When count != 0 the
  * singular reference field is absent and must not be used by consumers. */
@@ -156,6 +170,12 @@ typedef struct {
         sum_owner; /* owned package, no occurrence identity */
     bool scalar_known;
     size_t scalar_value;
+    NLScalarBounds scalar_bounds;
+    /* For a sum of unknown variant: an ended package per variant that holds
+     * the bounds of its payload, or zero when nothing is proved of it. A set
+     * bit in the mask says that the value never has that variant. */
+    NLValueId payload_bounds[NL_SEMANTIC_MAX_VARIANTS];
+    uint32_t absent_variants;
 } NLSemanticValueView;
 typedef struct {
     NLAvailability availability;
@@ -332,7 +352,6 @@ NLCheckStatus nl_semantic_register_aggregate(NLSemanticContext *, const char *,
 bool nl_semantic_aggregate_field_view(const NLSemanticContext *, NLTypeId,
                                       size_t index, NLAggregateField *out);
 
-#define NL_SEMANTIC_MAX_VARIANTS 16 /* host budget, not language limit */
 typedef struct {
     const char *name; /* borrowed registration input; copied on success */
     NLTypeId payload; /* zero: payloadless; otherwise exactly one type */

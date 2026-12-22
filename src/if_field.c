@@ -2,6 +2,7 @@
 #include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "if_field_internal.h"
+#include "integer_guard_internal.h"
 #include "scalar_comparison_internal.h"
 #include "unchecked_ref_internal.h"
 #include <stdint.h>
@@ -1249,6 +1250,27 @@ static bool readback(const NLIfFieldProof *p)
         return false;
     return true;
 }
+/* Derive the joined bounds again from the sealed result of each arm. */
+static NLScalarBounds joined_bounds(const NLIfFieldProof *p)
+{
+    NLSemanticTypeView type;
+    const NLIntegerType *integer =
+        nl_semantic_type_view(p->entry, p->view.result.type, &type)
+            ? nl_integer_kind(type.kind)
+            : NULL;
+    NLSemanticValueView values[2];
+    for (size_t a = 0; a < 2; ++a) {
+        const NLCheckedNodeView *arm =
+            nl_checked_node_view(p->arms[a], p->arm_root[a]);
+        const NLValueId value = p->all_return       ? arm->returned.value
+                                : arm->result_count ? arm->results[0].value
+                                                    : 0;
+        if (!nl_semantic_value_view(p->arms[a]->context, value, &values[a]))
+            return (NLScalarBounds){0};
+    }
+    return integer ? nl_integer_join_bounds(integer, values[0], values[1])
+                   : (NLScalarBounds){0};
+}
 NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
                                            NLCheckedNodeId id,
                                            const NLIfFieldView *candidate)
@@ -1328,7 +1350,9 @@ NLCheckStatus nl_checked_if_field_validate(const NLCheckedFragment *f,
         if (p->view.result.value) {
             NLValueId output = 0;
             s = nl_sem_new_value(
-                replay, (NLSemanticValueView){.type = p->view.result.type},
+                replay,
+                (NLSemanticValueView){.type = p->view.result.type,
+                                      .scalar_bounds = joined_bounds(p)},
                 &output);
             if (s == NL_CHECK_OK && output != p->view.result.value)
                 s = INVALID;

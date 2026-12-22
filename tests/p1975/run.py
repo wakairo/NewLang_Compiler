@@ -6,7 +6,7 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from fixtures import accepted, refused
+from fixtures import accepted, variants
 
 
 tests = Path(__file__).resolve().parents[1]
@@ -67,9 +67,12 @@ def main(compiler, cc, sanitizer):
             native(work, cc, sanitizer, raw, b"")
             native(work, cc, sanitizer, watched, prediction)
             print(name, prediction.decode().strip(), flush=True)
-    for name, text, diagnostic in refused():
+    for name, text, diagnostic in variants():
         with TemporaryDirectory(prefix="p1975-") as folder:
-            emit(Path(folder), compiler, text, diagnostic)
+            work = Path(folder)
+            _, raw = emit(work, compiler, text, diagnostic)
+            if diagnostic is None:
+                native(work, cc, sanitizer, raw, b"")
             print(name, diagnostic, flush=True)
 
 

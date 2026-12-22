@@ -80,20 +80,20 @@ def boundaries():
 }
 
 """
-    unknown = "P3-UNKNOWN-CALLEE"
-    precision = "NUMERIC-CONVERSION-PRECISION"
-    yield "equal-value-input", seed.replace("replace(writer, requested)", "replace(writer, u8(192))"), unknown
-    yield "old-from-current", seed.replace("let saved_old = displaced;", "let saved_old = current;"), unknown
-    yield "old-from-literal", seed.replace("let saved_old = displaced;", "let saved_old = u8(23);"), unknown
-    yield "current-from-sibling", seed.replace("let current = queue@mode;", "let current = queue@flags;"), unknown
-    yield "sibling-from-current", seed.replace("let other = queue@flags;", "let other = queue@mode;"), unknown
-    yield "wrong-loan-field", seed.replace("loan_write(queue@mode)", "loan_write(queue@flags)"), unknown
+    safe = (0, 0, "")
+    precision = (3, 3, "NUMERIC-CONVERSION-PRECISION")
+    yield "equal-value-input", seed.replace("replace(writer, requested)", "replace(writer, u8(192))"), safe
+    yield "old-from-current", seed.replace("let saved_old = displaced;", "let saved_old = current;"), safe
+    yield "old-from-literal", seed.replace("let saved_old = displaced;", "let saved_old = u8(23);"), safe
+    yield "current-from-sibling", seed.replace("let current = queue@mode;", "let current = queue@flags;"), safe
+    yield "sibling-from-current", seed.replace("let other = queue@flags;", "let other = queue@mode;"), safe
+    yield "wrong-loan-field", seed.replace("loan_write(queue@mode)", "loan_write(queue@flags)"), safe
     yield "named-late-writer", seed.replace("fn main()", writer + "fn main()").replace(
-        "replace(writer, requested)", "write_mode(writer, requested)"), unknown
+        "replace(writer, requested)", "write_mode(writer, requested)"), safe
     yield "second-replace", seed.replace("    let current", WRITER.splitlines()[0].replace(
-        "let displaced", "let another") + "\n    let current"), unknown
-    yield "early-caller-if", source(3, 0, NARROWING["direct"], early=True, choose_count=True), unknown
-    yield "unrelated-unused-descriptor", seed.replace(WRITER, "    let selected_copy = requested;\n"), unknown
+        "let displaced", "let another") + "\n    let current"), safe
+    yield "early-caller-if", source(3, 0, NARROWING["direct"], early=True, choose_count=True), safe
+    yield "unrelated-unused-descriptor", seed.replace(WRITER, "    let selected_copy = requested;\n"), safe
     yield "insufficient-bound", source(4, 0, NARROWING["direct"], bound=257), precision
     yield "cast-from-else", source(4, 0, NARROWING["direct"], fallback="u8(bytes)"), precision
     yield "wrong-cast-formal", source(3, 0, "let other = usize(192); u8(other)"), precision
@@ -101,10 +101,10 @@ def boundaries():
 
 def early_boundaries():
     text = source(4, 1, NARROWING["copied"], early=True)
-    unknown = "P3-UNKNOWN-CALLEE"
+    safe = (0, 0, "")
     yield "early-wrong-projection", text.replace(
-        "loan_write(queue@mode)", "loan_write(queue@flags)"), unknown
+        "loan_write(queue@mode)", "loan_write(queue@flags)"), safe
     yield "early-equal-value-input", text.replace(
-        "replace(writer, requested)", "replace(writer, u8(173))"), unknown
+        "replace(writer, requested)", "replace(writer, u8(173))"), safe
     yield "early-inline-count-actual", text.replace(
-        "payload_bytes(records)", "payload_bytes(usize(4))"), unknown
+        "payload_bytes(records)", "payload_bytes(usize(4))"), safe

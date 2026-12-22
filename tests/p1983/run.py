@@ -6,7 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.dont_write_bytecode = True
-from fixtures import positives, refused
+from fixtures import positives, variants
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1957" / "run.py"))
@@ -105,11 +105,12 @@ def main(compiler, cc, sanitizer):
             native(work, cc, sanitizer, raw, b"")
             native(work, cc, sanitizer, watched, expected)
             print(name, expected.decode().strip().replace("\n", " -> "), flush=True)
-    for name, text, verdict in refused():
-        if name == "reader-returns-literal":
-            verdict = (0, 4, "V1-BACKEND-UNSUPPORTED")
+    for name, text, verdict in variants():
         with TemporaryDirectory(prefix="p1983-") as folder:
-            verify(Path(folder), text, compiler, verdict)
+            work = Path(folder)
+            raw = verify(work, text, compiler, verdict)
+            if raw:
+                native(work, cc, sanitizer, raw, b"")
             print(name, *verdict, flush=True)
 
 

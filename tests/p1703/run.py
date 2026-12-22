@@ -19,8 +19,9 @@ accepted = {
     # The frozen source guards an immutable Copy of payload itself.
     "wrong-guard": b"size=512 queue=9\n",
 }
+# No trace is modelled for these: the emitted program itself runs.
+variants = ("no-decision", "wrong-binding", "known-actual")
 refused = {
-    "no-decision": 4, "wrong-binding": 4, "known-actual": 4,
     "overflow-bound": 3, "different-value-guard": 3,
 }
 
@@ -62,7 +63,7 @@ def verify(compiler, sources, raw):
     gcc = shutil.which("gcc")
     clang = shutil.which("clang-23") or shutil.which("clang")
     assert gcc and clang
-    for name in (*accepted, *refused):
+    for name in (*accepted, *variants, *refused):
         work = raw / name
         work.mkdir()
         source = sources / (name + ".nl")
@@ -92,8 +93,11 @@ def verify(compiler, sources, raw):
             assert emit.stdout == target.read_bytes() == absent.read_bytes()
             assert not any(r.stderr for r in (check, emit, existing, created))
             observed = work / "observed.c"
-            output = accepted[name]
-            if name in {"no-overhead", "wrong-guard"}:
+            output = accepted.get(name)
+            if name in variants:
+                observed.write_bytes(emit.stdout)
+                output = b""
+            elif name in {"no-overhead", "wrong-guard"}:
                 size, queue = map(int, re.findall(rb"\d+", output))
                 observed.write_bytes(ordinary_observer(
                     emit.stdout, source.read_text(), 0, 0,

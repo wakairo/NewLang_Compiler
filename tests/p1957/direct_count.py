@@ -128,7 +128,7 @@ def positive(work, text, count, copies, cli, cc, sanitizer, from_if=False, reado
     print(work.name, expected.decode().strip().replace("\n", " -> "), flush=True)
 
 
-def negative(work, text, cli, check, emit, diagnostic):
+def variant(work, text, cli, cc, sanitizer, check, emit, diagnostic):
     fixture = work / "input.nl"
     fixture.write_text(text)
     tag = f"[{diagnostic}]".encode()
@@ -139,6 +139,15 @@ def negative(work, text, cli, check, emit, diagnostic):
     old, absent = named / "old.c", named / "absent.c"
     old.write_bytes(b"/* preserved C artifact */\n")
     before = state(old)
+    if not emit:
+        for target in (old, absent):
+            emitted = run(work, target.stem, [cli, "--emit-c17-to", target, fixture], 0)
+            assert not (emitted.stdout or emitted.stderr)
+        assert old.read_bytes() == absent.read_bytes()
+        # No observation is modelled for a variant; the program itself runs.
+        native(work, cc, sanitizer, old, b"")
+        print(work.name, "original program runs", flush=True)
+        return
     for target in (old, absent):
         refused = run(work, target.stem, [cli, "--emit-c17-to", target, fixture], emit)
         assert not refused.stdout and tag in refused.stderr
@@ -182,8 +191,8 @@ def main():
             work = root / name
             work.mkdir()
             precise = name in ("weak-guard", "false-arm")
-            negative(work, text, args.compiler, 3 if precise else 0, 3 if precise else 4,
-                     "NUMERIC-CONVERSION-PRECISION" if precise else "V1-BACKEND-UNSUPPORTED")
+            verdict = (3, 3, "NUMERIC-CONVERSION-PRECISION") if precise else (0, 0, "")
+            variant(work, text, args.compiler, args.cc, args.sanitizer, *verdict)
 
 
 if __name__ == "__main__":

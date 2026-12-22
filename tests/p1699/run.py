@@ -20,10 +20,9 @@ admitted = {
     "scalar-addition": ((64, 65, 66, 1087, 1024, maximum), 72),
     "known-product": ((), 512),
 }
-ordinary_admitted = {"decoy": 65472, "let-arm": 65472}
+ordinary_admitted = {"decoy": 65472, "let-arm": 65472, "unit-addition": 1087}
 rejected = {
     "too-wide": 3, "zero-bound": 3, "false-arm": 3, "scalar-product": 4,
-    "unit-addition": 4,
 }
 
 

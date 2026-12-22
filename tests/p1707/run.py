@@ -22,13 +22,9 @@ admitted = {
     "flat-8": (0, 7),
     "fixed-divisor": (None, 5),
 }
-refused = {
-    "too-wide": 3,
-    "other-condition": 4,
-    "nonliteral-arm": 4,
-    "forward-only": 4,
-    "extra-layer": 4,
-}
+# No trace is modelled for these: the emitted program itself runs.
+variants = ("other-condition", "nonliteral-arm", "forward-only", "extra-layer")
+refused = {"too-wide": 3}
 
 
 def observe_guarded(c):
@@ -66,7 +62,7 @@ def verify(compiler, sources, raw):
     gcc = shutil.which("gcc")
     clang = shutil.which("clang-23") or shutil.which("clang")
     assert gcc and clang
-    for name in (*admitted, *refused):
+    for name in (*admitted, *variants, *refused):
         work = raw / name
         work.mkdir()
         source = sources / (name + ".nl")
@@ -95,6 +91,11 @@ def verify(compiler, sources, raw):
         else:
             assert not any(result.stderr for result in (check, emit, existing, created))
             assert emit.stdout == target.read_bytes() == absent.read_bytes()
+            if name in variants:
+                for label, host in (("gcc", gcc), ("clang", clang)):
+                    support["native"](work, host, [(label + "-original", target, b"")])
+                print(f"{name} original program runs")
+                continue
             observed = work / "observed.c"
             byte_count, mode = admitted[name]
             output = f"mode={mode}\n".encode()

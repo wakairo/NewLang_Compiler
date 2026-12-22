@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1722" / "run.py"))
 one, verify = support["one"], support["verify"]
+# Accepted, but its scalar trace is not modelled: the emitted program itself runs.
+SAFE = (0, 0, b"")
 admitted = {
     "guarded-delegated-1023": (b"0", b"65472,109,17,109,211\n"),
     "guarded-delegated-1024": (b"0", b"0,53,17,53,211\n"),
@@ -33,8 +35,8 @@ saved_recovery = {
     "restore-low": (b"1", b"4032,13,19,13,13,19,19\n"),
     "restore-high": (b"0", b"4096,31,37,31,31,37,127\n"),
 }
-saved_recovery_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+saved_recovery_variants = {
+    name: SAFE
     for name in ("restore-sibling-equal-value", "restore-no-intermediate",
                  "restore-different-writer")
 }
@@ -42,12 +44,12 @@ midpoints = {
     "midpoint-low": (b"1", b"4032,13,19,13,19,13,19,19\n"),
     "midpoint-high": (b"0", b"4096,31,37,31,127,31,37,127\n"),
 }
-midpoint_refusals = {"midpoint-wrong-peer": (0, 4, b"V1-BACKEND-UNSUPPORTED")}
+midpoint_variants = {"midpoint-wrong-peer": SAFE}
 reports = {
     "report-low": (b"1", b"4032,13,19,13,19,13,19,19,13,19\n"),
     "report-high": (b"0", b"4096,31,37,31,127,31,37,127,31,127\n"),
 }
-report_refusals = {"report-wrong-time": (0, 4, b"V1-BACKEND-UNSUPPORTED")}
+report_variants = {"report-wrong-time": SAFE}
 saved_midpoints = {
     "saved-midpoint-low": (b"1", b"4032,13,27,13,27,13,27,27\n"),
     "saved-midpoint-high": (b"0", b"4096,31,43,31,127,31,43,127\n"),
@@ -60,8 +62,8 @@ report_handoffs = {
     "report-handoff-low": (b"1", b"4032,13,27,13,73,13,27,73,13,73,0,13,13\n"),
     "report-handoff-high": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1,127,127\n"),
 }
-report_handoff_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+report_handoff_variants = {
+    name: SAFE
     for name in ("report-handoff-live", "report-handoff-same-byte")
 }
 report_deliveries = {
@@ -70,13 +72,13 @@ report_deliveries = {
     "report-publish-high-before": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1,127,127,1,127\n"),
     "report-publish-high-edited": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1,127,127,0,0\n"),
 }
-report_delivery_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+report_delivery_variants = {
+    name: SAFE
     for name in ("report-publish-live", "report-publish-original-decision",
                  "report-publish-blocks", "report-publish-nonliteral-fallback")
 }
-saved_midpoint_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+saved_midpoint_variants = {
+    name: SAFE
     for name in ("equal-peer-restore", "wrong-midpoint-field", "late-report",
                  "second-field", "second-writer")
 }
@@ -86,23 +88,23 @@ saved_routes = {
     "saved-route-high-before": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1\n"),
     "saved-route-high-edited": (b"0", b"4096,31,91,31,127,31,91,127,31,127,1\n"),
 }
-saved_route_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+saved_route_variants = {
+    name: SAFE
     for name in ("saved-route-equal-sibling", "saved-route-blocks")
 }
 routes = {
     "route-low": (b"1", b"4032,13,27,13,27,13,27,27,13,27,0\n"),
     "route-high": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1\n"),
 }
-route_refusals = {"route-blocks": (0, 4, b"V1-BACKEND-UNSUPPORTED")}
+route_variants = {"route-blocks": SAFE}
 saved_payloads = {
     "saved-payload-low-before": (b"1", b"4032,13,27,13,73,13,27,73,13,73,0,13\n"),
     "saved-payload-low-edited": (b"1", b"4032,13,61,13,73,13,61,73,13,73,0,13\n"),
     "saved-payload-high-before": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1,127\n"),
     "saved-payload-high-edited": (b"0", b"4096,31,91,31,127,31,91,127,31,127,1,127\n"),
 }
-saved_payload_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+saved_payload_variants = {
+    name: SAFE
     for name in ("saved-payload-live-mode", "saved-payload-equal-sibling",
                  "saved-payload-different-condition")
 }
@@ -112,10 +114,10 @@ saved_handoffs = {
     "saved-handoff-high-before": (b"0", b"4096,39,41,39,151,39,41,151,39,151,1,151,151\n"),
     "saved-handoff-high-edited": (b"0", b"4096,39,93,39,151,39,93,151,39,151,1,151,151\n"),
 }
-saved_handoff_refusals = {
-    "saved-handoff-live": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
-    "saved-handoff-equal": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
-    "saved-handoff-wrong-restore": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+saved_handoff_variants = {
+    "saved-handoff-live": SAFE,
+    "saved-handoff-equal": SAFE,
+    "saved-handoff-wrong-restore": SAFE,
 }
 saved_deliveries = {
     "saved-delivery-low-before": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,1,17\n"),
@@ -123,10 +125,10 @@ saved_deliveries = {
     "saved-delivery-high-before": (b"0", b"4096,39,93,39,151,39,93,151,39,151,1,151,151,1,151\n"),
     "saved-delivery-high-edited": (b"0", b"4096,39,93,39,151,39,93,151,39,151,1,151,151,0,0\n"),
 }
-saved_delivery_refusals = {
-    "saved-delivery-old-decision": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
-    "saved-delivery-raw-blocks": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
-    "saved-delivery-wrong-fallback": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+saved_delivery_variants = {
+    "saved-delivery-old-decision": SAFE,
+    "saved-delivery-raw-blocks": SAFE,
+    "saved-delivery-wrong-fallback": SAFE,
 }
 named_defaults = {
     "named-default-low-before": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,0,0\n"),
@@ -134,31 +136,31 @@ named_defaults = {
     "named-default-high-before": (b"0", b"4096,39,93,39,151,39,93,151,39,151,1,151,151,1,151\n"),
     "named-default-high-edited": (b"0", b"4096,39,93,39,151,39,93,151,39,151,1,151,151,1,151\n"),
 }
-named_default_refusals = {
-    "named-default-literal-recovery": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
-    "named-default-sample": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
-    "named-default-equal-other": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+named_default_variants = {
+    "named-default-literal-recovery": SAFE,
+    "named-default-sample": SAFE,
+    "named-default-equal-other": SAFE,
 }
 report_statuses = {
     "report-status-sample-zero": (b"0", b"4096,39,93,39,0,39,93,0,39,0,1,0,0,1,0,1\n"),
     "report-status-default-zero": (b"0", b"4096,39,93,39,0,39,93,0,39,0,1,0,0,0,0,0\n"),
 }
-report_status_refusals = {
-    "report-status-earlier-decision": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+report_status_variants = {
+    "report-status-earlier-decision": SAFE,
 }
 named_route_limits = {
     "p1857-route-before": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,1,17,1\n"),
     "p1857-route-edited": (b"1", b"4032,17,67,17,101,17,67,101,17,101,1,101,101,1,101,1\n"),
 }
-named_route_refusals = {
-    "p1857-wrong-byte-source": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+named_route_variants = {
+    "p1857-wrong-byte-source": SAFE,
 }
 named_delivery_limits = {
     "p1857-delivery-before": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,1,17,1\n"),
     "p1857-delivery-edited": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,0,255,0\n"),
 }
-named_delivery_refusals = {
-    "p1857-wrong-ready-source": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+named_delivery_variants = {
+    "p1857-wrong-ready-source": SAFE,
 }
 shared_report_limits = {
     "p1857-shared-low": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,0,255,0\n"),
@@ -167,8 +169,8 @@ shared_report_limits = {
 report_route_predicate = {
     "p1857-predicate-route": (b"1", b"4032,17,67,17,101,17,67,101,17,101,1,101,101,0,255,0\n"),
 }
-report_predicate_refusals = {
-    "p1857-reversed-predicate": (0, 4, b"V1-BACKEND-UNSUPPORTED"),
+report_predicate_variants = {
+    "p1857-reversed-predicate": SAFE,
 }
 report_delivery_predicates = {
     "p1857-predicate-both": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,1,17,1\n"),
@@ -177,20 +179,20 @@ report_delivery_predicates = {
 shared_report_predicates = {
     "p1857-predicate-historical-zero": (b"0", b"4096,39,93,39,0,39,93,0,39,0,1,0,0,1,0,1\n"),
 }
-report_delivery_predicate_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+report_delivery_predicate_variants = {
+    name: SAFE
     for name in ("p1857-wrong-call-position", "p1857-distinct-predicates")
 }
 payloads = {
     "payload-low": (b"1", b"4032,13,27,13,27,13,27,27,13,27,0,13\n"),
     "payload-high": (b"0", b"4096,31,43,31,127,31,43,127,31,127,1,127\n"),
 }
-payload_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+payload_variants = {
+    name: SAFE
     for name in ("payload-live-mode", "payload-independent-condition")
 }
-refused = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+variants = {
+    name: SAFE
     for name in ("independent-actual", "independent-input", "independent-old",
                  "second-change", "late-descriptor",
                  "split-direct-sibling-first", "split-duplicate-target",
@@ -198,7 +200,7 @@ refused = {
                  "sequential-different-field", "sequential-wrong-old",
                  "sequential-wrong-actual")
 }
-refused["scope-exit"] = (3, 3, b"P8-EXIT-DEPENDENCY")
+variants["scope-exit"] = (3, 3, b"P8-EXIT-DEPENDENCY")
 
 
 def observe(code, field, local_policy=False, named_policy=False,
@@ -478,8 +480,8 @@ independent = {
     "mixed-literal-high": (b"01", b"4096,93,19,117,93,41,149,19,101\n"),
     "complete-literal-mixed": (b"01", b"4096,93,19,117,93,41,149,19,101\n"),
 }
-independent_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+independent_variants = {
+    name: SAFE
     for name in ("dual-inline", "dual-crossed-read", "dual-wrong-old", "dual-same-root")
 }
 
@@ -493,8 +495,8 @@ mirrored = {
     "mixed-current-high": (b"01", b"4096,93,93,117,93,41,149,93,101\n"),
     "complete-current": (b"11", b"4032,35,35,41,35,117,149,35,101\n"),
 }
-mirror_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+mirror_variants = {
+    name: SAFE
     for name in ("mirror-sibling", "mirror-wrong-original", "mirror-stale",
                  "mirror-wrong-actual", "mixed-sibling", "mixed-stale",
                  "mixed-crossed-read", "complete-stale-current")
@@ -508,8 +510,8 @@ displaced_modes = {
     "fallback-tail": (b"11", b"4032,35,41,41,35,117,101,41,149\n"),
     "complete-displaced-unit": (b"00", b"4096,93,117,117,93,41,101,117,149\n"),
 }
-displaced_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+displaced_variants = {
+    name: SAFE
     for name in ("other-copy", "equal-byte-other-copy", "fallback-wrong-actual",
                  "pre-change-read", "mixed-old", "mixed-old-reverse",
                  "complete-mixed-displaced")
@@ -524,14 +526,14 @@ snapshots = {
     "complete-snapshot": (b"11", b"4032,35,35,41,35,117,149,35,101\n"),
     "complete-snapshot-high-unit": (b"00", b"4096,93,93,117,93,41,101,93,149\n"),
 }
-snapshot_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+snapshot_variants = {
+    name: SAFE
     for name in ("snapshot-stale", "snapshot-sibling-actual",
                  "snapshot-wrong-original", "snapshot-mixed-sibling",
                  "complete-snapshot-mixed")
 }
-split_writer_refusals = {
-    name: (0, 4, b"V1-BACKEND-UNSUPPORTED")
+split_writer_variants = {
+    name: SAFE
     for name in ("split-wrong-return", "split-wrong-actual", "split-reloan")
 }
 
@@ -643,77 +645,77 @@ if __name__ == "__main__":
         scope = TemporaryDirectory(prefix="p1738-")
     with scope as directory:
         raw = Path(directory)
-        verify(cli, sources, raw, admitted, refused, observe)
+        verify(cli, sources, raw, admitted, variants, observe)
         verify(cli, sources, raw, reordered, {}, partial(observe, sibling_first=True))
         verify(cli, sources, raw, sequential, {}, observe_sequence)
-        verify(cli, sources, raw, saved_recovery, saved_recovery_refusals,
+        verify(cli, sources, raw, saved_recovery, saved_recovery_variants,
                partial(observe_sequence, saved_copy=True))
-        verify(cli, sources, raw, midpoints, midpoint_refusals,
+        verify(cli, sources, raw, midpoints, midpoint_variants,
                partial(observe_sequence, midpoint=True))
-        verify(cli, sources, raw, reports, report_refusals,
+        verify(cli, sources, raw, reports, report_variants,
                partial(observe_sequence, midpoint=True, report=True))
-        verify(cli, sources, raw, saved_midpoints, saved_midpoint_refusals,
+        verify(cli, sources, raw, saved_midpoints, saved_midpoint_variants,
                partial(observe_sequence, saved_copy=True, midpoint=True))
         verify(cli, sources, raw, saved_reports, {},
                partial(observe_sequence, saved_copy=True, midpoint=True, report=True))
-        verify(cli, sources, raw, routes, route_refusals,
+        verify(cli, sources, raw, routes, route_variants,
                partial(observe_sequence, midpoint=True, report=True, route=True))
-        verify(cli, sources, raw, payloads, payload_refusals,
+        verify(cli, sources, raw, payloads, payload_variants,
                partial(observe_sequence, midpoint=True, report=True,
                        route=True, payload=True))
-        verify(cli, sources, raw, saved_routes, saved_route_refusals,
+        verify(cli, sources, raw, saved_routes, saved_route_variants,
                partial(observe_sequence, saved_copy=True, midpoint=True,
                        report=True, route=True))
-        verify(cli, sources, raw, saved_payloads, saved_payload_refusals,
+        verify(cli, sources, raw, saved_payloads, saved_payload_variants,
                partial(observe_sequence, saved_copy=True, midpoint=True,
                        report=True, route=True, payload=True))
-        verify(cli, sources, raw, report_handoffs, report_handoff_refusals,
+        verify(cli, sources, raw, report_handoffs, report_handoff_variants,
                partial(observe_sequence, midpoint=True, report=True,
                        route=True, payload=True, handoff=True))
-        verify(cli, sources, raw, report_deliveries, report_delivery_refusals,
+        verify(cli, sources, raw, report_deliveries, report_delivery_variants,
                partial(observe_sequence, midpoint=True, report=True,
                        route=True, payload=True, handoff=True, delivery=True))
-        verify(cli, sources, raw, saved_handoffs, saved_handoff_refusals,
+        verify(cli, sources, raw, saved_handoffs, saved_handoff_variants,
                partial(observe_sequence, saved_copy=True, midpoint=True,
                        report=True, route=True, payload=True, handoff=True))
-        verify(cli, sources, raw, saved_deliveries, saved_delivery_refusals,
+        verify(cli, sources, raw, saved_deliveries, saved_delivery_variants,
                partial(observe_sequence, saved_copy=True, midpoint=True,
                        report=True, route=True, payload=True, handoff=True, delivery=True))
-        verify(cli, sources, raw, named_defaults, named_default_refusals,
+        verify(cli, sources, raw, named_defaults, named_default_variants,
                partial(observe_sequence, saved_copy=True, midpoint=True,
                        report=True, route=True, payload=True, handoff=True, delivery=True,
                        named_default=True))
         observe_status = partial(observe_sequence, saved_copy=True, midpoint=True,
                                  report=True, route=True, payload=True, handoff=True,
                                  delivery=True, named_default=True, report_status=True)
-        verify(cli, sources, raw, report_statuses, report_status_refusals, observe_status)
-        verify(cli, sources, raw, named_route_limits, named_route_refusals,
+        verify(cli, sources, raw, report_statuses, report_status_variants, observe_status)
+        verify(cli, sources, raw, named_route_limits, named_route_variants,
                partial(observe_status, named_route_limit=True))
-        verify(cli, sources, raw, named_delivery_limits, named_delivery_refusals,
+        verify(cli, sources, raw, named_delivery_limits, named_delivery_variants,
                partial(observe_status, named_route_limit=True,
                        named_delivery_limit="separate"))
         verify(cli, sources, raw, shared_report_limits, {},
                partial(observe_status, named_route_limit=True,
                        named_delivery_limit="shared"))
-        verify(cli, sources, raw, report_route_predicate, report_predicate_refusals,
+        verify(cli, sources, raw, report_route_predicate, report_predicate_variants,
                partial(observe_status, named_route_limit=True,
                        named_delivery_limit="separate", route_helper=True))
         observe_predicates = partial(observe_status, named_route_limit=True,
                                      route_helper=True, delivery_helper=True)
-        verify(cli, sources, raw, report_delivery_predicates, report_delivery_predicate_refusals,
+        verify(cli, sources, raw, report_delivery_predicates, report_delivery_predicate_variants,
                partial(observe_predicates, named_delivery_limit="separate"))
         verify(cli, sources, raw, shared_report_predicates, {},
                partial(observe_predicates, named_delivery_limit="shared"))
-        verify(cli, sources, raw, independent, independent_refusals, observe_independent)
-        verify(cli, sources, raw, mirrored, mirror_refusals,
+        verify(cli, sources, raw, independent, independent_variants, observe_independent)
+        verify(cli, sources, raw, mirrored, mirror_variants,
                partial(observe_independent, mode_source="current"))
-        verify(cli, sources, raw, displaced_modes, displaced_refusals,
+        verify(cli, sources, raw, displaced_modes, displaced_variants,
                partial(observe_independent, mode_source="displaced"))
-        verify(cli, sources, raw, snapshots, snapshot_refusals,
+        verify(cli, sources, raw, snapshots, snapshot_variants,
                partial(observe_independent, mode_source="current", snapshot_first=True))
         verify(cli, sources, raw,
                {"split-current": (b"11", b"4032,35,35,41,35,117,149,35,101\n")},
-               split_writer_refusals,
+               split_writer_variants,
                partial(observe_independent, mode_source="current", distinct_writers=True))
         verify(cli, sources, raw,
                {"split-literal-unit": (b"01", b"4096,93,19,117,93,41,149,19,101\n")}, {},
