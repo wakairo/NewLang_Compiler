@@ -141,7 +141,9 @@ static bool fault_pass(const NLSyntaxTree *unit, const NLSyntaxTree *entry,
     return true;
 }
 
-static bool rollback(const char *path)
+/* One of `parts` runs takes every parts-th failure point, starting at `part`.
+ * Together the runs take each point once. */
+static bool rollback(const char *path, size_t part, size_t parts)
 {
     NLSource *source = NULL, *entry_source = NULL;
     NLParser *parser = NULL, *entry_parser = NULL;
@@ -155,12 +157,12 @@ static bool rollback(const char *path)
           nl_parser_parse_expression_fragment(entry_parser, &entry, NULL) ==
               NL_PARSE_OK);
     for (int registration = 1; registration >= 0; --registration) {
-        size_t count = 0;
+        size_t count = 0, tested = 0;
         CHECK(fault_pass(unit, entry, registration, SIZE_MAX, &count) && count);
-        for (size_t i = 0; i < count; ++i)
+        for (size_t i = part; i < count; i += parts, ++tested)
             CHECK(fault_pass(unit, entry, registration, i, NULL));
-        printf("%s OOM rollback %zu\n",
-               registration ? "registration" : "actual CHECK", count);
+        printf("%s OOM rollback %zu of %zu\n",
+               registration ? "registration" : "actual CHECK", tested, count);
     }
     nl_syntax_tree_destroy(entry);
     nl_parser_destroy(entry_parser);
@@ -173,10 +175,13 @@ static bool rollback(const char *path)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3)
+    size_t part = 0, parts = 1;
+    if (argc != 3 && (argc != 5 || strcmp(argv[1], "rollback") != 0 ||
+                      sscanf(argv[3], "%zu", &part) != 1 ||
+                      sscanf(argv[4], "%zu", &parts) != 1 || part >= parts))
         return 1;
     return (strcmp(argv[1], "observe") == 0 ? observe(argv[2])
-                                            : rollback(argv[2]))
+                                            : rollback(argv[2], part, parts))
                ? 0
                : 1;
 }
