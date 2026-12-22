@@ -17,6 +17,9 @@ typedef struct {
         product_value, result_value, scoped_loan, root_loan, retained_loan,
         integer_pointer, integer_read, assertion, dedicated,
         retained_scalar_loop;
+    /* A guarded usize formal has its own consumers. When it is the only such
+     * operation, the ordinary emitter takes the shapes that they decline. */
+    bool guarded_formal;
 } NLOrdinaryControlProfile;
 
 static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
@@ -103,7 +106,8 @@ static inline NLCheckStatus nl_control_profile_tree(
         return NL_CHECK_RESOURCE_LIMIT;
     const NLSemanticContext *world =
         f->context == destination ? candidate : f->context;
-    profile->dedicated |= f->array4_read || nl_usize_has_guarded_arithmetic(f);
+    profile->dedicated |= f->array4_read;
+    profile->guarded_formal |= nl_usize_has_guarded_arithmetic(f);
     profile->value_expression |= nl_usize_has_ordinary_divrem(f);
     for (size_t i = 0; i < f->count; ++i) {
         const NLCheckedNodeView *node = &f->nodes[i];
@@ -254,6 +258,8 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         profile->integer_pointer && !profile->integer_read;
     profile->scoped_loan |= profile->root_loan && !profile->retained_loan;
     profile->dedicated |= profile->root_loan && !profile->scoped_loan;
+    profile->guarded_formal &= !profile->dedicated;
+    profile->dedicated |= profile->guarded_formal;
     return status;
 }
 

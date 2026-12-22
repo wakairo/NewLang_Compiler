@@ -11,7 +11,7 @@ NARROW = (
     "let fit = u8(bytes); fit",
     "let fit = u8(bytes); let chosen = fit; chosen",
 )
-REJECT = (3, 3, "P3-UNKNOWN-CALLEE")
+SAFE = (0, 0, "")
 ACCEPT = (0, 0, None)
 
 
@@ -118,34 +118,34 @@ def controls():
                               form, bool(index)))
 
 
-def refusal_variant(text, old, new):
+def changed(text, old, new):
     assert text.count(old) == 1, old
     return text.replace(old, new)
 
 
-def refused():
+def variants():
     for profile in PROFILES:
         seed = source(profile, 5, 0, "current", "branch-less")
         for name, old, new, expected in (
-            ("unrelated-actual", "inspect(current)", "inspect(selected)", REJECT),
-            ("wrong-widening-copy", "usize(saved)", "usize(returned)", REJECT),
-            ("backwards-limit", "expanded < usize(156)", "usize(156) < expanded", REJECT),
-            ("fallback-from-peer", "else { u8(69) };", "else { neighbor };", REJECT),
-            ("inline-conversion", "expanded < usize(156)", "usize(saved) < usize(156)", REJECT),
+            ("unrelated-actual", "inspect(current)", "inspect(selected)", SAFE),
+            ("wrong-widening-copy", "usize(saved)", "usize(returned)", SAFE),
+            ("backwards-limit", "expanded < usize(156)", "usize(156) < expanded", SAFE),
+            ("fallback-from-peer", "else { u8(69) };", "else { neighbor };", SAFE),
+            ("inline-conversion", "expanded < usize(156)", "usize(saved) < usize(156)", SAFE),
             ("same-byte-unrelated-reader", "let copied = input;", "let copied = u8(160);",
-             (0, 4, "V1-BACKEND-UNSUPPORTED")),
+             SAFE),
         ):
-            yield f"{profile}-{name}", refusal_variant(seed, old, new), expected
+            yield f"{profile}-{name}", changed(seed, old, new), expected
         weak = source(profile, 8, 1, "current", "branch-equal")
         yield (f"{profile}-weak-guard",
-               refusal_variant(weak, "bytes < usize(256)", "bytes < usize(257)"),
+               changed(weak, "bytes < usize(256)", "bytes < usize(257)"),
                (3, 3, "NUMERIC-CONVERSION-PRECISION"))
 
     inline = source("direct-early", 5, 0, "current", "branch-less")
     count = ("    let batch = usize(1);\n"
              "    let records = if (batch < usize(2)) { usize(5) } else { usize(8) };")
-    yield ("early-caller-if", refusal_variant(inline, "    let records = usize(5);", count),
-           REJECT)
+    yield ("early-caller-if", changed(inline, "    let records = usize(5);", count),
+           SAFE)
     named = source("named-late", 5, 0, "current", "branch-less")
-    yield ("named-direct-count", refusal_variant(named, count, "    let records = usize(5);"),
-           REJECT)
+    yield ("named-direct-count", changed(named, count, "    let records = usize(5);"),
+           SAFE)

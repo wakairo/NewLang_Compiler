@@ -6,7 +6,7 @@ from dataclasses import dataclass
 ORIGINS = {"current": "current", "displaced": "prior", "sibling": "neighbor"}
 REPORT = ("    let wire = if (remembered) { payload } else { u8(11) };\n"
           "    let reported = wire;\n")
-SELECTOR_REFUSAL = (3, 3, "P3-UNKNOWN-CALLEE")
+SAFE = (0, 0, "")
 
 
 @dataclass(frozen=True)
@@ -146,21 +146,21 @@ def cases():
             )
 
 
-def refused():
+def variants():
     seed = Case().source(retained=True)
     changes = (
         ("unrelated-retained-bool", "let remembered = eligible;", "let remembered = false;",
-         SELECTOR_REFUSAL),
-        ("report-bypasses-retained-bool", "if (remembered)", "if (eligible)", SELECTOR_REFUSAL),
+         SAFE),
+        ("report-bypasses-retained-bool", "if (remembered)", "if (eligible)", SAFE),
         ("report-bypasses-reader-result", "if (remembered) { payload }",
-         "if (remembered) { selected }", SELECTOR_REFUSAL),
-        ("report-fallback-is-sibling", "else { u8(11) };", "else { neighbor };", SELECTOR_REFUSAL),
-        ("reader-bypasses-selected", "encode_mode(selected)", "encode_mode(saved)", SELECTOR_REFUSAL),
+         "if (remembered) { selected }", SAFE),
+        ("report-fallback-is-sibling", "else { u8(11) };", "else { neighbor };", SAFE),
+        ("reader-bypasses-selected", "encode_mode(selected)", "encode_mode(saved)", SAFE),
         ("same-byte-unrelated-encoder", "let encoded = value;", "let encoded = u8(144);",
-         (0, 4, "V1-BACKEND-UNSUPPORTED")),
+         SAFE),
         ("weak-narrowing-guard", "bytes < usize(192)", "bytes < usize(257)",
          (3, 3, "NUMERIC-CONVERSION-PRECISION")),
-        ("redundant-bool-copy", REPORT, "", SELECTOR_REFUSAL),
+        ("redundant-bool-copy", REPORT, "", SAFE),
     )
     for name, original, substitution, verdict in changes:
         assert seed.count(original) == 1

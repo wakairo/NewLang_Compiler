@@ -12,6 +12,7 @@ typedef struct {
     size_t limit, step;
 } NLGuardedUsizePlan;
 /* Routing information only. A consumer must validate the retained guard. */
+bool nl_usize_guarded_arithmetic(const NLCheckedFragment *, NLCheckedNodeId);
 bool nl_usize_has_guarded_arithmetic(const NLCheckedFragment *);
 bool nl_guarded_usize_same_current(const NLSemanticContext *,
                                    const NLSemanticContext *, NLSymbolId);

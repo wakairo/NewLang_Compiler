@@ -88,8 +88,8 @@ def controls():
                oracle(profile, count, index, None, False, arm, tail))
 
 
-def refused():
-    unknown = (3, 3, "P3-UNKNOWN-CALLEE")
+def variants():
+    safe = (0, 0, "")
     for profile in PROFILES:
         seed = source(profile, 3, 0, "current")
         copied = source(profile, 4, 1, "sibling", alias=True)
@@ -103,10 +103,10 @@ def refused():
         }
         for name, (text, old, new) in changes.items():
             assert text.count(old) == 1
-            yield f"{profile}-{name}", text.replace(old, new), unknown, unknown
+            yield f"{profile}-{name}", text.replace(old, new), safe
     seed = source("named-late", 3, 0, "current")
     yield ("named-reader-unrelated-result", seed.replace("let observed = value;", "let observed = u8(192);"),
-           unknown, (0, 4, "V1-BACKEND-UNSUPPORTED"))
+           safe)
     seed = source("direct-early", 4, 1, "sibling", arm=2)
     precision = (3, 3, "NUMERIC-CONVERSION-PRECISION")
-    yield "early-weak-guard", seed.replace("bytes < usize(256)", "bytes < usize(257)"), precision, precision
+    yield "early-weak-guard", seed.replace("bytes < usize(256)", "bytes < usize(257)"), precision

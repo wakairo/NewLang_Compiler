@@ -6,7 +6,7 @@ from itertools import product
 ORIGINS = {"current": "current", "displaced": "remembered", "sibling": "neighbor"}
 FORMS = ("value", "compare", "branch-less", "branch-equal")
 CONTROL = (0, 0, None)
-REJECT = (3, 3, "P3-UNKNOWN-CALLEE")
+SAFE = (0, 0, "")
 
 
 def source(count, index, origin, form, *, alias=False):
@@ -84,7 +84,7 @@ def paired_controls():
     for count, origin in product((3, 4), ORIGINS):
         index = (count + tuple(ORIGINS).index(origin)) % 2
         yield (f"reader-only-{origin}-{count}", source(count, index, origin, "reader", alias=bool(index)),
-               oracle(count, index, origin, "reader", bool(index)), REJECT, CONTROL)
+               oracle(count, index, origin, "reader", bool(index)), (3, 3, "P3-UNKNOWN-CALLEE"), CONTROL)
     for count in (3, 4):
         yield f"writer-only-{count}", source(count, count % 2, "current", "writer"), None, CONTROL, CONTROL
 
@@ -110,7 +110,7 @@ fn main() -> unit {{
         yield f"standalone-widen-{value}", text, {"value": value, "used": 17 if value > 102 else 89}
 
 
-def refused():
+def variants():
     seed = source(3, 0, "current", "branch-less")
     cases = {
         "copy-from-field": ("let saved = response;", "let saved = current;"),
@@ -126,9 +126,9 @@ def refused():
     }
     for name, (old, new) in cases.items():
         assert seed.count(old) == 1
-        yield name, seed.replace(old, new), REJECT
+        yield name, seed.replace(old, new), SAFE
     yield ("same-numeric-unrelated-reader",
            seed.replace("let sampled = input;", "let sampled = u8(192);"),
-           (0, 4, "V1-BACKEND-UNSUPPORTED"))
+           SAFE)
     yield ("insufficient-selector-guard", seed.replace("bytes < usize(256)", "bytes < usize(257)"),
            (3, 3, "NUMERIC-CONVERSION-PRECISION"))

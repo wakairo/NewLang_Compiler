@@ -41,10 +41,10 @@ def positives():
         yield test, source(count, index, form, origin, alias=alias), oracle
 
 
-def refused():
+def variants():
     seed = source(3, 0, "direct", "current")
     alias = source(3, 0, "direct", "current", alias=True)
-    unknown = (3, 3, "P3-UNKNOWN-CALLEE")
+    safe = (0, 0, "")
     cases = {
         "equal-literal-actual": seed.replace("report_mode(updated)", "report_mode(u8(192))"),
         "pre-loan-byte-actual": seed.replace("report_mode(updated)", "report_mode(incoming)"),
@@ -63,7 +63,7 @@ def refused():
     }
     for name, text in cases.items():
         assert text != (alias if name == "same-byte-alias" else seed)
-        yield name, text, unknown
+        yield name, text, safe
     bad_bound = source(4, 1, "direct", "current").replace("bytes < usize(256)", "bytes < usize(257)")
     yield "insufficient-bound", bad_bound, (3, 3, "NUMERIC-CONVERSION-PRECISION")
     leave = (tests / "p1734" / "source" / "scope-exit.nl").read_text()

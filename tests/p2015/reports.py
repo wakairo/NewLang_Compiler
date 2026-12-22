@@ -111,20 +111,19 @@ def cases():
         yield name, *report_case(profile, count, index, "handoff-previous", origin)
 
 
-def refused():
+def variants():
     seed = stream_source("inline-late", 5, 1, 87, "handoff-previous", "equal")
-    unknown = (3, 3, "P3-UNKNOWN-CALLEE")
+    safe = (0, 0, "")
     precision = (3, 3, "NUMERIC-CONVERSION-PRECISION")
-    unsupported = (0, 4, "V1-BACKEND-UNSUPPORTED")
     for name, before, after, expected in (
-        ("sibling-as-fallback", "else { prior };", "else { neighbor };", unknown),
-        ("change-argument-as-fallback", "else { prior };", "else { proposed };", unknown),
-        ("bypass-selection", "encode_report(selected)", "encode_report(prior)", unknown),
-        ("bypass-result", "let delivered = sent;", "let delivered = selected;", unknown),
-        ("disconnected-old", "let prior = displaced;", "let prior = u8(87);", unknown),
+        ("sibling-as-fallback", "else { prior };", "else { neighbor };", safe),
+        ("change-argument-as-fallback", "else { prior };", "else { proposed };", safe),
+        ("bypass-selection", "encode_report(selected)", "encode_report(prior)", safe),
+        ("bypass-result", "let delivered = sent;", "let delivered = selected;", safe),
+        ("disconnected-old", "let prior = displaced;", "let prior = u8(87);", safe),
         ("narrowing-allows-256", "bytes < usize(192)", "bytes < usize(257)", precision),
         ("literal-in-second-reader", "let report_code = value;",
-         "let report_code = u8(87);", unsupported),
+         "let report_code = u8(87);", safe),
     ):
         assert seed.count(before) == 1
         yield name, seed.replace(before, after), expected
@@ -132,4 +131,4 @@ def refused():
     # Equality of the old byte and its sibling gives the sibling no new origin.
     sibling = seed.replace("marks: u8(219)", "marks: u8(87)")
     assert sibling != seed
-    yield "equal-sibling-as-fallback", sibling.replace("else { prior };", "else { neighbor };"), unknown
+    yield "equal-sibling-as-fallback", sibling.replace("else { prior };", "else { neighbor };"), safe

@@ -58,7 +58,7 @@ def accepted():
         yield f"tail-{count}-index{index}", source(count, index, ARMS["direct"], tail=True), index, expected(count)
 
 
-def refused():
+def variants():
     seed = source(3, 0, ARMS["direct"])
     for name, text in {
         "literal-actual": seed.replace("set_queue_mode(writer, selected)", "set_queue_mode(writer, u8(192))"),
@@ -73,10 +73,10 @@ def refused():
         "two-replacements": seed.replace("    displaced\n", "    let second = replace(slot, next);\n    displaced\n"),
         "early-narrowed-descriptor": source(3, 0, ARMS["direct"], early=True),
     }.items():
-        yield name, text, "P3-UNKNOWN-CALLEE"
+        yield name, text, None
     for count, index in ((3, 1), (4, 0)):
         yield (f"sibling-first-{count}-index{index}",
-               source(count, index, ARMS["copied"], sibling_first=True), "P3-UNKNOWN-CALLEE")
+               source(count, index, ARMS["copied"], sibling_first=True), None)
     yield "weak-bound", source(4, 0, ARMS["direct"], bound=257), "NUMERIC-CONVERSION-PRECISION"
     path = Path(__file__).resolve().parents[1] / "p1734/source/scope-exit.nl"
     yield "scope-exit", path.read_text(), "P8-EXIT-DEPENDENCY"

@@ -76,9 +76,9 @@ def named_control():
     return "registered-late", alternate, oracle(3, 0, 192)
 
 
-def negatives():
+def variant_cases():
     seed = source(3, 0, NARROWING["direct"])
-    rejects = {
+    variants = {
         "equal-literal-update": seed.replace("replace(writer, incoming)", "replace(writer, u8(192))"),
         "equal-literal-old": seed.replace("let old_again = old;", "let old_again = u8(11);"),
         "wrong-origin-old": seed.replace("let old_again = old;", "let old_again = updated;"),
@@ -90,8 +90,8 @@ def negatives():
             "    let updated = original@mode;"),
         "early-computed": source(3, 0, NARROWING["direct"], early=True),
     }
-    for name, text in rejects.items():
-        yield name, text, (3, 3, "P3-UNKNOWN-CALLEE")
+    for name, text in variants.items():
+        yield name, text, (0, 0, "")
     yield ("insufficient-bound", source(4, 0, NARROWING["direct"], bound=257),
            (3, 3, "NUMERIC-CONVERSION-PRECISION"))
     yield ("cast-in-false-arm", source(4, 0, NARROWING["direct"], fallback="u8(bytes)"),
@@ -103,9 +103,9 @@ def more_boundaries():
     start = seed.index("    let original")
     end = seed.index("    return unit;", start)
     unused = seed[:start] + "    let observed = incoming;\n" + seed[end:]
-    unknown = (3, 3, "P3-UNKNOWN-CALLEE")
-    yield "scalar-selector-unused-descriptor", unused, unknown
+    safe = (0, 0, "")
+    yield "scalar-selector-unused-descriptor", unused, safe
     yield ("different-caller", seed + "\nfn unrelated(value: usize) -> u8 { queue_mode(value) }\n",
-           unknown)
+           safe)
     substituted = source(3, 0, "let other = usize(192); u8(other)")
     yield "wrong-cast-origin", substituted, (3, 3, "NUMERIC-CONVERSION-PRECISION")

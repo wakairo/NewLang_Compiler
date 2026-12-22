@@ -6788,6 +6788,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
                          .u8_export = export_name != NULL};
     CopyCallPlan copy_calls = {0};
     CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
+    bool guarded_formal = false;
     const NLCheckedFragment *body =
         !program.u8_export && root_view && root_view->type == program.unit
             ? entry_body
@@ -6842,6 +6843,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
             if (!profile.retained_scalar_loop)
                 goto copy_call;
         }
+        guarded_formal = profile.guarded_formal;
         const bool ordinary_control = nl_control_profile_needs_world(profile);
         const bool ordinary_values =
             !profile.dedicated && !profile.selection &&
@@ -6978,6 +6980,14 @@ emit:
     goto cleanup;
 
 copy_call:
+    if (guarded_formal && admission == COPY_CALL_UNSUPPORTED)
+        admission = copy_call_prepare(&copy_calls, entry, evidence, true);
+    if (admission == COPY_CALL_RESOURCE) {
+        result =
+            report_error("V0-C-RESOURCE",
+                         "integer range replay workspace unavailable", path, 1);
+        goto cleanup;
+    }
     if (admission == COPY_CALL_READY) {
         copy_calls.assume_contracts = assume_contracts;
         result =

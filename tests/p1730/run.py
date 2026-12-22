@@ -15,7 +15,7 @@ original = {
 admitted = {
     "early-reverse": (b"1023,65472,97,11,97,213\n", b"1"),
 }
-refused = (
+variants = (
     "early-wrong-selector-actual",
     "early-independent-literal",
     "early-duplicate-target-read",
@@ -34,4 +34,4 @@ if __name__ == "__main__":
     with scope as directory:
         raw = Path(directory)
         verify(compiler, tests / "p1712" / "source", raw, original, (), early=True)
-        verify(compiler, fixtures, raw, admitted, refused, early=True)
+        verify(compiler, fixtures, raw, admitted, variants, early=True)

@@ -6,7 +6,7 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from reports import cases, refused
+from reports import cases, variants
 
 
 writer_tests = Path(__file__).resolve().parents[1] / "p2003"
@@ -99,10 +99,12 @@ def main(compiler, cc, sanitizer):
             native(case, cc, sanitizer, raw, b"")
             native(case, cc, sanitizer, trace, expected)
             print(name, expected.decode().strip().replace("\n", " -> "), flush=True)
-        for name, text, status in refused():
+        for name, text, status in variants():
             case = root / name
             case.mkdir()
-            verify(case, text, compiler, status)
+            raw = verify(case, text, compiler, status)
+            if raw:
+                native(case, cc, sanitizer, raw, b"")
             print(name, *status, flush=True)
 
 

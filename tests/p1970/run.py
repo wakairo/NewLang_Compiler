@@ -14,10 +14,10 @@ verify = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1965/run.py"
 def main(cli, cc, sanitizer):
     cases = [(name, text, oracle, None)
              for early in (False, True) for name, text, oracle in direct_counts(early)]
-    cases.extend((name, text, None, (3, 3, diagnostic))
+    cases.extend((name, text, None, verdict)
                  for group in (boundaries(), early_boundaries())
-                 for name, text, diagnostic in group)
-    cases.extend((name, text, None, (0, 4, "V1-BACKEND-UNSUPPORTED"))
+                 for name, text, verdict in group)
+    cases.extend((name, text, None, (0, 0, ""))
                  for name, text, _ in writer_controls() if name.startswith("literal-"))
     for name, text, oracle, verdict in cases:
         with TemporaryDirectory(prefix="p1970-") as tmp:

@@ -1,7 +1,7 @@
 fn measure_grid() -> usize {
     let bound = usize(90);
     let flag = usize(63) < bound;
-    let count = if (flag) { usize(23) } else { usize(29) };
+    let count = if (flag) { usize(23) } else { usize(18446744073709551615) };
     count * usize(11)
 }
 

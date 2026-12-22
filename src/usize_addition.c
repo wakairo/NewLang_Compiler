@@ -1193,6 +1193,12 @@ bool nl_usize_has_ordinary_divrem(const NLCheckedFragment *f)
     return false;
 }
 
+bool nl_usize_guarded_arithmetic(const NLCheckedFragment *f, NLCheckedNodeId id)
+{
+    const NLUsizeAdditionProof *p = find(f, id);
+    return p && p->guarded;
+}
+
 bool nl_usize_has_guarded_arithmetic(const NLCheckedFragment *f)
 {
     for (const NLUsizeAdditionProof *p = f->usize_additions; p; p = p->next)

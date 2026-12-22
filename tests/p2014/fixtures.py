@@ -8,8 +8,7 @@ ORIGINS = {"current": "current", "displaced": "prior", "sibling": "neighbor"}
 ORDERS = ("less", "equal")
 
 ACCEPT = (0, 0, None)
-REJECT = (3, 3, "P3-UNKNOWN-CALLEE")
-C17_REJECT = (0, 4, "V1-BACKEND-UNSUPPORTED")
+SAFE = (0, 0, "")
 
 
 def source(profile, count, index, origin, order, *, forward=True, first_alias=False,
@@ -129,19 +128,19 @@ def controls():
                       False, bool(index), False, False))
 
 
-def refused():
+def variants():
     for profile in PROFILES:
         seed = source(profile, 3, 0, "current", "less")
         for name, old, new, status in (
-            ("bypass-selection", "read_selected(selected)", "read_selected(saved)", REJECT),
-            ("same-byte-actual", "read_selected(selected)", "read_selected(u8(144))", REJECT),
+            ("bypass-selection", "read_selected(selected)", "read_selected(saved)", SAFE),
+            ("same-byte-actual", "read_selected(selected)", "read_selected(u8(144))", SAFE),
             ("unrelated-result-body", "let forwarded = value;", "let forwarded = u8(144);",
-             C17_REJECT),
-            ("wrong-result-copy", "let stored = result;", "let stored = selected;", REJECT),
-            ("nonliteral-fallback", "else { u8(79) };", "else { neighbor };", REJECT),
+             SAFE),
+            ("wrong-result-copy", "let stored = result;", "let stored = selected;", SAFE),
+            ("nonliteral-fallback", "else { u8(79) };", "else { neighbor };", SAFE),
             ("third-call", "let stored = result;",
              "let stored = result;\n    let again = read_selected(stored);\n    let final = again;",
-             REJECT),
+             SAFE),
         ):
             assert seed.count(old) == 1
             yield f"{profile}-{name}", seed.replace(old, new), status

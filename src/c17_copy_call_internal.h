@@ -1672,11 +1672,15 @@ static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
 {
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    if (frame->loop && !node->scalar_result.known &&
-        ((node->kind == NL_CHECKED_USIZE_ADDITION &&
-          nl_integer_read_op(f->source, node->name) == NL_INTEGER_ADD) ||
-         (node->kind == NL_CHECKED_USIZE_SUBTRACTION &&
-          nl_integer_read_op(f->source, node->name) == NL_INTEGER_SUB)))
+    /* The receipt of a guarded formal names its own source shape. Here the
+     * range proof of any other integer type answers the same question. */
+    if (!node->scalar_result.known &&
+        (nl_usize_guarded_arithmetic(f, id) ||
+         (frame->loop &&
+          ((node->kind == NL_CHECKED_USIZE_ADDITION &&
+            nl_integer_read_op(f->source, node->name) == NL_INTEGER_ADD) ||
+           (node->kind == NL_CHECKED_USIZE_SUBTRACTION &&
+            nl_integer_read_op(f->source, node->name) == NL_INTEGER_SUB)))))
         return copy_call_integer_binary(plan, frame, id, depth);
     NLCheckedUsizeOperands operands;
     if (!nl_checked_usize_operands(f, id, node, plan->usize, &operands) ||
@@ -1695,6 +1699,16 @@ static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
            copy_call_scalar_value(f, node, &result) &&
            nl_checked_usize_comparison_result(f->source, node, operands,
                                               plan->boolean, &a, &b, &result);
+}
+
+static bool copy_call_excludes(const NLCheckedFragment *f, NLCheckedNodeId id,
+                               const NLCheckedFragment *body,
+                               const NLCheckedNodeView *operand,
+                               NLSemanticValueView value,
+                               const NLIntegerType *type, uint64_t excluded)
+{
+    return nl_integer_carried_exclusion(type, value, (size_t)excluded) ||
+           nl_integer_replay_excludes(f, id, body, operand, (size_t)excluded);
 }
 
 static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -1729,7 +1743,8 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
             !nl_integer_operand_bits_fit(integer, b))
             return false;
         const NLCheckedFragment *body = frame->function->body;
-        if (!nl_integer_replay_unentered(f, id, body)) {
+        if (!nl_integer_unentered(a) && !nl_integer_unentered(b) &&
+            !nl_integer_replay_unentered(f, id, body)) {
             bool range_proven = false;
             if (nl_integer_bounded_arithmetic(op) ||
                 integer->kind == NL_TYPE_USIZE) {
@@ -1776,19 +1791,23 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                 if (!nl_integer_divrem_can_use_guard(integer, op, evaluation, a,
                                                      b) ||
                     ((!b.scalar_known || !b.scalar_value) &&
-                     !nl_integer_replay_excludes(f, id, body, operands.right,
-                                                 0)))
+                     !copy_call_excludes(f, id, body, operands.right, b,
+                                         integer, 0)))
                     return false;
                 if (nl_integer_needs_quotient_guard(integer, op, a, b) &&
-                    !nl_integer_replay_excludes(
-                        f, id, body, left, (size_t)nl_integer_sign(integer)) &&
-                    !nl_integer_replay_excludes(
-                        f, id, body, operands.right,
-                        (size_t)nl_integer_mask(integer)))
+                    !copy_call_excludes(f, id, body, left, a, integer,
+                                        nl_integer_sign(integer)) &&
+                    !copy_call_excludes(f, id, body, operands.right, b, integer,
+                                        nl_integer_mask(integer)))
                     return false;
             }
         }
         plan->uses_division_trap |= nl_integer_divrem(op);
+        known = false;
+        bits = 0;
+    }
+    /* A guarded formal keeps an unknown result for each concrete actual. */
+    if (nl_usize_guarded_arithmetic(f, id)) {
         known = false;
         bits = 0;
     }

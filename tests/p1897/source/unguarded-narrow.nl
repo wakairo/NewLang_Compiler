@@ -3,7 +3,7 @@ fn read_quota(seed: usize) -> u8 {
 }
 
 fn widen_quota(octet: u8) -> usize {
-    usize(octet)
+    usize(octet) + usize(1)
 }
 
 fn main() -> unit {

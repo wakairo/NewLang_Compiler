@@ -91,31 +91,31 @@ def oracle(kind, form, key, alias, ending, direct_count=False):
                         "original_copy": "payload"}}
 
 
-def negative_cases(direct_count=False):
+def variant_cases(direct_count=False):
     prefix = "direct-count-" if direct_count else ""
     scalar = source("scalar", "direct", 1, direct_count=direct_count)
     alias = source("scalar", "direct", 1, True, direct_count=direct_count)
     unit = source("unit", "direct", 1, direct_count=direct_count)
-    backend = (0, 4, "V1-BACKEND-UNSUPPORTED")
+    safe = (0, 0, "")
     precision = (3, 3, "NUMERIC-CONVERSION-PRECISION")
     result_copy = "let reported_copy = reported;"
     original_copy = "let payload_copy = payload;"
     cases = {
-        "direct-equal-literal": (scalar.replace("read_bucket(payload)", "read_bucket(u8(192))"), backend),
-        "aliased-equal-literal": (alias.replace("let supplied = payload;", "let supplied = u8(192);"), backend),
-        "result-copy-from-original": (scalar.replace(result_copy, "let reported_copy = payload;"), backend),
-        "original-copy-from-result": (scalar.replace(original_copy, "let payload_copy = reported;"), backend),
+        "direct-equal-literal": (scalar.replace("read_bucket(payload)", "read_bucket(u8(192))"), safe),
+        "aliased-equal-literal": (alias.replace("let supplied = payload;", "let supplied = u8(192);"), safe),
+        "result-copy-from-original": (scalar.replace(result_copy, "let reported_copy = payload;"), safe),
+        "original-copy-from-result": (scalar.replace(original_copy, "let payload_copy = reported;"), safe),
         "swap-copy-sources": (scalar.replace(result_copy, "let reported_copy = payload;")
-                                    .replace(original_copy, "let payload_copy = reported;"), backend),
+                                    .replace(original_copy, "let payload_copy = reported;"), safe),
         "original-copy-before-unit": (unit.replace("    read_bucket(payload);\n    " + original_copy,
-                                                   "    " + original_copy + "\n    read_bucket(payload);"), backend),
+                                                   "    " + original_copy + "\n    read_bucket(payload);"), safe),
         "discard-scalar-result": (scalar.replace("let reported = read_bucket(payload);\n    " + result_copy,
-                                                 "read_bucket(payload);"), backend),
+                                                 "read_bucket(payload);"), safe),
         "two-unit-consumers": (unit.replace("    read_bucket(payload);",
-                                            "    read_bucket(payload);\n    read_bucket(payload);"), backend),
+                                            "    read_bucket(payload);\n    read_bucket(payload);"), safe),
         "nested-unit-consumer": (unit.replace(UNIT, UNIT.replace("read_bucket", "recheck") +
-                                      UNIT.replace("    saved;", "    recheck(saved);")), backend),
-        "literal-selector": (source("scalar", "direct", 1, yes="u8(192)", direct_count=direct_count), backend),
+                                      UNIT.replace("    saved;", "    recheck(saved);")), safe),
+        "literal-selector": (source("scalar", "direct", 1, yes="u8(192)", direct_count=direct_count), safe),
         "wrong-actual-type": (scalar.replace("read_bucket(payload)", "read_bucket(total)"),
                               (3, 3, "P3-TYPE-MISMATCH")),
         "insufficient-bound": (source("scalar", "direct", 2, bound=257, direct_count=direct_count), precision),
@@ -123,12 +123,12 @@ def negative_cases(direct_count=False):
     }
     if direct_count:
         cases.update({
-            "equal-literal-count": (scalar.replace("stripe_bytes(records)", "stripe_bytes(usize(3))"), backend),
-            "equal-literal-total": (scalar.replace("field_byte(total)", "field_byte(usize(192))"), backend),
+            "equal-literal-count": (scalar.replace("stripe_bytes(records)", "stripe_bytes(usize(3))"), safe),
+            "equal-literal-total": (scalar.replace("field_byte(total)", "field_byte(usize(192))"), safe),
             "copied-count": (scalar.replace("    let total = stripe_bytes(records);",
                                             "    let count_copy = records;\n"
-                                            "    let total = stripe_bytes(count_copy);"), backend),
-            "equal-constant-reader": (scalar.replace("let saved = sample;", "let saved = u8(192);"), backend),
+                                            "    let total = stripe_bytes(count_copy);"), safe),
+            "equal-constant-reader": (scalar.replace("let saved = sample;", "let saved = u8(192);"), safe),
         })
     for name, (program, predicted) in cases.items():
         yield prefix + name, program, predicted

@@ -18,13 +18,9 @@ admitted = {
     "selector-known-only": None,
 }
 # p1730 runs the original descriptor sources as native positives.
-refused = {
-    "wrong-actual": 4,
-    "copy-alias": 4,
-    "extra-call": 4,
-    "bound-local": 4,
-    "too-wide": 3,
-}
+# No trace is modelled for these: the emitted program itself runs.
+variants = ("wrong-actual", "copy-alias", "extra-call", "bound-local")
+refused = {"too-wide": 3}
 
 
 def observe(c):
@@ -50,7 +46,7 @@ def verify(compiler, sources, raw):
     gcc = shutil.which("gcc")
     clang = shutil.which("clang-23") or shutil.which("clang")
     assert gcc and clang
-    for name in (*admitted, *refused):
+    for name in (*admitted, *variants, *refused):
         work = raw / name
         work.mkdir()
         source = sources / (name + ".nl")
@@ -80,6 +76,11 @@ def verify(compiler, sources, raw):
             continue
         assert not any(result.stderr for result in (check, emit, existing, created))
         assert emit.stdout == target.read_bytes() == absent.read_bytes()
+        if name in variants:
+            for label, host in (("gcc", gcc), ("clang", clang)):
+                support["native"](work, host, [(label + "-original", target, b"")])
+            print(f"{name} original program runs")
+            continue
         expected = admitted[name]
         if expected:
             observed = work / "observed.c"

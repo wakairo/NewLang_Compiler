@@ -5,7 +5,7 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from reports import cases, refused
+from reports import cases, variants
 
 
 tests = Path(__file__).resolve().parents[1]
@@ -139,10 +139,12 @@ def main(compiler, cc, sanitizer):
             native(work, cc, sanitizer, raw, b"")
             native(work, cc, sanitizer, observed, expected)
             print(name, expected.decode().strip().replace("\n", " -> "), flush=True)
-        for name, source, verdict in refused():
+        for name, source, verdict in variants():
             work = root / name
             work.mkdir()
-            verify(work, source, compiler, verdict)
+            raw = verify(work, source, compiler, verdict)
+            if raw:
+                native(work, cc, sanitizer, raw, b"")
             print(name, *verdict, flush=True)
 
 

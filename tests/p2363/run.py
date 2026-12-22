@@ -81,6 +81,7 @@ def main(compiler, host, sanitizer):
             ("sole-normal-arm", continuation),
             ("named-replace-u16", named_replace(counts)),
             ("subspan", (HERE / "positive-subspan.nl").read_text()),
+            ("different-span-same-length", change(other, "i < len(view)", "i < len(other)")),
             ("read-only-body", (HERE / "read-only-write-loan.nl").read_text()),
         ):
             directory = root / name
@@ -92,8 +93,6 @@ def main(compiler, host, sanitizer):
         for name, source, diagnostic in (
             ("different-extent", change(short, "i < len(view)", "i < len(all)"),
              "SPAN-ELEMENT-BOUNDS"),
-            ("different-span-same-length", change(other, "i < len(view)", "i < len(other)"),
-             "P7-SINGULAR-REF-PRECISION"),
             ("at-end", change(public, "element(view, i)", "element(view, len(view))"),
              "SPAN-ELEMENT-BOUNDS"),
             ("read-loan", change(public, "loan_write(b)", "loan_read(b)"),

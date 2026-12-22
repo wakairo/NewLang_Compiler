@@ -588,19 +588,18 @@ static bool integer_conversion_tests(void)
         ("{let amount=usize(255); assert(usize(255)>=amount); "
          "let saved=amount; {u8(saved)}}"),
         "{assert(input<=usize(255)); let saved=input; u8(saved)}",
+        "{let other=usize(255); u8(other)}",
     };
     for (size_t i = 0; i < sizeof(positives) / sizeof(*positives); ++i) {
         TestChecked checked = {0};
         CHECK(test_run(context, positives[i], TEST_SOURCE, NL_CHECK_OK, NULL,
                        &checked));
-        CHECK(octet_result(checked.artifact, i == 0, 255));
+        CHECK(octet_result(checked.artifact, i != 1, 255));
         test_checked_destroy(&checked);
     }
     const char *negatives[] = {
         "u8(input)", /* A previous CHECK's assertion is out of scope. */
         "{let amount=usize(256); assert(amount<=usize(256)); u8(amount)}",
-        ("{let amount=usize(42); assert(amount<=usize(255)); "
-         "let other=usize(42); u8(other)}"),
         "{assert(input<=usize(255)); u8({input})}",
     };
     for (size_t i = 0; i < sizeof(negatives) / sizeof(*negatives); ++i)
