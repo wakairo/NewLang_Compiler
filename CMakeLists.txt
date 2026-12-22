@@ -2870,6 +2870,13 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2422_join_rollback.unit COMMAND p2119_owned rollback "${p2422_input}")
     add_test(NAME p2422_join_named_output.unit COMMAND p694_fault_test
         "${p2422_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2422-join.c" resource)
+    add_test(NAME p2422_helper.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/helper.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2422_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/helper.nl")
+    add_test(NAME p2422_helper_rollback.unit COMMAND p2119_owned rollback "${p2422_input}")
+    add_test(NAME p2422_helper_named_output.unit COMMAND p694_fault_test
+        "${p2422_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2422-helper.c" resource)
     add_executable(p2394_loan_owned tests/p2394/owned.c)
     target_include_directories(p2394_loan_owned PRIVATE src)
     target_link_libraries(p2394_loan_owned PRIVATE newlang_semantic)
@@ -3291,8 +3298,11 @@ include(tests/p1455/CMakeLists.txt)
         p2421_allocation_sites_rollback.unit
         p2421_allocation_sites_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2422_join.integration p2422_join_rollback.unit
-        p2422_join_named_output.unit PROPERTIES TIMEOUT 180)
-    set_tests_properties(p2422_join.integration PROPERTIES PROCESSORS 4)
+        p2422_join_named_output.unit p2422_helper.integration
+        p2422_helper_rollback.unit p2422_helper_named_output.unit PROPERTIES TIMEOUT 180)
+    # Each runs up to four jobs at a time.
+    set_tests_properties(p2422_join.integration p2422_helper.integration
+        p2394_processing_in_loans.integration PROPERTIES PROCESSORS 4)
     set_tests_properties(${p2394_sweeps} PROPERTIES TIMEOUT 180)
     set_tests_properties(p2394_processing_in_loans.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2349_copy_sum_iteration_rollback.unit

@@ -232,10 +232,13 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
         return copy_call_lexical_loan(frame, &actual, true) ||
                copy_call_root_loan(frame, &ref) ||
                copy_call_grant_scope(frame, ref, root);
-    return !place.parent_aggregate && root.implicit_local &&
-           (nl_ordinary_copy_sum_type(c, root.type) ||
-            nl_fixed_array_type(c, root.type)) &&
-           copy_call_root_loan(frame, &ref);
+    return !place.parent_aggregate &&
+           (copy_call_grant_scope(frame, ref, root) ||
+            (root.implicit_local &&
+             (nl_ordinary_copy_sum_type(c, root.type) ||
+              nl_fixed_array_type(c, root.type) ||
+              nl_ordinary_integer_loan_type(c, root.type)) &&
+             copy_call_root_loan(frame, &ref)));
 }
 
 static bool copy_call_scoped_value(const CopyCallFrame *frame,
@@ -725,8 +728,8 @@ static bool copy_call_exits_end_binding(const CopyCallFrame *frame,
     const NLControlExits *exits = f->exits;
     const bool iteration = loop && copy_call_iteration(f) == loop->body &&
                            symbol >= loop->parameter + loop->count;
-    const bool returning = frame->allocated && frame->function &&
-                           nl_control_exits_only_return(
+    const bool returning =
+        frame->function && nl_control_exits_only_return(
                                exits, frame->function->body->function_target);
     if (!iteration && !returning)
         return false;
@@ -1410,19 +1413,11 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
-    if (loop.array_write.place) {
-        const NLCheckedNodeView *header =
-            frame->loan ? frame->loan->node : NULL;
-        const NLReferenceFacts ref = loop.array_write;
-        if (!header || header->kind != NL_CHECKED_LOAN_HEADER ||
-            header->field.present || header->loan.from_ptr ||
-            header->loan.is_exclusive ||
-            header->loan.access != NL_ACCESS_WRITE ||
-            header->loan.place != ref.place ||
-            header->loan.scope != ref.scope ||
-            header->loan.incarnation != ref.incarnation)
-            return false;
-    }
+    /* The loan surrounds the loop, or the call that brought its ref here. */
+    if (loop.array_write.place &&
+        (!loop.array_write.writable ||
+         !copy_call_root_loan(frame, &loop.array_write)))
+        return false;
     NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
     if (status == NL_CHECK_OK && nl_linear_break_scalar_cycle(f, id)) {
         NLLinearBreakView receipt;
@@ -2694,8 +2689,9 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     case NL_CHECKED_IDENTIFIER: {
         NLSemanticValueView capability;
-        if (copy_call_aggregate_reference(frame, node, &capability))
-            return copy_call_reference(plan, frame, node, &capability);
+        if (copy_call_aggregate_reference(frame, node, &capability) &&
+            copy_call_reference(plan, frame, node, &capability))
+            return true;
         return node->result_count == 1 &&
                (copy_grant_identifier(plan, frame, node) ||
                 copy_call_copy(plan, frame, node));

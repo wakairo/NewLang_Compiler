@@ -78,6 +78,23 @@ JOINS = {
     "payload-in-one-arm": (LEVEL,
         "match target { Empty => { u8(0) }, Full(held) => { @; read(held) } }",
         ["store(held, u8(5)); unit", "unit", "unit"], [5, 1, 1], [5, 1, 1]),
+    "payload-every-arm-returns": (LEVEL,
+        "match target { Empty => { u8(0) }, Full(held) => { @ } }",
+        ["store(held, u8(5)); return u8(1);", "return read(held);", "return u8(3);"],
+        [1, 1, 3], [5, 1, 1]),
+    "payload-arm-changes-a-local": (LEVEL,
+        "let kept = u8(1); match target { Empty => { unit }, Full(held) => { "
+        "loan_write(kept) { |w| store(w, u8(6)) }; @ } }; kept",
+        ["return kept;", "loan_write(kept) { |w| store(w, u8(7)) }; return kept;", "return u8(3);"],
+        [6, 7, 3], [1, 1, 1]),
+    "every-arm-returns-past-a-local": (LEVEL,
+        "let kept = u8(2); let lead = Two::B; match lead { A => { unit }, B => { let held = kept; "
+        "match target { Empty => { return u8(3); }, Full(value) => { @ } } } }; kept",
+        ["return u8(4);", "return held;", "return read(value);"], [4, 2, 1], [1, 1, 1]),
+    "inner-choice-returns-a-changed-local": (None,
+        "let kept = u8(1); let seen = @; seen",
+        ["u8(8)", "loan_write(kept) { |w| store(w, u8(6)) }; if (first) { return u8(2); } else { return kept; }",
+         "u8(9)"], [8, 6, 9], None),
     "one-arm-writes": (SCALAR, "@; read(target)",
         ["store(target, u8(5)); unit", "unit", "unit"], [5, 1, 1], [5, 1, 1]),
     "arms-write-and-answer": (SCALAR, "let seen = @; seen",
@@ -225,9 +242,22 @@ def calling(body, root, result=None, after=None):
     return text + "    unit\n}\n"
 
 
+def traced(compiler, host, source, directory, failed):
+    """Run with the given allocation trial failing, and check every release."""
+    success, run = SUPPORT["success"], SUPPORT["run"]
+    code = success(compiler, source).decode()
+    assert code.count("int main(void)") == 1
+    code = f"#define FAILED {failed}\n" + TRACE + code.replace(
+        "int main(void)", "int checked_main(void)") + \
+        "int main(void)\n{\n    if (atexit(check_released)) return 8;\n    return checked_main();\n}\n"
+    (directory / "traced.c").write_text(code)
+    success(host, *SUPPORT["STRICT"], directory / "traced.c", "-o", directory / "traced")
+    result = run(directory / "traced")
+    return result.returncode, result.stderr
+
+
 def main(compiler, host, sanitizer):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    success, run = SUPPORT["success"], SUPPORT["run"]
     with TemporaryDirectory(prefix="p2422-join-") as tmp:
         def case(name, text):
             directory = Path(tmp) / name
@@ -235,17 +265,6 @@ def main(compiler, host, sanitizer):
             source = directory.with_suffix(".nl")
             source.write_text(text)
             return source, directory
-
-        def trace(source, directory, failed):
-            code = success(compiler, source).decode()
-            assert code.count("int main(void)") == 1
-            code = f"#define FAILED {failed}\n" + TRACE + code.replace(
-                "int main(void)", "int checked_main(void)") + \
-                "int main(void)\n{\n    if (atexit(check_released)) return 8;\n    return checked_main();\n}\n"
-            (directory / "traced.c").write_text(code)
-            success(host, *SUPPORT["STRICT"], directory / "traced.c", "-o", directory / "traced")
-            result = run(directory / "traced")
-            return result.returncode, result.stderr
 
         def accepted(item):
             (name, (root, body, arms, results, after)), size = item
@@ -255,7 +274,7 @@ def main(compiler, host, sanitizer):
                 source, directory = case(f"{name}-{size}-{form}", text)
                 SUPPORT["native"](compiler, host, sanitizer, source, directory)
                 if "try_allocate_one" in body:
-                    traces.append([trace(source, directory, failed) for failed in range(3)])
+                    traces.append([traced(compiler, host, source, directory, failed) for failed in range(3)])
             assert all(item == traces[0] for item in traces), (name, traces)
             assert not traces or traces[0][0][0] == 0, (name, traces)
             return f"{name}: {size} arms agree in every form"
@@ -281,7 +300,7 @@ def main(compiler, host, sanitizer):
                 source, directory = case(f"{name}-{failed}", text)
                 if not failed:
                     SUPPORT["native"](compiler, host, sanitizer, source, directory)
-                assert trace(source, directory, failed)[0] == 0, (name, failed)
+                assert traced(compiler, host, source, directory, failed)[0] == 0, (name, failed)
             return f"{name}: every allocation outcome agrees"
 
         def kept(item):

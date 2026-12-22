@@ -1222,8 +1222,9 @@ static bool scalar_root_type(Check *check, NLTypeId type, NLSourceSpan span)
 
 static bool allocated_copy_root(const Check *check, NLSemanticPlaceView place)
 {
-    return check->allocated_slice && check->in_source_loan &&
-           place.independent_root && !place.parent_aggregate &&
+    /* The scope of the ref is checked where the ref is used. A helper that
+     * received the ref owes the same proof as the code around the loan. */
+    return place.independent_root && !place.parent_aggregate &&
            !place.parent_sum && place.placement.region &&
            place.governing_domain &&
            nl_allocated_copy_type(check->context, place.type);
@@ -1389,7 +1390,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
     const NLPlaceId root = array_child_root(c, capability.references[0].place);
     const bool loop_write =
         loop_array_target(check, root, capability.references[0]);
-    if (!check->in_source_loan || !root ||
+    if ((!check->in_source_loan && !loop_write) || !root ||
         (!loop_write && c->places[root - 1].type != check->function_result) ||
         type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
         type.is_exclusive || !nl_ordinary_copy_member_type(c, type.target) ||
@@ -7446,6 +7447,19 @@ static bool owner_function_result(Check *body, const NLSemanticContext *before,
     return false;
 }
 
+/* A write loan of an Array reaches a loop in the helper as it reaches one
+ * inside the loan. The latest formal is current, like the inner of two loans.
+ */
+static void receive_array_write_loan(Check *body, NLValueId formal)
+{
+    const NLSemanticContext *c = body->context;
+    const NLSemanticValueView value = c->values[formal - 1];
+    const NLSemanticTypeView type = c->types[value.type - 1].view;
+    if (type.kind == NL_TYPE_REF && !type.is_exclusive &&
+        type.access == NL_ACCESS_WRITE && nl_fixed_array_type(c, type.target))
+        body->array_write_loan = value.reference;
+}
+
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -7501,6 +7515,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         const bool fixed_child =
             place.parent_aggregate && ordinary_product_place(c, place);
         if (!fixed_child && !lexical_integer_root(c, place) &&
+            !allocated_copy_root(caller, place) &&
             !symbolic_ref_formal(caller, actual->type, ref)) {
             fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
                  "P8-SCOPED-SCALAR-ACTUAL",
@@ -7652,13 +7667,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
          * parameter capability, retaining all facts and the caller package. */
         if (c->values[value - 1].type != function->parameters[i]) {
             NLSemanticValueView weakened = c->values[value - 1];
-            NLSemanticPlaceView referent;
-            scoped_read_adaptation =
-                argument.contextually_weakened &&
-                nl_semantic_place_view(c, weakened.reference.place,
-                                       &referent) &&
-                (ordinary_product_place(c, referent) ||
-                 ordinary_aggregate_ref(c, function->parameters[i]));
+            scoped_read_adaptation = argument.contextually_weakened;
             weakened.type = function->parameters[i];
             value = new_value(&body, weakened, (NLSourceSpan){0});
             if (value == 0)
@@ -7688,8 +7697,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         }
         if (!body.definition &&
             (ordinary_aggregate_ref(c, function->parameters[i]) ||
-             (structured && ordinary_scalar_ref(c, function->parameters[i]))))
+             (ordinary_scalar_ref(c, function->parameters[i]) &&
+              (structured || scoped_read_adaptation))))
             retain_entry_world(caller, &result_world);
+        receive_array_write_loan(&body, value);
         if (i < 2)
             copy_parameters[i] = symbol;
         if (i == 0 && (readonly_current_body(function, c) || local_copy)) {
@@ -9763,11 +9774,17 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     const NLSemanticContext *post[2] = {evidence[0]->context,
                                         evidence[1]->context};
     const bool returning = normal == 0;
-    const bool all_return = returning &&
-                            nl_control_exits_only_return(
-                                evidence[0]->exits, check->function_target) &&
-                            nl_control_exits_only_return(
-                                evidence[1]->exits, check->function_target);
+    /* The direct join of two returned packages needs one from each arm in
+     * the caller's own facts. A choice inside an arm issues none, and a
+     * borrowed arm refines the tag. The function exit then joins the states. */
+    const bool all_return =
+        returning && !check->borrowed_arm &&
+        nl_checked_node_view(evidence[0], evidence[0]->root)->returned.type &&
+        nl_checked_node_view(evidence[1], evidence[1]->root)->returned.type &&
+        nl_control_exits_only_return(evidence[0]->exits,
+                                     check->function_target) &&
+        nl_control_exits_only_return(evidence[1]->exits,
+                                     check->function_target);
     const bool product_exit =
         nl_ordinary_copy_product_type(c, check->function_result);
     const bool caller_copy_change =
@@ -18133,6 +18150,9 @@ static bool check_definition_path(Check *registration, size_t function_id,
             if (t.kind == NL_TYPE_REF &&
                 !host(&definition, nl_sem_new_scope(c, 0, true, &scope), span))
                 goto failure;
+            /* Every actual Array ref comes from the loan of a local root. */
+            c->places[place - 1].implicit_local =
+                t.kind == NL_TYPE_REF && nl_fixed_array_type(c, t.target);
             value.reference = (NLReferenceFacts){
                 place, c->places[place - 1].incarnation,
                 scope, NL_PROVENANCE_VALID,
@@ -18190,6 +18210,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
                                        values[i], 0, &symbol),
                   span))
             goto failure;
+        receive_array_write_loan(&definition, values[i]);
         if (nl_ordinary_copy_product_type(c, function.parameters[i]) ||
             nl_fixed_array_type(c, function.parameters[i]) ||
             nl_ordinary_copy_sum_type(c, function.parameters[i]))
