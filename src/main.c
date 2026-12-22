@@ -6703,8 +6703,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         nl_allocated_copy_body(entry_body, entry_body->context)) {
         if (assume_contracts)
             goto unsupported_contracts;
-        result = emit_grants(output, entry, entry_body, path);
-        goto cleanup;
+        if (emit_grants(output, entry, entry_body, path, &result))
+            goto cleanup;
     }
 
     /* Mixed registration alone is insufficient. Only the complete staged

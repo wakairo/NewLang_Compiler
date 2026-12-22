@@ -273,6 +273,10 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
         return a && b && grant_node(e, f, arg) && grant_node(e, f, second) &&
                grant_put(e, "free(heap[t%zu]);\n", arg);
     case NL_CHECKED_LOAN_HEADER:
+        /* This emitter's refs are grant handles. A lexical ref is a C
+         * pointer and belongs to the ordinary Copy plan. */
+        if (n->loan.implicit_local)
+            return false;
         break;
     case NL_CHECKED_AGGREGATE:
         for (const NLCheckedNodeView *m = a; m;
@@ -398,12 +402,17 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
     return ok && grant_put(e, "; (void)t%zu;\n", id);
 }
 
-static int emit_grants(FILE *out, const NLCheckedFragment *entry,
-                       const NLCheckedFragment *body, const char *path)
+/* Leave the output untouched when the ordinary Copy plan has to lower it. */
+static bool emit_grants(FILE *out, const NLCheckedFragment *entry,
+                        const NLCheckedFragment *body, const char *path,
+                        int *result)
 {
     GrantEmitter *e = calloc(1, sizeof(*e));
-    if (!e)
-        return report_error("GRANT-C-RESOURCE", "allocation failed", path, 1);
+    if (!e) {
+        *result =
+            report_error("GRANT-C-RESOURCE", "allocation failed", path, 1);
+        return true;
+    }
     e->entry = entry;
     const NLSemanticContext *c = body->context;
     const NLNominalUsizeTarget native = nl_native_usize_target();
@@ -424,17 +433,15 @@ static int emit_grants(FILE *out, const NLCheckedFragment *entry,
          grant_put(e, "int main(void){void *heap[3]={0}; (void)heap;\n") &&
          grant_node(e, body, nl_checked_root(body)) &&
          grant_put(e, "return 0;}\n");
-    int result = 0;
-    if (!ok)
-        result = e->full
-                     ? report_error("GRANT-C-RESOURCE", "output limit", path, 1)
-                     : report_error("V1-BACKEND-UNSUPPORTED",
-                                    "unsupported checked allocation operation",
-                                    path, 4);
-    else if (fwrite(e->text, 1, e->used, out) != e->used || fflush(out))
-        result =
+    const bool lowered = ok || e->full;
+    if (e->full)
+        *result = report_error("GRANT-C-RESOURCE", "output limit", path, 1);
+    else if (ok && (fwrite(e->text, 1, e->used, out) != e->used || fflush(out)))
+        *result =
             report_error("V0-C-OUTPUT", "failed to emit Checked-C", path, 1);
+    else if (ok)
+        *result = 0;
     free(e);
-    return result;
+    return lowered;
 }
 #endif

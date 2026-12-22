@@ -1,3 +1,4 @@
+#include "allocated_node_internal.h"
 #include "captured_read_internal.h"
 #include "h_origin_internal.h"
 
@@ -122,6 +123,40 @@ static bool original_same(NLCapturedOriginal a, NLCapturedOriginal b)
            a.domain_availability == b.domain_availability;
 }
 
+/* An unrelated lexical loan stays open across the closing of a Copy root.
+ * No open ref may still reach a place that the target ends. */
+static bool open_loans_unrelated(const NLSemanticContext *c,
+                                 const NLCapturedClosureView *v)
+{
+    if (!v->count)
+        return false;
+    for (size_t r = 0; r < v->count; ++r) {
+        const NLCapturedOriginal o = v->originals[r];
+        if (!nl_allocated_copy_type(c, c->places[o.root - 1].type))
+            return false;
+        const NLPlaceId ends[] = {
+            o.root, c->bindings[o.allocation_binding - 1].view.place,
+            c->bindings[o.domain_binding - 1].view.place};
+        for (size_t i = 0; i < c->value_count; ++i) {
+            const NLSemanticValueView value = c->values[i];
+            if (value.carrier == NL_CARRIER_ENDED ||
+                c->types[value.type - 1].view.kind == NL_TYPE_PTR)
+                continue;
+            const size_t count =
+                value.reference_count ? value.reference_count : 1;
+            for (size_t j = 0; j < count; ++j) {
+                const NLReferenceFacts ref = nl_sem_ref_fact(value, j);
+                if (!ref.scope || !c->scopes[ref.scope - 1].active)
+                    continue;
+                for (size_t k = 0; k < sizeof(ends) / sizeof(*ends); ++k)
+                    if (nl_fixed_contains(c, ends[k], ref.place))
+                        return false;
+            }
+        }
+    }
+    return true;
+}
+
 /* The deterministic order is the ancestor's original region order. Never
  * sort/identify owners using an address, static type, or another world's ID.
  * Only current complete typed occupancy + original available A/D is eligible.
@@ -135,9 +170,12 @@ static NLCheckStatus collect(const NLSemanticContext *c,
     NLCheckStatus s = nl_raw_validate(c);
     if (s != NL_CHECK_OK)
         return s == NL_CHECK_OUT_OF_MEMORY ? s : INVALID;
-    for (size_t i = 0; i < c->scope_count; ++i)
-        if (c->scopes[i].active)
+    bool open_loan = false;
+    for (size_t i = 0; i < c->scope_count; ++i) {
+        if (c->scopes[i].active && c->scopes[i].parent_authority)
             return INVALID;
+        open_loan |= c->scopes[i].active;
+    }
     for (size_t i = 0; i < c->value_count; ++i)
         if (c->values[i].dependencies != NL_DEPENDENCY_FREE ||
             c->values[i].value_dependency_count != 0)
@@ -219,7 +257,7 @@ static NLCheckStatus collect(const NLSemanticContext *c,
         if (!owner)
             return INVALID;
     }
-    return NL_CHECK_OK;
+    return !open_loan || open_loans_unrelated(c, v) ? NL_CHECK_OK : INVALID;
 }
 
 /* A proof target, not executable cleanup/authority. Derived only from the

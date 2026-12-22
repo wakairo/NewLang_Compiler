@@ -51,9 +51,16 @@ const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
     const NLCheckedNodeView *match = nl_checked_node_view(parent, *site);
     const NLCheckedNodeView *input =
         match ? nl_checked_node_view(parent, match->initializer) : NULL;
-    return match && match->kind == NL_CHECKED_MATCH && !match->borrowed_match &&
-                   *index < match->item_count && input &&
-                   nl_ordinary_copy_sum_type(parent->context, input->type) &&
+    NLTypeId sum = input ? input->type : 0;
+    NLSemanticTypeView ref;
+    if (sum && match->borrowed_match)
+        sum = nl_semantic_type_view(parent->context, sum, &ref) &&
+                      ref.kind == NL_TYPE_REF && !ref.is_exclusive
+                  ? ref.target
+                  : 0;
+    return match && match->kind == NL_CHECKED_MATCH &&
+                   *index < match->item_count &&
+                   nl_ordinary_copy_sum_type(parent->context, sum) &&
                    nl_checked_match_arm(parent, *site, *index) == arm
                ? parent
                : NULL;

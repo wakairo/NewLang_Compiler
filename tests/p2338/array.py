@@ -149,6 +149,9 @@ def main(compiler, host, sanitizer):
                 ("checked_i == requested && checked_i < usize(1)",
                  "checked_i < usize(1) && requested == checked_i"),
             )),
+            ("array-match-write-loan", "array-match-in-loan", (
+                ("loan_read(input)", "loan_write(input)"),
+            )),
         ):
             native(compiler, host, sanitizer, derived(name, original, *edits), case(name))
 
@@ -172,9 +175,6 @@ def main(compiler, host, sanitizer):
                 loan_write(status) { |target| store(target, u8(1)) };
                 value
             }"""),
-            )),
-            ("array-match-write-loan", "array-match-in-loan", "RESULT-MATCH-PROFILE", (
-                ("loan_read(input)", "loan_write(input)"),
             )),
             ("array-write-join-range", "array-write-join", "INTEGER-ARITHMETIC-PRECISION", (
                 ("    copy\n", """    let observed = loan_read(copy) { |root|

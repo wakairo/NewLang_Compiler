@@ -218,13 +218,19 @@ def main(compiler, host, sanitizer):
         loop_source = loop.read_text()
         for name, before, after, diagnostic in (
             ("iteration-unproved-index", "cursor < limit", "cursor <= limit", "SPAN-ELEMENT-BOUNDS"),
-            ("iteration-write-loan", "loan_read(data)", "loan_write(data)", "RESULT-MATCH-PROFILE"),
-            ("iteration-break-in-arm", "                    Some(payload) => { payload },",
-             "                    Some(payload) => { break payload; },", "RESULT-MATCH-PROFILE"),
-            ("iteration-continue-in-arm", "                    None => { u8(0) },",
-             "                    None => { continue(cursor + usize(1)); },", "RESULT-MATCH-PROFILE"),
+            ("iteration-return-in-arm", "                    Some(payload) => { payload },",
+             "                    Some(payload) => { return Option<u8>::Some(payload); },", "P9-RETURN-CONTEXT"),
         ):
             negative(compiler, source(name, replace_once(loop_source, before, after)), case(name), diagnostic)
+        # The outer loan does not own the current sum, and both edges stay inside it.
+        for name, before, after in (
+            ("iteration-write-loan", "loan_read(data)", "loan_write(data)"),
+            ("iteration-break-in-arm", "                    Some(payload) => { payload },",
+             "                    Some(payload) => { break payload; },"),
+            ("iteration-continue-in-arm", "                    None => { u8(0) },",
+             "                    None => { continue(cursor + usize(1)); },"),
+        ):
+            positive(compiler, host, sanitizer, source(name, replace_once(loop_source, before, after)), case(name))
 
         updated_capture = replace_once(loop_source, "    let answer = loan_read(data)",
                                        "    let saved = Option<u8>::Some(u8(39));\n"
@@ -243,16 +249,16 @@ def main(compiler, host, sanitizer):
             ("missing-arm", "            End => { u8(83) },\n", "", "P6-EXHAUSTIVENESS"),
             ("wrong-result", "End => { u8(83) }", "End => { usize(83) }", "RESULT-MATCH-CONTINUATION"),
             ("read-mode", "read(element(view, usize(1)))", "replace(element(view, usize(1)), u8(41))", "P3-WRITE-REF-REQUIRED"),
-            ("write-loan", "loan_read(bytes)", "loan_write(bytes)", "RESULT-MATCH-PROFILE"),
         ):
             negative(compiler, source(name, replace_once(original, before, after)), case(name), diagnostic)
+        positive(compiler, host, sanitizer,
+                 source("write-loan", replace_once(original, "loan_read(bytes)", "loan_write(bytes)")), case("write-loan"))
         decoder = (HERE / "decoder.nl").read_text()
         inclusive = replace_once(decoder, "if (cursor < limit)", "if (cursor <= limit)")
         negative(compiler, source("inclusive", inclusive), case("inclusive"), "SPAN-ELEMENT-BOUNDS")
         negative(compiler, HERE / "match-scope-escape.nl", case("scope-escape"),
                  "P8-EXIT-DEPENDENCY")
-        negative(compiler, HERE / "match-in-scalar-loan.nl", case("match-in-scalar-loan"),
-                 "RESULT-MATCH-PROFILE")
+        positive(compiler, host, sanitizer, HERE / "match-in-scalar-loan.nl", case("match-in-scalar-loan"))
         wrong_nominal = """sum Other { Present(u8), End }
 fn take_octet(packet: Octet) -> Octet { packet }
 """ + replace_once(original, "let packet = classify(octet);",
