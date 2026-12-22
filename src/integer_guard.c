@@ -1326,7 +1326,9 @@ static bool range_literal(const NLCheckedNodeView *node,
 }
 
 /* Numeric place and scope IDs may repeat in disjoint IF forks. Qualify a
- * length by the actual enclosing lexical loan header in the owning graph. */
+ * length by the actual enclosing lexical loan header in the owning graph.
+ * A formal has no header here. Its reference facts then name the one loan of
+ * the caller that every projection in this body derives from. */
 static const NLCheckedNodeView *
 span_loan(const NLCheckedFragment *f, NLSourceSpan use, NLReferenceFacts ref)
 {
@@ -1581,9 +1583,10 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
                               base->results[0].value, span);
     const NLCheckedNodeView *loan =
         span_loan(owner, element->span, span.reference);
-    if (!loan || !source || source->kind == NL_CHECKED_SPAN_ELEMENT ||
-        loan->loan.access != NL_ACCESS_WRITE || loan->loan.from_ptr ||
-        loan->field.present)
+    if (!source || source->kind == NL_CHECKED_SPAN_ELEMENT ||
+        (loan ? loan->loan.access != NL_ACCESS_WRITE || loan->loan.from_ptr ||
+                    loan->field.present
+              : !inductive_loop))
         return true;
     const NLIntegerSpanBounds bounds = {
         .loan = loan,
@@ -1922,9 +1925,6 @@ bool nl_integer_span_element_range(const NLCheckedFragment *f,
     const NLCheckedNodeView *operand = nl_checked_node_view(f, id);
     const NLCheckedNodeView *loan =
         operand ? span_loan(f, operand->span, span.reference) : NULL;
-    if (!loan)
-        return true;
-
     NLIntegerSpanBounds bounds = {
         .loan = loan, .span = &span, .minimum = span_floor(f, id)};
     if (actual.contradictory) {
