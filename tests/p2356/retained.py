@@ -39,8 +39,15 @@ def cases(live, closed):
     release = BEGIN_RELEASE + live.split(BEGIN_RELEASE, 1)[1].split("            unit\n", 1)[0]
     freed = closed.replace(observe_failure, "").replace(indent(release, "        "), "")
     freed = freed.replace(BEGIN_TRIAL, release + BEGIN_TRIAL)
+    changed = live.replace("                    let sample_ended", """                    let old_ledger = loan_read(ledger_domain) { |stable|
+                        let ref = ref_from_ptr(write, ledger_alias, stable);
+                        replace(ref, Ledger { count: usize(99), signature: u16(313), flags: u8(29) })
+                    };
+                    let sample_ended""")
+    changed = changed.replace("assert(before@count == usize(11));", "assert(before@signature == u16(313));")
     return (
         ("live", live, 27, False, False, False),
+        ("changed-prefix", changed, 27, False, False, False),
         ("raw", raw, 27, False, False, False),
         ("empty-slot", empty, 27, False, False, False),
         ("same-domain", same_domain, 27, False, False, False),
@@ -55,12 +62,7 @@ def cases(live, closed):
         ("lost-second", live.replace("                    deallocate(sample_owner, sample_raw);\n", ""),
          "P5-SCOPE-OBLIGATION"),
         ("divergent-prefix", live.replace(observe_failure, observe_failure + indent(release, "        ")),
-         "ALLOCATED-CAPTURED-JOIN-PRECISION"),
-        ("changed-prefix", live.replace("                    let sample_ended", """                    let old_ledger = loan_read(ledger_domain) { |stable|
-                        let ref = ref_from_ptr(write, ledger_alias, stable);
-                        replace(ref, Ledger { count: usize(99), signature: u16(313), flags: u8(29) })
-                    };
-                    let sample_ended"""), "ALLOCATED-CAPTURED-JOIN-PRECISION"),
+         "P6-AVAILABILITY-JOIN"),
         ("already-closed", closed.replace("            };\n            unit", """            };
             let next_domain = lifetime_domain();
             let expired = loan_read(next_domain) { |stable|

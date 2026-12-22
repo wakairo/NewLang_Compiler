@@ -51,7 +51,8 @@ typedef struct CustodyEdge {
     size_t first_exit, exit_count;
     /* One receipt per completed choice, stored on its first custody edge. */
     struct {
-        NLPlaceId target;
+        bool issued;
+        NLPlaceId target; /* first joined Copy place, if any */
         NLIncarnationId incarnation;
         NLValueId current;
         NLValueFactId fact;
@@ -928,19 +929,21 @@ NLCheckStatus nl_h_custody_record_copy_match_join(
     const NLCheckedNodeView *choice = nl_checked_node_view(owner, id);
     CustodyEdge *first = custody_arm(p, id, nl_checked_match_arm(owner, id, 0));
     if (!first || owner->h_origin->published || p->nodes_sealed ||
-        first->copy_join.target || !world || !target ||
-        target > world->place_count || !choice ||
-        choice->kind != NL_CHECKED_MATCH || choice->terminates ||
+        first->copy_join.issued || !world || target > world->place_count ||
+        !choice || choice->kind != NL_CHECKED_MATCH || choice->terminates ||
         choice->normal_frame_unchanged || choice->tail ||
         choice->result_count != (choice->type != nl_semantic_unit_type(world)))
         return NL_CHECK_INTERNAL_ERROR;
-    const NLSemanticPlaceView *place = &world->places[target - 1];
-    if (!place->live || !place->current_value || !place->current_fact)
-        return NL_CHECK_INTERNAL_ERROR;
-    first->copy_join.target = target;
-    first->copy_join.incarnation = place->incarnation;
-    first->copy_join.current = place->current_value;
-    first->copy_join.fact = place->current_fact;
+    if (target) {
+        const NLSemanticPlaceView *place = &world->places[target - 1];
+        if (!place->live || !place->current_value || !place->current_fact)
+            return NL_CHECK_INTERNAL_ERROR;
+        first->copy_join.target = target;
+        first->copy_join.incarnation = place->incarnation;
+        first->copy_join.current = place->current_value;
+        first->copy_join.fact = place->current_fact;
+    }
+    first->copy_join.issued = true;
     first->copy_join.result =
         (NLCheckedResult){choice->type, choice->results[0].value};
     return NL_CHECK_OK;
@@ -960,13 +963,16 @@ bool nl_h_custody_copy_match_join(const NLCheckedFragment *owner,
         custody_arm(p, id, nl_checked_match_arm(owner, id, 0));
     const NLCheckedNodeView *choice = nl_checked_node_view(owner, id);
     const NLSemanticContext *world = owner->context;
-    if (!e || !e->copy_join.target || !choice || !e->copy_join.current ||
-        e->copy_join.target > world->place_count ||
-        e->copy_join.current > world->value_count ||
-        e->copy_join.fact > world->last_value_fact ||
+    if (!e || !e->copy_join.issued || !choice ||
         choice->type != e->copy_join.result.type ||
         choice->result_count != (e->copy_join.result.value != 0) ||
         choice->results[0].value != e->copy_join.result.value)
+        return false;
+    if (!e->copy_join.target)
+        return true;
+    if (e->copy_join.target > world->place_count || !e->copy_join.current ||
+        e->copy_join.current > world->value_count ||
+        e->copy_join.fact > world->last_value_fact)
         return false;
     const NLSemanticPlaceView *place = &world->places[e->copy_join.target - 1];
     if (place->incarnation != e->copy_join.incarnation ||
@@ -1282,7 +1288,8 @@ bool nl_h_origin_copy_arms(const NLCheckedFragment *entry,
         p->match_view.terminates != (p->match_view.normal_arms == 0) ||
         (p->match_view.normal_arms &&
          p->match_view.normal_frame_unchanged ==
-             p->match_view.captured_frame_closed) ||
+             p->match_view.captured_frame_closed &&
+         !nl_h_custody_copy_match_join(parent, id)) ||
         p->trial_view.kind != NL_CHECKED_TRY_ALLOCATE_ONE ||
         !nl_allocated_copy_type(p->world_owner,
                                 p->trial_view.allocation_target))
