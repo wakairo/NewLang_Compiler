@@ -73,15 +73,7 @@ jobs:
             dpkg-query -W -f='${binary:Package}=${Status} ${Version}\n' "$pkg" || true
           done
           apt_started=$(date +%s)
-          # Ignore package feeds preconfigured by the runner image.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          ubuntu_apt=(
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
-            -o Dir::Etc::sourceparts=-
-          )
-          sudo apt-get "${ubuntu_apt[@]}" update
-          sudo apt-get "${ubuntu_apt[@]}" install --no-install-recommends -y \
-            gcc-14 g++-14 make python3 zstd \
+          bash .github/apt-install.sh gcc-14 g++-14 make python3 zstd \
             libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
           echo "T757 A1 apt_seconds=$(( $(date +%s) - apt_started ))"
           test "$(command -v cmake)" = "$cmake_before"

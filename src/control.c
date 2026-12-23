@@ -213,7 +213,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
         const NLValueId value = c->places[i].current_value;
         if (!holder || !value ||
             c->values[value - 1].dependencies != NL_DEPENDENCY_FREE ||
-            c->values[value - 1].reference.place)
+            (c->values[value - 1].reference.place &&
+             !nl_link_pointer_type(c, c->values[value - 1].type)))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         places = i + 1;
     }
@@ -226,6 +227,12 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
     b->binding_count = a->binding_count;
     b->place_count = places;
     b->scope_count = a->scope_count;
+    /* A link to an original of the scope that ended keeps no identity. A
+     * later place can get the same ID. */
+    for (size_t i = 0; i < b->value_count; ++i)
+        if (b->values[i].reference.place > a->place_count &&
+            nl_link_pointer_type(b, b->values[i].type))
+            b->values[i].reference = (NLReferenceFacts){0};
     return NL_CHECK_OK;
 }
 NLSemanticContext *nl_control_state_context(NLControlState *s)
@@ -1024,8 +1031,7 @@ static bool flat(const NLSemanticContext *c, NLTypeId id)
     return id != nl_semantic_domain_type(c) && t.field_count == 0 &&
            (t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_NOMINAL ||
             t.kind == NL_TYPE_BOOL || t.kind == NL_TYPE_BYTE ||
-            nl_integer_conversion_type(nl_integer_kind(t.kind)) ||
-            t.kind == NL_TYPE_ADDR);
+            nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
 static bool same_ref(NLReferenceFacts a, NLReferenceFacts b)
 {
@@ -1179,6 +1185,9 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         (a->scalar_known &&
          (!b->scalar_known || a->scalar_value != b->scalar_value)))
         return false;
+    if (nl_link_pointer_type(h, a->type) && a->reference.place &&
+        !same_ref(a->reference, b->reference))
+        return false;
     if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {
         const NLScalarBounds x = a->scalar_bounds, y = b->scalar_bounds;
         const NLIntegerType *type =
@@ -1287,7 +1296,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
-            copy_slots_exact_memory && (a->region_count || a->domain_count) &&
+            copy_slots_exact_memory &&
             nl_copy_edge_changes(a, b, NULL, updates))
             status = NL_CHECK_OK;
         return status;
@@ -1477,8 +1486,8 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
         const NLTypeId slot = entry->values[header->slots[i] - 1].type;
         const NLSemanticTypeView type = entry->types[slot - 1].view;
         if (!type.is_copy ||
-            (!nl_integer_conversion_type(nl_integer_kind(type.kind)) &&
-             type.kind != NL_TYPE_BOOL && type.kind != NL_TYPE_BYTE &&
+            (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
+             type.kind != NL_TYPE_BYTE &&
              !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }

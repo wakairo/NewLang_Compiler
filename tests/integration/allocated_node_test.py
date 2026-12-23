@@ -26,8 +26,8 @@ cases = [
     ("wrong-ptr-type", source.replace("ref_from_ptr(read, q, stable)", "ref_from_ptr(read, head, stable)"), 3, "ALLOCATED-REF-TYPE"),
     ("wrong-stability-type", source.replace("ref_from_ptr(read, q, stable)", "ref_from_ptr(read, q, head)"), 3, "ALLOCATED-REF-TYPE"),
     ("scoped-ref-escape", source.replace("let access = ref_from_ptr(read, q, stable);\n                    unit", "ref_from_ptr(read,q,stable)"), 3, "P8-EXIT-DEPENDENCY"),
-    ("extra-domain-backend", source.replace("let life = lifetime_domain();", "let extra=lifetime_domain(); finalize_domain(extra); let life=lifetime_domain();"), 4, "V1-BACKEND-UNSUPPORTED"),
-    ("retained-link-backend", source.replace("replace(w, Option<ptr<Node>>::None)", "replace(w, Option<ptr<Node>>::Some(tail))"), 4, "V1-BACKEND-UNSUPPORTED"),
+    ("extra-domain", source.replace("let life = lifetime_domain();", "let extra=lifetime_domain(); finalize_domain(extra); let life=lifetime_domain();"), 0, ""),
+    ("retained-link", source.replace("replace(w, Option<ptr<Node>>::None)", "replace(w, Option<ptr<Node>>::Some(tail))"), 0, ""),
     ("missing-none", source.replace("    None => {\n        unit\n    },", ""), 3, "ALLOCATED-EXHAUSTIVENESS"),
 ]
 with tempfile.TemporaryDirectory(prefix="allocated-source-") as directory:
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="allocated-source-") as directory:
         assert result.returncode == status, (name, result.returncode, result.stderr)
         assert diagnostic in result.stderr, (name, result.stderr)
         if status == 0:
-            assert "malloc(24)" in result.stdout and "free(" in result.stdout
+            assert "malloc" in result.stdout and "free" in result.stdout
         else:
             assert not result.stdout, (name, "partial C output")
         assert list(root.glob("*.c")) == [] and list(root.glob("*.o")) == []

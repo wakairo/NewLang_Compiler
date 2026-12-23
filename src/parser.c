@@ -2103,8 +2103,36 @@ static NLSyntaxNode *nominal_family(NLParser *parser, NLSourceSpan start,
     return decl;
 }
 
-/* Ordinary products share the declaration syntax. A leading Option<ptr<H>>
- * keeps the separate, bounded recursive declaration category. */
+/* The two shapes that the retained recursive route was written for: one or
+ * three leading links and a final u8. Every other product with links is an
+ * ordinary product. */
+static bool retained_recursive_shape(const NLParser *parser,
+                                     const NLSyntaxView *decl)
+{
+    const size_t count = decl->data.avs_struct.count;
+    const NLSyntaxNode *field = decl->data.avs_struct.fields;
+    if (count != 2 && count != 4)
+        return false;
+    for (size_t i = 0; i < count; ++i, field = field->argument_next) {
+        const NLSyntaxView *type =
+            nl_syntax_node_view(field->view.data.parameter.type);
+        if (i + 1 < count
+                ? type->kind != NL_SYNTAX_OPTION_PTR
+                : (type->kind != NL_SYNTAX_TYPE_NAME ||
+                   !nl_array4_word(parser->source, type->data.name, "u8")))
+            return false;
+    }
+    return true;
+}
+
+/* The declarations stay as written. Only their category changes. */
+void nl_syntax_ordinary_links(NLSyntaxTree *tree)
+{
+    for (NLSyntaxNode *n = tree->nodes; n; n = n->owned_next)
+        if (n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT)
+            n->view.kind = NL_SYNTAX_AVS_STRUCT;
+}
+
 static NLSyntaxNode *avs_struct(NLParser *parser)
 {
     const NLSourceSpan start = parser->token.span;
@@ -2122,29 +2150,14 @@ static NLSyntaxNode *avs_struct(NLParser *parser)
         return NULL;
     decl->view.data.avs_struct.name = name->view.data.name;
     NLSyntaxNode *head = NULL, *tail = NULL;
-    bool three_links = false;
-    for (size_t i = 0;; ++i) {
+    for (;;) {
         NLSyntaxNode *label = source_name(parser, NL_SYNTAX_RECEIVER, false);
         if (label == NULL || !expect_punct(parser, ':', "AVS-DECL-COLON",
                                            "expected : after field label"))
             return NULL;
-        const bool is_u8 = word(parser, "u8");
         NLSyntaxNode *type = type_in_context(parser, true);
         if (type == NULL)
             return NULL;
-        const bool recursive = decl->view.kind == NL_SYNTAX_RECURSIVE_STRUCT;
-        const bool link = type->view.kind == NL_SYNTAX_OPTION_PTR;
-        if (link &&
-            (i == 0 || (recursive && (i == 1 || (i == 2 && three_links))))) {
-            decl->view.kind = NL_SYNTAX_RECURSIVE_STRUCT;
-            three_links |= i == 1;
-        } else if (link ||
-                   (recursive && (!is_u8 || i != (three_links ? 3u : 1u)))) {
-            fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, type->view.span,
-                 "AVS-DECL-PROFILE",
-                 "expected a field of the exact recursive profile");
-            return NULL;
-        }
         NLSyntaxNode *field =
             node(parser, NL_SYNTAX_PARAMETER, label->view.span);
         if (field == NULL)
@@ -2161,25 +2174,14 @@ static NLSyntaxNode *avs_struct(NLParser *parser)
                  "AVS-DECL-COMMA", "expected , between fields");
             return NULL;
         }
-        if (punct(parser, '}') ||
-            (decl->view.kind == NL_SYNTAX_RECURSIVE_STRUCT &&
-             i == (three_links ? 3u : 1u)))
+        if (punct(parser, '}'))
             break;
-    }
-    if (punct(parser, ','))
-        consume(parser);
-    if (!punct(parser, '}') ||
-        (decl->view.kind == NL_SYNTAX_RECURSIVE_STRUCT &&
-         decl->view.data.avs_struct.count != (three_links ? 4u : 2u))) {
-        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
-             "AVS-DECL-PROFILE",
-             "bounded declaration requires two fields or three recursive "
-             "links and payload");
-        return NULL;
     }
     decl->view.span.end_byte = parser->token.span.end_byte;
     consume(parser);
     decl->view.data.avs_struct.fields = head;
+    if (retained_recursive_shape(parser, &decl->view))
+        decl->view.kind = NL_SYNTAX_RECURSIVE_STRUCT;
     return decl;
 }
 
@@ -2282,7 +2284,9 @@ static NLSyntaxNode *function_unit(NLParser *parser)
     if (parser->status != NL_PARSE_OK)
         return NULL;
     /* Keep the old exact H+T composition outside the ordinary category. */
-    if (products && recursive) {
+    if (recursive > 1) {
+        nl_syntax_ordinary_links(parser->tree);
+    } else if (products && recursive) {
         bool exact = products == 1 && recursive == 1 && one_link && functions &&
                      product->data.avs_struct.count == 2 && !families && !sums;
         for (const NLSyntaxNode *n = product->data.avs_struct.fields;
@@ -2295,12 +2299,8 @@ static NLSyntaxNode *function_unit(NLParser *parser)
                     spelling.length == 2 &&
                     memcmp(spelling.bytes, "u8", 2) == 0;
         }
-        if (!exact) {
-            fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, product->span,
-                 "AVS-DECL-PROFILE",
-                 "requires exactly one one-link H plus one two-u8 T");
-            return NULL;
-        }
+        if (!exact)
+            nl_syntax_ordinary_links(parser->tree);
     }
     if (!families)
         for (const NLSyntaxNode *n = parser->tree->nodes; n; n = n->owned_next)

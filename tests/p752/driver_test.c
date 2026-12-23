@@ -1,5 +1,5 @@
 /* Invoke the real driver path with bounded allocation injection. No guest C
- * is authorized for mixed Stage1, including the no-fault backend refusal. */
+ * is compiled here: a failed run must leave no part of it. */
 #define main p752_real_driver_main
 #include "../../src/main.c"
 #undef main
@@ -47,12 +47,13 @@ static bool run(const char *path, bool check)
         int result = compile_v0_to(path, check, NULL, output);
         injecting = false;
         long length = ftell(output);
-        if (fclose(output) || length != 0 || result < 0 || result > 4) {
+        if (fclose(output) || (length != 0) != (!check && result == 0) ||
+            result < 0 || result > 4) {
             ok = false;
             break;
         }
         if (calls <= at) {
-            done = result == (check ? 0 : 4);
+            done = result == 0;
             break;
         }
         if (fflush(stderr) || fseek(diagnostics, 0, SEEK_SET)) {

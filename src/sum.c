@@ -51,7 +51,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         !nl_semantic_value_view(c, id, &value) || value.type != type)
         return false;
     const bool sum = nl_ordinary_copy_sum_type(c, type);
-    if (!sum && !nl_ordinary_copy_member_type(c, type))
+    const bool pointer = nl_link_pointer_type(c, type);
+    if (!sum && !pointer && !nl_ordinary_copy_member_type(c, type))
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
     if (value.sum_owner) {
@@ -66,7 +67,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         if (value.sum_owner ||
             !nl_semantic_value_view(c, value.aggregate_owner, &owner) ||
             (!nl_fixed_array_type(c, owner.type) &&
-             (sum || !nl_ordinary_copy_product_type(c, owner.type))))
+             ((sum && !nl_link_type(c, type)) ||
+              !nl_ordinary_copy_product_type(c, owner.type))))
             return false;
         bool owns = false;
         for (size_t i = 0; i < c->types[owner.type - 1].view.field_count; ++i)
@@ -74,6 +76,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         if (!owns)
             return false;
     }
+    if (pointer)
+        return nl_link_pointer_package(c, type, value);
     NLSemanticValueView expected = {
         .type = type,
         .carrier = value.carrier,
@@ -311,6 +315,8 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
             parent &&
             ((nl_recursive_local_type(c, parent->type) &&
               r.parent_field_index + 1 < parent->fixed_field_count) ||
+             (nl_ordinary_copy_product_type(c, parent->type) &&
+              nl_link_type(c, r.type)) ||
              (nl_fixed_array_type(c, parent->type) &&
               c->types[parent->type - 1].view.target == r.type)) &&
             v.carrier == NL_CARRIER_AGGREGATE && v.owner_place == 0 &&

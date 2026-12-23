@@ -39,8 +39,8 @@ cases = [
     ("selected-operands", source.replace("let head_w = ref_from_ptr(write, ptr_h, stable_h);", "let p=ptr_h; let s=stable_h; let head_w=ref_from_ptr(write,p,s);"), 0, ""),
     ("reverse-inner", reversed_arms, 0, ""),
     ("continuation", continuation, 0, ""),
-    ("none-leak-head", source.replace(head_cleanup, "", 1), 3, "ALLOCATED-CAPTURED-JOIN-PRECISION"),
-    ("some-leak-head", source.rsplit(head_cleanup, 1)[0] + source.rsplit(head_cleanup, 1)[1], 3, "ALLOCATED-CAPTURED-JOIN-PRECISION"),
+    ("none-leak-head", source.replace(head_cleanup, "", 1), 3, "P6-AVAILABILITY-JOIN"),
+    ("some-leak-head", source.rsplit(head_cleanup, 1)[0] + source.rsplit(head_cleanup, 1)[1], 3, "P6-AVAILABILITY-JOIN"),
     ("omit-head-release", source.replace("deallocate(allocation_h, full_h);", "", 1), 3, "P5-SCOPE-OBLIGATION"),
     ("omit-tail-release", source.replace("deallocate(allocation_t, full_t);", ""), 3, "P5-SCOPE-OBLIGATION"),
     ("double-head-release", source.replace("deallocate(allocation_h, full_h);", "deallocate(allocation_h,full_h);deallocate(allocation_h,full_h);", 1), 3, "P3-USE-AFTER-CONSUME"),
@@ -51,7 +51,7 @@ cases = [
     ("wrong-tail-ending", source.replace("destroy(ptr_t, ending_t)", "destroy(ptr_h,ending_t)"), 3, "P3-DOMAIN-MISMATCH"),
     ("read-no-write", source.replace("let head_w = ref_from_ptr(write,", "let head_w = ref_from_ptr(read,"), 3, "P3-TYPE-MISMATCH"),
     ("ptr-field", source.replace("replace(head_w@next", "replace(ptr_h@next"), 3, "HEAP-LINK-REF-PROFILE"),
-    ("payload-field", source.replace("replace(head_w@next", "replace(head_w@payload"), 3, "HEAP-LINK-FIELD-PROFILE"),
+    ("payload-field", source.replace("replace(head_w@next", "replace(head_w@payload"), 3, "P3-TYPE-MISMATCH"),
     ("active-root-at-end", source.replace("replace(head_w@next,", "let ended=loan_exclusive_read(life_h){|e|destroy(ptr_h,e)}; replace(head_w@next,"), 3, "P3-REF-CONFLICT"),
     ("active-field-at-end", source.replace("read(head_r@next)", "let field=head_r@next;loan_exclusive_read(life_h){|e|destroy(ptr_h,e)};unit"), 3, "P3-REF-CONFLICT"),
     ("tail-ref-escape", source.replace("let tail_r = ref_from_ptr(read, q, stable_t);\n                                unit", "let tail_r=ref_from_ptr(read,q,stable_t);tail_r"), 3, "P8-EXIT-DEPENDENCY"),
@@ -67,12 +67,12 @@ cases = [
     ("consumed-owner-reuse", source.replace("let allocation_t = allocation;", "let allocation_t=allocation;allocation;"), 3, "P3-USE-AFTER-CONSUME"),
     ("bundle-leftover", source[:some_start] + "                Some(tail_bundle)=>{unit},\n" + source[inner_end:], 3, "P5-SCOPE-OBLIGATION"),
     ("bundle-wildcard", source.replace("Some(tail_bundle)", "Some(_)"), 3, "ALLOCATED-PATTERN"),
-    ("looped-allocation", looped, 3, "ALLOCATED-CARDINALITY-PROFILE"),
-    ("repeated-outer-sites", repeated, 3, "ALLOCATED-CARDINALITY-PROFILE"),
+    ("looped-allocation", looped, 0, ""),
+    ("repeated-outer-sites", repeated, 0, ""),
     # u8 is now an eligible exact-layout target. The unchanged Node slot
     # remains invalid because its extent does not match sizeof(u8).
     ("non-H-target", source.replace("match try_allocate_one<Node>()", "match try_allocate_one<u8>()", 1), 3, "P4-SLOT-SIZE"),
-    ("third-root", source.replace("                    let empty_t =", "                    match try_allocate_one<Node>(){None=>{unit},Some(third)=>{unit}};let empty_t ="), 3, "ALLOCATED-CARDINALITY-PROFILE"),
+    ("third-root", source.replace("                    let empty_t =", "                    match try_allocate_one<Node>(){None=>{unit},Some(third)=>{unit}};let empty_t ="), 3, "P5-SCOPE-OBLIGATION"),
     ("general-read", source.replace("read(head_r@next)", "read(head_r)"), 3, "HEAP-LINK-READ-PROFILE"),
     ("borrowed-option-change", source.replace("replace(head_w2@next, Option<ptr<Node>>::None)", "let field=head_w2@next;match field{None=>{unit},Some(r)=>{replace(head_w2@next,Option<ptr<Node>>::None);unit}};replace(head_w2@next,Option<ptr<Node>>::None)"), 3, "P9-MATCH-PRECISION"),
 ]
@@ -88,7 +88,8 @@ with tempfile.TemporaryDirectory(prefix="two-heap-semantic-") as directory:
         assert (bool(r.stdout) if status == 0 else not r.stdout)
         assert not list(root.glob("*.c")) and not list(root.glob("*.o"))
         assert not list(root.glob("*.exe"))
-        if status == 0:
+        # The evidence tool reads the retained two-allocation form only.
+        if status == 0 and name not in ("looped-allocation", "repeated-outer-sites"):
             inspected = subprocess.run([evidence, str(path)], capture_output=True, text=True)
             assert inspected.returncode == 0, (name, inspected.stderr)
 print(f"{len(cases)} explicit full-source two-heap controls passed")
