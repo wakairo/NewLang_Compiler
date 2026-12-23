@@ -1607,7 +1607,7 @@ tests/p2324/first/wrong-actual.nl	3	P11-DUPLICATE-FUNCTION
 tests/p2324/first/wrong-arm.nl	3	P6-UNKNOWN-VARIANT
 tests/p2324/first/wrong-constructor.nl	3	P6-UNKNOWN-VARIANT
 tests/p2324/first/wrong-payload.nl	3	P6-PAYLOAD-TYPE
-tests/p2324/source/authority-payload.nl	3	SUM-PAYLOAD-PROFILE
+tests/p2324/source/authority-payload.nl	0	-
 tests/p2324/source/borrowed.nl	0	-
 tests/p2324/source/case-sensitive.nl	0	-
 tests/p2324/source/forward-layout.nl	4	C17-ENTRY-SIGNATURE
@@ -1853,6 +1853,8 @@ tests/p2437/places.nl	0	-
 tests/p2443/pointer_store.nl	0	-
 tests/p2447/helper.nl	0	-
 tests/p2455/ends.nl	0	-
+tests/p2468/domain.nl	0	-
+tests/p2468/trial.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-

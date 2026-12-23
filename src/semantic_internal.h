@@ -365,6 +365,8 @@ NLCheckStatus nl_sem_bind(NLSemanticContext *, const char *, NLValueId,
                           NLSymbolId *);
 NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *, const char *, NLValueId,
                                    size_t binding_floor, NLSymbolId *);
+NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *, const char *, NLTypeId,
+                                   size_t binding_floor);
 NLCheckStatus nl_sem_copy_value(NLSemanticContext *, NLValueId, NLValueId *);
 void nl_sem_end_value(NLSemanticContext *, NLValueId);
 NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
@@ -434,7 +436,10 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *, NLPlaceId);
 void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
+bool nl_ordinary_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,
+                                    NLNominalLayout *);
 bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,

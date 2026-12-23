@@ -50,16 +50,16 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
     if (depth >= NL_SEMANTIC_MAX_DEPTH ||
         !nl_semantic_value_view(c, id, &value) || value.type != type)
         return false;
-    const bool sum = nl_ordinary_copy_sum_type(c, type);
+    const bool sum = nl_ordinary_sum_type(c, type);
     const bool pointer = nl_link_pointer_type(c, type);
-    if (!sum && !pointer && !nl_ordinary_copy_member_type(c, type))
+    const bool domain = type == nl_semantic_domain_type(c);
+    if (!sum && !pointer && !domain && !nl_ordinary_copy_member_type(c, type))
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
     if (value.sum_owner) {
         NLSemanticValueView owner;
         if (!nl_semantic_value_view(c, value.sum_owner, &owner) ||
-            !nl_ordinary_copy_sum_type(c, owner.type) ||
-            owner.sum_payload != id)
+            !nl_ordinary_sum_type(c, owner.type) || owner.sum_payload != id)
             return false;
     }
     if (value.aggregate_owner) {
@@ -84,6 +84,7 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         .owner_place = value.owner_place,
         .sum_owner = value.sum_owner,
         .aggregate_owner = value.aggregate_owner,
+        .domain = domain ? value.domain : 0,
         .field_count = nl_ordinary_copy_product_type(c, type)
                            ? entry->view.field_count
                            : 0,
@@ -94,7 +95,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
             !sum && !entry->view.field_count ? value.scalar_value : 0};
     for (size_t i = 0; i < expected.field_count; ++i)
         expected.fields[i] = value.fields[i];
-    if (!nl_node_value_same(value, expected))
+    if ((domain && (!value.domain || value.domain > c->domain_count)) ||
+        !nl_node_value_same(value, expected))
         return false;
     for (size_t i = 0; i < expected.field_count; ++i) {
         for (size_t j = 0; j < i; ++j)
@@ -124,7 +126,7 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
 bool nl_ordinary_sum_package(const NLSemanticContext *c, NLTypeId type,
                              NLValueId id)
 {
-    return nl_ordinary_copy_sum_type(c, type) &&
+    return nl_ordinary_sum_type(c, type) &&
            ordinary_transport_package(c, type, id, 0);
 }
 

@@ -186,6 +186,8 @@ typedef struct Check {
     bool allocated_slice;  /* owned Some world, never a runtime success claim */
     NLTypeId relay_header; /* signature resolution, never a value issuer */
     const NLSyntaxView *allocation_body, *current_block, *simple_initializer;
+    const NLSyntaxNode *bound_trial, *bound_trial_last;
+    const NLSyntaxView *bound_trial_match;
     const NLSyntaxView **relay_site; /* synchronous source-unit selection */
     NLSymbolId allocation_bundle;
     NLCheckedNodeId block_previous;
@@ -7034,7 +7036,7 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
 static bool custody_continue_block(Check *, const NLSyntaxView *,
                                    const NLSyntaxNode *, size_t,
                                    NLCheckedNodeId);
-static bool unchecked_name_equal(Check *check, NLSourceSpan a, NLSourceSpan b)
+static bool same_source_name(Check *check, NLSourceSpan a, NLSourceSpan b)
 {
     NLSourceView x, y;
     return nl_source_view(check->source, a, &x) &&
@@ -7062,10 +7064,9 @@ static bool unchecked_demand_items(Check *check, const NLSyntaxNode *items,
             bool copy = false;
             for (size_t i = 0; i < count; ++i)
                 copy |= init && init->kind == NL_SYNTAX_EXPR_NAME &&
-                        unchecked_name_equal(check, aliases[i], init->span);
+                        same_source_name(check, aliases[i], init->span);
             for (size_t i = 0; i < count;)
-                if (unchecked_name_equal(check, aliases[i],
-                                         v->data.binding.name))
+                if (same_source_name(check, aliases[i], v->data.binding.name))
                     aliases[i] = aliases[--count];
                 else
                     ++i;
@@ -7091,7 +7092,7 @@ static bool unchecked_demand(Check *check, const NLSyntaxNode *node,
     if (v->kind == NL_SYNTAX_ALLOCATED_REF && node->unchecked_read) {
         const NLSyntaxView *ptr = nl_syntax_node_view(v->data.call.arguments);
         for (size_t i = 0; ptr && i < count; ++i)
-            if (unchecked_name_equal(check, names[i], ptr->span))
+            if (same_source_name(check, names[i], ptr->span))
                 return true;
     } else if (v->kind == NL_SYNTAX_BINDING) {
         return unchecked_demand(check, v->data.binding.initializer, names,
@@ -7108,12 +7109,58 @@ static bool unchecked_demand(Check *check, const NLSyntaxNode *node,
         NLSourceSpan aliases[NL_UNCHECKED_COPY_LIMIT];
         size_t kept = 0;
         for (size_t i = 0; i < count; ++i)
-            if (!unchecked_name_equal(check, names[i], v->data.loan.binding))
+            if (!same_source_name(check, names[i], v->data.loan.binding))
                 aliases[kept++] = names[i];
         return unchecked_demand(check, v->data.loan.body, aliases, kept,
                                 depth + 1);
     }
     return false;
+}
+
+/* Whole-value moves do not evaluate another operation. A chain from a
+ * trial binding to a consuming match can share the existing trial and fork.
+ * Each moved binding keeps its own consumed lexical identity. */
+static const NLSyntaxView *bound_allocation_match(Check *check,
+                                                  const NLSyntaxNode *item,
+                                                  const NLSyntaxNode *tail,
+                                                  const NLSyntaxNode **last)
+{
+    const NLSyntaxView *binding = nl_syntax_node_view(item);
+    if (binding->kind != NL_SYNTAX_BINDING ||
+        nl_syntax_node_view(binding->data.binding.initializer)->kind !=
+            NL_SYNTAX_ALLOCATED_TRY)
+        return NULL;
+    NLSourceSpan name = binding->data.binding.name;
+    const NLSyntaxNode *move = nl_syntax_next_argument(item);
+    const NLSyntaxView *next = nl_syntax_node_view(move);
+    *last = item;
+    while (next && next->kind == NL_SYNTAX_BINDING) {
+        const NLSyntaxView *input =
+            nl_syntax_node_view(next->data.binding.initializer);
+        if (input->kind != NL_SYNTAX_EXPR_NAME ||
+            !same_source_name(check, name, input->data.name))
+            break;
+        name = next->data.binding.name;
+        *last = move;
+        move = nl_syntax_next_argument(move);
+        next = nl_syntax_node_view(move);
+    }
+    const NLSyntaxView *match = NULL;
+    if (!next)
+        match = nl_syntax_node_view(tail);
+    else if (next->kind == NL_SYNTAX_STATEMENT ||
+             next->kind == NL_SYNTAX_RETURN)
+        match = nl_syntax_node_view(next->data.statement.expression);
+    else if (next->kind == NL_SYNTAX_BINDING)
+        match = nl_syntax_node_view(next->data.binding.initializer);
+    if (!match || match->kind != NL_SYNTAX_MATCH)
+        return NULL;
+    const NLSyntaxView *input =
+        nl_syntax_node_view(match->data.match.scrutinee);
+    return input->kind == NL_SYNTAX_EXPR_NAME &&
+                   same_source_name(check, name, input->data.name)
+               ? match
+               : NULL;
 }
 
 static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
@@ -7142,6 +7189,16 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
     for (const NLSyntaxNode *item = syntax->data.block.items; item != NULL;
          item = nl_syntax_next_argument(item)) {
         const NLSyntaxView *v = nl_syntax_node_view(item);
+        const NLSyntaxNode *last;
+        const NLSyntaxView *bound =
+            bound_allocation_match(check, item, syntax->data.block.tail, &last);
+        if (bound && check->in_function_body) {
+            check->bound_trial = item;
+            check->bound_trial_last = last;
+            check->bound_trial_match = bound;
+            item = last;
+            continue;
+        }
         if (check->in_function_body && v->kind != NL_SYNTAX_BINDING &&
             v->kind != NL_SYNTAX_AGGREGATE_BINDING &&
             v->kind != NL_SYNTAX_MULTI_BINDING &&
@@ -7251,6 +7308,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         view(check, id)->returned = check->returned;
     }
 cleanup:
+    check->bound_trial = check->bound_trial_last = NULL;
+    check->bound_trial_match = NULL;
     while (check->integer_guard_path != saved_integer_guard) {
         IntegerGuardPath *path = check->integer_guard_path;
         check->integer_guard_path = path->outer;
@@ -8343,7 +8402,7 @@ static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s)
         if (type == 0)
             return 0;
     }
-    if (qualifier && !nl_ordinary_copy_sum_type(c, type)) {
+    if (qualifier && !nl_ordinary_sum_type(c, type)) {
         const NLTypeId ptr = c->types[type - 1].option_target;
         const bool custody =
             ptr != 0 && c->types[ptr - 1].live_tail_target != 0;
@@ -14439,10 +14498,13 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
 
 static bool join_arm_results(Check *, NLCheckedNodeId, NLValueId, NLSourceSpan);
 
-static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
+static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
+                                       const NLSyntaxNode *binding,
+                                       const NLSyntaxNode *last)
 {
-    const NLSyntaxView *trial =
-        nl_syntax_node_view(syntax->data.match.scrutinee);
+    const NLSyntaxView *trial = nl_syntax_node_view(
+        binding ? nl_syntax_node_view(binding)->data.binding.initializer
+                : syntax->data.match.scrutinee);
     if (check->allocation_budget == NULL)
         check->allocation_budget = &check->allocation_sites;
     NLTypeId h = check_type(check, trial->data.call.type), option = 0;
@@ -14455,6 +14517,12 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
      * number of them can be live, in a row or in a loop. */
     const bool ordinary =
         !certified && !nl_recursive_local_type(check->context, h);
+    if (binding && !ordinary) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, trial->span,
+             "ALLOCATED-OUTCOME-PRECISION",
+             "bound allocation outcome requires an ordinary grant");
+        return 0;
+    }
     const size_t limit = certified ? 5 : 2;
     if (!ordinary &&
         (check->loop != NULL || *check->allocation_budget >= limit ||
@@ -14484,6 +14552,21 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     if (!host(check, registry, trial->span))
         return 0;
     NLSemanticContext *c = check->context;
+    for (const NLSyntaxNode *moved = binding; moved;) {
+        const NLSourceSpan span = nl_syntax_node_view(moved)->data.binding.name;
+        char *name = source_name_copy(check, span);
+        if (!name)
+            return 0;
+        const bool bound =
+            fresh_name(check, name, span) &&
+            host(check,
+                 nl_sem_bind_consumed(c, name, option, check->binding_floor),
+                 span);
+        free(name);
+        if (!bound)
+            return 0;
+        moved = moved == last ? NULL : nl_syntax_next_argument(moved);
+    }
     const NLSyntaxView *arms[2] = {0};
     for (const NLSyntaxNode *n = syntax->data.match.arms; n != NULL;
          n = nl_syntax_next_argument(n)) {
@@ -15103,9 +15186,16 @@ static bool assume_link_target(Check *arm, NLSymbolId binder, NLPlaceId *target,
 
 static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
 {
+    if (syntax == check->bound_trial_match) {
+        const NLSyntaxNode *binding = check->bound_trial;
+        const NLSyntaxNode *last = check->bound_trial_last;
+        check->bound_trial = check->bound_trial_last = NULL;
+        check->bound_trial_match = NULL;
+        return allocated_match(check, syntax, binding, last);
+    }
     if (nl_syntax_node_view(syntax->data.match.scrutinee)->kind ==
         NL_SYNTAX_ALLOCATED_TRY)
-        return allocated_match(check, syntax);
+        return allocated_match(check, syntax, NULL, NULL);
     const bool capture_read_match = captured_nodes(check);
     if (capture_read_match &&
         !host(check,
@@ -15166,6 +15256,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         c->types[type - 1].option_target == u8;
     const bool result_match =
         !array_match && nl_ordinary_copy_sum_type(c, type);
+    const bool owned_match = !borrowed && nl_ordinary_sum_type(c, type) &&
+                             !c->types[type - 1].view.is_copy;
     if (check->in_match_arm && !check->allocated_slice && !result_match) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
@@ -15434,11 +15526,14 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             .source = check->source,
             .context = branch.context,
             .destroy_context = nl_semantic_destroy,
-            .result_match_parent = result_match ? check->artifact : NULL,
-            .result_match_node = result_match ? id : 0,
-            .result_match_arm_index = result_match ? i : 0,
-            .branch_value_prefix = result_match ? c->value_count : 0,
-            .branch_fact_prefix = result_match ? c->last_value_fact : 0};
+            .result_match_parent =
+                result_match || owned_match ? check->artifact : NULL,
+            .result_match_node = result_match || owned_match ? id : 0,
+            .result_match_arm_index = result_match || owned_match ? i : 0,
+            .branch_value_prefix =
+                result_match || owned_match ? c->value_count : 0,
+            .branch_fact_prefix =
+                result_match || owned_match ? c->last_value_fact : 0};
         if (!host(&branch,
                   nl_h_custody_attach(check->artifact, branch.artifact),
                   a->span))
@@ -15584,7 +15679,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             view(&branch, branch.artifact->root)->packet_origin.packet =
                 view(check, id)->packet_fork.packet;
         }
-        const bool projects_exits = result_match;
+        const bool projects_exits = result_match || owned_match;
         if (!projects_exits &&
             !host(check,
                   nl_control_exits_union(&check->artifact->exits,
@@ -15808,6 +15903,13 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->result_count = result.result_count;
         memcpy(view(check, id)->results, result.results,
                sizeof(result.results));
+    }
+    if (owned_match && value.variant == variants[chosen_index]) {
+        /* The ended input retains the original payload ID for owned
+         * inspection. Only the receiving binding ever acquired the value. */
+        c->values[input - 1].sum_payload = value.sum_payload;
+        if (check->result_world)
+            retain_entry_world(check, check->result_world);
     }
     return id;
 chosen_failure:

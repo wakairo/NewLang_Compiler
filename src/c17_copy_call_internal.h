@@ -306,7 +306,7 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     NLSemanticValueView plain = *value;
     plain.aggregate_owner = 0;
     plain.field_count = 0;
-    if (nl_ordinary_copy_sum_type(c, type))
+    if (nl_ordinary_sum_type(c, type))
         return nl_ordinary_sum_package(c, type, id);
     if (nl_link_pointer_type(c, type))
         return nl_link_pointer_package(c, type, *value);
@@ -488,7 +488,7 @@ static bool copy_call_value(const CopyCallPlan *plan,
         return copy_call_scalar_value(f, node, &view) &&
                (!integer || view.scalar_value <= nl_integer_mask(integer));
     }
-    if (nl_ordinary_copy_sum_type(f->context, node->type) ||
+    if (nl_ordinary_sum_type(f->context, node->type) ||
         nl_link_pointer_type(f->context, node->type))
         return plan->world_sealed && node->result_count == 1 &&
                node->results[0].type == node->type &&
@@ -1524,8 +1524,7 @@ static bool copy_call_sum_constructor(CopyCallPlan *plan, CopyCallFrame *frame,
 {
     const NLCheckedFragment *f = frame->fragment;
     NLSemanticValueView package;
-    if (!plan->world_sealed ||
-        !nl_ordinary_copy_sum_type(f->context, node->type) ||
+    if (!plan->world_sealed || !nl_ordinary_sum_type(f->context, node->type) ||
         node->result_count != 1 || node->results[0].type != node->type ||
         !copy_call_package(f->context, node->type, node->results[0].value, 0,
                            &package) ||
@@ -1641,7 +1640,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                        match->normal_arms != 1 && !joined_change))) {
         return false;
     }
-    if (!nl_ordinary_copy_sum_type(f->context, type))
+    if (!nl_ordinary_sum_type(f->context, type))
         return false;
     const NLTypeEntry *sum = &f->context->types[type - 1];
     if (match->item_count != sum->view.variant_count)
@@ -2527,10 +2526,13 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
 {
     const NLSemanticContext *c = frame->fragment->context;
     const bool reference = copy_grant_ref_domain(frame, node) != 0;
+    const bool authority_sum = nl_ordinary_sum_type(c, node->type) &&
+                               !nl_ordinary_copy_sum_type(c, node->type);
     if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
-          node->type == nl_semantic_domain_type(c) || reference))
+          node->type == nl_semantic_domain_type(c) || reference ||
+          authority_sum))
         return false;
     const NLCheckedFragment *owner =
         copy_call_visible(plan, frame, node->symbol);
@@ -2540,6 +2542,11 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         actual.type != node->type || declared.type != actual.type ||
         declared.place != actual.place || actual.value != declared.value)
         return false;
+    if (authority_sum)
+        return plan->world_sealed && node->value_use == NL_VALUE_CONSUMED &&
+               node->result_count == 1 &&
+               node->results[0].value == actual.value &&
+               nl_ordinary_sum_package(c, node->type, actual.value);
     NLSemanticValueView bound, used;
     return !reference || (node->value_use == NL_VALUE_COPIED &&
                           nl_semantic_value_view(c, actual.value, &bound) &&
@@ -2693,7 +2700,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     const bool product = nl_ordinary_copy_product_type(f->context, node->type);
     plan->uses_product |= product;
     plan->uses_array |= nl_fixed_array_type(f->context, node->type);
-    plan->uses_sum |= nl_ordinary_copy_sum_type(f->context, node->type);
+    plan->uses_sum |= nl_ordinary_sum_type(f->context, node->type);
     switch (node->kind) {
     case NL_CHECKED_BLOCK:
         return copy_call_nested_block(plan, frame, node, depth);
@@ -2945,7 +2952,7 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
                                 NLTypeId type)
 {
     if (nl_ordinary_copy_product_type(c, type) ||
-        nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type))
+        nl_ordinary_sum_type(c, type) || nl_fixed_array_type(c, type))
         return fprintf(stream, "nl_type_%zu", type) >= 0;
     if (copy_grant_bundle(c, type))
         return fputs("nl_grant_bundle", stream) >= 0;
@@ -4076,7 +4083,7 @@ static bool copy_call_emit_sum_carrier(FILE *stream, const NLSemanticContext *c,
         NLNominalLayout member;
         if (!payload)
             continue;
-        if (!nl_nominal_layout(c, &payload, 1, &member) ||
+        if (!nl_ordinary_sum_payload_layout(c, payload, &member) ||
             fprintf(stream, "_Static_assert(offsetof(nl_type_%zu, ", id) < 0 ||
             !copy_call_emit_variant_field(stream, sum, v) ||
             fprintf(stream, ") == %zu && sizeof(", layout.payload_offset) < 0 ||
@@ -4319,7 +4326,7 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
         if (!plan->world_sealed || c->type_count > NL_SEMANTIC_MAX_ENTRIES)
             return COPY_CALL_INVALID;
         for (NLTypeId i = 1; i <= c->type_count; ++i)
-            if (nl_ordinary_copy_sum_type(c, i) &&
+            if (nl_ordinary_sum_type(c, i) &&
                 !copy_call_collect_sum(plan, c, i, state, 0))
                 return COPY_CALL_INVALID;
     }

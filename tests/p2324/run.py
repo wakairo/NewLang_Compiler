@@ -135,7 +135,6 @@ def main(compiler, probe, host, sanitizer):
         "wrong-payload": "P6-PAYLOAD-TYPE",
     }
     siblings = {
-        "authority-payload": "SUM-PAYLOAD-PROFILE",
         "option-result-unknown": "P3-UNKNOWN-TYPE",
         "wrong-actual-distinct-name": "P3-TYPE-MISMATCH",
     }
@@ -166,7 +165,7 @@ def main(compiler, probe, host, sanitizer):
                      "case-sensitive", "ordinary-u32-option", "ordered-actuals",
                      "wide-scalars-named-byte", "mixed-return",
                      "sixteen-return", "option-all-return", "rollback",
-                     "borrowed"):
+                     "borrowed", "authority-payload"):
             positive(compiler, probe, host, sanitizer, case(name),
                      SOURCE / f"{name}.nl", observers.get(name))
         positive(compiler, probe, host, sanitizer, case("spec-reading-entry"),
