@@ -1,0 +1,138 @@
+"""Generate a reviewable plan and check its finite projections independently."""
+from collections import defaultdict
+import csv
+from itertools import combinations, product
+import json
+from pathlib import Path
+
+from examples import cases
+
+HERE = Path(__file__).resolve().parent
+# strength, factor names in order, representative values per factor
+DOMAINS = {
+    "borrow": (3, "owner loan join", "local heap", "read write", "if match"),
+    "loop": (3, "proof update exit", "strict weak", "up down", "break return"),
+    "edge": (2, "sign bits op", "u i", "8 64", "add sub"),
+    "reject": (2, "cause output",
+               "wrong-break wrong-continue live-ref-carry wrong-mode wrong-type escaping-ref stale-pointer",
+               "check stdout existing absent"),
+    "api": (2, "boundary outcome",
+            "source lexer diagnostic type value domain transition loan", "valid invalid"),
+    "rollback": (2, "object failure", "copy resource", "registration check"),
+    "publish": (2, "body failure", "helper sequential", "check existing absent"),
+    "carry": (2, "state outcome", "proof place", "valid invalid"),
+}
+
+
+def project(group, values):
+    strength, names, *axes = DOMAINS[group]
+    if len(values) != len(axes) or any(v not in a.split() for v, a in zip(values, axes)):
+        raise ValueError((group, values))
+    point = [f"{key}={v}" for key, v in zip(names.split(), values, strict=True)]
+    return {group + ":" + ",".join(c) for c in combinations(point, strength)}
+
+
+def history(archive=None):
+    with (HERE / "history.tsv").open() as stream:
+        entries = list(csv.DictReader(stream, delimiter="\t"))
+    heads = {e["head"] for e in entries}
+    if len(heads) != len(entries) or len(heads) != 46:
+        raise ValueError("expected 46 distinct historical HEADs")
+    if archive:
+        raw = json.loads(Path(archive).read_text())
+        hits = {(sha, cfg, name) for sha, tests in raw.items()
+                for name, results in tests.items() for cfg, outcome in results
+                if outcome not in {"Timeout", "Not Run"}}
+        if heads != {h for h, _, _ in hits}:
+            raise ValueError("historic population differs")
+        for e in entries:
+            if (e["head"], e["config"], e["test"]) not in hits:
+                raise ValueError(e)
+    return entries
+
+
+def plan():
+    rows = defaultdict(set)
+    reasons = defaultdict(set)
+
+    def add(name, reason, atoms, cfg="GCC"):
+        key = cfg, name
+        rows[key].update(atoms)
+        reasons[key].add(reason)
+
+    for name, _, code in cases():
+        first = name.split("-")[0]
+        group = {"local": "borrow", "heap": "borrow", "weak": "loop", "strict": "loop",
+                 "u": "edge", "i": "edge"}.get(first, "reject")
+        atoms = (set().union(*(project(group, [name, mode]) for mode in DOMAINS[group][-1].split()))
+                 if group == "reject" else project(group, name.split("-")))
+        add("example/" + name, code or "CHECK / identical C17 / native O0 & O2", atoms)
+
+    def crossing(group, assignments, reason, cfg="GCC"):
+        for value, name in assignments.items():
+            atoms = set().union(*(project(group, [value, v]) for v in DOMAINS[group][-1].split()))
+            add(name, reason, atoms, cfg)
+
+    crossing("api", {"source": "source.unit", "lexer": "lexer.unit",
+                     "diagnostic": "diagnostics.unit",
+                     **{n: f"semantic_{n}.unit" for n in ("domain", "transition", "loan", "type")},
+                     "value": "semantic_value_use.unit"}, "public API contract and rejection")
+    crossing("rollback", {"copy": "p2119_nominal_rollback.unit",
+                          "resource": "p2391_two_resources_rollback.unit"}, "restore context and retry")
+    crossing("publish", {"helper": "p1738_guarded_scoped_helper_rollback.unit",
+                         "sequential": "p1773_sequential_writer_rollback.unit"},
+             "OOM must preserve previous/absent output", "ASan")
+    crossing("carry", {"proof": "p2430_carried_proof.integration",
+                       "place": "p2437_loop_places.integration"}, "preserve or invalidate facts at back edge")
+
+    for cfg, name, fault in (
+        ("GCC", "p1088_provenance_test.unit", "foreign-state"),
+        ("GCC", "p1227_c283_source_native.integration", "different-tail"),
+        ("ASan", "p1123_01-stutter-less_oom.unit", "CLI-memory"),
+        ("GCC", "p1272_named_oom.integration", "nested-cause"),
+        ("GCC", "p1088_break_add_oom.unit", "clobber"),
+        ("GCC", "p1699_guarded_product_native.integration", "empty-interval"),
+        ("GCC", "p2316_pointer_storage_lifetime.integration", "expired-place"),
+        ("ASan", "p1738_guarded_scoped_helper_rollback.unit", "cleanup"),
+    ):
+        add(name, "previous fault replay", {"fault:" + fault}, cfg)
+
+    for e in history():
+        independent = e["test"].startswith("r")
+        add(e["test"], "historical R enrollment only" if independent else "historical failure",
+            {"head:" + e["head"]}, "archive" if independent else e["config"])
+
+    expected = set().union(*(project(group, point) for group, (_, _, *axes) in DOMAINS.items()
+                             for point in product(*(a.split() for a in axes))))
+    missing = expected - set.union(*rows.values())
+    if missing:
+        raise ValueError(sorted(missing))
+    for key, atoms in rows.items():
+        others = set().union(*(a for k, a in rows.items() if k != key))
+        if not atoms - others:
+            raise ValueError(f"no distinct obligation: {key}")
+    return [(cfg, name, " ".join(sorted(rows[cfg, name])), " / ".join(sorted(reasons[cfg, name])))
+            for cfg, name in sorted(rows)]
+
+
+def inventory(write=False):
+    rows = plan()
+    path = HERE / "candidate.tsv"
+    content = "config\ttest\tcoverage\treason\n" + "".join("\t".join(row) + "\n" for row in rows)
+    if write:
+        path.write_text(content)
+    if path.read_text() != content:
+        raise ValueError("candidate.tsv differs from plan")
+    return rows
+
+
+if __name__ == "__main__":
+    import argparse
+    from collections import Counter
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--write", action="store_true")
+    parser.add_argument("--archive", type=Path)
+    args = parser.parse_args()
+    history(args.archive)
+    rows = inventory(args.write)
+    print(Counter(r[0] for r in rows), Counter(a.split(":")[0] for r in rows for a in r[2].split()))
