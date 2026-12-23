@@ -986,9 +986,15 @@ static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
            type == nl_semantic_core_type(c, NL_TYPE_ALLOCATION);
 }
 
-static bool has_resource_owner_parameter(const NLSemanticContext *c,
-                                         const NLFunctionEntry *function)
+static bool ordinary_resource_body(const NLSemanticContext *c,
+                                   const NLFunctionEntry *function)
 {
+    /* Dedicated receiver, producer and custody bodies keep their own
+     * issuance and executable evidence even when they have owner formals. */
+    if (!function->body || function->result != nl_semantic_unit_type(c) ||
+        function->owner_receiver || function->owner_producer ||
+        function->custody_recipient)
+        return false;
     for (size_t i = 0; i < function->count; ++i)
         if (ordinary_resource_owner(c, function->parameters[i]))
             return true;
@@ -3777,7 +3783,7 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         if (function.kind == NL_CHECKED_REGISTERED_CALL &&
             !function.owner_receiver && !function.owner_producer &&
             !function.custody_recipient && !relay && !owner_selector &&
-            !(function.body && function.result == nl_semantic_unit_type(c) &&
+            !(ordinary_resource_body(c, &function) &&
               ordinary_resource_owner(c, expected)) &&
             (expected == 2 ||
              c->types[expected - 1].view.kind == NL_TYPE_SLOT ||
@@ -7844,7 +7850,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .function_scope_floor = scope_floor,
                   .function_place_floor = place_floor,
                   .body_function = view(caller, call_id)->function};
-    const bool resource_owner = has_resource_owner_parameter(c, function);
+    const bool resource_owner = ordinary_resource_body(c, function);
     if (!body.definition &&
         (resource_owner || has_domain_ref_parameter(c, function)))
         retain_entry_world(caller, &result_world);
@@ -18970,7 +18976,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     NLSemanticContext *c = definition.context;
     clear_definition_state(c);
     const NLFunctionEntry function = c->functions[function_id - 1];
-    const bool model_owners = has_resource_owner_parameter(c, &function);
+    const bool model_owners = ordinary_resource_body(c, &function);
     definition.allocated_slice = model_owners;
     definition.function_result = function.result;
     OwnerChoice choice = {.arm = arm};
