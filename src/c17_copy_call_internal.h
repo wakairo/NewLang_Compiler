@@ -577,6 +577,11 @@ static bool copy_call_same_result(NLCheckedResult a, NLCheckedResult b)
     return a.type == b.type && a.value == b.value;
 }
 
+static bool copy_call_empty_result(NLCheckedResult result, NLTypeId unit)
+{
+    return !result.value && (!result.type || result.type == unit);
+}
+
 static bool copy_call_expression(CopyCallPlan *, CopyCallFrame *,
                                  NLCheckedNodeId, size_t);
 
@@ -1177,7 +1182,10 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
               root->result_count != node->result_count)) ||
             root->type != block->type ||
             root->result_count != block->result_count ||
-            !copy_call_same_result(root->results[0], block->results[0]) ||
+            (root->result_count
+                 ? !copy_call_same_result(root->results[0], block->results[0])
+                 : (!copy_call_empty_result(root->results[0], plan->unit) ||
+                    !copy_call_empty_result(block->results[0], plan->unit))) ||
             (root->terminates && !exits) ||
             (exits && !frame->loop &&
              !nl_control_exits_only_return(
