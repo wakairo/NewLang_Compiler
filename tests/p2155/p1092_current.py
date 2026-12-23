@@ -15,6 +15,16 @@ adjust = """\
 old_positive = "positive = {0, 1, 2, 3, 4, 6, 15, 16, 17}"
 assert text.count(old_positive) == 1
 text = text.replace(old_positive, "positive = {0, 1, 2, 3, 4, 5, 6, 15, 16, 17}")
+# Ordinary loops accept these since #2437. tests/p2437 runs them natively.
+# Case 11 passes CHECK, and its loop in a loop has no C17 yet.
+sources = 'for source in sorted((data / "sources").glob("*.nl")):\\n'
+assert text.count(sources) == 1
+text = text.replace(sources, '''admitted = json.loads((root / "tests/p2437/admitted.json").read_bytes())["p1092"]
+positive.add(11)
+for source in sorted((data / "sources").glob("*.nl")):
+    if "sources/" + source.stem in admitted:
+        continue
+''')
 """
 forward = forward.replace(entry, adjust + entry)
 exec(compile(forward, str(previous) + ":Draft17.47", "exec"), {"__name__": "__main__"})

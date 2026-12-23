@@ -74,7 +74,11 @@ struct NLLoopHeader {
     bool wide, wide_memory;
     NLLoopLowerBound lower;
     NLLoopCopies copies;
-    NLReferenceFacts array_write;
+    /* The world in which every iteration starts, and the outer places whose
+     * contents it does not take from the entry. */
+    NLControlState *iteration;
+    bool *changes;
+    size_t change_count;
 };
 
 NLCheckStatus nl_control_target_create(NLControlTargetKind kind,
@@ -194,9 +198,25 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
         if (!c->bindings[i].hidden ||
             c->bindings[i].view.availability != NL_CONSUMED)
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    for (size_t i = a->place_count; i < c->place_count; ++i)
-        if (c->places[i].live)
+    /* A changed outer sum installs its payload in a new place. That place
+     * belongs to the sum and not to the scope that ends here. A payload
+     * that depends on a place could depend on that scope. */
+    size_t places = a->place_count;
+    for (size_t i = a->place_count; i < c->place_count; ++i) {
+        if (!c->places[i].live)
+            continue;
+        NLPlaceId holder = i + 1;
+        while (holder > a->place_count) {
+            const NLSemanticPlaceView p = c->places[holder - 1];
+            holder = p.parent_sum ? p.parent_sum : p.parent_aggregate;
+        }
+        const NLValueId value = c->places[i].current_value;
+        if (!holder || !value ||
+            c->values[value - 1].dependencies != NL_DEPENDENCY_FREE ||
+            c->values[value - 1].reference.place)
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        places = i + 1;
+    }
     status = nl_control_state_capture(entry, c, out);
     if (status != NL_CHECK_OK)
         return status;
@@ -204,7 +224,7 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
     for (size_t i = a->binding_count; i < b->binding_count; ++i)
         free(b->bindings[i].name);
     b->binding_count = a->binding_count;
-    b->place_count = a->place_count;
+    b->place_count = places;
     b->scope_count = a->scope_count;
     return NL_CHECK_OK;
 }
@@ -1025,6 +1045,13 @@ static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
             return false;
     return true;
 }
+/* A struct or a sum is carried as one loose Copy package. */
+bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
+                                NLValueId value)
+{
+    return nl_ordinary_copy_loose_product(c, type, value) ||
+           nl_ordinary_sum_package(c, type, value);
+}
 static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
                            size_t count)
 {
@@ -1038,7 +1065,9 @@ static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
         NLSemanticValueView v = s->context->values[ids[i] - 1];
         if (v.carrier != NL_CARRIER_LOOSE)
             return NL_CHECK_SEMANTIC_ERROR;
-        if (v.dependencies != NL_DEPENDENCY_FREE || !flat(s->context, v.type))
+        if (v.dependencies != NL_DEPENDENCY_FREE ||
+            (!flat(s->context, v.type) &&
+             !nl_control_carried_package(s->context, v.type, ids[i])))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         if (!s->context->types[v.type - 1].view.is_copy)
             for (size_t j = 0; j < i; ++j)
@@ -1091,38 +1120,31 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *entry,
     return NL_CHECK_OK;
 }
 
-bool nl_control_array_write_loan_valid(const NLSemanticContext *c,
-                                       NLReferenceFacts ref)
+NLCheckStatus nl_loop_header_open(NLLoopHeader *h,
+                                  const NLSemanticContext *start,
+                                  const bool *changes)
 {
-    if (!ref.place || ref.place > c->place_count || !ref.scope ||
-        ref.scope > c->scope_count || !c->scopes[ref.scope - 1].active ||
-        !ref.readable || !ref.writable || ref.occurrence_dependency ||
-        ref.provenance != NL_PROVENANCE_VALID)
-        return false;
-    const NLSemanticPlaceView root = c->places[ref.place - 1];
-    if (!root.live || root.incarnation != ref.incarnation ||
-        !root.implicit_local || !root.independent_root ||
-        root.parent_aggregate || root.parent_sum || root.governing_domain ||
-        root.placement.region || !nl_fixed_array_type(c, root.type))
-        return false;
-    const NLTypeId element = c->types[root.type - 1].view.target;
-    return nl_ordinary_copy_member_type(c, element) &&
-           !c->types[element - 1].view.field_count &&
-           nl_ordinary_copy_package(c, root.type, root.current_value, ref.place,
-                                    0);
+    if (!h || !start || h->iteration)
+        return NL_CHECK_INTERNAL_ERROR;
+    const size_t places = h->entry->context->place_count;
+    h->changes = calloc(places + 1, sizeof(*h->changes));
+    if (!h->changes)
+        return NL_CHECK_OUT_OF_MEMORY;
+    for (size_t i = 0; changes && i < places; ++i) {
+        h->changes[i] = changes[i];
+        h->change_count += changes[i];
+    }
+    return nl_control_state_capture(h->entry, start, &h->iteration);
 }
 
-NLCheckStatus nl_loop_header_create_array_write(
-    const NLControlState *entry, NLControlTarget *target, const NLValueId *ids,
-    size_t count, NLReferenceFacts loan, NLLoopHeader **out)
+bool nl_loop_header_changes_place(const NLLoopHeader *h)
 {
-    if (!entry || !nl_control_array_write_loan_valid(entry->context, loan))
-        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    NLCheckStatus status = nl_loop_header_create_bounded(
-        entry, target, ids, count, true, false, out);
-    if (status == NL_CHECK_OK)
-        (*out)->array_write = loan;
-    return status;
+    return h->change_count != 0;
+}
+
+const NLSemanticContext *nl_loop_header_iteration(const NLLoopHeader *h)
+{
+    return h->iteration ? h->iteration->context : NULL;
 }
 
 void nl_loop_header_destroy(NLLoopHeader *h)
@@ -1130,8 +1152,92 @@ void nl_loop_header_destroy(NLLoopHeader *h)
     if (h != NULL) {
         nl_control_state_destroy(h->entry);
         nl_control_target_destroy(h->target);
+        nl_control_state_destroy(h->iteration);
+        free(h->changes);
         free(h);
     }
+}
+
+static bool absent_variant(const NLSemanticValueView *sum, size_t variant)
+{
+    return sum->variant ? sum->variant != variant
+                        : sum->absent_variants >> (variant - 1) & 1;
+}
+
+/* What the iteration assumes of a package has to hold of the one that a
+ * Continue supplies, member by member. */
+static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
+                             const NLSemanticContext *c, NLValueId supplied,
+                             size_t depth)
+{
+    if (!assumed || assumed > h->value_count || !supplied ||
+        supplied > c->value_count || depth >= NL_SEMANTIC_MAX_DEPTH)
+        return false;
+    const NLSemanticValueView *a = &h->values[assumed - 1],
+                              *b = &c->values[supplied - 1];
+    if (a->type != b->type || a->field_count != b->field_count ||
+        (a->scalar_known &&
+         (!b->scalar_known || a->scalar_value != b->scalar_value)))
+        return false;
+    if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {
+        const NLScalarBounds x = a->scalar_bounds, y = b->scalar_bounds;
+        const NLIntegerType *type =
+            nl_integer_kind(h->types[a->type - 1].view.kind);
+        if (!type || !y.present || x.unentered || y.lower < x.lower ||
+            y.upper > x.upper ||
+            (x.excludes_zero && !nl_integer_carried_exclusion(type, *b, 0)) ||
+            (x.excludes_ones &&
+             !nl_integer_carried_exclusion(type, *b, nl_integer_mask(type))))
+            return false;
+    }
+    for (size_t i = 0; i < a->field_count; ++i)
+        if (!package_includes(h, a->fields[i], c, b->fields[i], depth + 1))
+            return false;
+    if (a->variant)
+        return a->variant == b->variant &&
+               (!a->sum_payload || package_includes(h, a->sum_payload, c,
+                                                    b->sum_payload, depth + 1));
+    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
+        const NLValueId bounds = a->payload_bounds[v - 1];
+        if (absent_variant(b, v)) {
+            continue;
+        }
+        if (absent_variant(a, v) ||
+            (bounds && !package_includes(h, bounds, c,
+                                         b->variant ? b->sum_payload
+                                                    : b->payload_bounds[v - 1],
+                                         depth + 1)))
+            return false;
+    }
+    return true;
+}
+
+/* A Continue leaves the entry's frame, apart from the contents of the places
+ * that the iteration already takes as changed. */
+static bool changed_loop_frame(const NLLoopHeader *h,
+                               const NLControlState *state)
+{
+    const NLSemanticContext *a = h->entry->context, *b = state->context,
+                            *start = h->iteration->context;
+    if (state->origin != h->entry->origin || a->region_count || b->region_count)
+        return false;
+    bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
+    if (!nl_copy_edge_changes(a, b, h->changes, updates))
+        return false;
+    for (size_t i = 0; i < a->place_count; ++i) {
+        if (updates[i] && !h->changes[i])
+            return false;
+        if (!h->changes[i])
+            continue;
+        const NLOccurrenceId kept = a->places[i].payload_occurrence;
+        if (kept && start->places[i].payload_occurrence == kept &&
+            b->places[i].payload_occurrence != kept)
+            return false;
+        if (!package_includes(start, start->places[i].current_value, b,
+                              b->places[i].current_value, 0))
+            return false;
+    }
+    return true;
 }
 
 static NLCheckStatus loop_header_frame(const NLLoopHeader *,
@@ -1176,7 +1282,20 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         }
     }
-    return loop_header_frame(h, state);
+    if (!h->iteration)
+        return loop_header_frame(h, state);
+    for (size_t i = 0; i < count; ++i)
+        if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
+            !package_includes(h->iteration->context, o->values + i + 1, b,
+                              ids[i], 0))
+            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (!h->change_count) {
+        status = loop_header_frame(h, state);
+        if (status == NL_CHECK_OK)
+            return status;
+    }
+    return changed_loop_frame(h, state) ? NL_CHECK_OK
+                                        : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
 }
 
 static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
@@ -1185,8 +1304,7 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
     const NLSemanticContext *a = h->entry->context, *b = state->context;
     const Origin *o = h->entry->origin;
     const bool copy_slots_exact_memory = h->wide && !h->wide_memory;
-    const NLPlaceId array = h->array_write.place;
-    if (state->origin != o || (array && !nl_copy_same_types(a, b)))
+    if (state->origin != o)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (a->binding_count != b->binding_count ||
         a->place_count != b->place_count || a->scope_count != b->scope_count ||
@@ -1197,9 +1315,6 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
          a->occurrence_count != b->occurrence_count) ||
         a->function_count != b->function_count)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (array && (!nl_control_array_write_loan_valid(b, h->array_write) ||
-                  nl_fixed_validate(b) != NL_CHECK_OK))
-        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     for (size_t i = 0; i < a->binding_count; ++i) {
         NLSemanticBindingView x = a->bindings[i].view, y = b->bindings[i].view;
         if (x.type != y.type || x.place != y.place ||
@@ -1209,11 +1324,6 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
             x.availability != y.availability)
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy && x.value != y.value)
-            return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-        if (array && (x.availability != y.availability ||
-                      (x.value != y.value &&
-                       (x.place != array ||
-                        y.value != b->places[array - 1].current_value))))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     for (size_t i = 0; i < a->place_count; ++i) {
@@ -1243,10 +1353,6 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
              x.placement.start != y.placement.start ||
              x.placement.length != y.placement.length))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-        /* Only the installed package of this particular loan and its
-         * flat children have unknown current contents at this header. */
-        if (array && (i + 1 == array || x.parent_aggregate == array))
-            continue;
         if (!h->wide_memory || !flat(a, x.type) ||
             !a->types[x.type - 1].view.is_copy || x.current_value == 0 ||
             y.current_value == 0 ||
@@ -1312,8 +1418,7 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
             if (i >= o->values || i >= a->value_count ||
                 !same_refs(a->values[i], v))
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-        } else if (!flat(b, v.type) &&
-                   (!array || b->places[array - 1].current_value != i + 1)) {
+        } else if (!flat(b, v.type)) {
             /* Exact-memory loops can capture a stable Copy package (e.g. an
              * Array or a lexical span). It is part of the entry frame, not
              * a fresh cyclic slot or a newly surviving scoped value. */
@@ -1329,14 +1434,6 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     return NL_CHECK_OK;
-}
-
-NLCheckStatus nl_control_array_loop_break_frame(const NLLoopHeader *header,
-                                                const NLControlState *state)
-{
-    if (!header || !header->array_write.place || !state)
-        return NL_CHECK_INTERNAL_ERROR;
-    return loop_header_frame(header, state);
 }
 
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
@@ -1361,8 +1458,8 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
     return NL_CHECK_OK;
 }
 
-/* Use the scalar value types shared by the existing header and ordinary C17
- * value lowering. Unit and non-scalar packages use their own control routes. */
+/* Use the value types shared by the existing header and ordinary C17 value
+ * lowering. Unit uses its own control route. */
 bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
 {
     if (!header || !header->wide || header->wide_memory)
@@ -1373,18 +1470,19 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
         const NLSemanticTypeView type = entry->types[slot - 1].view;
         if (!type.is_copy ||
             (!nl_integer_conversion_type(nl_integer_kind(type.kind)) &&
-             type.kind != NL_TYPE_BOOL && type.kind != NL_TYPE_BYTE))
+             type.kind != NL_TYPE_BOOL && type.kind != NL_TYPE_BYTE &&
+             !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }
     return true;
 }
 
-bool nl_control_loop_writes_array(const NLCheckedFragment *owner,
-                                  NLCheckedNodeId id)
+bool nl_control_loop_changes_place(const NLCheckedFragment *owner,
+                                   NLCheckedNodeId id)
 {
     const NLCheckedFragment *body = nl_checked_loop_body(owner, id);
     return body && body->scalar_loop_header &&
-           body->scalar_loop_header->array_write.place;
+           nl_loop_header_changes_place(body->scalar_loop_header);
 }
 
 bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
@@ -1403,6 +1501,9 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         loop->argument_count != header->count)
         return false;
     const NLSemanticContext *entry = header->entry->context;
+    /* The body can change a parameter through a loan of its own. */
+    const NLSemanticContext *start =
+        header->iteration ? header->iteration->context : body->context;
     const NLSymbolId parameter = body->scalar_loop_parameter;
     if (parameter != (header->count ? entry->binding_count + 1 : 0) ||
         body->branch_value_prefix != entry->value_count ||
@@ -1418,37 +1519,24 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         if (!input || arg <= previous || arg >= id || input->type != type ||
             input->result_count != 1 || input->results[0].type != type ||
             input->results[0].value != initial ||
-            !nl_semantic_binding_view(body->context, parameter + i, &binding) ||
+            !nl_semantic_binding_view(start, parameter + i, &binding) ||
             binding.type != type ||
             binding.value != body->branch_value_prefix + i + 1 ||
-            !nl_guard_scalar_value(body->context, binding.value, type,
-                                   &value) ||
-            value.scalar_known)
+            (!nl_control_carried_package(entry, type, initial) &&
+             (!nl_guard_scalar_value(start, binding.value, type, &value) ||
+              value.scalar_known)))
             return false;
         previous = arg;
         arg = input->next_argument;
     }
     if (arg || nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
         return false;
-    if (header->array_write.place) {
-        if (!loop->break_edges || loop->return_edges)
-            return false;
-        for (size_t i = 0; i < nl_control_exits_count(body->exits); ++i) {
-            const NLControlExitView *edge =
-                nl_control_exit_view(body->exits, i);
-            if (edge->kind == NL_EXIT_BREAK &&
-                nl_control_array_loop_break_frame(header, edge->state) !=
-                    NL_CHECK_OK)
-                return false;
-        }
-    }
     *out = (NLScalarLoopView){.owner = owner,
                               .body = body,
                               .target = header->target,
                               .site = id,
                               .parameter = parameter,
-                              .count = header->count,
-                              .array_write = header->array_write};
+                              .count = header->count};
     return true;
 }
 
@@ -1559,6 +1647,8 @@ static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
     const NLCheckedFragment *owner = body->scalar_loop_owner;
     const NLTypeId type = nl_semantic_core_type(body->context, NL_TYPE_USIZE);
     const NLSemanticContext *entry = header->entry->context;
+    const NLSemanticContext *start =
+        header->iteration ? header->iteration->context : body->context;
     const size_t slot = lower->slot;
     const NLCheckedNodeView *initial =
         nl_checked_node_view(owner, lower->initializer);
@@ -1569,11 +1659,11 @@ static NLCheckStatus scalar_loop_lower(const NLLoopHeader *header,
         body->h_origin != owner->h_origin ||
         body->branch_value_prefix != entry->value_count ||
         body->scalar_loop_parameter != entry->binding_count + 1 ||
-        !nl_semantic_binding_view(
-            body->context, body->scalar_loop_parameter + slot, &binding) ||
+        !nl_semantic_binding_view(start, body->scalar_loop_parameter + slot,
+                                  &binding) ||
         binding.type != type || binding.value != lower->carry ||
         binding.value != entry->value_count + slot + 1 ||
-        !nl_guard_scalar_value(body->context, binding.value, type, &value) ||
+        !nl_guard_scalar_value(start, binding.value, type, &value) ||
         value.scalar_known || !initial || initial->type != type ||
         initial->result_count != 1 || initial->results[0].type != type ||
         initial->results[0].value != header->slots[slot])

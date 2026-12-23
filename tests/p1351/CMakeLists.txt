@@ -33,7 +33,3 @@ set_tests_properties(p1351_native.integration p1351_negative_cli_oom.integration
 add_test(NAME p1351_semantic_negative.unit COMMAND p1351_wrapper negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1351/N-ended-loan.nl"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1351/N-wrong-type.nl")
-foreach(profile N-two-inner N-extra-wrapper)
-    add_test(NAME p1351_${profile}.unit COMMAND p1351_wrapper precision
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1351/${profile}.nl")
-endforeach()

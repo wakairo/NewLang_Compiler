@@ -70,7 +70,10 @@ static void c243_read(uint8_t *a,uint8_t v){
 '''
 
 summary={}
+# Ordinary loops accept these since #2437. tests/p2437 runs them natively.
+admitted={Path(x).name for x in json.loads((p.parent/'p2437/admitted.json').read_text())['p1176']}
 for name,meta in oracle['cases'].items():
+    if name in admitted:continue
     src=p/version['source_overrides'].get(name,'sources/'+name+'.nl');category=meta['category']
     check=run([compiler,'--check',src],name+'-check',(meta['check'],))
     if category=='negative' and check.returncode==0:raise AssertionError(('STOP negative CHECK accepted',name))
@@ -111,5 +114,5 @@ for name,meta in oracle['cases'].items():
                     assert not result.stderr
                     assert (b'C243 actual-original' in result.stdout)==active
     (raw/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
-assert len(summary)==20
+assert len(summary)==20-len(admitted)
 print('C243 finite Gate0 observations complete; native runs',native_runs)

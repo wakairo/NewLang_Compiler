@@ -117,7 +117,7 @@ def main(compiler, host, sanitizer):
             ("fallthrough", scan.replace("else { break i; }", "else { unit }"), "P14-BODY-FALLTHROUGH"),
             ("break-across-loan", cross_loan_exit("break i;"), "P14-CONTROL-CONTEXT"),
             ("continue-across-loan", cross_loan_exit("continue(i);"), "P14-CONTROL-CONTEXT"),
-            ("nested-through-loan", (HERE / "nested-through-loan.nl").read_text(), "USIZE-ADDITION-PRECISION"),
+            ("nested-through-loan", (HERE / "nested-through-loan.nl").read_text(), "P14-LOOP-NESTED"),
             ("nonrepresentable", """fn main() -> unit {
     let input = Array<u8,2>{u8(17), u8(23)};
     let wide = u32(256);

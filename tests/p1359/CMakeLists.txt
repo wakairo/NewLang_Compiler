@@ -22,8 +22,6 @@ endforeach()
 add_test(NAME p1359_semantic_negative.unit COMMAND p1359_wrapper negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1359/N-ended-loan.nl"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1359/N-wrong-argument.nl")
-add_test(NAME p1359_N-third-call.unit COMMAND p1359_wrapper precision
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1359/N-third-call.nl")
 add_test(NAME p1359_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1359/native.py" "$<TARGET_FILE:newlangc>"
     "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/p1359-native"

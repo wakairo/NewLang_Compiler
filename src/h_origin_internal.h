@@ -18,6 +18,15 @@ NLCheckStatus nl_h_custody_reserve(NLCheckedFragment *parent,
                                    NLCheckedNodeId site, size_t slot);
 void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
                          NLCustodyRole role, size_t slot);
+/* A loop body that CHECK walks again leaves nothing of the walk before. The
+ * mark is taken before the first walk, and a discarded child is still local. */
+typedef struct {
+    size_t sites;
+    bool invocation, closed, aborted;
+} NLHCustodyMark;
+NLHCustodyMark nl_h_custody_mark(const NLCheckedFragment *parent);
+void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
+                          const NLHCustodyMark *);
 /* Two CHECK replays of one issued allocation success. The alternate owns a
  * distinct world and borrows the already issued original grants. */
 const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);

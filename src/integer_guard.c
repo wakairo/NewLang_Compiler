@@ -815,9 +815,10 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
             nl_checked_node_view(owner, choice->initializer);
         NLSemanticValueView v;
         /* The RHS of a short circuit can have no execution on this edge.
-         * Its static type and scope checks still run. */
-        if (!query->lexical_bounds && enters_right && left &&
-            left->type == boolean && left->result_count == 1 &&
+         * Its static type and scope checks still run. The empty range proves
+         * nothing, so the retry with Copies alone looks past it. */
+        if (!query->lexical_bounds && !query->copies_only && enters_right &&
+            left && left->type == boolean && left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
             v.scalar_known && v.scalar_value == (stop == 0))
             return query->question == INTEGER_RANGE

@@ -64,7 +64,7 @@ fn collect""")
              "P14-CONTINUE-TYPE"),
             ("crossing", crossing, "P14-CONTROL-CONTEXT"),
             ("live", (HERE.parent / "p2331/live-ref-carry.nl").read_text(),
-             "P14-LOOP-PRECISION"),
+             "P14-LOOP-CARRY"),
         ):
             LOOP["reject"](compiler, *case(name, source), code)
 

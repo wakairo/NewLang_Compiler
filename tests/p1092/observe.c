@@ -186,6 +186,8 @@ NLCheckStatus __wrap_nl_control_source_break_append(
             ->symbol = op->field.base;
         break;
     }
+    /* Only the record of the recognised loop is forged. */
+    watch = false;
     return status;
 }
 
@@ -289,14 +291,18 @@ static bool observe(const char *path, bool shared_source)
             nl_semantic_check_expression(c, a.entry, &checked, &diagnostic);
         watch = false;
         bool ok = observed_ok;
-        if (fault) {
-            ok &= status != NL_CHECK_OK && checked == NULL &&
-                  test_unchanged(c, &before);
+        const NLCheckedFragment *own_parent = NULL;
+        NLCheckedNodeId own_loop = 0;
+        const NLCheckedFragment *body =
+            checked ? find_loop(checked, &own_parent, &own_loop) : NULL;
+        if (fault && status == NL_CHECK_OK) {
+            /* The forged record is dropped. The ordinary loop checks the source
+             * again and leaves a genuine one. */
+            ok &= body &&
+                  nl_checked_loop_break_provenance_valid(own_parent, own_loop);
+        } else if (fault) {
+            ok &= checked == NULL && test_unchanged(c, &before);
         } else {
-            const NLCheckedFragment *own_parent = NULL;
-            NLCheckedNodeId own_loop = 0;
-            const NLCheckedFragment *body =
-                checked ? find_loop(checked, &own_parent, &own_loop) : NULL;
             ok &= status == NL_CHECK_OK && events == 2 && body &&
                   body->context != c &&
                   ((body->source == foreign_body->source) == shared_source) &&
