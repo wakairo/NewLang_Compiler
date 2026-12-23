@@ -1186,8 +1186,15 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
          (!b->scalar_known || a->scalar_value != b->scalar_value)))
         return false;
     if (nl_link_pointer_type(h, a->type) &&
-        (a->reference.place || a->reference_count) && !same_refs(*a, *b))
-        return false;
+        (a->reference.place || a->reference_count)) {
+        /* The iteration assumes the origins, including all alternatives.
+         * The supplied Copy package can carry those facts at a new place. */
+        if (a->reference_count != b->reference_count)
+            return false;
+        for (size_t i = 0; i < nl_sem_ref_count(*a); ++i)
+            if (!same_ref(nl_sem_ref_fact(*a, i), nl_sem_ref_fact(*b, i)))
+                return false;
+    }
     if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {
         const NLScalarBounds x = a->scalar_bounds, y = b->scalar_bounds;
         const NLIntegerType *type =
