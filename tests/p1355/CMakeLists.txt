@@ -33,6 +33,6 @@ add_test(NAME p1355_semantic_negative.unit COMMAND p1355_wrapper negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/N-wrong-argument.nl")
 
 add_test(NAME p1355_legacy_C_origin.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/compatibility.py" "$<TARGET_FILE:newlangc>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/compatibility.py" "${NEWLANG_BEFORE_GCC_GUARD}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1355-compat")
 set_tests_properties(p1355_legacy_C_origin.integration PROPERTIES TIMEOUT 180)

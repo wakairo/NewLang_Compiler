@@ -10,7 +10,7 @@ target_link_options(p1227_oom PRIVATE -no-pie
     -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
 add_test(NAME p1227_source_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1227/source_native_v2.py"
-    "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1227_observe>"
+    "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1227_observe>"
     "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1227-source-native")
 set_tests_properties(p1227_source_native.integration PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE)

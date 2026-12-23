@@ -4813,7 +4813,7 @@ NLNodeCStatus nl_checked_c_node(const NLCheckedFragment *entry, char **out,
         }
     }
     (void)put(
-        &e,
+        &e, NL_C17_GCC_VERSION_GUARD
         "/* Bounded Checked-C representation, not a NewLang ABI. */\n"
         "#include <stdint.h>\n#include <stddef.h>\n#include "
         "<stdlib.h>\n" NL_C17_U8_TARGET_GUARD

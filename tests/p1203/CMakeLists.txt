@@ -20,6 +20,6 @@ add_test(NAME p1203_negative.unit COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1203/negative.py" "$<TARGET_FILE:newlangc>")
 add_test(NAME p1203_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1203/native.py"
-    "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1193_roles>"
+    "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1193_roles>"
     "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1203-native")

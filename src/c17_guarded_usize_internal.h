@@ -62,8 +62,8 @@ static bool guarded_usize_emit(FILE *out, const NLCheckedFragment *entry)
     /* All actual calls, complete result/world seals and Copy operands are
      * authenticated before the first byte. CLI stages named output. */
     if (fprintf(out,
-                "/* NewLang source-owned guarded quantity C17. "
-                "*/\n" NL_C17_GCC_VERSION_GUARD
+                NL_C17_GCC_VERSION_GUARD
+                "/* NewLang source-owned guarded quantity C17. */\n"
                 "#include <stddef.h>\n#include <stdint.h>\n"
                 "_Static_assert(SIZE_MAX == UINTMAX_C(%zu), "
                 "\"NewLang usize target mismatch\");\n\n",

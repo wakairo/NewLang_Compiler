@@ -748,7 +748,7 @@ NLNodeCStatus nl_checked_c_five(const NLCheckedFragment *body, char **out,
     if (e.text == NULL)
         return NL_NODE_C_OUT_OF_MEMORY;
     (void)put(
-        &e,
+        &e, NL_C17_GCC_VERSION_GUARD
         "/* Draft17.30 bounded five-root C17; private representation, not ABI. "
         "*/\n"
         "#include <stdint.h>\n#include <stddef.h>\n#include "

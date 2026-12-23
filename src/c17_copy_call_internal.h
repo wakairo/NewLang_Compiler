@@ -4036,7 +4036,9 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
 {
     const NLNominalUsizeTarget native = nl_native_usize_target();
     const bool runtime_assert = plan->uses_assertion && !plan->assume_contracts;
-    if (fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
+    if (fputs(NL_C17_GCC_VERSION_GUARD
+              "#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD,
+              stream) < 0 ||
         (runtime_assert && fputs("#include <stdio.h>\n", stream) < 0) ||
         ((runtime_assert || plan->uses_division_trap || plan->uses_sum ||
           plan->uses_grants) &&

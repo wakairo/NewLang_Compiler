@@ -16,5 +16,5 @@ add_test(NAME p1304_driver_negative.unit COMMAND p1304_driver negative "${CMAKE_
 add_test(NAME p1304_consumer_oom.unit COMMAND p1304_driver oom "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1304/P-named-callers.nl")
 add_test(NAME p1304_native.integration COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1304/native.py" "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/p1304-native")
 add_test(NAME p1304_named_failure.integration COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1304/failure.py" "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1304_cli_oom>" "${CMAKE_CURRENT_BINARY_DIR}/p1304-named-failure")
-add_test(NAME p1304_prior_C17.unit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1299/compatibility.py" "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_BINARY_DIR}/p1304-compatibility")
+add_test(NAME p1304_prior_C17.unit COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1299/compatibility.py" "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_CURRENT_BINARY_DIR}/p1304-compatibility")
 set_tests_properties(p1304_consumer_oom.unit p1304_named_failure.integration PROPERTIES RUN_SERIAL TRUE TIMEOUT 300)

@@ -23,7 +23,7 @@ foreach(point 1 3)
         "${p1451_base}/A-front-install.nl")
 endforeach()
 add_test(NAME p1451_cli_native.integration COMMAND "${Python3_EXECUTABLE}"
-    "${p1451_base}/native.py" "$<TARGET_FILE:newlangc>"
+    "${p1451_base}/native.py" "${NEWLANG_BEFORE_GCC_GUARD}"
     "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1451-native")
 set_tests_properties(p1451_cli_native.integration PROPERTIES TIMEOUT 180)

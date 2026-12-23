@@ -26,7 +26,7 @@ add_test(NAME p1351_negative_cli_oom.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1359/failure-current.py" "$<TARGET_FILE:newlangc>"
     "$<TARGET_FILE:p1332_cli_oom>" "${CMAKE_CURRENT_BINARY_DIR}/p1351-negative" p1351)
 add_test(NAME p1351_legacy_C_origin.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1351/compatibility.py" "$<TARGET_FILE:newlangc>"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1351/compatibility.py" "${NEWLANG_BEFORE_GCC_GUARD}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1351-compat")
 set_tests_properties(p1351_native.integration p1351_negative_cli_oom.integration
     p1351_legacy_C_origin.integration PROPERTIES TIMEOUT 180)

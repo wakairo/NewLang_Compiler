@@ -1553,7 +1553,8 @@ static bool c_text(const NLCheckedFragment *f, size_t count, size_t function,
             return false;                                                      \
         used += (size_t)n;                                                     \
     } while (0)
-    WRITE("/* SPECULATIVE PR533 original Array4, checked source only. */\n"
+    WRITE(NL_C17_GCC_VERSION_GUARD
+          "/* SPECULATIVE PR533 original Array4, checked source only. */\n"
           "#include <stdint.h>\n" NL_C17_U8_TARGET_GUARD
           "enum { NL_ARRAY4_NONE = 37 };\n"
           "typedef struct { uint8_t tag; uint8_t payload; } nl_option_%zu;\n"
