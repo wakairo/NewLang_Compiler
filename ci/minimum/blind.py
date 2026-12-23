@@ -33,7 +33,7 @@ static inline int chf(int n) { static int s = -2; if (s == -2) { const char *v =
 """
 
 
-def expression(lines, index, replacement, number):
+def expression(lines, index, replacement, number, fresh):
     """Restrict each selector to one complete expression. Skip ambiguous sites."""
     for start in range(index, max(-1, index - 8), -1):
         matches = re.finditer(r"\bif \(|\bwhile \(|\breturn |(?<![=!<>])= ", lines[start])
@@ -72,22 +72,26 @@ def expression(lines, index, replacement, number):
                 continue
             new = changed[begin:-len(tail)]
             if new != old:
+                # A disabled pointer condition has type int. Normalize the
+                # original condition too so the selector is well typed.
+                if fresh and paren and new.startswith("0 && ("):
+                    old = f"!!({old})"
                 return start, last, text[:begin] + f"chf({number}) ? ({new}) : ({old})" + tail
 
 
-def inject(src):
+def inject(src, fresh=False):
     lines = {p.name: p.read_text().split("\n") for p in sorted(src.iterdir())}
     edits = defaultdict(list)
     pool = []
 
     def add(file, index, new, number):
-        item = expression(lines[file], index, new, number)
+        item = expression(lines[file], index, new, number, fresh)
         if not item:
             return False
         first, last, _ = item
-        if any(max(first, a) <= min(last, b) for a, b, _ in edits[file]):
+        if any(max(first, a) <= min(last, b) for a, b, _, _ in edits[file]):
             return False
-        edits[file].append(item)
+        edits[file].append((*item, number))
         pool.append(dict(id=number, file=file, line=index+1, old=lines[file][index], new=new))
         return True
 
@@ -103,31 +107,40 @@ def inject(src):
     sites = [(name, i) for name, code in lines.items() for i, line in enumerate(code)
              if (name, i + 1) not in old and not line.lstrip().startswith(("//", "*", "/*", "#"))
              and SITE.search(line)]
-    generator = random.Random(245301)
-    generator.shuffle(sites)
-    number = 101
-    for name, index in sites:
-        line = lines[name][index]
-        choices = [(a, b) for a, b in OPS if re.search(a, line)]
-        if choices:
-            a, b = generator.choice(choices)
-            number += add(name, index, re.sub(a, b, line, count=1), number)
-        if number > 380:
-            break
-    if number != 381:
+
+    def panel(seed, start):
+        generator = random.Random(seed)
+        order = sorted(sites)
+        generator.shuffle(order)
+        number = start
+        for name, index in order:
+            line = lines[name][index]
+            choices = [(a, b) for a, b in OPS if re.search(a, line)]
+            if choices:
+                a, b = generator.choice(choices)
+                number += add(name, index, re.sub(a, b, line, count=1), number)
+            if number == start + 280:
+                return
         raise ValueError("not enough independent sites")
+
+    # Reserve all earlier expression spans without consulting any test outcomes.
+    panel(245301, 101)
+    if fresh:
+        panel(245304, 401)
     for name, changes in edits.items():
         code = lines[name]
-        for first, last, text in sorted(changes, reverse=True):
+        for first, last, text, number in sorted(changes, reverse=True):
+            if fresh and 101 <= number <= 380:
+                continue
             code[first:last+1] = text.split("\n")
         # Generated mixed &&/|| substitutions can otherwise fail even with CHF off.
         if name == "main.c":
             code.insert(0, '#pragma GCC diagnostic ignored "-Wparentheses"')
         (src / name).write_text(HEADER + "\n".join(code))
-    return pool
+    return [row for row in pool if not fresh or not 101 <= row["id"] <= 380]
 
 
-def prepare(work):
+def prepare(work, fresh=False):
     if work.is_relative_to(ROOT):
         raise ValueError("choose a new directory outside the checkout")
     work.mkdir()
@@ -138,7 +151,7 @@ def prepare(work):
             archive.extractall(tree, filter="data")
         if process.wait():
             raise RuntimeError("git archive failed")
-    (work / "pool.json").write_text(json.dumps(inject(tree / "src"), indent=1))
+    (work / "pool.json").write_text(json.dumps(inject(tree / "src", fresh), indent=1))
 
 
 def observe(compiler, path, number=None):
@@ -166,14 +179,14 @@ def screen(number):
     return number, changes
 
 
-def ranking(results):
+def ranking(results, fresh=False):
     pool = []
     for number, changes in sorted(results):
         if changes and "skip" not in changes:
             kinds = Counter(changes.values())
             kind = "accept" if "accept" in kinds else kinds.most_common(1)[0][0]
             pool.append((number, kind, len(changes)))
-    random.Random(245303).shuffle(pool)
+    random.Random(245306 if fresh else 245303).shuffle(pool)
     pool.sort(key=lambda item: item[2] > 25)
     chosen = []
     for kind, count in (("accept", 5), ("output", 9), ("reject", 9), ("diagnostic", 7)):
@@ -181,24 +194,25 @@ def ranking(results):
     return chosen + [s for s in pool if s not in chosen]
 
 
-def draw(work):
+def draw(work, fresh=False):
     global executable, baseline
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     executable = work / "build/newlangc"
     files = subprocess.check_output(["git", "ls-files", "*.nl"], cwd=ROOT, text=True).splitlines()
-    sample = random.Random(245302).sample(files, 500)
+    sample = random.Random(245305 if fresh else 245302).sample(files, 500)
     baseline = {path: observe(executable, path) for path in sample}
     if any(v is None or v[0] < 0 for v in baseline.values()):
         raise RuntimeError("invalid control")
     with Pool(4) as workers:
-        results = workers.map(screen, range(101, 381), chunksize=1)
+        results = workers.map(screen, range(401, 681) if fresh else range(101, 381), chunksize=1)
     (work / "screen.json").write_text(json.dumps(results))
-    (work / "order.json").write_text(json.dumps(ranking(results), indent=1))
+    (work / "order.json").write_text(json.dumps(ranking(results, fresh), indent=1))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=("prepare", "draw"))
     parser.add_argument("work", type=Path)
+    parser.add_argument("--fresh", action="store_true")
     args = parser.parse_args()
-    (prepare if args.action == "prepare" else draw)(args.work.resolve())
+    (prepare if args.action == "prepare" else draw)(args.work.resolve(), args.fresh)
