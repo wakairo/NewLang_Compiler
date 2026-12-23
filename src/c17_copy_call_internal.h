@@ -140,7 +140,7 @@ static bool copy_grant_bundle(const NLSemanticContext *c, NLTypeId type)
 }
 
 /* Slot and authority values use the real backing handle inside an
- * authenticated allocation arm. They never become ordinary actuals. */
+ * authenticated allocation arm. */
 static bool copy_grant_handle(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView t;
@@ -156,6 +156,23 @@ static bool copy_grant_package(const NLSemanticContext *c,
     return node->result_count == 1 && node->results[0].type == node->type &&
            nl_semantic_value_view(c, node->results[0].value, value) &&
            value->type == node->type;
+}
+
+static bool copy_grant_owner_actual(const CopyCallPlan *plan,
+                                    const NLSemanticContext *c,
+                                    const NLCheckedNodeView *node)
+{
+    if (!plan->world_sealed || node->kind != NL_CHECKED_IDENTIFIER ||
+        node->value_use != NL_VALUE_CONSUMED)
+        return false;
+    NLSemanticValueView value;
+    if (!copy_grant_package(c, node, &value))
+        return false;
+    if (node->type == nl_semantic_core_type(c, NL_TYPE_ALLOCATION))
+        return value.allocation_region &&
+               value.allocation_region <= c->region_count;
+    return node->type == nl_semantic_domain_type(c) && value.domain &&
+           value.domain <= c->domain_count;
 }
 
 /* A formal can carry an ordinary Domain loan across several calls. Locate
@@ -1334,9 +1351,10 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         const NLCheckedNodeView *actual = nl_checked_node_view(f, arg);
         if (!actual || arg == id ||
             actual->parameter_type != decl->parameters[i] ||
-            copy_grant_handle(c, actual->type) ||
             copy_grant_bundle(c, actual->type) ||
-            actual->type == nl_semantic_domain_type(c) ||
+            ((copy_grant_handle(c, actual->type) ||
+              actual->type == nl_semantic_domain_type(c)) &&
+             !copy_grant_owner_actual(plan, c, actual)) ||
             (copy_grant_pointer(f, actual) &&
              !nl_link_pointer_type(c, actual->type)) ||
             nl_ordinary_integer_pointer_type(c, actual->type, &pointer))

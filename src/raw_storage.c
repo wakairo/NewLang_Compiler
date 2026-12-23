@@ -1,3 +1,4 @@
+#include "allocated_node_internal.h"
 #include "semantic_internal.h"
 
 #include <limits.h>
@@ -26,7 +27,9 @@ NLCheckStatus nl_raw_clone(const NLSemanticContext *source,
     }
     for (size_t i = 0; i < source->region_count; ++i) {
         const NLRawRegionEntry *const old = &source->regions[i];
-        copy->regions[i] = (NLRawRegionEntry){.view = old->view};
+        copy->regions[i] = (NLRawRegionEntry){.view = old->view,
+                                              .definition_allocation =
+                                                  old->definition_allocation};
         ++copy->region_count;
         if (old->count != 0) {
             copy->regions[i].intervals =
@@ -313,20 +316,19 @@ static void end_value(NLSemanticContext *c, NLValueId value)
     c->values[value - 1].owner_place = 0;
 }
 
-NLCheckStatus nl_raw_assume_root(NLSemanticContext *c, NLValueId value,
-                                 NLDomainId domain, NLPlaceId *out)
+static bool model_backing_available(const NLSemanticContext *c)
 {
-    const NLTypeId type = c->values[value - 1].type;
+    return c->region_count < NL_SEMANTIC_MAX_ENTRIES &&
+           c->raw_interval_count < NL_SEMANTIC_MAX_ENTRIES;
+}
+
+/* This models a root only in an isolated definition or an unreachable arm.
+ * Neither use makes an allocator event or a source-issued grant. */
+static NLCheckStatus model_root_backing(NLSemanticContext *c, NLPlaceId place,
+                                        NLValueId *allocation)
+{
+    const NLTypeId type = c->places[place - 1].type;
     const NLSemanticTypeView layout = c->types[type - 1].view;
-    if (c->region_count >= NL_SEMANTIC_MAX_ENTRIES ||
-        c->raw_interval_count >= NL_SEMANTIC_MAX_ENTRIES)
-        return NL_CHECK_RESOURCE_LIMIT;
-    NLPlaceId place;
-    NLValueId allocation;
-    NLCheckStatus status =
-        nl_sem_new_place(c, type, domain, true, value, &place);
-    if (status != NL_CHECK_OK)
-        return status;
     NLRawRegionEntry *const regions =
         realloc(c->regions, (c->region_count + 1) * sizeof(*regions));
     if (regions == NULL)
@@ -337,21 +339,50 @@ NLCheckStatus nl_raw_assume_root(NLSemanticContext *c, NLValueId value,
         return NL_CHECK_OUT_OF_MEMORY;
     *interval = (NLRawInterval){0, layout.size, {NL_RAW_UNSPECIFIED, false, 0}};
     c->regions[c->region_count++] = (NLRawRegionEntry){
-        {true, layout.size, layout.alignment, true, true, false, 0},
-        interval,
-        1};
+        .view = {true, layout.size, layout.alignment, true, true, false, 0},
+        .intervals = interval,
+        .count = 1};
     ++c->raw_interval_count;
-    c->places[place - 1].unreached = true;
     c->places[place - 1].placement =
         (NLBackingRange){c->region_count, 0, layout.size};
-    status = nl_sem_new_value(
+    return nl_sem_new_value(
         c,
         (NLSemanticValueView){.type =
                                   nl_semantic_core_type(c, NL_TYPE_ALLOCATION),
                               .allocation_region = c->region_count},
-        &allocation);
+        allocation);
+}
+
+NLCheckStatus nl_raw_assume_root(NLSemanticContext *c, NLValueId value,
+                                 NLDomainId domain, NLPlaceId *out)
+{
+    if (!model_backing_available(c))
+        return NL_CHECK_RESOURCE_LIMIT;
+    NLPlaceId place;
+    const NLTypeId type = c->values[value - 1].type;
+    NLCheckStatus status =
+        nl_sem_new_place(c, type, domain, true, value, &place);
+    if (status != NL_CHECK_OK)
+        return status;
+    c->places[place - 1].unreached = true;
+    NLValueId allocation;
+    status = model_root_backing(c, place, &allocation);
     if (status == NL_CHECK_OK)
         *out = place;
+    return status;
+}
+
+NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *c,
+                                           NLPlaceId place)
+{
+    if (!nl_allocated_copy_type(c, c->places[place - 1].type))
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    if (!model_backing_available(c))
+        return NL_CHECK_RESOURCE_LIMIT;
+    NLValueId allocation;
+    const NLCheckStatus status = model_root_backing(c, place, &allocation);
+    if (status == NL_CHECK_OK)
+        c->regions[c->region_count - 1].definition_allocation = allocation;
     return status;
 }
 
@@ -552,11 +583,13 @@ NLCheckStatus nl_raw_apply(NLSemanticContext *c, const NLRawOperation *op,
         }
         c->regions = regions;
         c->regions[c->region_count++] = (NLRawRegionEntry){
-            {true, size, alignment, op->data.allocate.ordinary_read,
-             op->data.allocate.ordinary_write, op->data.allocate.address_known,
-             op->data.allocate.address_known ? op->data.allocate.address : 0},
-            initial,
-            1};
+            .view = {true, size, alignment, op->data.allocate.ordinary_read,
+                     op->data.allocate.ordinary_write,
+                     op->data.allocate.address_known,
+                     op->data.allocate.address_known ? op->data.allocate.address
+                                                     : 0},
+            .intervals = initial,
+            .count = 1};
         ++c->raw_interval_count;
         status =
             new_result(&raw, result,

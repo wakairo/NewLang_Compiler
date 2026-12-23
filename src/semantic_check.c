@@ -167,6 +167,7 @@ typedef struct Check {
     size_t function_domain_floor, function_region_floor;
     /* Only the isolated definition world has symbolic Domain formals. */
     size_t symbolic_domains;
+    size_t symbolic_owner_values, symbolic_owner_places;
     NLCheckedResult
         returned;      /* compatibility summary, never exit classification */
     LoopControl *loop; /* synchronous borrowed nearest-loop context */
@@ -979,6 +980,29 @@ static bool has_domain_ref_parameter(const NLSemanticContext *c,
     return false;
 }
 
+static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
+{
+    return type == nl_semantic_domain_type(c) ||
+           type == nl_semantic_core_type(c, NL_TYPE_ALLOCATION);
+}
+
+static bool has_resource_owner_parameter(const NLSemanticContext *c,
+                                         const NLFunctionEntry *function)
+{
+    for (size_t i = 0; i < function->count; ++i)
+        if (ordinary_resource_owner(c, function->parameters[i]))
+            return true;
+    return false;
+}
+
+static bool symbolic_owner_pointer(const Check *check,
+                                   const NLSemanticValueView *pointer)
+{
+    return check->definition && pointer->reference.place &&
+           pointer->reference.place <= check->symbolic_owner_places &&
+           ordinary_root_pointer(check->context, pointer->type);
+}
+
 static bool unplaced_independent_root(NLSemanticPlaceView place)
 {
     return place.independent_root && !place.parent_sum &&
@@ -1754,6 +1778,28 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "UNREACHED-ARM-END",
                  "an arm for the other variant ends the target of its link");
             return false;
+        }
+        if (kind == NL_CHECKED_DESTROY &&
+            symbolic_owner_pointer(check, &token) &&
+            !c->places[place - 1].placement.region) {
+            const NLDomainId domain = domain_reference(
+                check, ending, true, view(check, args[1])->span);
+            if (!domain)
+                return false;
+            const NLDomainId prior = c->places[place - 1].governing_domain;
+            if (domain > check->symbolic_domains ||
+                (prior && prior != domain)) {
+                fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                     "P8-RELATIVE-DOMAIN",
+                     "ending requires a corresponding Domain formal");
+                return false;
+            }
+            /* The symbolic root has an identity before it has a backing.
+             * Model the full occupied range for this definition only. The
+             * actual operation below always uses the caller's original root. */
+            c->places[place - 1].governing_domain = domain;
+            if (!host(check, nl_raw_model_definition_root(c, place), span))
+                return false;
         }
         const NLSemanticPlaceView old = c->places[place - 1];
         operation.lifetime_place = place;
@@ -3731,6 +3777,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         if (function.kind == NL_CHECKED_REGISTERED_CALL &&
             !function.owner_receiver && !function.owner_producer &&
             !function.custody_recipient && !relay && !owner_selector &&
+            !(function.body && function.result == nl_semantic_unit_type(c) &&
+              ordinary_resource_owner(c, expected)) &&
             (expected == 2 ||
              c->types[expected - 1].view.kind == NL_TYPE_SLOT ||
              c->types[expected - 1].view.kind == NL_TYPE_STORAGE ||
@@ -7774,6 +7822,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .definition = caller->definition,
                   .symbolic_domains =
                       caller->definition ? caller->symbolic_domains : 0,
+                  .symbolic_owner_values =
+                      caller->definition ? caller->symbolic_owner_values : 0,
+                  .symbolic_owner_places =
+                      caller->definition ? caller->symbolic_owner_places : 0,
                   .closure_probe = caller->closure_probe,
                   .iterating = caller->iterating,
                   .loop_routes = caller->loop_routes,
@@ -7792,7 +7844,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .function_scope_floor = scope_floor,
                   .function_place_floor = place_floor,
                   .body_function = view(caller, call_id)->function};
-    if (!body.definition && has_domain_ref_parameter(c, function))
+    const bool resource_owner = has_resource_owner_parameter(c, function);
+    if (!body.definition &&
+        (resource_owner || has_domain_ref_parameter(c, function)))
         retain_entry_world(caller, &result_world);
     if (!body.definition &&
         (nl_ordinary_copy_product_type(c, function->result) ||
@@ -7819,6 +7873,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                            (function->owner_producer &&
                             view(caller, call_id)->producer.entry_proved);
     body.recursive_grant = body.allocated_slice;
+    body.allocated_slice |= resource_owner;
     body.artifact = malloc(sizeof(*body.artifact));
     if (body.artifact == NULL) {
         (void)host(caller, NL_CHECK_OUT_OF_MEMORY, call_span);
@@ -8258,7 +8313,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     /* A nested invocation in an isolated symbolic definition never seals
      * that world as a result. The entry walk starts with no symbolic IDs and
      * reruns the same body under each call's real ordered actuals. */
-    if (!body.symbolic_domains &&
+    if (!body.symbolic_domains && !body.symbolic_owner_values &&
         (predicate_result || widening_result || scalar_unit_result ||
          scalar_h_read || current_result || result_world || ordinary_control ||
          quantity_result || nominal_result || five_tail_writer ||
@@ -8622,7 +8677,8 @@ static bool same_place_frame(NLSemanticPlaceView a, NLSemanticPlaceView b)
 
 static bool same_region(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
 {
-    if (a->view.live != b->view.live || a->view.size != b->view.size ||
+    if (a->definition_allocation != b->definition_allocation ||
+        a->view.live != b->view.live || a->view.size != b->view.size ||
         a->view.alignment != b->view.alignment ||
         a->view.ordinary_read != b->view.ordinary_read ||
         a->view.ordinary_write != b->view.ordinary_write ||
@@ -17613,6 +17669,22 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
             view(check, args[i - 1])->next_argument = args[i];
         operand = nl_syntax_next_argument(operand);
     }
+    if (kind == NL_RAW_DEALLOCATE && check->definition &&
+        inputs[0] <= check->symbolic_owner_values &&
+        !c->values[inputs[0] - 1].allocation_region) {
+        const NLBackingRegionId region =
+            c->values[inputs[1] - 1].occupancy.region;
+        const NLValueId model =
+            region && region <= c->region_count
+                ? c->regions[region - 1].definition_allocation
+                : 0;
+        if (model && c->values[model - 1].carrier == NL_CARRIER_LOOSE) {
+            /* Match the formal to the recovered range in this definition.
+             * The real call compares its original Allocation and Storage. */
+            c->values[inputs[0] - 1].allocation_region = region;
+            end_temporary(check, model);
+        }
+    }
     check->status = nl_raw_apply(c, &operation, inputs, view(check, id),
                                  &check->diagnostic);
     if (check->status != NL_CHECK_OK)
@@ -17655,6 +17727,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
         return 0;
     }
     const NLSemanticValueView pointer = c->values[pv - 1];
+    const bool owner = symbolic_owner_pointer(check, &pointer);
     const bool abstract =
         check->definition && check->symbolic_domains &&
         ordinary_root_pointer(c, pointer.type) &&
@@ -17674,7 +17747,16 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
     NLReferenceFacts facts = pointer.reference;
     if (domain == 0)
         return 0;
-    if (abstract) {
+    if (owner) {
+        const NLDomainId prior = c->places[facts.place - 1].governing_domain;
+        if (domain > check->symbolic_domains || (prior && prior != domain)) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+                 "P8-RELATIVE-DOMAIN",
+                 "access requires a corresponding Domain formal");
+            return 0;
+        }
+        c->places[facts.place - 1].governing_domain = domain;
+    } else if (abstract) {
         if (domain > check->symbolic_domains) {
             (void)concrete_ref(check, pv, syntax->span);
             return 0;
@@ -17707,7 +17789,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
              "pointer requires matching readable live domain");
         return 0;
     }
-    if (write && !abstract) {
+    if (write && !abstract && !owner) {
         const NLCheckStatus access = nl_allocated_write_access(c, pv);
         if (access != NL_CHECK_OK) {
             fail(check, access, syntax->span, "HEAP-ROOT-WRITE-ACCESS",
@@ -18688,7 +18770,8 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
         nl_ordinary_copy_sum_type(c, type))
         return true;
     if (parameter &&
-        (ordinary_domain_read_ref(c, type) || ordinary_root_pointer(c, type)))
+        (ordinary_domain_read_ref(c, type) || ordinary_root_pointer(c, type) ||
+         ordinary_resource_owner(c, type)))
         return true;
     const NLSemanticTypeView t = c->types[type - 1].view;
     if (t.kind == NL_TYPE_SUM) {
@@ -18713,25 +18796,26 @@ static bool body_signature(const NLSemanticContext *c,
         return false;
     bool structured = copy_call_aggregate_type(c, result);
     bool by_value = structured || nl_ordinary_copy_member_type(c, result);
-    bool root_pointer = false, domain_ref = false;
+    bool root_pointer = false, resource_parameter = false;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
         if (!body_signature_type(c, type, true))
             return false;
         const bool aggregate = copy_call_aggregate_type(c, type);
         const bool pointer = ordinary_root_pointer(c, type);
-        const bool domain = ordinary_domain_read_ref(c, type);
+        const bool resource = ordinary_domain_read_ref(c, type) ||
+                              ordinary_resource_owner(c, type);
         structured |= aggregate;
         root_pointer |= pointer;
-        domain_ref |= domain;
+        resource_parameter |= resource;
         by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
                     ordinary_aggregate_ref(c, type) ||
-                    ordinary_scalar_ref(c, type) || domain || pointer;
+                    ordinary_scalar_ref(c, type) || resource || pointer;
     }
     /* This profile adds linked root pointers to signatures that carry a
-     * Domain loan. Existing dedicated pointer-only writers keep their own
-     * admission and evidence requirements. */
-    return (!root_pointer || domain_ref) && (!structured || by_value);
+     * Domain loan or an original owner. Existing dedicated pointer-only
+     * writers keep their own admission and evidence requirements. */
+    return (!root_pointer || resource_parameter) && (!structured || by_value);
 }
 
 /* Definition checking must not depend on any caller's runtime/fixture state. */
@@ -18886,6 +18970,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
     NLSemanticContext *c = definition.context;
     clear_definition_state(c);
     const NLFunctionEntry function = c->functions[function_id - 1];
+    const bool model_owners = has_resource_owner_parameter(c, &function);
+    definition.allocated_slice = model_owners;
     definition.function_result = function.result;
     OwnerChoice choice = {.arm = arm};
     NLTypeId option = 0;
@@ -18908,24 +18994,32 @@ static bool check_definition_path(Check *registration, size_t function_id,
         const NLTypeId type = function.parameters[i];
         const NLSemanticTypeView t = c->types[type - 1].view;
         NLSemanticValueView value = {.type = type};
-        const bool domain = ordinary_domain_read_ref(c, type);
+        NLValueId domain = 0;
+        if (ordinary_domain_read_ref(c, type) ||
+            type == nl_semantic_domain_type(c)) {
+            NLDomainId identity;
+            if (!host(&definition, nl_sem_new_domain(c, &identity, &domain),
+                      span))
+                goto failure;
+            definition.symbolic_domains = identity;
+            if (type == nl_semantic_domain_type(c)) {
+                values[i] = domain;
+                continue;
+            }
+        }
+        const bool symbolic_root =
+            model_owners && ordinary_root_pointer(c, type);
         if (t.kind == NL_TYPE_REF ||
-            (t.kind == NL_TYPE_PTR && !ordinary_root_pointer(c, type))) {
-            NLValueId referent;
-            if (domain) {
-                NLDomainId identity;
-                if (!host(&definition,
-                          nl_sem_new_domain(c, &identity, &referent), span))
-                    goto failure;
-                definition.symbolic_domains = identity;
-            } else {
+            (t.kind == NL_TYPE_PTR && !ordinary_root_pointer(c, type)) ||
+            symbolic_root) {
+            NLValueId referent = domain;
+            if (!referent)
                 referent =
-                    ordinary_aggregate_ref(c, type)
+                    ordinary_aggregate_ref(c, type) || symbolic_root
                         ? unknown_product_member(&definition, t.target, span, 0)
                         : new_value(&definition,
                                     (NLSemanticValueView){.type = t.target},
                                     span);
-            }
             NLPlaceId place;
             if (referent == 0 ||
                 !host(&definition,
@@ -18989,6 +19083,10 @@ static bool check_definition_path(Check *registration, size_t function_id,
     const size_t scope_floor = c->scope_count, place_floor = c->place_count;
     definition.function_scope_floor = scope_floor;
     definition.function_place_floor = place_floor;
+    if (model_owners) {
+        definition.symbolic_owner_values = c->value_count;
+        definition.symbolic_owner_places = place_floor;
+    }
     for (size_t i = 0; i < function.count; ++i) {
         NLSymbolId symbol;
         if (!host(&definition,

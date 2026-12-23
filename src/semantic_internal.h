@@ -22,6 +22,7 @@ typedef struct {
     NLSemanticBackingView view;
     NLRawInterval *intervals; /* owning full-range partition */
     size_t count;
+    NLValueId definition_allocation; /* temporary definition model */
 } NLRawRegionEntry;
 
 typedef struct {
@@ -460,6 +461,7 @@ NLCheckStatus nl_raw_start_root(NLSemanticContext *, NLValueId slot, NLPlaceId);
 /* The target that an unreached arm assumes for a link. */
 NLCheckStatus nl_raw_assume_root(NLSemanticContext *, NLValueId, NLDomainId,
                                  NLPlaceId *out);
+NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *, NLPlaceId);
 void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);

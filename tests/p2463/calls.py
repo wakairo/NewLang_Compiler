@@ -71,7 +71,7 @@ def rename_and_reorder(source):
     return source
 
 
-def observe(directory, compiler, host, flags, name, source):
+def observe(directory, compiler, host, flags, name, source, expected_trace=EXPECTED):
     path = directory / f"{name}.nl"
     path.write_text(source)
     result = run([compiler, "--check", path])
@@ -86,45 +86,69 @@ def observe(directory, compiler, host, flags, name, source):
         succeeded(run([host, "-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
                        optimization, *flags, generated, TRACE,
                        "-Wl,--wrap=malloc,--wrap=free", "-o", exe]))
-        for failure, expected in EXPECTED.items():
+        for failure, expected in expected_trace.items():
             env = dict(os.environ, P2429_FAIL=str(failure), P2429_LATER="0")
             native = run([exe], env=env)
             succeeded(native)
             assert " ".join(native.stdout.split()) == expected, (name, optimization, failure, native)
 
 
-def refuse_wrong_domain(directory, compiler, source):
-    path = directory / "wrong-domain.nl"
-    path.write_text(replace_once(
-        source, "let i = loan_read(life) { |s| insque(a, Option<ptr<Node>>::None, s) };",
-        """let other = lifetime_domain();
-                            let i = loan_read(other) { |s| insque(a, Option<ptr<Node>>::None, s) };
-                            finalize_domain(other);""",
-    ))
+def refuse(directory, compiler, name, source, diagnostic):
+    path = directory / f"{name}.nl"
+    path.write_text(source)
 
     def require_check_refusal(outcome):
         assert outcome.returncode == 3 and not outcome.stdout, outcome
-        assert "[ALLOCATED-DOMAIN-MISMATCH]" in outcome.stderr, outcome
+        assert f"[{diagnostic}]" in outcome.stderr, outcome
 
     require_check_refusal(run([compiler, "--check", path]))
     existing, absent = directory / "existing.c", directory / "absent.c"
     original = b"previous C output\n"
     existing.write_bytes(original)
+    before = existing.stat()
     for output in (existing, absent):
         require_check_refusal(run([compiler, "--emit-c17-to", output, path]))
     assert existing.read_bytes() == original and not absent.exists()
+    after = existing.stat()
+    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
 
 
-def main(compiler, host, sanitizer):
+def observe_linked_calls(directory, compiler, host, flags):
     source = (HERE / "t2_fn.nl").read_text()
     forwarded = intermediary(source)
+    observe(directory, compiler, host, flags, "original", source)
+    observe(directory, compiler, host, flags, "intermediary", forwarded)
+    observe(directory, compiler, host, flags, "reordered", rename_and_reorder(forwarded))
+    wrong_domain = replace_once(
+        source, "let i = loan_read(life) { |s| insque(a, Option<ptr<Node>>::None, s) };",
+        """let other = lifetime_domain();
+                            let i = loan_read(other) { |s| insque(a, Option<ptr<Node>>::None, s) };
+                            finalize_domain(other);""",
+    )
+    refuse(directory, compiler, "wrong-domain", wrong_domain, "ALLOCATED-DOMAIN-MISMATCH")
+
+
+def observe_owner_transfer(directory, compiler, host, flags):
+    source = (HERE / "transfer.nl").read_text()
+    observe(directory, compiler, host, flags, "transfer", source,
+            {0: "A1 A2 F1 F2", 1: "N1", 2: "A1 N2 F1"})
+    call = "forward_release(first_owner, first_life, first);"
+    for name, resource, diagnostic in (
+        ("different-allocation", "owner", "P4-ALLOCATION-MISMATCH"),
+        ("different-domain", "life", "P3-DOMAIN-MISMATCH"),
+    ):
+        first = f"first_{resource}"
+        second = f"second_{resource}"
+        wrong = replace_once(source, call, call.replace(first, second))
+        refuse(directory, compiler, name, wrong, diagnostic)
+
+
+def main(compiler, host, sanitizer, scenario="links"):
     flags = [] if sanitizer == "none" else [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
     with TemporaryDirectory(prefix="newlang-linked-calls-") as temporary:
         directory = Path(temporary)
-        observe(directory, compiler, host, flags, "original", source)
-        observe(directory, compiler, host, flags, "intermediary", forwarded)
-        observe(directory, compiler, host, flags, "reordered", rename_and_reorder(forwarded))
-        refuse_wrong_domain(directory, compiler, source)
+        test = {"links": observe_linked_calls, "owners": observe_owner_transfer}[scenario]
+        test(directory, compiler, host, flags)
 
 
 if __name__ == "__main__":
