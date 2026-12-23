@@ -25,13 +25,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for tool in gcc make cmake python3 ctest; do
+          for tool in gcc-14 make cmake python3 ctest; do
             command -v "$tool"
           done
-          gcc --version | head -n 1
+          gcc-14 --version | head -n 1
           cmake --version | head -n 1
           python3 --version
           ctest --version | head -n 1
+          # Tests call "gcc": make that name mean the supported GCC 14.
+          mkdir -p "$RUNNER_TEMP/gcc-14"
+          ln -s "$(command -v gcc-14)" "$RUNNER_TEMP/gcc-14/gcc"
+          echo "$RUNNER_TEMP/gcc-14" >> "$GITHUB_PATH"
 
       - name: Configure and build the actual Production frontend with GCC (no LLVM)
         shell: bash

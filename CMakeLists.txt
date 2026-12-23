@@ -9,6 +9,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
     message(FATAL_ERROR "P0 validates GCC and Clang host compilers only")
 endif()
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS 14.2)
+    message(FATAL_ERROR
+        "GCC ${CMAKE_C_COMPILER_VERSION} can miscompile valid C (GCC PR114207). "
+        "Use GCC 14.2 or later, or Clang; on Ubuntu 24.04 install gcc-14 "
+        "and set CC=gcc-14.")
+endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.0)
     message(FATAL_ERROR "P0 CMake policy is >=3.28,<4.0")
 endif()
@@ -3433,6 +3439,8 @@ include(tests/p1368/CMakeLists.txt)
 include(tests/p1372/CMakeLists.txt)
 
 include(tests/p1375/CMakeLists.txt)
+
+include(tests/p2443/CMakeLists.txt)
 
 if(BUILD_TESTING)
     include(cmake/ctest-timeout-budgets.cmake)
