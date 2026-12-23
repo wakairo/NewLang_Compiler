@@ -74,7 +74,7 @@ bool nl_link_pointer_package(const NLSemanticContext *c, NLTypeId type,
                              NLSemanticValueView value)
 {
     const NLReferenceFacts ref = value.reference;
-    const NLSemanticValueView expected = {
+    NLSemanticValueView expected = {
         .type = type,
         .carrier = value.carrier,
         .owner_place = value.owner_place,
@@ -84,6 +84,25 @@ bool nl_link_pointer_package(const NLSemanticContext *c, NLTypeId type,
                       .provenance = ref.provenance,
                       .readable = ref.readable,
                       .writable = ref.writable}};
+    if (value.reference_count) {
+        if (value.reference_count < 2 ||
+            value.reference_count > NL_SEMANTIC_MAX_REF_ALTERNATIVES ||
+            ref.place || ref.incarnation || ref.scope || ref.readable ||
+            ref.writable || ref.provenance != NL_PROVENANCE_UNKNOWN ||
+            ref.occurrence_dependency)
+            return false;
+        expected.reference_count = value.reference_count;
+        for (size_t i = 0; i < value.reference_count; ++i) {
+            const NLReferenceFacts fact = value.references[i];
+            if (!fact.place || fact.place > c->place_count ||
+                !fact.incarnation || fact.scope || !fact.readable ||
+                fact.occurrence_dependency ||
+                fact.provenance != NL_PROVENANCE_VALID ||
+                (i && value.references[i - 1].place >= fact.place))
+                return false;
+            expected.references[i] = fact;
+        }
+    }
     return nl_link_pointer_type(c, type) && nl_node_value_same(value, expected);
 }
 

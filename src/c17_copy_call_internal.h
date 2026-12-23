@@ -218,6 +218,48 @@ static NLDomainId copy_call_grant_scope(const CopyCallFrame *frame,
     return 0;
 }
 
+static NLDomainId copy_call_link_read_domain(const CopyCallFrame *frame,
+                                             const NLCheckedNodeView *node,
+                                             NLSemanticValueView *value)
+{
+    const NLSemanticContext *c = frame->fragment->context;
+    NLSemanticTypeView type;
+    if (!node || !copy_call_ref_type(c, node->type, &type) ||
+        type.access != NL_ACCESS_READ || !copy_grant_package(c, node, value) ||
+        value->reference_count < 2 ||
+        value->reference_count > NL_SEMANTIC_MAX_REF_ALTERNATIVES ||
+        value->dependencies != NL_DEPENDENCY_FREE ||
+        value->value_dependency_count || value->reference.place)
+        return 0;
+    NLDomainId domain = 0;
+    for (size_t i = 0; i < value->reference_count; ++i) {
+        NLReferenceFacts ref = value->references[i];
+        NLSemanticPlaceView place;
+        if (!ref.scope || ref.scope != value->references[0].scope ||
+            ref.provenance != NL_PROVENANCE_VALID || !ref.readable ||
+            ref.writable || ref.occurrence_dependency ||
+            !nl_semantic_place_view(c, ref.place, &place) ||
+            place.type != type.target || place.parent_sum ||
+            (place.live && place.incarnation != ref.incarnation))
+            return 0;
+        if (place.parent_aggregate) {
+            ref.place = place.parent_aggregate;
+            ref.incarnation = place.parent_incarnation;
+            if (!nl_semantic_place_view(c, ref.place, &place))
+                return 0;
+        }
+        if (!ref.incarnation || !place.independent_root ||
+            place.implicit_local || place.unreached || place.parent_aggregate ||
+            place.parent_sum || !nl_allocated_copy_type(c, place.type))
+            return 0;
+        const NLDomainId actual = copy_call_grant_scope(frame, ref, place);
+        if (!actual || (domain && actual != domain))
+            return 0;
+        domain = actual;
+    }
+    return domain;
+}
+
 /* A lexical block may carry the same checked reference in its result. Its
  * incarnation is the one at the use. The final world can already have
  * destroyed that root and cleared its governing domain. */
@@ -439,6 +481,17 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
           a.reference.provenance != b.reference.provenance)) ||
         ((a.sum_payload == 0) != (b.sum_payload == 0)))
         return false;
+    if (nl_link_pointer_type(c, a.type) &&
+        (a.reference_count || b.reference_count)) {
+        b.carrier = a.carrier;
+        b.owner_place = a.owner_place;
+        b.sum_owner = a.sum_owner;
+        return nl_node_value_same(a, b);
+    }
+    if (nl_link_type(c, a.type) && !a.variant &&
+        (a.absent_variants != b.absent_variants ||
+         memcmp(a.payload_bounds, b.payload_bounds, sizeof(a.payload_bounds))))
+        return false;
     if (a.sum_payload &&
         !copy_call_same_package(c, a.sum_payload, b.sum_payload, depth + 1))
         return false;
@@ -524,7 +577,8 @@ static bool copy_call_value(const CopyCallPlan *plan,
     NLSemanticValueView view;
     if (!node || node->terminates)
         return false;
-    if (plan->world_sealed && copy_call_scoped_value(frame, node, &view))
+    if (plan->world_sealed && (copy_call_scoped_value(frame, node, &view) ||
+                               copy_call_link_read_domain(frame, node, &view)))
         return true;
     if ((copy_grant_bundle(f->context, node->type) ||
          copy_grant_handle(f->context, node->type) ||
@@ -1035,7 +1089,9 @@ static bool copy_call_item_input(CopyCallPlan *plan, CopyCallFrame *frame,
     if (item->kind == NL_CHECKED_BINDING &&
         copy_call_ref_type(frame->fragment->context, value->type, &type)) {
         NLSemanticValueView reference;
-        if (copy_call_scoped_value(frame, value, &reference))
+        if (copy_call_scoped_value(frame, value, &reference) ||
+            (plan->world_sealed &&
+             copy_call_link_read_domain(frame, value, &reference)))
             return copy_call_expression(plan, frame, item->initializer, depth);
         if (value->kind == NL_CHECKED_SPAN_ELEMENT)
             return copy_call_span_operation(plan, frame, item->initializer,
@@ -1762,6 +1818,22 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                            value.variant == root->variant ? value.sum_payload
                                                           : 0)))
                 return false;
+            if (!borrowed && !value.variant &&
+                nl_link_pointer_type(f->context, type)) {
+                const NLValueId proof = value.payload_bounds[root->variant - 1];
+                NLSemanticBindingView binding;
+                NLSemanticValueView assumed, used;
+                if (proof &&
+                    (!nl_semantic_value_view(f->context, proof, &assumed) ||
+                     assumed.carrier != NL_CARRIER_ENDED ||
+                     !nl_link_pointer_package(f->context, type, assumed) ||
+                     !nl_semantic_binding_view(arm->context, root->symbol,
+                                               &binding) ||
+                     !nl_semantic_value_view(arm->context, binding.value,
+                                             &used) ||
+                     !copy_call_reference_copy(assumed, used)))
+                    return false;
+            }
             if (borrowed)
                 branch.loan = &payload_scope;
             copy_call_remember(plan, root->symbol);
@@ -2043,6 +2115,42 @@ static bool copy_call_field_reference(CopyCallPlan *plan, CopyCallFrame *frame,
         nl_checked_node_view(f, node->first_argument);
     NLSemanticValueView base, child;
     NLSemanticTypeView base_type, child_type;
+    const NLDomainId domain =
+        plan->world_sealed ? copy_call_link_read_domain(frame, node, &child)
+                           : 0;
+    if (domain) {
+        if (!field->present || !field->dependency_compatible || field->parent ||
+            field->child || !node->has_reference_result || !parent ||
+            node->argument_count != 1 || parent->next_argument ||
+            parent->kind != NL_CHECKED_IDENTIFIER ||
+            parent->symbol != field->base || node->symbol != field->base ||
+            field->access != NL_ACCESS_READ ||
+            node->lifetime_domain != domain ||
+            !copy_call_ref_type(c, parent->type, &base_type) ||
+            !copy_call_ref_type(c, node->type, &child_type) ||
+            base_type.target != field->nominal ||
+            child_type.target != field->type ||
+            !nl_ordinary_copy_product_type(c, field->nominal) ||
+            field->index >= c->types[field->nominal - 1].view.field_count ||
+            field->type !=
+                c->types[field->nominal - 1].field_types[field->index] ||
+            copy_call_link_read_domain(frame, parent, &base) != domain ||
+            base.reference_count != child.reference_count)
+            return false;
+        for (size_t i = 0; i < base.reference_count; ++i) {
+            const NLReferenceFacts from = base.references[i],
+                                   to = child.references[i];
+            NLSemanticPlaceView projected;
+            if (!nl_semantic_place_view(c, to.place, &projected) ||
+                projected.parent_aggregate != from.place ||
+                projected.parent_incarnation != from.incarnation ||
+                projected.parent_field_index != field->index ||
+                to.scope != from.scope)
+                return false;
+        }
+        return copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1);
+    }
     if (!copy_call_checked_field(c, field) || !node->has_reference_result ||
         node->argument_count != 1 || !parent ||
         parent->kind != NL_CHECKED_IDENTIFIER || parent->next_argument ||
@@ -2286,7 +2394,9 @@ static bool copy_call_read(CopyCallPlan *plan, CopyCallFrame *frame,
         !copy_call_ref_type(f->context, ref->type, &type) ||
         type.target != node->type)
         return false;
-    if (copy_call_scoped_value(frame, ref, &capability))
+    if (copy_call_scoped_value(frame, ref, &capability) ||
+        (plan->world_sealed &&
+         copy_call_link_read_domain(frame, ref, &capability)))
         return copy_call_expression(plan, frame, node->first_argument,
                                     depth + 1) &&
                copy_call_package(f->context, node->type, node->results[0].value,
@@ -2583,8 +2693,11 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                                   const NLCheckedNodeView *node)
 {
     const NLSemanticContext *c = frame->fragment->context;
+    NLSemanticValueView joined;
     const bool reference = copy_grant_ref_domain(frame, node) ||
-                           copy_call_domain_witness(frame, node);
+                           copy_call_domain_witness(frame, node) ||
+                           (plan->world_sealed &&
+                            copy_call_link_read_domain(frame, node, &joined));
     if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
@@ -2698,15 +2811,42 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_REF_FROM_PTR: {
         const bool ending = node->kind == NL_CHECKED_DESTROY;
+        NLSemanticValueView joined;
+        const NLDomainId joined_domain =
+            !ending && plan->world_sealed
+                ? copy_call_link_read_domain(frame, node, &joined)
+                : 0;
         if (node->argument_count != 2 || left >= a->next_argument ||
             a->next_argument == id || !b || b->next_argument ||
             !copy_grant_witness(frame, b, ending) ||
-            !copy_grant_pointer(f, a) || from.kind != NL_TYPE_PTR ||
+            (!joined_domain && !copy_grant_pointer(f, a)) ||
+            from.kind != NL_TYPE_PTR ||
             to.kind != (ending ? NL_TYPE_SLOT : NL_TYPE_REF) ||
             from.target != to.target || !nl_allocated_copy_type(c, from.target))
             return false;
         if (ending)
             return true;
+        if (joined_domain) {
+            NLSemanticValueView pointer, witness;
+            if (!node->has_reference_result || node->lifetime_place ||
+                node->lifetime_incarnation || node->lifetime_range.region ||
+                node->lifetime_domain != joined_domain ||
+                copy_call_domain_witness(frame, b) != joined_domain ||
+                !copy_grant_package(c, b, &witness) ||
+                !copy_grant_package(c, a, &pointer) ||
+                !nl_link_pointer_package(c, a->type, pointer) ||
+                pointer.reference_count != joined.reference_count)
+                return false;
+            for (size_t i = 0; i < joined.reference_count; ++i) {
+                const NLReferenceFacts source = pointer.references[i];
+                const NLReferenceFacts issued = joined.references[i];
+                if (source.place != issued.place ||
+                    source.incarnation != issued.incarnation ||
+                    issued.scope != witness.reference.scope)
+                    return false;
+            }
+            return true;
+        }
         const NLDomainId domain = copy_grant_ref_domain(frame, node);
         NLSemanticValueView pointer, witness, reference;
         return domain && node->has_reference_result &&
