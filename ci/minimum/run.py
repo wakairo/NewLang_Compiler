@@ -1,12 +1,16 @@
-"""Trial only. Use the actual CTest registrations, including current R sidecars."""
+"""Run the PR selection locally or in the trial. Required CI already ran CTest."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
+import tempfile
+import time
 
 from corpus import compare
 from examples import execute
-from matrix import inventory
+from selection import SMOKE, complete, fixed
 import writers
 
 
@@ -20,22 +24,10 @@ def registrations(build):
 
 
 def select(indexed, config):
-    rows = inventory()
-    names = {name for cfg, name, *_ in rows if cfg == config and not name.startswith(("example/", "example-suite/"))}
-    if config == "GCC":
-        # Include old-style independent registrations when replaying their trees.
-        names.update(name for cfg, name, *_ in rows if cfg == "archive" and name in indexed)
-        for name, (_, test) in indexed.items():
-            if any(Path(arg).name == "independent-r-cohort-runner.py"
-                   for arg in test.get("command", [])):
-                names.add(name)
-                print(name, "current R registration", flush=True)
-    for name in names:
-        _, test = indexed[name]
-        if not test.get("command") or any(p["name"] == "DISABLED" and p["value"]
-                                          for p in test.get("properties", [])):
-            raise ValueError(f"missing command or disabled: {name}")
-    return names
+    """Fixed set only for the historical experiments in compare.py and verify_round.py."""
+    tests = {name: (test.get("command"), {p["name"]: p["value"] for p in test.get("properties", [])})
+             for name, (_, test) in indexed.items()}
+    return complete(tests, fixed(tests, config))
 
 
 def command(build, indexed, names, workers):
@@ -46,21 +38,27 @@ def command(build, indexed, names, workers):
             "-j", str(workers), "-I", "0,0,0," + ",".join(map(str, ids))]
 
 
+def extra(config, compiler, workers):
+    if config == "GCC":
+        execute(compiler, "gcc-14")
+        writers.execute(compiler, "gcc-14")
+    if config in ("GCC", "ASan"):
+        start = time.monotonic()
+        compare(compiler, workers)
+        print(f"{config} corpus wall seconds = {time.monotonic() - start:.2f}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("config", choices=("GCC", "UBSan", "ASan"))
+    parser.add_argument("config", choices=("GCC", "UBSan", "ASan", *SMOKE))
     parser.add_argument("build", type=Path)
     parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--extras-only", action="store_true")
     args = parser.parse_args()
     build = args.build.resolve()
-    indexed = registrations(build)
-    names = select(indexed, args.config)
-    cmd = command(build, indexed, names, args.workers)
-    actual = json.loads(subprocess.check_output(cmd + ["--show-only=json-v1"]))["tests"]
-    if {t["name"] for t in actual} != names:
-        raise ValueError("CTest selection differs from candidate")
-    subprocess.run(cmd, check=True)
-    if args.config == "GCC":
-        execute(build / "newlangc", "gcc-14")
-        writers.execute(build / "newlangc", "gcc-14")
-        compare(build / "newlangc", args.workers)
+    if not args.extras_only:
+        runner = Path(__file__).resolve().parents[2] / ".github/ctest-shards/run.py"
+        with tempfile.TemporaryDirectory() as evidence:
+            subprocess.run([sys.executable, runner, "all", str(args.workers), build, evidence],
+                           env=dict(os.environ, JOB_NAME=args.config, NEWLANG_TEST_SCOPE="PR"), check=True)
+    extra(args.config, build / "newlangc", args.workers)

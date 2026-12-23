@@ -1,6 +1,7 @@
-# Track T · PR 用の候補（必須外）
+# Track T · 通常 PR の必須試験
 
-最新の [無作為抽出と判定の記録](ROUND2.md) では、公開された18件を育成に限って使用する。
+[採用判定](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7997581368) と [必須範囲・運用](../../docs/Compiler_CI_2453.md) を参照。
+[無作為抽出と判定の記録](ROUND2.md) は採用前の固定集合に対するもの。Cの再判定は事前指定の20件で19件、全体で40件中35件を検出した。見逃した5件の検出試験は GCC で固定した。
 
 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7990414145)。
 [candidate.tsv](candidate.tsv) は構成・試験名・担当する組または回帰・理由を各1行で示す。
@@ -38,7 +39,9 @@ escaping closure 全般の実装を仮定しない。非目標や将来の機能
 
 ## 再現
 
-通常の compiler-ci と同じ構成・hook でビルドし、各構成で対応する1行を実行する。
+通常の compiler-ci と同じ構成・hook で空のディレクトリにビルドし、各構成で対応する1行を実行する。
+[selection.py](selection.py) は下記の固定対象に加え、[seconds.tsv](seconds.tsv) で構成別に0.2秒未満または未計測の登録と変更した試験群を選ぶ。
+手元で `tests/p123/` の変更を再現する場合は `NEWLANG_TEST_PREFIXES='["p123"]'` を設定する。
 
 ```sh
 python3 ci/minimum/matrix.py
@@ -58,7 +61,7 @@ Timeout と Not Run を除く失敗46版を [history.tsv](history.tsv) の構成
 
 ## 全入力の確認と手入れ
 
-GCC で追跡中の全 `.nl` に対して CLI の通常出力を捨て、終了コードと先頭の診断コードだけを
+GCC と ASan で各1回、追跡中の全 `.nl` に対して CLI の通常出力を捨て、終了コードと先頭の診断コードだけを
 [期待表](corpus.tsv) と照合する。新規・削除・改名も検出する。異常終了は表に登録できない。
 これは現状からの変化を知らせるための観測で、未実装状態の維持を仕様として要求しない。
 機能追加では仕様に基づく例を有効にし、期待値が変わる入力を同じ PR で更新する。
@@ -69,7 +72,7 @@ python3 ci/minimum/corpus.py build-gcc/newlangc --record > /tmp/observed.tsv
 diff -u ci/minimum/corpus.tsv /tmp/observed.tsv
 ```
 
-仕様上の根拠と差分を照合して該当行だけを直す。CI では自動更新しない。
+仕様上の根拠と差分を照合して該当行だけを直す。CI では自動更新しない。PR 本文に変更行数と理由を書く。
 出力が成功のまま値だけが変わる場合は native 実行、公開 API や失敗時の後始末は個別試験が担う。
 
 ## 初回実験（検出試験を先に予想していたため、独立評価には使わない）
@@ -101,7 +104,7 @@ Full は GCC Debug の実登録から、候補はその中の選定分と短い�
 最初の試験で検出できなければ他の登録にも広げる。UNRESOLVED は見逃しとも合格とも数えない。
 各実行の標準出力と標準エラーは log に分けて保存し、原因を点検してから集計する。
 
-## 試す構成と時間の測り方
+## 固定対象の根拠と時間の測り方
 
 上記 history.json の失敗 HEAD ごとに、Timeout と Not Run 以外を検出とする。
 各構成の全登録で検出した版数と、その構成だけの版数は次のとおり。
@@ -113,7 +116,7 @@ Full は GCC Debug の実登録から、候補はその中の選定分と短い�
 |ASan|45|0|p1123 の CLI メモリと p1738 の後始末。過去の対照で実検出した2件|
 |Clang|45|0|ビルド、起動と LLVM C API。format 検査は既存 CI に残す|
 |GCC Release|43|0|ビルド、起動と LLVM C API|
-|Production|43|0|LLVM なしのビルドと起動|
+|Production|43|0|LLVM なしのビルド、起動、CHECK と C17/native|
 
 構成を減らす単位は試験。ツールチェーン固有のビルド失敗はこの表に含まない。
 上記 times.json では p1773 の逐次 writer は ASan 139.99秒、GCC 32.44秒。
@@ -121,8 +124,7 @@ p1738 と同じ漏れを検出し、別の検出実績はないため、p1773 �
 初版の ASan 3件はローカルで複数ビルドと競合し、時間切れがあった。既存の上限は変更しない。
 
 [任意の計測](../../.github/workflows/compiler-trial.yml) は候補を変更する PR と手動実行に限定する。
-候補採用後を想定した6ジョブの経過時間は checkout、SDK 準備、ビルド、起動を含めて測る。
-この試行が緑でも、それだけで必須には切り替えない。中継ぎの CI はこの PR で .github/ が変わるため Full になる。
+6ジョブの経過時間は待ち時間、checkout、SDK 準備、ビルド、起動を含めて測る。#2461 は .github/ 変更のため必須側が Full、試行側が通常 PR の範囲となる。
 
 ## 育成での差分
 

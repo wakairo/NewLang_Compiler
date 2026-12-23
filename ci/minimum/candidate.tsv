@@ -1,4 +1,5 @@
 config	test	coverage	reason
+ASan	example-suite/corpus	cli:tracked-inputs	all tracked .nl inputs: exit and first diagnostic only
 ASan	p1123_01-stutter-less_oom.unit	fault:CLI-memory head:784a29a845858ba88f6cc7789ec0117ac7e120e3 head:ab1a1879068a69101a65a72af6caa0da5ab58c59	historical failure / previous fault replay
 ASan	p1738_guarded_scoped_helper_rollback.unit	fault:cleanup publish:body=helper,failure=absent publish:body=helper,failure=check publish:body=helper,failure=existing	helper OOM: preserve output and detect cleanup leak / previous fault replay
 GCC	custody_source.integration	custody:phase=adopt,outcome=invalid custody:phase=adopt,outcome=valid custody:phase=discharge,outcome=invalid custody:phase=discharge,outcome=valid custody:phase=extract,outcome=invalid custody:phase=extract,outcome=valid handoff:recipient=release,names=original handoff:recipient=release,names=renamed handoff:recipient=retain,names=original handoff:recipient=retain,names=renamed	both recipient decisions remain valid after renaming / reject duplicate use, invalid recovery and missing release
@@ -50,10 +51,14 @@ GCC	p1387_owned_nine.unit	capture:changes=nine,observation=closed-loans capture:
 GCC	p1387_owned_six.unit	capture:changes=six,observation=closed-loans capture:changes=six,observation=originals	captured originals survive nested matches and all leaf loan scopes close
 GCC	p13_bool.unit	head:64c6c071eaecac9833606ff5c180d032f23134cd head:92379902186e6641581f20eed3da749b3645e77b	historical failure
 GCC	p1549_negative.unit	head:1fcd25f70bb0ad9c473d7fafb78bc48e3f49ef4a	historical failure
+GCC	p1643_receipt-failures.unit	C-round2:12	receipt allocation failure
+GCC	p1654_custody_rollback.unit	C-round2:43	custody transfer allocation failure
 GCC	p1699_guarded_product_native.integration	fault:empty-interval	previous fault replay
 GCC	p1773_sequential_writer_rollback.unit	publish:body=sequential,failure=absent publish:body=sequential,failure=check publish:body=sequential,failure=existing	sequential writer OOM: preserve previous/absent output
 GCC	p1878_address_data.integration	coordinate:operation=comparison,outcome=invalid coordinate:operation=comparison,outcome=valid coordinate:operation=offset,outcome=invalid coordinate:operation=offset,outcome=valid coordinate:operation=residue,outcome=invalid coordinate:operation=residue,outcome=valid	address coordinates preserve units and arithmetic bounds
 GCC	p1975_named_computed_writer.integration	head:7ecf9c61cb9149f9506f8e2e7527fc5890a884ba head:a0067090e1c6d4054edca5cc0eaef20a58a4263f	historical failure
+GCC	p1984_callee_field_copy.integration	C-round2:31	field copy emission
+GCC	p2029_post_write_octet.integration	C-round2:38	read after write
 GCC	p2119_nominal_rollback.unit	rollback:object=copy,failure=check rollback:object=copy,failure=registration	restore context and retry
 GCC	p2167_copy_product_join.integration	copy-join:shape=product,observation=original copy-join:shape=product,observation=selected	native value selected at join and retained Copy value
 GCC	p2175_ordinary_if_edges_owned.unit	head:b72ceebe6e92f85e48e6891804369fb3d3441809	historical failure
@@ -70,6 +75,7 @@ GCC	p5_parser.unit	head:122f265a850cf883894675358c8f54670b0faa28	historical fail
 GCC	p603_comparison_parser.unit	head:7371aa48a2b210870590932f685a7350501d8b5f	historical failure
 GCC	p605_arithmetic_comparison.integration	head:23da29855878debe47c5e6b756c18e00b22cfd81 head:3c4c4a54cfde047b96a339f4dec52bd6596dc601 head:98a76a12645fd949b6924a3beea6388a69635dc8 head:b9e56ca91f357a0f5621ef04c51a9ad94d1ac3bd head:f83a8938e1fca9b169a8f76627424155beb1d2fe head:fe7fa127eedef0850a030a92db4cb80214474edc	historical failure
 GCC	p990_new_native.integration	head:1b7eebe093235c73bd424c3fe047bcbc2dba856a	historical failure
+GCC	parser_limits.unit	C-round2:32	parser size boundary
 GCC	semantic_domain.unit	api:boundary=domain,outcome=invalid api:boundary=domain,outcome=valid	public API contract and rejection
 GCC	semantic_failure.unit	training:parameter-limit	parameter limit + 1 must return RESOURCE_LIMIT without mutation
 GCC	semantic_loan.unit	api:boundary=loan,outcome=invalid api:boundary=loan,outcome=valid	public API contract and rejection

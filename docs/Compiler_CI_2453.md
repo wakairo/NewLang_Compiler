@@ -1,52 +1,45 @@
 # Compiler CI の選択と検証（Track T、#2453）
 
-[条件付きGO](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7985608127) による試行。基点は #2452 が入った edda6c4c。2026-12-23 の[オーナー確認済みの裁定](https://github.com/wakairo/NewLang_Compiler/pull/2454#issuecomment-7989467750) により、以下の26件に限って PR と main で実行範囲を分ける。
+[Cの採用判定](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7997581368) に従い、同じ必須8件で通常 PR と全件（Full）を切り替える。最小化の対象は実行時間。試験数に上限を置かない。
 
 ## どの変更で何を走らせるか
 
-|必須の範囲|対象と条件|
+[範囲の判定](../.github/ctest-shards/scope.py) は main への push と必須 workflow の手動実行を Full にする。PR でも次のいずれかなら Full。
+
+- イベントに `ci-full` ラベルがある。ラベルは PR 更新前に付ける。ラベルの付与だけでは起動しない。
+- `.github/` 以下に追加・変更・削除がある。改名は変更前と変更後の両方を見る。
+- checkout した merge の親がイベントの base・head と一致しない、第一親との差分が空、または差分を取得・解釈できない。
+
+Full は6構成の全 CTest 登録を実行する。通常 PR では src/ や CMake の変更を含め、[共通の選択処理](../ci/minimum/selection.py) で現在の登録から次を選ぶ。全構成のビルドと Clang の C 整形検査は常に行う。
+
+|構成|通常 PR の CTest|
 |---|---|
-|PR|通常の PR。src/semantic_check.c など src/ の変更も含む。指定の rollback 26件から代表8件を実行し、その他の登録は新規分も含めてすべて実行する。|
-|全件（Full）|main、必須 workflow の手動実行、下記の条件に該当する PR。26件すべてと、その他の全登録を実行する。|
+|GCC Debug|[固定した仕様の組・回帰](../ci/minimum/candidate.tsv)、現在の独立 R 登録、下記の自動選択|
+|UBSan、ASan|それぞれの固定回帰と下記の自動選択|
+|Clang、GCC Release|CLI の CHECK と LLVM C API|
+|Production|LLVM なしで CLI の CHECK と nested_u8 の C17/native。既存の登録確認と実 CLI 起動も維持|
 
-[選択規則](../.github/ctest-shards/scope.py) は、次のどれか一つでも該当すれば PR でも全件を実行する。
+GCC Debug・UBSan・ASan は**各構成別に**次の和集合を追加する。重複は1回だけ実行し、依存先と fixture の準備・後始末も含めてから分割する。
 
-- [対応表](../.github/ctest-shards/rollback.tsv) の26入力、p1673_probe のソース（tests/p1673/ の C・ヘッダー）、tests/p1738/CMakeLists.txt、.github/ の変更。
-- PR のイベントに ci-full ラベルがある。必要なら PR 更新前に付ける。ラベルを付けるだけでは再実行しない。
-- 差分が空、取得・解釈不能、またはチェックアウトした merge の親がイベントの base・head と一致しない。第一親からの差分はリネームの両端を含める。
+1. [個別秒](../ci/minimum/seconds.tsv) が **0.2秒未満**の全登録。0.20秒ちょうどはこの条件に含めない。
+2. 登録名が表にない、またはその構成に記録がない（`-`）全登録。追加した PR から実行する。
+3. 変更した `tests/<名前>/` ごとに、登録名がその文字列で始まる全登録。時間にかかわらず選ぶ。
 
-[訂正](https://github.com/wakairo/NewLang_Compiler/pull/2454#issuecomment-7989703979)に従い、root や他の CMakeLists.txt、cmake/ の変更だけでは全件にしない。通常 PR でも26件の登録名と実コマンドを照合し、一致しなければ失敗する。
+個別秒の出典は [#2454 の times.json](https://github.com/wakairo/NewLang_Evidence/tree/496ca3ac40c365d66821a099dd58fa3de2dbe6e5/archive/cycle6-ci-tiers)。短い登録は GCC 1,005件、UBSan 967件、ASan 759件。未収録の各12件だけ [#2461 の Full](https://github.com/wakairo/NewLang_Compiler/actions/runs/51347749226) で補った。新規登録は追加する PR では未計測のままにし、main の Full の実測を確認してから表を更新する。新規の検出対象・構成を明記し、長い試験のうち PR で継続するものは [matrix.py](../ci/minimum/matrix.py) に理由とともに残す。C の再判定で見逃した5件も GCC で固定した。
 
-手動再検証には同じ ref で compiler-ci と compiler-frontend-ci を両方起動する。補助の検証はこの2範囲に影響しない。既存の早期 ASan・UBSan は着手判断にのみ使う。毎週日曜 04:23 UTC とリリース前の手動検査では p2429 の forms と random に対し各要求を単独で失敗させる場合と以後も失敗させる場合を全番号で照合する。
+## CTest 以外の確認と受理変更
 
-## 検査単位と追加時の判断
+通常 PR と Full の両方で GCC Debug は短い仕様例と native の観測も実行する。追跡中の全 `.nl` は GCC Debug と ASan（a1）で各1回、終了コードと先頭診断を [corpus.tsv](../ci/minimum/corpus.tsv) と照合する。生成 C の値は別途 native で検査する。ASan の全入力は単独で計時する。採用時の3分の目安に対し手元では約62秒だった。
 
-|検査単位|主な失敗の観測と維持する軸|構成|
-|---|---|---|
-|CHECK、所有権・借用・合流、発行元|正例と境界、別グラフの同形状態、終了した寿命、偽の権限の拒否。複数の状態が干渉する組は個別に残す|全構成の登録どおり|
-|C17、native、範囲証明・更新・ループ|値、出力、exit、診断。更新後の事実、合流と次の反復を組み合わせる|GCC Debug/Release、Clang、両 sanitizer、LLVM なしの Production|
-|OOM、rollback、teardown|確保失敗、既存状態、不在出力、同じ context の再試行。代表化の単位は以下の同一モードの経路包含のみ|全構成。p1738 の通常 native 試験は常に残す|
-|ビルド固有の検査|format、最適化時の差、メモリと未定義動作、LLVM の C API、LLVM なしの起動|Clang、GCC Release、ASan、UBSan、LLVM あり、Frontend の各専用検査|
+- **受理を広げる PR は公開前に手元で全件を実行する。** 各対象構成でビルドし、`ctest --test-dir <build> --output-on-failure` で選択をかけず、上記の追加検査も行う。新しい受理で従来の拒否試験が落ちても通常 PR では見えない場合がある（#2458 では27件）。
+- `corpus.tsv` の更新時は[手順](../ci/minimum/README.md#全入力の確認と手入れ)に従い、変更した行の数（追加・削除・既存行の更新）と理由を PR 本文に書く。受理や診断の変化を仕様と照合して審査する。既知の未実装は仕様上の期待を記述し、保留と成功を区別する。
+- main の Full だけが検出した不具合は、最小の再現例を1つ通常 PR に追加し、発見した run、原因、追加した試験を修正 PR または関連 issue に記録する。
 
-新規登録は PR と全件の両方に入る。PR に仕様箇所、正常・境界・拒否のどれを検査するか、固有の検出対象、必要な構成を書く。独立な値は同値クラスの代表を使い、相互作用はペアまたは必要な多因子を明記する。上の表は分類であり、全テスト間で独立性を証明したわけではない。未分類の検査を推測で除外しない。回帰は最小化して PR に入れる。
-
-## OOM の対応表と追試
-
-[rollback.tsv](../.github/ctest-shards/rollback.tsv) の各行の test は Full で維持する旧名、representative は PR の引継ぎ先。同名なら残留。check は CHECK の失敗回数、each_output は既存・不在の出力先それぞれの失敗回数、paths は重複を除いた経路数。代表も全確保番号を検査する。既存 C の保存、不在のままの確認、再試行と seal の検査を省かない。
-
-Linux、GCC 14 Debug、同一の非 PIE probe で比較した。確保を実際に失敗させたときのラッパーから main までの全呼出し位置、CHECK / 既存 / 不在、probe モードを区別した。起動側 libc の可変アドレスと失敗番号をキーから外す。全26入力で184,301回、代表8入力の再実行で55,113回。ともに固有6,475経路で、各旧入力から引継ぎ先への差集合はすべて空。例えば p1806 は p1810 にない5経路があり残した。これは同じビルド上の経路包含で、入力値や将来の実装での等価性は保証しない。実装や入力の変更で包含が崩れたら行を自身に戻す。再計測せずに新たな除外を追加しない。
-
-```sh
-CC=gcc-14 cmake -S . -B build-audit -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug -DNEWLANG_FRONTEND_ONLY=ON
-cmake --build build-audit --target p1673_probe --parallel 3
-python3 .github/ctest-shards/audit_oom.py build-audit /tmp/newlang-oom-audit
-```
-
-出力先には未作成のディレクトリを使う。計測は作業用コピーにだけ加える。before と after の生ログと同一バイナリを一緒に扱い、別ビルドのアドレスを比較しない。
+手動での全件確認には同じ ref で compiler-ci と compiler-frontend-ci を両方起動する。必須外の [6構成の試行](../.github/workflows/compiler-trial.yml) は必須側が Full のときも通常 PR の選択を分割なしで計測する。早期 ASan・UBSan は着手判断にのみ使う。毎週日曜 04:23 UTC とリリース前の手動検査では p2429 の forms と random に対し各要求を単独で失敗させる場合と以後も失敗させる場合を全番号で照合する。
 
 ### p2429 の ASan 専用分割
 
-[初版の ASan a2](https://github.com/wakairo/NewLang_Compiler/actions/runs/51294954972/job/158455253511) で p2429_allocations_rollback.unit が90秒でタイムアウトし、ローカルの ASan 単独実行でも再現した。ASan だけ旧1件を p2429_allocations_rollback_0.unit から _3.unit の4件に置き換えた。各90秒のまま、既存の p2119_owned の分割機能で番号を4で割った余りごとに検査する。ASan は Full 1,697件、PR 1,679件。他の構成は旧1件を維持する。seconds.tsv の4件の重みは #2452 の ASan 36.58秒の4分の1ずつである。
+[初版の ASan a2](https://github.com/wakairo/NewLang_Compiler/actions/runs/51294954972/job/158455253511) で p2429_allocations_rollback.unit が90秒でタイムアウトし、ローカルの ASan 単独実行でも再現した。ASan だけ旧1件を p2429_allocations_rollback_0.unit から _3.unit の4件に置き換えた。各90秒のまま、既存の p2119_owned の分割機能で番号を4で割った余りごとに検査する。他の構成は旧1件を維持する。分割用の .github/ctest-shards/seconds.tsv の4件の重みは #2452 の ASan 36.58秒の4分の1ずつである。
 
 同一 GCC 14 Debug 非 PIE の作業用 probe で、malloc / calloc / realloc の失敗時に登録・CHECK の別、番号、ラッパーから main までの呼出し位置を記録し、旧1回と4回の和を重複込みで比較した。登録3,613点（904 + 903 × 3）、CHECK 1,452点（363 × 4）。5,065点すべてが1回ずつ同一経路を通り、番号を除く固有経路も双方1,080件。再試行、snapshot、診断条件、入力は同一で、番号の間引きはない。各分割の件数は CTest の詳細ログで確認できる。
 
@@ -130,19 +123,10 @@ p2437 は [P の確認](https://github.com/wakairo/NewLang_Compiler/pull/2454#is
 
 ## 運用と復旧
 
-必須名は GCC、GCC Release、Clang、ASan Heavy、ASan Light A、ASan Light B、UBSan、Production CHECK + C17/native reference (NO LLVM; PARTIAL)。ruleset は変更しない。ASan の3つの名前は同一の4分割、UBSan と Production はそれぞれ2分割の全子 job に依存する。どの集約も always() で動く。子の非成功、結果欠落、異なる割当ては失敗。CTest 登録から依存・fixture・lock をまとめ、直列実行を維持する。seconds.tsv は #2452 の個別秒から求めた分割の重み。空欄には未計測時の既定値を使う。対象一覧は常に現在の登録から作る。
+必須名は GCC、GCC Release、Clang、ASan Heavy、ASan Light A、ASan Light B、UBSan、Production CHECK + C17/native reference (NO LLVM; PARTIAL)。ruleset は変更しない。ASan の3つの名前は同一の4分割、UBSan と Production はそれぞれ2分割の全子 job に依存する。どの集約も always() で動く。子の非成功、結果欠落、異なる割当ては失敗。CTest 登録から依存・fixture・lock をまとめ、直列実行を維持する。分割用の .github/ctest-shards/seconds.tsv は #2452 の個別秒から求めた分割の重み。空欄には未計測時の既定値を使う。対象一覧は常に現在の登録から作る。
 
 PR の結果は継承せず、main は毎回全件を実行する。#2449 の継承判定は終了し、時間と実行環境の記録は続ける。main の Full が落ちたら直すか戻すまで次のマージを止め、サイクル完了に main の Full 成功を要する。選択漏れや重大な見逃しは scope.py の choose を常時 Full に戻して全 PR を更新・再実行し、C に報告する。分割自体を戻すときは実行範囲を全件に固定してから戻し、旧必須名の実行を確認する。
 
-## 計測と分割数の判断
+## 計測
 
-固定 HEAD ごとに必須完了までの経過時間、子と集約を含む runner 分、個別 CTest 秒の合計、再試行と機種を併記する。分割前の #2452 は [LLVM あり](https://github.com/wakairo/NewLang_Compiler/actions/runs/51278794793) と [Frontend](https://github.com/wakairo/NewLang_Compiler/actions/runs/51278794706) の8件で合計236.85 runner 分。[初期3回の全件実測](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7989207095) では、最後まで残ったのは Production だった。
-
-Production を1から2分割に、UBSan を3から2分割にし、ビルドする job は11件に保つ。Production は両方で LLVM なしの構成、登録確認、実 CLI 起動を検証する。集約完了までの時間には実行機の違いや同時に動く PR の影響がある。
-
-|過去3回のログを新配分で集計した試験部分の目安|全件|通常 PR|
-|---|---:|---:|
-|Production（2分割）|17.2〜19.3分|15.2〜17.1分|
-|UBSan（2分割）|24.9〜25.4分|20.5〜21.9分|
-
-各試験の個別秒に占有する並列枠数を掛けて足し、Production は4、UBSan は3で割った。直列試験は全枠を占める。各回の長い側を示す。ビルド、待ち行列、空き枠の時間を含まない試算であり、所要時間は実測で判定する。#2454 自体は .github/ を変更するので全件。代表8件を使うときの時間は、採用後に初めて src/ を変更し全件の例外に当たらない PR で測る。
+同じ HEAD で必須8件の完了と試行6件の完了を区別して記録する。試行は workflow の作成から最終ジョブ完了まで、待ち時間、SDK 準備、ビルドを含めて15分以内が採用条件。個別試験の秒数の和は並列実行時の経過時間とは異なる。分割前の [#2452](https://github.com/wakairo/NewLang_Compiler/actions/runs/51278794793) と[初期3回の全件実測](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7989207095) は比較用に残す。

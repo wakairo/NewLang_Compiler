@@ -352,7 +352,9 @@ Coordinationは**境界を設定し、証拠を評価し、track間を裁定す�
 
 **通常 PR / main で必須の実証：** 固定 HEAD に対する適切な build/format、約束した合法 source と偽の権限を拒否する負例、CHECK/owned/current/loan/provenance、該当する GCC/Clang の C17/native、sanitizer、failure/teardown、OOM・rollback・no-clobber、関連する機能的回帰検査を維持する。独立 F/R は重要な ownership/issuer/UB 境界でリスクに応じて行い、あらゆる CMake・テスト登録変更の一律必須 gate にしない。安全性違反や想定外の誤受理、wrong-code は STOP し、CI 緑やコストを理由に免除しない。
 
-**#2453 の必須 CI（2026-12-23 オーナー確認済み）**　[裁定](https://github.com/wakairo/NewLang_Compiler/pull/2454#issuecomment-7989467750)と[実行範囲・旧試験の対応・復旧手順](Compiler_CI_2453.md)に従う。必須8名と ruleset は維持する。通常 PR では src/ 変更も含め、指定の rollback 26件中の代表8件と、その他の全試験を実行する。main と手動実行は全件（Full）。PR でも26件の入力、p1673_probe のソース、tests/p1738/CMakeLists.txt、.github/ の変更、変更特定不能、ci-full ラベルのいずれかで全件とする。保留は実行して既知の未対応を区別し、仕様上の合格と分けて報告する。PR の結果を main に継承しない。main の全件が失敗したら修正または差戻しまで次のマージを止め、サイクル完了には main の全件成功を要する。新規テストは固有の検出対象と構成を明記し、両方の範囲に入れる。
+**#2453 の必須 CI**　[Cの採用判定](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7997581368)と[実行範囲・復旧手順](Compiler_CI_2453.md)に従う。必須8名と ruleset は維持する。通常 PR は仕様の代表値と回帰を実行し、GCC Debug・UBSan・ASan の各構成で0.2秒未満、未計測、変更した `tests/<名前>/` の名前で始まる登録をすべて加える。GCC Debug と ASan では全 `.nl` を各1回照合する。全構成のビルド・起動と Clang の C 整形検査を維持する。main・手動実行・`ci-full` ラベル・`.github/` の変更・変更特定不能時は全件（Full）。保留は仕様上の合格と区別する。
+
+**受理を広げる PR は公開前に手元で全件を流す。** 通常 PR の範囲外で古い試験が新しい受理により落ちうる（#2458 では27件）。`ci/minimum/corpus.tsv` を更新する PR は変わった行の数と理由を本文に書く。新規試験には検出対象と構成を明記する。PR の結果を main に継承しない。main の Full だけで見つけた不具合は、最小例を1つ通常 PR に追加し、発見した run・原因・試験を記録する。main の Full が失敗したら修正または差戻しまで次のマージを止め、サイクル完了には main の Full 成功を要する。
 
 **早期GO（次の実装着手）とマージGOの分離（C394 / 2026-11-09）：** 同一PRの固定HEADで非Requiredの早期ASan・UBSanサブセットが両方SUCCESSとなり、既知の重大な安全性STOPがない場合、Coordinationは**既に認可したscope内で次の実装に着手するGO**を判断できる。これは一律の必須gateでもTrack/Codexの自動起動でもなく、当該PRのREADY・マージ許可でもない。マージには従来どおり**全Required検証の真正な成功、リスクに応じた独立レビュー、Coordinationの採用判断**を要する。元のフルセットを維持し、当該PRの必須範囲を同じHEADで最後まで確認する。後から必須検証がRED・skip・cancel・未実行・staleなら早期GREENを代用せず、影響する作業を停止・再評価して必要な修正・再試験を行う。HEADが変われば以前の早期GREENは流用しない。実行設定は[非Requiredの早期CTest workflow](../.github/workflows/compiler-early-ci.yml)を参照し、GitHubのRequired status checksや言語仕様はこの運用で変更しない。
 

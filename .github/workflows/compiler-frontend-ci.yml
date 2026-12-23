@@ -38,6 +38,8 @@ jobs:
           /usr/bin/python3 .github/ctest-shards/test_shards.py
           python3 .github/ci-evidence/test_evidence.py
           python3 tests/p2437/test_pending.py
+          python3 ci/minimum/test_matrix.py
+          python3 ci/minimum/test_corpus.py
 
       - name: Verify available Ubuntu runner tools (no LLVM install)
         shell: bash

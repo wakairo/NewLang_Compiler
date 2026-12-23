@@ -123,8 +123,9 @@ def plan():
               "narrow only within proved quotient and remainder bounds")
     rectangle("bounds", "p2338_fixed_array_spans.integration",
               "distinguish access from a subspan at the array endpoint")
-    add("example-suite/corpus", "all tracked .nl inputs: exit and first diagnostic only",
-        {"cli:tracked-inputs"})
+    for config in ("GCC", "ASan"):
+        add("example-suite/corpus", "all tracked .nl inputs: exit and first diagnostic only",
+            {"cli:tracked-inputs"}, config)
 
     for name, reason in CASES.items():
         add("example-suite/" + name, reason, {"training:" + name})
@@ -140,6 +141,15 @@ def plan():
         ("ASan", "p1738_guarded_scoped_helper_rollback.unit", "cleanup"),
     ):
         add(name, "previous fault replay", {"fault:" + fault}, cfg)
+
+    for number, name, reason in (
+        (12, "p1643_receipt-failures.unit", "receipt allocation failure"),
+        (32, "parser_limits.unit", "parser size boundary"),
+        (43, "p1654_custody_rollback.unit", "custody transfer allocation failure"),
+        (31, "p1984_callee_field_copy.integration", "field copy emission"),
+        (38, "p2029_post_write_octet.integration", "read after write"),
+    ):
+        add(name, reason, {f"C-round2:{number}"})
 
     add("semantic_failure.unit", "parameter limit + 1 must return RESOURCE_LIMIT without mutation",
         {"training:parameter-limit"})

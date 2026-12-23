@@ -65,53 +65,37 @@ class Shards(unittest.TestCase):
                     (b"old head", b"docs/a.md\0", "Full"),
                 ):
                     with patch.object(subprocess, "check_output", side_effect=[parents, diff]):
-                        self.assertEqual(scope.choose(), expected)
+                        actual, prefixes = scope.choose()
+                        self.assertEqual(actual, expected)
+                        self.assertEqual(prefixes, ["new"] if b"tests/new/" in diff else [])
                 with patch.object(subprocess, "check_output", side_effect=OSError("missing")):
-                    self.assertEqual(scope.choose(), "Full")
+                    self.assertEqual(scope.choose(), ("Full", []))
                 event["pull_request"]["labels"].append({"name": "ci-full"})
                 path.write_text(json.dumps(event))
                 with patch.object(subprocess, "check_output", side_effect=[b"base head", b"src/new.c\0"]):
-                    self.assertEqual(scope.choose(), "Full")
+                    self.assertEqual(scope.choose(), ("Full", []))
 
     def test_scope(self):
         for event in ("push", "workflow_dispatch", "unknown"):
             with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
-                self.assertEqual(scope.choose(), "Full")
+                self.assertEqual(scope.choose(), ("Full", []))
         for path in ("CMakeLists.txt", "tests/new/CMakeLists.txt", "cmake/ctest-timeout-budgets.cmake",
                      "tests/a.cmake", "src/semantic_check.c", "tests/p2437/run.py", "README.md", "tests/p1738/source/new.nl"):
             self.assertEqual(scope.classify([path]), "PR")
-        tests = {"new.unit": (["probe"], {})}
-        mapping = run.rollback_map()
-        self.assertEqual(len(mapping), 26)
-        sources = set()
-        for name, row in mapping.items():
-            source = "tests/p1738/source/" + row["source"]
-            sources.add(source)
-            tests[name] = (["p1673_probe", row["mode"], str(run.ROOT / source), "unused"], {})
-        self.assertEqual(len(sources), 26)
-        for path in (*sources, ".github/ctest-shards/run.py", ".github/workflows/compiler-ci.yml",
-                     "tests/p1673/probe.c", "tests/p1673/receipt_mutation.c",
-                     "tests/p1738/CMakeLists.txt"):
-            self.assertEqual(scope.classify(["src/semantic_check.c", path]), "Full", path)
+        self.assertEqual(scope.classify(["src/a.c", ".github/workflows/a.yml"]), "Full")
         self.assertEqual(scope.classify([]), "Full")
-        self.assertEqual(run.scoped_tests(tests, "Full"), tests)
-        scope_name = scope.classify(["src/semantic_check.c", "CMakeLists.txt", "tests/new/check.c"])
-        selected = run.scoped_tests(tests, scope_name)
-        representatives = {row["representative"] for row in mapping.values()}
-        self.assertEqual(len(representatives), 8)
-        self.assertEqual(selected.keys(), representatives | {"new.unit"})
+        self.assertEqual(scope.prefixes(["tests/old/a", "tests/new/b", "tests/new/c",
+                                         "tests/helper.c", "src/other/a"]), ["new", "old"])
+        tests = {name: (["probe"], {}) for name in ("cli.check_source", "llvm.c_api",
+                                                    "nested_u8_checked_c.integration", "other")}
+        self.assertEqual(run.scoped_tests(tests, "Full", "GCC"), tests)
         with self.assertRaises(SystemExit):
-            run.scoped_tests(tests, "unknown")
-        excluded = next(iter(tests.keys() - selected.keys()))
-        command = tests[excluded][0]
-        with self.assertRaises(SystemExit):
-            run.scoped_tests(tests | {excluded: (command[:-1], {})}, "PR")
-        tests["new.unit"][1]["DEPENDS"] = [excluded]
-        with self.assertRaises(SystemExit):
-            run.scoped_tests(tests, "PR")
-        tests.pop(excluded)
-        with self.assertRaises(SystemExit):
-            run.scoped_tests(tests, "PR")
+            run.scoped_tests(tests, "unknown", "GCC")
+        for cfg in ("Clang", "GCC Release"):
+            self.assertEqual(run.scoped_tests(tests, "PR", cfg).keys(), {"cli.check_source", "llvm.c_api"})
+        selected = run.scoped_tests(tests, "PR", "Production")
+        self.assertEqual(selected.keys(), {"cli.check_source", "nested_u8_checked_c.integration"})
+        run.plan(selected, "Production", {})
 
     def test_gates(self):
         import yaml
