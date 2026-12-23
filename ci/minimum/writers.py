@@ -7,6 +7,7 @@ import tempfile
 
 CASES = {
     "grant": "byte grant preserves value and layout and is released exactly once on success",
+    "wide-grant": "emit usize grant literals above 32 bits as strict C17 and observe the final value",
     "phase": "loop phase passed to a helper must compile with initialized arguments",
     "named": "observe named policy, prior field and its sibling across replacement",
     "snapshot": "observe both initial fields before either of two mixed updates",
@@ -21,15 +22,17 @@ def execute(compiler, host, select=None):
     tests = Path(__file__).resolve().parents[2] / "tests"
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp)
-        if select in (None, "grant"):
+        for case_name, kind in (("grant", "byte"), ("wide-grant", "usize")):
+            if select not in (None, case_name):
+                continue
             support = runpy.run_path(str(tests / "p2373/run.py"))
             original = (tests / "p2373/u16.nl").read_text()
             source, c_type, expected = next(
                 (src, typ, value) for name, src, typ, value in support["positives"](original)
-                if name == "byte")
-            path = out / "byte.nl"
+                if name == kind)
+            path = out / (kind + ".nl")
             path.write_text(source)
-            case = out / "byte"
+            case = out / kind
             case.mkdir()
             support["SUPPORT"]["native"](compiler, host, "none", path, case)
             support["observe"](case, host, "none", c_type, expected)

@@ -8,6 +8,7 @@ GCC	example-suite/grant	training:grant	byte grant preserves value and layout and
 GCC	example-suite/named	training:named	observe named policy, prior field and its sibling across replacement
 GCC	example-suite/phase	training:phase	loop phase passed to a helper must compile with initialized arguments
 GCC	example-suite/snapshot	training:snapshot	observe both initial fields before either of two mixed updates
+GCC	example-suite/wide-grant	training:wide-grant	emit usize grant literals above 32 bits as strict C17 and observe the final value
 GCC	example/escaping-ref	reject:cause=escaping-ref,output=absent reject:cause=escaping-ref,output=check reject:cause=escaping-ref,output=existing reject:cause=escaping-ref,output=stdout	P8-EXIT-DEPENDENCY
 GCC	example/heap-read-if	borrow:owner=heap,loan=read,join=if	CHECK / identical C17 / native O0 & O2
 GCC	example/heap-read-match	borrow:owner=heap,loan=read,join=match	CHECK / identical C17 / native O0 & O2
