@@ -29,6 +29,7 @@
 #include "pure_u8_internal.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
+#include "syntax_internal.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -61,13 +62,18 @@ static const char help[] =
     "guarantee\n"
     "backend emission. LLVM remains the planned primary backend.\n";
 
+/* A retained attempt holds its diagnostics back until it is selected. */
+static FILE *diagnostics;
+
 static int report_error(const char *code, const char *message,
                         const char *argument, int status)
 {
     const NLDiagnosticNote note = {argument, NULL};
     const NLDiagnostic diagnostic = {NL_DIAG_ERROR, "cli", code, message,
                                      NULL,          &note, 1};
-    return nl_diagnostic_render(stderr, &diagnostic) ? status : 1;
+    return nl_diagnostic_render(diagnostics ? diagnostics : stderr, &diagnostic)
+               ? status
+               : 1;
 }
 
 typedef struct {
@@ -6387,7 +6393,8 @@ static int render_parse_failure(const NLSource *source,
                                 const NLParseDiagnostic *diagnostic)
 {
     if (diagnostic->diagnostic.code != NULL &&
-        nl_parse_diagnostic_render(stderr, source, diagnostic))
+        nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
+                                   diagnostic))
         return 3;
     return report_error("V0-PARSE", "source parsing failed",
                         nl_source_name(source), 3);
@@ -6398,8 +6405,8 @@ static int render_check_failure(const NLSource *source,
                                 NLSourceSpan cause)
 {
     if (diagnostic->diagnostic.code != NULL &&
-        nl_check_diagnostic_render_with_cause(stderr, source, diagnostic,
-                                              cause))
+        nl_check_diagnostic_render_with_cause(
+            diagnostics ? diagnostics : stderr, source, diagnostic, cause))
         return 3;
     return report_error("V0-CHECK", "semantic validation failed",
                         nl_source_name(source), 3);
@@ -6514,24 +6521,32 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
 
 #include "c17_guarded_usize_internal.h"
 
-static int compile_v0_to_with_contracts(const char *path, bool check_only,
-                                        const char *export_name, FILE *output,
-                                        bool assume_contracts)
+/* One reading of the unit's link declarations. The retained route reads a
+ * bounded recursive declaration. The ordinary route reads the same
+ * declaration as a product whose members include links. */
+typedef struct {
+    const NLSource *source; /* input: loaded once, for both readings */
+    bool ordinary_links;    /* input: the reading to use */
+    bool retained;          /* output: the unit has a bounded declaration */
+    bool undeclared;        /* output: it refused that declaration itself */
+    NLCheckStatus status;   /* output: why CHECK or C17 refused the unit */
+} LinkReading;
+
+static int compile_v0_reading(const char *path, bool check_only,
+                              const char *export_name, FILE *output,
+                              bool assume_contracts, LinkReading *reading)
 {
+    reading->status = NL_CHECK_SEMANTIC_UNSUPPORTED;
     static const char entry_text[] = "main()";
     char *export_call = NULL;
     size_t selected = 0;
-    NLSource *source = NULL, *entry_source = NULL;
+    const NLSource *const source = reading->source;
+    NLSource *entry_source = NULL;
     NLParser *parser = NULL, *entry_parser = NULL;
     NLSyntaxTree *unit = NULL, *entry_tree = NULL;
     NLSemanticContext *context = NULL;
     NLCheckedFragment *entry = NULL;
     int result = 1;
-
-    if (nl_source_load(path, &source) != NL_SOURCE_OK) {
-        result = report_error("V0-SOURCE-IO", "cannot read source", path, 1);
-        goto cleanup;
-    }
 
     NLParseDiagnostic parse_diagnostic = {0};
     NLParseStatus parse = nl_parser_create(source, &parser);
@@ -6544,6 +6559,10 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         result = render_parse_failure(source, &parse_diagnostic);
         goto cleanup;
     }
+    if (reading->ordinary_links)
+        nl_syntax_ordinary_links(unit);
+    for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
+        reading->retained |= n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT;
 
     if (nl_semantic_create(&context) != NL_CHECK_OK) {
         result = report_error("V0-CHECKER", "cannot create semantic context",
@@ -6558,6 +6577,12 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         nl_semantic_register_function_unit_with_cause(context, inputs, 1,
                                                       &unit_diagnostic, &cause);
     if (registered != NL_CHECK_OK) {
+        reading->status = registered;
+        const NLSourceSpan at = unit_diagnostic.diagnostic.span;
+        for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
+            reading->undeclared |= n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT &&
+                                   n->view.span.start_byte == at.start_byte &&
+                                   n->view.span.end_byte == at.end_byte;
         result =
             render_check_failure(source, &unit_diagnostic.diagnostic, cause);
         goto cleanup;
@@ -6634,6 +6659,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     const NLCheckStatus checked = nl_semantic_check_expression(
         context, entry_tree, &entry, &check_diagnostic);
     if (checked != NL_CHECK_OK) {
+        reading->status = checked;
         result = render_check_failure(entry_source, &check_diagnostic,
                                       (NLSourceSpan){0});
         goto cleanup;
@@ -6993,12 +7019,15 @@ copy_call:
     }
     if (admission == COPY_CALL_READY) {
         copy_calls.assume_contracts = assume_contracts;
-        result =
-            copy_call_emit(output, &copy_calls, copy_calls.entry_function) &&
-                    fflush(output) == 0
-                ? 0
-                : report_error("V0-C-OUTPUT", "failed to emit Checked-C", path,
-                               1);
+        /* Emission only reads the graph that the plan has validated. */
+        nl_h_custody_hold(entry);
+        const bool emitted =
+            copy_call_emit(output, &copy_calls, copy_calls.entry_function);
+        nl_h_custody_release(entry);
+        result = emitted && fflush(output) == 0
+                     ? 0
+                     : report_error("V0-C-OUTPUT", "failed to emit Checked-C",
+                                    path, 1);
     } else {
         result = report_error("V1-BACKEND-UNSUPPORTED",
                               "accepted program uses a construct outside the "
@@ -7026,8 +7055,74 @@ cleanup:
     nl_semantic_destroy(context);
     nl_syntax_tree_destroy(unit);
     nl_parser_destroy(parser);
-    nl_source_destroy(source);
     return result;
+}
+
+/* The diagnostics of one reading. They stay in memory, because an output
+ * failure can be the thing to report. */
+typedef struct {
+    FILE *stream;
+    char *text;
+    size_t length;
+} DiagnosticStage;
+
+static bool open_stage(DiagnosticStage *stage)
+{
+    return (stage->stream = open_memstream(&stage->text, &stage->length));
+}
+
+/* Reports the text if it was selected, and ends the stage. */
+static bool close_stage(DiagnosticStage *stage, bool selected)
+{
+    if (!stage->stream)
+        return true;
+    bool ok = fclose(stage->stream) == 0;
+    if (ok && selected)
+        ok = fwrite(stage->text, 1, stage->length, stderr) == stage->length;
+    free(stage->text);
+    return ok;
+}
+
+/* The retained route keeps every program that it already compiles. Where it
+ * refuses one, the ordinary route decides the same source. A definite error of
+ * either route is the answer; otherwise the first refusal is reported. A host
+ * failure is no refusal: it is reported as it is. */
+static int compile_v0_to_with_contracts(const char *path, bool check_only,
+                                        const char *export_name, FILE *output,
+                                        bool assume_contracts)
+{
+    NLSource *source = NULL;
+    if (nl_source_load(path, &source) != NL_SOURCE_OK)
+        return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
+    LinkReading readings[2] = {{.source = source},
+                               {.source = source, .ordinary_links = true}};
+    DiagnosticStage stages[2] = {{0}};
+    int results[2] = {1, 1};
+    size_t selected = 0;
+    if (!open_stage(&stages[0]) || !open_stage(&stages[1])) {
+        (void)close_stage(&stages[0], false);
+        nl_source_destroy(source);
+        return report_error("V0-C-OUTPUT", "cannot stage diagnostics", path, 1);
+    }
+    for (size_t i = 0; i < 2; ++i) {
+        diagnostics = stages[i].stream;
+        results[i] = compile_v0_reading(path, check_only, export_name, output,
+                                        assume_contracts, &readings[i]);
+        diagnostics = NULL;
+        const NLCheckStatus status = readings[i].status;
+        const bool decided = results[i] <= 1 ||
+                             status == NL_CHECK_SEMANTIC_ERROR ||
+                             status == NL_CHECK_OUT_OF_MEMORY;
+        if (decided || readings[0].undeclared)
+            selected = i;
+        if (decided || !readings[0].retained)
+            break;
+    }
+    for (size_t i = 0; i < 2; ++i)
+        if (!close_stage(&stages[i], i == selected && results[i]))
+            results[selected] = 1;
+    nl_source_destroy(source);
+    return results[selected];
 }
 
 static int compile_v0_to(const char *path, bool check_only,

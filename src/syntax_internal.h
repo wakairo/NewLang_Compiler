@@ -25,5 +25,7 @@ NLSyntaxTree *nl_syntax_tree_create(const NLSource *source);
 NLSyntaxNode *nl_syntax_node_create(NLSyntaxTree *tree, NLSyntaxKind kind,
                                     NLSourceSpan span);
 void nl_syntax_use_fixed_arrays(NLSyntaxTree *tree);
+/* Read every recursive declaration of the unit as an ordinary product. */
+void nl_syntax_ordinary_links(NLSyntaxTree *tree);
 
 #endif

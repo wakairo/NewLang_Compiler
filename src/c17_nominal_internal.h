@@ -292,7 +292,8 @@ static bool emit_nominal_carrier(FILE *stream, const NLSemanticContext *c,
         return false;
     for (size_t i = 0; i < count; ++i) {
         const bool nested =
-            c->types[fields[i] - 1].view.kind == NL_TYPE_NOMINAL;
+            c->types[fields[i] - 1].view.kind == NL_TYPE_NOMINAL ||
+            nl_link_type(c, fields[i]);
         if (nested ? fprintf(stream, "nl_type_%zu f%zu; ", fields[i], i) < 0
                    : fprintf(stream, "%s f%zu; ",
                              v1_c_scalar_type(c, fields[i]), i) < 0)

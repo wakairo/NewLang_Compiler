@@ -147,6 +147,16 @@ def shared_writer_negatives(source):
     )
 
 
+# Without the helper, the ordinary node route decides what the bounded closure
+# does not cover (#2429). It accepts the valid changes and names the broken duty.
+ORDINARY = {
+    "substituted-tail": None,
+    "C-ended-between-read-and-match": None,
+    "C-ended-before-dst-cleanup": None,
+    "missing-C-cleanup": "P6-AVAILABILITY-JOIN",
+}
+
+
 def run(root, label, command, status, diagnostic=None):
     result = subprocess.run(command, capture_output=True, check=False)
     for stream in ("stdout", "stderr"):
@@ -195,6 +205,13 @@ def exercise(root, compiler, owned, target, shared_writer):
     for name, diagnostic, contents in cases:
         source = root / f"{name}.nl"
         source.write_bytes(contents.encode())
+        if not shared_writer:
+            diagnostic = ORDINARY.get(name, diagnostic)
+        if diagnostic is None:
+            run(root, f"{name}.check", [compiler, "--check", source], 0)
+            run(root, f"{name}.emit", [compiler, source], 0)
+            print(name, "accepted by the ordinary node route")
+            continue
         run(root, f"{name}.check", [compiler, "--check", source], 3, diagnostic)
         output.write_bytes(sentinel)
         before = identity(output)
