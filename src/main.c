@@ -6794,7 +6794,9 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         !program.u8_export && root_view && root_view->type == program.unit
             ? entry_body
             : NULL;
-    if (body && nl_h_origin_copy_sites(entry)) {
+    /* A Domain needs no allocation to exist. */
+    if (body && (nl_h_origin_has_sites(entry) ? nl_h_origin_copy_sites(entry)
+                                              : context->domain_count != 0)) {
         if (assume_contracts)
             goto unsupported_contracts;
         admission = copy_call_prepare(&copy_calls, entry, evidence, true);

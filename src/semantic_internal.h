@@ -203,6 +203,9 @@ struct NLCheckedFragment {
     const struct NLCheckedFragment *result_match_parent;
     NLCheckedNodeId result_match_node;
     size_t result_match_arm_index;
+    /* The same lineage for an arm of a Copy grant. Its site and arm index are
+     * authenticated by the origin record. */
+    const struct NLCheckedFragment *grant_parent;
     const NLNodeJoinProof *node_join_parent; /* finite fork lineage only */
     NLNodeJoinProof *node_joins; /* owned finite source-issued checkpoints */
     void (*destroy_node_joins)(NLCheckedFragment *);

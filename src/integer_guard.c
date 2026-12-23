@@ -126,6 +126,8 @@ static const NLCheckedFragment *range_parent(const NLCheckedFragment *f)
         return f->if_parent;
     if (f->result_match_parent)
         return f->result_match_parent;
+    if (f->grant_parent)
+        return f->grant_parent;
     return f->scalar_loop_owner;
 }
 
@@ -253,8 +255,10 @@ static const NLCheckedFragment *field_version_owner(const NLCheckedFragment *f,
                                                     NLValueFactId version)
 {
     for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        const NLCheckedFragment *parent =
-            f->if_parent ? f->if_parent : f->result_match_parent;
+        const NLCheckedFragment *parent = f->if_parent ? f->if_parent
+                                          : f->result_match_parent
+                                              ? f->result_match_parent
+                                              : f->grant_parent;
         if (!parent || version > f->branch_fact_prefix)
             return f;
         f = parent;
@@ -879,12 +883,7 @@ enclosing_return_target(const NLCheckedFragment *f)
     for (size_t i = 0; f && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
         if (f->function_target)
             return f->function_target;
-        if (f->if_parent)
-            f = f->if_parent;
-        else if (f->result_match_parent)
-            f = f->result_match_parent;
-        else
-            f = f->scalar_loop_owner;
+        f = range_parent(f);
     }
     return NULL;
 }

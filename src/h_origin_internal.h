@@ -82,6 +82,11 @@ void nl_h_custody_record_exact_formals(NLCheckedFragment *, NLSymbolId);
 NLSymbolId nl_h_custody_exact_formals(const NLCheckedFragment *,
                                       NLCheckedNodeId);
 bool nl_h_custody_validate(const NLCheckedFragment *root);
+/* A reader that walks the whole unchanged entry asks for the same validation at
+ * every branch. Between hold and release the first answer stands, so the walk
+ * does not cost the size of the entry once more for each branch. */
+void nl_h_custody_hold(const NLCheckedFragment *root);
+void nl_h_custody_release(const NLCheckedFragment *root);
 /* Only the unpublished CHECK transaction may validate its commit candidate.
  * Published validation always follows the canonical recorded world. */
 bool nl_h_custody_validate_candidate(const NLCheckedFragment *root,

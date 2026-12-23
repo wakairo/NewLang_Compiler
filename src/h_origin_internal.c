@@ -98,6 +98,7 @@ struct NLHOriginOwner {
     HSite *additional_sites;
     size_t count, additional_capacity;
     bool body_owned, closed, aborted, published;
+    bool held; /* validated by the one reader that now walks the entry */
 };
 static CustodyParent *custody_parent(const struct NLHOriginOwner *o,
                                      const NLCheckedFragment *f)
@@ -651,7 +652,19 @@ bool nl_h_custody_validate(const NLCheckedFragment *root)
 {
     /* Emission/source authority always requires actual canonical membership,
      * including zero-H-site entries. Observations never satisfy this check. */
-    return validate_custody(root, false, NULL);
+    return (root && root->h_origin && root->h_origin->root == root &&
+            root->h_origin->held) ||
+           validate_custody(root, false, NULL);
+}
+void nl_h_custody_hold(const NLCheckedFragment *root)
+{
+    if (root && root->h_origin && root->h_origin->root == root)
+        root->h_origin->held = nl_h_custody_validate(root);
+}
+void nl_h_custody_release(const NLCheckedFragment *root)
+{
+    if (root && root->h_origin)
+        root->h_origin->held = false;
 }
 bool nl_h_custody_validate_candidate(const NLCheckedFragment *root,
                                      const NLSemanticContext *candidate)

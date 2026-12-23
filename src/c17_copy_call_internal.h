@@ -45,7 +45,6 @@ typedef struct CopyCallFrame {
     const CopyCallLoan *loop_loan; /* lexical boundary of the active loop */
     const NLScalarLoopView *loop;
     size_t first_local, calls, arms, next_exit, breaks, continues, loop_returns;
-    bool allocated;
 } CopyCallFrame;
 
 /* A borrowed payload scope closes on every edge that leaves its arm. Only a
@@ -175,8 +174,7 @@ static NLDomainId copy_grant_ref_domain(const CopyCallFrame *frame,
     const NLSemanticContext *c = frame->fragment->context;
     NLSemanticTypeView type;
     NLSemanticValueView value;
-    if (!frame->allocated || !node ||
-        !copy_call_ref_type(c, node->type, &type) ||
+    if (!node || !copy_call_ref_type(c, node->type, &type) ||
         !nl_allocated_copy_type(c, type.target) ||
         !copy_grant_package(c, node, &value) || value.reference_count)
         return 0;
@@ -468,10 +466,10 @@ static bool copy_call_value(const CopyCallPlan *plan,
         return false;
     if (plan->world_sealed && copy_call_scoped_value(frame, node, &view))
         return true;
-    if (frame->allocated && (copy_grant_bundle(f->context, node->type) ||
-                             copy_grant_handle(f->context, node->type) ||
-                             copy_grant_pointer(f, node) ||
-                             node->type == nl_semantic_domain_type(f->context)))
+    if ((copy_grant_bundle(f->context, node->type) ||
+         copy_grant_handle(f->context, node->type) ||
+         copy_grant_pointer(f, node) ||
+         node->type == nl_semantic_domain_type(f->context)))
         return copy_grant_package(f->context, node, &view);
     if (node->type == plan->unit && !node->result_count)
         return !node->results[0].value;
@@ -808,8 +806,7 @@ static bool copy_call_binding(CopyCallPlan *plan, const CopyCallFrame *frame,
                copy_call_receive(plan, frame, receiver, plan->unit, value);
     }
     NLSemanticValueView product;
-    const bool grant =
-        frame->allocated && copy_grant_bundle(f->context, init->type);
+    const bool grant = copy_grant_bundle(f->context, init->type);
     if (!(grant ? copy_grant_package(f->context, init, &product) &&
                       product.field_count == 2
                 : copy_call_product(f->context, init->type,
@@ -1069,17 +1066,17 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
             root->result_count != block->result_count ||
             !copy_call_same_result(root->results[0], block->results[0]) ||
             (root->terminates && !exits) ||
-            (exits &&
+            (exits && !frame->loop &&
              !nl_control_exits_only_return(
-                 arm->exits, frame->function->body->function_target)) ||
-            nl_control_exits_count(arm->loop_returns))
+                 arm->exits, frame->function->body->function_target)))
             return false;
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
                                 .function = frame->function,
                                 .loan = frame->loan,
-                                .first_local = plan->visible_count,
-                                .allocated = frame->allocated || i == 1};
+                                .loop = frame->loop,
+                                .loop_loan = frame->loop_loan,
+                                .first_local = plan->visible_count};
         if (i) {
             NLSemanticBindingView binding;
             if (plan->visible_count == NL_SEMANTIC_MAX_ENTRIES ||
@@ -1093,9 +1090,8 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         }
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
-            branch.breaks || branch.continues || branch.next_exit != exits)
+            !copy_call_consume_arm(frame, &branch, id, i, false))
             return false;
-        frame->next_exit += exits;
         normal += !root->terminates;
         plan->visible_count = branch.first_local;
     }
@@ -1395,7 +1391,6 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .loan = frame->loan,
                                 .loop = frame->loop,
                                 .loop_loan = frame->loop_loan,
-                                .allocated = frame->allocated,
                                 .first_local = plan->visible_count};
         if (!copy_call_block(plan, &branch, block, depth + 1) ||
             branch.calls > arm->body_count || branch.arms > arm->arm_count ||
@@ -1631,7 +1626,6 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                 .loan = frame->loan,
                                 .loop = frame->loop,
                                 .loop_loan = frame->loop_loan,
-                                .allocated = frame->allocated,
                                 .first_local = plan->visible_count};
         /* The implicit payload scope adds a reference without opening a
          * source loan. */
@@ -2225,17 +2219,8 @@ static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
            copy_call_reference_copy(expected, pointer);
 }
 
-/* A loop repeats this code, here or around one of the calls that led here. */
-static bool copy_call_iterating(const CopyCallFrame *frame)
-{
-    for (; frame; frame = frame->outer ? frame->outer : frame->caller)
-        if (frame->loop)
-            return true;
-    return false;
-}
-
-/* Replay either the skipped actual or the bounded point selection in repeated
- * code. The generated expression writes the selected place. */
+/* Replay the bounded point selection over every child that it can write. The
+ * generated expression writes the selected place. */
 static bool copy_call_retained_array_change(CopyCallPlan *plan,
                                             CopyCallFrame *frame,
                                             NLCheckedNodeId id,
@@ -2256,27 +2241,23 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
                            incoming->results[0].value, 0, &package))
         return false;
     /* The active loan of the root was matched with the operand. */
-    const bool loop_write = copy_call_iterating(frame);
-    if (loop_write) {
-        for (size_t i = 0; i < capability.reference_count; ++i) {
-            const NLReferenceFacts ref = capability.references[i];
-            NLSemanticPlaceView member;
-            if (ref.scope != first.scope || !ref.writable ||
-                !nl_semantic_place_view(f->context, ref.place, &member) ||
-                member.parent_aggregate != child.parent_aggregate ||
-                member.parent_incarnation != root.incarnation)
-                return false;
-        }
-    } else if (frame->function->declaration->result != root.type)
-        return false;
+    for (size_t i = 0; i < capability.reference_count; ++i) {
+        const NLReferenceFacts ref = capability.references[i];
+        NLSemanticPlaceView member;
+        if (ref.scope != first.scope || !ref.writable ||
+            !nl_semantic_place_view(f->context, ref.place, &member) ||
+            member.parent_aggregate != child.parent_aggregate ||
+            member.parent_incarnation != root.incarnation)
+            return false;
+    }
     NLIntegerSpanPoint point;
     if (!nl_integer_replay_span_point(f, id, frame->function->body,
-                                      node->first_argument, loop_write,
-                                      frame->loop, &point)) {
+                                      node->first_argument, true, frame->loop,
+                                      &point)) {
         plan->range_oom = true;
         return false;
     }
-    return (loop_write ? point.bounded : point.skipped) &&
+    return point.bounded &&
            (node->kind != NL_CHECKED_REPLACE ||
             copy_call_package(f->context, node->type, node->results[0].value, 0,
                               &package));
@@ -2481,8 +2462,7 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
 {
     const NLSemanticContext *c = frame->fragment->context;
     const bool reference = copy_grant_ref_domain(frame, node) != 0;
-    if (!frame->allocated ||
-        !(copy_grant_handle(c, node->type) ||
+    if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
           node->type == nl_semantic_domain_type(c) || reference))
@@ -2520,8 +2500,8 @@ static bool copy_call_grant_loan(CopyCallPlan *plan, CopyCallFrame *frame,
     NLSemanticBindingView source;
     NLSemanticValueView domain;
     NLSemanticScopeView scope;
-    if (!frame->allocated || loan->access != NL_ACCESS_READ ||
-        !loan->body_nonescape_proved || !loan->normal_result_forwarded ||
+    if (loan->access != NL_ACCESS_READ || !loan->body_nonescape_proved ||
+        !loan->normal_result_forwarded ||
         !copy_call_visible(plan, frame, loan->source) ||
         !nl_semantic_binding_view(f->context, loan->source, &source) ||
         !nl_semantic_value_view(f->context, source.value, &domain) ||
@@ -2559,8 +2539,6 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *f = frame->fragment;
     const NLSemanticContext *c = f->context;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    if (!frame->allocated)
-        return false;
     if (node->kind == NL_CHECKED_DOMAIN_CREATE)
         return node->type == nl_semantic_domain_type(c) &&
                !node->argument_count;
@@ -4208,7 +4186,10 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
         return COPY_CALL_UNSUPPORTED;
     plan->entry_function = root->function;
     plan->world_sealed = evidence == NL_ENTRY_EVIDENCE_WORLD;
-    if (!copy_call_expression(plan, &frame, id, 0))
+    nl_h_custody_hold(entry);
+    const bool planned = copy_call_expression(plan, &frame, id, 0);
+    nl_h_custody_release(entry);
+    if (!planned)
         return plan->range_oom ? COPY_CALL_RESOURCE : COPY_CALL_UNSUPPORTED;
     if (plan->uses_array) {
         for (NLTypeId i = 1; i <= c->type_count; ++i) {
