@@ -29,9 +29,9 @@ CONDITION = re.compile(r"github\.(event|ref|head_ref|base_ref|actor|triggering_a
                        r"|secrets\.|vars\.|\bif:")
 REVIEWED = {
     # The same for a pull request and for main.
-    "if: matrix.name == 'Clang'",
-    "if: ${{ always() && matrix.name == 'Clang' }}",
-    "if: ${{ always() && matrix.asan_shard }}",
+    "if: env.JOB_NAME == 'Clang'",
+    "if: ${{ always() && env.JOB_NAME == 'Clang' }}",
+    "if: ${{ always() && env.LANE }}",
     "if: ${{ always() }}",
     # Only prints the pull request's HEAD.
     'echo "PR head: ${{ github.event.pull_request.head.sha }}"',
@@ -41,7 +41,7 @@ REVIEWED = {
 SKIPPED = {
     "Check C formatting and provide exact pinned-formatter correction",
     "Upload formatter suggestions (untrusted; inspect before git apply)",
-    "Upload ASan shard inventory and results",
+    "Upload sanitizer shard inventory and results",
     "Save verified original archive only on trusted successful main push",
 }
 USES = re.compile(r"\buses:\s*(\S+)")

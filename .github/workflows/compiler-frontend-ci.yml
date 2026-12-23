@@ -11,11 +11,16 @@ permissions:
   contents: read
 
 jobs:
-  frontend-c17-partial:
-    name: Production CHECK + C17/native reference (NO LLVM; PARTIAL)
+  f1:
+    name: Production f1
+    env:
+      LANE: f1
+    outputs: &receipt
+      plan: ${{ steps.run.outputs.plan }}
+      lane: ${{ steps.run.outputs.lane }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    steps:
+    steps: &frontend
       - name: Record the start time
         run: echo "CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
 
@@ -42,7 +47,7 @@ jobs:
 
       - name: Record what this job runs on (diagnostic)
         continue-on-error: true
-        run: python3 .github/ci-evidence/record.py environment 'Production CHECK'
+        run: python3 .github/ci-evidence/record.py environment "Production $LANE"
 
       - name: Configure and build the actual Production frontend with GCC (no LLVM)
         shell: bash
@@ -109,7 +114,8 @@ jobs:
                                f"missing={missing}")
           PY
 
-      - name: Execute every registered frontend/C17 CTest (NO LLVM; PARTIAL)
+      - name: Execute selected frontend/C17 CTests (NO LLVM; PARTIAL)
+        id: run
         shell: bash
         run: |
           set -euo pipefail
@@ -131,7 +137,7 @@ jobs:
           echo "T753 chosen CTest workers=$ctest_workers detected=$detected_nproc cap=$ctest_cap"
           ctest_started=$(date +%s)
           set +e
-          ctest --test-dir build-frontend --parallel "$ctest_workers" --output-on-failure
+          python3 .github/ctest-shards/run.py "$LANE" "$ctest_workers" build-frontend "$RUNNER_TEMP/frontend-tests"
           ctest_status=$?
           set -e
           echo "T753 ctest_wall_seconds=$(( $(date +%s) - ctest_started )) exit=$ctest_status"
@@ -141,7 +147,7 @@ jobs:
       - name: Report time against limits (diagnostic)
         if: ${{ always() }}
         continue-on-error: true
-        run: python3 .github/ci-evidence/record.py durations 'Production CHECK' build-frontend 45 "$CI_STARTED"
+        run: python3 .github/ci-evidence/record.py durations "Production $LANE" build-frontend 45 "$CI_STARTED"
 
       - name: Verify real Production source/checker CLI path (NO LLVM; PARTIAL)
         shell: bash
@@ -154,3 +160,38 @@ jobs:
           test ! -s "$RUNNER_TEMP/newlang-check-stdout"
           test ! -s "$RUNNER_TEMP/newlang-check-stderr"
           echo "NO LLVM / PARTIAL: Production source/checker exit 0, zero stdout/stderr"
+
+  f2:
+    name: Production f2
+    env:
+      LANE: f2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs: *receipt
+    steps: *frontend
+
+  production:
+    needs: [f1, f2]
+    if: ${{ always() }}
+    name: Production CHECK + C17/native reference (NO LLVM; PARTIAL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      EXPECTED: f1 f2
+      RESULTS: ${{ toJSON(needs) }}
+    steps:
+      - name: Require every shard to pass the same partition
+        shell: python
+        run: |
+          import json, os, re
+          jobs = json.loads(os.environ["RESULTS"])
+          if set(jobs) != set(os.environ["EXPECTED"].split()):
+              raise SystemExit("missing or unexpected shard")
+          plans = set()
+          for lane, job in jobs.items():
+              outputs = job.get("outputs", {})
+              if job["result"] != "success" or outputs.get("lane") != lane:
+                  raise SystemExit(f"{lane}: {job['result']} or missing evidence")
+              plans.add(outputs.get("plan", ""))
+          if len(plans) != 1 or not re.fullmatch("[a-f0-9]{64}", plans.pop()):
+              raise SystemExit("missing or inconsistent partition")
