@@ -361,11 +361,8 @@ NEGATIVE = {
     "write-then-return": (leaving(EARLY.replace("RETURN ", CLEAR) + "u8(0)", 1), ARITHMETIC),
     "all-return-write": (leaving("if (x == u8(5)) { return x; } else { " + CLEAR + "return x; }", 1), ARITHMETIC),
     "loop-return-write": (leaving(ROUNDS, 1), ARITHMETIC),
-}
-UNSUPPORTED = {
-    "nested": (looped("", "let r = loop (j = usize(0)) { if (j < usize(2)) { continue(j + usize(1)); } "
-                      "else { break unit; } };" + NEXT), "P14-LOOP-NESTED"),
-    "carried-array": (looped(XS, "continue(i + usize(1), a);", parameters=", a = xs"), "P14-LOOP-CARRY"),
+    # §3.2 allows a dangling ptr. Reading it in the next iteration is invalid.
+    # Currently blocked before the lifetime check (see reject below).
     "carried-pointer": (looped("let z = u8(1); let p = loan_read(z) { |r| ptr_from_ref(r) };",
                                "let v = loan_read_ptr(q) { |r| read(r) }; let y = u8(2); "
                                "continue(i + usize(1), loan_read(y) { |r| ptr_from_ref(r) });",
@@ -373,6 +370,12 @@ UNSUPPORTED = {
 }
 # What an iteration leaves alone, or proves again, still holds.
 POSITIVE = {
+    "nested": looped("", "let r = loop (j = usize(0)) { if (j < usize(2)) { continue(j + usize(1)); } "
+                      "else { break unit; } };" + NEXT),
+    "carried-live-pointer": looped("let z = u8(1); let p = loan_read(z) { |r| ptr_from_ref(r) };",
+                                   "let v = loan_read_ptr(q) { |r| read(r) }; assert(v == u8(1)); "
+                                   "continue(i + usize(1), q);", parameters=", q = p"),
+    "carried-array": looped(XS, "continue(i + usize(1), a);", parameters=", a = xs"),
     "other-field": looped("let s = Pair { a: u8(1), b: u8(2) };", "let d = s@b;" + LOCAL + store("s@a", "x") + NEXT,
                           "let d = s@b;" + LOCAL + "unit", TYPES),
     "same-iteration": looped("let d = u8(1);", store("d", "u8(2)") + LOCAL + NEXT),
@@ -389,6 +392,28 @@ POSITIVE = {
     **{f"leave-{name}-value": leaving(body, 1).replace("let q = u8(9) / d;", "assert(d == u8(9));")
        for name, body in (LEAVING | {"loop": ROUNDS.replace("u8(0)); unit", "x); unit")}).items()},
 }
+
+# Remove a positive marker when its native path becomes available.
+CARRY = "[P14-LOOP-CARRY]: a loop parameter of this type cannot take a new value yet"
+PENDING = {"carried-array": CARRY, "carried-live-pointer": CARRY}
+DEFERRED = {"nested": "[P14-LOOP-NESTED]: a loop inside a loop cannot continue yet"}  # §27.5
+
+
+def unavailable(compiler, path, directory, diagnostic, category):
+    span = "5:21-5:42" if path.stem.endswith("-turned") else "2:21-2:41"
+    expected = f"{path}:{span}: error(unsupported){diagnostic}\n".encode()
+    old, absent = directory / "old.c", directory / "absent.c"
+    old.write_bytes(SUPPORT["PRIOR"])
+    before = old.stat()
+    for mode in (("--check",), (), ("--emit-c17-to", old), ("--emit-c17-to", absent)):
+        result = SUPPORT["run"](compiler, *mode, path)
+        if (result.returncode, result.stdout, result.stderr) != (3, b"", expected):
+            raise AssertionError((path, mode, "review " + category, result))
+    after = old.stat()
+    assert (before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns)
+    assert old.read_bytes() == SUPPORT["PRIOR"] and set(directory.iterdir()) == {old}
+    print(f"{category} {path.stem} {diagnostic}", flush=True)
+
 
 # Older sources that were refused for the shape of their loop. The last ones
 # repeat for ever by their own text, so only their C is made.
@@ -418,7 +443,13 @@ def main(compiler, host, sanitizer):
             return source, directory
 
         def accept(item):
-            SUPPORT["native"](compiler, host, sanitizer, *case(*item))
+            name = item[0].removesuffix("-turned")
+            if name in PENDING:
+                unavailable(compiler, *case(*item), PENDING[name], "PENDING")
+            elif name in DEFERRED:
+                unavailable(compiler, *case(*item), DEFERRED[name], "DEFERRED")
+            else:
+                SUPPORT["native"](compiler, host, sanitizer, *case(*item))
 
         def admit(source):
             family = source.relative_to(HERE.parent).parts[0]
@@ -431,6 +462,12 @@ def main(compiler, host, sanitizer):
 
         def reject(item):
             name, (text, code) = item
+            if name == "carried-pointer":
+                # Do not credit this as a successful lifetime rejection. When
+                # pointer carry works, require the actual invalid-read diagnostic.
+                for key, body in ((name, text), (name + "-turned", turned(text))):
+                    unavailable(compiler, *case(key, body), CARRY, "UNREACHED")
+                return
             SUPPORT["reject"](compiler, *case(name, text), code)
             result = SUPPORT["run"](compiler, case(name + "-turned", turned(text))[0])
             assert result.returncode == 3 and f"[{code}]".encode() in result.stderr, (name, result)
@@ -438,10 +475,11 @@ def main(compiler, host, sanitizer):
         with ThreadPoolExecutor(4) as pool:
             positives = {form: TYPES + text + calls(form) for form, text in FORMS.items()}
             positives.update({f"unrolled-{k}": unrolled(k) for k in (0, 1, 3)}, arrays=arrays(), **POSITIVE)
-            positives.update({name + "-turned": turned(positives[name]) for name in ("field", "unrolled-3", "arrays")})
+            variants = ("field", "unrolled-3", "arrays", "nested", "carried-array", "carried-live-pointer")
+            positives.update({name + "-turned": turned(positives[name]) for name in variants})
             list(pool.map(accept, positives.items()))
             list(pool.map(admit, ADMITTED))
-            list(pool.map(reject, {**NEGATIVE, **UNSUPPORTED}.items()))
+            list(pool.map(reject, NEGATIVE.items()))
 
 
 if __name__ == "__main__":

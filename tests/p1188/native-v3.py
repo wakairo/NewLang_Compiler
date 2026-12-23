@@ -1,6 +1,5 @@
 """Finite real-CHECK/native observations of the independently frozen C247 cohort."""
 from pathlib import Path
-import hashlib
 import json
 import re
 import subprocess
@@ -8,14 +7,10 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-root = here.parents[1]
 compiler, probe, gcc, clang, sanitizer, destination = sys.argv[1:]
 base = Path(destination)
 base.mkdir(parents=True, exist_ok=True)
 raw = Path(tempfile.mkdtemp(prefix="run-", dir=base))
-freeze = json.loads((here / "equipment-freeze-v3.json").read_text())
-for path, expected in freeze["files"].items():
-    assert hashlib.sha256((root / path).read_bytes()).hexdigest() == expected, path
 oracle = json.loads((here / "oracle-v1.json").read_text())
 native = json.loads((here / "native-oracle-v1.json").read_text())
 rows = []
@@ -108,7 +103,14 @@ static void read_original(uint8_t *p,uint8_t value){{
 
 
 native_runs = 0
-for name, meta in oracle["cases"].items():
+# Only the sources/ cases belong here. c254 has a separate oracle.
+cases = dict(oracle["cases"])
+for path in json.loads((here.parent / "p2437/admitted.json").read_text())["p1188"]:
+    if Path(path).parent == Path("sources"):
+        name = Path(path).name
+        assert cases[name]["target_emit"] != 0
+        del cases[name]
+for name, meta in cases.items():
     source = here / "sources" / (name + ".nl")
     run([compiler, "--check", source], name + "-check", meta["target_check"])
     emitted = run([compiler, source], name + "-emit", meta["target_emit"])

@@ -83,7 +83,8 @@ def durations(job, build, limit_minutes, started, now):
     log = build / "Testing/Temporary/LastTest.log"
     if not log.is_file():  # CTest was stopped before it could rename its log.
         log = log.with_name("LastTest.log.tmp")
-    tests = executed(log.read_text(encoding="utf-8", errors="replace"))
+    raw = log.read_text(encoding="utf-8", errors="replace")
+    tests = executed(raw)
     # Only now: listing the tests overwrites that log.
     inventory = json.loads(output("ctest", "--test-dir", str(build), "--show-only=json-v1"))
     limits = {test["name"]: next((item["value"] for item in test["properties"] if item["name"] == "TIMEOUT"), 1500.0)
@@ -93,6 +94,9 @@ def durations(job, build, limit_minutes, started, now):
                    for name, (seconds, _) in tests.items() if name in limits), reverse=True)
     result = {
         "job": job,
+        "deferred_cases": re.findall(r"^DEFERRED (.+)$", raw, re.M),
+        "unreached_cases": re.findall(r"^UNREACHED (.+)$", raw, re.M),
+        "pending_cases": re.findall(r"^PENDING (.+)$", raw, re.M),
         "registered": len(limits),
         "registered_sha256": digest("\n".join(sorted(limits))),
         "executed": len(tests),
@@ -120,6 +124,12 @@ def report(result, rows):
     summary = (f"### {result['job']}: time against limits\n\n{text}\n\n"
                f"Closest to their limit\n\n{table(rows[:SHOWN])}\n\n"
                f"Longest\n\n{table(sorted(rows, key=lambda row: -row[1])[:SHOWN])}\n")
+    summary += "\n仕様上の合格に含めない観測\n"
+    for key, label in (("pending_cases", "保留"), ("deferred_cases", "Deferred（公開範囲外）"),
+                       ("unreached_cases", "拒否理由の検査に未到達")):
+        cases = result.get(key, [])
+        summary += f"\n{label} {len(cases)} 件\n"
+        summary += "".join(f"- {case}\n" for case in cases)
     level = "warning" if near or used > WARN else "notice"
     return summary, f"::{level} title=Time against limits::{text}"
 

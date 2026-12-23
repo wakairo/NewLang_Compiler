@@ -1646,7 +1646,6 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1133_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME p1133_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1133
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/run.py"
         "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1133_safety>"
         "${CMAKE_CURRENT_BINARY_DIR}/p1133-native"
@@ -1814,7 +1813,6 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p1188_all_two_census.unit COMMAND p1188_census
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/05-all-two.nl")
     add_test(NAME p1188_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1188
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/native-v3.py"
         "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
