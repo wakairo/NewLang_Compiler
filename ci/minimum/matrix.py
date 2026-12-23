@@ -98,6 +98,9 @@ def plan():
     ):
         add(name, "previous fault replay", {"fault:" + fault}, cfg)
 
+    add("semantic_failure.unit", "parameter limit + 1 must return RESOURCE_LIMIT without mutation",
+        {"training:parameter-limit"})
+
     for e in history():
         independent = e["test"].startswith("r")
         add(e["test"], "historical R enrollment only" if independent else "historical failure",

@@ -55,6 +55,7 @@ GCC	p603_comparison_parser.unit	head:7371aa48a2b210870590932f685a7350501d8b5f	hi
 GCC	p605_arithmetic_comparison.integration	head:23da29855878debe47c5e6b756c18e00b22cfd81 head:3c4c4a54cfde047b96a339f4dec52bd6596dc601 head:98a76a12645fd949b6924a3beea6388a69635dc8 head:b9e56ca91f357a0f5621ef04c51a9ad94d1ac3bd head:f83a8938e1fca9b169a8f76627424155beb1d2fe head:fe7fa127eedef0850a030a92db4cb80214474edc	historical failure
 GCC	p990_new_native.integration	head:1b7eebe093235c73bd424c3fe047bcbc2dba856a	historical failure
 GCC	semantic_domain.unit	api:boundary=domain,outcome=invalid api:boundary=domain,outcome=valid	public API contract and rejection
+GCC	semantic_failure.unit	training:parameter-limit	parameter limit + 1 must return RESOURCE_LIMIT without mutation
 GCC	semantic_loan.unit	api:boundary=loan,outcome=invalid api:boundary=loan,outcome=valid	public API contract and rejection
 GCC	semantic_transition.unit	api:boundary=transition,outcome=invalid api:boundary=transition,outcome=valid	public API contract and rejection
 GCC	semantic_type.unit	api:boundary=type,outcome=invalid api:boundary=type,outcome=valid	public API contract and rejection
