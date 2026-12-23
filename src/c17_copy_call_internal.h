@@ -95,6 +95,14 @@ static bool copy_call_ref_type(const NLSemanticContext *c, NLTypeId type,
            (ref->access == NL_ACCESS_READ || ref->access == NL_ACCESS_WRITE);
 }
 
+static bool copy_call_domain_read_type(const NLSemanticContext *c,
+                                       NLTypeId type)
+{
+    NLSemanticTypeView ref;
+    return copy_call_ref_type(c, type, &ref) && ref.access == NL_ACCESS_READ &&
+           ref.target == nl_semantic_domain_type(c);
+}
+
 static bool copy_call_context(const NLSemanticContext *c)
 {
     return c && c->functions && c->types &&
@@ -148,6 +156,34 @@ static bool copy_grant_package(const NLSemanticContext *c,
     return node->result_count == 1 && node->results[0].type == node->type &&
            nl_semantic_value_view(c, node->results[0].value, value) &&
            value->type == node->type;
+}
+
+/* A formal can carry an ordinary Domain loan across several calls. Locate
+ * the live source extent by the checked place, incarnation and scope of the
+ * actual capability, including through the caller of the current function. */
+static NLDomainId copy_call_domain_witness(const CopyCallFrame *frame,
+                                           const NLCheckedNodeView *node)
+{
+    const NLSemanticContext *c = frame->fragment->context;
+    NLSemanticValueView value;
+    if (!node || node->kind != NL_CHECKED_IDENTIFIER ||
+        node->value_use != NL_VALUE_COPIED ||
+        !copy_call_domain_read_type(c, node->type) ||
+        !copy_grant_package(c, node, &value) || value.reference_count ||
+        value.reference.provenance != NL_PROVENANCE_VALID ||
+        !value.reference.readable || value.reference.occurrence_dependency)
+        return 0;
+    const NLReferenceFacts ref = value.reference;
+    for (; frame; frame = frame->outer ? frame->outer : frame->caller)
+        for (const CopyCallLoan *loan = frame->loan; loan; loan = loan->outer) {
+            const NLCheckedLoanPlan *plan = &loan->node->loan;
+            if (loan->grant_domain && !plan->is_exclusive &&
+                plan->place == ref.place &&
+                plan->incarnation == ref.incarnation &&
+                plan->scope == ref.scope)
+                return loan->grant_domain;
+        }
+    return 0;
 }
 
 static NLDomainId copy_call_grant_scope(const CopyCallFrame *frame,
@@ -244,7 +280,8 @@ static bool copy_call_scoped_value(const CopyCallFrame *frame,
                                    NLSemanticValueView *value)
 {
     return copy_call_aggregate_reference(frame, node, value) ||
-           (copy_grant_ref_domain(frame, node) &&
+           ((copy_grant_ref_domain(frame, node) ||
+             copy_call_domain_witness(frame, node)) &&
             copy_grant_package(frame->fragment->context, node, value));
 }
 
@@ -1300,7 +1337,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             copy_grant_handle(c, actual->type) ||
             copy_grant_bundle(c, actual->type) ||
             actual->type == nl_semantic_domain_type(c) ||
-            copy_grant_pointer(f, actual) ||
+            (copy_grant_pointer(f, actual) &&
+             !nl_link_pointer_type(c, actual->type)) ||
             nl_ordinary_integer_pointer_type(c, actual->type, &pointer))
             return false;
         NLSemanticValueView capability;
@@ -1321,7 +1359,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         NLSemanticTypeView ref;
         if (copy_call_ref_type(c, actual->type, &ref)) {
-            if (aggregate_ref) {
+            if (aggregate_ref || (plan->world_sealed &&
+                                  copy_call_domain_witness(frame, actual))) {
                 if (!copy_call_expression(plan, frame, arg, depth + 1))
                     return false;
             } else if (payload_ref) {
@@ -2526,7 +2565,8 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                                   const NLCheckedNodeView *node)
 {
     const NLSemanticContext *c = frame->fragment->context;
-    const bool reference = copy_grant_ref_domain(frame, node) != 0;
+    const bool reference = copy_grant_ref_domain(frame, node) ||
+                           copy_call_domain_witness(frame, node);
     if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
@@ -2579,15 +2619,24 @@ static bool copy_call_grant_loan(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     CopyCallLoan active = {
         .node = node, .outer = frame->loan, .grant_domain = domain.domain};
+    const size_t visible = plan->visible_count;
+    if (!loan->is_exclusive) {
+        if (!loan->ref_symbol || visible == NL_SEMANTIC_MAX_ENTRIES)
+            return false;
+        copy_call_remember(plan, loan->ref_symbol);
+    }
     frame->loan = &active;
     const bool valid = copy_call_nested_block(plan, frame, body, depth);
     frame->loan = active.outer;
+    plan->visible_count = visible;
     return valid;
 }
 
 static bool copy_grant_witness(const CopyCallFrame *frame,
                                const NLCheckedNodeView *node, bool exclusive)
 {
+    if (!exclusive && copy_call_domain_witness(frame, node))
+        return true;
     if (!node || node->kind != NL_CHECKED_IDENTIFIER)
         return false;
     for (const CopyCallLoan *scope = frame->loan; scope; scope = scope->outer)
@@ -2864,6 +2913,9 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (node->type == nl_semantic_unit_type(f->context))
         return fputs("0", stream) >= 0;
+    /* A checked Domain loan has no runtime representation. */
+    if (copy_call_domain_read_type(f->context, node->type))
+        return fputs("0", stream) >= 0;
     if (node->kind == NL_CHECKED_DOMAIN_CREATE)
         return fputs("0", stream) >= 0;
     if (node->kind == NL_CHECKED_INTO_SLOT ||
@@ -2951,6 +3003,8 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
         return fputs("nl_grant_bundle", stream) >= 0;
     if (nl_link_pointer_type(c, type))
         return fputs("uintptr_t", stream) >= 0;
+    if (copy_call_domain_read_type(c, type))
+        return fputs("uint8_t", stream) >= 0;
     NLSemanticTypeView pointer;
     if (copy_call_ref_type(c, type, &pointer))
         return (pointer.access == NL_ACCESS_WRITE ||
@@ -2998,8 +3052,9 @@ static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
                                        NLTypeId type, bool writable)
 {
     NLSemanticTypeView ref;
-    if (copy_call_ref_type(c, type, &ref) ||
-        nl_ordinary_integer_pointer_type(c, type, &ref))
+    if (!copy_call_domain_read_type(c, type) &&
+        (copy_call_ref_type(c, type, &ref) ||
+         nl_ordinary_integer_pointer_type(c, type, &ref)))
         return copy_call_emit_type(stream, c, type) &&
                fputs("const", stream) >= 0;
     return (writable || fputs("const ", stream) >= 0) &&
