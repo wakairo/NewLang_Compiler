@@ -2915,7 +2915,15 @@ include(tests/p1455/CMakeLists.txt)
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" ${p2429_part})
     endforeach()
     set(p2429_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/shared.nl")
-    add_test(NAME p2429_allocations_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
+    # #2453: ASan exceeded 90 s. Keep that limit and every failure point.
+    if(NEWLANG_SANITIZER STREQUAL "address")
+        foreach(part RANGE 0 3)
+            add_test(NAME p2429_allocations_rollback_${part}.unit COMMAND p2119_owned rollback
+                "${p2429_input}" ${part} 4)
+        endforeach()
+    else()
+        add_test(NAME p2429_allocations_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
+    endif()
     add_test(NAME p2429_allocations_named_output.unit COMMAND p694_fault_test
         "${p2429_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2429-shared.c" resource)
     add_test(NAME p2447_unknown_index.integration

@@ -513,6 +513,10 @@ p2429_allocations_forms.integration	50.61	13.6	23.25
 p2429_allocations_named_output.unit	24.07	12.15	7.89
 p2429_allocations_random.integration	42.83	18.74	26.56
 p2429_allocations_rollback.unit	36.58	19.58	14.55
+p2429_allocations_rollback_0.unit	9.145	0	0
+p2429_allocations_rollback_1.unit	9.145	0	0
+p2429_allocations_rollback_2.unit	9.145	0	0
+p2429_allocations_rollback_3.unit	9.145	0	0
 p2430_carried_proof.integration	105.65	63.22	39.05
 p2430_carried_proof_named_output.unit	27.21	13.4	13.54
 p2430_carried_proof_rollback.unit	66.4	21.69	40.74

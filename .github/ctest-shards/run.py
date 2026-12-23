@@ -116,6 +116,39 @@ def plan(tests, family, seconds):
     return shards
 
 
+def rollback_map():
+    with (HERE / "rollback.tsv").open(encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    mapping = {row["test"]: row for row in rows}
+    require(len(mapping) == len(rows) == 26 and len({row["representative"] for row in rows}) == 8,
+            "expected exactly 26 distinct rollback tests and eight representatives")
+    for name, row in mapping.items():
+        rep = mapping.get(row["representative"])
+        require(name.endswith("_rollback.unit") and rep and rep["test"] == rep["representative"] and
+                rep["mode"] == row["mode"], f"missing representative in the same probe mode: {name}")
+    return mapping
+
+
+def scoped_tests(tests, scope):
+    if scope == "Full":
+        return tests
+    mapping = rollback_map()
+    require(scope == "PR", "unknown scope")
+    omit = set()
+    for name, row in mapping.items():
+        require(name in tests, f"review obsolete rollback mapping: {name}")
+        command, props = tests[name]
+        expected = [row["mode"], str(ROOT / "tests/p1738/source" / row["source"]), "unused"]
+        require(Path(command[0]).name == "p1673_probe" and command[1:] == expected,
+                f"review changed rollback invocation: {name}")
+        if name != row["representative"]:
+            require(not any(k.startswith("FIXTURES_") for k in props), f"rollback fixture: {name}")
+            omit.add(name)
+    for name, (_, props) in tests.items():
+        require(not omit.intersection(props.get("DEPENDS", [])), f"dependency excluded: {name}")
+    return {name: test for name, test in tests.items() if name not in omit}
+
+
 def selection_args(tests, selected):
     # CTest's explicit index list keeps exact names and works with the existing CMake 3.28 floor.
     numbers = {index: name for index, name in enumerate(tests, 1) if name in selected}
@@ -158,15 +191,19 @@ def check_outcomes(junit, log, numbers):
 
 
 def main(shard, workers, build, evidence):
-    family, = (f for f, lanes in LANES.items() if shard in lanes)
+    family = "all" if shard == "all" else next(f for f, lanes in LANES.items() if shard in lanes)
     require(1 <= workers <= CAPACITY[family], "incorrect shard or worker count")
     evidence.mkdir(parents=True, exist_ok=True)
     ctest = ["ctest", "--test-dir", str(build)]
     tests = inventory(ctest, evidence / "inventory.json")
-    shards = plan(tests, family, measured_seconds(family))
+    scope = os.environ.get("NEWLANG_TEST_SCOPE", "Full")
+    target = scoped_tests(tests, scope)
+    shards = {"all": set(target)} if shard == "all" else plan(target, family, measured_seconds(family))
+    print(f"{scope}: {len(target)} of {len(tests)} registered tests", flush=True)
     selected = shards[shard]
     plan_record = {
         "inventory": {"count": len(tests), "sha256": fingerprint(tests)},
+        "scope": scope,
         "shard": shard,
         "slices": {lane: {"count": len(names), "sha256": fingerprint(names), "names": sorted(names)}
                    for lane, names in shards.items()},
