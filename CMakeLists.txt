@@ -2233,7 +2233,7 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p761_layout_metadata.unit COMMAND p761_metadata_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/sources/limits_h_first.nl")
     add_test(NAME p761_cli.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/cli.py" "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p761_probe>")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p761 "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p761_probe>")
     add_test(NAME p761_uncalled.unit COMMAND p761_gate_test uncalled
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p761/controls/uncalled.nl")
     add_executable(p752_driver_test tests/p752/driver_test.c)
@@ -2914,10 +2914,20 @@ include(tests/p1455/CMakeLists.txt)
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" ${p2429_part})
     endforeach()
+    foreach(p2429_part shapes random rules)
+        add_test(NAME p2429_links_${p2429_part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/links.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" ${p2429_part})
+        set_tests_properties(p2429_links_${p2429_part}.integration PROPERTIES TIMEOUT 300)
+    endforeach()
     set(p2429_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/shared.nl")
     add_test(NAME p2429_allocations_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
     add_test(NAME p2429_allocations_named_output.unit COMMAND p694_fault_test
         "${p2429_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2429-shared.c" resource)
+    set(p2429_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/links.nl")
+    add_test(NAME p2429_links_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
+    add_test(NAME p2429_links_named_output.unit COMMAND p694_fault_test
+        "${p2429_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2429-links.c" resource)
     add_test(NAME p2447_unknown_index.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

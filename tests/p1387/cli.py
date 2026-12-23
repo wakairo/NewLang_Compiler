@@ -16,12 +16,14 @@ with tempfile.TemporaryDirectory(prefix="p1387-cli-") as temp:
         assert hashlib.sha256(source.read_bytes()).hexdigest() == row["SHA256"]
         check = subprocess.run([str(compiler), "--check", str(source)],
                                capture_output=True)
-        positive = name.startswith(("I-", "U-"))
+        # The bounded closure does not cover the N-profile sources. They are
+        # valid programs, and the ordinary node route emits them (#2429).
+        ordinary = name.startswith("N-profile")
+        positive = ordinary or name.startswith(("I-", "U-"))
         assert check.returncode == (0 if positive else 3), (name, check.stderr)
         assert not check.stdout
         if not positive:
-            code = (b"CAPTURED-CLOSURE-PRECISION" if name.startswith("N-profile")
-                    else b"ALLOCATED-DOMAIN-MISMATCH" if name.startswith("N1-")
+            code = (b"ALLOCATED-DOMAIN-MISMATCH" if name.startswith("N1-")
                     else b"P3-STALE-POINTER" if name.startswith("N2-")
                     else b"P5-SCOPE-OBLIGATION")
             assert code in check.stderr, (name, check.stderr)
@@ -36,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix="p1387-cli-") as temp:
             emitted = subprocess.run([str(compiler), str(source)],
                                      capture_output=True)
             assert emitted.returncode == 0 and not emitted.stderr, (name, emitted.stderr)
-            assert emitted.stdout.startswith(b"/* Draft17.30 bounded five-root C17;")
+            assert emitted.stdout.startswith(b"/* Draft17.30 bounded five-root C17;") != ordinary
         results.append({"source": name, "sha256": row["SHA256"],
                         "CHECK": check.returncode,
                         "classification": "accepted" if positive else "rejected",

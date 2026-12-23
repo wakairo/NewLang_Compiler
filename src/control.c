@@ -213,7 +213,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
         const NLValueId value = c->places[i].current_value;
         if (!holder || !value ||
             c->values[value - 1].dependencies != NL_DEPENDENCY_FREE ||
-            c->values[value - 1].reference.place)
+            (c->values[value - 1].reference.place &&
+             !nl_link_pointer_type(c, c->values[value - 1].type)))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         places = i + 1;
     }
@@ -226,6 +227,12 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
     b->binding_count = a->binding_count;
     b->place_count = places;
     b->scope_count = a->scope_count;
+    /* A link to an original of the scope that ended keeps no identity. A
+     * later place can get the same ID. */
+    for (size_t i = 0; i < b->value_count; ++i)
+        if (b->values[i].reference.place > a->place_count &&
+            nl_link_pointer_type(b, b->values[i].type))
+            b->values[i].reference = (NLReferenceFacts){0};
     return NL_CHECK_OK;
 }
 NLSemanticContext *nl_control_state_context(NLControlState *s)
@@ -1178,6 +1185,9 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
     if (a->type != b->type || a->field_count != b->field_count ||
         (a->scalar_known &&
          (!b->scalar_known || a->scalar_value != b->scalar_value)))
+        return false;
+    if (nl_link_pointer_type(h, a->type) && a->reference.place &&
+        !same_ref(a->reference, b->reference))
         return false;
     if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {
         const NLScalarBounds x = a->scalar_bounds, y = b->scalar_bounds;

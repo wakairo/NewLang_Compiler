@@ -17,6 +17,18 @@ NLCheckStatus nl_recursive_header(NLSemanticContext *c, const char *name,
     return s;
 }
 
+/* A link needs only the identity of its target. The members follow. */
+NLCheckStatus nl_link_header(NLSemanticContext *c, const char *name,
+                             NLTypeId *out)
+{
+    const NLCheckStatus s = nl_sem_nominal(c, name, false, false, out);
+    if (s == NL_CHECK_OK) {
+        c->types[*out - 1].incomplete = true;
+        c->types[*out - 1].linked = true;
+    }
+    return s;
+}
+
 static char *owned(const char *s)
 {
     char *copy = malloc(strlen(s) + 1);
@@ -31,8 +43,9 @@ NLCheckStatus nl_recursive_option(NLSemanticContext *c, NLTypeId ptr,
     if (ptr == 0 || ptr > c->type_count)
         return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticTypeView p = c->types[ptr - 1].view;
+    const bool link = nl_link_pointer_type(c, ptr);
     if (p.kind != NL_TYPE_PTR || p.target == 0 || p.target > c->type_count ||
-        !c->types[p.target - 1].recursive_header)
+        (!link && !c->types[p.target - 1].recursive_header))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     for (size_t i = 0; i < c->type_count; ++i)
         if (c->types[i].option_target == ptr) {
@@ -49,6 +62,18 @@ NLCheckStatus nl_recursive_option(NLSemanticContext *c, NLTypeId ptr,
     option.variant_names[0] = owned("None");
     option.variant_names[1] = owned("Some");
     option.variant_types[1] = ptr;
+    if (link) {
+        NLSumLayout layout;
+        if (!nl_ordinary_sum_layout(c, option.variant_types, 2, &layout)) {
+            free(option.variant_names[0]);
+            free(option.variant_names[1]);
+            return NL_CHECK_SEMANTIC_UNSUPPORTED;
+        }
+        option.ordinary_sum_depth = 2;
+        option.view.layout_known = true;
+        option.view.size = layout.size;
+        option.view.alignment = layout.alignment;
+    }
     NLTypeEntry *table = NULL;
     if (option.variant_names[0] != NULL && option.variant_names[1] != NULL)
         table = realloc(c->types, (c->type_count + 1) * sizeof(*table));
@@ -131,15 +156,12 @@ NLCheckStatus nl_recursive_complete(NLSemanticContext *c, NLTypeId header,
     free(colors);
     if (status != NL_CHECK_OK)
         return status;
-    const char *const profile[] = {"next", "prev", "child", "payload"};
     for (size_t i = 0; i < count - 1; ++i) {
         const NLTypeId ptr = c->types[fields[i].type - 1].option_target;
-        if (ptr == 0 || c->types[ptr - 1].view.target != header ||
-            (count == 4 && strcmp(fields[i].name, profile[i]) != 0))
+        if (ptr == 0 || c->types[ptr - 1].view.target != header)
             return NL_CHECK_SEMANTIC_UNSUPPORTED;
     }
-    if (fields[count - 1].type != nl_semantic_core_type(c, NL_TYPE_U8) ||
-        (count == 4 && strcmp(fields[3].name, profile[3]) != 0))
+    if (fields[count - 1].type != nl_semantic_core_type(c, NL_TYPE_U8))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     char *names[4] = {0};
     for (size_t i = 0; i < count; ++i) {

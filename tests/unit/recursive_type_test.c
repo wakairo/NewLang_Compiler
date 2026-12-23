@@ -99,12 +99,9 @@ static bool parser_tests(void)
                  {ref_payload, NL_PARSE_OK, NULL},
                  {"struct N{a:Option<ptr<ptr<N>>>,b:u8}", NL_PARSE_SYNTAX_ERROR,
                   "REC-TYPE-PROFILE"},
-                 {"struct N{a:u8,b:Option<ptr<N>>}",
-                  NL_PARSE_SYNTAX_UNSUPPORTED, "AVS-DECL-PROFILE"},
-                 {"struct N{a:Option<ptr<N>>,b:u8,c:u8}",
-                  NL_PARSE_SYNTAX_UNSUPPORTED, "AVS-DECL-PROFILE"},
-                 {"struct N{a:Option<ptr<N>>,b:bool}",
-                  NL_PARSE_SYNTAX_UNSUPPORTED, "AVS-DECL-PROFILE"},
+                 {"struct N{a:u8,b:Option<ptr<N>>}", NL_PARSE_OK, NULL},
+                 {"struct N{a:Option<ptr<N>>,b:u8,c:u8}", NL_PARSE_OK, NULL},
+                 {"struct N{a:Option<ptr<N>>,b:bool}", NL_PARSE_OK, NULL},
                  {"struct N;", NL_PARSE_SYNTAX_ERROR, "AVS-DECL-OPEN"}};
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
         NLParser *p = NULL;

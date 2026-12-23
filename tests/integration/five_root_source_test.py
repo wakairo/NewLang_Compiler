@@ -44,8 +44,8 @@ cases = [
     ("same-address-reset", source.replace("replace(w_A_next@next,", "replace(w_A_next@prev,", 1).replace("Some(ptr_B))", "Some(ptr_C))", 1), 0, "", "source-accepted-reset-evidence"),
     ("library-tail-policy", source.replace("Some(ptr_C))", "Some(ptr_B))", 1), 0, "", "library-policy-mismatch"),
     ("ptr-base", source.replace("w_src_child@child", "ptr_src@child", 1), 3, "HEAP-LINK-REF-PROFILE", "profile-reject"),
-    ("payload-field", source.replace("w_src_child@child", "w_src_child@payload", 1), 3, "HEAP-LINK-FIELD-PROFILE", "profile-reject"),
-    ("unknown-field", source.replace("w_src_child@child", "w_src_child@unknown", 1), 3, "HEAP-LINK-FIELD-PROFILE", "profile-reject"),
+    ("payload-field", source.replace("w_src_child@child", "w_src_child@payload", 1), 3, "P3-TYPE-MISMATCH", "profile-reject"),
+    ("unknown-field", source.replace("w_src_child@child", "w_src_child@unknown", 1), 3, "FIELD-UNKNOWN", "profile-reject"),
     ("read-write-escalation", source.replace("ref_from_ptr(write, ptr_src,", "ref_from_ptr(read, ptr_src,", 1), 3, "P3-TYPE-MISMATCH", "semantic-reject"),
     ("wrong-domain", source.replace("ref_from_ptr(write, ptr_src,", "ref_from_ptr(write, ptr_A,", 1), 3, "ALLOCATED-DOMAIN-MISMATCH", "semantic-reject"),
     ("wrong-allocation", source.replace("deallocate(allocation_dst, full_dst)", "deallocate(allocation_C, full_dst)", 1), 3, "P4-ALLOCATION-MISMATCH", "semantic-reject"),
@@ -57,10 +57,10 @@ cases = [
     ("active-loan-ending", source.replace("loan_exclusive_read(life_dst) { |ending_dst|", "loan_read(life_dst) { |held| loan_exclusive_read(life_dst) { |ending_dst|", 1).replace("destroy(ptr_dst, ending_dst)\n                                            };", "destroy(ptr_dst, ending_dst)}\n                                            };", 1), 3, "P3-REF-CONFLICT", "semantic-reject"),
     ("stale-pointer", source.replace("let full_dst =", "loan_read(life_dst){|stable|let r=ref_from_ptr(read,ptr_dst,stable);read(r@child)};let full_dst =", 1), 3, "P3-STALE-POINTER", "semantic-reject"),
     ("stale-some-borrow", source.replace("replace(w_A_next@next,", "let field=w_A_next@prev;match field {None=>{unit},Some(payload_ref)=>{replace(w_A_next@prev,Option<ptr<Node>>::None);unit}};replace(w_A_next@next,", 1), 3, "P9-MATCH-PRECISION", "precision-reject"),
-    ("unknown-alias", source.replace("replace(w_A_next@next,", "let alias=w_A_next;replace(alias@next,", 1), 3, "CAPTURED-CLOSURE-PRECISION", "precision-reject"),
-    ("sixth", source.replace("let old_src_child =", "match try_allocate_one<Node>(){None=>{unit},Some(extra)=>{unit}};let old_src_child =", 1), 3, "ALLOCATED-CARDINALITY-PROFILE", "profile-reject"),
-    ("fourth-link", source.replace("    payload: u8,", "    extra:Option<ptr<Node>>,payload:u8,", 1), 3, "AVS-DECL-PROFILE", "profile-reject"),
-    ("second-nominal", source + "struct Other{next:Option<ptr<Other>>,payload:u8}", 3, "REC-DECL-DUPLICATE", "semantic-registration-reject"),
+    ("unknown-alias", source.replace("replace(w_A_next@next,", "let alias=w_A_next;replace(alias@next,", 1), 0, "", "ordinary-route"),
+    ("sixth", source.replace("let old_src_child =", "match try_allocate_one<Node>(){None=>{unit},Some(extra)=>{unit}};let old_src_child =", 1), 3, "P5-SCOPE-OBLIGATION", "semantic-reject"),
+    ("fourth-link", source.replace("    payload: u8,", "    extra:Option<ptr<Node>>,payload:u8,", 1), 3, "P5-AGGREGATE-FIELD-COUNT", "semantic-reject"),
+    ("second-nominal", source + "struct Other{next:Option<ptr<Other>>,payload:u8}", 0, "", "ordinary-route"),
 ]
 for site in range(2, 6):
     start = -1
@@ -70,7 +70,7 @@ for site in range(2, 6):
     end = block_end(source, opening)
     begin = source.index("let empty_", opening, end)
     finish = source.index("\n", source.index("deallocate(", begin, end)) + 1
-    cases.append((f"none-{site}-missing-cleanup", source[:begin] + source[finish:], 3, "ALLOCATED-CAPTURED-JOIN-PRECISION", "precision-reject"))
+    cases.append((f"none-{site}-missing-cleanup", source[:begin] + source[finish:], 3, "P6-AVAILABILITY-JOIN", "semantic-reject"))
     if site >= 3:
         segment = source[opening:end]
         owner = "allocation_A" if site == 3 else "allocation_B" if site == 4 else "allocation_C"
@@ -89,7 +89,8 @@ with tempfile.TemporaryDirectory(prefix="five-root-source-") as directory:
         b = subprocess.run([compiler, filename], cwd=root, capture_output=True)
         assert (a.returncode, a.stdout, a.stderr) == (b.returncode, b.stdout, b.stderr), name
         if status == 0:
-            assert a.returncode == 0 and a.stdout.startswith(b"/* Draft17.30 bounded five-root C17;") and not a.stderr, (name, a.returncode, a.stderr)
+            retained = a.stdout.startswith(b"/* Draft17.30 bounded five-root C17;")
+            assert a.returncode == 0 and retained != (classification == "ordinary-route") and not a.stderr, (name, a.returncode, a.stderr)
         else:
             assert a.returncode == status and code.encode() in a.stderr and not a.stdout, (name, a.returncode, a.stderr)
         assert set(root.iterdir()) == before, (name, "unexpected file publication")

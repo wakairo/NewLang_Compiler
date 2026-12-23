@@ -16,12 +16,6 @@ bool nl_recursive_local_type(const NLSemanticContext *c, NLTypeId type)
         (t->view.field_count != 2 && t->view.field_count != 4) ||
         !t->view.is_copy || !t->view.is_discardable)
         return false;
-    const char *const labels[] = {"next", "prev", "child", "payload"};
-    if (t->view.field_count == 4)
-        for (size_t i = 0; i < 4; ++i)
-            if (t->field_names[i] == NULL ||
-                strcmp(t->field_names[i], labels[i]) != 0)
-                return false;
     for (size_t i = 0; i < t->view.field_count - 1; ++i) {
         const NLTypeId link = t->field_types[i];
         if (link == 0 || link > c->type_count)
@@ -57,6 +51,42 @@ static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
            kind == NL_TYPE_BYTE || kind == NL_TYPE_BOOL || kind == NL_TYPE_UNIT;
 }
 
+/* A link is Option<ptr<T>> for an ordinary product T. It carries the identity
+ * of its target, never a promise that the target is still alive. */
+bool nl_link_pointer_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!type || type > c->type_count ||
+        c->types[type - 1].view.kind != NL_TYPE_PTR)
+        return false;
+    const NLTypeId target = c->types[type - 1].view.target;
+    return target && target <= c->type_count &&
+           (c->types[target - 1].linked ||
+            nl_ordinary_copy_product_type(c, target));
+}
+
+bool nl_link_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_sum_type(c, type) &&
+           nl_link_pointer_type(c, c->types[type - 1].option_target);
+}
+
+bool nl_link_pointer_package(const NLSemanticContext *c, NLTypeId type,
+                             NLSemanticValueView value)
+{
+    const NLReferenceFacts ref = value.reference;
+    const NLSemanticValueView expected = {
+        .type = type,
+        .carrier = value.carrier,
+        .owner_place = value.owner_place,
+        .sum_owner = value.sum_owner,
+        .reference = {.place = ref.place,
+                      .incarnation = ref.incarnation,
+                      .provenance = ref.provenance,
+                      .readable = ref.readable,
+                      .writable = ref.writable}};
+    return nl_link_pointer_type(c, type) && nl_node_value_same(value, expected);
+}
+
 bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (type == 0 || type > c->type_count)
@@ -79,8 +109,11 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
     }
     for (size_t i = 0; i < t->view.field_count; ++i) {
         const NLTypeId member = t->field_types[i];
-        if (!t->field_names[i] || !member || member >= type)
+        if (!t->field_names[i] || !member || member > c->type_count ||
+            (member >= type && !t->linked))
             return false;
+        if (nl_link_type(c, member))
+            continue;
         const NLTypeEntry *m = &c->types[member - 1];
         if (!m->view.is_copy || !m->view.is_discardable ||
             !(ordinary_copy_scalar(m->view.kind) ||
@@ -96,7 +129,7 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
     NLSemanticTypeView t;
     return nl_semantic_type_view(c, type, &t) && t.is_copy &&
            t.is_discardable &&
-           (ordinary_copy_scalar(t.kind) ||
+           (ordinary_copy_scalar(t.kind) || nl_link_type(c, type) ||
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
@@ -111,6 +144,12 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
         depth >= NL_SEMANTIC_MAX_DEPTH ||
         !nl_semantic_value_view(c, id, &value))
         return false;
+    if (nl_link_type(c, type))
+        return value.carrier == (place   ? NL_CARRIER_PLACE
+                                 : owner ? NL_CARRIER_AGGREGATE
+                                         : NL_CARRIER_LOOSE) &&
+               value.owner_place == place && value.aggregate_owner == owner &&
+               !value.sum_owner && nl_ordinary_sum_package(c, type, id);
     const NLTypeEntry *t = &c->types[type - 1];
     const bool aggregate =
         nl_ordinary_copy_product_type(c, type) || nl_fixed_array_type(c, type);
@@ -369,6 +408,22 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
     return NL_CHECK_OK;
 }
 
+/* The occurrence belongs to the old link, whose package the caller has already
+ * returned or ended. The new link gets its own. */
+static NLCheckStatus refresh_link(NLSemanticContext *c, NLPlaceId place)
+{
+    const NLOccurrenceId old = c->places[place - 1].payload_occurrence;
+    if (old) {
+        const NLPlaceId held = c->occurrences[old - 1].payload_place;
+        const NLValueId payload = c->places[held - 1].current_value;
+        const NLValueCarrier carrier = c->values[payload - 1].carrier;
+        nl_sum_detach(c, place);
+        if (carrier == NL_CARRIER_ENDED)
+            c->values[payload - 1].carrier = NL_CARRIER_ENDED;
+    }
+    return nl_sum_attach(c, place);
+}
+
 /* A product replacement changes all fixed descendants of its target. The
  * places and incarnations belong to the destination, the packages to the
  * incoming value. The caller owns the transaction if a fact cannot be issued.
@@ -399,11 +454,15 @@ static NLCheckStatus refresh_fixed_descendants(NLSemanticContext *c,
         if (s != NL_CHECK_OK)
             return s;
         member->current_value = value;
-        if (member->fixed_field_count) {
+        if (nl_link_type(c, member->type)) {
+            s = refresh_link(c, child);
+        } else if (member->fixed_field_count) {
             s = refresh_fixed_descendants(c, child);
-            if (s != NL_CHECK_OK)
-                return s;
         }
+        if (s != NL_CHECK_OK)
+            return s;
+        /* A new payload place can move the place table. */
+        p = &c->places[root - 1];
     }
     return NL_CHECK_OK;
 }

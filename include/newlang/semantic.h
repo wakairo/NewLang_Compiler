@@ -187,6 +187,8 @@ typedef struct {
     NLTypeId type;
     bool live;
     bool independent_root;
+    bool unreached;      /* assumed by an arm that no execution enters, and gone
+                          * when that arm ends; it stands for any Domain */
     bool implicit_local; /* source-created bounded local root; place/incarnation
                            is its nominal implicit governing identity */
     NLDomainId governing_domain; /* zero: implicit compiler-managed local */

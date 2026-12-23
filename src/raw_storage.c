@@ -307,6 +307,80 @@ NLCheckStatus nl_raw_end_root(NLSemanticContext *c, NLBackingRange range,
     return NL_CHECK_OK;
 }
 
+static void end_value(NLSemanticContext *c, NLValueId value)
+{
+    c->values[value - 1].carrier = NL_CARRIER_ENDED;
+    c->values[value - 1].owner_place = 0;
+}
+
+NLCheckStatus nl_raw_assume_root(NLSemanticContext *c, NLValueId value,
+                                 NLDomainId domain, NLPlaceId *out)
+{
+    const NLTypeId type = c->values[value - 1].type;
+    const NLSemanticTypeView layout = c->types[type - 1].view;
+    if (c->region_count >= NL_SEMANTIC_MAX_ENTRIES ||
+        c->raw_interval_count >= NL_SEMANTIC_MAX_ENTRIES)
+        return NL_CHECK_RESOURCE_LIMIT;
+    NLPlaceId place;
+    NLValueId allocation;
+    NLCheckStatus status =
+        nl_sem_new_place(c, type, domain, true, value, &place);
+    if (status != NL_CHECK_OK)
+        return status;
+    NLRawRegionEntry *const regions =
+        realloc(c->regions, (c->region_count + 1) * sizeof(*regions));
+    if (regions == NULL)
+        return NL_CHECK_OUT_OF_MEMORY;
+    c->regions = regions;
+    NLRawInterval *const interval = malloc(sizeof(*interval));
+    if (interval == NULL)
+        return NL_CHECK_OUT_OF_MEMORY;
+    *interval = (NLRawInterval){0, layout.size, {NL_RAW_UNSPECIFIED, false, 0}};
+    c->regions[c->region_count++] = (NLRawRegionEntry){
+        {true, layout.size, layout.alignment, true, true, false, 0},
+        interval,
+        1};
+    ++c->raw_interval_count;
+    c->places[place - 1].unreached = true;
+    c->places[place - 1].placement =
+        (NLBackingRange){c->region_count, 0, layout.size};
+    status = nl_sem_new_value(
+        c,
+        (NLSemanticValueView){.type =
+                                  nl_semantic_core_type(c, NL_TYPE_ALLOCATION),
+                              .allocation_region = c->region_count},
+        &allocation);
+    if (status == NL_CHECK_OK)
+        *out = place;
+    return status;
+}
+
+void nl_raw_forget_root(NLSemanticContext *c, NLPlaceId place)
+{
+    NLSemanticPlaceView *const root = &c->places[place - 1];
+    if (!root->live)
+        return;
+    const NLBackingRegionId region = root->placement.region;
+    const NLValueId value = root->current_value;
+    nl_sum_detach(c, place);
+    nl_fixed_detach(c, place);
+    nl_sem_end_value(c, value);
+    root->live = false;
+    root->placement = (NLBackingRange){0};
+    root->current_value = 0;
+    root->current_fact = 0;
+    root->governing_domain = 0;
+    for (size_t i = 0; i < c->value_count; ++i)
+        if (c->values[i].allocation_region == region)
+            end_value(c, i + 1);
+    NLRawRegionEntry *const r = &c->regions[region - 1];
+    r->view.live = false;
+    c->raw_interval_count -= r->count;
+    free(r->intervals);
+    r->intervals = NULL;
+    r->count = 0;
+}
+
 typedef struct {
     NLSemanticContext *context;
     const NLRawOperation *operation;
@@ -363,11 +437,6 @@ static NLCheckStatus new_result(Raw *raw, NLCheckedNodeView *result,
         result->type = value.type;
     }
     return NL_CHECK_OK;
-}
-static void end_value(NLSemanticContext *c, NLValueId value)
-{
-    c->values[value - 1].carrier = NL_CARRIER_ENDED;
-    c->values[value - 1].owner_place = 0;
 }
 static NLCheckStatus raw_claim(Raw *raw, NLValueId id, size_t argument,
                                NLBackingRange *out)

@@ -59,7 +59,7 @@ def main() -> None:
             ("payload", "head@payload;", "NODE-LINK-FIELD-PROFILE"),
             ("unknown", "head@absent;", "FIELD-UNKNOWN-FIELD"),
             ("ptr_base", "p@next;", "FIELD-PROFILE"),
-            ("ref_base", "loan_read(head){|r|r@next};", "FIELD-PROFILE"),
+            ("ref_base", "loan_read(head){|r|r@next};", "P8-EXIT-DEPENDENCY"),
             ("root_write", "loan_write(head){|w|unit};", "LOCAL-LOAN-PROFILE"),
             ("scope_escape", "let escaping=loan_write(head@next){|w|w};", "P8-EXIT-DEPENDENCY"),
             ("wrong_value", "loan_write(head@next){|w|replace(w,u8(7))};", "P3-TYPE-MISMATCH"),
