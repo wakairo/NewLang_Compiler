@@ -114,20 +114,6 @@ bool nl_integer_guard_order(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLCheckedNodeView *lower,
                             const NLCheckedNodeView *upper, bool strict,
                             bool *proved);
-/* The retained short-circuit entry uses a checked lexical Copy. */
-static inline bool
-nl_integer_guard_lexical_copy(const NLCheckedNodeView *operand)
-{
-    return operand->kind == NL_CHECKED_IDENTIFIER &&
-           operand->value_use == NL_VALUE_COPIED;
-}
-
-/* Use assertions or a short-circuit edge with the qualified operand. */
-bool nl_integer_guard_narrowing_range(const NLIntegerGuard *,
-                                      const NLCheckedFragment *,
-                                      const NLSemanticContext *,
-                                      const NLCheckedNodeView *,
-                                      NLIntegerRange *);
 bool nl_integer_guard_unentered(const NLIntegerGuard *,
                                 const NLSemanticContext *);
 const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *,

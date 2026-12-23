@@ -623,8 +623,12 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
         return false;
     const NLBindingEntry *decl = &owner->context->bindings[symbol - 1];
     NLSemanticValueView before, after, declared;
+    /* A copy is a new value. The binding can end with it when a write loan
+     * stored the copy back into the same local. */
     if (binding->view.type != node->type ||
-        original == node->results[0].value || decl->view.type != node->type ||
+        (original == node->results[0].value &&
+         !copy_call_written(owner, symbol)) ||
+        decl->view.type != node->type ||
         decl->view.place != binding->view.place ||
         !predicate_name(f, node->name, decl->name) ||
         !predicate_name(f, node->name, binding->name))
@@ -1667,15 +1671,7 @@ static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
 {
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    /* The receipt of a guarded formal names its own source shape. Here the
-     * range proof of any other integer type answers the same question. */
-    if (!node->scalar_result.known &&
-        (nl_usize_guarded_arithmetic(f, id) ||
-         (frame->loop &&
-          ((node->kind == NL_CHECKED_USIZE_ADDITION &&
-            nl_integer_read_op(f->source, node->name) == NL_INTEGER_ADD) ||
-           (node->kind == NL_CHECKED_USIZE_SUBTRACTION &&
-            nl_integer_read_op(f->source, node->name) == NL_INTEGER_SUB)))))
+    if (!nl_checked_usize_comparison_kind(node->kind))
         return copy_call_integer_binary(plan, frame, id, depth);
     NLCheckedUsizeOperands operands;
     if (!nl_checked_usize_operands(f, id, node, plan->usize, &operands) ||
@@ -1683,11 +1679,6 @@ static bool copy_call_quantity_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         !copy_call_expression(plan, frame, operands.left->next_argument,
                               depth + 1))
         return false;
-    if (!nl_checked_usize_comparison_kind(node->kind))
-        return node->type == plan->usize && frame->function &&
-               nl_usize_replay_arithmetic_valid(f, id, f->context,
-                                                frame->function->body);
-
     NLSemanticValueView a, b, result;
     return predicate_value(f, operands.left, &a) &&
            predicate_value(f, operands.right, &b) &&
@@ -3475,6 +3466,29 @@ static bool copy_call_emit_integer_binary(FILE *stream,
                  : fprintf(stream, "nl_int_%zu_1);\n", id) >= 0;
 }
 
+static bool copy_call_zero_constant(const NLCheckedFragment *f,
+                                    NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    while (nl_ordinary_integer_conversion(f, f->context, node))
+        node = nl_checked_node_view(f, node->first_argument);
+    return (node->kind == NL_CHECKED_USIZE_LITERAL ||
+            node->kind == NL_CHECKED_INTEGER_LITERAL ||
+            node->kind == NL_CHECKED_U8_LITERAL ||
+            node->kind == NL_CHECKED_U16_LITERAL) &&
+           !node->scalar_result.value;
+}
+
+static bool copy_call_emit_operand(FILE *stream, const NLCheckedFragment *f,
+                                   NLCheckedNodeId id, size_t depth,
+                                   const char *side, NLCheckedNodeId operand)
+{
+    return v0_indent(stream, depth) &&
+           fprintf(stream, "const size_t nl_%s_%zu = ", side, id) >= 0 &&
+           copy_call_emit_value(stream, f, operand, depth) &&
+           fputs(";\n", stream) >= 0;
+}
+
 static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
                                   NLCheckedNodeId id, size_t depth,
                                   const CopyCallPlan *plan)
@@ -3508,25 +3522,29 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
     if (!op || !copy_call_emit_expression(stream, f, lhs, depth, plan))
         return false;
     /* Stage the evaluated left value before the right operand can run work
-     * of its own. A right name or literal has no effects. */
+     * of its own. A right name or literal has no effects. An order against
+     * the constant 0 uses an object, because C compilers warn that such an
+     * unsigned comparison is always true or always false. */
     const NLCheckedNodeView *right = nl_checked_node_view(f, rhs);
+    const bool order = *op == '<' || *op == '>';
     const bool capture_left = left->kind == NL_CHECKED_FIELD_READ ||
+                              (order && copy_call_zero_constant(f, lhs)) ||
                               (right->kind != NL_CHECKED_IDENTIFIER &&
                                right->kind != NL_CHECKED_USIZE_LITERAL);
-    if (capture_left &&
-        (!v0_indent(stream, depth) ||
-         fprintf(stream, "const size_t nl_left_%zu = ", id) < 0 ||
-         !copy_call_emit_value(stream, f, lhs, depth) ||
-         fputs(";\n", stream) < 0))
-        return false;
-    return copy_call_emit_expression(stream, f, rhs, depth, plan) &&
+    const bool capture_right = order && copy_call_zero_constant(f, rhs);
+    return (!capture_left ||
+            copy_call_emit_operand(stream, f, id, depth, "left", lhs)) &&
+           copy_call_emit_expression(stream, f, rhs, depth, plan) &&
+           (!capture_right ||
+            copy_call_emit_operand(stream, f, id, depth, "right", rhs)) &&
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, node->type) &&
            fprintf(stream, " nl_binary_%zu = ", id) >= 0 &&
            (capture_left ? fprintf(stream, "nl_left_%zu", id) >= 0
                          : copy_call_emit_value(stream, f, lhs, depth)) &&
            fprintf(stream, " %s ", op) >= 0 &&
-           copy_call_emit_value(stream, f, rhs, depth) &&
+           (capture_right ? fprintf(stream, "nl_right_%zu", id) >= 0
+                          : copy_call_emit_value(stream, f, rhs, depth)) &&
            fputs(";\n", stream) >= 0;
 }
 
