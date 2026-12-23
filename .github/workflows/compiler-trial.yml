@@ -31,14 +31,7 @@ jobs:
           persist-credentials: false
       - name: Existing signed Ubuntu prerequisites
         run: |
-          # Ignore package feeds preconfigured by the runner image.
-          test -r /etc/apt/sources.list.d/ubuntu.sources
-          ubuntu_apt=(
-            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
-            -o Dir::Etc::sourceparts=-
-          )
-          sudo apt-get "${ubuntu_apt[@]}" update
-          sudo apt-get "${ubuntu_apt[@]}" install --no-install-recommends -y gcc-14 g++-14 make python3 zstd libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
+          bash .github/apt-install.sh gcc-14 g++-14 make python3 zstd libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
           case "$(cmake --version | head -n1)" in "cmake version 3."*) ;; *) exit 1;; esac
           # Tests call "gcc": make that name mean the supported GCC 14.
           mkdir -p "$RUNNER_TEMP/gcc-14"
