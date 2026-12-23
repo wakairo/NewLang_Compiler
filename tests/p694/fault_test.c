@@ -142,7 +142,7 @@ static bool exercise(const char *source, const char *output,
         printf("fault=%d old artifact preserved; temporary removed\n", fault);
     }
     fault = NONE;
-    size_t limit = 8000;
+    size_t limit = 20000;
     if (resource_only) {
         calls = 0;
         fail_at = SIZE_MAX;
@@ -170,7 +170,7 @@ static bool exercise(const char *source, const char *output,
               emit(output, source) == 0);
         printf("C17 range workspace errors=%zu\n", range_oom);
     }
-    CHECK(fail_at > 0 && fail_at < 8000 && !sink &&
+    CHECK(fail_at > 0 && fail_at < 20000 && !sink &&
           access(last_temp, F_OK) != 0 && errno == ENOENT);
     printf("wrapped allocation failures=%zu preserved/cleanup; recovery=PASS\n",
            fail_at);

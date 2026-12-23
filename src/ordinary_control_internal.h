@@ -62,7 +62,7 @@ static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
         return true;
     for (size_t i = 0; i < f->count; ++i)
         if ((f->nodes[i].kind == NL_CHECKED_LOOP &&
-             nl_control_loop_writes_array(f, i + 1)) ||
+             nl_control_loop_changes_place(f, i + 1)) ||
             f->nodes[i].kind == NL_CHECKED_ASSERT ||
             f->nodes[i].kind == NL_CHECKED_BOOL_LITERAL ||
             f->nodes[i].kind == NL_CHECKED_SHORT_CIRCUIT_BOOL)

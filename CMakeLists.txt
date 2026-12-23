@@ -1632,6 +1632,7 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1133_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME p1133_native.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1133
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/run.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1133_safety>"
         "${CMAKE_CURRENT_BINARY_DIR}/p1133-native"
@@ -1799,6 +1800,7 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p1188_all_two_census.unit COMMAND p1188_census
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/05-all-two.nl")
     add_test(NAME p1188_native.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1188
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/native-v3.py"
         "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1188_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
@@ -2875,9 +2877,9 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set(p2422_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/helper.nl")
     # The parts together take every failure point once.
-    foreach(p2422_part 0 1 2)
+    foreach(p2422_part 0 1 2 3 4)
         add_test(NAME p2422_helper_rollback_${p2422_part}.unit COMMAND p2119_owned rollback
-            "${p2422_input}" ${p2422_part} 3)
+            "${p2422_input}" ${p2422_part} 5)
         list(APPEND p2422_helper_rollback p2422_helper_rollback_${p2422_part}.unit)
     endforeach()
     add_test(NAME p2422_helper_named_output.unit COMMAND p694_fault_test
@@ -2889,6 +2891,18 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2430_carried_proof_rollback.unit COMMAND p2119_owned rollback "${p2430_input}")
     add_test(NAME p2430_carried_proof_named_output.unit COMMAND p694_fault_test
         "${p2430_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2430-carry.c" resource)
+    add_test(NAME p2437_loop_places.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2437_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/places.nl")
+    # The parts together take every failure point once.
+    foreach(p2437_part 0 1)
+        add_test(NAME p2437_loop_places_rollback_${p2437_part}.unit COMMAND p2119_owned rollback
+            "${p2437_input}" ${p2437_part} 2)
+        list(APPEND p2437_loop_places_rollback p2437_loop_places_rollback_${p2437_part}.unit)
+    endforeach()
+    add_test(NAME p2437_loop_places_named_output.unit COMMAND p694_fault_test
+        "${p2437_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2437-places.c" resource)
     add_executable(p2394_loan_owned tests/p2394/owned.c)
     target_include_directories(p2394_loan_owned PRIVATE src)
     target_link_libraries(p2394_loan_owned PRIVATE newlang_semantic)
@@ -3311,13 +3325,29 @@ include(tests/p1455/CMakeLists.txt)
         p2421_allocation_sites_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2422_join.integration p2422_join_rollback.unit
         p2422_join_named_output.unit p2422_helper.integration
-        ${p2422_helper_rollback} p2422_helper_named_output.unit PROPERTIES TIMEOUT 180)
+        ${p2422_helper_rollback} PROPERTIES TIMEOUT 180)
     set_tests_properties(p2430_carried_proof.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(p2430_carried_proof_rollback.unit
         p2430_carried_proof_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
+    set_tests_properties(${p2437_loop_places_rollback}
+        p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)
+    # CHECK walks a loop body until its facts are closed, for every fault.
+    set_tests_properties(p2287_integer_iteration_rollback.unit
+        p2287_multi_carry_rollback.unit p2287_multi_carry_named_output.unit
+        p2297_loop_header_rollback.unit p2297_loop_candidate_chain_rollback.unit
+        p2343_loan_scan_rollback.unit p2353_copy_break_rollback.unit
+        PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2297_loop_second_slot_rollback.unit
+        p2297_loop_second_slot_named_output.unit
+        p2363_array_write_loop_rollback.unit
+        p2363_array_write_loop_named_output.unit
+        PROPERTIES TIMEOUT 300)
+    set_tests_properties(p2422_helper_named_output.unit PROPERTIES TIMEOUT 400)
     # Each runs up to four jobs at a time.
     set_tests_properties(p2422_join.integration p2422_helper.integration
         p2394_processing_in_loans.integration p2430_carried_proof.integration
+        p2437_loop_places.integration
         PROPERTIES PROCESSORS 4)
     set_tests_properties(${p2394_sweeps} PROPERTIES TIMEOUT 180)
     set_tests_properties(p2394_processing_in_loans.integration PROPERTIES TIMEOUT 180)

@@ -23,7 +23,7 @@ endforeach()
 add_test(NAME p1364_semantic_negative.unit COMMAND p1364_wrapper negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1364/N-ended-loan.nl"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1364/N-wrong-argument.nl")
-foreach(profile N-extra-main N-second-wrapper)
+foreach(profile N-extra-main)
     add_test(NAME p1364_${profile}.unit COMMAND p1364_wrapper precision
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1364/${profile}.nl")
 endforeach()

@@ -206,6 +206,13 @@ NLCheckStatus nl_if_field_before(NLCheckedFragment *f, NLCheckedNodeId id,
     NLIfFieldProof *p = parent(f);
     if (!p)
         return NL_CHECK_OK;
+    /* This trace follows a Change by the old value it returns. A store
+     * returns none, so the ordinary join answers for the whole choice. */
+    const NLCheckedNodeView *n = nl_checked_node_view(f, id);
+    if (!n || n->kind != NL_CHECKED_REPLACE) {
+        p->untraced = true;
+        return NL_CHECK_OK;
+    }
     /* Source primitive has not published its field yet. Capture any field
      * Change; planning later rejects foreign/non-nominal target histories. */
     size_t a = track(p, f);
@@ -527,7 +534,7 @@ NLCheckStatus nl_if_field_plan(NLCheckedFragment *f, NLCheckedNodeId id,
         return NL_CHECK_OK;
     const NLCheckedNodeView *choice = nl_checked_node_view(f, id);
     const bool all_return = choice && choice->normal_arms == 0;
-    if (!choice || (choice->normal_arms != 2 && !all_return))
+    if (!choice || p->untraced || (choice->normal_arms != 2 && !all_return))
         return NL_CHECK_OK;
     for (size_t a = 0; a < 2; ++a) {
         if (!p->arms[a] || p->pending[a])
@@ -1442,7 +1449,7 @@ NLCheckStatus nl_if_return_finish(NLCheckedFragment *f, NLCheckedNodeId id,
     p->replaying = false;
     const NLCheckedNodeView *n = nl_checked_node_view(f, id);
     size_t normal = p->return_view.normal_arm;
-    if (normal > 1 || n->normal_arms != 1 || !n->tail)
+    if (normal > 1 || p->untraced || n->normal_arms != 1 || !n->tail)
         return NL_CHECK_OK;
     p->return_arm = 1 - normal;
     const NLIfFieldExit *exit = &p->exits[p->return_arm];

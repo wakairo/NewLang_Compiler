@@ -38,15 +38,20 @@ assert len(roles) >= len(positives)
 assert b'NEGATIVE 17 genuine' in proof.stdout and b'terminal NEGATIVE 16 PASS' in proof.stdout
 for name, item in cases.items():
     source = here / 'sources' / name
+    if name == 'D-inline-alternative.nl':
+        # CHECK accepts its loop since #2437. A program with an allocation has
+        # no C17 for that loop yet, and the refusal still keeps the output.
+        assert item['target_CHECK'] == item['target_C17'] == 3
+        item = dict(item, target_CHECK=0, target_C17=4)
     wanted = item['target_CHECK']
     run([compiler, '--check', source], source.stem + '-CHECK', wanted)
     target = out / (source.stem + '.c')
-    if wanted:
+    if item['target_C17']:
         target.write_bytes(b'P1248 refusal must preserve named output\n')
         before = (target.read_bytes(), target.stat().st_ino, target.stat().st_mtime_ns)
     p = run([compiler, '--emit-c17-to', target, source], source.stem + '-C17', item['target_C17'])
     assert p.stdout == b''
-    if wanted:
+    if item['target_C17']:
         assert before == (target.read_bytes(), target.stat().st_ino, target.stat().st_mtime_ns)
 
 calibration = json.loads((here / 'literal-C17-calibration.json').read_bytes())

@@ -83,7 +83,10 @@ static void read_value(uint8_t *a,uint8_t v) {
 #define NL_CURRENT_RESULT(n) result(n)
 '''
 
+# Ordinary loops accept these since #2437. tests/p2437 runs them natively.
+admitted={Path(x).name for x in json.loads((p.parent/'p2437/admitted.json').read_text())['p1169']}
 for name,meta in oracle['cases'].items():
+    if name in admitted:continue
     src=p/'sources'/(name+'.nl')
     cat=meta['category'];expected=3 if cat=='negative' else 0
     check=run([compiler,'--check',src],name+'-check',expected)

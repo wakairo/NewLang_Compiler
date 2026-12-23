@@ -1413,11 +1413,6 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
-    /* The loan surrounds the loop, or the call that brought its ref here. */
-    if (loop.array_write.place &&
-        (!loop.array_write.writable ||
-         !copy_call_root_loan(frame, &loop.array_write)))
-        return false;
     NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
     if (status == NL_CHECK_OK && nl_linear_break_scalar_cycle(f, id)) {
         NLLinearBreakView receipt;
@@ -2239,8 +2234,17 @@ static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
            copy_call_reference_copy(expected, pointer);
 }
 
-/* Replay either the skipped actual or the bounded point selection in the
- * active Array loop. The generated expression writes the selected place. */
+/* A loop repeats this code, here or around one of the calls that led here. */
+static bool copy_call_iterating(const CopyCallFrame *frame)
+{
+    for (; frame; frame = frame->outer ? frame->outer : frame->caller)
+        if (frame->loop)
+            return true;
+    return false;
+}
+
+/* Replay either the skipped actual or the bounded point selection in repeated
+ * code. The generated expression writes the selected place. */
 static bool copy_call_retained_array_change(CopyCallPlan *plan,
                                             CopyCallFrame *frame,
                                             NLCheckedNodeId id,
@@ -2260,19 +2264,16 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
         !copy_call_package(f->context, incoming->type,
                            incoming->results[0].value, 0, &package))
         return false;
-    const NLReferenceFacts loan =
-        frame->loop ? frame->loop->array_write : (NLReferenceFacts){0};
-    const bool loop_write =
-        loan.place && child.parent_aggregate == loan.place &&
-        first.scope == loan.scope && root.incarnation == loan.incarnation;
+    /* The active loan of the root was matched with the operand. */
+    const bool loop_write = copy_call_iterating(frame);
     if (loop_write) {
         for (size_t i = 0; i < capability.reference_count; ++i) {
             const NLReferenceFacts ref = capability.references[i];
             NLSemanticPlaceView member;
-            if (ref.scope != loan.scope || !ref.writable ||
+            if (ref.scope != first.scope || !ref.writable ||
                 !nl_semantic_place_view(f->context, ref.place, &member) ||
-                member.parent_aggregate != loan.place ||
-                member.parent_incarnation != loan.incarnation)
+                member.parent_aggregate != child.parent_aggregate ||
+                member.parent_incarnation != root.incarnation)
                 return false;
         }
     } else if (frame->function->declaration->result != root.type)
@@ -3099,8 +3100,9 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
         const NLSymbolId symbol = parameter + i;
         const NLTypeId type =
             iteration->context->bindings[symbol - 1].view.type;
-        if (!v0_indent(stream, depth + 1) || fputs("const ", stream) < 0 ||
-            !copy_call_emit_type(stream, iteration->context, type) ||
+        if (!v0_indent(stream, depth + 1) ||
+            !copy_call_emit_declaration(stream, iteration->context, type,
+                                        copy_call_written(iteration, symbol)) ||
             fprintf(stream, " nl_local_%zu = ", symbol) < 0 ||
             !copy_call_emit_carry(stream, id, i) || fputs(";\n", stream) < 0 ||
             !v0_indent(stream, depth + 1) ||
@@ -3130,7 +3132,7 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
                v0_indent(stream, depth) && fputs("break;\n", stream) >= 0;
     }
     /* Snapshot every evaluated actual in source order before replacing any
-     * carry. All actuals see the current iteration's immutable parameters. */
+     * carry. All actuals see the parameters of the current iteration. */
     for (size_t i = 0; i < node->argument_count; ++i) {
         const NLCheckedNodeView *value = nl_checked_node_view(f, arg);
         if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||

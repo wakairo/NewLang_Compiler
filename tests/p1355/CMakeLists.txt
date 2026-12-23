@@ -31,10 +31,6 @@ set_tests_properties(p1355_native.integration p1355_negative_cli_oom.integration
 add_test(NAME p1355_semantic_negative.unit COMMAND p1355_wrapper negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/N-ended-loan.nl"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/N-wrong-argument.nl")
-foreach(profile N-two-inner N-extra-wrapper)
-    add_test(NAME p1355_${profile}.unit COMMAND p1355_wrapper precision
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/${profile}.nl")
-endforeach()
 
 add_test(NAME p1355_legacy_C_origin.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1355/compatibility.py" "$<TARGET_FILE:newlangc>"

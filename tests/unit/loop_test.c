@@ -257,11 +257,10 @@ static bool workload(size_t w)
         CHECK(test_reference(f.c, "r", x.place, NL_TYPE_REF, NL_ACCESS_READ,
                              false, &symbol, NULL));
         ok = rejected(&f, "loop(rp=r){continue(rp);}",
-                      NL_CHECK_ANALYSIS_PRECISION_LIMIT, "P14-LOOP-PRECISION");
+                      NL_CHECK_SEMANTIC_UNSUPPORTED, "P14-LOOP-CARRY");
         /* Rich local-derived capabilities are rejected, never dep-free top. */
         CHECK(rejected(&f, "loop(rp=r){continue(rp);}",
-                       NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-                       "P14-LOOP-PRECISION"));
+                       NL_CHECK_SEMANTIC_UNSUPPORTED, "P14-LOOP-CARRY"));
         /* A loose capability derived from an ended local place cannot be
          * hidden by projection, independently of carried-ref precision. */
         NLControlState *entry = NULL, *post = NULL;
@@ -378,8 +377,7 @@ static bool workload(size_t w)
     case 32:
         ok = evidence(&f, "loop(){loop(){break unit;};continue();}", 1, 0, 0);
         CHECK(rejected(&f, "loop(){loop(){continue();}}",
-                       NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-                       "P14-LOOP-PRECISION"));
+                       NL_CHECK_SEMANTIC_UNSUPPORTED, "P14-LOOP-NESTED"));
         break;
     case 33:
         ok = register_body(f.c, "invalid", NULL, 0, 1, "{continue();}",
