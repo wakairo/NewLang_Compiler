@@ -291,6 +291,28 @@ def linked(body, after=""):
                   "struct Node { next: Option<ptr<Node>>, payload: u8, }\n")
 
 
+def leaving(body, element, expected=None):
+    """A helper that returns early with another Array content than at its end.
+    The caller divides by one element, and compares it when it is expected."""
+    check = f" assert(d == u8({expected}));" if expected is not None else ""
+    return ("fn leave(a: ref<write, Array<u8, 3>>, x: u8, n: usize) -> u8 { let s = array_span(a); " + body + " }\n"
+            "fn main() -> unit { let xs = Array<u8, 3>{u8(1), u8(2), u8(3)}; "
+            "let first = loan_write(xs) { |a| leave(a, u8(5), usize(2)) }; "
+            "let then = loan_write(xs) { |a| leave(a, u8(9), usize(2)) }; "
+            f"let d = loan_read(xs) {{ |a| read(element(array_span(a), usize({element}))) }};{check} "
+            "let q = u8(9) / d; unit }\n")
+
+
+EARLY = "if (x == u8(5)) { RETURN return x; } else { unit }; "
+CLEAR = "store(element(s, usize(1)), u8(0)); "
+WRITE = "store(element(s, usize(1)), x); "
+ROUNDS = ("loop (i = usize(0)) { if (i < n) { if (i < usize(2)) { store(element(s, i), u8(0)); unit } else { unit }; "
+          + EARLY.replace("RETURN ", "") + "continue(i + usize(1)); } else { break u8(0); } }")
+LEAVING = {
+    "after-return": EARLY.replace("RETURN ", "") + WRITE + "u8(0)",
+    "both-edges": EARLY.replace("RETURN", "store(element(s, usize(0)), x);") + WRITE + "u8(0)",
+    "all-return": "if (x == u8(5)) { return x; } else { " + WRITE + "return x; }",
+}
 # Each of these could divide by zero, leave an Array or follow a dead place. The
 # code names the check that the case has to reach.
 NEGATIVE = {
@@ -335,6 +357,10 @@ NEGATIVE = {
     "link-next-while-alive": (linked(NODE + FOLLOW + LINK.replace(NODE, "")), PROVENANCE),
     "link-after": (linked(LINK, FOLLOW), "P14-ITERATION-ESCAPE"),
     "link-after-break": (linked(f"if (x == u8(3)) {{ {LINK} break unit; }} else {{ unit }};", FOLLOW), "P14-ITERATION-ESCAPE"),
+    "return-then-write": (leaving(EARLY.replace("RETURN ", "") + CLEAR + "u8(0)", 1), ARITHMETIC),
+    "write-then-return": (leaving(EARLY.replace("RETURN ", CLEAR) + "u8(0)", 1), ARITHMETIC),
+    "all-return-write": (leaving("if (x == u8(5)) { return x; } else { " + CLEAR + "return x; }", 1), ARITHMETIC),
+    "loop-return-write": (leaving(ROUNDS, 1), ARITHMETIC),
 }
 UNSUPPORTED = {
     "nested": (looped("", "let r = loop (j = usize(0)) { if (j < usize(2)) { continue(j + usize(1)); } "
@@ -358,6 +384,10 @@ POSITIVE = {
     "returns-nonzero": AGAIN.replace("BODY", "store(r, u8(3)); if (i == usize(1)) { return unit; } else { unit }; "
                                      "store(r, u8(4));" + NEXT) + CALL,
     "payload-ref-written": reference("store(v, u8(7));"),
+    # The element that no edge writes keeps its value.
+    **{f"leave-{name}": leaving(body, 2, 3) for name, body in LEAVING.items()},
+    **{f"leave-{name}-value": leaving(body, 1).replace("let q = u8(9) / d;", "assert(d == u8(9));")
+       for name, body in (LEAVING | {"loop": ROUNDS.replace("u8(0)); unit", "x); unit")}).items()},
 }
 
 # Older sources that were refused for the shape of their loop. The last ones

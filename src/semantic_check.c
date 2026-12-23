@@ -3143,26 +3143,6 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
                            BODY_DIAGNOSTIC_CONVERSION);
 }
 
-/* Assertions and short-circuit edges qualify the evaluated scalar package. */
-static bool path_qualifies_quantity_narrowing(Check *check, NLCheckedNodeId arg,
-                                              const NLIntegerType *source,
-                                              const NLIntegerType *target)
-{
-    const NLCheckedNodeView *operand = view(check, arg);
-    NLIntegerRange range = nl_integer_carried_range(
-        check->context->values[operand->results[0].value - 1],
-        nl_integer_type_range(source));
-    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
-        if (!nl_integer_guard_narrowing_range(&p->guard, check->artifact,
-                                              check->context, operand, &range))
-            return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
-    return nl_integer_conversion_fits(source, target, range) ||
-           nl_integer_unentered(
-               check->context->values[operand->results[0].value - 1]) ||
-           (nl_integer_guard_lexical_copy(operand) &&
-            logical_right_not_evaluated(check));
-}
-
 static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
@@ -3221,38 +3201,13 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     }
     const bool narrow_quantity =
         source_kind == NL_TYPE_USIZE && target->kind == NL_TYPE_U8;
-    const bool widen_quantity =
-        source_kind == NL_TYPE_U8 && target->kind == NL_TYPE_USIZE;
-    const bool octet_quantity = narrow_quantity || widen_quantity;
-    /* Widening uses the evaluated, independent integer package in an
-     * ordinary function, including a lexical block or loan in that body. */
-    const bool ordinary_widening =
-        widen_quantity && check->in_function_body && !check->allocated_slice;
-    /* An octet conversion in a selected scalar iteration is an ordinary
-     * value operation. Its range still has to be proved below. Descriptor
-     * selectors retain their separate current-formal contract. */
-    const bool ordinary = local_scalar_function(check) || ordinary_widening ||
-                          check->copy_grant ||
-                          (octet_quantity && ordinary_loop_entry(check->loop));
+    /* An octet conversion is an ordinary value operation. Its range still has
+     * to be proved below. Descriptor selectors retain their separate
+     * current-formal contract. */
+    const bool ordinary = local_scalar_function(check) || check->copy_grant ||
+                          ordinary_loop_entry(check->loop);
     const bool descriptor =
         !ordinary && narrow_quantity && descriptor_selector_invocation(check);
-    /* A lexical Copy uses the same checked range in a fragment, a body,
-     * or a loan. Other operands retain their local body profile. */
-    const bool guarded =
-        narrow_quantity && !ordinary && !descriptor && !check->loop &&
-        !check->allocated_slice &&
-        (nl_integer_guard_lexical_copy(view(check, arg)) ||
-         local_body_function(check)) &&
-        path_qualifies_quantity_narrowing(check, arg, source, target);
-    if (check->status != NL_CHECK_OK)
-        return 0;
-    if (octet_quantity && !ordinary && !descriptor && !guarded &&
-        !nl_guarded_byte_result_widening_source(c, check->body_function,
-                                                check->source, call)) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-UNKNOWN-CALLEE",
-             "unknown semantic callee");
-        return 0;
-    }
     if (source == target) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, call->span,
              "NUMERIC-CONVERSION-PROFILE",
@@ -9377,7 +9332,8 @@ static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
     /* The legacy H+T fields use a separate registration without an ordinary
      * Copy product layout. Keep their existing field proof requirements. */
     return parent &&
-           nl_ordinary_copy_member_type(c, c->places[parent - 1].type);
+           (nl_ordinary_copy_member_type(c, c->places[parent - 1].type) ||
+            nl_fixed_array_type(c, c->places[parent - 1].type));
 }
 
 static bool has_copy_field_update(const NLSemanticContext *entry,
@@ -10415,7 +10371,9 @@ static bool record_product_exit_fields(const Check *check,
     const NLSemanticPlaceView a = c->places[root - 1],
                               b = post->places[root - 1];
     if (!a.live || !a.independent_root || a.parent_sum ||
-        !nl_ordinary_copy_product_type(c, a.type) || !same_place_frame(a, b) ||
+        !(nl_ordinary_copy_product_type(c, a.type) ||
+          nl_fixed_array_type(c, a.type)) ||
+        !same_place_frame(a, b) ||
         nl_if_call_effect_place(check->artifact, root) ||
         !nl_ordinary_copy_package(c, a.type, a.current_value, root, 0) ||
         !nl_ordinary_copy_package(post, b.type, b.current_value, root, 0))
