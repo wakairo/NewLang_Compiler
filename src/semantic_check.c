@@ -158,6 +158,7 @@ typedef struct Check {
     size_t function_binding_floor, function_scope_floor, function_place_floor;
     size_t function_value_prefix;
     NLValueFactId function_fact_prefix;
+    size_t function_domain_floor, function_region_floor;
     NLCheckedResult
         returned;      /* compatibility summary, never exit classification */
     LoopControl *loop; /* synchronous borrowed nearest-loop context */
@@ -167,8 +168,9 @@ typedef struct Check {
     bool has_arm_floor, in_match_arm;
     const BorrowedArm *borrowed_arm; /* borrowed through this function body */
     bool allocation_some_path; /* nearest trial outcome, not ancestor success */
-    bool closure_probe; /* isolated #244 certificate integration, never CLI */
-    bool copy_grant;    /* Ordinary Copy trial, independent of success. */
+    bool closure_probe;   /* isolated #244 certificate integration, never CLI */
+    bool recursive_grant; /* a trial of a recursive target is around this */
+    bool copy_grant;      /* Ordinary Copy trial, independent of success. */
     size_t allocation_depth; /* one-link gate two; certified profile five */
     size_t allocation_sites;
     size_t *allocation_budget; /* borrowed counter, active body walk only */
@@ -3142,7 +3144,7 @@ static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
     return entry && !loop->parent && !entry->loan_in_loop &&
-           !entry->allocated_slice &&
+           !entry->recursive_grant &&
            nl_control_ordinary_loop_header(loop->header);
 }
 
@@ -3511,10 +3513,9 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         function.kind != NL_CHECKED_PTR_FROM_REF &&
         function.kind != NL_CHECKED_REPLACE &&
         function.kind != NL_CHECKED_STORE && function.kind != NL_CHECKED_SWAP &&
-        !(check->allocated_slice &&
-          (function.kind == NL_CHECKED_INITIALIZE ||
-           function.kind == NL_CHECKED_DESTROY ||
-           function.kind == NL_CHECKED_DOMAIN_FINALIZE))) {
+        function.kind != NL_CHECKED_DOMAIN_FINALIZE &&
+        !(check->allocated_slice && (function.kind == NL_CHECKED_INITIALIZE ||
+                                     function.kind == NL_CHECKED_DESTROY))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "P8-BODY-OPERATION",
              "operation is outside the bounded function body profile");
@@ -3795,10 +3796,10 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     if (equal_name(check, syntax->data.call.callee, "deallocate"))
         return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
     if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
-        if (!check->allocated_slice || syntax->data.call.argument_count != 0) {
+        if (syntax->data.call.argument_count != 0) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "ALLOCATED-SOURCE-PROFILE",
-                 "domain creation requires the allocated H source world");
+                 "lifetime_domain takes no argument");
             return 0;
         }
         NLCheckedNodeId id =
@@ -4713,7 +4714,7 @@ static bool ordinary_usize_arithmetic_entry(const Check *check)
     const LoopControl *loop = check->loop;
     /* The selected arithmetic entry excludes the separate unit and memory
      * loop profiles. An eligible expression still needs its own facts. */
-    return !loop || (ordinary_loop_entry(loop) && !check->allocated_slice);
+    return !loop || (ordinary_loop_entry(loop) && !check->recursive_grant);
 }
 
 static bool loop_range_obligation(Check *check, const NLIntegerType *type,
@@ -4843,7 +4844,7 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
     }
     /* The legacy exclusion fallback keeps its function-body scope. An
      * ordinary source fragment can already prove the interval above. */
-    if (usize && (!check->in_function_body || check->allocated_slice))
+    if (usize && (!check->in_function_body || check->recursive_grant))
         return false;
     return nl_integer_divrem_can_use_guard(type, op, status, a, b) &&
            ((b.scalar_known && b.scalar_value) ||
@@ -5214,7 +5215,7 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
     if (check->loop && check->loop->replay_body)
         return integer_binary(check, s, left, right);
     const NLIntegerGuard *guard = ordinary && check->in_function_body &&
-                                          !check->allocated_slice &&
+                                          !check->recursive_grant &&
                                           ordinary_usize_arithmetic_entry(check)
                                       ? excluding_guard(check, &b, 0)
                                       : NULL;
@@ -7186,6 +7187,8 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
     check->function_target = check->artifact->function_target;
     check->function_value_prefix = check->context->value_count;
     check->function_fact_prefix = check->context->last_value_fact;
+    check->function_domain_floor = check->context->domain_count;
+    check->function_region_floor = check->context->region_count;
     const NLSyntaxView *relay_site = NULL;
     const NLFunctionEntry *active = local_body_function(check);
     if (active && !active->count && !strcmp(active->name, "main"))
@@ -7623,6 +7626,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                             view(caller, call_id)->owner_call.entry_proved) ||
                            (function->owner_producer &&
                             view(caller, call_id)->producer.entry_proved);
+    body.recursive_grant = body.allocated_slice;
     body.artifact = malloc(sizeof(*body.artifact));
     if (body.artifact == NULL) {
         (void)host(caller, NL_CHECK_OUT_OF_MEMORY, call_span);
@@ -8054,10 +8058,11 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         body.allocation_sites == 2 && nl_transport_entry(c, body.body_function);
     /* The grant consumer needs the existing machine-proved entry seal even
      * when no product value or scalar control triggers an ordinary profile. */
-    const bool grant_result = entry_body && !body.definition &&
-                              body.function_result == unit &&
-                              nl_h_origin_has_sites(caller->artifact) &&
-                              nl_allocated_copy_body(body.artifact, c);
+    const bool grant_result =
+        entry_body && !body.definition && body.function_result == unit &&
+        (nl_h_origin_has_sites(caller->artifact)
+             ? nl_allocated_copy_body(body.artifact, c)
+             : c->domain_count > body.function_domain_floor);
     if ((predicate_result || widening_result || scalar_unit_result ||
          scalar_h_read || current_result || result_world || ordinary_control ||
          quantity_result || nominal_result || five_tail_writer ||
@@ -8439,6 +8444,24 @@ static bool same_region(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
     return true;
 }
 
+/* An arm keeps every Domain and backing of its entry and has already ended
+ * those that it made itself. */
+static bool arm_resources_closed(const NLSemanticContext *before,
+                                 const NLSemanticContext *after)
+{
+    if (before->domain_count > after->domain_count ||
+        before->region_count > after->region_count)
+        return false;
+    for (size_t i = 0; i < after->domain_count; ++i)
+        if (after->domains[i].live !=
+            (i < before->domain_count && before->domains[i].live))
+            return false;
+    for (size_t i = before->region_count; i < after->region_count; ++i)
+        if (after->regions[i].view.live)
+            return false;
+    return true;
+}
+
 static bool arm_frame_with_field(Check *check, const NLSemanticContext *before,
                                  const NLSemanticContext *after, NLPlaceId root,
                                  size_t persistent_places,
@@ -8448,12 +8471,8 @@ static bool arm_frame_with_field(Check *check, const NLSemanticContext *before,
 {
     /* Existing scopes, domains, raw backing facts cannot silently diverge.
      * New local scopes/packages remain arm-owned. */
-    if (before->domain_count != after->domain_count ||
-        before->region_count != after->region_count)
+    if (!arm_resources_closed(before, after))
         goto precision;
-    for (size_t i = 0; i < before->domain_count; ++i)
-        if (before->domains[i].live != after->domains[i].live)
-            goto precision;
     for (size_t i = 0; i < persistent_scopes; ++i)
         if (before->scopes[i].active != after->scopes[i].active)
             goto precision;
@@ -14040,77 +14059,39 @@ static NLCheckStatus allocated_closed_goal(Check *check, NLTypeId target,
     return status;
 }
 
-/* Validate every actual Return world against an ended function frame.
- * A nested trial's Return can close the prior original even when its
- * other arm continues with that original live. The ended goal stays local
- * to the exit proof and never becomes the normal continuation. */
-static bool allocated_copy_returns(Check *check, Check *branch, bool captured,
-                                   NLSourceSpan span)
+/* A Break or a Continue is compared with the frame of its loop, and the
+ * function boundary joins what the Returns leave in the places of the caller.
+ * What this function allocated or made has to have ended before a Return. */
+static bool allocated_exits(Check *branch, NLSourceSpan span)
 {
-    if (!branch->in_function_body || branch->in_source_loan || branch->loop ||
-        !nl_control_exits_only_return(branch->artifact->exits,
-                                      branch->function_target))
-        return false;
-    NLSemanticContext *closed = NULL;
-    NLCheckedNodeView certificate = {0};
-    bool raw_capture = false;
-    /* A prior trial can already have ended both its backing and lifetime.
-     * Keep that real ended prefix as the goal. Only a live captured
-     * responsibility needs the separately derived closure. */
-    bool live_capture = false;
-    for (size_t i = 0; i < check->context->region_count; ++i)
-        live_capture |= check->context->regions[i].view.live;
-    for (size_t i = 0; i < check->context->domain_count; ++i)
-        live_capture |= check->context->domains[i].live;
-    if (captured && live_capture) {
-        const NLCheckStatus status = allocated_closed_goal(
-            check, 0, span, &closed, &certificate, &raw_capture);
-        if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
-            return false;
-        if (!host(branch, status, span))
-            return false;
-    }
-    Check goal = *branch;
-    goal.context = NULL;
-    const NLCheckStatus cloned =
-        nl_sem_clone(closed ? closed : check->context, &goal.context);
-    nl_semantic_destroy(closed);
-    if (!host(branch, cloned, span))
-        return false;
-    /* Each Return left the enclosing borrowed arms before its state was
-     * captured. The goal leaves them in the same way. */
-    leave_borrowed_arms(&goal, NULL);
-    bool valid =
-        end_bindings(&goal, branch->function_binding_floor, span) &&
-        host(&goal,
-             nl_sem_function_exit(goal.context, branch->function_scope_floor,
-                                  branch->function_place_floor),
-             span);
-    const NLCheckedNodeView unit = {.type = 1};
-    /* The function's own exit join decides what the caller learns from a
-     * changed Copy place. */
-    bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    for (size_t i = 0;
-         valid && i < nl_control_exits_count(branch->artifact->exits); ++i) {
+    for (size_t i = 0; i < nl_control_exits_count(branch->artifact->exits);
+         ++i) {
         const NLControlExitView *edge =
             nl_control_exit_view(branch->artifact->exits, i);
+        if (edge->kind != NL_EXIT_RETURN)
+            continue;
         const NLSemanticContext *post =
             nl_control_state_context((NLControlState *)edge->state);
         const NLCheckedNodeView result = {.type = edge->values[0].type,
                                           .result_count = edge->count,
                                           .results = {edge->values[0]}};
-        valid = edge->count == 1 && result.type == branch->function_result &&
-                normal_match_value(post, &result) &&
-                (allocated_retained_post_matches(goal.context, post, &unit) ||
-                 ordinary_copy_arm_post(&goal, post, 0, updates)) &&
-                host(branch, nl_raw_validate(post), span);
+        if (!branch->in_function_body || branch->in_source_loan ||
+            !nl_control_target_same(edge->target, branch->function_target) ||
+            edge->count != 1 || result.type != branch->function_result ||
+            !normal_match_value(post, &result))
+            return false;
+        for (size_t j = branch->function_domain_floor; j < post->domain_count;
+             ++j)
+            if (post->domains[j].live)
+                return false;
+        for (size_t j = branch->function_region_floor; j < post->region_count;
+             ++j)
+            if (post->regions[j].view.live)
+                return false;
+        if (!host(branch, nl_raw_validate(post), span))
+            return false;
     }
-    nl_semantic_destroy(goal.context);
-    if (goal.status != NL_CHECK_OK) {
-        branch->status = goal.status;
-        branch->diagnostic = goal.diagnostic;
-    }
-    return valid;
+    return true;
 }
 
 static NLCheckedNodeId allocated_owner_choice(Check *branch,
@@ -14276,21 +14257,26 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     const bool certified = check->closure_probe ||
                            (nl_recursive_local_type(check->context, h) &&
                             check->context->types[h - 1].view.field_count == 4);
+    /* The arms of a Copy grant join by the rule of any other choice, so any
+     * number of them can be live, in a row or in a loop. */
+    const bool ordinary =
+        !certified && !nl_recursive_local_type(check->context, h);
     const size_t limit = certified ? 5 : 2;
-    if (check->loop != NULL || *check->allocation_budget >= limit ||
-        (*check->allocation_budget != 0 &&
-         ((!check->allocation_some_path) ||
-          (certified ? check->allocation_depth == 0
-                     : check->allocation_depth != 1) ||
-          !check->allocated_slice)) ||
-        check->allocation_depth >= limit ||
-        (check->allocation_depth != 0 && !check->allocated_slice) ||
-        check->artifact->captured_post != NULL ||
-        check->artifact->captured_closure != NULL) {
+    if (!ordinary &&
+        (check->loop != NULL || *check->allocation_budget >= limit ||
+         (*check->allocation_budget != 0 &&
+          ((!check->allocation_some_path) ||
+           (certified ? check->allocation_depth == 0
+                      : check->allocation_depth != 1) ||
+           !check->allocated_slice)) ||
+         check->allocation_depth >= limit ||
+         (check->allocation_depth != 0 && !check->allocated_slice) ||
+         check->artifact->captured_post != NULL ||
+         check->artifact->captured_closure != NULL)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, trial->span,
              "ALLOCATED-CARDINALITY-PROFILE",
-             "allocation requires one outer trial and at most one nested "
-             "Some-arm trial, outside loops");
+             "allocation of a self-referential target requires one outer trial "
+             "and at most one nested Some-arm trial, outside loops");
         return 0;
     }
     ++*check->allocation_budget;
@@ -14304,8 +14290,6 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
     if (!host(check, registry, trial->span))
         return 0;
     NLSemanticContext *c = check->context;
-    /* The arms of a Copy grant join by the rule of any other choice. */
-    const bool ordinary = !certified && nl_allocated_copy_type(c, h);
     const NLSyntaxView *arms[2] = {0};
     for (const NLSyntaxNode *n = syntax->data.match.arms; n != NULL;
          n = nl_syntax_next_argument(n)) {
@@ -14395,6 +14379,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         branch.artifact = NULL;
         branch.allocated_slice = check->allocated_slice || i == 1;
         branch.copy_grant = nl_allocated_copy_type(c, h);
+        branch.recursive_grant |= !branch.copy_grant;
         branch.allocation_depth = check->allocation_depth + 1;
         branch.allocation_some_path = i == 1;
         branch.in_match_arm = true;
@@ -14413,6 +14398,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         branch.artifact->destroy_context = nl_semantic_destroy;
         branch.artifact->branch_value_prefix = c->value_count;
         branch.artifact->branch_fact_prefix = c->last_value_fact;
+        if (ordinary)
+            branch.artifact->grant_parent = check->artifact;
         if (!host(&branch,
                   nl_h_custody_attach(check->artifact, branch.artifact),
                   arms[i]->span))
@@ -14452,9 +14439,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
         NLCheckedNodeView result = *view(&branch, body);
         const bool copy_return =
             ordinary && nl_control_exits_count(branch.artifact->exits) != 0;
-        if (copy_return &&
-            !allocated_copy_returns(check, &branch, check->allocated_slice,
-                                    arms[i]->span)) {
+        if (copy_return && !allocated_exits(&branch, arms[i]->span)) {
             if (branch.status == NL_CHECK_OK)
                 fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, arms[i]->span,
                      "ALLOCATED-RETURN-PRECISION",
@@ -14567,6 +14552,10 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax)
             !host(&branch,
                   nl_control_exits_union(&check->artifact->exits,
                                          branch.artifact->exits),
+                  arms[i]->span) ||
+            !host(&branch,
+                  nl_control_exits_union(&check->artifact->loop_returns,
+                                         branch.artifact->loop_returns),
                   arms[i]->span))
             goto failure;
         if (closure != NULL) {
@@ -18559,6 +18548,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     NLTypeId option = 0;
     if (owner_selector) {
         definition.allocated_slice = true;
+        definition.recursive_grant = true;
         definition.owner_choice = &choice;
         if (!host(&definition,
                   nl_allocated_registry(

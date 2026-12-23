@@ -212,7 +212,8 @@ def exercise(compiler, probe, cc, sanitizer, directory, current=""):
                 # source-issued proof and passive native coverage live in p718/native.py.
                 require(emit.returncode == 0 and emit.stdout and not emit.stderr, emit)
             else:
-                code = extras[name]['diagnostic'].split('error(', 1)[1].split(':', 1)[0]
+                # A Domain can begin outside an allocation (p2429), so the check of the two arms is reached.
+                code = 'error(semantic)[P6-AVAILABILITY-JOIN]'
                 require(emit.returncode == 3 and not emit.stdout and code.encode() in emit.stderr, emit)
     print(json.dumps(rows, sort_keys=True))
 

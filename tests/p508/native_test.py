@@ -93,7 +93,7 @@ def main():
     errors = {"wrong_condition.nl": ("semantic", "P13-IF-CONDITION"),
               "invalid_else.nl": ("semantic", "P3-WRITE-REF-REQUIRED"),
               "ref_escape.nl": ("semantic", "P8-EXIT-DEPENDENCY"),
-              "noncopy_arms.nl": ("unsupported", "ALLOCATED-SOURCE-PROFILE")}
+              "noncopy_arms.nl": ("precision", "P13-JOIN-PRECISION")}
     with tempfile.TemporaryDirectory(prefix="p508-native-") as temporary:
         folder = Path(temporary)
         for name, digest in manifest["source_sha256"].items():

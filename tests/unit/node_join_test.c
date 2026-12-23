@@ -320,7 +320,7 @@ static bool negatives(void)
     CHECK(rejected(prefix,
                    "match observed{None=>{unit},Some(q)=>{let "
                    "owner=lifetime_domain();unit}};",
-                   NL_CHECK_SEMANTIC_UNSUPPORTED, "ALLOCATED-SOURCE-PROFILE"));
+                   NL_CHECK_SEMANTIC_ERROR, "P5-SCOPE-OBLIGATION"));
     return true;
 }
 

@@ -62,29 +62,32 @@ ONE = trial("u8(9)", RELEASE + "value")
 NESTED = trial("u8(9)", f"let inner = {trial('u8(8)', RELEASE + 'value')}; {RELEASE}inner")
 LEAK = trial("u8(9)", "value")
 NORMAL, RETURN = "{ u8(3) }", "{ return u8(3); }"
-# name: selected arm, other arms, suffix after the choice
+# name: selected arm, other arms, suffix after the choice, then what happens when no trial fails, when the first
+# fails and so on: A = allocate, N = fail, F = release, ! = the assertion stops the program.
+ALONE = "A0 F0", "N0 !"
+INNER = "A0 A1 F1 F0", "N0 !", "A0 N1 F0 !"
+AGAIN = "A0 F0 A1 F1", "N0 A1 F1 !", "A0 F0 N1 !"
 CHOICES = {
-    "one": (ONE, NORMAL, ""),
-    "one-return": (ONE, RETURN, ""),
-    "bound": (f"let result = {ONE}; result", RETURN, ""),
-    "nested": (NESTED, NORMAL, ""),
-    "nested-return": (NESTED, RETURN, ""),
-    "inside-if": (f"if (value == u8(4)) {{ {ONE} }} else {{ value }}", NORMAL, ""),
-    "inside-if-return": (f"if (value == u8(4)) {{ {ONE} }} else {{ return value; }}", RETURN, ""),
+    "one": (ONE, NORMAL, "", ALONE),
+    "one-return": (ONE, RETURN, "", ALONE),
+    "bound": (f"let result = {ONE}; result", RETURN, "", ALONE),
+    "nested": (NESTED, NORMAL, "", INNER),
+    "nested-return": (NESTED, RETURN, "", INNER),
+    "inside-if": (f"if (value == u8(4)) {{ {ONE} }} else {{ value }}", NORMAL, "", ALONE),
+    "inside-if-return": (f"if (value == u8(4)) {{ {ONE} }} else {{ return value; }}", RETURN, "", ALONE),
+    "sequence": (f"let first = {ONE}; {ONE}", NORMAL, "", ("A0 F0 A1 F1", "N0 A1 F1", "A0 F0 N1 !")),
+    "three-nested": (trial("u8(9)", f"let outer = {NESTED}; {RELEASE}outer"), NORMAL, "",
+                     ("A0 A1 A2 F2 F1 F0", "N0 !", "A0 N1 F0 !", "A0 A1 N2 F1 F0 !")),
+    "both-arms": (ONE, f"{{ let value = u8(3); {ONE} }}", "", ALONE),
+    "after-choice": (ONE, NORMAL, ONE, AGAIN),
+    "after-choice-return": (ONE, RETURN, ONE, AGAIN),
 }
-OVER_LIMIT = {
-    "sequence": (f"let first = {ONE}; {ONE}", NORMAL, ""),
-    "sequence-return": (f"let first = {ONE}; {ONE}", RETURN, ""),
-    "three-nested": (trial("u8(9)", f"let outer = {NESTED}; {RELEASE}outer"), NORMAL, ""),
-    "both-arms": (ONE, f"{{ let value = u8(3); {ONE} }}", ""),
-    "after-choice": (ONE, NORMAL, ONE),
-    "after-choice-return": (ONE, RETURN, ONE),
-}
+WORDS = {"A": "allocate", "N": "fail", "F": "release"}
 FORMS = ("value-match", "borrowed-match", "borrowed-write-match", "if")
 
 
 def program(form, choice):
-    selected, other, suffix = choice
+    selected, other, suffix = choice[:3]
     if form == "if":
         head, call = "fn observe(value: u8) -> u8", "observe(u8(4))"
         body = f"if (value == u8(4)) {{ {selected} }} else {other}"
@@ -137,21 +140,16 @@ def main(compiler, host, sanitizer):
             for form in FORMS:
                 source, directory = case(f"{name}-{form}", program(form, choice))
                 SUPPORT["native"](compiler, host, sanitizer, source, directory)
-                traces[form] = [trace(source, directory, failed) for failed in range(3)]
-            expected = traces["value-match"]
-            trials = 2 if name.startswith("nested") else 1
-            allocated = "".join(f"allocate {i}\n" for i in range(trials))
-            released = "".join(f"release {i}\n" for i in reversed(range(trials)))
-            assert expected[0] == (0, (allocated + released).encode()), (name, expected)
-            assert expected[1][1] == b"fail 0\n" + STOPPED, (name, expected)
-            assert trials == 1 or expected[2][1] == b"allocate 0\nfail 1\nrelease 0\n" + STOPPED, (name, expected)
-            assert all(item == expected for item in traces.values()), (name, traces)
+                traces[form] = [trace(source, directory, failed) for failed in range(len(choice[3]))]
+            expected = []
+            for steps in choice[3]:
+                lines = [STOPPED.decode() if s == "!" else f"{WORDS[s[0]]} {s[1:]}\n" for s in steps.split()]
+                expected.append(("!" not in steps, "".join(lines).encode()))
+            got = [(status == 0, text) for status, text in traces["value-match"]]
+            assert got == expected, (name, got, expected)
+            assert all(item == traces["value-match"] for item in traces.values()), (name, traces)
             print(f"{name}: same trials and releases in every form", flush=True)
 
-        for name, choice in OVER_LIMIT.items():
-            for form in FORMS:
-                source, directory = case(f"{name}-{form}", program(form, choice))
-                SUPPORT["reject"](compiler, source, directory, "ALLOCATED-CARDINALITY-PROFILE")
         for form in FORMS:
             for name, other in (("leak", NORMAL), ("leak-return", RETURN)):
                 source, directory = case(f"{name}-{form}", program(form, (LEAK, other, "")))

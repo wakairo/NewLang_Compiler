@@ -1219,7 +1219,7 @@ static bool changed_loop_frame(const NLLoopHeader *h,
 {
     const NLSemanticContext *a = h->entry->context, *b = state->context,
                             *start = h->iteration->context;
-    if (state->origin != h->entry->origin || a->region_count || b->region_count)
+    if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     if (!nl_copy_edge_changes(a, b, h->changes, updates))
@@ -1263,7 +1263,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
      * example the ref produced by an element projection. It cannot replace
      * a header type or introduce a new captured package on the backedge. */
     if (a->type_count != b->type_count &&
-        (!copy_slots_exact_memory || !nl_copy_same_types(a, b)))
+        (!copy_slots_exact_memory || !nl_copy_same_arm_types(b, a)))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     for (size_t i = 0; i < count; ++i) {
         NLSemanticValueView x = a->values[h->slots[i] - 1],
@@ -1282,8 +1282,16 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         }
     }
-    if (!h->iteration)
-        return loop_header_frame(h, state);
+    if (!h->iteration) {
+        /* The body may have made and ended Domains and backings of its own. */
+        bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
+        status = loop_header_frame(h, state);
+        if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
+            copy_slots_exact_memory && (a->region_count || a->domain_count) &&
+            nl_copy_edge_changes(a, b, NULL, updates))
+            status = NL_CHECK_OK;
+        return status;
+    }
     for (size_t i = 0; i < count; ++i)
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
             !package_includes(h->iteration->context, o->values + i + 1, b,
