@@ -3976,8 +3976,10 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     const NLCheckedKind operation = c->functions[function_id - 1].kind;
     if (!check->lexical_octet_calls &&
         (operation == NL_CHECKED_STORE || operation == NL_CHECKED_REPLACE ||
-         operation == NL_CHECKED_SWAP || operation == NL_CHECKED_INITIALIZE ||
-         operation == NL_CHECKED_TAKE || operation == NL_CHECKED_DESTROY) &&
+         operation == NL_CHECKED_SWAP ||
+         (check->in_function_body &&
+          (operation == NL_CHECKED_INITIALIZE || operation == NL_CHECKED_TAKE ||
+           operation == NL_CHECKED_DESTROY))) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     if (operation == NL_CHECKED_SWAP && syntax->data.call.argument_count == 2 &&
