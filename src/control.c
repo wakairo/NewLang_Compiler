@@ -1287,7 +1287,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
-            copy_slots_exact_memory && (a->region_count || a->domain_count) &&
+            copy_slots_exact_memory &&
             nl_copy_edge_changes(a, b, NULL, updates))
             status = NL_CHECK_OK;
         return status;
