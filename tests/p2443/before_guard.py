@@ -29,7 +29,9 @@ def main(compiler, *arguments):
     if stat.S_ISCHR(os.fstat(1).st_mode):
         # /dev/full and the like test how newlangc itself meets a failed write.
         os.execv(compiler, [compiler, *arguments])
-    result = subprocess.run([compiler, *arguments], stdout=subprocess.PIPE)
+    # Python would undo a SIGXFSZ setting that the file-size tests rely on.
+    result = subprocess.run([compiler, *arguments], stdout=subprocess.PIPE,
+                            restore_signals=False)
     output = result.stdout
     if result.returncode == 0:
         if "--emit-c17-to" in arguments:

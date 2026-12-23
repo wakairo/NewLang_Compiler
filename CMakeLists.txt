@@ -116,9 +116,9 @@ include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
     # Older tests compare generated C with bytes reviewed before the GCC guard.
-    set(NEWLANG_BEFORE_GCC_GUARD "${CMAKE_CURRENT_BINARY_DIR}/before-gcc-guard/newlangc")
+    set(NEWLANG_BEFORE_GCC_GUARD "${CMAKE_CURRENT_BINARY_DIR}/newlangc-before-gcc-guard")
     foreach(target newlangc newlangc_p534)
-        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/before-gcc-guard/${target}"
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}-before-gcc-guard"
             CONTENT "#!/bin/sh
 exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_guard.py' '$<TARGET_FILE:${target}>' \"$@\"
 " FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ WORLD_READ)
@@ -3303,7 +3303,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:p534_semantic_gate>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596" "${NEWLANG_SANITIZER}")
     add_test(NAME c17_target_model.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_test.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "${NEWLANG_BEFORE_GCC_GUARD}_p534" "${CMAKE_C_COMPILER}"
+        "${NEWLANG_BEFORE_GCC_GUARD}" ${CMAKE_CURRENT_BINARY_DIR}/newlangc_p534-before-gcc-guard "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}"
         "$<TARGET_FILE:u8_call_checked_probe>" "$<TARGET_FILE:p521_owned_probe>"
         "$<TARGET_FILE:p534_public_probe>" "$<TARGET_FILE:p541_public_probe>"
