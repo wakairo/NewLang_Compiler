@@ -1,5 +1,7 @@
 # Track T · PR 用の候補（必須外）
 
+最新の [無作為抽出と判定の記録](ROUND2.md) では、公開された18件を育成に限って使用する。
+
 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7990414145)。
 [candidate.tsv](candidate.tsv) は構成・試験名・担当する組または回帰・理由を各1行で示す。
 [生成器](matrix.py) が直積から必要な射影を作り、担当のない組、理由のない行、一覧のずれを拒否する。
@@ -53,6 +55,22 @@ Timeout と Not Run を除く失敗46版を [history.tsv](history.tsv) の構成
 過去の故障については [Tの対照](../../docs/Compiler_CI_2453.md) と
 [Cの対照](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7988881586)
 で実際に検出した試験を維持する。症状が出ない対照は検出に数えない。
+
+## 全入力の確認と手入れ
+
+GCC で追跡中の全 `.nl` に対して CLI の通常出力を捨て、終了コードと先頭の診断コードだけを
+[期待表](corpus.tsv) と照合する。新規・削除・改名も検出する。異常終了は表に登録できない。
+これは現状からの変化を知らせるための観測で、未実装状態の維持を仕様として要求しない。
+機能追加では仕様に基づく例を有効にし、期待値が変わる入力を同じ PR で更新する。
+
+```sh
+# ファイルの追加・削除をインデックスに反映した後で実行
+python3 ci/minimum/corpus.py build-gcc/newlangc --record > /tmp/observed.tsv
+diff -u ci/minimum/corpus.tsv /tmp/observed.tsv
+```
+
+仕様上の根拠と差分を照合して該当行だけを直す。CI では自動更新しない。
+出力が成功のまま値だけが変わる場合は native 実行、公開 API や失敗時の後始末は個別試験が担う。
 
 ## 初回実験（検出試験を先に予想していたため、独立評価には使わない）
 

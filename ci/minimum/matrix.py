@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from examples import cases
+from writers import CASES
 
 HERE = Path(__file__).resolve().parent
 # strength, factor names in order, representative values per factor
@@ -124,6 +125,9 @@ def plan():
               "distinguish access from a subspan at the array endpoint")
     add("example-suite/corpus", "all tracked .nl inputs: exit and first diagnostic only",
         {"cli:tracked-inputs"})
+
+    for name, reason in CASES.items():
+        add("example-suite/" + name, reason, {"training:" + name})
 
     for cfg, name, fault in (
         ("GCC", "p1088_provenance_test.unit", "foreign-state"),

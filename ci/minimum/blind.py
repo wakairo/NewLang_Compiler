@@ -120,6 +120,9 @@ def inject(src):
         code = lines[name]
         for first, last, text in sorted(changes, reverse=True):
             code[first:last+1] = text.split("\n")
+        # Generated mixed &&/|| substitutions can otherwise fail even with CHF off.
+        if name == "main.c":
+            code.insert(0, '#pragma GCC diagnostic ignored "-Wparentheses"')
         (src / name).write_text(HEADER + "\n".join(code))
     return pool
 

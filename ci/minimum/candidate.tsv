@@ -4,6 +4,10 @@ ASan	p1738_guarded_scoped_helper_rollback.unit	fault:cleanup publish:body=helper
 GCC	custody_source.integration	custody:phase=adopt,outcome=invalid custody:phase=adopt,outcome=valid custody:phase=discharge,outcome=invalid custody:phase=discharge,outcome=valid custody:phase=extract,outcome=invalid custody:phase=extract,outcome=valid handoff:recipient=release,names=original handoff:recipient=release,names=renamed handoff:recipient=retain,names=original handoff:recipient=retain,names=renamed	both recipient decisions remain valid after renaming / reject duplicate use, invalid recovery and missing release
 GCC	diagnostics.unit	api:boundary=diagnostic,outcome=invalid api:boundary=diagnostic,outcome=valid	public API contract and rejection
 GCC	example-suite/corpus	cli:tracked-inputs	all tracked .nl inputs: exit and first diagnostic only
+GCC	example-suite/grant	training:grant	byte grant preserves value and layout and is released exactly once on success
+GCC	example-suite/named	training:named	observe named policy, prior field and its sibling across replacement
+GCC	example-suite/phase	training:phase	loop phase passed to a helper must compile with initialized arguments
+GCC	example-suite/snapshot	training:snapshot	observe both initial fields before either of two mixed updates
 GCC	example/escaping-ref	reject:cause=escaping-ref,output=absent reject:cause=escaping-ref,output=check reject:cause=escaping-ref,output=existing reject:cause=escaping-ref,output=stdout	P8-EXIT-DEPENDENCY
 GCC	example/heap-read-if	borrow:owner=heap,loan=read,join=if	CHECK / identical C17 / native O0 & O2
 GCC	example/heap-read-match	borrow:owner=heap,loan=read,join=match	CHECK / identical C17 / native O0 & O2

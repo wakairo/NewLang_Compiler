@@ -7,6 +7,7 @@ import subprocess
 from corpus import compare
 from examples import execute
 from matrix import inventory
+import writers
 
 
 def registrations(build):
@@ -61,4 +62,5 @@ if __name__ == "__main__":
     subprocess.run(cmd, check=True)
     if args.config == "GCC":
         execute(build / "newlangc", "gcc-14")
+        writers.execute(build / "newlangc", "gcc-14")
         compare(build / "newlangc", args.workers)
