@@ -735,7 +735,7 @@ tests/p1507/N-wrong-allocation.nl	3	P4-ALLOCATION-MISMATCH
 tests/p1507/N-wrong-domain.nl	3	ALLOCATED-DOMAIN-MISMATCH
 tests/p1507/N-wrong-formal.nl	3	P3-TYPE-MISMATCH
 tests/p1507/N-wrong-original.nl	3	P3-DOMAIN-MISMATCH
-tests/p1517/N-H1-leak.nl	3	ALLOCATED-CAPTURED-JOIN-PRECISION
+tests/p1517/N-H1-leak.nl	3	P6-AVAILABILITY-JOIN
 tests/p1517/N-foreign-allocation.nl	3	P193-CALL-BACKING
 tests/p1517/N-foreign-domain.nl	3	P193-CALL-DOMAIN
 tests/p1517/N-foreign-pointer.nl	3	P193-CALL-DOMAIN
@@ -2255,7 +2255,7 @@ tests/p774/supplement/negative_wrong_reloan_domain.nl	3	ALLOCATED-DOMAIN-MISMATC
 tests/p778/external_r776/negative_double_consume.nl	3	P3-USE-AFTER-CONSUME
 tests/p778/external_r776/negative_read_to_write.nl	3	P3-TYPE-MISMATCH
 tests/p778/external_r776/negative_stale_link.nl	3	P208-CALL-HEAD-VALUE
-tests/p778/external_r776/negative_two_t_nominals.nl	3	P8-SIGNATURE-PRECISION
+tests/p778/external_r776/negative_two_t_nominals.nl	3	P208-TYPE-PROFILE
 tests/p778/external_r776/negative_unknown_field.nl	3	FIELD-UNKNOWN-FIELD
 tests/p778/external_r776/negative_wrong_allocation.nl	3	P193-CALL-BACKING
 tests/p778/external_r776/positive_h_first.nl	0	-
