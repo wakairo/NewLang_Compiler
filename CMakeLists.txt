@@ -3337,7 +3337,9 @@ include(tests/p1455/CMakeLists.txt)
         p2287_multi_carry_rollback.unit p2287_multi_carry_named_output.unit
         p2297_loop_header_rollback.unit p2297_loop_candidate_chain_rollback.unit
         p2343_loan_scan_rollback.unit p2353_copy_break_rollback.unit
-        PROPERTIES TIMEOUT 180)
+        p2377_read_rollback.unit p2377_read_named_output.unit
+        p2377_write_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2377_write_rollback.unit PROPERTIES TIMEOUT 240)
     set_tests_properties(p2297_loop_second_slot_rollback.unit
         p2297_loop_second_slot_named_output.unit
         p2363_array_write_loop_rollback.unit
