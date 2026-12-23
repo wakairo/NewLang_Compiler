@@ -39,6 +39,8 @@ LOOP_CLOSURE_DIAGNOSTICS = {
 ORDINARY_INTEGER_HEADERS = {
     "typed-carry-boundary": 2,
     "multi-fixed-width-header-boundary": 0,
+    # Without a Continue the body runs once, and the facts of the entry hold.
+    "loop-weak-upper": 3,
 }
 
 def emit(raw, source, compiler):

@@ -96,7 +96,7 @@ def main(compiler, host, sanitizer):
             ("wrong-continue", "P14-CONTINUE-TYPE"),
             ("wrong-break", "P14-BREAK-TYPE"),
             ("fallthrough", "P14-BODY-FALLTHROUGH"),
-            ("live-ref-carry", "P14-LOOP-PRECISION"),
+            ("live-ref-carry", "P14-LOOP-CARRY"),
             ("wrong-guard-expand", "INTEGER-ARITHMETIC-PRECISION"),
             ("changed-expand", "INTEGER-ARITHMETIC-PRECISION"),
             ("overflow-width", "INTEGER-ARITHMETIC-PRECISION"),

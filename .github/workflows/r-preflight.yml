@@ -59,10 +59,14 @@ jobs:
           PY
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            gcc-13 g++-13 make python3 zstd \
+            gcc-14 g++-14 make python3 zstd \
             libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
           test "$(command -v cmake)" = "$cmake_before"
           test "$(cmake --version | sed -n '1s/^cmake version //p')" = "$cmake_version"
+          # Tests call "gcc": make that name mean the supported GCC 14.
+          mkdir -p "$RUNNER_TEMP/gcc-14"
+          ln -s "$(command -v gcc-14)" "$RUNNER_TEMP/gcc-14/gcc"
+          echo "$RUNNER_TEMP/gcc-14" >> "$GITHUB_PATH"
 
       - name: Restore untrusted fixed-SHA curated SDK archive cache
         uses: actions/cache/restore@3edfce9056124e459a23f683a21433670d47daca

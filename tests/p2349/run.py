@@ -241,8 +241,8 @@ def main(compiler, host, sanitizer):
             "{ loan_write(saved) { |dest| replace(dest, Option<u8>::Some(u8(39))); unit }; "
             "continue(cursor + usize(1)); }",
         )
-        negative(compiler, source("changed-captured-occurrence", updated_capture),
-                 case("changed-captured-occurrence"), "P14-ITERATION-ESCAPE")
+        positive(compiler, host, sanitizer, source("changed-captured-occurrence", updated_capture),
+                 case("changed-captured-occurrence"))
 
         for name, before, after, diagnostic in (
             ("outside-element", "End => { u8(83) }", "End => { read(element(view, usize(2))) }", "SPAN-ELEMENT-BOUNDS"),

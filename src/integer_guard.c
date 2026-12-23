@@ -353,7 +353,6 @@ typedef struct {
     const NLCheckedNodeView *upper_operand;
     GuardQuestion question;
     size_t bound;
-    bool narrowing_entry;
     bool lexical_bounds; /* ignore caller scalar values */
     bool copies_only;    /* an IF qualifies its own Copy, not a later read */
     const NLIntegerSpanBounds *span_bounds;
@@ -807,17 +806,15 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
         const size_t stop =
             nl_logical_decisive_arm(owner->source, choice->name);
         const bool enters_right = stop < 2 && arm != stop;
-        if (query->narrowing_entry &&
-            (!enters_right || !nl_integer_guard_lexical_copy(query->operand)))
-            return no_fact;
         const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
         const NLCheckedNodeView *left =
             nl_checked_node_view(owner, choice->initializer);
         NLSemanticValueView v;
         /* The RHS of a short circuit can have no execution on this edge.
-         * Its static type and scope checks still run. */
-        if (!query->lexical_bounds && enters_right && left &&
-            left->type == boolean && left->result_count == 1 &&
+         * Its static type and scope checks still run. The empty range proves
+         * nothing, so the retry with Copies alone looks past it. */
+        if (!query->lexical_bounds && !query->copies_only && enters_right &&
+            left && left->type == boolean && left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
             v.scalar_known && v.scalar_value == (stop == 0))
             return query->question == INTEGER_RANGE
@@ -1007,29 +1004,6 @@ static bool finish_range_query(PredicateMemo *memo, GuardAnswer answer,
     return true;
 }
 
-static bool integer_guard_range(
-    const NLIntegerGuard *g, const NLSemanticContext *guard_world,
-    const NLCheckedFragment *f, const NLSemanticContext *c,
-    const NLCheckedNodeView *operand, bool narrowing_entry, bool copies_only,
-    const NLIntegerSpanBounds *span_bounds, NLIntegerRange *current)
-{
-    if (!operand)
-        return true;
-    PredicateMemo memo = {0};
-    const GuardQuery query = {.fragment = f,
-                              .world = c,
-                              .operand = operand,
-                              .question = INTEGER_RANGE,
-                              .narrowing_entry = narrowing_entry,
-                              .lexical_bounds = span_bounds != NULL,
-                              .copies_only = copies_only,
-                              .span_bounds = span_bounds,
-                              .memo = &memo};
-    const GuardAnswer answer =
-        guard_answers(g->owner, guard_world, g->site, g->arm, &query, 0);
-    return finish_range_query(&memo, answer, current);
-}
-
 bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
                             const NLSemanticContext *c,
                             const NLCheckedNodeView *operand,
@@ -1045,8 +1019,20 @@ bool nl_integer_guard_span_range(
     const NLCheckedNodeView *operand, bool copies_only,
     const NLIntegerSpanBounds *span_bounds, NLIntegerRange *current)
 {
-    return integer_guard_range(g, guard_world, f, c, operand, false,
-                               copies_only, span_bounds, current);
+    if (!operand)
+        return true;
+    PredicateMemo memo = {0};
+    const GuardQuery query = {.fragment = f,
+                              .world = c,
+                              .operand = operand,
+                              .question = INTEGER_RANGE,
+                              .lexical_bounds = span_bounds != NULL,
+                              .copies_only = copies_only,
+                              .span_bounds = span_bounds,
+                              .memo = &memo};
+    const GuardAnswer answer =
+        guard_answers(g->owner, guard_world, g->site, g->arm, &query, 0);
+    return finish_range_query(&memo, answer, current);
 }
 
 bool nl_integer_guard_order(const NLIntegerGuard *g, const NLCheckedFragment *f,
@@ -1066,15 +1052,6 @@ bool nl_integer_guard_order(const NLIntegerGuard *g, const NLCheckedFragment *f,
     *found = guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
     free(memo.entries);
     return !memo.failed;
-}
-
-bool nl_integer_guard_narrowing_range(const NLIntegerGuard *g,
-                                      const NLCheckedFragment *f,
-                                      const NLSemanticContext *c,
-                                      const NLCheckedNodeView *operand,
-                                      NLIntegerRange *current)
-{
-    return integer_guard_range(g, c, f, c, operand, true, true, NULL, current);
 }
 
 bool nl_integer_guard_unentered(const NLIntegerGuard *g,

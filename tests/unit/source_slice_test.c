@@ -589,22 +589,24 @@ static bool integer_conversion_tests(void)
          "let saved=amount; {u8(saved)}}"),
         "{assert(input<=usize(255)); let saved=input; u8(saved)}",
         "{let other=usize(255); u8(other)}",
+        "{assert(input<=usize(255)); u8({input})}",
     };
     for (size_t i = 0; i < sizeof(positives) / sizeof(*positives); ++i) {
         TestChecked checked = {0};
         CHECK(test_run(context, positives[i], TEST_SOURCE, NL_CHECK_OK, NULL,
                        &checked));
-        CHECK(octet_result(checked.artifact, i != 1, 255));
+        CHECK(octet_result(checked.artifact, i != 1 && i != 3, 255));
         test_checked_destroy(&checked);
     }
     const char *negatives[] = {
         "u8(input)", /* A previous CHECK's assertion is out of scope. */
         "{let amount=usize(256); assert(amount<=usize(256)); u8(amount)}",
-        "{assert(input<=usize(255)); u8({input})}",
     };
-    for (size_t i = 0; i < sizeof(negatives) / sizeof(*negatives); ++i)
-        CHECK(test_rejected(context, negatives[i], TEST_SOURCE,
-                            NL_CHECK_SEMANTIC_ERROR, "P3-UNKNOWN-CALLEE"));
+    CHECK(test_rejected(context, negatives[0], TEST_SOURCE,
+                        NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+                        "NUMERIC-CONVERSION-PRECISION"));
+    CHECK(test_rejected(context, negatives[1], TEST_SOURCE,
+                        NL_CHECK_SEMANTIC_ERROR, "NUMERIC-CONVERSION-RANGE"));
 
     NLParser *parser = NULL;
     NLSyntaxTree *tree = NULL;

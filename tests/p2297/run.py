@@ -82,7 +82,7 @@ def slot_cases():
     yield "broken-second-slot", second.replace("usize(57), needle + usize(1)",
         "usize(57), usize(1)"), "P14-CONTINUE-RANGE", None
     yield "wrong-slot", second.replace(
-        "read - usize(2);", "read - usize(2);\n        let independent = phase - usize(1);"
+        "read - usize(2);", "read - usize(2);\n        let independent = phase - usize(22);"
         "\n        independent;"), "USIZE-SUBTRACTION-PRECISION", None
 
 

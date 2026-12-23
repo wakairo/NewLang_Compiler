@@ -4,6 +4,7 @@ The legal historical two-input-call sources now have owned/current positive
 registrations. The original runners, sources, oracles and FIRST remain intact.
 """
 import hashlib
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -50,6 +51,10 @@ cases = {
     }, ["A-updated-caller", "B-reverse-field"]),
 }
 negative, positives = cases[family]
+# Ordinary loops accept these since #2437. tests/p2437 runs them natively.
+admitted = json.loads((root.parent / "p2437/admitted.json").read_text())
+negative = {name: code for name, code in negative.items()
+            if name not in admitted.get(family, ())}
 Path(parent).mkdir(parents=True, exist_ok=True)
 work = Path(tempfile.mkdtemp(prefix="negative-", dir=parent))
 

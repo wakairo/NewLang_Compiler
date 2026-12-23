@@ -162,6 +162,11 @@ bool nl_copy_state_matches(const NLSemanticContext *, const NLCopyCallAnchor *);
 bool nl_copy_trio(const NLSemanticContext *, NLPlaceId, NLSemanticPlaceView[3]);
 bool nl_copy_plain(const NLSemanticContext *, NLValueId, NLTypeId);
 bool nl_copy_same_types(const NLSemanticContext *, const NLSemanticContext *);
+/* The outer Copy places of the entry that an edge leaves with other contents.
+ * False when it changes anything else, or a root without an allowed change. */
+bool nl_copy_edge_changes(const NLSemanticContext *entry,
+                          const NLSemanticContext *edge, const bool *allowed,
+                          bool *updates);
 bool nl_copy_same_arm_types(const NLSemanticContext *,
                             const NLSemanticContext *);
 #endif

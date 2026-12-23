@@ -10,7 +10,7 @@ target_link_options(p1253_oom PRIVATE -no-pie
     -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
 add_test(NAME p1253_source_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1253/source_native.py"
-    "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1253_owned>"
+    "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1253_owned>"
     "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1253-source-native")
 set_tests_properties(p1253_source_native.integration PROPERTIES RUN_SERIAL TRUE TIMEOUT 180)

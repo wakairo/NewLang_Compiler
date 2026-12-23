@@ -141,15 +141,15 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *,
                                             const NLValueId *, size_t,
                                             bool wide_slots, bool wide_memory,
                                             NLLoopHeader **);
-bool nl_control_array_write_loan_valid(const NLSemanticContext *,
-                                       NLReferenceFacts);
-NLCheckStatus nl_loop_header_create_array_write(const NLControlState *,
-                                                NLControlTarget *,
-                                                const NLValueId *, size_t,
-                                                NLReferenceFacts,
-                                                NLLoopHeader **);
-NLCheckStatus nl_control_array_loop_break_frame(const NLLoopHeader *,
-                                                const NLControlState *);
+/* Record the world in which every iteration starts and the outer places that
+ * may already hold what an earlier iteration left. Closure then asks whether
+ * each Continue supplies all that this world assumes. */
+NLCheckStatus nl_loop_header_open(NLLoopHeader *,
+                                  const NLSemanticContext *start,
+                                  const bool *changes);
+bool nl_loop_header_changes_place(const NLLoopHeader *);
+const NLSemanticContext *nl_loop_header_iteration(const NLLoopHeader *);
+bool nl_control_carried_package(const NLSemanticContext *, NLTypeId, NLValueId);
 void nl_loop_header_destroy(NLLoopHeader *);
 NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
                                       const NLControlState *, const NLValueId *,
@@ -192,11 +192,10 @@ typedef struct {
     size_t count;
     NLLoopLowerBound lower;
     NLLoopCopies copies;
-    NLReferenceFacts array_write;
 } NLScalarLoopView;
 
 bool nl_control_ordinary_loop_header(const NLLoopHeader *);
-bool nl_control_loop_writes_array(const NLCheckedFragment *, NLCheckedNodeId);
+bool nl_control_loop_changes_place(const NLCheckedFragment *, NLCheckedNodeId);
 bool nl_control_scalar_loop(const NLCheckedFragment *, NLCheckedNodeId,
                             NLScalarLoopView *);
 NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *);

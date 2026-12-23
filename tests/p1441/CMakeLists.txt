@@ -25,6 +25,6 @@ endforeach()
 add_test(NAME p1441_snapshot_oom.unit COMMAND p1441_probe snapshot-oom
     "${p1441_base}/P-some-read.nl")
 add_test(NAME p1441_cli_native.integration COMMAND "${Python3_EXECUTABLE}"
-    "${p1441_base}/native.py" "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}"
+    "${p1441_base}/native.py" "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}"
     "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1441-native")
 set_tests_properties(p1441_cli_native.integration PROPERTIES TIMEOUT 180)

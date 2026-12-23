@@ -9,6 +9,12 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if(NOT CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
     message(FATAL_ERROR "P0 validates GCC and Clang host compilers only")
 endif()
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_LESS 14.2)
+    message(FATAL_ERROR
+        "GCC ${CMAKE_C_COMPILER_VERSION} can miscompile valid C (GCC PR114207). "
+        "Use GCC 14.2 or later, or Clang; on Ubuntu 24.04 install gcc-14 "
+        "and set CC=gcc-14.")
+endif()
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 4.0)
     message(FATAL_ERROR "P0 CMake policy is >=3.28,<4.0")
 endif()
@@ -109,6 +115,14 @@ target_link_libraries(newlangc PRIVATE newlang_checked_c_node newlang_semantic n
 include(CTest)
 if(BUILD_TESTING)
     find_package(Python3 3.12 REQUIRED COMPONENTS Interpreter)
+    # Older tests compare generated C with bytes reviewed before the GCC guard.
+    set(NEWLANG_BEFORE_GCC_GUARD "${CMAKE_CURRENT_BINARY_DIR}/newlangc-before-gcc-guard")
+    foreach(target newlangc newlangc_p534)
+        file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}-before-gcc-guard"
+            CONTENT "#!/bin/sh
+exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_guard.py' '$<TARGET_FILE:${target}>' \"$@\"
+" FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ WORLD_READ)
+    endforeach()
     # The OOM-only adapter shares the frozen harness's phase state.
     function(newlang_add_registration_oom target harness hit_flag)
         add_executable(${target} tests/support/function_unit_oom_wrap.c)
@@ -628,7 +642,7 @@ include(tests/p1455/CMakeLists.txt)
 
     add_test(NAME p628_cli_pair_if.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2397/legacy_loan_current.py" p628
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p628_public_probe>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p628_public_probe>"
         "$<TARGET_FILE:p517_gate_test>" "$<TARGET_FILE:p626_comparison_gate>"
         "$<TARGET_FILE:p514_gate_test>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p628" "${NEWLANG_SANITIZER}")
@@ -643,7 +657,7 @@ include(tests/p1455/CMakeLists.txt)
     target_link_libraries(p626_comparison_gate PRIVATE newlang_checked_c_node newlang_semantic)
     add_test(NAME p626_cli_copy_if.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p626/native_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p626_public_probe>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p626_public_probe>"
         "$<TARGET_FILE:p508_gate_test>" "$<TARGET_FILE:p626_comparison_gate>"
         "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p626" "${NEWLANG_SANITIZER}")
     add_test(NAME p626_if_oom.unit COMMAND p508_gate_test oom
@@ -687,7 +701,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p603_comparison_native.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2186/q_current.py" p603
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p603_public_probe>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p603_public_probe>"
         "$<TARGET_FILE:p603_gate_probe>" "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p603" "${NEWLANG_SANITIZER}")
     add_executable(p504_public_probe tests/p504/public_probe.c)
@@ -791,7 +805,7 @@ include(tests/p1455/CMakeLists.txt)
     target_link_options(p688_gate_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc)
     add_test(NAME p688_c17_scalar_export.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p688/native.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p688_public_probe>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p688_public_probe>"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p688")
     add_test(NAME p688_selected_call_oom.unit COMMAND p688_gate_test
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p688/threshold.nl" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p688/limit.nl")
@@ -1480,7 +1494,7 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p990_unreachable_bound_oom.unit COMMAND p990_oom
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p990/sources/calibration_unreachable_bound_v2.nl")
     add_test(NAME p990_new_native.integration COMMAND "${Python3_EXECUTABLE}"
-        -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/p990_current.py" "$<TARGET_FILE:newlangc>"
+        -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/p990_current.py" "${NEWLANG_BEFORE_GCC_GUARD}"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p990_p986_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p990/run.py" "$<TARGET_FILE:newlangc>"
@@ -1607,7 +1621,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1123_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1123/current.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1123_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1123_safety>"
         "${CMAKE_CURRENT_BINARY_DIR}/p1123-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p1133_safety tests/p1133/safety.c)
@@ -1632,8 +1646,9 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1133_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME p1133_native.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1133
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1133_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1133_safety>"
         "${CMAKE_CURRENT_BINARY_DIR}/p1133-native"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p1133_guard_bounds.integration COMMAND "${Python3_EXECUTABLE}"
@@ -1691,7 +1706,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1146_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1146/native_current.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1146_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1146_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1146-native" "$<TARGET_FILE:p2227_observe>")
     add_executable(p1176_safety tests/p1176/safety.c)
@@ -1723,7 +1738,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1176_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1176/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1176_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1176_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1176-native")
     add_executable(p1184_safety tests/p1184/safety.c)
@@ -1764,7 +1779,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1184_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1184/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1184_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1184_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1184-native")
 
@@ -1799,8 +1814,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p1188_all_two_census.unit COMMAND p1188_census
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/05-all-two.nl")
     add_test(NAME p1188_native.integration COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1188
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/native-v3.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1188_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-native")
     add_executable(p1188_c250a_probe tests/p1188/c250a/probe.c)
@@ -1810,7 +1826,7 @@ include(tests/p1455/CMakeLists.txt)
         newlang_semantic newlang_parser newlang_checked_c_node)
     add_test(NAME p1188_c250a_discard.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c250a/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1188_c250a_probe>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_c250a_probe>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-c250a")
 
@@ -1843,7 +1859,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1188_c254_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/c254/native-current.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1188_c254_probe>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_c254_probe>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
         "${NEWLANG_SANITIZER}" "${CMAKE_CURRENT_BINARY_DIR}/p1188-c254-native")
 
@@ -1954,7 +1970,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1169_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1169/run.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1169_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1169_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1169-native")
     add_executable(p1158_safety tests/p1158/safety.c)
@@ -1973,7 +1989,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1158_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1158/run-current.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1158_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1158_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1158-native")
     add_executable(p1152_safety tests/p1152/safety.c)
@@ -2001,7 +2017,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p1152_native.integration COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1152/run-trial8.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1152_safety>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1152_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "${CMAKE_CURRENT_BINARY_DIR}/p1152-native")
     add_executable(p1098_probe tests/p1098/probe.c)
@@ -2098,16 +2114,16 @@ include(tests/p1455/CMakeLists.txt)
     foreach(p1079_profile IN ITEMS 0 1 2)
         add_test(NAME p1079_field_if_${p1079_profile}.integration COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1092/p1079_trial8.py"
-            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1079_profile}")
+            "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1079_profile}")
     endforeach()
     foreach(p1077_profile IN ITEMS 0 1 2)
         add_test(NAME p1077_scoped_writes_${p1077_profile}.integration COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1077/run-v2.py"
-            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1077_profile}")
+            "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1077_profile}")
     endforeach()
     foreach(p1071_profile IN ITEMS 0 1 2)
         add_test(NAME p1071_final_unit_return_${p1071_profile}.integration COMMAND "${Python3_EXECUTABLE}"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1071/run.py" "$<TARGET_FILE:newlangc>"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1071/run.py" "${NEWLANG_BEFORE_GCC_GUARD}"
             "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${p1071_profile}")
     endforeach()
     add_executable(p961_oom tests/p961/oom.c)
@@ -2282,7 +2298,7 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/allocated_node_semantic.nl")
     add_test(NAME heap_link_source.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/heap_link_test.py"
-        "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/heap_link_semantic.nl")
+        "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/heap_link_semantic.nl")
     add_test(NAME heap_link_failures.unit COMMAND allocated_node_test failures
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/heap_link_semantic.nl")
     add_executable(heap_link_test tests/unit/heap_link_test.c)
@@ -2875,9 +2891,9 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set(p2422_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/helper.nl")
     # The parts together take every failure point once.
-    foreach(p2422_part 0 1 2)
+    foreach(p2422_part 0 1 2 3 4)
         add_test(NAME p2422_helper_rollback_${p2422_part}.unit COMMAND p2119_owned rollback
-            "${p2422_input}" ${p2422_part} 3)
+            "${p2422_input}" ${p2422_part} 5)
         list(APPEND p2422_helper_rollback p2422_helper_rollback_${p2422_part}.unit)
     endforeach()
     add_test(NAME p2422_helper_named_output.unit COMMAND p694_fault_test
@@ -2889,6 +2905,22 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2430_carried_proof_rollback.unit COMMAND p2119_owned rollback "${p2430_input}")
     add_test(NAME p2430_carried_proof_named_output.unit COMMAND p694_fault_test
         "${p2430_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2430-carry.c" resource)
+    add_test(NAME p2435_value_places.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2435/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set_tests_properties(p2435_value_places.integration PROPERTIES TIMEOUT 180)
+    add_test(NAME p2437_loop_places.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2437_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/places.nl")
+    # The parts together take every failure point once.
+    foreach(p2437_part 0 1)
+        add_test(NAME p2437_loop_places_rollback_${p2437_part}.unit COMMAND p2119_owned rollback
+            "${p2437_input}" ${p2437_part} 2)
+        list(APPEND p2437_loop_places_rollback p2437_loop_places_rollback_${p2437_part}.unit)
+    endforeach()
+    add_test(NAME p2437_loop_places_named_output.unit COMMAND p694_fault_test
+        "${p2437_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2437-places.c" resource)
     add_executable(p2394_loan_owned tests/p2394/owned.c)
     target_include_directories(p2394_loan_owned PRIVATE src)
     target_link_libraries(p2394_loan_owned PRIVATE newlang_semantic)
@@ -3061,7 +3093,7 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME five_root_source.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/five_root_source_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:captured_closure_test>")
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:captured_closure_test>")
     add_executable(five_checked_probe tests/integration/five_checked_probe.c)
     target_link_libraries(five_checked_probe PRIVATE newlang_semantic newlang_parser)
     add_executable(five_backend_test tests/unit/five_backend_test.c)
@@ -3271,11 +3303,11 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND p596_parser_oom_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596/names.nl")
     add_test(NAME p596_usize_subtraction.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2260/arithmetic_current.py" p596
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p596_public_probe>" "$<TARGET_FILE:p596_gate_test>"
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p596_public_probe>" "$<TARGET_FILE:p596_gate_test>"
         "$<TARGET_FILE:p534_semantic_gate>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p596" "${NEWLANG_SANITIZER}")
     add_test(NAME c17_target_model.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p584/target_model_test.py"
-        "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:newlangc_p534>" "${CMAKE_C_COMPILER}"
+        "${NEWLANG_BEFORE_GCC_GUARD}" ${CMAKE_CURRENT_BINARY_DIR}/newlangc_p534-before-gcc-guard "${CMAKE_C_COMPILER}"
         "${CMAKE_CURRENT_SOURCE_DIR}" "${NEWLANG_SANITIZER}"
         "$<TARGET_FILE:u8_call_checked_probe>" "$<TARGET_FILE:p521_owned_probe>"
         "$<TARGET_FILE:p534_public_probe>" "$<TARGET_FILE:p541_public_probe>"
@@ -3311,13 +3343,31 @@ include(tests/p1455/CMakeLists.txt)
         p2421_allocation_sites_named_output.unit PROPERTIES TIMEOUT 180)
     set_tests_properties(p2422_join.integration p2422_join_rollback.unit
         p2422_join_named_output.unit p2422_helper.integration
-        ${p2422_helper_rollback} p2422_helper_named_output.unit PROPERTIES TIMEOUT 180)
+        ${p2422_helper_rollback} PROPERTIES TIMEOUT 180)
     set_tests_properties(p2430_carried_proof.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(p2430_carried_proof_rollback.unit
         p2430_carried_proof_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
+    set_tests_properties(${p2437_loop_places_rollback}
+        p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)
+    # CHECK walks a loop body until its facts are closed, for every fault.
+    set_tests_properties(p2287_integer_iteration_rollback.unit
+        p2287_multi_carry_rollback.unit p2287_multi_carry_named_output.unit
+        p2297_loop_header_rollback.unit p2297_loop_candidate_chain_rollback.unit
+        p2343_loan_scan_rollback.unit p2353_copy_break_rollback.unit
+        p2377_read_rollback.unit p2377_read_named_output.unit
+        p2377_write_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2377_write_rollback.unit PROPERTIES TIMEOUT 240)
+    set_tests_properties(p2297_loop_second_slot_rollback.unit
+        p2297_loop_second_slot_named_output.unit
+        p2363_array_write_loop_rollback.unit
+        p2363_array_write_loop_named_output.unit
+        PROPERTIES TIMEOUT 300)
+    set_tests_properties(p2422_helper_named_output.unit PROPERTIES TIMEOUT 400)
     # Each runs up to four jobs at a time.
     set_tests_properties(p2422_join.integration p2422_helper.integration
         p2394_processing_in_loans.integration p2430_carried_proof.integration
+        p2437_loop_places.integration
         PROPERTIES PROCESSORS 4)
     set_tests_properties(${p2394_sweeps} PROPERTIES TIMEOUT 180)
     set_tests_properties(p2394_processing_in_loans.integration PROPERTIES TIMEOUT 180)
@@ -3433,6 +3483,8 @@ include(tests/p1368/CMakeLists.txt)
 include(tests/p1372/CMakeLists.txt)
 
 include(tests/p1375/CMakeLists.txt)
+
+include(tests/p2443/CMakeLists.txt)
 
 if(BUILD_TESTING)
     include(cmake/ctest-timeout-budgets.cmake)

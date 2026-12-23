@@ -1,0 +1,73 @@
+{
+  "p1092": [
+    "sources/01_scalar_control",
+    "sources/07_unsupported_constant_break",
+    "sources/08_unsupported_two_changes",
+    "sources/09_reachable_continue",
+    "sources/10_two_break_edges",
+    "sources/15_return_control"
+  ],
+  "p1098": [
+    "sources/08-unsupported-literal-break"
+  ],
+  "p1123": [
+    "sources/06-equal-bits-continue",
+    "sources/07-extra-source-continue"
+  ],
+  "p1133": [
+    "sources/96-foreign-operand",
+    "sources/98-unguarded-result"
+  ],
+  "p1169": [
+    "sources/94-phase-shadow",
+    "sources/95-wrong-arm",
+    "sources/97-second-writer",
+    "sources/98-sibling-writer",
+    "sources/99-literal-carry"
+  ],
+  "p1176": [
+    "sources/91-phase-shadow",
+    "sources/92-inner-effect",
+    "sources/94-other-phase",
+    "sources/97-break-store",
+    "sources/98-second-if"
+  ],
+  "p1184": [
+    "sources/94-wrong-phase"
+  ],
+  "p1188": [
+    "c254/sources/95-shadow-quantity",
+    "sources/90-foreign-actual-literal",
+    "sources/93-actual-arithmetic"
+  ],
+  "p1193": [
+    "signature-auth/inline"
+  ],
+  "p1203": [
+    "sources/90-wrong-result-type",
+    "sources/92-insufficient-guard"
+  ],
+  "p1329": [
+    "N-two-originals"
+  ],
+  "p1347": [
+    "N-third-call"
+  ],
+  "p1351": [
+    "N-extra-wrapper",
+    "N-two-inner"
+  ],
+  "p1355": [
+    "N-extra-wrapper",
+    "N-two-inner"
+  ],
+  "p1359": [
+    "N-third-call"
+  ],
+  "p1364": [
+    "N-second-wrapper"
+  ],
+  "p965": [
+    "sources/loop"
+  ]
+}

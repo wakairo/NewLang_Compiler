@@ -34,7 +34,7 @@ add_test(NAME p1299_named_oom.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_BINARY_DIR}/p1299-named-oom")
 add_test(NAME p1299_prior_C17.unit COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1299/compatibility.py"
-    "$<TARGET_FILE:newlangc>" "${CMAKE_CURRENT_BINARY_DIR}/p1299-compatibility")
+    "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_CURRENT_BINARY_DIR}/p1299-compatibility")
 set_tests_properties(p1299_check_oom.unit p1299_emit_oom.unit
     p1299_named_oom.integration PROPERTIES RUN_SERIAL TRUE)
 cmake_language(DEFER CALL set_tests_properties

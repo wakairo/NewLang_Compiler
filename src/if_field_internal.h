@@ -40,7 +40,7 @@ typedef struct NLIfFieldProof {
     NLIfFieldTrace *first[3], *last[3];
     NLSemanticContext *pending[3];
     NLCheckedNodeId pending_node[3];
-    bool one_normal, all_return, replaying;
+    bool one_normal, all_return, replaying, untraced;
     NLIfReturnView return_view, return_issued;
     NLIfFieldArm replay;
     NLIfFieldExit exits[2];

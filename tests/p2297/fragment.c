@@ -39,11 +39,19 @@ static bool check_fragment(const char *path, bool succeeds, bool second)
         NLScalarLoopView loop;
         CHECK(nl_control_scalar_loop(artifact, root, &loop) &&
               nl_control_scalar_loop_lower(&loop) == NL_CHECK_OK &&
-              loop.count == (second ? 2 : 1) &&
-              loop.lower.slot == (second ? 1 : 0) &&
-              loop.lower.minimum == (second ? 2 : 1));
-        printf("fragment CHECK, owned slot %zu, lower %zu\n", loop.lower.slot,
-               loop.lower.minimum);
+              loop.count == (second ? 2 : 1));
+        /* The parameter carries what it needs since #2437. */
+        const NLSemanticContext *start = nl_checked_context(loop.body);
+        NLSemanticBindingView parameter;
+        NLSemanticValueView value;
+        CHECK(nl_semantic_binding_view(start, loop.parameter + (second ? 1 : 0),
+                                       &parameter) &&
+              nl_semantic_value_view(start, parameter.value, &value) &&
+              value.scalar_bounds.present &&
+              (second ? value.scalar_bounds.lower == 2
+                      : value.scalar_bounds.lower == 1 ||
+                            value.scalar_bounds.excludes_zero));
+        puts("fragment CHECK, the parameter keeps its bound");
     } else {
         CHECK(status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && !artifact &&
               diagnostic.diagnostic.code &&

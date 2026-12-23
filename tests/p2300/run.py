@@ -142,7 +142,7 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
         loop = original.split("let observed = ", 1)[1].split(";\n    assert", 1)[0]
         source.write_text(loop.replace("usize(3)", "usize(1)") + "\n")
         issued = success(raw, "fragment", fragment, "accept", source)
-        assert issued == b"fragment CHECK, owned slot 0, lower 1\n"
+        assert issued == b"fragment CHECK, the parameter keeps its bound\n"
         print(issued.decode().strip(), flush=True)
 
 

@@ -18,7 +18,11 @@ observe_native = runpy.run_path(str(data.parent / "p2177/run.py"))["native"]
 def run(cmd):
     p = subprocess.run(list(map(str, cmd)), capture_output=True)
     return p
+# Ordinary loops accept these since #2437. tests/p2437 runs them natively.
+admitted = json.loads((data.parent / 'p2437/admitted.json').read_text())['p1098']
 for name, case in oracle['cases'].items():
+    if 'sources/' + name in admitted:
+        continue
     src = data / 'sources' / (name + '.nl')
     check = run([compiler, '--check', src])
     assert check.returncode == case['check'], (name, 'CHECK', check.returncode, check.stderr)

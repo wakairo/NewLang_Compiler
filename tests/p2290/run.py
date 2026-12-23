@@ -151,7 +151,7 @@ cases["assertion-on-other-value-with-product"] = (
     product_unit + convert("n: usize, other: usize", "u8",
                            assertion.replace("(n ", "(other ") + " u8(n)",
                            "usize(256), usize(255)"),
-    "P3-UNKNOWN-CALLEE",
+    "NUMERIC-CONVERSION-PRECISION",
 )
 
 field_loan = """struct Bins { count: usize, octet: u8 }
@@ -198,13 +198,13 @@ cases["loan-short-right"] = (loan_short, 42)
 cases["loan-short-skipped"] = (loan_short.replace("amount = usize(42)", "amount = usize(256)"), 3)
 cases["loan-stale-snapshot"] = (
     loan_saved.replace("let saved = amount;", "let saved = bins@count;"),
-    "P3-UNKNOWN-CALLEE",
+    "NUMERIC-CONVERSION-RANGE",
 )
 cases["loan-unrelated-equal-value"] = (
     field_loan.replace("let saved = amount;", "let saved = usize(42);"), 42,
 )
 cases["loan-unselected-block-operand"] = (
-    field_loan.replace("u8(saved)", "u8({ saved })"), "P3-UNKNOWN-CALLEE",
+    field_loan.replace("u8(saved)", "u8({ saved })"), 42,
 )
 cases["loan-scope-escape"] = (
     field_loan.replace("        replace(target, narrowed)\n",
@@ -275,16 +275,14 @@ product_traces["loan-short-skipped"] = b"l"
 cases["product-entered-block-copy"] = (
     product_narrowing("n <= usize(255) && u8({ n }) == u8(42)", 42), 1,
 )
-for name, condition, width in (
-    ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256),
-    ("other-snapshot", "n <= usize(255) && u8(sibling) == u8(42)", 42),
-    ("opposite-edge", "n <= usize(255) || u8(n) == u8(42)", 256),
-    ("skipped-new-read", "usize(256) <= usize(255) && u8(place@width) == u8(42)", 256),
-    ("skipped-computed", "usize(256) <= usize(255) && u8(n + usize(1)) == u8(42)", 256),
+for name, condition, width, expected in (
+    ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256, "NUMERIC-CONVERSION-RANGE"),
+    ("other-snapshot", "n <= usize(255) && u8(sibling) == u8(42)", 42, "NUMERIC-CONVERSION-PRECISION"),
+    ("opposite-edge", "n <= usize(255) || u8(n) == u8(42)", 256, "NUMERIC-CONVERSION-RANGE"),
+    ("skipped-new-read", "usize(256) <= usize(255) && u8(place@width) == u8(42)", 256, 0),
+    ("skipped-computed", "usize(256) <= usize(255) && u8(n + usize(1)) == u8(42)", 256, 0),
 ):
-    cases[f"product-{name}"] = (
-        product_narrowing(condition, width), "P3-UNKNOWN-CALLEE",
-    )
+    cases[f"product-{name}"] = product_narrowing(condition, width), expected
 
 
 def replay_literal(form, argument, limit=254):

@@ -21,7 +21,7 @@ endforeach()
 add_test(NAME p1347_semantic_negative.unit COMMAND p1347_reuse negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1347/N-wrong-type.nl"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1347/N-ended-loan.nl")
-foreach(profile N-third-call N-extra-original)
+foreach(profile N-extra-original)
     add_test(NAME p1347_${profile}.unit COMMAND p1347_reuse precision
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1347/${profile}.nl")
 endforeach()

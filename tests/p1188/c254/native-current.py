@@ -143,6 +143,9 @@ static void read_original(uint8_t *p,uint8_t value){{
 
 # Finish every negative and every structural gate before the first native build.
 for name, meta in oracle['cases'].items():
+    if name == '95-shadow-quantity':
+        # An ordinary safe loop since #2437. tests/p2437 runs it natively.
+        continue
     source = here / 'sources' / (name + '.nl')
     negative = meta['class'] == 'negative-boundary'
     status = extension['target_negative_status'] if negative else 0
@@ -154,11 +157,6 @@ for name, meta in oracle['cases'].items():
     run([compiler, '--emit-c17-to', target, source], name + '-named', status)
     if negative:
         diagnostic = extension['target_negative_codes'][name]
-        if name == '95-shadow-quantity':
-            assert diagnostic == 'USIZE-ADDITION-PRECISION'
-            # CHECK reaches the exact-memory cyclic frame, where the shadow
-            # still fails the captured-state check. The v3 oracle is historical.
-            diagnostic = 'P14-LOOP-PRECISION'
         assert f'[{diagnostic}]'.encode() in checked.stderr
         assert not emitted.stdout and f'[{diagnostic}]'.encode() in emitted.stderr
         assert (target.read_bytes(), target.stat().st_ino, target.stat().st_mtime_ns) == before

@@ -87,11 +87,20 @@ for every OS, Linux distribution or toolchain.
 The following are separate records of development, tooling and CI use,
 not a universal compatibility matrix or minimum-version table.
 
+**Supported C compilers: GCC 14.2 or later, or Clang.** CI tests GCC 14 and Clang
+23.1.3. This applies to building the compiler and to compiling the C it
+generates. Older GCC stops with an error, because
+[GCC PR114207](https://gcc.gnu.org/PR114207) can silently change the result of a
+correct program at `-O2`, `-O3` or `-Os`. On Ubuntu 24.04 the default `gcc` is
+13.3; install `gcc-14` and use that name. Some tests call `gcc` directly, so put
+a directory where `gcc` links to `gcc-14` first in `PATH` before running the full
+suite.
+
 | Role / environment | Verified or reported scope | Evidence and limits |
 | --- | --- | --- |
 | **Compiler development: Debian GNU/Linux 13 x86_64**, existing Codex P environment | P reports GCC **13.3.0 (Ubuntu package)**, SDK Clang **23.1.3**, CMake/CTest **3.31.10**, Python **3.12.14**; frontend-only Debug/strict C17, O0/O2 native and targeted sanitizers. | [P1158 environment card](https://github.com/wakairo/NewLang_Compiler/issues/1158#issuecomment-6632171039), [local result](https://github.com/wakairo/NewLang_Compiler/issues/1158#issuecomment-6630010102), candidate `900533803a2690fa35083e43908123e504b26627`. P-reported, not an independent host audit. **Local LLVM smoke was not tested**; this is not a clean-bootstrap or Debian full-SDK result. |
 | **Formatter only: Debian 13.6 x86_64**, separate T environment | Authenticated curated SDK's clang-format **23.1.3**, loader/version readiness and bounded formatter-script cases. | [T1141 result](https://github.com/wakairo/NewLang_Compiler/issues/1141#issuecomment-6627522407), candidate `06d06fc72d031102632c379bc94f10cd60303d81`. No local compiler build, LLVM smoke or full CTest run. Candidate-script results are not proof of adoption on main. |
-| **CI: Ubuntu 24.04 x86_64**, GitHub Actions | FULL5: GCC13 Debug/Release, curated Clang23.1.3, ASan and UBSan; separate GCC frontend-only PARTIAL lane. | [FULL workflow](.github/workflows/compiler-ci.yml), [PARTIAL workflow](.github/workflows/compiler-frontend-ci.yml). Recorded successful main-push [FULL](https://github.com/wakairo/NewLang_Compiler/actions/runs/41812752417) / [PARTIAL](https://github.com/wakairo/NewLang_Compiler/actions/runs/41812753111) at `cdf23f6b8cf6a38caca62e135365277bdb833206`. These results belong to that SHA, not every later checkout. |
+| **CI: Ubuntu 24.04 x86_64**, GitHub Actions | FULL5: GCC 14 Debug/Release, curated Clang23.1.3, ASan and UBSan; separate GCC frontend-only PARTIAL lane. | [FULL workflow](.github/workflows/compiler-ci.yml), [PARTIAL workflow](.github/workflows/compiler-frontend-ci.yml). Recorded successful main-push [FULL](https://github.com/wakairo/NewLang_Compiler/actions/runs/41812752417) / [PARTIAL](https://github.com/wakairo/NewLang_Compiler/actions/runs/41812753111) at `cdf23f6b8cf6a38caca62e135365277bdb833206`. These results belong to that SHA, not every later checkout. |
 
 P's GCC package origin is Ubuntu, but the reported **host OS is Debian**.
 P reports that detailed tool paths/build flags are in existing local
@@ -109,12 +118,12 @@ Draft17.33's bounded two-u8 nominal fields: two separate scoped writes swap
 `port=7, mode=31` to `port=31, mode=7`, forwarding the first `replace`'s actual
 old Copy to the second write. Complete the
 [frontend-only build](#llvm-independent-frontend-build) first. The commands
-below use GCC13 as the host compiler example:
+below use GCC 14 as the host compiler example:
 
 ```sh
 ./build-frontend/newlangc --check examples/device_settings_swap.nl
 ./build-frontend/newlangc examples/device_settings_swap.nl > build-frontend/settings.c
-gcc-13 -std=c17 -Wall -Wextra -Wpedantic -Werror build-frontend/settings.c -o build-frontend/settings
+gcc-14 -std=c17 -Wall -Wextra -Wpedantic -Werror build-frontend/settings.c -o build-frontend/settings
 ./build-frontend/settings
 echo $?
 ctest --test-dir build-frontend -R '^p679_' --output-on-failure
@@ -148,29 +157,29 @@ This is **not** a heap-allocation example.
 
 The complete installation example below uses **Ubuntu 24.04 x86_64**
 (including WSL2 Ubuntu 24.04); this is an example environment, not an OS
-requirement for the frontend. It installs GCC13, make, CMake **>=3.28,
+requirement for the frontend. It installs GCC 14, make, CMake **>=3.28,
 <4.0**, and Python **>=3.12**. Skip `git clone`/`cd` when already in the
 repository root and skip package installation when the prerequisites are
 already present. On another prepared host, use the
 [frontend-only build](#llvm-independent-frontend-build), then run the same
 CHECK/emission steps and compile the generated C with your configured host
-C compiler. The commands below name `gcc-13` explicitly; no Debian package
+C compiler. The commands below name `gcc-14` explicitly; no Debian package
 installation or fresh-bootstrap procedure is implied.
 
 ```sh
 git clone https://github.com/wakairo/NewLang_Compiler.git
 cd NewLang_Compiler
 sudo apt-get update
-sudo apt-get install --no-install-recommends -y gcc-13 make cmake python3
+sudo apt-get install --no-install-recommends -y gcc-14 make cmake python3
 
-CC=gcc-13 cmake -S . -B build-frontend -DCMAKE_BUILD_TYPE=Debug \
+CC=gcc-14 cmake -S . -B build-frontend -DCMAKE_BUILD_TYPE=Debug \
   -DNEWLANG_FRONTEND_ONLY=ON
 cmake --build build-frontend --parallel 2
 
 ./build-frontend/newlangc --check tests/fixtures/node_initial_some.nl
 ./build-frontend/newlangc tests/fixtures/node_initial_some.nl \
   > build-frontend/node_initial_some.c
-gcc-13 -std=c17 -Wall -Wextra -Wpedantic -Werror \
+gcc-14 -std=c17 -Wall -Wextra -Wpedantic -Werror \
   build-frontend/node_initial_some.c -o build-frontend/node_initial_some
 ./build-frontend/node_initial_some
 echo $?
@@ -221,7 +230,7 @@ here; do not reuse ABI limits from the older 23.1.2 packages.
 This route does **not** fetch the original 1.19 GB official archive or the
 old 23.1.2 apt.llvm.org .deb packages. Use Python >=3.12, CMake >=3.28,<4.0,
 a working C/C++ host toolchain, make and zstd. The Ubuntu recipe below
-installs the tested GCC13/G++13 toolchain and signed host development
+installs the tested GCC 14/G++ 14 toolchain and signed host development
 libraries required for LLVM's static-link closure (zlib/zstd/tinfo/XML).
 The bootstrap requires **at least 3 GiB of free staging space** for a new
 SDK installation; this is not the total disk-space requirement of a build.
@@ -230,11 +239,11 @@ Run the commands from the repository root:
 ```sh
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y \
-  gcc-13 g++-13 make cmake python3 zstd \
+  gcc-14 g++-14 make cmake python3 zstd \
   libstdc++6 zlib1g-dev libzstd-dev libtinfo-dev libxml2-dev
 python3 scripts/bootstrap.py
 . .deps/activate.sh
-CC=gcc cmake -S . -B build-gcc -DCMAKE_BUILD_TYPE=Debug
+CC=gcc-14 cmake -S . -B build-gcc -DCMAKE_BUILD_TYPE=Debug
 cmake --build build-gcc --parallel 2
 ctest --test-dir build-gcc --output-on-failure
 ./build-gcc/newlangc --version
@@ -419,13 +428,13 @@ C backend and does not replace LLVM as the planned primary backend.
 Use this route to develop/build the compiler and run its existing bounded
 C17 reference tests without installing LLVM. From the repository root,
 with the [build requirements](#requirements-and-verified-environments)
-already satisfied, use a fresh build directory. The example uses `gcc`;
+already satisfied, use a fresh build directory. The example uses `gcc-14`;
 select the intended installed GNU/Clang C compiler via `CC`.
 P's Debian13 report and the Ubuntu PARTIAL CI are distinct evidence for
 their recorded configurations, not a guarantee for every Linux host:
 
 ```sh
-CC=gcc cmake -S . -B build-frontend -DCMAKE_BUILD_TYPE=Debug \
+CC=gcc-14 cmake -S . -B build-frontend -DCMAKE_BUILD_TYPE=Debug \
   -DNEWLANG_FRONTEND_ONLY=ON
 cmake --build build-frontend --parallel 2
 ctest --test-dir build-frontend --output-on-failure
@@ -483,7 +492,7 @@ fn main()->unit{
 }
 NEWLANG
 ./build-gcc/newlangc first-call.nl > first-call.c
-gcc -std=c17 -Wall -Wextra -Wpedantic -Werror first-call.c -o first-call
+gcc-14 -std=c17 -Wall -Wextra -Wpedantic -Werror first-call.c -o first-call
 ./first-call
 echo $?
 ctest --test-dir build-gcc -R '^nested_u8_checked_c\.integration$' --output-on-failure

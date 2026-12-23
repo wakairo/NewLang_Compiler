@@ -1,3 +1,4 @@
+#include "checked_c_target.h"
 #include "copy_body_internal.h"
 #include "division_usize_internal.h"
 #include "pure_u8_internal.h"
@@ -783,17 +784,17 @@ static NLCheckStatus literal_divisor_c17(const NLDivisionUsizePlan *main,
         main->byte_second_update_call, &program);
     if (status != NL_CHECK_OK)
         return status;
-    DivisionText text = {.capacity = program.nodes * 512 + 2048};
+    DivisionText text = {.capacity = program.nodes * 512 + 2304};
     text.bytes = malloc(text.capacity);
     if (!text.bytes)
         return NL_CHECK_OUT_OF_MEMORY;
-    bool emitted =
-        division_text_append(&text,
-                             "/* NewLang source-owned quantity %s C17. */\n"
-                             "#include <stddef.h>\n#include <stdint.h>\n"
-                             "_Static_assert(SIZE_MAX == UINTMAX_C(%zu), "
-                             "\"NewLang usize target mismatch\");\n\n",
-                             profile, SIZE_MAX);
+    bool emitted = division_text_append(
+        &text,
+        NL_C17_GCC_VERSION_GUARD "/* NewLang source-owned quantity %s C17. */\n"
+                                 "#include <stddef.h>\n#include <stdint.h>\n"
+                                 "_Static_assert(SIZE_MAX == UINTMAX_C(%zu), "
+                                 "\"NewLang usize target mismatch\");\n\n",
+        profile, SIZE_MAX);
     for (size_t i = 0; emitted && i < program.count; ++i)
         emitted = division_emit_helper(&text, &program.definitions[i]);
     if (emitted && main->byte_selector)

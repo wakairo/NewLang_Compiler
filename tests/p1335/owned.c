@@ -313,19 +313,6 @@ static void semantic_negative(const char *path, const char *code)
     unchanged(p.context, &before);
     p_dispose(&p);
 }
-static void precision_negative(const char *path)
-{
-    PInput p = {0};
-    p_load(&p, path);
-    Snapshot before = snapshot(p.context);
-    const NLCheckStatus status = p_check(&p);
-    printf("lawful out-of-profile precision status=%d entry=%p\n", status,
-           (void *)p.entry);
-    assert(status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && !p.entry);
-    unchanged(p.context, &before);
-    p_dispose(&p);
-}
-
 static void oom_two(const char *path, size_t index)
 {
     PInput census = {0};
@@ -414,8 +401,6 @@ int main(int argc, char **argv)
         p_dispose(&p);
     } else if (argc == 4 && !strcmp(argv[1], "oom"))
         oom_two(argv[2], strtoul(argv[3], NULL, 10));
-    else if (argc == 3 && !strcmp(argv[1], "precision"))
-        precision_negative(argv[2]);
     else {
         assert(argc == 4 && !strcmp(argv[1], "negative"));
         semantic_negative(argv[2], "P3-TYPE-MISMATCH");

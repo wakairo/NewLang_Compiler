@@ -12,7 +12,7 @@ add_test(NAME p1455_domain_rollback.unit COMMAND p1455_probe negative "${p1455_b
 foreach(point 1 2 3 4)
     add_test(NAME p1455_oom_${point}.unit COMMAND p1455_probe oom${point} "${p1455_base}/A-enabled.nl")
 endforeach()
-add_test(NAME p1455_cli_native.integration COMMAND "${Python3_EXECUTABLE}" "${p1455_base}/native.py" "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1455-native")
+add_test(NAME p1455_cli_native.integration COMMAND "${Python3_EXECUTABLE}" "${p1455_base}/native.py" "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1455-native")
 set_tests_properties(p1455_cli_native.integration PROPERTIES TIMEOUT 180)
 
 # C996's noncoincident fragment-ID witness; original source/tests stay intact.
@@ -23,5 +23,5 @@ set(p1455_c996 "${p1455_base}/c996")
 add_test(NAME p1455_c996_noncoincident.unit COMMAND p1455_c996_fragments C3 "${p1455_c996}/D-noncoincident-prefix.nl" unused)
 add_test(NAME p1455_c996_fragment_negative.unit COMMAND p1455_c996_fragments negative "${p1455_c996}/D-noncoincident-prefix.nl" "${p1455_base}/B-disabled-alias.nl")
 add_test(NAME p1455_c996_emit.unit COMMAND p1455_probe emit "${p1455_c996}/D-noncoincident-prefix.nl")
-add_test(NAME p1455_c996_native.integration COMMAND "${Python3_EXECUTABLE}" "${p1455_c996}/native.py" "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1455-c996-native")
+add_test(NAME p1455_c996_native.integration COMMAND "${Python3_EXECUTABLE}" "${p1455_c996}/native.py" "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/p1455-c996-native")
 set_tests_properties(p1455_c996_native.integration PROPERTIES TIMEOUT 180)

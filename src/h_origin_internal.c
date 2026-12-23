@@ -1409,6 +1409,35 @@ void nl_h_origin_release_fragment(NLCheckedFragment *f)
     f->h_origin = NULL;
 }
 
+NLHCustodyMark nl_h_custody_mark(const NLCheckedFragment *parent)
+{
+    const struct NLHOriginOwner *o = parent->h_origin;
+    return o ? (NLHCustodyMark){o->count, o->invocation != NULL, o->closed,
+                                o->aborted}
+             : (NLHCustodyMark){0};
+}
+
+void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
+                          const NLHCustodyMark *mark)
+{
+    if (!child)
+        return;
+    nl_checked_destroy(child);
+    struct NLHOriginOwner *o = parent->h_origin;
+    if (!o)
+        return;
+    if (o->invocation && !mark->invocation) {
+        nl_body_release(o->plan);
+        o->invocation = NULL;
+        o->plan = NULL;
+        o->source = NULL;
+        o->call = 0;
+    }
+    o->count = mark->sites;
+    o->closed = mark->closed;
+    o->aborted = mark->aborted;
+}
+
 NLCheckStatus nl_h_unchecked_prepare(NLCheckedFragment *f)
 {
     CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
