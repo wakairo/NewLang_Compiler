@@ -118,6 +118,12 @@ typedef struct {
     bool ordinary_only, shaped;
 } LoopRoutes;
 
+typedef struct {
+    const NLSyntaxView *match;
+    NLSourceSpan name;
+    NLCheckedNodeId trial;
+} BoundAllocation;
+
 typedef struct Check {
     LoopRoutes *loop_routes; /* borrowed through one checked unit */
     NLCheckedFragment *origin_root, *origin_invocation;
@@ -186,9 +192,8 @@ typedef struct Check {
     bool allocated_slice;  /* owned Some world, never a runtime success claim */
     NLTypeId relay_header; /* signature resolution, never a value issuer */
     const NLSyntaxView *allocation_body, *current_block, *simple_initializer;
-    const NLSyntaxNode *bound_trial, *bound_trial_last;
-    const NLSyntaxView *bound_trial_match;
-    const NLSyntaxView **relay_site; /* synchronous source-unit selection */
+    BoundAllocation *bound_allocation; /* borrowed from the lexical block */
+    const NLSyntaxView **relay_site;   /* synchronous source-unit selection */
     NLSymbolId allocation_bundle;
     NLCheckedNodeId block_previous;
     size_t relay_hops;
@@ -7131,50 +7136,125 @@ static bool unchecked_demand(Check *check, const NLSyntaxNode *node,
     return false;
 }
 
-/* Whole-value moves do not evaluate another operation. A chain from a
- * trial binding to a consuming match can share the existing trial and fork.
- * Each moved binding keeps its own consumed lexical identity. */
-static const NLSyntaxView *bound_allocation_match(Check *check,
-                                                  const NLSyntaxNode *item,
-                                                  const NLSyntaxNode *tail,
-                                                  const NLSyntaxNode **last)
+static const NLSyntaxView *allocation_consumer(Check *check,
+                                               const NLSyntaxView *expression,
+                                               NLSourceSpan name)
 {
-    const NLSyntaxView *binding = nl_syntax_node_view(item);
-    if (binding->kind != NL_SYNTAX_BINDING ||
-        nl_syntax_node_view(binding->data.binding.initializer)->kind !=
-            NL_SYNTAX_ALLOCATED_TRY)
-        return NULL;
-    NLSourceSpan name = binding->data.binding.name;
-    const NLSyntaxNode *move = nl_syntax_next_argument(item);
-    const NLSyntaxView *next = nl_syntax_node_view(move);
-    *last = item;
-    while (next && next->kind == NL_SYNTAX_BINDING) {
-        const NLSyntaxView *input =
-            nl_syntax_node_view(next->data.binding.initializer);
-        if (input->kind != NL_SYNTAX_EXPR_NAME ||
-            !same_source_name(check, name, input->data.name))
-            break;
-        name = next->data.binding.name;
-        *last = move;
-        move = nl_syntax_next_argument(move);
-        next = nl_syntax_node_view(move);
-    }
-    const NLSyntaxView *match = NULL;
-    if (!next)
-        match = nl_syntax_node_view(tail);
-    else if (next->kind == NL_SYNTAX_STATEMENT ||
-             next->kind == NL_SYNTAX_RETURN)
-        match = nl_syntax_node_view(next->data.statement.expression);
-    else if (next->kind == NL_SYNTAX_BINDING)
-        match = nl_syntax_node_view(next->data.binding.initializer);
-    if (!match || match->kind != NL_SYNTAX_MATCH)
+    if (!expression || expression->kind != NL_SYNTAX_MATCH)
         return NULL;
     const NLSyntaxView *input =
-        nl_syntax_node_view(match->data.match.scrutinee);
+        nl_syntax_node_view(expression->data.match.scrutinee);
     return input->kind == NL_SYNTAX_EXPR_NAME &&
                    same_source_name(check, name, input->data.name)
-               ? match
+               ? expression
                : NULL;
+}
+
+static const NLSyntaxView *bound_allocation_match(Check *check,
+                                                  const NLSyntaxNode *item,
+                                                  const NLSyntaxNode *tail)
+{
+    NLSourceSpan name = nl_syntax_node_view(item)->data.binding.name;
+    for (const NLSyntaxNode *next = nl_syntax_next_argument(item); next;
+         next = nl_syntax_next_argument(next)) {
+        const NLSyntaxView *v = nl_syntax_node_view(next);
+        const NLSyntaxView *expression = NULL;
+        if (v->kind == NL_SYNTAX_BINDING) {
+            expression = nl_syntax_node_view(v->data.binding.initializer);
+            if (expression->kind == NL_SYNTAX_EXPR_NAME &&
+                same_source_name(check, name, expression->data.name))
+                name = v->data.binding.name;
+        } else if (v->kind == NL_SYNTAX_STATEMENT ||
+                   v->kind == NL_SYNTAX_RETURN) {
+            expression = nl_syntax_node_view(v->data.statement.expression);
+        }
+        const NLSyntaxView *match =
+            allocation_consumer(check, expression, name);
+        if (match)
+            return match;
+        if (v->kind == NL_SYNTAX_RETURN || v->kind == NL_SYNTAX_BREAK ||
+            v->kind == NL_SYNTAX_CONTINUE)
+            return NULL;
+    }
+    return allocation_consumer(check, nl_syntax_node_view(tail), name);
+}
+
+static NLTypeId allocation_option(Check *check, NLTypeId target,
+                                  NLSourceSpan span)
+{
+    NLTypeId option;
+    const NLCheckStatus status =
+        nl_allocated_registry(check->context, target, &option);
+    if (status == NL_CHECK_SEMANTIC_UNSUPPORTED) {
+        fail(check, status, span, "ALLOCATED-TARGET-PROFILE",
+             "allocation requires a complete supported target layout");
+        return 0;
+    }
+    return host(check, status, span) ? option : 0;
+}
+
+static NLCheckedNodeId allocation_trial(Check *check, NLSourceSpan span,
+                                        NLTypeId target, NLTypeId option,
+                                        NLSymbolId binding)
+{
+    const NLSemanticTypeView t = check->context->types[target - 1].view;
+    return add(check, (NLCheckedNodeView){.kind = NL_CHECKED_TRY_ALLOCATE_ONE,
+                                          .span = span,
+                                          .type = option,
+                                          .symbol = binding,
+                                          .allocation_trial = true,
+                                          .allocation_target = target,
+                                          .allocation_size = t.size,
+                                          .allocation_alignment = t.alignment});
+}
+
+/* A whole move forwards the recorded outcome. The ordinary allocation match
+ * owns the conditional grant, so these names expose no live payload. */
+static bool bind_trial_name(Check *check, NLTypeId option, NLSourceSpan span)
+{
+    char *name = source_name_copy(check, span);
+    if (!name)
+        return false;
+    const bool bound = fresh_name(check, name, span) &&
+                       host(check,
+                            nl_sem_bind_consumed(check->context, name, option,
+                                                 check->binding_floor),
+                            span);
+    free(name);
+    return bound;
+}
+
+static NLCheckedNodeId start_bound_allocation(Check *check,
+                                              BoundAllocation *pending,
+                                              const NLSyntaxView *binding)
+{
+    const NLSyntaxView *trial =
+        nl_syntax_node_view(binding->data.binding.initializer);
+    const NLTypeId type = check_type(check, trial->data.call.type);
+    if (!type)
+        return 0;
+    if (check->closure_probe || nl_recursive_local_type(check->context, type)) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, trial->span,
+             "ALLOCATED-OUTCOME-PRECISION",
+             "bound allocation outcome requires an ordinary grant");
+        return 0;
+    }
+    const NLTypeId option = allocation_option(check, type, trial->span);
+    if (!option || !bind_trial_name(check, option, binding->data.binding.name))
+        return 0;
+    pending->name = binding->data.binding.name;
+    pending->trial = allocation_trial(check, trial->span, type, option,
+                                      check->context->binding_count);
+    if (!pending->trial)
+        return 0;
+    if (!check->allocation_budget)
+        check->allocation_budget = &check->allocation_sites;
+    ++*check->allocation_budget;
+    check->bound_allocation = pending;
+    return add(check, (NLCheckedNodeView){.kind = NL_CHECKED_STATEMENT,
+                                          .span = binding->span,
+                                          .type = 1,
+                                          .initializer = pending->trial});
 }
 
 static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
@@ -7186,6 +7266,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
     IntegerGuardPath *const saved_integer_guard = check->integer_guard_path;
     const NLSyntaxView *const saved_item = check->integer_guard_item;
     NLIntegerGuard *const saved_normal = check->normal_integer_guard;
+    BoundAllocation *const enclosing_allocation = check->bound_allocation;
+    BoundAllocation pending = {0};
     check->current_block = syntax;
     check->block_previous = 0;
     check->integer_guard_item = NULL;
@@ -7203,16 +7285,25 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
     for (const NLSyntaxNode *item = syntax->data.block.items; item != NULL;
          item = nl_syntax_next_argument(item)) {
         const NLSyntaxView *v = nl_syntax_node_view(item);
-        const NLSyntaxNode *last;
-        const NLSyntaxView *bound =
-            bound_allocation_match(check, item, syntax->data.block.tail, &last);
-        if (bound && check->in_function_body) {
-            check->bound_trial = item;
-            check->bound_trial_last = last;
-            check->bound_trial_match = bound;
-            item = last;
+        const NLSyntaxView *init =
+            v->kind == NL_SYNTAX_BINDING
+                ? nl_syntax_node_view(v->data.binding.initializer)
+                : NULL;
+        if (init && check->bound_allocation == &pending &&
+            init->kind == NL_SYNTAX_EXPR_NAME &&
+            same_source_name(check, pending.name, init->data.name)) {
+            if (!bind_trial_name(check, view(check, pending.trial)->type,
+                                 v->data.binding.name))
+                goto cleanup;
+            pending.name = v->data.binding.name;
             continue;
         }
+        const bool starts_trial = check->in_function_body &&
+                                  !check->bound_allocation && init &&
+                                  init->kind == NL_SYNTAX_ALLOCATED_TRY;
+        if (starts_trial)
+            pending.match =
+                bound_allocation_match(check, item, syntax->data.block.tail);
         if (check->in_function_body && v->kind != NL_SYNTAX_BINDING &&
             v->kind != NL_SYNTAX_AGGREGATE_BINDING &&
             v->kind != NL_SYNTAX_MULTI_BINDING &&
@@ -7240,8 +7331,13 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                 ? nl_syntax_node_view(v->data.statement.expression)
                 : NULL;
         check->normal_integer_guard = &guard;
+        const size_t exits = nl_control_exits_count(check->artifact->exits);
+        const size_t loop_returns =
+            nl_control_exits_count(check->artifact->loop_returns);
         const NLCheckedNodeId child =
-            v->kind == NL_SYNTAX_CONTINUE || v->kind == NL_SYNTAX_BREAK
+            starts_trial && pending.match
+                ? start_bound_allocation(check, &pending, v)
+            : v->kind == NL_SYNTAX_CONTINUE || v->kind == NL_SYNTAX_BREAK
                 ? source_control(check, v)
             : v->kind == NL_SYNTAX_RETURN    ? source_return(check, v)
             : v->kind == NL_SYNTAX_STATEMENT ? source_statement(check, v)
@@ -7251,6 +7347,17 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         check->normal_integer_guard = NULL;
         if (child == 0)
             goto cleanup;
+        if (check->bound_allocation &&
+            (check->terminated ||
+             exits != nl_control_exits_count(check->artifact->exits) ||
+             loop_returns !=
+                 nl_control_exits_count(check->artifact->loop_returns))) {
+            fail(
+                check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, v->span,
+                "ALLOCATED-LIVE-OUTCOME",
+                "consume the held allocation outcome before leaving its block");
+            goto cleanup;
+        }
         if (previous == 0)
             view(check, id)->first_item = child;
         else
@@ -7322,8 +7429,11 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         view(check, id)->returned = check->returned;
     }
 cleanup:
-    check->bound_trial = check->bound_trial_last = NULL;
-    check->bound_trial_match = NULL;
+    if (check->status == NL_CHECK_OK && check->bound_allocation == &pending)
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "ALLOCATED-LIVE-OUTCOME",
+             "consume the held allocation outcome before leaving its block");
+    check->bound_allocation = enclosing_allocation;
     while (check->integer_guard_path != saved_integer_guard) {
         IntegerGuardPath *path = check->integer_guard_path;
         check->integer_guard_path = path->outer;
@@ -14518,17 +14628,18 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
 static bool join_arm_results(Check *, NLCheckedNodeId, NLValueId, NLSourceSpan);
 
 static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
-                                       const NLSyntaxNode *binding,
-                                       const NLSyntaxNode *last)
+                                       NLCheckedNodeId bound)
 {
-    const NLSyntaxView *trial = nl_syntax_node_view(
-        binding ? nl_syntax_node_view(binding)->data.binding.initializer
-                : syntax->data.match.scrutinee);
+    const NLSyntaxView *trial =
+        bound ? NULL : nl_syntax_node_view(syntax->data.match.scrutinee);
+    const NLCheckedNodeView *held = bound ? view(check, bound) : NULL;
+    const NLSourceSpan trial_span = bound ? held->span : trial->span;
+    const NLTypeId h = bound ? held->allocation_target
+                             : check_type(check, trial->data.call.type);
+    if (!h)
+        return 0;
     if (check->allocation_budget == NULL)
         check->allocation_budget = &check->allocation_sites;
-    NLTypeId h = check_type(check, trial->data.call.type), option = 0;
-    if (h == 0)
-        return 0;
     const bool certified = check->closure_probe ||
                            (nl_recursive_local_type(check->context, h) &&
                             check->context->types[h - 1].view.field_count == 4);
@@ -14536,12 +14647,6 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
      * number of them can be live, in a row or in a loop. */
     const bool ordinary =
         !certified && !nl_recursive_local_type(check->context, h);
-    if (binding && !ordinary) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, trial->span,
-             "ALLOCATED-OUTCOME-PRECISION",
-             "bound allocation outcome requires an ordinary grant");
-        return 0;
-    }
     const size_t limit = certified ? 5 : 2;
     if (!ordinary &&
         (check->loop != NULL || *check->allocation_budget >= limit ||
@@ -14554,38 +14659,19 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
          (check->allocation_depth != 0 && !check->allocated_slice) ||
          check->artifact->captured_post != NULL ||
          check->artifact->captured_closure != NULL)) {
-        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, trial->span,
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, trial_span,
              "ALLOCATED-CARDINALITY-PROFILE",
              "allocation of a self-referential target requires one outer trial "
              "and at most one nested Some-arm trial, outside loops");
         return 0;
     }
-    ++*check->allocation_budget;
-
-    NLCheckStatus registry = nl_allocated_registry(check->context, h, &option);
-    if (registry == NL_CHECK_SEMANTIC_UNSUPPORTED) {
-        fail(check, registry, trial->span, "ALLOCATED-TARGET-PROFILE",
-             "allocation requires a complete supported target layout");
-        return 0;
-    }
-    if (!host(check, registry, trial->span))
+    if (!bound)
+        ++*check->allocation_budget;
+    const NLTypeId option =
+        bound ? held->type : allocation_option(check, h, trial_span);
+    if (!option)
         return 0;
     NLSemanticContext *c = check->context;
-    for (const NLSyntaxNode *moved = binding; moved;) {
-        const NLSourceSpan span = nl_syntax_node_view(moved)->data.binding.name;
-        char *name = source_name_copy(check, span);
-        if (!name)
-            return 0;
-        const bool bound =
-            fresh_name(check, name, span) &&
-            host(check,
-                 nl_sem_bind_consumed(c, name, option, check->binding_floor),
-                 span);
-        free(name);
-        if (!bound)
-            return 0;
-        moved = moved == last ? NULL : nl_syntax_next_argument(moved);
-    }
     const NLSyntaxView *arms[2] = {0};
     for (const NLSyntaxNode *n = syntax->data.match.arms; n != NULL;
          n = nl_syntax_next_argument(n)) {
@@ -14609,15 +14695,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
              "both allocation outcomes must be checked");
         return 0;
     }
-    NLCheckedNodeId init =
-        add(check, (NLCheckedNodeView){
-                       .kind = NL_CHECKED_TRY_ALLOCATE_ONE,
-                       .span = trial->span,
-                       .type = option,
-                       .allocation_trial = true,
-                       .allocation_target = h,
-                       .allocation_size = c->types[h - 1].view.size,
-                       .allocation_alignment = c->types[h - 1].view.alignment});
+    const NLCheckedNodeId init =
+        bound ? bound : allocation_trial(check, trial_span, h, option, 0);
     if (init == 0)
         return 0;
     NLCheckedNodeId id = add(
@@ -14642,7 +14721,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
     bool raw_capture = false;
     if (certified) {
         if (!closure_status(check, nl_captured_closure_create(c, &closure),
-                            trial->span))
+                            trial_span))
             return 0;
         check->artifact->captured_closure = closure;
         check->artifact->destroy_captured_closure = nl_captured_closure_destroy;
@@ -14654,14 +14733,14 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
         }
     } else if (check->allocated_slice && !ordinary) {
         const NLCheckStatus s = allocated_closed_goal(
-            check, h, trial->span, &closed_prefix, &certificate, &raw_capture);
+            check, h, trial_span, &closed_prefix, &certificate, &raw_capture);
         if (s != NL_CHECK_OK) {
             if (s == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
-                fail(check, s, trial->span, "ALLOCATED-CAPTURE-PRECISION",
+                fail(check, s, trial_span, "ALLOCATED-CAPTURE-PRECISION",
                      "nested trial requires one dependency-free live captured "
                      "head with exact allocation/domain owners");
             else
-                (void)host(check, s, trial->span);
+                (void)host(check, s, trial_span);
             return 0;
         }
     }
@@ -14708,7 +14787,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
             goto failure;
         if (closure != NULL)
             closure->branches[i].entry_origin = closure->branches[i].entry;
-        NLCheckedNodeView grant = {.span = trial->span};
+        NLCheckedNodeView grant = {.span = trial_span};
         branch.status = nl_allocated_grant(branch.context, option, h, i == 1,
                                            &grant, &branch.diagnostic);
         if (branch.status != NL_CHECK_OK)
@@ -15210,16 +15289,14 @@ static bool assume_link_target(Check *arm, NLSymbolId binder, NLPlaceId *target,
 
 static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
 {
-    if (syntax == check->bound_trial_match) {
-        const NLSyntaxNode *binding = check->bound_trial;
-        const NLSyntaxNode *last = check->bound_trial_last;
-        check->bound_trial = check->bound_trial_last = NULL;
-        check->bound_trial_match = NULL;
-        return allocated_match(check, syntax, binding, last);
+    if (check->bound_allocation && syntax == check->bound_allocation->match) {
+        const NLCheckedNodeId trial = check->bound_allocation->trial;
+        check->bound_allocation = NULL;
+        return allocated_match(check, syntax, trial);
     }
     if (nl_syntax_node_view(syntax->data.match.scrutinee)->kind ==
         NL_SYNTAX_ALLOCATED_TRY)
-        return allocated_match(check, syntax, NULL, NULL);
+        return allocated_match(check, syntax, 0);
     const bool capture_read_match = captured_nodes(check);
     if (capture_read_match &&
         !host(check,

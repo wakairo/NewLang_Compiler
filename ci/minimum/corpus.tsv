@@ -1855,6 +1855,7 @@ tests/p2447/helper.nl	0	-
 tests/p2455/ends.nl	0	-
 tests/p2468/borrowed.nl	0	-
 tests/p2468/domain.nl	0	-
+tests/p2468/ordered.nl	0	-
 tests/p2468/ticket.nl	0	-
 tests/p2468/trial.nl	0	-
 tests/p466/none.nl	0	-

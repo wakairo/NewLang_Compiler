@@ -807,8 +807,8 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *c, const char *name,
     return bind_scope(c, name, type, value, floor, out);
 }
 
-/* A trial immediately consumed by MATCH has a lexical binding, but the
- * selected arm owns its package. No live package exists at this place. */
+/* A held trial has a lexical name, but only the consuming MATCH can expose
+ * its package. The selected arm owns the payload. */
 NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *c, const char *name,
                                    NLTypeId type, size_t floor)
 {
