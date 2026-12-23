@@ -11,9 +11,11 @@
 
 [選択規則](../.github/ctest-shards/scope.py) は、次のどれか一つでも該当すれば PR でも全件を実行する。
 
-- [対応表](../.github/ctest-shards/rollback.tsv) の26入力、p1673_probe のソース（tests/p1673/ の C・ヘッダー）、CMake 登録（各 CMakeLists.txt、.cmake、cmake/）、.github/ の変更。
+- [対応表](../.github/ctest-shards/rollback.tsv) の26入力、p1673_probe のソース（tests/p1673/ の C・ヘッダー）、tests/p1738/CMakeLists.txt、.github/ の変更。
 - PR のイベントに ci-full ラベルがある。必要なら PR 更新前に付ける。ラベルを付けるだけでは再実行しない。
 - 差分が空、取得・解釈不能、またはチェックアウトした merge の親がイベントの base・head と一致しない。第一親からの差分はリネームの両端を含める。
+
+[訂正](https://github.com/wakairo/NewLang_Compiler/pull/2454#issuecomment-7989703979)に従い、root や他の CMakeLists.txt、cmake/ の変更だけでは全件にしない。通常 PR でも26件の登録名と実コマンドを照合し、一致しなければ失敗する。
 
 手動再検証には同じ ref で compiler-ci と compiler-frontend-ci を両方起動する。補助の検証はこの2範囲に影響しない。既存の早期 ASan・UBSan は着手判断にのみ使う。毎週日曜 04:23 UTC とリリース前の手動検査では p2429 の forms と random に対し各要求を単独で失敗させる場合と以後も失敗させる場合を全番号で照合する。
 
@@ -130,7 +132,7 @@ p2437 は [P の確認](https://github.com/wakairo/NewLang_Compiler/pull/2454#is
 
 必須名は GCC、GCC Release、Clang、ASan Heavy、ASan Light A、ASan Light B、UBSan、Production CHECK + C17/native reference (NO LLVM; PARTIAL)。ruleset は変更しない。ASan の3つの名前は同一の4分割、UBSan と Production はそれぞれ2分割の全子 job に依存する。どの集約も always() で動く。子の非成功、結果欠落、異なる割当ては失敗。CTest 登録から依存・fixture・lock をまとめ、直列実行を維持する。seconds.tsv は #2452 の個別秒から求めた分割の重み。空欄には未計測時の既定値を使う。対象一覧は常に現在の登録から作る。
 
-#2449 は Full の証拠、全子の成功、同じ登録一覧の各位置がちょうど1回実行されたことも要求する。情報欠落は継承不可。判定のみで main は必ず Full。main の Full が落ちたら直すか戻すまで次のマージを止め、サイクル完了に main の Full 成功を要する。選択漏れや重大な見逃しは scope.py の choose を常時 Full に戻して全 PR を更新・再実行し、C に報告する。分割自体を戻すときは実行範囲を全件に固定してから戻し、旧必須名の実行を確認する。
+PR の結果は継承せず、main は毎回全件を実行する。#2449 の継承判定は終了し、時間と実行環境の記録は続ける。main の Full が落ちたら直すか戻すまで次のマージを止め、サイクル完了に main の Full 成功を要する。選択漏れや重大な見逃しは scope.py の choose を常時 Full に戻して全 PR を更新・再実行し、C に報告する。分割自体を戻すときは実行範囲を全件に固定してから戻し、旧必須名の実行を確認する。
 
 ## 計測と分割数の判断
 

@@ -56,6 +56,7 @@ class Shards(unittest.TestCase):
             with patch.dict(os.environ, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=str(path)):
                 for parents, diff, expected in (
                     (b"base head", b"docs/a.md\0", "PR"),
+                    (b"base head", b"src/semantic_check.c\0CMakeLists.txt\0tests/new/check.c\0", "PR"),
                     (b"base head", b"src/semantic_check.c\0docs/a.md\0", "PR"),
                     (b"base head", b"src/semantic_check.c\0.github/deleted\0", "Full"),
                     (b"base head", b"", "Full"),
@@ -76,7 +77,8 @@ class Shards(unittest.TestCase):
         for event in ("push", "workflow_dispatch", "unknown"):
             with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
                 self.assertEqual(scope.choose(), "Full")
-        for path in ("src/semantic_check.c", "tests/p2437/run.py", "README.md", "tests/p1738/source/new.nl"):
+        for path in ("CMakeLists.txt", "tests/new/CMakeLists.txt", "cmake/ctest-timeout-budgets.cmake",
+                     "tests/a.cmake", "src/semantic_check.c", "tests/p2437/run.py", "README.md", "tests/p1738/source/new.nl"):
             self.assertEqual(scope.classify([path]), "PR")
         tests = {"new.unit": (["probe"], {})}
         mapping = run.rollback_map()
@@ -88,12 +90,13 @@ class Shards(unittest.TestCase):
             tests[name] = (["p1673_probe", row["mode"], str(run.ROOT / source), "unused"], {})
         self.assertEqual(len(sources), 26)
         for path in (*sources, ".github/ctest-shards/run.py", ".github/workflows/compiler-ci.yml",
-                     "tests/p1673/probe.c", "tests/p1673/receipt_mutation.c", "CMakeLists.txt",
-                     "tests/p1738/CMakeLists.txt", "cmake/ctest-timeout-budgets.cmake", "tests/a.cmake"):
+                     "tests/p1673/probe.c", "tests/p1673/receipt_mutation.c",
+                     "tests/p1738/CMakeLists.txt"):
             self.assertEqual(scope.classify(["src/semantic_check.c", path]), "Full", path)
         self.assertEqual(scope.classify([]), "Full")
         self.assertEqual(run.scoped_tests(tests, "Full"), tests)
-        selected = run.scoped_tests(tests, "PR")
+        scope_name = scope.classify(["src/semantic_check.c", "CMakeLists.txt", "tests/new/check.c"])
+        selected = run.scoped_tests(tests, scope_name)
         representatives = {row["representative"] for row in mapping.values()}
         self.assertEqual(len(representatives), 8)
         self.assertEqual(selected.keys(), representatives | {"new.unit"})

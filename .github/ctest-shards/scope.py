@@ -12,8 +12,8 @@ def classify(paths):
         return "Full"
     inputs = {"tests/p1738/source/" + row["source"] for row in rollback_map().values()}
     for path in paths:
-        if (not path or path in inputs or path.startswith((".github/", "cmake/"))
-                or Path(path).name == "CMakeLists.txt" or path.endswith(".cmake")
+        if (not path or path in inputs or path.startswith(".github/")
+                or path == "tests/p1738/CMakeLists.txt"
                 or (path.startswith("tests/p1673/") and path.endswith((".c", ".h")))):
             return "Full"
     return "PR"
