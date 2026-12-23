@@ -3,7 +3,6 @@
 Diagnostics only: nothing here decides whether a job passes.
   record.py environment JOB
   record.py durations JOB BUILD_DIR LIMIT_MINUTES STARTED_EPOCH
-Each command prints one line that inherit.py reads back from the job log.
 """
 
 from hashlib import sha256
@@ -51,13 +50,11 @@ def environment(job):
         "job": job,
         "commit": output("git", "rev-parse", "HEAD"),
         "tree": output("git", "rev-parse", "HEAD^{tree}"),
-        # Compared between the pull request and main.
-        "same": {
+        "runner": {
             "image": os.environ.get("ImageOS"),
             "image_version": os.environ.get("ImageVersion"),
             "machine": platform.machine(),
             "cpus": os.cpu_count(),
-            "packages_sha256": digest(output("dpkg-query", "-W", "-f=${binary:Package}=${Version}\n")),
             **{f"version:{tool}": version for tool, version in versions.items()},
         },
         # Explains speed. Hosted runners differ here from job to job.
@@ -99,7 +96,6 @@ def durations(job, build, limit_minutes, started, now):
         "pending_cases": re.findall(r"^PENDING (.+)$", raw, re.M),
         "scope": os.environ.get("NEWLANG_TEST_SCOPE"),
         "test_seconds": round(sum(seconds for seconds, _ in tests.values()), 2),
-        "coverage": "".join("1" if name in tests else "0" for name in sorted(limits)),
         "registered": len(limits),
         "registered_sha256": digest("\n".join(sorted(limits))),
         "executed": len(tests),

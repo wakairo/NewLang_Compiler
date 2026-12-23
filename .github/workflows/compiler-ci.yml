@@ -159,6 +159,14 @@ jobs:
           if test -r /sys/fs/cgroup/memory.peak; then echo "T753 memory_peak_bytes=$(cat /sys/fs/cgroup/memory.peak)"; fi
           exit "$ctest_status"
 
+      - name: Check GCC examples and compare all tracked .nl files once per compiler
+        if: env.JOB_NAME == 'GCC' || env.LANE == 'a1'
+        run: |
+          . .deps/activate.sh
+          config=GCC
+          if test "$LANE" = a1; then config=ASan; fi
+          python3 ci/minimum/run.py "$config" build --extras-only
+
       - name: Report time against limits (diagnostic)
         if: ${{ always() }}
         continue-on-error: true

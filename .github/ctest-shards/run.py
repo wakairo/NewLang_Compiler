@@ -15,6 +15,7 @@ from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+sys.path.append(str(ROOT / "ci/minimum"))
 LANES = {"ASan": ("a1", "a2", "a3", "a4"), "UBSan": ("u1", "u2"), "Production": ("f1", "f2")}
 CAPACITY = {"ASan": 3, "UBSan": 3, "Production": 4, "all": 4}
 START = re.compile(r"^\s*Start\s+(\d+):[ \t]*(.*)$", re.MULTILINE)
@@ -116,37 +117,13 @@ def plan(tests, family, seconds):
     return shards
 
 
-def rollback_map():
-    with (HERE / "rollback.tsv").open(encoding="utf-8") as stream:
-        rows = list(csv.DictReader(stream, delimiter="\t"))
-    mapping = {row["test"]: row for row in rows}
-    require(len(mapping) == len(rows) == 26 and len({row["representative"] for row in rows}) == 8,
-            "expected exactly 26 distinct rollback tests and eight representatives")
-    for name, row in mapping.items():
-        rep = mapping.get(row["representative"])
-        require(name.endswith("_rollback.unit") and rep and rep["test"] == rep["representative"] and
-                rep["mode"] == row["mode"], f"missing representative in the same probe mode: {name}")
-    return mapping
-
-
-def scoped_tests(tests, scope):
+def scoped_tests(tests, scope, config):
     if scope == "Full":
         return tests
-    mapping = rollback_map()
     require(scope == "PR", "unknown scope")
-    omit = set()
-    for name, row in mapping.items():
-        require(name in tests, f"review obsolete rollback mapping: {name}")
-        command, props = tests[name]
-        expected = [row["mode"], str(ROOT / "tests/p1738/source" / row["source"]), "unused"]
-        require(Path(command[0]).name == "p1673_probe" and command[1:] == expected,
-                f"review changed rollback invocation: {name}")
-        if name != row["representative"]:
-            require(not any(k.startswith("FIXTURES_") for k in props), f"rollback fixture: {name}")
-            omit.add(name)
-    for name, (_, props) in tests.items():
-        require(not omit.intersection(props.get("DEPENDS", [])), f"dependency excluded: {name}")
-    return {name: test for name, test in tests.items() if name not in omit}
+    from selection import candidate
+    selected = candidate(tests, config)
+    return {name: test for name, test in tests.items() if name in selected}
 
 
 def selection_args(tests, selected):
@@ -197,7 +174,8 @@ def main(shard, workers, build, evidence):
     ctest = ["ctest", "--test-dir", str(build)]
     tests = inventory(ctest, evidence / "inventory.json")
     scope = os.environ.get("NEWLANG_TEST_SCOPE", "Full")
-    target = scoped_tests(tests, scope)
+    config = os.getenv("JOB_NAME") if shard == "all" else family
+    target = scoped_tests(tests, scope, config)
     shards = {"all": set(target)} if shard == "all" else plan(target, family, measured_seconds(family))
     print(f"{scope}: {len(target)} of {len(tests)} registered tests", flush=True)
     selected = shards[shard]

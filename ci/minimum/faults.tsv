@@ -1,0 +1,32 @@
+id	class	file	line	before	after	first_full	first_candidate
+0	status	semantic.c	1190	NL_CHECK_RESOURCE_LIMIT	NL_CHECK_SEMANTIC_ERROR	semantic_failure.unit	-
+1	reject	source.c	157	span.start_byte <= span.end_byte	span.start_byte < span.end_byte	source.unit	source.unit
+2	oom	source.c	60	NL_SOURCE_OUT_OF_MEMORY	NL_SOURCE_IO_ERROR	source.unit	source.unit
+3	wrong-value	lexer.c	103	digit(bytes[end])	false	lexer.unit	lexer.unit
+4	reject	lexer.c	82	byte == '\r'	false	lexer.unit	lexer.unit
+5	misaccept	lexer.c	85	lexer->line_comments	true	lexer.unit	lexer.unit
+6	wrong-value	lexer.c	122	start	end	lexer.unit	lexer.unit
+7	diagnostic	diagnostic.c	14	"%s:%zu:%zu-%zu:%zu: "	"%s:%zu:%zu:%zu:%zu: "	diagnostics.unit	diagnostics.unit
+8	diagnostic	diagnostic.c	37	"warning"	"error"	diagnostics.unit	diagnostics.unit
+9	reject	parser.c	1348	word(parser, "false")	false	p13_bool.unit	example/local-read-if
+10	reject	parser.c	1362	word(parser, "loan_write")	false	p2316_integer_ref_helpers.integration	example/local-write-if
+11	reject	parser.c	1327	word(parser, "match")	false	p2410_match_exits.integration	example/local-read-match
+12	reject	parser.c	864	word(parser, "continue")	false	p2331_integer_loops_and_ranges.integration	example/strict-up-break
+13	misaccept	semantic.c	266	is_copy && !discardable	false	semantic_type.unit	semantic_type.unit
+14	misaccept	semantic.c	667	!exclusive	true	semantic_type.unit	semantic_type.unit
+15	obligation	semantic.c	668	kind != NL_TYPE_SLOT	true	semantic_type.unit	semantic_type.unit
+16	wrong-value	semantic.c	670	 access	NL_ACCESS_READ	semantic_type.unit	semantic_type.unit
+17	obligation	semantic_check.c	823	NL_CONSUMED	NL_AVAILABLE	semantic_value_use.unit	semantic_value_use.unit
+18	wrong-value	semantic_check.c	1011	NL_VALUE_REBORROWED	NL_VALUE_CONSUMED	semantic_value_use.unit	semantic_value_use.unit
+19	reject	semantic_check.c	885	actual.access == NL_ACCESS_WRITE	false	semantic_value_use.unit	semantic_value_use.unit
+20	diagnostic	semantic_check.c	615	"P3-STALE-POINTER"	"P3-DEAD-SCOPE"	semantic_transition.unit	example/stale-pointer
+21	diagnostic	semantic_check.c	727	"P3-REF-CONFLICT"	"P3-UNKNOWN-ALIAS"	semantic_loan.unit	semantic_loan.unit
+22	reject	ordinary_integer_internal.h	104	digit > limit % 10	digit >= limit % 10	p2331_integer_loops_and_ranges.integration	example/u-8-add
+23	wrong-value	ordinary_integer_internal.h	108	UINT64_C(0) - magnitude	magnitude	p2331_integer_loops_and_ranges.integration	example/i-8-sub
+24	wrong-value	ordinary_integer_internal.h	141	(NLIntegerOp)i	i == NL_INTEGER_LT ? NL_INTEGER_GT : (NLIntegerOp)i	p2331_integer_loops_and_ranges.integration	example/strict-up-break
+25	reject	ordinary_integer_internal.h	187	a.upper < b.upper	a.upper > b.upper	p2331_integer_loops_and_ranges.integration	example/strict-up-break
+26	diagnostic	semantic_check.c	4920	"INTEGER-ARITHMETIC-PRECISION"	"INTEGER-ARITHMETIC-RANGE"	p2331_integer_loops_and_ranges.integration	example/weak-up-break
+27	wrong-value	c17_copy_call_internal.h	3437	nl_integer_operators[op]	op == NL_INTEGER_ADD && !signed_type ? "-" : nl_integer_operators[op]	p2331_integer_loops_and_ranges.integration	example/u-8-add
+28	wrong-value	main.c	6383	"    return 0;\n}\n"	"    return 1;\n}\n"	p2331_integer_loops_and_ranges.integration	example/local-read-if
+29	status	main.c	6403	3	4	p2331_integer_loops_and_ranges.integration	example/wrong-break
+30	reject	main.c	7215	"--emit-c17-to"	"--emit-c17"	p2331_integer_loops_and_ranges.integration	example/local-write-match

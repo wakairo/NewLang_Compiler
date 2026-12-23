@@ -1,0 +1,99 @@
+config	test	coverage	reason
+ASan	example-suite/corpus	cli:tracked-inputs	all tracked .nl inputs: exit and first diagnostic only
+ASan	p1123_01-stutter-less_oom.unit	fault:CLI-memory head:784a29a845858ba88f6cc7789ec0117ac7e120e3 head:ab1a1879068a69101a65a72af6caa0da5ab58c59	historical failure / previous fault replay
+ASan	p1738_guarded_scoped_helper_rollback.unit	fault:cleanup publish:body=helper,failure=absent publish:body=helper,failure=check publish:body=helper,failure=existing	helper OOM: preserve output and detect cleanup leak / previous fault replay
+GCC	custody_source.integration	custody:phase=adopt,outcome=invalid custody:phase=adopt,outcome=valid custody:phase=discharge,outcome=invalid custody:phase=discharge,outcome=valid custody:phase=extract,outcome=invalid custody:phase=extract,outcome=valid handoff:recipient=release,names=original handoff:recipient=release,names=renamed handoff:recipient=retain,names=original handoff:recipient=retain,names=renamed	both recipient decisions remain valid after renaming / reject duplicate use, invalid recovery and missing release
+GCC	diagnostics.unit	api:boundary=diagnostic,outcome=invalid api:boundary=diagnostic,outcome=valid	public API contract and rejection
+GCC	example-suite/corpus	cli:tracked-inputs	all tracked .nl inputs: exit and first diagnostic only
+GCC	example-suite/grant	training:grant	byte grant preserves value and layout and is released exactly once on success
+GCC	example-suite/named	training:named	observe named policy, prior field and its sibling across replacement
+GCC	example-suite/phase	training:phase	loop phase passed to a helper must compile with initialized arguments
+GCC	example-suite/snapshot	training:snapshot	observe both initial fields before either of two mixed updates
+GCC	example-suite/wide-grant	training:wide-grant	emit usize grant literals above 32 bits as strict C17 and observe the final value
+GCC	example/escaping-ref	reject:cause=escaping-ref,output=absent reject:cause=escaping-ref,output=check reject:cause=escaping-ref,output=existing reject:cause=escaping-ref,output=stdout	P8-EXIT-DEPENDENCY
+GCC	example/heap-read-if	borrow:owner=heap,loan=read,join=if	CHECK / identical C17 / native O0 & O2
+GCC	example/heap-read-match	borrow:owner=heap,loan=read,join=match	CHECK / identical C17 / native O0 & O2
+GCC	example/heap-write-if	borrow:owner=heap,loan=write,join=if	CHECK / identical C17 / native O0 & O2
+GCC	example/heap-write-match	borrow:owner=heap,loan=write,join=match	CHECK / identical C17 / native O0 & O2
+GCC	example/i-64-add	edge:bits=64,op=add edge:sign=i,bits=64 edge:sign=i,op=add	CHECK / identical C17 / native O0 & O2
+GCC	example/i-8-sub	edge:bits=8,op=sub edge:sign=i,bits=8 edge:sign=i,op=sub	CHECK / identical C17 / native O0 & O2
+GCC	example/live-ref-carry	reject:cause=live-ref-carry,output=absent reject:cause=live-ref-carry,output=check reject:cause=live-ref-carry,output=existing reject:cause=live-ref-carry,output=stdout	P14-LOOP-CARRY
+GCC	example/local-read-if	borrow:owner=local,loan=read,join=if	CHECK / identical C17 / native O0 & O2
+GCC	example/local-read-match	borrow:owner=local,loan=read,join=match	CHECK / identical C17 / native O0 & O2
+GCC	example/local-write-if	borrow:owner=local,loan=write,join=if	CHECK / identical C17 / native O0 & O2
+GCC	example/local-write-match	borrow:owner=local,loan=write,join=match	CHECK / identical C17 / native O0 & O2
+GCC	example/stale-pointer	reject:cause=stale-pointer,output=absent reject:cause=stale-pointer,output=check reject:cause=stale-pointer,output=existing reject:cause=stale-pointer,output=stdout	P3-STALE-POINTER
+GCC	example/strict-down-break	loop:proof=strict,update=down,exit=break	CHECK / identical C17 / native O0 & O2
+GCC	example/strict-down-return	loop:proof=strict,update=down,exit=return	CHECK / identical C17 / native O0 & O2
+GCC	example/strict-up-break	loop:proof=strict,update=up,exit=break	CHECK / identical C17 / native O0 & O2
+GCC	example/strict-up-return	loop:proof=strict,update=up,exit=return	CHECK / identical C17 / native O0 & O2
+GCC	example/u-64-sub	edge:bits=64,op=sub edge:sign=u,bits=64 edge:sign=u,op=sub	CHECK / identical C17 / native O0 & O2
+GCC	example/u-8-add	edge:bits=8,op=add edge:sign=u,bits=8 edge:sign=u,op=add	CHECK / identical C17 / native O0 & O2
+GCC	example/weak-down-break	loop:proof=weak,update=down,exit=break	INTEGER-ARITHMETIC-PRECISION
+GCC	example/weak-down-return	loop:proof=weak,update=down,exit=return	INTEGER-ARITHMETIC-PRECISION
+GCC	example/weak-up-break	loop:proof=weak,update=up,exit=break	INTEGER-ARITHMETIC-PRECISION
+GCC	example/weak-up-return	loop:proof=weak,update=up,exit=return	INTEGER-ARITHMETIC-PRECISION
+GCC	example/wrong-break	reject:cause=wrong-break,output=absent reject:cause=wrong-break,output=check reject:cause=wrong-break,output=existing reject:cause=wrong-break,output=stdout	P14-BREAK-TYPE
+GCC	example/wrong-continue	reject:cause=wrong-continue,output=absent reject:cause=wrong-continue,output=check reject:cause=wrong-continue,output=existing reject:cause=wrong-continue,output=stdout	P14-CONTINUE-TYPE
+GCC	example/wrong-mode	reject:cause=wrong-mode,output=absent reject:cause=wrong-mode,output=check reject:cause=wrong-mode,output=existing reject:cause=wrong-mode,output=stdout	P3-TYPE-MISMATCH
+GCC	example/wrong-type	reject:cause=wrong-type,output=absent reject:cause=wrong-type,output=check reject:cause=wrong-type,output=existing reject:cause=wrong-type,output=stdout	P3-TYPE-MISMATCH
+GCC	lexer.unit	api:boundary=lexer,outcome=invalid api:boundary=lexer,outcome=valid	public API contract and rejection
+GCC	p1088_break_add_oom.unit	fault:clobber	previous fault replay
+GCC	p1088_provenance_test.unit	fault:foreign-state	previous fault replay
+GCC	p1117_native.integration	head:114bc8cbf20c3f69cb7baa8ab3e03847f5544ef7 head:12981ed14b3c2dc8f30a93b56bce998d816bd36e head:525d687ff8d402896afb12b5c603798c8bb53039 head:889f4689efb7575fb04aeb8ad2435b0cfafe01ce	historical failure
+GCC	p1146_native.integration	head:5915e51a57512a31d4cbb3f2697e4938e10445ce	historical failure
+GCC	p1217_source.unit	head:033139e3d0d4bd4adfce193742ceece93f36e7ee head:b2cb6d8456d9a918fd23acf5d8ee71f478be5b09	historical failure
+GCC	p1227_c283_source_native.integration	fault:different-tail	previous fault replay
+GCC	p1272_named_oom.integration	fault:nested-cause	previous fault replay
+GCC	p1335_native.integration	displaced:field=first,call=first displaced:field=first,call=second displaced:field=second,call=first displaced:field=second,call=second	observe replaced field and sibling across two calls for either field order
+GCC	p1387_native.integration	capture-native:allocation=complete,observation=changes capture-native:allocation=complete,observation=releases capture-native:allocation=failed,observation=changes capture-native:allocation=failed,observation=releases	compare checked capture identities, writes and releases with native observations
+GCC	p1387_owned_nine.unit	capture:changes=nine,observation=closed-loans capture:changes=nine,observation=originals	captured originals survive nested matches and all leaf loan scopes close
+GCC	p1387_owned_six.unit	capture:changes=six,observation=closed-loans capture:changes=six,observation=originals	captured originals survive nested matches and all leaf loan scopes close
+GCC	p13_bool.unit	head:64c6c071eaecac9833606ff5c180d032f23134cd head:92379902186e6641581f20eed3da749b3645e77b	historical failure
+GCC	p1549_negative.unit	head:1fcd25f70bb0ad9c473d7fafb78bc48e3f49ef4a	historical failure
+GCC	p1643_receipt-failures.unit	C-round2:12	receipt allocation failure
+GCC	p1654_custody_rollback.unit	C-round2:43	custody transfer allocation failure
+GCC	p1699_guarded_product_native.integration	fault:empty-interval	previous fault replay
+GCC	p1773_sequential_writer_rollback.unit	publish:body=sequential,failure=absent publish:body=sequential,failure=check publish:body=sequential,failure=existing	sequential writer OOM: preserve previous/absent output
+GCC	p1878_address_data.integration	coordinate:operation=comparison,outcome=invalid coordinate:operation=comparison,outcome=valid coordinate:operation=offset,outcome=invalid coordinate:operation=offset,outcome=valid coordinate:operation=residue,outcome=invalid coordinate:operation=residue,outcome=valid	address coordinates preserve units and arithmetic bounds
+GCC	p1975_named_computed_writer.integration	head:7ecf9c61cb9149f9506f8e2e7527fc5890a884ba head:a0067090e1c6d4054edca5cc0eaef20a58a4263f	historical failure
+GCC	p1984_callee_field_copy.integration	C-round2:31	field copy emission
+GCC	p2029_post_write_octet.integration	C-round2:38	read after write
+GCC	p2119_nominal_rollback.unit	rollback:object=copy,failure=check rollback:object=copy,failure=registration	restore context and retry
+GCC	p2167_copy_product_join.integration	copy-join:shape=product,observation=original copy-join:shape=product,observation=selected	native value selected at join and retained Copy value
+GCC	p2175_ordinary_if_edges_owned.unit	head:b72ceebe6e92f85e48e6891804369fb3d3441809	historical failure
+GCC	p2316_pointer_storage_lifetime.integration	fault:expired-place	previous fault replay
+GCC	p2327_copy_sum_transport.integration	copy-join:shape=sum,observation=original copy-join:shape=sum,observation=selected payload:arm=cached,observation=installed payload:arm=cached,observation=old payload:arm=empty,observation=installed payload:arm=empty,observation=old payload:arm=ready,observation=installed payload:arm=ready,observation=old	native value selected at join and retained Copy value / old tag and payload survive subsequent whole replacement
+GCC	p2338_fixed_array_spans.integration	bounds:projection=element,outcome=invalid bounds:projection=element,outcome=valid bounds:projection=subspan,outcome=invalid bounds:projection=subspan,outcome=valid	distinguish access from a subspan at the array endpoint
+GCC	p2391_two_resources_rollback.unit	rollback:object=resource,failure=check rollback:object=resource,failure=registration	restore context and retry
+GCC	p2399_integer_divrem_result_ranges.integration	divrem:operation=divide,narrowing=proved divrem:operation=divide,narrowing=unproved divrem:operation=remainder,narrowing=proved divrem:operation=remainder,narrowing=unproved	narrow only within proved quotient and remainder bounds
+GCC	p2430_carried_proof.integration	carry:state=proof,outcome=invalid carry:state=proof,outcome=valid	preserve or invalidate facts at back edge
+GCC	p2437_loop_places.integration	carry:state=place,outcome=invalid carry:state=place,outcome=valid	preserve or invalidate facts at back edge
+GCC	p514_composition_native.integration	head:42aefeed502a5b9e7d80ffea0a8e8abd7f80aa48	historical failure
+GCC	p534_array_native.integration	head:0d8485459181663e03bb14da46009ec50ff56457	historical failure
+GCC	p5_parser.unit	head:122f265a850cf883894675358c8f54670b0faa28	historical failure
+GCC	p603_comparison_parser.unit	head:7371aa48a2b210870590932f685a7350501d8b5f	historical failure
+GCC	p605_arithmetic_comparison.integration	head:23da29855878debe47c5e6b756c18e00b22cfd81 head:3c4c4a54cfde047b96a339f4dec52bd6596dc601 head:98a76a12645fd949b6924a3beea6388a69635dc8 head:b9e56ca91f357a0f5621ef04c51a9ad94d1ac3bd head:f83a8938e1fca9b169a8f76627424155beb1d2fe head:fe7fa127eedef0850a030a92db4cb80214474edc	historical failure
+GCC	p990_new_native.integration	head:1b7eebe093235c73bd424c3fe047bcbc2dba856a	historical failure
+GCC	parser_limits.unit	C-round2:32	parser size boundary
+GCC	semantic_domain.unit	api:boundary=domain,outcome=invalid api:boundary=domain,outcome=valid	public API contract and rejection
+GCC	semantic_failure.unit	training:parameter-limit	parameter limit + 1 must return RESOURCE_LIMIT without mutation
+GCC	semantic_loan.unit	api:boundary=loan,outcome=invalid api:boundary=loan,outcome=valid	public API contract and rejection
+GCC	semantic_transition.unit	api:boundary=transition,outcome=invalid api:boundary=transition,outcome=valid	public API contract and rejection
+GCC	semantic_type.unit	api:boundary=type,outcome=invalid api:boundary=type,outcome=valid	public API contract and rejection
+GCC	semantic_value_use.unit	api:boundary=value,outcome=invalid api:boundary=value,outcome=valid	public API contract and rejection
+GCC	source.unit	api:boundary=source,outcome=invalid api:boundary=source,outcome=valid	public API contract and rejection
+GCC	two_heap_source.integration	head:baba8fb6fa9ac4cd09fa370b88bb2541c6e08453 head:bd454bafa374c92e0f20519581bd6577f3cf5f40 head:e7072b9606cc987a4c920acc074e416772e22b94	historical failure
+GCC	u8_call_checked_c.integration	head:0f3e847abcce898b8adccccba5591fcad358e141 head:98d85428927fbf800b2db94ed5b74a3486598e27 head:ca746cda3b203de573dfd945e6d57eb39068e408	historical failure
+UBSan	p2391_composed_exact_grants.integration	head:1c02adb354085be050945c25cfb93fe71d7040bc	historical failure
+UBSan	p9_exit.unit	head:af098e9f41e6e10d058fb9bdfc5bc2c79601b92e	historical failure
+archive	r1557_remainder_public_auth.unit	head:3671b678636ed17fcd2f487adb8d946b6f0388e2	historical R enrollment only
+archive	r1562.public.integration	head:6580bd0f2bc4b2ed29d5acf7727d963d2317ffaf	historical R enrollment only
+archive	r1573_public_p1.unit	head:fd4713e156ebd36ea5e374447033dcabf003dd8c	historical R enrollment only
+archive	r1581.cli_c17_native	head:d1101d6a24784e485a51ccf0a76e440fe8b78c26	historical R enrollment only
+archive	r1589.original_lawful_no_if_control	head:0bd07c740b1aa671e226f3c9cd256ec2c90a61a6 head:3665d616239a610648d1773bc1bd0b012a34c759	historical R enrollment only
+archive	r1595_continuation.integration	head:410f7fbf0a30a427321b550ebe4551a0edf246e0	historical R enrollment only
+archive	r1595_original_pipeline.integration	head:c08a8b015a70939c734b3cbad9752db54cc3a147	historical R enrollment only
+archive	r1601_arithmetic_actuals.integration	head:f5cd0b6a07985d18473a6e522f493a630f9786df	historical R enrollment only
+archive	r1608_arm_quantity.integration	head:60746436d0d282fb9787d4e5fe53fb4a2f14ee7d head:947d1cdb6e26c4de23947939c66ccccc50273168	historical R enrollment only
+archive	r1617_multiarg.integration	head:23abff4db10a296cc1814fbb6f4bd4dd599319e5	historical R enrollment only

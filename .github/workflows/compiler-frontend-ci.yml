@@ -33,11 +33,13 @@ jobs:
       - name: Determine required CTest scope
         run: python3 .github/ctest-shards/scope.py
 
-      - name: Check partitions, gate failures, scope, pending cases and inheritance
+      - name: Check partitions, gate failures, scope, pending cases and timing reports
         run: |
           /usr/bin/python3 .github/ctest-shards/test_shards.py
           python3 .github/ci-evidence/test_evidence.py
           python3 tests/p2437/test_pending.py
+          python3 ci/minimum/test_matrix.py
+          python3 ci/minimum/test_corpus.py
 
       - name: Verify available Ubuntu runner tools (no LLVM install)
         shell: bash

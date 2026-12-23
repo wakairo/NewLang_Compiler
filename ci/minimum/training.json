@@ -1,0 +1,128 @@
+[
+ {
+  "id": 1,
+  "file": "semantic_check.c",
+  "line": 11786,
+  "old": "            call->function != p->function || call->terminates ||",
+  "new": "            call->function == p->function || call->terminates ||"
+ },
+ {
+  "id": 2,
+  "file": "if_field.c",
+  "line": 1565,
+  "old": "            place->live = false;",
+  "new": "            place->live = true;"
+ },
+ {
+  "id": 3,
+  "file": "captured_closure.c",
+  "line": 117,
+  "old": "           a.domain == b.domain &&",
+  "new": "           a.domain != b.domain &&"
+ },
+ {
+  "id": 4,
+  "file": "if_field.c",
+  "line": 936,
+  "old": "            r->returned = true;",
+  "new": "            r->returned = false;"
+ },
+ {
+  "id": 5,
+  "file": "checked_c_five.c",
+  "line": 345,
+  "old": "         semantic.type != v->type ||",
+  "new": "         semantic.type == v->type ||"
+ },
+ {
+  "id": 6,
+  "file": "if_field.c",
+  "line": 1703,
+  "old": "           (result.type == 1 ? !result.value && !n->result_count",
+  "new": "           (result.type != 1 ? !result.value && !n->result_count"
+ },
+ {
+  "id": 7,
+  "file": "checked_c_five.c",
+  "line": 554,
+  "old": "            semantic.variant != v->variant || v->argument_count != 0 ||",
+  "new": "            semantic.variant == v->variant || v->argument_count != 0 ||"
+ },
+ {
+  "id": 8,
+  "file": "semantic_check.c",
+  "line": 12538,
+  "old": "        if (edge->kind == NL_EXIT_CONTINUE &&",
+  "new": "        if (edge->kind != NL_EXIT_CONTINUE &&"
+ },
+ {
+  "id": 9,
+  "file": "semantic_check.c",
+  "line": 9566,
+  "old": "               ? set_match_sum(check, index + 1, next, span)",
+  "new": "               ? set_match_sum(check, index + 2, next, span)"
+ },
+ {
+  "id": 10,
+  "file": "semantic_check.c",
+  "line": 10407,
+  "old": "            changed = true;",
+  "new": "            changed = false;"
+ },
+ {
+  "id": 11,
+  "file": "semantic_check.c",
+  "line": 2430,
+  "old": "            v->loan.source == 0 || v->loan.source > c->binding_count)",
+  "new": "            v->loan.source != 0 || v->loan.source > c->binding_count)"
+ },
+ {
+  "id": 12,
+  "file": "semantic_check.c",
+  "line": 11409,
+  "old": "        operand->kind == NL_CHECKED_IDENTIFIER &&",
+  "new": "        operand->kind != NL_CHECKED_IDENTIFIER &&"
+ },
+ {
+  "id": 13,
+  "file": "main.c",
+  "line": 5529,
+  "old": "                (direct && !emit_current_loan_observation(stream, p, value,",
+  "new": "                (direct || !emit_current_loan_observation(stream, p, value,"
+ },
+ {
+  "id": 14,
+  "file": "semantic_check.c",
+  "line": 16286,
+  "old": "                donor > c->binding_count || parameter == 0 ||",
+  "new": "                donor > c->binding_count || parameter != 0 ||"
+ },
+ {
+  "id": 15,
+  "file": "semantic_check.c",
+  "line": 6166,
+  "old": "    if (actual == usize && (establish || instance)) {",
+  "new": "    if (0 && (actual == usize && (establish || instance))) {"
+ },
+ {
+  "id": 16,
+  "file": "h_origin_internal.c",
+  "line": 1334,
+  "old": "    return !p->match_view.captured_frame_closed || copy_closed_prefix(p);",
+  "new": "    return !p->match_view.captured_frame_closed && copy_closed_prefix(p);"
+ },
+ {
+  "id": 17,
+  "file": "semantic_check.c",
+  "line": 818,
+  "old": "        if (conflicts(check, binding.place, PLACE_END, 0, span)) {",
+  "new": "        if (0 && (conflicts(check, binding.place, PLACE_END, 0, span))) {"
+ },
+ {
+  "id": 18,
+  "file": "semantic_check.c",
+  "line": 19202,
+  "old": "        if (!nl_ordinary_copy_member_type(check->context, fields[i].type)) {",
+  "new": "        if (0 && (!nl_ordinary_copy_member_type(check->context, fields[i].type))) {"
+ }
+]
