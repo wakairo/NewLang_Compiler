@@ -108,9 +108,8 @@ def plan():
     if missing:
         raise ValueError(sorted(missing))
     for key, atoms in rows.items():
-        others = set().union(*(a for k, a in rows.items() if k != key))
-        if not atoms - others:
-            raise ValueError(f"no distinct obligation: {key}")
+        if not atoms or not all(reasons[key]):
+            raise ValueError(f"missing coverage or reason: {key}")
     return [(cfg, name, " ".join(sorted(rows[cfg, name])), " / ".join(sorted(reasons[cfg, name])))
             for cfg, name in sorted(rows)]
 

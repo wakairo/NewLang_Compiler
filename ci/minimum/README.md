@@ -2,8 +2,8 @@
 
 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7990414145)。
 [candidate.tsv](candidate.tsv) は構成・試験名・担当する組または回帰・理由を各1行で示す。
-[生成器](matrix.py) が直積から必要な射影を作り、担当のない組、固有の担当がない行、一覧のずれを拒否する。
-担当は実装を読んで割り当てたもの。別の試験が偶然同じ故障を拾うこともある。全登録からの最小集合の証明は目的にしない。
+[生成器](matrix.py) が直積から必要な射影を作り、担当のない組、理由のない行、一覧のずれを拒否する。
+担当は実装を読んで割り当てたもの。別の試験が偶然同じ故障を拾うこともある。[オーナー補足](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7990845694)に従い、理由が重なる試験は見直す。1件ずつ削った証明を合格条件にしない。
 
 |仕様上の観測単位|代表値|強さ|
 |---|---|---|
@@ -39,3 +39,32 @@ Timeout と Not Run を除く失敗46版を [history.tsv](history.tsv) の構成
 過去の故障については [Tの対照](../../docs/Compiler_CI_2453.md) と
 [Cの対照](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7988881586)
 で実際に検出した試験を維持する。症状が出ない対照は検出に数えない。
+
+## 実験手順
+
+[投入表](faults.tsv) の0は育成、1〜30は別の評価用。表の行番号と式は b1d387d3 の src/ 用。
+旧版の再現はこの PR のコミットを checkout した状態で行う。通常の CI は故障版を作らない。
+
+```sh
+. .deps/activate.sh
+tmp=$(mktemp -d)
+python3 ci/minimum/prepare.py "$tmp/tree"
+CC=gcc-14 cmake -S "$tmp/tree" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_PROJECT_INCLUDE="$tmp/tree/cmake/independent-r-tests-hook.cmake"
+cmake --build "$tmp/build" --parallel 4
+python3 ci/minimum/compare.py "$tmp/build" "$tmp/log"
+```
+
+prepare.py は checkout の外の新規ディレクトリに git archive を展開する。
+再リンクを繰り返さずに済むよう、表の式を隔離した src/ 内だけで条件式にする。
+T2453_CASE が未設定なら元の式。整数を1個指定すると、その行だけが変更後の式になる。
+実際のビルドは同じで、正常版と各故障版を別プロセスで起動する。
+0は `T2453_CASE=0 ctest --test-dir "$tmp/build" -R '^semantic_failure\.unit$' --output-on-failure` で再現できる。
+一部の既存試験は出力の上書きを禁止するため、候補全体を再測定する際はビルドディレクトリを新しくする。
+
+compare.py は Full と候補で別々に失敗を観測する。表の末尾2列は最初に試す順番。
+Full は GCC Debug の実登録から、候補はその中の選定分と短い例から実行する。
+どちらも失敗を1件確認すればその集合が赤になるので打ち切れる。両側で同じ試験を使う場合も別に起動する。
+対照で成功した試験だけが有効。未実行、時間切れ、準備の失敗は検出扱いしない。
+最初の試験で検出できなければ他の登録にも広げる。UNRESOLVED は見逃しとも合格とも数えない。
+各実行の標準出力と標準エラーは log に分けて保存し、原因を点検してから集計する。

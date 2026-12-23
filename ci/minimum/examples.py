@@ -98,6 +98,8 @@ def execute(compiler, host, select=None):
     if not __debug__:
         raise RuntimeError("the native and rejection oracles require assertions")
     support = runpy.run_path(str(ROOT / "tests/p2331/run.py"))
+    if select and select not in {name for name, *_ in cases()}:
+        raise ValueError(select)
     with tempfile.TemporaryDirectory() as tmp:
         for name, src, code in cases():
             if select and name != select:

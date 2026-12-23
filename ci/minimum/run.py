@@ -18,8 +18,11 @@ def registrations(build):
 
 
 def select(indexed, config):
-    names = {name for cfg, name, *_ in inventory() if cfg == config and not name.startswith("example/")}
+    rows = inventory()
+    names = {name for cfg, name, *_ in rows if cfg == config and not name.startswith("example/")}
     if config == "GCC":
+        # Include old-style independent registrations when replaying their trees.
+        names.update(name for cfg, name, *_ in rows if cfg == "archive" and name in indexed)
         for name, (_, test) in indexed.items():
             if any(Path(arg).name == "independent-r-cohort-runner.py"
                    for arg in test.get("command", [])):
