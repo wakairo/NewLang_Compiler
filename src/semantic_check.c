@@ -18713,20 +18713,25 @@ static bool body_signature(const NLSemanticContext *c,
         return false;
     bool structured = copy_call_aggregate_type(c, result);
     bool by_value = structured || nl_ordinary_copy_member_type(c, result);
+    bool root_pointer = false, domain_ref = false;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
         if (!body_signature_type(c, type, true))
             return false;
         const bool aggregate = copy_call_aggregate_type(c, type);
+        const bool pointer = ordinary_root_pointer(c, type);
+        const bool domain = ordinary_domain_read_ref(c, type);
         structured |= aggregate;
-        by_value &=
-            aggregate || nl_ordinary_copy_member_type(c, type) ||
-            ordinary_aggregate_ref(c, type) || ordinary_scalar_ref(c, type) ||
-            ordinary_domain_read_ref(c, type) || ordinary_root_pointer(c, type);
+        root_pointer |= pointer;
+        domain_ref |= domain;
+        by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
+                    ordinary_aggregate_ref(c, type) ||
+                    ordinary_scalar_ref(c, type) || domain || pointer;
     }
-    /* The definition checks the operation on a symbolic formal. A mixed
-     * scalar ref must resolve to a supported place at invocation. */
-    return !structured || by_value;
+    /* This profile adds linked root pointers to signatures that carry a
+     * Domain loan. Existing dedicated pointer-only writers keep their own
+     * admission and evidence requirements. */
+    return (!root_pointer || domain_ref) && (!structured || by_value);
 }
 
 /* Definition checking must not depend on any caller's runtime/fixture state. */
