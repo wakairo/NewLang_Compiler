@@ -41,8 +41,12 @@ def main(compiler, host, sanitizer):
         work = Path(temp)
         trial = HERE / "trial.nl"
         domain = HERE / "domain.nl"
+        ticket = HERE / "ticket.nl"
+        borrowed = HERE / "borrowed.nl"
         native(work, compiler, host, sanitizer, trial)
         native(work, compiler, host, sanitizer, domain)
+        native(work, compiler, host, sanitizer, ticket)
+        native(work, compiler, host, sanitizer, borrowed)
         original = trial.read_text()
         renamed = original.replace("result", "planted").replace("relocated", "transported")
         renamed = renamed.replace("    let planted", "    let marker = u8(47);\n    let planted")
@@ -50,6 +54,10 @@ def main(compiler, host, sanitizer):
         varied = work / "renamed-trial.nl"
         varied.write_text(renamed)
         native(work, compiler, host, sanitizer, varied)
+        relay = work / "named-ticket.nl"
+        relay.write_text(ticket.read_text().replace("    ticket\n}",
+                         "    let original = ticket;\n    return original;\n}"))
+        native(work, compiler, host, sanitizer, relay)
 
         def reject(name, source, code):
             path = work / f"{name}.nl"
@@ -60,6 +68,9 @@ def main(compiler, host, sanitizer):
 
         reject("consumed-trial", original.replace("None => { unit }",
                "None => { let again = relocated; unit }"), "P3-USE-AFTER-CONSUME")
+        reject("consume-during-borrow", borrowed.read_text().replace(
+               "match loaned", "let premature = moved;\n                match loaned"),
+               "P3-REF-CONFLICT")
         reject("discard-domain", """sum Ticket { Held(LifetimeDomain), }
 fn main() -> unit {
     let original = lifetime_domain();

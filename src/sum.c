@@ -149,7 +149,10 @@ bool nl_ordinary_sum_loan_origin(const NLSemanticContext *c,
             (depth == 0 && p.incarnation != ref.incarnation))
             return false;
         if (!p.parent_sum) {
-            if (!p.independent_root || !nl_ordinary_copy_sum_type(c, p.type) ||
+            const bool observed_affine =
+                !depth && !ref.writable && nl_ordinary_sum_type(c, p.type);
+            if (!p.independent_root ||
+                (!nl_ordinary_copy_sum_type(c, p.type) && !observed_affine) ||
                 (!depth && ref.occurrence_dependency))
                 return false;
             *origin = ref;

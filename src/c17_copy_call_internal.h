@@ -234,6 +234,8 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
            (copy_call_grant_scope(frame, ref, root) ||
             (root.implicit_local &&
              (nl_ordinary_copy_sum_type(c, root.type) ||
+              (type.access == NL_ACCESS_READ &&
+               nl_ordinary_sum_type(c, root.type)) ||
               nl_fixed_array_type(c, root.type) ||
               nl_ordinary_integer_loan_type(c, root.type)) &&
              copy_call_root_loan(frame, &ref)));
@@ -538,7 +540,7 @@ static bool copy_call_named_element(const CopyCallPlan *, const CopyCallFrame *,
 static bool copy_call_sum_local(const NLSemanticContext *c, NLPlaceId id,
                                 NLTypeId type, NLSemanticPlaceView *place)
 {
-    return nl_ordinary_copy_sum_type(c, type) &&
+    return nl_ordinary_sum_type(c, type) &&
            nl_semantic_place_view(c, id, place) && place->type == type &&
            place->implicit_local && place->independent_root &&
            place->incarnation && !place->parent_sum &&
@@ -1201,6 +1203,8 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     if (!plan->world_sealed || !copy_call_ref_type(c, ref->type, &type) ||
         (!nl_ordinary_copy_member_type(c, type.target) &&
          !nl_ordinary_copy_sum_type(c, type.target) &&
+         !(type.access == NL_ACCESS_READ &&
+           nl_ordinary_sum_type(c, type.target)) &&
          !nl_fixed_array_type(c, type.target)) ||
         ref->kind != NL_CHECKED_IDENTIFIER ||
         ref->value_use != NL_VALUE_COPIED || ref->result_count != 1 ||
@@ -1240,6 +1244,8 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     if ((!copy_call_scalar(plan, c, type.target) && !payload &&
          !nl_ordinary_copy_product_type(c, type.target) &&
          !((nl_ordinary_copy_sum_type(c, type.target) ||
+            (type.access == NL_ACCESS_READ &&
+             nl_ordinary_sum_type(c, type.target)) ||
             nl_fixed_array_type(c, type.target)) &&
            copy_call_root_loan(frame, actual)) &&
          !(nl_link_type(c, type.target) &&
@@ -1620,6 +1626,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !match->terminates && !match->normal_frame_unchanged;
     const bool joined_change =
         changed_normal && nl_h_custody_copy_match_join(f, id);
+    bool owned_replay = false;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1633,19 +1640,27 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     } else if (!copy_call_expression(plan, frame, match->initializer,
                                      depth + 1) ||
                !copy_call_package(f->context, type, input->results[0].value, 0,
-                                  &value) ||
-               (match->terminates
-                    ? (match->type || match->result_count)
-                    : (!match->normal_frame_unchanged &&
-                       match->normal_arms != 1 && !joined_change))) {
+                                  &value)) {
         return false;
+    } else {
+        owned_replay = !match->terminates && value.variant &&
+                       nl_ordinary_sum_type(f->context, type) &&
+                       !f->context->types[type - 1].view.is_copy;
+        if (match->terminates
+                ? (match->type || match->result_count)
+                : (!match->normal_frame_unchanged && match->normal_arms != 1 &&
+                   !joined_change && !owned_replay))
+            return false;
     }
     if (!nl_ordinary_sum_type(f->context, type))
         return false;
     const NLTypeEntry *sum = &f->context->types[type - 1];
+    if (borrowed && !sum->view.is_copy && mode.access != NL_ACCESS_READ)
+        return false;
     if (match->item_count != sum->view.variant_count)
         return false;
-    if (!borrowed && !joined_change && match->normal_arms == 1) {
+    if (!borrowed && !joined_change &&
+        (match->normal_arms == 1 || owned_replay)) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, match->tail);
         if (!replay || replay->kind != NL_CHECKED_BLOCK || replay->terminates ||
             replay->type != match->type ||
@@ -1693,7 +1708,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         CopyCallLoan payload_scope = {.node = root, .outer = frame->loan};
         if (root->symbol) {
             const NLTypeId type = sum->variant_types[root->variant - 1];
-            if (!type || root->symbol != match->match_binding_prefix + 1 ||
+            if ((borrowed && !sum->view.is_copy) || !type ||
+                root->symbol != match->match_binding_prefix + 1 ||
                 plan->visible_count == NL_SEMANTIC_MAX_ENTRIES ||
                 (borrowed
                      ? !copy_call_borrowed_binder(arm, root, type, mode,
@@ -2476,6 +2492,8 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 !root.parent_sum && !root.governing_domain &&
                 !root.placement.region;
             if (binding.place != loan->place ||
+                (sum && !f->context->types[binding.type - 1].view.is_copy &&
+                 loan->access != NL_ACCESS_READ) ||
                 (!local_aggregate && !sum &&
                  (!copy_call_integer_type(f->context, binding.type) ||
                   !copy_call_scalar_local(f->context, loan->source,
