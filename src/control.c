@@ -1185,8 +1185,8 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         (a->scalar_known &&
          (!b->scalar_known || a->scalar_value != b->scalar_value)))
         return false;
-    if (nl_link_pointer_type(h, a->type) && a->reference.place &&
-        !same_ref(a->reference, b->reference))
+    if (nl_link_pointer_type(h, a->type) &&
+        (a->reference.place || a->reference_count) && !same_refs(*a, *b))
         return false;
     if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {
         const NLScalarBounds x = a->scalar_bounds, y = b->scalar_bounds;
