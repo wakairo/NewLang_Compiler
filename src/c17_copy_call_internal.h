@@ -44,6 +44,7 @@ typedef struct CopyCallFrame {
     const CopyCallLoan *loan;
     const CopyCallLoan *loop_loan; /* lexical boundary of the active loop */
     const NLScalarLoopView *loop;
+    NLCheckedNodeId bound_trial;
     size_t first_local, calls, arms, next_exit, breaks, continues, loop_returns;
 } CopyCallFrame;
 
@@ -329,6 +330,8 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
            (copy_call_grant_scope(frame, ref, root) ||
             (root.implicit_local &&
              (nl_ordinary_copy_sum_type(c, root.type) ||
+              (type.access == NL_ACCESS_READ &&
+               nl_ordinary_sum_type(c, root.type)) ||
               nl_fixed_array_type(c, root.type) ||
               nl_ordinary_integer_loan_type(c, root.type)) &&
              copy_call_root_loan(frame, &ref)));
@@ -402,7 +405,7 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     NLSemanticValueView plain = *value;
     plain.aggregate_owner = 0;
     plain.field_count = 0;
-    if (nl_ordinary_copy_sum_type(c, type))
+    if (nl_ordinary_sum_type(c, type))
         return nl_ordinary_sum_package(c, type, id);
     if (nl_link_pointer_type(c, type))
         return nl_link_pointer_package(c, type, *value);
@@ -596,7 +599,7 @@ static bool copy_call_value(const CopyCallPlan *plan,
         return copy_call_scalar_value(f, node, &view) &&
                (!integer || view.scalar_value <= nl_integer_mask(integer));
     }
-    if (nl_ordinary_copy_sum_type(f->context, node->type) ||
+    if (nl_ordinary_sum_type(f->context, node->type) ||
         nl_link_pointer_type(f->context, node->type))
         return plan->world_sealed && node->result_count == 1 &&
                node->results[0].type == node->type &&
@@ -646,7 +649,7 @@ static bool copy_call_named_element(const CopyCallPlan *, const CopyCallFrame *,
 static bool copy_call_sum_local(const NLSemanticContext *c, NLPlaceId id,
                                 NLTypeId type, NLSemanticPlaceView *place)
 {
-    return nl_ordinary_copy_sum_type(c, type) &&
+    return nl_ordinary_sum_type(c, type) &&
            nl_semantic_place_view(c, id, place) && place->type == type &&
            place->implicit_local && place->independent_root &&
            place->incarnation && !place->parent_sum &&
@@ -994,6 +997,13 @@ static bool copy_call_take(CopyCallPlan *plan, CopyCallFrame *frame,
            copy_call_receive(plan, frame, empty, slot.type, slot.value);
 }
 
+static const CopyCallFrame *copy_call_pending_frame(const CopyCallFrame *frame)
+{
+    while (frame && !frame->bound_trial)
+        frame = frame->outer;
+    return frame;
+}
+
 static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
                              const NLCheckedNodeView *item, size_t depth)
 {
@@ -1002,6 +1012,7 @@ static bool copy_call_return(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!value || !frame->function || copy_call_source_loan(frame->loan) ||
         value->type != frame->function->declaration->result ||
         !copy_call_expression(plan, frame, item->initializer, depth) ||
+        copy_call_pending_frame(frame) ||
         !predicate_return_exit(f, item, value, frame->next_exit,
                                frame->function->body->function_target))
         return false;
@@ -1026,7 +1037,8 @@ static bool copy_call_loop_exit(CopyCallPlan *plan, CopyCallFrame *frame,
                                 NLCheckedNodeId id,
                                 const NLCheckedNodeView *node, size_t depth)
 {
-    if (!frame->loop ||
+    const CopyCallFrame *pending = copy_call_pending_frame(frame);
+    if (!frame->loop || (pending && pending->loop == frame->loop) ||
         copy_call_source_loan(frame->loan) !=
             copy_call_source_loan(frame->loop_loan) ||
         copy_call_iteration(frame->fragment) != frame->loop->body)
@@ -1085,6 +1097,22 @@ static bool copy_call_item_input(CopyCallPlan *plan, CopyCallFrame *frame,
                                  const NLCheckedNodeView *item,
                                  const NLCheckedNodeView *value, size_t depth)
 {
+    if (item->kind == NL_CHECKED_STATEMENT && value &&
+        value->kind == NL_CHECKED_TRY_ALLOCATE_ONE && value->symbol) {
+        const NLSemanticContext *c = frame->fragment->context;
+        NLSemanticBindingView binding;
+        if (!plan->world_sealed || frame->bound_trial ||
+            !value->allocation_trial || value->result_count || !value->type ||
+            value->type > c->type_count ||
+            c->types[value->type - 1].allocated_target !=
+                value->allocation_target ||
+            !nl_semantic_binding_view(c, value->symbol, &binding) ||
+            binding.type != value->type ||
+            binding.availability != NL_CONSUMED || binding.value)
+            return false;
+        frame->bound_trial = item->initializer;
+        return true;
+    }
     NLSemanticTypeView type;
     if (item->kind == NL_CHECKED_BINDING &&
         copy_call_ref_type(frame->fragment->context, value->type, &type)) {
@@ -1109,6 +1137,7 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
                             const NLCheckedNodeView *root, size_t depth)
 {
     const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeId incoming_trial = frame->bound_trial;
     size_t seen = 0;
     bool terminates = false;
     for (NLCheckedNodeId id = root->first_item; id;) {
@@ -1187,7 +1216,8 @@ static bool copy_call_block(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         terminates = tail->terminates;
     }
-    return terminates == root->terminates &&
+    return frame->bound_trial == incoming_trial &&
+           terminates == root->terminates &&
            (terminates || root->tail || root->type == plan->unit);
 }
 
@@ -1210,6 +1240,11 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
         allocated.alignment != trial->allocation_alignment ||
         !nl_h_origin_copy_arms(plan->entry, f, id, arms))
         return false;
+    if (trial->symbol) {
+        if (frame->bound_trial != node->initializer)
+            return false;
+        frame->bound_trial = 0;
+    }
 
     const bool joined_change =
         !node->normal_frame_unchanged && nl_h_custody_copy_match_join(f, id);
@@ -1311,6 +1346,8 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     if (!plan->world_sealed || !copy_call_ref_type(c, ref->type, &type) ||
         (!nl_ordinary_copy_member_type(c, type.target) &&
          !nl_ordinary_copy_sum_type(c, type.target) &&
+         !(type.access == NL_ACCESS_READ &&
+           nl_ordinary_sum_type(c, type.target)) &&
          !nl_fixed_array_type(c, type.target)) ||
         ref->kind != NL_CHECKED_IDENTIFIER ||
         ref->value_use != NL_VALUE_COPIED || ref->result_count != 1 ||
@@ -1350,6 +1387,8 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     if ((!copy_call_scalar(plan, c, type.target) && !payload &&
          !nl_ordinary_copy_product_type(c, type.target) &&
          !((nl_ordinary_copy_sum_type(c, type.target) ||
+            (type.access == NL_ACCESS_READ &&
+             nl_ordinary_sum_type(c, type.target)) ||
             nl_fixed_array_type(c, type.target)) &&
            copy_call_root_loan(frame, actual)) &&
          !(nl_link_type(c, type.target) &&
@@ -1637,8 +1676,7 @@ static bool copy_call_sum_constructor(CopyCallPlan *plan, CopyCallFrame *frame,
 {
     const NLCheckedFragment *f = frame->fragment;
     NLSemanticValueView package;
-    if (!plan->world_sealed ||
-        !nl_ordinary_copy_sum_type(f->context, node->type) ||
+    if (!plan->world_sealed || !nl_ordinary_sum_type(f->context, node->type) ||
         node->result_count != 1 || node->results[0].type != node->type ||
         !copy_call_package(f->context, node->type, node->results[0].value, 0,
                            &package) ||
@@ -1734,6 +1772,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !match->terminates && !match->normal_frame_unchanged;
     const bool joined_change =
         changed_normal && nl_h_custody_copy_match_join(f, id);
+    bool owned_replay = false;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
             !copy_call_reference(plan, frame, input, &value) ||
@@ -1747,19 +1786,27 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     } else if (!copy_call_expression(plan, frame, match->initializer,
                                      depth + 1) ||
                !copy_call_package(f->context, type, input->results[0].value, 0,
-                                  &value) ||
-               (match->terminates
-                    ? (match->type || match->result_count)
-                    : (!match->normal_frame_unchanged &&
-                       match->normal_arms != 1 && !joined_change))) {
+                                  &value)) {
         return false;
+    } else {
+        owned_replay = !match->terminates && value.variant &&
+                       nl_ordinary_sum_type(f->context, type) &&
+                       !f->context->types[type - 1].view.is_copy;
+        if (match->terminates
+                ? (match->type || match->result_count)
+                : (!match->normal_frame_unchanged && match->normal_arms != 1 &&
+                   !joined_change && !owned_replay))
+            return false;
     }
-    if (!nl_ordinary_copy_sum_type(f->context, type))
+    if (!nl_ordinary_sum_type(f->context, type))
         return false;
     const NLTypeEntry *sum = &f->context->types[type - 1];
+    if (borrowed && !sum->view.is_copy && mode.access != NL_ACCESS_READ)
+        return false;
     if (match->item_count != sum->view.variant_count)
         return false;
-    if (!borrowed && !joined_change && match->normal_arms == 1) {
+    if (!borrowed && !joined_change &&
+        (match->normal_arms == 1 || owned_replay)) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, match->tail);
         if (!replay || replay->kind != NL_CHECKED_BLOCK || replay->terminates ||
             replay->type != match->type ||
@@ -1807,7 +1854,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         CopyCallLoan payload_scope = {.node = root, .outer = frame->loan};
         if (root->symbol) {
             const NLTypeId type = sum->variant_types[root->variant - 1];
-            if (!type || root->symbol != match->match_binding_prefix + 1 ||
+            if ((borrowed && !sum->view.is_copy) || !type ||
+                root->symbol != match->match_binding_prefix + 1 ||
                 plan->visible_count == NL_SEMANTIC_MAX_ENTRIES ||
                 (borrowed
                      ? !copy_call_borrowed_binder(arm, root, type, mode,
@@ -2644,6 +2692,8 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 !root.parent_sum && !root.governing_domain &&
                 !root.placement.region;
             if (binding.place != loan->place ||
+                (sum && !f->context->types[binding.type - 1].view.is_copy &&
+                 loan->access != NL_ACCESS_READ) ||
                 (!local_aggregate && !sum &&
                  (!copy_call_integer_type(f->context, binding.type) ||
                   !copy_call_scalar_local(f->context, loan->source,
@@ -2698,10 +2748,13 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                            copy_call_domain_witness(frame, node) ||
                            (plan->world_sealed &&
                             copy_call_link_read_domain(frame, node, &joined));
+    const bool authority_sum = nl_ordinary_sum_type(c, node->type) &&
+                               !nl_ordinary_copy_sum_type(c, node->type);
     if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
-          node->type == nl_semantic_domain_type(c) || reference))
+          node->type == nl_semantic_domain_type(c) || reference ||
+          authority_sum))
         return false;
     const NLCheckedFragment *owner =
         copy_call_visible(plan, frame, node->symbol);
@@ -2711,6 +2764,11 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         actual.type != node->type || declared.type != actual.type ||
         declared.place != actual.place || actual.value != declared.value)
         return false;
+    if (authority_sum)
+        return plan->world_sealed && node->value_use == NL_VALUE_CONSUMED &&
+               node->result_count == 1 &&
+               node->results[0].value == actual.value &&
+               nl_ordinary_sum_package(c, node->type, actual.value);
     NLSemanticValueView bound, used;
     return !reference || (node->value_use == NL_VALUE_COPIED &&
                           nl_semantic_value_view(c, actual.value, &bound) &&
@@ -2900,7 +2958,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     const bool product = nl_ordinary_copy_product_type(f->context, node->type);
     plan->uses_product |= product;
     plan->uses_array |= nl_fixed_array_type(f->context, node->type);
-    plan->uses_sum |= nl_ordinary_copy_sum_type(f->context, node->type);
+    plan->uses_sum |= nl_ordinary_sum_type(f->context, node->type);
     switch (node->kind) {
     case NL_CHECKED_BLOCK:
         return copy_call_nested_block(plan, frame, node, depth);
@@ -3076,6 +3134,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fputs("0", stream) >= 0;
     if (node->kind == NL_CHECKED_DOMAIN_CREATE)
         return fputs("0", stream) >= 0;
+    if (node->kind == NL_CHECKED_TRY_ALLOCATE_ONE && node->symbol)
+        return fprintf(stream, "nl_grant_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_INTO_SLOT ||
         node->kind == NL_CHECKED_ERASE_SLOT ||
         node->kind == NL_CHECKED_DESTROY || node->kind == NL_CHECKED_INITIALIZE)
@@ -3155,7 +3215,7 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
                                 NLTypeId type)
 {
     if (nl_ordinary_copy_product_type(c, type) ||
-        nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type))
+        nl_ordinary_sum_type(c, type) || nl_fixed_array_type(c, type))
         return fprintf(stream, "nl_type_%zu", type) >= 0;
     if (copy_grant_bundle(c, type))
         return fputs("nl_grant_bundle", stream) >= 0;
@@ -3988,9 +4048,31 @@ static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
            fprintf(stream, "(void)nl_span_%zu;\n", id) >= 0;
 }
 
-/* Source pointer copies keep the address of this automatic box. Only the
- * checked lifetime operations load its heap address. The box outlives all
- * of the arm's copies, even when the backing has already been released. */
+static bool copy_call_emit_trial(FILE *stream, const NLSemanticContext *c,
+                                 const NLCheckedNodeView *trial,
+                                 NLCheckedNodeId handle, size_t depth)
+{
+    const NLTypeId type = trial->allocation_target;
+    return v0_indent(stream, depth) &&
+           fputs("_Static_assert(sizeof(", stream) >= 0 &&
+           copy_call_emit_type(stream, c, type) &&
+           fprintf(stream, ") == %zu && _Alignof(", trial->allocation_size) >=
+               0 &&
+           copy_call_emit_type(stream, c, type) &&
+           fprintf(
+               stream,
+               ") == %zu && _Alignof(max_align_t) >= %zu, \"grant layout\");\n",
+               trial->allocation_alignment, trial->allocation_alignment) >= 0 &&
+           v0_indent(stream, depth) &&
+           fprintf(stream,
+                   "const uintptr_t nl_grant_%zu = "
+                   "(uintptr_t)nl_allocate_one(sizeof(",
+                   handle) >= 0 &&
+           copy_call_emit_type(stream, c, type) && fputs("));\n", stream) >= 0;
+}
+
+/* The existing success arm turns the one trial address into its checked
+ * Allocation and Storage carriers. A bound trial was evaluated by its let. */
 static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
                                        NLCheckedNodeId id, size_t depth,
                                        const CopyCallPlan *plan)
@@ -3998,29 +4080,16 @@ static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedNodeView *trial = nl_checked_node_view(f, node->initializer);
     const NLSemanticContext *c = f->context;
-    const NLTypeId type = trial->allocation_target;
+    const NLCheckedNodeId handle = trial->symbol ? node->initializer : id;
     const bool value = node->result_count && node->type != plan->unit;
     if ((value &&
          (!v0_indent(stream, depth) ||
           !copy_call_emit_type(stream, c, node->type) ||
           fprintf(stream, " nl_match_value_%zu_%zu;\n", depth, id) < 0)) ||
+        (!trial->symbol &&
+         !copy_call_emit_trial(stream, c, trial, handle, depth)) ||
         !v0_indent(stream, depth) ||
-        fputs("_Static_assert(sizeof(", stream) < 0 ||
-        !copy_call_emit_type(stream, c, type) ||
-        fprintf(stream, ") == %zu && _Alignof(", trial->allocation_size) < 0 ||
-        !copy_call_emit_type(stream, c, type) ||
-        fprintf(
-            stream,
-            ") == %zu && _Alignof(max_align_t) >= %zu, \"grant layout\");\n",
-            trial->allocation_alignment, trial->allocation_alignment) < 0 ||
-        !v0_indent(stream, depth) ||
-        fprintf(stream,
-                "const uintptr_t nl_grant_%zu = "
-                "(uintptr_t)nl_allocate_one(sizeof(",
-                id) < 0 ||
-        !copy_call_emit_type(stream, c, type) || fputs("));\n", stream) < 0 ||
-        !v0_indent(stream, depth) ||
-        fprintf(stream, "if (!nl_grant_%zu) {\n", id) < 0)
+        fprintf(stream, "if (!nl_grant_%zu) {\n", handle) < 0)
         return false;
     for (size_t i = 0; i < 2; ++i) {
         const NLCheckedFragment *arm = nl_checked_match_arm(f, id, i);
@@ -4034,7 +4103,7 @@ static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
                 !copy_call_emit_type(stream, arm->context, bundle) ||
                 fprintf(stream,
                         " nl_local_%zu = {nl_grant_%zu, nl_grant_%zu};\n",
-                        root->symbol, id, id) < 0 ||
+                        root->symbol, handle, handle) < 0 ||
                 !v0_indent(stream, inside) ||
                 fprintf(stream, "(void)nl_local_%zu;\n", root->symbol) < 0)
                 return false;
@@ -4146,6 +4215,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedKind kind = node->kind;
+    if (kind == NL_CHECKED_TRY_ALLOCATE_ONE && node->symbol)
+        return copy_call_emit_trial(stream, f->context, node, id, depth);
     if (nl_ordinary_integer_conversion(f, f->context, node))
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
                                          plan);
@@ -4289,7 +4360,7 @@ static bool copy_call_emit_sum_carrier(FILE *stream, const NLSemanticContext *c,
         NLNominalLayout member;
         if (!payload)
             continue;
-        if (!nl_nominal_layout(c, &payload, 1, &member) ||
+        if (!nl_ordinary_sum_payload_layout(c, payload, &member) ||
             fprintf(stream, "_Static_assert(offsetof(nl_type_%zu, ", id) < 0 ||
             !copy_call_emit_variant_field(stream, sum, v) ||
             fprintf(stream, ") == %zu && sizeof(", layout.payload_offset) < 0 ||
@@ -4532,7 +4603,7 @@ static CopyCallAdmission copy_call_prepare(CopyCallPlan *plan,
         if (!plan->world_sealed || c->type_count > NL_SEMANTIC_MAX_ENTRIES)
             return COPY_CALL_INVALID;
         for (NLTypeId i = 1; i <= c->type_count; ++i)
-            if (nl_ordinary_copy_sum_type(c, i) &&
+            if (nl_ordinary_sum_type(c, i) &&
                 !copy_call_collect_sum(plan, c, i, state, 0))
                 return COPY_CALL_INVALID;
     }
