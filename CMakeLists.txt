@@ -2948,6 +2948,9 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME p2455_exchange_named_output.unit COMMAND p694_fault_test
         "${p2455_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2455-ends.c" resource)
+    add_test(NAME p2463_linked_calls.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2463/calls.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2447_unknown_index.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3398,6 +3401,7 @@ include(tests/p1455/CMakeLists.txt)
         PROPERTIES TIMEOUT 300)
     set_tests_properties(p2455_exchange_forms.integration p2455_exchange_random.integration
         ${p2455_exchange_rollback} p2455_exchange_named_output.unit PROPERTIES TIMEOUT 300)
+    set_tests_properties(p2463_linked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(${p2437_loop_places_rollback}
         p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)

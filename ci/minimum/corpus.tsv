@@ -1853,6 +1853,7 @@ tests/p2437/places.nl	0	-
 tests/p2443/pointer_store.nl	0	-
 tests/p2447/helper.nl	0	-
 tests/p2455/ends.nl	0	-
+tests/p2463/t2_fn.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-
