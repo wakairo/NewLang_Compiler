@@ -11,22 +11,24 @@ import inherit
 import record
 
 FRONTEND = "Production CHECK + C17/native reference (NO LLVM; PARTIAL)"
-NAMES = ["GCC", "UBSan", FRONTEND, *sorted(inherit.SHARDS)]
+NAMES = ["GCC", "GCC Release", "Clang", FRONTEND, *sorted(inherit.GATES)]
 PIN = "actions/checkout@" + "a" * 40
 
 
 def facts():
     same = {"image_version": "1", "version:gcc": "gcc 14", "packages_sha256": "p"}
-    main = {"sha": "m", "tree": "t", "required": NAMES, "environments": {name: dict(same) for name in NAMES},
+    main = {"sha": "m", "tree": "t", "required": NAMES, "environments": {name: dict(same) for name in inherit.checks(NAMES)},
             "workflows": {"unreviewed_conditions": [], "unpinned_actions": [], "pins": [PIN]}}
     jobs = {}
-    for name in NAMES:
+    for name in inherit.checks(NAMES):
         shard = name in inherit.SHARDS
-        count = 3 if shard else 9
+        members = inherit.GROUPS.get(name.split()[0], ()) if shard else (name,)
+        coverage = "".join(str(int(i % len(members) == members.index(name))) for i in range(9))
+        count = coverage.count("1")
         jobs[name] = {
             "conclusion": "success", "steps": [["Build", "success"], [next(iter(inherit.SKIPPED)), "skipped"]],
             "actions": [(PIN, "a" * 40)], "environment": {"commit": "c", "tree": "t", "same": dict(same)},
-            "results": {"registered": 9, "registered_sha256": "all", "executed": count, "passed": count,
+            "results": {"scope": "Full", "coverage": coverage, "registered": 9, "registered_sha256": "all", "executed": count, "passed": count,
                         "executed_sha256": "part" if shard else "all"},
         }
     return main, {"number": 1, "head": "h", "head_tree": "t", "jobs": jobs}
@@ -60,14 +62,23 @@ class Decide(unittest.TestCase):
             job("GCC", ["conclusion"], "cancelled"),
             job("GCC", ["steps"], [["Build", "skipped"]]),
             job("GCC", ["environment", "tree"], "other"),
-            job("UBSan", ["environment", "same", "image_version"], "2"),
+            job("UBSan u1", ["environment", "same", "image_version"], "2"),
             job("GCC", ["actions"], [(PIN, "b" * 40)]),
             job("GCC", ["actions"], [("actions/other@" + "a" * 40, "a" * 40)]),
             job("GCC", ["results", "passed"], 8),
             job("GCC", ["results", "executed_sha256"], "fewer"),
             job("GCC", ["results"], {"registered": 9, "registered_sha256": "", "executed": 0, "passed": 0,
                                      "executed_sha256": ""}),
-            job("ASan Heavy", ["results", "registered"], 10),
+            job("ASan Heavy", ["conclusion"], "skipped"),
+            job("ASan a1", ["results", "registered"], 10),
+            job("UBSan u1", ["results", "coverage"], "010101011"),
+            job(FRONTEND, ["conclusion"], "skipped"),
+            job("Production f1", ["results", "coverage"], "010101011"),
+            job("Production f2", ["results", "scope"], "PR"),
+            job("ASan a1", ["results", "scope"], "PR"),
+            job("GCC", ["results", "scope"], "PR"),
+            lambda main, pull: pull["jobs"].pop("Production f2") and None,
+            lambda main, pull: pull["jobs"].pop("UBSan u2") and None,
         ):
             with self.subTest():
                 self.check(inherit.NO, change)
@@ -84,6 +95,8 @@ class Decide(unittest.TestCase):
             lambda main, pull: pull.update(head_tree=None),
             lambda main, pull: pull["jobs"]["GCC"].update(environment=None),
             lambda main, pull: pull["jobs"]["GCC"].update(results=None),
+            lambda main, pull: pull["jobs"]["Clang"]["results"].pop("scope") and None,
+            lambda main, pull: pull["jobs"]["ASan a2"]["results"].pop("coverage") and None,
             lambda main, pull: pull["jobs"]["GCC"].update(actions=[]),
             lambda main, pull: pull["jobs"]["GCC"]["environment"]["same"].pop("version:gcc") and None,
             lambda main, pull: (pull["jobs"]["GCC"]["environment"]["same"].update({"version:gcc": None}),

@@ -185,7 +185,8 @@ def unchanged():
             "let b = f(usize(4), usize(2)); assert(b == usize(2)); unit }\n"
 
 
-def main(compiler, host, sanitizer, part):
+def main(compiler, host, sanitizer, part, extent="sample"):
+    assert extent in ("sample", "all")
     with TemporaryDirectory(prefix="p2429-") as tmp:
         tmp = Path(tmp)
 
@@ -209,7 +210,8 @@ def main(compiler, host, sanitizer, part):
         def compare(name, steps, text=None):
             exe, count = native(name, text or Source(steps).text), simulate(steps).requests
             traced(name, exe, simulate(steps).trace)
-            chosen = sorted(random.Random(name).sample(range(1, count + 1), min(count, SHOWN)))
+            requests = range(1, count + 1)
+            chosen = list(requests) if extent == "all" else sorted(random.Random(name).sample(requests, min(count, SHOWN)))
             for k, later, fails in failures(count):
                 if k in chosen:
                     traced(name, exe, simulate(steps, fails).trace, k, later)

@@ -1,7 +1,9 @@
-"""Run a direct ASan check against a slice of the current CTest registration."""
+"""Run all or one slice of a checked CTest selection."""
 
 from collections import Counter, defaultdict
 from graphlib import CycleError, TopologicalSorter
+import csv
+import os
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -13,16 +15,15 @@ from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-HEAVY = {"p1291_named_oom.integration", "p1299_named_oom.integration"}
-LIGHT = ("light-a", "light-b")
-WORKERS = {"heavy": 2, "light-a": 3, "light-b": 3}
+LANES = {"ASan": ("a1", "a2", "a3", "a4"), "UBSan": ("u1", "u2"), "Production": ("f1", "f2")}
+CAPACITY = {"ASan": 3, "UBSan": 3, "Production": 4, "all": 4}
 START = re.compile(r"^\s*Start\s+(\d+):[ \t]*(.*)$", re.MULTILINE)
 PASS = re.compile(r"^\s*(\d+)/(\d+)\s+Test\s+#(\d+):\s+(.+?)\s+\.+\s+Passed\s+[\d.]+ sec\s*$", re.MULTILINE)
 
 
 def require(condition, message):
     if not condition:
-        raise SystemExit(f"ASan shard: {message}")
+        raise SystemExit(f"CTest shard: {message}")
 
 
 def inventory(ctest, evidence, selection=()):
@@ -42,14 +43,10 @@ def inventory(ctest, evidence, selection=()):
     return tests
 
 
-def measured_hints(path):
-    # Frozen from the measured Light A/B assignment in #1688. Membership comes from CTest.
-    hints = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        name, shard = line.split("\t")
-        require(name not in hints and shard in LIGHT, f"invalid measured hint for {name!r}")
-        hints[name] = shard
-    return hints
+def measured_seconds(family):
+    # #2452, runs 51278794793 and 51278794706. Only costs are cached. CTest owns membership.
+    with (HERE / "seconds.tsv").open(encoding="utf-8") as stream:
+        return {row["test"]: float(row[family]) for row in csv.DictReader(stream, delimiter="\t") if row[family]}
 
 
 def fingerprint(names):
@@ -57,9 +54,8 @@ def fingerprint(names):
     return sha256(data.encode("ascii")).hexdigest()
 
 
-def plan(tests, hints):
-    require(HEAVY <= tests.keys(), "approved Heavy test missing from the CTest inventory")
-    require(all(tests[name][1].get("RUN_SERIAL") is True for name in HEAVY), "original Heavy RUN_SERIAL missing")
+def plan(tests, family, seconds):
+    lanes = LANES[family]
     neighbors = {name: set() for name in tests}
     prerequisites = {}
     constrained = defaultdict(list)
@@ -80,13 +76,21 @@ def plan(tests, hints):
     try:
         TopologicalSorter(prerequisites).prepare()
     except CycleError as failure:
-        raise SystemExit(f"ASan shard: CTest dependency cycle: {failure.args[1]}") from failure
+        raise SystemExit(f"CTest shard: CTest dependency cycle: {failure.args[1]}") from failure
     for first, *others in constrained.values():
         neighbors[first].update(others)
         for name in others:
             neighbors[name].add(first)
 
-    shards = {shard: set() for shard in WORKERS}
+    # Charge serial tests a whole runner. Use the same nominal capacity
+    # everywhere so hardware variation cannot change shard membership.
+    def cost(name):
+        props = tests[name][1]
+        capacity = CAPACITY[family]
+        slots = capacity if props.get("RUN_SERIAL") else min(capacity, props.get("PROCESSORS", 1))
+        return max(0.05, seconds.get(name, 0.2)) * slots
+
+    groups = []
     visited = set()
     for first in sorted(tests):
         if first in visited:
@@ -98,26 +102,51 @@ def plan(tests, hints):
             component.add(name)
             remaining.update(neighbors[name] - component)
         visited.update(component)
-        if component & HEAVY:
-            require(component <= HEAVY, f"CTest constraints cross the fixed Heavy boundary: {sorted(component)}")
-            shard = "heavy"
-        else:
-            votes = Counter(hints.get(name) for name in component)
-            shard = LIGHT[int(fingerprint(component)[-1], 16) % 2]
-            if votes[LIGHT[0]] != votes[LIGHT[1]]:
-                shard = max(LIGHT, key=votes.__getitem__)
-        shards[shard].update(component)
-    require(all(shards.values()), "at least one ASan shard has an empty selection")
-    require(set.union(*shards.values()) == tests.keys() and sum(map(len, shards.values())) == len(tests),
-            "ASan shard names do not form an exact partition")
+        names = sorted(component)
+        groups.append((sum(cost(name) for name in names), names))
+    shards = {lane: set() for lane in lanes}
+    load = dict.fromkeys(lanes, 0.0)
+    for weight, names in sorted(groups, key=lambda row: (-row[0], row[1])):
+        lane = min(lanes, key=load.get)
+        shards[lane].update(names)
+        load[lane] += weight
+    require(all(shards.values()), "empty selection")
+    require(Counter(n for group in shards.values() for n in group) == Counter(tests.keys()),
+            "slices do not form an exact partition")
     return shards
 
 
-def check_heavy_overlay(original, overlay):
-    require(list(original) == list(overlay), "Heavy configure changed the CTest inventory or ordering")
-    for name, (command, props) in original.items():
-        expected = {key: value for key, value in props.items() if name not in HEAVY or key != "RUN_SERIAL"}
-        require(overlay[name] == (command, expected), f"unexpected CTest command or property change for {name!r}")
+def rollback_map():
+    with (HERE / "rollback.tsv").open(encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    mapping = {row["test"]: row for row in rows}
+    require(len(mapping) == len(rows) == 26 and len({row["representative"] for row in rows}) == 8,
+            "expected exactly 26 distinct rollback tests and eight representatives")
+    for name, row in mapping.items():
+        rep = mapping.get(row["representative"])
+        require(name.endswith("_rollback.unit") and rep and rep["test"] == rep["representative"] and
+                rep["mode"] == row["mode"], f"missing representative in the same probe mode: {name}")
+    return mapping
+
+
+def scoped_tests(tests, scope):
+    if scope == "Full":
+        return tests
+    mapping = rollback_map()
+    require(scope == "PR", "unknown scope")
+    omit = set()
+    for name, row in mapping.items():
+        require(name in tests, f"review obsolete rollback mapping: {name}")
+        command, props = tests[name]
+        expected = [row["mode"], str(ROOT / "tests/p1738/source" / row["source"]), "unused"]
+        require(Path(command[0]).name == "p1673_probe" and command[1:] == expected,
+                f"review changed rollback invocation: {name}")
+        if name != row["representative"]:
+            require(not any(k.startswith("FIXTURES_") for k in props), f"rollback fixture: {name}")
+            omit.add(name)
+    for name, (_, props) in tests.items():
+        require(not omit.intersection(props.get("DEPENDS", [])), f"dependency excluded: {name}")
+    return {name: test for name, test in tests.items() if name not in omit}
 
 
 def selection_args(tests, selected):
@@ -162,31 +191,31 @@ def check_outcomes(junit, log, numbers):
 
 
 def main(shard, workers, build, evidence):
-    require(shard in WORKERS and 1 <= workers <= WORKERS[shard], "incorrect shard or worker count")
+    family = "all" if shard == "all" else next(f for f, lanes in LANES.items() if shard in lanes)
+    require(1 <= workers <= CAPACITY[family], "incorrect shard or worker count")
     evidence.mkdir(parents=True, exist_ok=True)
     ctest = ["ctest", "--test-dir", str(build)]
     tests = inventory(ctest, evidence / "inventory.json")
-    shards = plan(tests, measured_hints(HERE / "light-hints.tsv"))
+    scope = os.environ.get("NEWLANG_TEST_SCOPE", "Full")
+    target = scoped_tests(tests, scope)
+    shards = {"all": set(target)} if shard == "all" else plan(target, family, measured_seconds(family))
+    print(f"{scope}: {len(target)} of {len(tests)} registered tests", flush=True)
     selected = shards[shard]
     plan_record = {
         "inventory": {"count": len(tests), "sha256": fingerprint(tests)},
+        "scope": scope,
         "shard": shard,
         "slices": {lane: {"count": len(names), "sha256": fingerprint(names), "names": sorted(names)}
                    for lane, names in shards.items()},
     }
     (evidence / "plan.json").write_text(json.dumps(plan_record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(f"ASan inventory count={len(tests)} sha256={fingerprint(tests)}", flush=True)
+    print(f"{family} inventory count={len(tests)} sha256={fingerprint(tests)}", flush=True)
     for lane, names in shards.items():
-        print(f"ASan slice {lane} count={len(names)} sha256={fingerprint(names)}", flush=True)
+        print(f"{family} slice {lane} count={len(names)} sha256={fingerprint(names)}", flush=True)
 
-    registration = tests
-    if shard == "heavy":
-        subprocess.run(["cmake", "-S", str(ROOT), "-B", str(build), f"-DCMAKE_PROJECT_INCLUDE={HERE / 'heavy.cmake'}"], check=True)
-        registration = inventory(ctest, evidence / "heavy-inventory.json")
-        check_heavy_overlay(tests, registration)
-    selection, numbers = selection_args(registration, selected)
+    selection, numbers = selection_args(tests, selected)
     chosen = inventory(ctest, evidence / "selection.json", ["--no-tests=error", *selection])
-    require(chosen == {name: registration[name] for name in selected}, "actual selected command, property, or name differs")
+    require(chosen == {name: tests[name] for name in selected}, "actual selected command, property, or name differs")
 
     junit = evidence / "ctest.xml"
     log = evidence / "ctest.log"
@@ -198,7 +227,12 @@ def main(shard, workers, build, evidence):
     require(result.returncode == 0, f"CTest exited {result.returncode}")
     observed = check_outcomes(junit, log, numbers)
     require(1 <= observed <= workers, "CTest observed workers outside the configured limit")
-    print(f"ASan {shard} passed={len(selected)} skipped=0 configured_workers={workers} observed_workers={observed}", flush=True)
+    # Only publish after CTest, JUnit and the start/pass census agree.
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            print("plan=" + fingerprint([(lane, sorted(names)) for lane, names in shards.items()]), file=out)
+            print("lane=" + shard, file=out)
+    print(f"{family} {shard} passed={len(selected)} skipped=0 configured_workers={workers} observed_workers={observed}", flush=True)
 
 
 if __name__ == "__main__":

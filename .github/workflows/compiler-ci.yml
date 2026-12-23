@@ -2,6 +2,7 @@ name: Compiler validation
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -31,34 +32,22 @@ jobs:
             limit_minutes: 60
             compiler: clang-23
             sanitizer: none
-          - name: ASan Heavy
-            limit_minutes: 35
-            compiler: clang-23
-            sanitizer: address
-            asan_shard: heavy
-            ctest_workers: 2
-          - name: ASan Light A
-            limit_minutes: 130
-            compiler: clang-23
-            sanitizer: address
-            asan_shard: light-a
-            ctest_workers: 3
-          - name: ASan Light B
-            limit_minutes: 90
-            compiler: clang-23
-            sanitizer: address
-            asan_shard: light-b
-            ctest_workers: 3
-          - name: UBSan
-            limit_minutes: 130
-            compiler: clang-23
-            sanitizer: undefined
-    steps:
+    env:
+      JOB_NAME: ${{ matrix.name }}
+      COMPILER: ${{ matrix.compiler }}
+      BUILD_TYPE: ${{ matrix.build_type || 'Debug' }}
+      SANITIZER: none
+      LANE: ""
+      LIMIT: ${{ matrix.limit_minutes }}
+    steps: &validate
       - name: Record the start time
         run: echo "CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Determine required CTest scope
+        run: python3 .github/ctest-shards/scope.py
       - name: Host prerequisites from signed Ubuntu repositories
         run: |
           set -euo pipefail
@@ -114,9 +103,9 @@ jobs:
         continue-on-error: true
         run: |
           . .deps/activate.sh
-          python3 .github/ci-evidence/record.py environment '${{ matrix.name }}'
+          python3 .github/ci-evidence/record.py environment '${{ env.JOB_NAME }}'
       - name: Check C formatting and provide exact pinned-formatter correction
-        if: matrix.name == 'Clang'
+        if: env.JOB_NAME == 'Clang'
         run: |
           . .deps/activate.sh
           echo "Actions commit: $GITHUB_SHA; checked HEAD: $(git rev-parse HEAD)"
@@ -124,7 +113,7 @@ jobs:
           FORMAT_SUGGESTIONS_PATCH="$RUNNER_TEMP/format-suggestions.patch" bash scripts/check-format.sh
 
       - name: Upload formatter suggestions (untrusted; inspect before git apply)
-        if: ${{ always() && matrix.name == 'Clang' }}
+        if: ${{ always() && env.JOB_NAME == 'Clang' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: clang-format-suggestions-${{ github.sha }}-attempt${{ github.run_attempt }}
@@ -132,17 +121,17 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Configure, build, and test
+        id: run
         env:
-          CC: ${{ matrix.compiler }}
-          NEWLANG_CI_ASAN_SHARD: ${{ matrix.asan_shard }}
+          CC: ${{ env.COMPILER }}
           # Clang 23.1.3 emits this known GCC libstdc++ install-dir warning on
           # some Ubuntu GCC14 hosts. It stays a warning; unrelated -Werror
           # and every sanitizer/test rejection remain intact.
-          CFLAGS: ${{ matrix.compiler == 'clang-23' && '-Wno-error=gcc-install-dir-libstdcxx' || '' }}
+          CFLAGS: ${{ env.COMPILER == 'clang-23' && '-Wno-error=gcc-install-dir-libstdcxx' || '' }}
         run: |
           . .deps/activate.sh
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type || 'Debug' }} \
-            -DNEWLANG_SANITIZER=${{ matrix.sanitizer }} \
+          cmake -S . -B build -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+            -DNEWLANG_SANITIZER="$SANITIZER" \
             -DCMAKE_PROJECT_INCLUDE="$GITHUB_WORKSPACE/cmake/independent-r-tests-hook.cmake"
           echo "T753 runner nproc=$(nproc) nproc_all=$(nproc --all)"
           echo "T753 affinity=$(grep "^Cpus_allowed_list:" /proc/self/status || true)"
@@ -156,7 +145,8 @@ jobs:
             ""|*[!0-9]*) echo "::error::T753 invalid nproc: $detected_nproc"; exit 1 ;;
           esac
           if test "$detected_nproc" -lt 1; then echo "::error::T753 nproc must be positive"; exit 1; fi
-          ctest_cap=${{ matrix.ctest_workers || (matrix.name == 'UBSan' && 3 || 4) }}
+          ctest_cap=4
+          if test -n "$LANE"; then ctest_cap=3; fi
           ctest_workers="$detected_nproc"
           if test "$ctest_workers" -gt "$ctest_cap"; then ctest_workers="$ctest_cap"; fi
           echo "T753 chosen CTest workers=$ctest_workers detected=$detected_nproc cap=$ctest_cap"
@@ -166,8 +156,8 @@ jobs:
           echo "T753 build_wall_seconds=$(( $(date +%s) - build_started ))"
           ctest_started=$(date +%s)
           set +e
-          if test -n "$NEWLANG_CI_ASAN_SHARD"; then
-            python3 .github/asan-shards/run.py "$NEWLANG_CI_ASAN_SHARD" "$ctest_workers" build "$RUNNER_TEMP/newlang-asan"
+          if test -n "$LANE" || test "$NEWLANG_TEST_SCOPE" != Full; then
+            python3 .github/ctest-shards/run.py "${LANE:-all}" "$ctest_workers" build "$RUNNER_TEMP/newlang-shard"
           else
             ctest --test-dir build --parallel "$ctest_workers" --output-on-failure
           fi
@@ -180,14 +170,14 @@ jobs:
       - name: Report time against limits (diagnostic)
         if: ${{ always() }}
         continue-on-error: true
-        run: python3 .github/ci-evidence/record.py durations '${{ matrix.name }}' build '${{ matrix.limit_minutes }}' "$CI_STARTED"
+        run: python3 .github/ci-evidence/record.py durations '${{ env.JOB_NAME }}' build '${{ env.LIMIT }}' "$CI_STARTED"
 
-      - name: Upload ASan shard inventory and results
-        if: ${{ always() && matrix.asan_shard }}
+      - name: Upload sanitizer shard inventory and results
+        if: ${{ always() && env.LANE }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: asan-${{ matrix.asan_shard }}-${{ github.sha }}-attempt${{ github.run_attempt }}
-          path: ${{ runner.temp }}/newlang-asan
+          name: sanitizer-${{ env.LANE }}-${{ github.sha }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/newlang-shard
           if-no-files-found: error
           retention-days: 7
 
@@ -197,3 +187,130 @@ jobs:
         with:
           path: .deps/downloads/newlang-llvm-23.1.3-linux-x64-final.tar.zst
           key: t449-ubuntu-24.04-x86_64-5369d292ef513d32758634f98ec7cf62c52f82a0a333eb330ecf9a325648b133
+
+  a1:
+    name: ASan a1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOB_NAME: ASan a1
+      COMPILER: clang-23
+      BUILD_TYPE: Debug
+      SANITIZER: address
+      LANE: a1
+      LIMIT: 90
+    outputs: &receipt
+      plan: ${{ steps.run.outputs.plan }}
+      lane: ${{ steps.run.outputs.lane }}
+    steps: *validate
+
+  a2:
+    name: ASan a2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOB_NAME: ASan a2
+      COMPILER: clang-23
+      BUILD_TYPE: Debug
+      SANITIZER: address
+      LANE: a2
+      LIMIT: 90
+    outputs: *receipt
+    steps: *validate
+
+  a3:
+    name: ASan a3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOB_NAME: ASan a3
+      COMPILER: clang-23
+      BUILD_TYPE: Debug
+      SANITIZER: address
+      LANE: a3
+      LIMIT: 90
+    outputs: *receipt
+    steps: *validate
+
+  a4:
+    name: ASan a4
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOB_NAME: ASan a4
+      COMPILER: clang-23
+      BUILD_TYPE: Debug
+      SANITIZER: address
+      LANE: a4
+      LIMIT: 90
+    outputs: *receipt
+    steps: *validate
+
+  asan:
+    needs: [a1, a2, a3, a4]
+    if: ${{ always() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [ASan Heavy, ASan Light A, ASan Light B]
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      EXPECTED: a1 a2 a3 a4
+      RESULTS: ${{ toJSON(needs) }}
+    steps: &verify
+      - name: Require every shard to pass the same partition
+        shell: python
+        run: |
+          import json, os, re
+          jobs = json.loads(os.environ["RESULTS"])
+          if set(jobs) != set(os.environ["EXPECTED"].split()):
+              raise SystemExit("missing or unexpected shard")
+          plans = set()
+          for lane, job in jobs.items():
+              outputs = job.get("outputs", {})
+              if job["result"] != "success" or outputs.get("lane") != lane:
+                  raise SystemExit(f"{lane}: {job['result']} or missing evidence")
+              plans.add(outputs.get("plan", ""))
+          if len(plans) != 1 or not re.fullmatch("[a-f0-9]{64}", plans.pop()):
+              raise SystemExit("missing or inconsistent partition")
+
+  u1:
+    name: UBSan u1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOB_NAME: UBSan u1
+      COMPILER: clang-23
+      BUILD_TYPE: Debug
+      SANITIZER: undefined
+      LANE: u1
+      LIMIT: 90
+    outputs: *receipt
+    steps: *validate
+
+  u2:
+    name: UBSan u2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      JOB_NAME: UBSan u2
+      COMPILER: clang-23
+      BUILD_TYPE: Debug
+      SANITIZER: undefined
+      LANE: u2
+      LIMIT: 90
+    outputs: *receipt
+    steps: *validate
+
+  ubsan:
+    needs: [u1, u2]
+    if: ${{ always() }}
+    name: UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      EXPECTED: u1 u2
+      RESULTS: ${{ toJSON(needs) }}
+    steps: *verify

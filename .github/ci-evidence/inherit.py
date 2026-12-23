@@ -19,7 +19,22 @@ import record
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ("compiler-ci.yml", "compiler-frontend-ci.yml")
-SHARDS = {"ASan Heavy", "ASan Light A", "ASan Light B"}
+FRONTEND = "Production CHECK + C17/native reference (NO LLVM; PARTIAL)"
+GATES = {"ASan Heavy", "ASan Light A", "ASan Light B", "UBSan", FRONTEND}
+GROUPS = {"ASan": ("ASan a1", "ASan a2", "ASan a3", "ASan a4"),
+          "UBSan": ("UBSan u1", "UBSan u2"),
+          "Production": ("Production f1", "Production f2")}
+SHARDS = set().union(*GROUPS.values())
+
+
+def checks(required):
+    names = set(required or ())
+    for family, children in GROUPS.items():
+        if any(name.startswith(family) for name in names & GATES):
+            names.update(children)
+    return sorted(names)
+
+
 YES, NO, UNKNOWN = "継承できる", "できない", "判定不能"
 
 # Everything in the required workflows that depends on the event, the ref, a
@@ -29,9 +44,9 @@ CONDITION = re.compile(r"github\.(event|ref|head_ref|base_ref|actor|triggering_a
                        r"|secrets\.|vars\.|\bif:")
 REVIEWED = {
     # The same for a pull request and for main.
-    "if: matrix.name == 'Clang'",
-    "if: ${{ always() && matrix.name == 'Clang' }}",
-    "if: ${{ always() && matrix.asan_shard }}",
+    "if: env.JOB_NAME == 'Clang'",
+    "if: ${{ always() && env.JOB_NAME == 'Clang' }}",
+    "if: ${{ always() && env.LANE }}",
     "if: ${{ always() }}",
     # Only prints the pull request's HEAD.
     'echo "PR head: ${{ github.event.pull_request.head.sha }}"',
@@ -41,7 +56,7 @@ REVIEWED = {
 SKIPPED = {
     "Check C formatting and provide exact pinned-formatter correction",
     "Upload formatter suggestions (untrusted; inspect before git apply)",
-    "Upload ASan shard inventory and results",
+    "Upload sanitizer shard inventory and results",
     "Save verified original archive only on trusted successful main push",
 }
 USES = re.compile(r"\buses:\s*(\S+)")
@@ -103,7 +118,7 @@ def decide(main, pull):
 
     equal("PRのHEADのtree", main.get("tree"), pull.get("head_tree"))
     registered = {}
-    for name in main.get("required") or ():
+    for name in checks(main.get("required")):
         job = pull["jobs"].get(name)
         if job is None:
             differences.append(f"{name}: PRのHEADに実行がない")
@@ -114,6 +129,8 @@ def decide(main, pull):
         for step, conclusion in job["steps"]:
             if conclusion != "success" and not (conclusion == "skipped" and step in SKIPPED):
                 differences.append(f"{name}: 手順「{step}」が{conclusion}")
+        if name in GATES:
+            continue  # The gate has no build. Inspect each child below.
         environment = job.get("environment") or {}
         equal(f"{name}: 検査したtree", main.get("tree"), environment.get("tree"))
         ours, theirs = (main.get("environments") or {}).get(name) or {}, environment.get("same") or {}
@@ -133,13 +150,25 @@ def decide(main, pull):
             continue
         if not results["executed"] or results["passed"] != results["executed"]:
             differences.append(f"{name}: 実行{results['executed']}件のうち合格{results['passed']}件")
+        equal(f"{name}: 試験範囲", "Full", results.get("scope"))
         registered[name] = results
         if name not in SHARDS and results["executed_sha256"] != results["registered_sha256"]:
             differences.append(f"{name}: 登録{results['registered']}件と、実行した試験が一致しない")
-    if SHARDS <= registered.keys():
-        ran = sum(registered[name]["executed"] for name in SHARDS)
-        if {ran} != {registered[name]["registered"] for name in SHARDS}:
-            differences.append(f"ASan: 3つのjobの実行が合計{ran}件で、登録と一致しない")
+    for family, children in GROUPS.items():
+        if not set(children) <= registered.keys():
+            continue
+        rows = [registered[name] for name in children]
+        count = rows[0]["registered"]
+        if any(not r.get("coverage") or not r.get("registered_sha256") for r in rows):
+            missing.append(f"{family}: 分割の記録がない")
+            continue
+        # A bit for each test in the same sorted inventory. Total counts
+        # alone cannot distinguish an overlap paired with an omission.
+        if (any(r["registered"] != count or r["registered_sha256"] != rows[0]["registered_sha256"]
+                or len(r["coverage"]) != count or set(r["coverage"]) - set("01")
+                or r["coverage"].count("1") != r["executed"] for r in rows)
+                or any(bits.count("1") != 1 for bits in zip(*(r["coverage"] for r in rows)))):
+            differences.append(f"{family}: 登録と分割の実行が一致しない")
     return (NO if differences else UNKNOWN if missing else YES), differences, missing
 
 
@@ -227,7 +256,7 @@ def pull_facts(github, sha, parents, required):
     commit = github.json(f"git/commits/{head}")
     jobs, _ = latest_jobs(github, head, "pull_request")
     return {"number": pull["number"], "head": head, "head_tree": commit and commit["tree"]["sha"],
-            "jobs": {name: job_facts(github, jobs[name]) for name in required or () if name in jobs}}
+            "jobs": {name: job_facts(github, jobs[name]) for name in checks(required) if name in jobs}}
 
 
 def describe(evidence):
@@ -242,6 +271,10 @@ def describe(evidence):
             commit = (job["environment"] or {}).get("commit") or "不明"
             results = job["results"]
             count = f"{results['passed']} / {results['executed']}" if results else "不明"
+            if name in GATES:
+                commit, count = "—", "集約"
+            elif results:
+                count += " · " + str(results.get("scope", "不明"))
             lines.append(f"| [{name}]({job['url']}) | {job['conclusion']} | {job['attempt']} | `{commit[:12]}` | {count} |")
     for title, reasons in (("一致しない項目", evidence["differences"]), ("取れない項目", evidence["missing"])):
         if reasons:
@@ -256,7 +289,7 @@ def main(sha, frontend_log, llvm_log, output):
     tree = record.output("git", "-C", str(ROOT), "rev-parse", f"{sha}^{{tree}}")
     parents = (record.output("git", "-C", str(ROOT), "log", "-1", "--format=%P", sha) or sha).split()
     required = required_checks(github)
-    ours = {name: frontend if name.startswith("Production CHECK") else llvm for name in required or ()}
+    ours = {name: frontend if name.startswith("Production ") else llvm for name in checks(required)}
     facts = {"sha": sha, "tree": tree, "required": required, "environments": ours,
              "workflows": workflow_facts((ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
                                          for name in WORKFLOWS)}

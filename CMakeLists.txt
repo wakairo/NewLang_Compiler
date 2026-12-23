@@ -1646,7 +1646,6 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p1133_${profile}_oom.unit PROPERTIES RUN_SERIAL TRUE)
     endforeach()
     add_test(NAME p1133_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1133
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1133/run.py"
         "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1133_safety>"
         "${CMAKE_CURRENT_BINARY_DIR}/p1133-native"
@@ -1814,7 +1813,6 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p1188_all_two_census.unit COMMAND p1188_census
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/sources/05-all-two.nl")
     add_test(NAME p1188_native.integration COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/older.py" p1188
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1188/native-v3.py"
         "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:p1188_safety>"
         "${CMAKE_C_COMPILER}" "${CMAKE_C_COMPILER}"
@@ -2921,7 +2919,15 @@ include(tests/p1455/CMakeLists.txt)
         set_tests_properties(p2429_links_${p2429_part}.integration PROPERTIES TIMEOUT 300)
     endforeach()
     set(p2429_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/shared.nl")
-    add_test(NAME p2429_allocations_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
+    # #2453: ASan exceeded 90 s. Keep that limit and every failure point.
+    if(NEWLANG_SANITIZER STREQUAL "address")
+        foreach(part RANGE 0 3)
+            add_test(NAME p2429_allocations_rollback_${part}.unit COMMAND p2119_owned rollback
+                "${p2429_input}" ${part} 4)
+        endforeach()
+    else()
+        add_test(NAME p2429_allocations_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
+    endif()
     add_test(NAME p2429_allocations_named_output.unit COMMAND p694_fault_test
         "${p2429_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2429-shared.c" resource)
     set(p2429_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2429/links.nl")
