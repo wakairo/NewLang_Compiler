@@ -130,8 +130,19 @@ def observe_linked_calls(directory, compiler, host, flags):
 
 def observe_owner_transfer(directory, compiler, host, flags):
     source = (HERE / "transfer.nl").read_text()
-    observe(directory, compiler, host, flags, "transfer", source,
-            {0: "A1 A2 F1 F2", 1: "N1", 2: "A1 N2 F1"})
+    forward = "    release(life, p, owner)\n"
+    return_call = "    return release(life, p, owner);\n"
+    finalize = "    finalize_domain(life)\n"
+    return_unit = "    finalize_domain(life);\n    return unit;\n"
+    release = replace_once(source, finalize, return_unit)
+    expected_trace = {0: "A1 A2 F1 F2", 1: "N1", 2: "A1 N2 F1"}
+    for name, form in (
+        ("transfer", source),
+        ("transfer-return-call", replace_once(source, forward, return_call)),
+        ("transfer-return-unit", release),
+        ("transfer-return-both", replace_once(release, forward, return_call)),
+    ):
+        observe(directory, compiler, host, flags, name, form, expected_trace)
     call = "forward_release(first_owner, first_life, first);"
     for name, resource, diagnostic in (
         ("different-allocation", "owner", "P4-ALLOCATION-MISMATCH"),
