@@ -20,6 +20,16 @@ DOMAINS = {
             "source lexer diagnostic type value domain transition loan", "valid invalid"),
     "rollback": (2, "object failure", "copy resource", "registration check"),
     "publish": (2, "body failure", "helper sequential", "check existing absent"),
+    "capture": (2, "changes observation", "six nine", "originals closed-loans"),
+    "capture-native": (2, "allocation observation", "failed complete", "changes releases"),
+    "handoff": (2, "recipient names", "retain release", "original renamed"),
+    "custody": (2, "phase outcome", "adopt extract discharge", "valid invalid"),
+    "copy-join": (2, "shape observation", "product sum", "selected original"),
+    "payload": (2, "arm observation", "empty ready cached", "old installed"),
+    "displaced": (2, "field call", "first second", "first second"),
+    "coordinate": (2, "operation outcome", "comparison offset residue", "valid invalid"),
+    "divrem": (2, "operation narrowing", "divide remainder", "proved unproved"),
+    "bounds": (2, "projection outcome", "element subspan", "valid invalid"),
     "carry": (2, "state outcome", "proof place", "valid invalid"),
 }
 
@@ -85,6 +95,35 @@ def plan():
              "sequential writer OOM: preserve previous/absent output")
     crossing("carry", {"proof": "p2430_carried_proof.integration",
                        "place": "p2437_loop_places.integration"}, "preserve or invalidate facts at back edge")
+
+    crossing("capture", {"six": "p1387_owned_six.unit", "nine": "p1387_owned_nine.unit"},
+             "captured originals survive nested matches and all leaf loan scopes close")
+    crossing("copy-join", {"product": "p2167_copy_product_join.integration",
+                           "sum": "p2327_copy_sum_transport.integration"},
+             "native value selected at join and retained Copy value")
+
+    def rectangle(group, name, reason):
+        _, _, first, _ = DOMAINS[group]
+        crossing(group, {value: name for value in first.split()}, reason)
+
+    rectangle("capture-native", "p1387_native.integration",
+              "compare checked capture identities, writes and releases with native observations")
+    rectangle("handoff", "custody_source.integration",
+              "both recipient decisions remain valid after renaming")
+    rectangle("custody", "custody_source.integration",
+              "reject duplicate use, invalid recovery and missing release")
+    rectangle("payload", "p2327_copy_sum_transport.integration",
+              "old tag and payload survive subsequent whole replacement")
+    rectangle("displaced", "p1335_native.integration",
+              "observe replaced field and sibling across two calls for either field order")
+    rectangle("coordinate", "p1878_address_data.integration",
+              "address coordinates preserve units and arithmetic bounds")
+    rectangle("divrem", "p2399_integer_divrem_result_ranges.integration",
+              "narrow only within proved quotient and remainder bounds")
+    rectangle("bounds", "p2338_fixed_array_spans.integration",
+              "distinguish access from a subspan at the array endpoint")
+    add("example-suite/corpus", "all tracked .nl inputs: exit and first diagnostic only",
+        {"cli:tracked-inputs"})
 
     for cfg, name, fault in (
         ("GCC", "p1088_provenance_test.unit", "foreign-state"),

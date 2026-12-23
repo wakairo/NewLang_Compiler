@@ -34,7 +34,7 @@ class Candidate(unittest.TestCase):
     def test_selection(self):
         indexed = {name: (i, {"command": ["probe"]})
                    for i, (cfg, name, *_) in enumerate(matrix.inventory(), 1)
-                   if cfg == "GCC" and not name.startswith("example/")}
+                   if cfg == "GCC" and not name.startswith(("example/", "example-suite/"))}
         indexed["current-r"] = (999, {"command": ["python", "cmake/independent-r-cohort-runner.py"]})
         archived = next(name for cfg, name, *_ in matrix.inventory() if cfg == "archive")
         indexed[archived] = (1000, {"command": ["historic"]})

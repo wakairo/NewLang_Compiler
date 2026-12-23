@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
+from corpus import compare
 from examples import execute
 from matrix import inventory
 
@@ -19,7 +20,7 @@ def registrations(build):
 
 def select(indexed, config):
     rows = inventory()
-    names = {name for cfg, name, *_ in rows if cfg == config and not name.startswith("example/")}
+    names = {name for cfg, name, *_ in rows if cfg == config and not name.startswith(("example/", "example-suite/"))}
     if config == "GCC":
         # Include old-style independent registrations when replaying their trees.
         names.update(name for cfg, name, *_ in rows if cfg == "archive" and name in indexed)
@@ -60,3 +61,4 @@ if __name__ == "__main__":
     subprocess.run(cmd, check=True)
     if args.config == "GCC":
         execute(build / "newlangc", "gcc-14")
+        compare(build / "newlangc", args.workers)

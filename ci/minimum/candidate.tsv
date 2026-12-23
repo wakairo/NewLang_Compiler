@@ -1,7 +1,9 @@
 config	test	coverage	reason
 ASan	p1123_01-stutter-less_oom.unit	fault:CLI-memory head:784a29a845858ba88f6cc7789ec0117ac7e120e3 head:ab1a1879068a69101a65a72af6caa0da5ab58c59	historical failure / previous fault replay
 ASan	p1738_guarded_scoped_helper_rollback.unit	fault:cleanup publish:body=helper,failure=absent publish:body=helper,failure=check publish:body=helper,failure=existing	helper OOM: preserve output and detect cleanup leak / previous fault replay
+GCC	custody_source.integration	custody:phase=adopt,outcome=invalid custody:phase=adopt,outcome=valid custody:phase=discharge,outcome=invalid custody:phase=discharge,outcome=valid custody:phase=extract,outcome=invalid custody:phase=extract,outcome=valid handoff:recipient=release,names=original handoff:recipient=release,names=renamed handoff:recipient=retain,names=original handoff:recipient=retain,names=renamed	both recipient decisions remain valid after renaming / reject duplicate use, invalid recovery and missing release
 GCC	diagnostics.unit	api:boundary=diagnostic,outcome=invalid api:boundary=diagnostic,outcome=valid	public API contract and rejection
+GCC	example-suite/corpus	cli:tracked-inputs	all tracked .nl inputs: exit and first diagnostic only
 GCC	example/escaping-ref	reject:cause=escaping-ref,output=absent reject:cause=escaping-ref,output=check reject:cause=escaping-ref,output=existing reject:cause=escaping-ref,output=stdout	P8-EXIT-DEPENDENCY
 GCC	example/heap-read-if	borrow:owner=heap,loan=read,join=if	CHECK / identical C17 / native O0 & O2
 GCC	example/heap-read-match	borrow:owner=heap,loan=read,join=match	CHECK / identical C17 / native O0 & O2
@@ -37,15 +39,24 @@ GCC	p1146_native.integration	head:5915e51a57512a31d4cbb3f2697e4938e10445ce	histo
 GCC	p1217_source.unit	head:033139e3d0d4bd4adfce193742ceece93f36e7ee head:b2cb6d8456d9a918fd23acf5d8ee71f478be5b09	historical failure
 GCC	p1227_c283_source_native.integration	fault:different-tail	previous fault replay
 GCC	p1272_named_oom.integration	fault:nested-cause	previous fault replay
+GCC	p1335_native.integration	displaced:field=first,call=first displaced:field=first,call=second displaced:field=second,call=first displaced:field=second,call=second	observe replaced field and sibling across two calls for either field order
+GCC	p1387_native.integration	capture-native:allocation=complete,observation=changes capture-native:allocation=complete,observation=releases capture-native:allocation=failed,observation=changes capture-native:allocation=failed,observation=releases	compare checked capture identities, writes and releases with native observations
+GCC	p1387_owned_nine.unit	capture:changes=nine,observation=closed-loans capture:changes=nine,observation=originals	captured originals survive nested matches and all leaf loan scopes close
+GCC	p1387_owned_six.unit	capture:changes=six,observation=closed-loans capture:changes=six,observation=originals	captured originals survive nested matches and all leaf loan scopes close
 GCC	p13_bool.unit	head:64c6c071eaecac9833606ff5c180d032f23134cd head:92379902186e6641581f20eed3da749b3645e77b	historical failure
 GCC	p1549_negative.unit	head:1fcd25f70bb0ad9c473d7fafb78bc48e3f49ef4a	historical failure
 GCC	p1699_guarded_product_native.integration	fault:empty-interval	previous fault replay
 GCC	p1773_sequential_writer_rollback.unit	publish:body=sequential,failure=absent publish:body=sequential,failure=check publish:body=sequential,failure=existing	sequential writer OOM: preserve previous/absent output
+GCC	p1878_address_data.integration	coordinate:operation=comparison,outcome=invalid coordinate:operation=comparison,outcome=valid coordinate:operation=offset,outcome=invalid coordinate:operation=offset,outcome=valid coordinate:operation=residue,outcome=invalid coordinate:operation=residue,outcome=valid	address coordinates preserve units and arithmetic bounds
 GCC	p1975_named_computed_writer.integration	head:7ecf9c61cb9149f9506f8e2e7527fc5890a884ba head:a0067090e1c6d4054edca5cc0eaef20a58a4263f	historical failure
 GCC	p2119_nominal_rollback.unit	rollback:object=copy,failure=check rollback:object=copy,failure=registration	restore context and retry
+GCC	p2167_copy_product_join.integration	copy-join:shape=product,observation=original copy-join:shape=product,observation=selected	native value selected at join and retained Copy value
 GCC	p2175_ordinary_if_edges_owned.unit	head:b72ceebe6e92f85e48e6891804369fb3d3441809	historical failure
 GCC	p2316_pointer_storage_lifetime.integration	fault:expired-place	previous fault replay
+GCC	p2327_copy_sum_transport.integration	copy-join:shape=sum,observation=original copy-join:shape=sum,observation=selected payload:arm=cached,observation=installed payload:arm=cached,observation=old payload:arm=empty,observation=installed payload:arm=empty,observation=old payload:arm=ready,observation=installed payload:arm=ready,observation=old	native value selected at join and retained Copy value / old tag and payload survive subsequent whole replacement
+GCC	p2338_fixed_array_spans.integration	bounds:projection=element,outcome=invalid bounds:projection=element,outcome=valid bounds:projection=subspan,outcome=invalid bounds:projection=subspan,outcome=valid	distinguish access from a subspan at the array endpoint
 GCC	p2391_two_resources_rollback.unit	rollback:object=resource,failure=check rollback:object=resource,failure=registration	restore context and retry
+GCC	p2399_integer_divrem_result_ranges.integration	divrem:operation=divide,narrowing=proved divrem:operation=divide,narrowing=unproved divrem:operation=remainder,narrowing=proved divrem:operation=remainder,narrowing=unproved	narrow only within proved quotient and remainder bounds
 GCC	p2430_carried_proof.integration	carry:state=proof,outcome=invalid carry:state=proof,outcome=valid	preserve or invalidate facts at back edge
 GCC	p2437_loop_places.integration	carry:state=place,outcome=invalid carry:state=place,outcome=valid	preserve or invalidate facts at back edge
 GCC	p514_composition_native.integration	head:42aefeed502a5b9e7d80ffea0a8e8abd7f80aa48	historical failure
