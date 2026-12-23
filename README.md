@@ -87,13 +87,14 @@ for every OS, Linux distribution or toolchain.
 The following are separate records of development, tooling and CI use,
 not a universal compatibility matrix or minimum-version table.
 
-**Supported C compilers: GCC 14.2 or later, or Clang.** This applies to building
-the compiler and to compiling the C it generates. Older GCC stops with an error,
-because [GCC PR114207](https://gcc.gnu.org/PR114207) can silently change the
-result of a correct program at `-O2`, `-O3` or `-Os`. On Ubuntu 24.04 the default
-`gcc` is 13.3; install `gcc-14` and use that name. Some tests call `gcc`
-directly, so put a directory where `gcc` links to `gcc-14` first in `PATH` before
-running the full suite.
+**Supported C compilers: GCC 14.2 or later, or Clang.** CI tests GCC 14 and Clang
+23.1.3. This applies to building the compiler and to compiling the C it
+generates. Older GCC stops with an error, because
+[GCC PR114207](https://gcc.gnu.org/PR114207) can silently change the result of a
+correct program at `-O2`, `-O3` or `-Os`. On Ubuntu 24.04 the default `gcc` is
+13.3; install `gcc-14` and use that name. Some tests call `gcc` directly, so put
+a directory where `gcc` links to `gcc-14` first in `PATH` before running the full
+suite.
 
 | Role / environment | Verified or reported scope | Evidence and limits |
 | --- | --- | --- |
