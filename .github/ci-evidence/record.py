@@ -97,6 +97,9 @@ def durations(job, build, limit_minutes, started, now):
         "deferred_cases": re.findall(r"^DEFERRED (.+)$", raw, re.M),
         "unreached_cases": re.findall(r"^UNREACHED (.+)$", raw, re.M),
         "pending_cases": re.findall(r"^PENDING (.+)$", raw, re.M),
+        "scope": os.environ.get("NEWLANG_TEST_SCOPE"),
+        "test_seconds": round(sum(seconds for seconds, _ in tests.values()), 2),
+        "coverage": "".join("1" if name in tests else "0" for name in sorted(limits)),
         "registered": len(limits),
         "registered_sha256": digest("\n".join(sorted(limits))),
         "executed": len(tests),
@@ -124,6 +127,7 @@ def report(result, rows):
     summary = (f"### {result['job']}: time against limits\n\n{text}\n\n"
                f"Closest to their limit\n\n{table(rows[:SHOWN])}\n\n"
                f"Longest\n\n{table(sorted(rows, key=lambda row: -row[1])[:SHOWN])}\n")
+    summary += f"\n{result.get('scope')} · cumulative CTest seconds {result.get('test_seconds')}\n"
     summary += "\n仕様上の合格に含めない観測\n"
     for key, label in (("pending_cases", "保留"), ("deferred_cases", "Deferred（公開範囲外）"),
                        ("unreached_cases", "拒否理由の検査に未到達")):

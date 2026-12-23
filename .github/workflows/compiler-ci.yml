@@ -2,6 +2,7 @@ name: Compiler validation
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -36,6 +37,7 @@ jobs:
       COMPILER: ${{ matrix.compiler }}
       BUILD_TYPE: ${{ matrix.build_type || 'Debug' }}
       SANITIZER: none
+      LANE: ""
       LIMIT: ${{ matrix.limit_minutes }}
     steps: &validate
       - name: Record the start time
@@ -43,6 +45,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Determine required CTest scope
+        run: python3 .github/ctest-shards/scope.py
       - name: Host prerequisites from signed Ubuntu repositories
         run: |
           set -euo pipefail
@@ -151,8 +156,8 @@ jobs:
           echo "T753 build_wall_seconds=$(( $(date +%s) - build_started ))"
           ctest_started=$(date +%s)
           set +e
-          if test -n "$LANE"; then
-            python3 .github/ctest-shards/run.py "$LANE" "$ctest_workers" build "$RUNNER_TEMP/newlang-shard"
+          if test -n "$LANE" || test "$NEWLANG_TEST_SCOPE" != Full; then
+            python3 .github/ctest-shards/run.py "${LANE:-all}" "$ctest_workers" build "$RUNNER_TEMP/newlang-shard"
           else
             ctest --test-dir build --parallel "$ctest_workers" --output-on-failure
           fi

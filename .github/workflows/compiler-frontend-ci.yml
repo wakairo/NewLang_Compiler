@@ -4,6 +4,7 @@ name: Compiler frontend/C17 reference (NO LLVM; PARTIAL)
 
 on:
   pull_request:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -28,6 +29,15 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Determine required CTest scope
+        run: python3 .github/ctest-shards/scope.py
+
+      - name: Check partitions, gate failures, scope, pending cases and inheritance
+        run: |
+          /usr/bin/python3 .github/ctest-shards/test_shards.py
+          python3 .github/ci-evidence/test_evidence.py
+          python3 tests/p2437/test_pending.py
 
       - name: Verify available Ubuntu runner tools (no LLVM install)
         shell: bash
