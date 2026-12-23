@@ -90,12 +90,11 @@ with tempfile.TemporaryDirectory(prefix="captured-closure-") as directory:
         observations.append({"input": name, "sha256": hashlib.sha256(text.encode()).hexdigest(),
                              "probe_exit": a.returncode, "stdout": a.stdout.decode(), "stderr": ""})
     # The reviewed three-link/five-site profile now admits its full source.
-    # One-link reduced three/five-site probes retain their closed public gate;
-    # outcomes are classified by explicit inputs, never generic failures.
+    # The ordinary node route takes the reduced one-link probes (#2429).
     for name, status, code in [("five_root_three_field", 0, ""),
-                              ("three_allocation_no_links", 3, "ALLOCATED-CARDINALITY-PROFILE"),
-                              ("five_allocation_closure_probe", 3, "ALLOCATED-CARDINALITY-PROFILE"),
-                              ("two_allocation_no_links", 4, "V1-BACKEND-UNSUPPORTED")]:
+                              ("three_allocation_no_links", 0, ""),
+                              ("five_allocation_closure_probe", 0, ""),
+                              ("two_allocation_no_links", 0, "")]:
         text = (fixtures / (name + ".nl")).read_text()
         filename = name + ".nl"
         (root / filename).write_text(text)

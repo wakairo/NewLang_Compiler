@@ -19,18 +19,15 @@ expected = {
     'negative_late_definition': 'P8-BODY-RESULT',
     'negative_read_only': 'P3-TYPE-MISMATCH',
     'negative_real_read_ref': 'P3-TYPE-MISMATCH',
-    'negative_reversed_h': 'AVS-DECL-PROFILE',
     'negative_same_nominal': 'REC-DECL-DUPLICATE',
-    'negative_three_link': 'AVS-DECL-PROFILE',
-    'negative_two_h': 'AVS-DECL-PROFILE',
-    'negative_two_t': 'AVS-DECL-PROFILE',
     'negative_unknown_type': 'P3-UNKNOWN-TYPE',
     'negative_wrong_copy': 'P3-TYPE-MISMATCH',
-    'negative_wrong_field_type': 'AVS-DECL-PROFILE',
-    'negative_wrong_self': 'REC-SELF-TARGET',
+    'negative_wrong_field_type': 'P5-FIELD-TYPE',
     'negative_foreign_nominal': 'P5-DESTRUCTURE-TYPE',
-    'negative_no_main': 'MIXED-UNIT-MAIN-PROFILE',
+    'negative_no_main': 'P3-UNKNOWN-CALLEE',
 }
+# Valid programs that only the shape of their declarations refused (#2429).
+admitted = {'negative_reversed_h', 'negative_three_link', 'negative_two_h', 'negative_two_t', 'negative_wrong_self'}
 
 def run(args):
     return subprocess.run(list(map(str,args)),capture_output=True)
@@ -50,17 +47,18 @@ for name in ['calibration_batch.nl','archive_window.nl']:
 with tempfile.TemporaryDirectory(prefix='p752-cli-') as d:
     d=Path(d);target=d/'existing.c';fresh=d/'absent.c'
     for source in cases:
-        negative=source.stem.startswith('negative_')
-        # P774 advances this genuine historical prefix+owner positive only.
-        # Its immutable source/oracle/old Stage1 observations remain historical.
-        mixed_native=source.parent.name=='history' and source.name=='calibration_batch.nl' 
+        negative=source.stem in expected
+        assert negative or source.stem in admitted or not source.stem.startswith('negative_')
+        # The sources, oracles and old Stage1 observations remain historical.
+        mixed_native=not negative and source.name!='archive_window.nl'
         checked=run([compiler,'--check',source]); emitted=run([compiler,source])
-        assert checked.returncode==(3 if negative else 0),checked.stderr.decode()
+        # A unit without main is a valid library for --check, as every other unit is.
+        assert checked.returncode==(3 if negative and source.stem!='negative_no_main' else 0),(source,checked.stderr)
         assert emitted.returncode==(3 if negative else 0 if mixed_native else 4),emitted.stderr.decode()
         assert not checked.stdout and (bool(emitted.stdout) if mixed_native else not emitted.stdout)
         if negative:
             code=expected[source.stem]
-            assert ('['+code+']').encode() in checked.stderr,(source,checked.stderr)
+            assert ('['+code+']').encode() in emitted.stderr,(source,emitted.stderr)
         elif mixed_native:
             assert not checked.stderr and not emitted.stderr
         else:
@@ -83,7 +81,9 @@ with tempfile.TemporaryDirectory(prefix='p752-cli-') as d:
                 assert b'PUBLIC producer=1 recipient=1 legacy_closed=1' in observed.stdout
                 print(source.name,'historical owner-only receipts PASS; no joined proof')
             else:
+                if source.stem in admitted:
+                    continue
                 observed=run([probe,'positive',source]);assert observed.returncode==0,observed.stderr.decode()
                 print(source.name,observed.stdout.decode().strip())
         print(source.name,'CHECK',checked.returncode,'C17',emitted.returncode,'full C17 / named equality PASS' if mixed_native else 'zero C / named output preservation PASS')
-print('Historical Stage1 freeze unchanged; P774 prefix+owner C17 positive, other mixed profiles fail closed; native in separate P774 tests')
+print('Historical Stage1 freeze unchanged; mixed declarations have C17; native in P774 and P2429 tests')

@@ -55,6 +55,8 @@ typedef struct {
     const NLNominalFamily *nominal_family; /* borrowed from owning context */
     NLTypeId nominal_argument;
     bool incomplete, recursive_header, ordinary_result;
+    /* An ordinary product that a link names before its members complete. */
+    bool linked;
     size_t ordinary_sum_depth; /* zero for types outside the value carrier */
     NLTypeId allocated_target, one_backing_target,
         live_tail_target; /* closed allocation/result registry */
@@ -433,6 +435,11 @@ void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
+bool nl_link_type(const NLSemanticContext *, NLTypeId);
+bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,
+                             NLSemanticValueView);
+NLCheckStatus nl_link_header(NLSemanticContext *, const char *, NLTypeId *);
 bool nl_ordinary_sum_loan_origin(const NLSemanticContext *, NLReferenceFacts,
                                  NLReferenceFacts *);
 bool nl_ordinary_sum_package(const NLSemanticContext *, NLTypeId, NLValueId);
@@ -450,6 +457,10 @@ void nl_raw_dispose(NLSemanticContext *);
 NLCheckStatus nl_raw_clone(const NLSemanticContext *, NLSemanticContext *);
 NLCheckStatus nl_raw_validate(const NLSemanticContext *);
 NLCheckStatus nl_raw_start_root(NLSemanticContext *, NLValueId slot, NLPlaceId);
+/* The target that an unreached arm assumes for a link. */
+NLCheckStatus nl_raw_assume_root(NLSemanticContext *, NLValueId, NLDomainId,
+                                 NLPlaceId *out);
+void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);
 NLCheckStatus nl_raw_apply(NLSemanticContext *, const NLRawOperation *,

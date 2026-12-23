@@ -126,6 +126,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 .nominal_argument = source->types[i].nominal_argument,
                 .incomplete = source->types[i].incomplete,
                 .recursive_header = source->types[i].recursive_header,
+                .linked = source->types[i].linked,
                 .ordinary_result = source->types[i].ordinary_result,
                 .ordinary_sum_depth = source->types[i].ordinary_sum_depth,
                 .option_target = source->types[i].option_target,
@@ -391,6 +392,12 @@ bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
             field.size = 1;
             field.alignment = 1;
             field.layout_known = true;
+        } else if (nl_link_pointer_type(c, fields[i])) {
+            /* C17 stores the address value, so that copying a link never
+             * reads an expired C pointer. */
+            field.size = sizeof(uintptr_t);
+            field.alignment = _Alignof(uintptr_t);
+            field.layout_known = true;
         }
         if (!field.layout_known || !field.size || !field.alignment ||
             !align_native(out->size, field.alignment, &offset) ||
@@ -644,7 +651,8 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
     /* Only direct ptr<H> participates before H completion. */
     if (!nl_recursive_value_type(c, target) &&
         !(kind == NL_TYPE_PTR && c->types[target - 1].incomplete &&
-          c->types[target - 1].recursive_header))
+          (c->types[target - 1].recursive_header ||
+           c->types[target - 1].linked)))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     for (size_t i = 0; i < c->type_count; ++i) {
         const NLSemanticTypeView view = c->types[i].view;
@@ -1281,7 +1289,7 @@ NLCheckStatus nl_sem_register_source_function(NLSemanticContext *c,
 static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
                                         const NLAggregateField *fields,
                                         size_t count, bool product,
-                                        NLTypeId *out)
+                                        NLTypeId header, NLTypeId *out)
 {
     if (c == NULL || name == NULL || name[0] == 0 || fields == NULL ||
         out == NULL)
@@ -1314,11 +1322,14 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
     }
     NLSemanticContext *candidate = NULL;
     NLCheckStatus status = nl_sem_clone(c, &candidate);
-    NLTypeId id = 0;
-    if (status == NL_CHECK_OK)
+    NLTypeId id = header;
+    if (status == NL_CHECK_OK && !header)
         status = nl_sem_nominal(candidate, name, copy, discard, &id);
     if (status == NL_CHECK_OK) {
         NLTypeEntry *entry = &candidate->types[id - 1];
+        entry->incomplete = false;
+        entry->view.is_copy = copy;
+        entry->view.is_discardable = discard;
         entry->view.field_count = count;
         for (size_t f = 0; f < count; ++f) {
             entry->field_types[f] = fields[f].type;
@@ -1349,7 +1360,7 @@ NLCheckStatus nl_semantic_register_aggregate(NLSemanticContext *c,
                                              const NLAggregateField *fields,
                                              size_t count, NLTypeId *out)
 {
-    return register_aggregate(c, name, fields, count, false, out);
+    return register_aggregate(c, name, fields, count, false, 0, out);
 }
 
 NLCheckStatus nl_sem_register_copy_product(NLSemanticContext *c,
@@ -1357,7 +1368,12 @@ NLCheckStatus nl_sem_register_copy_product(NLSemanticContext *c,
                                            const NLAggregateField *fields,
                                            size_t count, NLTypeId *out)
 {
-    return register_aggregate(c, name, fields, count, true, out);
+    /* A link may already have named this product. */
+    const NLTypeId header = *out;
+    if (header && (header > c->type_count || !c->types[header - 1].linked ||
+                   !c->types[header - 1].incomplete))
+        return NL_CHECK_INTERNAL_ERROR;
+    return register_aggregate(c, name, fields, count, true, header, out);
 }
 
 bool nl_semantic_aggregate_field_view(const NLSemanticContext *c, NLTypeId type,
@@ -1482,7 +1498,8 @@ bool nl_ordinary_sum_layout(const NLSemanticContext *c,
             continue;
         NLNominalLayout layout;
         if (!nl_ordinary_copy_sum_type(c, payload) &&
-            !nl_ordinary_copy_member_type(c, payload))
+            !nl_ordinary_copy_member_type(c, payload) &&
+            !nl_link_pointer_type(c, payload))
             return false;
         if (!nl_nominal_layout(c, &payload, 1, &layout))
             return false;
