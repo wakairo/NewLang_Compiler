@@ -1031,8 +1031,7 @@ static bool flat(const NLSemanticContext *c, NLTypeId id)
     return id != nl_semantic_domain_type(c) && t.field_count == 0 &&
            (t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_NOMINAL ||
             t.kind == NL_TYPE_BOOL || t.kind == NL_TYPE_BYTE ||
-            nl_integer_conversion_type(nl_integer_kind(t.kind)) ||
-            t.kind == NL_TYPE_ADDR);
+            nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
 static bool same_ref(NLReferenceFacts a, NLReferenceFacts b)
 {
@@ -1297,7 +1296,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
-            copy_slots_exact_memory && (a->region_count || a->domain_count) &&
+            copy_slots_exact_memory &&
             nl_copy_edge_changes(a, b, NULL, updates))
             status = NL_CHECK_OK;
         return status;
@@ -1487,8 +1486,8 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
         const NLTypeId slot = entry->values[header->slots[i] - 1].type;
         const NLSemanticTypeView type = entry->types[slot - 1].view;
         if (!type.is_copy ||
-            (!nl_integer_conversion_type(nl_integer_kind(type.kind)) &&
-             type.kind != NL_TYPE_BOOL && type.kind != NL_TYPE_BYTE &&
+            (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
+             type.kind != NL_TYPE_BYTE &&
              !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }

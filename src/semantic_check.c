@@ -72,6 +72,11 @@ typedef struct {
     NLCheckedNodeId loan;
 } Array4ReadCheck;
 
+/* The inner operations of store(b, replace(a, read(b))). */
+typedef struct {
+    NLSyntaxNode read, replace, store;
+} Exchange;
+
 /* Each replay carries one real outcome to the enclosing closed allocation
  * exit. Both start at the same issued Some and check both source arms. */
 typedef struct {
@@ -145,6 +150,7 @@ typedef struct Check {
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
+    const Exchange *exchange;           /* borrowed while checking one swap */
     bool capture_copy_body; /* actual or unpublished local-Copy contents */
     NLSymbolId nominal_octet_symbol;
     NLSymbolId readonly_u8_parameter;
@@ -3554,6 +3560,7 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         function.kind != NL_CHECKED_STORE && function.kind != NL_CHECKED_SWAP &&
         function.kind != NL_CHECKED_DOMAIN_FINALIZE &&
         !(check->allocated_slice && (function.kind == NL_CHECKED_INITIALIZE ||
+                                     function.kind == NL_CHECKED_TAKE ||
                                      function.kind == NL_CHECKED_DESTROY))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "P8-BODY-OPERATION",
@@ -3812,9 +3819,95 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
     }
     return id;
 }
+static size_t core_operation(const NLSemanticContext *c, NLCheckedKind kind)
+{
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (c->functions[i].kind == kind && !c->functions[i].body)
+            return i + 1;
+    return 0;
+}
+
+/* An exchange of two ordinary Copy values has the state and the facts of its
+ * two Changes: the first place takes a copy of the second value, and the
+ * second place takes what the first held. For one place this restores it.
+ * An operand that is not a name is evaluated once, into a binding that has
+ * the call's text up to the operand's end for a name. No source name can
+ * spell that. */
+static NLCheckedNodeId exchange_copies(Check *check, const NLSyntaxView *swap)
+{
+    const NLSyntaxNode *const left = swap->data.call.arguments;
+    const NLSyntaxNode *const operands[] = {left,
+                                            nl_syntax_next_argument(left)};
+    const NLSourceSpan texts[] = {
+        {swap->span.start_byte, operands[0]->view.span.end_byte},
+        {swap->span.start_byte, operands[1]->view.span.end_byte}};
+    NLSyntaxNode names[2], bindings[2];
+    NLSyntaxNode block = {
+        .view = {.kind = NL_SYNTAX_BLOCK, .span = swap->span}};
+    const NLSyntaxNode **next = &block.view.data.block.items;
+    for (size_t i = 0; i < 2; ++i) {
+        names[i] = *operands[i];
+        names[i].argument_next = NULL;
+        if (names[i].view.kind == NL_SYNTAX_EXPR_NAME)
+            continue;
+        bindings[i] =
+            (NLSyntaxNode){.view = {.kind = NL_SYNTAX_BINDING,
+                                    .span = operands[i]->view.span,
+                                    .data.binding = {texts[i], operands[i]}}};
+        names[i].view.kind = NL_SYNTAX_EXPR_NAME;
+        names[i].view.data.name = texts[i];
+        *next = &bindings[i];
+        next = (const NLSyntaxNode **)&bindings[i].argument_next;
+        ++block.view.data.block.item_count;
+    }
+    NLSyntaxNode source = names[1], target = names[1];
+    Exchange inner = {.read = {.view = *swap}, .replace = {.view = *swap}};
+    inner.read.view.data.call.arguments = &source;
+    inner.read.view.data.call.argument_count = 1;
+    names[0].argument_next = &inner.read;
+    inner.replace.view.data.call.arguments = &names[0];
+    target.argument_next = &inner.replace;
+    inner.store.view = *swap;
+    inner.store.view.data.call.arguments = &target;
+    block.view.data.block.tail = &inner.store;
+    const Exchange *const outer = check->exchange;
+    check->exchange = &inner;
+    const NLCheckedNodeId id =
+        expression(check, block.view.data.block.items ? &block : &inner.store);
+    check->exchange = outer;
+    return id;
+}
+
+/* The operand names a ref to another kind of target. */
+static bool other_ref_operand(Check *check, const NLSyntaxNode *syntax)
+{
+    const NLSyntaxView *const node = nl_syntax_node_view(syntax);
+    if (node->kind != NL_SYNTAX_EXPR_NAME)
+        return false;
+    const NLSemanticContext *const c = check->context;
+    const NLSymbolId symbol = lexical_binding(check, node->data.name);
+    if (!symbol)
+        return true;
+    const NLSemanticTypeView type =
+        c->types[c->bindings[symbol - 1].view.type - 1].view;
+    return type.kind != NL_TYPE_REF || type.is_exclusive ||
+           !(nl_ordinary_copy_member_type(c, type.target) ||
+             nl_ordinary_copy_sum_type(c, type.target));
+}
+
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                             NLTypeId expected_parameter)
 {
+    const Exchange *const exchange = check->exchange;
+    if (exchange && syntax == &exchange->read.view)
+        return ordinary_copy_read(check, syntax);
+    if (exchange &&
+        (syntax == &exchange->replace.view || syntax == &exchange->store.view))
+        return call_resolved(
+            check, syntax, expected_parameter,
+            core_operation(check->context, syntax == &exchange->store.view
+                                               ? NL_CHECKED_STORE
+                                               : NL_CHECKED_REPLACE));
     const bool assertion =
         equal_name(check, syntax->data.call.callee, "assert");
     const bool reading = equal_name(check, syntax->data.call.callee, "read");
@@ -3922,9 +4015,15 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     const NLCheckedKind operation = c->functions[function_id - 1].kind;
     if (!check->lexical_octet_calls &&
         (operation == NL_CHECKED_STORE || operation == NL_CHECKED_REPLACE ||
-         operation == NL_CHECKED_SWAP) &&
+         operation == NL_CHECKED_SWAP ||
+         (check->in_function_body &&
+          (operation == NL_CHECKED_INITIALIZE || operation == NL_CHECKED_TAKE ||
+           operation == NL_CHECKED_DESTROY))) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
+    if (operation == NL_CHECKED_SWAP && syntax->data.call.argument_count == 2 &&
+        !other_ref_operand(check, syntax->data.call.arguments))
+        return exchange_copies(check, syntax);
     return call_resolved(check, syntax, expected_parameter, function_id);
 }
 
@@ -6617,6 +6716,12 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
                  "results");
             goto cleanup;
         }
+        if (multi && check->in_function_body && rhs.kind != NL_CHECKED_TAKE) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, rhs.span,
+                 "P8-BODY-PROFILE",
+                 "receive both results where take is called");
+            goto cleanup;
+        }
         for (size_t i = 0; i < count; ++i)
             values[i] = rhs.results[i].value;
     }
@@ -6672,7 +6777,7 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
             nl_ordinary_copy_product_type(check->context, type) &&
             nl_ordinary_copy_product_type(check->context, received);
         if (product_receiver ||
-            (!multi && !destructure &&
+            (!destructure &&
              (nl_ordinary_integer_loan_type(check->context, received) ||
               nl_fixed_type(check->context, received) ||
               nl_ordinary_copy_sum_type(check->context, received) ||
@@ -7039,6 +7144,7 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         const NLSyntaxView *v = nl_syntax_node_view(item);
         if (check->in_function_body && v->kind != NL_SYNTAX_BINDING &&
             v->kind != NL_SYNTAX_AGGREGATE_BINDING &&
+            v->kind != NL_SYNTAX_MULTI_BINDING &&
             v->kind != NL_SYNTAX_STATEMENT && v->kind != NL_SYNTAX_RETURN &&
             v->kind != NL_SYNTAX_CONTINUE && v->kind != NL_SYNTAX_BREAK) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, v->span,
@@ -8525,7 +8631,9 @@ static bool arm_frame_with_field(Check *check, const NLSemanticContext *before,
         const NLSemanticPlaceView a = before->places[i], b = after->places[i];
         if ((aggregate &&
              nl_if_field_join_place(check->artifact, aggregate, i + 1)) ||
-            i + 1 == root || (root != 0 && a.parent_sum == root))
+            i + 1 == root || (root != 0 && a.parent_sum == root) ||
+            /* The arms can have put another root there before its end. */
+            (!a.live && !b.live))
             continue;
         if (!same_place_frame(a, b)) {
             /* Ordinary outer affine consumption is joined separately below. */
@@ -8991,7 +9099,6 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
     if (!before.live ||
         !(granted || (eligible && unplaced_independent_root(before))) ||
         !same_place_frame(before, after) ||
-        after.current_value <= entry->value_count ||
         after.current_fact <= entry->last_value_fact ||
         !nl_ordinary_copy_package(entry, before.type, before.current_value,
                                   place, 0) ||
@@ -9031,7 +9138,6 @@ static bool changed_copy_sum(const Check *check, const NLSemanticContext *edge,
                        place <= check->function_place_floor)) &&
            unplaced_independent_root(before) &&
            same_place_frame(before, after) &&
-           after.current_value > entry->value_count &&
            after.current_fact > entry->last_value_fact &&
            nl_ordinary_sum_package(entry, before.type, before.current_value) &&
            nl_ordinary_sum_package(edge, after.type, after.current_value);
@@ -10955,8 +11061,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         if (carried)
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "P14-LOOP-STATE",
-                 "a loop cannot continue yet around a live allocation or a "
-                 "stored pointer");
+                 "a loop cannot continue yet with the values that are alive "
+                 "around it");
         else
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "P14-LOOP-CARRY",
@@ -12979,10 +13085,32 @@ check_body:
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
                 nl_control_exit_view(body.artifact->exits, i);
-            if (edge->kind == NL_EXIT_BREAK)
-                posts[post_count++] =
-                    nl_control_state_context((NLControlState *)edge->state);
+            if (edge->kind != NL_EXIT_BREAK)
+                continue;
+            if (edge->values[0].type != type) {
+                fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
+                     "P14-BREAK-TYPE",
+                     "all normal break results must have the same static type");
+                goto cleanup;
+            }
+            posts[post_count++] =
+                nl_control_state_context((NLControlState *)edge->state);
         }
+        for (i = 1; i < post_count; ++i)
+            for (size_t j = 0; j < loop.bindings; ++j)
+                if (!c->types[c->bindings[j].view.type - 1].view.is_copy &&
+                    first->bindings[j].view.availability !=
+                        posts[i]->bindings[j].view.availability) {
+                    fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
+                         "P14-BREAK-AVAILABILITY",
+                         "break exits disagree on captured non-Copy "
+                         "availability");
+                    goto cleanup;
+                }
+        bool ended = false;
+        if (!end_common_originals(check, posts, post_count, value, &ended,
+                                  syntax->span))
+            goto cleanup;
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         size_t ordinary = 0;
         while (ordinary < post_count &&
@@ -13005,22 +13133,6 @@ check_body:
                 continue;
             const NLSemanticContext *post =
                 nl_control_state_context((NLControlState *)edge->state);
-            if (edge->values[0].type != type) {
-                fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
-                     "P14-BREAK-TYPE",
-                     "all normal break results must have the same static type");
-                goto cleanup;
-            }
-            for (size_t j = 0; j < loop.bindings; ++j)
-                if (!c->types[c->bindings[j].view.type - 1].view.is_copy &&
-                    first->bindings[j].view.availability !=
-                        post->bindings[j].view.availability) {
-                    fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
-                         "P14-BREAK-AVAILABILITY",
-                         "break exits disagree on captured non-Copy "
-                         "availability");
-                    goto cleanup;
-                }
             if (!copy_frame && !arm_frame(check, c, post, 0, loop.places,
                                           loop.scopes, changed, syntax->span))
                 goto cleanup;
@@ -13069,12 +13181,6 @@ check_body:
                 goto cleanup;
             }
         }
-        for (size_t j = 0; j < loop.bindings; ++j)
-            if (!c->types[c->bindings[j].view.type - 1].view.is_copy &&
-                c->bindings[j].view.availability == NL_AVAILABLE &&
-                first->bindings[j].view.availability == NL_CONSUMED &&
-                binding_use(check, j + 1, syntax->span, syntax->span) == 0)
-                goto cleanup;
         for (size_t j = 0; j < loop.places; ++j)
             if (changed[j] &&
                 (!widen_place(check, j, syntax->span) ||

@@ -2928,6 +2928,20 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2429_links_rollback.unit COMMAND p2119_owned rollback "${p2429_input}")
     add_test(NAME p2429_links_named_output.unit COMMAND p694_fault_test
         "${p2429_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2429-links.c" resource)
+    foreach(p2455_part forms random)
+        add_test(NAME p2455_exchange_${p2455_part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2455/run.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" ${p2455_part})
+    endforeach()
+    set(p2455_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2455/ends.nl")
+    set(p2455_exchange_rollback)
+    foreach(p2455_part RANGE 0 3)
+        add_test(NAME p2455_exchange_rollback_${p2455_part}.unit COMMAND p2119_owned rollback
+            "${p2455_input}" ${p2455_part} 4)
+        list(APPEND p2455_exchange_rollback p2455_exchange_rollback_${p2455_part}.unit)
+    endforeach()
+    add_test(NAME p2455_exchange_named_output.unit COMMAND p694_fault_test
+        "${p2455_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2455-ends.c" resource)
     add_test(NAME p2447_unknown_index.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3376,6 +3390,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2447_unknown_index.integration PROPERTIES TIMEOUT 400)
     set_tests_properties(p2429_allocations_forms.integration p2429_allocations_random.integration
         PROPERTIES TIMEOUT 300)
+    set_tests_properties(p2455_exchange_forms.integration p2455_exchange_random.integration
+        ${p2455_exchange_rollback} p2455_exchange_named_output.unit PROPERTIES TIMEOUT 300)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(${p2437_loop_places_rollback}
         p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)
