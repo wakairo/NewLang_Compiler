@@ -9332,7 +9332,8 @@ static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
     /* The legacy H+T fields use a separate registration without an ordinary
      * Copy product layout. Keep their existing field proof requirements. */
     return parent &&
-           nl_ordinary_copy_member_type(c, c->places[parent - 1].type);
+           (nl_ordinary_copy_member_type(c, c->places[parent - 1].type) ||
+            nl_fixed_array_type(c, c->places[parent - 1].type));
 }
 
 static bool has_copy_field_update(const NLSemanticContext *entry,
@@ -10370,7 +10371,9 @@ static bool record_product_exit_fields(const Check *check,
     const NLSemanticPlaceView a = c->places[root - 1],
                               b = post->places[root - 1];
     if (!a.live || !a.independent_root || a.parent_sum ||
-        !nl_ordinary_copy_product_type(c, a.type) || !same_place_frame(a, b) ||
+        !(nl_ordinary_copy_product_type(c, a.type) ||
+          nl_fixed_array_type(c, a.type)) ||
+        !same_place_frame(a, b) ||
         nl_if_call_effect_place(check->artifact, root) ||
         !nl_ordinary_copy_package(c, a.type, a.current_value, root, 0) ||
         !nl_ordinary_copy_package(post, b.type, b.current_value, root, 0))
