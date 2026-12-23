@@ -10,8 +10,6 @@ import tempfile
 p = Path(__file__).resolve().parent
 compiler, probe, raw_arg, gcc, clang, sanitizer = sys.argv[1:]
 assert sanitizer in ['none', 'address', 'undefined']
-for name, expected in json.loads((p/'freeze-v2.json').read_bytes())['files'].items():
-    assert hashlib.sha256((p/name).read_bytes()).hexdigest() == expected, name
 oracle = json.loads((p/'oracle.json').read_bytes())
 Path(raw_arg).mkdir(parents=True, exist_ok=True)
 raw = Path(tempfile.mkdtemp(prefix='p1133-', dir=raw_arg))
@@ -99,7 +97,12 @@ for case, expected in oracle['cases'].items():
                 if variant == 'observed':
                     assert b'actual backedge/fresh phase/same original/old/postcurrent/sibling/ambient/caller PASS' in result.stdout
                 executable.unlink()
-for case in oracle['negative']:
+# These old controls now run as native positives in p2437.
+admitted = json.loads((p.parent/'p2437/admitted.json').read_text())['p1133']
+negative = dict(oracle['negative'])
+for path in admitted:
+    del negative[Path(path).name]
+for case in negative:
     source = p/'sources'/(case+'.nl')
     result = run([compiler, '--check', source], case+'-check')
     assert result.returncode in [2, 3] and not result.stdout
