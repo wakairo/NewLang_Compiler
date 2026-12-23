@@ -1,7 +1,6 @@
 config	test	coverage	reason
 ASan	p1123_01-stutter-less_oom.unit	fault:CLI-memory head:784a29a845858ba88f6cc7789ec0117ac7e120e3 head:ab1a1879068a69101a65a72af6caa0da5ab58c59	historical failure / previous fault replay
-ASan	p1738_guarded_scoped_helper_rollback.unit	fault:cleanup publish:body=helper,failure=absent publish:body=helper,failure=check publish:body=helper,failure=existing	OOM must preserve previous/absent output / previous fault replay
-ASan	p1773_sequential_writer_rollback.unit	publish:body=sequential,failure=absent publish:body=sequential,failure=check publish:body=sequential,failure=existing	OOM must preserve previous/absent output
+ASan	p1738_guarded_scoped_helper_rollback.unit	fault:cleanup publish:body=helper,failure=absent publish:body=helper,failure=check publish:body=helper,failure=existing	helper OOM: preserve output and detect cleanup leak / previous fault replay
 GCC	diagnostics.unit	api:boundary=diagnostic,outcome=invalid api:boundary=diagnostic,outcome=valid	public API contract and rejection
 GCC	example/escaping-ref	reject:cause=escaping-ref,output=absent reject:cause=escaping-ref,output=check reject:cause=escaping-ref,output=existing reject:cause=escaping-ref,output=stdout	P8-EXIT-DEPENDENCY
 GCC	example/heap-read-if	borrow:owner=heap,loan=read,join=if	CHECK / identical C17 / native O0 & O2
@@ -41,6 +40,7 @@ GCC	p1272_named_oom.integration	fault:nested-cause	previous fault replay
 GCC	p13_bool.unit	head:64c6c071eaecac9833606ff5c180d032f23134cd head:92379902186e6641581f20eed3da749b3645e77b	historical failure
 GCC	p1549_negative.unit	head:1fcd25f70bb0ad9c473d7fafb78bc48e3f49ef4a	historical failure
 GCC	p1699_guarded_product_native.integration	fault:empty-interval	previous fault replay
+GCC	p1773_sequential_writer_rollback.unit	publish:body=sequential,failure=absent publish:body=sequential,failure=check publish:body=sequential,failure=existing	sequential writer OOM: preserve previous/absent output
 GCC	p1975_named_computed_writer.integration	head:7ecf9c61cb9149f9506f8e2e7527fc5890a884ba head:a0067090e1c6d4054edca5cc0eaef20a58a4263f	historical failure
 GCC	p2119_nominal_rollback.unit	rollback:object=copy,failure=check rollback:object=copy,failure=registration	restore context and retry
 GCC	p2175_ordinary_if_edges_owned.unit	head:b72ceebe6e92f85e48e6891804369fb3d3441809	historical failure

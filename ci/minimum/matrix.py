@@ -79,9 +79,10 @@ def plan():
                      "value": "semantic_value_use.unit"}, "public API contract and rejection")
     crossing("rollback", {"copy": "p2119_nominal_rollback.unit",
                           "resource": "p2391_two_resources_rollback.unit"}, "restore context and retry")
-    crossing("publish", {"helper": "p1738_guarded_scoped_helper_rollback.unit",
-                         "sequential": "p1773_sequential_writer_rollback.unit"},
-             "OOM must preserve previous/absent output", "ASan")
+    crossing("publish", {"helper": "p1738_guarded_scoped_helper_rollback.unit"},
+             "helper OOM: preserve output and detect cleanup leak", "ASan")
+    crossing("publish", {"sequential": "p1773_sequential_writer_rollback.unit"},
+             "sequential writer OOM: preserve previous/absent output")
     crossing("carry", {"proof": "p2430_carried_proof.integration",
                        "place": "p2437_loop_places.integration"}, "preserve or invalidate facts at back edge")
 
