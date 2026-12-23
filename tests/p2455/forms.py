@@ -66,8 +66,8 @@ class Source(programs.Source):
 
         def take(pointer, expected):
             old, empty, slot = self.fresh(), self.fresh(), self.fresh()
-            return slot, f"let {slot} = loan_exclusive_read({domain}) {{ |z| let ({old}, {empty}) = take({pointer}, z);" \
-                f" let v = {part.replace('r', old)}; assert(v == {expected}); {empty} }}; "
+            return slot, f"let {slot} = loan_exclusive_read({domain}) {{ |z| let ({old}, {empty}) = take({pointer}, " \
+                f"z); let v = {part.replace('r', old)}; assert(v == {expected}); {empty} }}; "
 
         text = f"let {seen} = loan_read({domain}) {{ |s| let r = ref_from_ptr(read, {pointer}, s); read({part}) }}; "
         slot, step = take(pointer, seen)

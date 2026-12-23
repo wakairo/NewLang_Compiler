@@ -150,7 +150,7 @@ typedef struct Check {
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
-    const Exchange *exchange; /* borrowed while checking one swap */
+    const Exchange *exchange;           /* borrowed while checking one swap */
     bool capture_copy_body; /* actual or unpublished local-Copy contents */
     NLSymbolId nominal_octet_symbol;
     NLSymbolId readonly_u8_parameter;
@@ -3803,17 +3803,18 @@ static NLCheckedNodeId exchange_copies(Check *check, const NLSyntaxView *swap)
         {swap->span.start_byte, operands[0]->view.span.end_byte},
         {swap->span.start_byte, operands[1]->view.span.end_byte}};
     NLSyntaxNode names[2], bindings[2];
-    NLSyntaxNode block = {.view = {.kind = NL_SYNTAX_BLOCK, .span = swap->span}};
+    NLSyntaxNode block = {
+        .view = {.kind = NL_SYNTAX_BLOCK, .span = swap->span}};
     const NLSyntaxNode **next = &block.view.data.block.items;
     for (size_t i = 0; i < 2; ++i) {
         names[i] = *operands[i];
         names[i].argument_next = NULL;
         if (names[i].view.kind == NL_SYNTAX_EXPR_NAME)
             continue;
-        bindings[i] = (NLSyntaxNode){
-            .view = {.kind = NL_SYNTAX_BINDING,
-                     .span = operands[i]->view.span,
-                     .data.binding = {texts[i], operands[i]}}};
+        bindings[i] =
+            (NLSyntaxNode){.view = {.kind = NL_SYNTAX_BINDING,
+                                    .span = operands[i]->view.span,
+                                    .data.binding = {texts[i], operands[i]}}};
         names[i].view.kind = NL_SYNTAX_EXPR_NAME;
         names[i].view.data.name = texts[i];
         *next = &bindings[i];
@@ -3861,13 +3862,13 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     const Exchange *const exchange = check->exchange;
     if (exchange && syntax == &exchange->read.view)
         return ordinary_copy_read(check, syntax);
-    if (exchange && (syntax == &exchange->replace.view ||
-                     syntax == &exchange->store.view))
-        return call_resolved(check, syntax, expected_parameter,
-                             core_operation(check->context,
-                                            syntax == &exchange->store.view
-                                                ? NL_CHECKED_STORE
-                                                : NL_CHECKED_REPLACE));
+    if (exchange &&
+        (syntax == &exchange->replace.view || syntax == &exchange->store.view))
+        return call_resolved(
+            check, syntax, expected_parameter,
+            core_operation(check->context, syntax == &exchange->store.view
+                                               ? NL_CHECKED_STORE
+                                               : NL_CHECKED_REPLACE));
     const bool assertion =
         equal_name(check, syntax->data.call.callee, "assert");
     const bool reading = equal_name(check, syntax->data.call.callee, "read");
@@ -9027,7 +9028,6 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
     if (!before.live ||
         !(granted || (eligible && unplaced_independent_root(before))) ||
         !same_place_frame(before, after) ||
-        after.current_value <= entry->value_count ||
         after.current_fact <= entry->last_value_fact ||
         !nl_ordinary_copy_package(entry, before.type, before.current_value,
                                   place, 0) ||
@@ -9067,7 +9067,6 @@ static bool changed_copy_sum(const Check *check, const NLSemanticContext *edge,
                        place <= check->function_place_floor)) &&
            unplaced_independent_root(before) &&
            same_place_frame(before, after) &&
-           after.current_value > entry->value_count &&
            after.current_fact > entry->last_value_fact &&
            nl_ordinary_sum_package(entry, before.type, before.current_value) &&
            nl_ordinary_sum_package(edge, after.type, after.current_value);
@@ -10972,8 +10971,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         if (carried)
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "P14-LOOP-STATE",
-                 "a loop cannot continue yet around a live allocation or a "
-                 "stored pointer");
+                 "a loop cannot continue yet with the values that are alive "
+                 "around it");
         else
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
                  "P14-LOOP-CARRY",

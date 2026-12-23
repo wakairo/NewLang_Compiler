@@ -845,8 +845,7 @@ static bool copy_call_take(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedNodeView *empty =
         old ? nl_checked_node_view(f, old->next_argument) : NULL;
     if (!plan->world_sealed || take->kind != NL_CHECKED_TAKE ||
-        take->result_count != 2 || take->argument_count != 2 ||
-        !empty ||
+        take->result_count != 2 || take->argument_count != 2 || !empty ||
         item->argument_count != 2 || empty->next_argument)
         return false;
     const NLCheckedNodeView *pointer =
@@ -867,9 +866,9 @@ static bool copy_call_take(CopyCallPlan *plan, CopyCallFrame *frame,
            to.kind == NL_TYPE_SLOT && from.target == take->type &&
            to.target == take->type && value.type == take->type &&
            nl_allocated_copy_type(c, take->type) &&
-           (product ? copy_call_product(c, value.type, value.value, &held)
-                    : copy_call_package(c, value.type, value.value, 0,
-                                        &held)) &&
+           (product
+                ? copy_call_product(c, value.type, value.value, &held)
+                : copy_call_package(c, value.type, value.value, 0, &held)) &&
            copy_call_expression(plan, frame, take->first_argument, depth + 1) &&
            copy_call_receive(plan, frame, old, value.type, value.value) &&
            copy_call_receive(plan, frame, empty, slot.type, slot.value);

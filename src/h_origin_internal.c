@@ -988,7 +988,8 @@ bool nl_h_custody_copy_match_join(const NLCheckedFragment *owner,
         e->copy_join.fact > world->last_value_fact)
         return false;
     const NLSemanticPlaceView *place = &world->places[e->copy_join.target - 1];
-    if (place->incarnation != e->copy_join.incarnation ||
+    /* The place can hold a later root since. */
+    if (place->incarnation < e->copy_join.incarnation ||
         world->values[e->copy_join.current - 1].type != place->type)
         return false;
     return true;
