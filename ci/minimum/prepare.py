@@ -11,7 +11,7 @@ ROOT = HERE.parents[1]
 
 def faults():
     with (HERE / "faults.tsv").open() as stream:
-        rows = list(csv.DictReader(stream, delimiter="\t"))
+        rows = list(csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE))
     if [int(r["id"]) for r in rows] != list(range(31)):
         raise ValueError("expected training case 0, then 1..30")
     return rows
