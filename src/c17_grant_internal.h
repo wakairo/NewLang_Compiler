@@ -1,6 +1,7 @@
 #ifndef NL_C17_GRANT_INTERNAL_H
 #define NL_C17_GRANT_INTERNAL_H
 #include "allocated_node_internal.h"
+#include "checked_c_target.h"
 #include "control.h"
 #include "fixed_field_internal.h"
 #include "h_origin_internal.h"
@@ -419,6 +420,7 @@ static bool emit_grants(FILE *out, const NLCheckedFragment *entry,
     bool ok = nl_h_origin_validate(entry) &&
               nl_checked_proof_class(entry) == NL_CHECKED_MACHINE_PROVED &&
               grant_put(e,
+                        NL_C17_GCC_VERSION_GUARD
                         "#include <stddef.h>\n#include <stdint.h>\n#include "
                         "<stdlib.h>\n#include <stdio.h>\n"
                         "_Static_assert(SIZE_MAX==UINTMAX_C(%zu) && "

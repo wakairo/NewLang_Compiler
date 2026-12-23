@@ -7,6 +7,10 @@ import tempfile
 
 compiler, cc, sanitizer = sys.argv[1:]
 source = pathlib.Path(__file__).with_name("pointer_store.nl")
+# One source for each place that starts a generated C file.
+EMITTERS = """p603/gt p965/sources/four_field p1420/U p1492/M-max-bound
+p1549/source/tail-copy p1554/source/wide-offset p1682/source/zero p2045/two
+p2367/r2 p2373/r4""".split()
 flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
 if sanitizer != "none":
     flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
@@ -37,12 +41,16 @@ with tempfile.TemporaryDirectory() as directory:
         result = run(str(program))
         assert result.returncode == 0, (level, result.returncode, result.stderr)
 
-    # The guard is the first conditional, so check it apart from host headers.
+    # Check the guard apart from host headers, and that every emitter has it.
     text = emitted.stdout
     start = text.index("#if defined(__GNUC__)")
+    guard_text = text[start:text.index("#endif", start)] + "#endif\n"
+    for name in EMITTERS:
+        other = run(compiler, str(source.parents[1] / f"{name}.nl"))
+        assert other.returncode == 0, (name, other.stderr)
+        assert other.stdout.count(guard_text) == 1, name
     guard = root / "guard.c"
-    guard.write_text(text[start:text.index("#endif", start)] + "#endif\n",
-                     encoding="utf-8")
+    guard.write_text(guard_text, encoding="utf-8")
     for major, minor, accepted in (
             (11, 5, False), (12, 5, False), (13, 3, False), (13, 5, False),
             (14, 1, False), (14, 2, True), (15, 0, True), (16, 2, True)):
