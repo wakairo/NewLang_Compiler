@@ -41,6 +41,7 @@ def main(compiler, host, sanitizer):
             "array-branch-copy-offset", "array-branch-whole-span",
             "array-branch-other-span", "array-other-length-skipped",
             "array-other-length-only", "array-same-span-calls",
+            "guarded-replace", "array-other-length-ambiguous",
         ):
             native(compiler, host, sanitizer, HERE / (name + ".nl"), case(name))
 
@@ -54,8 +55,6 @@ def main(compiler, host, sanitizer):
             ("array-wrong-count", "ARRAY-INITIALIZER-ARITY"),
             ("array-wrong-extent", "P3-TYPE-MISMATCH"),
             ("array-wrong-member", "ARRAY-ELEMENT-TYPE"),
-            ("guarded-replace", "P7-SINGULAR-REF-PRECISION"),
-            ("array-other-length-ambiguous", "P7-SINGULAR-REF-PRECISION"),
         ):
             reject(compiler, HERE / (name + ".nl"), case(name), code)
 
@@ -159,6 +158,21 @@ def main(compiler, host, sanitizer):
             ("array-match-write-loan", "array-match-in-loan", (
                 ("loan_read(input)", "loan_write(input)"),
             )),
+            ("array-write-offset-other-value", "array-value-write-offset", (
+                ("observation == requested && observation < usize(1) && index < len(view)",
+                 "requested < usize(1) && index < len(view)"),
+            )),
+            ("array-other-length-equal", "array-other-length-skipped", (
+                ("index < len(other) && index < usize(2)",
+                 "index <= len(other) && index < usize(2)"),
+                ("assert(next_sibling == u8(83))", "assert(next_sibling == u8(103))"),
+                ("assert(still_unchanged == u8(83))", "assert(still_unchanged == u8(103))"),
+            )),
+            ("array-same-span-reached-ambiguous", "array-same-span-calls", (
+                ("    let written = update(original, usize(0), u8(72));",
+                 "    let position = if (u8(12) < u8(13)) { usize(0) } else { usize(1) };\n"
+                 "    let written = update(original, position, u8(72));"),
+            )),
         ):
             native(compiler, host, sanitizer, derived(name, original, *edits), case(name))
 
@@ -184,26 +198,13 @@ def main(compiler, host, sanitizer):
     copy
 """),
             )),
-            ("array-write-offset-other-value", "array-value-write-offset", "P7-SINGULAR-REF-PRECISION", (
-                ("observation == requested && observation < usize(1) && index < len(view)",
-                 "requested < usize(1) && index < len(view)"),
-            )),
             ("array-write-skipped-oob", "array-write-skipped-normal", "SPAN-ELEMENT-BOUNDS", (
                 ("index == requested && index < len(view)",
                  "index == requested && index <= len(view)"),
             )),
-            ("array-other-length-equal", "array-other-length-skipped", "P7-SINGULAR-REF-PRECISION", (
-                ("index < len(other) && index < usize(2)",
-                 "index <= len(other) && index < usize(2)"),
-            )),
             ("array-same-span-inclusive", "array-same-span-calls", "SPAN-ELEMENT-BOUNDS", (
                 ("if (index < len(window)) {\n            replace",
                  "if (index <= len(window)) {\n            replace"),
-            )),
-            ("array-same-span-reached-ambiguous", "array-same-span-calls", "P7-SINGULAR-REF-PRECISION", (
-                ("    let written = update(original, usize(0), u8(72));",
-                 "    let position = if (u8(12) < u8(13)) { usize(0) } else { usize(1) };\n"
-                 "    let written = update(original, position, u8(72));"),
             )),
         ):
             reject(compiler, derived(name, original, *edits), case(name), code)

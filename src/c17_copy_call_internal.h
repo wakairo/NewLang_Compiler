@@ -2225,17 +2225,8 @@ static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
            copy_call_reference_copy(expected, pointer);
 }
 
-/* A loop repeats this code, here or around one of the calls that led here. */
-static bool copy_call_iterating(const CopyCallFrame *frame)
-{
-    for (; frame; frame = frame->outer ? frame->outer : frame->caller)
-        if (frame->loop)
-            return true;
-    return false;
-}
-
-/* Replay either the skipped actual or the bounded point selection in repeated
- * code. The generated expression writes the selected place. */
+/* Replay the bounded point selection over every child that it can write. The
+ * generated expression writes the selected place. */
 static bool copy_call_retained_array_change(CopyCallPlan *plan,
                                             CopyCallFrame *frame,
                                             NLCheckedNodeId id,
@@ -2256,27 +2247,23 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
                            incoming->results[0].value, 0, &package))
         return false;
     /* The active loan of the root was matched with the operand. */
-    const bool loop_write = copy_call_iterating(frame);
-    if (loop_write) {
-        for (size_t i = 0; i < capability.reference_count; ++i) {
-            const NLReferenceFacts ref = capability.references[i];
-            NLSemanticPlaceView member;
-            if (ref.scope != first.scope || !ref.writable ||
-                !nl_semantic_place_view(f->context, ref.place, &member) ||
-                member.parent_aggregate != child.parent_aggregate ||
-                member.parent_incarnation != root.incarnation)
-                return false;
-        }
-    } else if (frame->function->declaration->result != root.type)
-        return false;
+    for (size_t i = 0; i < capability.reference_count; ++i) {
+        const NLReferenceFacts ref = capability.references[i];
+        NLSemanticPlaceView member;
+        if (ref.scope != first.scope || !ref.writable ||
+            !nl_semantic_place_view(f->context, ref.place, &member) ||
+            member.parent_aggregate != child.parent_aggregate ||
+            member.parent_incarnation != root.incarnation)
+            return false;
+    }
     NLIntegerSpanPoint point;
     if (!nl_integer_replay_span_point(f, id, frame->function->body,
-                                      node->first_argument, loop_write,
-                                      frame->loop, &point)) {
+                                      node->first_argument, true, frame->loop,
+                                      &point)) {
         plan->range_oom = true;
         return false;
     }
-    return (loop_write ? point.bounded : point.skipped) &&
+    return point.bounded &&
            (node->kind != NL_CHECKED_REPLACE ||
             copy_call_package(f->context, node->type, node->results[0].value, 0,
                               &package));

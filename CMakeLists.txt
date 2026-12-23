@@ -2909,6 +2909,13 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2435/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set_tests_properties(p2435_value_places.integration PROPERTIES TIMEOUT 180)
+    add_test(NAME p2447_unknown_index.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    set(p2447_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/helper.nl")
+    add_test(NAME p2447_unknown_index_rollback.unit COMMAND p2119_owned rollback "${p2447_input}")
+    add_test(NAME p2447_unknown_index_named_output.unit COMMAND p694_fault_test
+        "${p2447_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2447-helper.c" resource)
     add_test(NAME p2437_loop_places.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2437/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3347,6 +3354,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2430_carried_proof.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(p2430_carried_proof_rollback.unit
         p2430_carried_proof_named_output.unit PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2447_unknown_index.integration PROPERTIES TIMEOUT 400)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(${p2437_loop_places_rollback}
         p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)

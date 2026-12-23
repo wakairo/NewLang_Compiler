@@ -1389,11 +1389,10 @@ static bool checked_expression_range(void *, const NLCheckedFragment *,
                                      const NLIntegerSpanBounds *,
                                      NLIntegerRange *);
 
-/* A definition or a skipped actual still needs a valid retained source arm.
- * Check every possible child of that point selection, observing all conflict
- * and dependency rules. Its abstract result and state describe a choice of
- * one Change. A reached non-loop invocation needs a singular ref. Repeated
- * code instead checks the effect on all possible children. */
+/* The index can select one of several children. Check every possible child of
+ * that point selection, observing all conflict and dependency rules. Its
+ * abstract result and state describe a choice of one Change, so no child
+ * keeps an old value fact. */
 static bool retained_array_change(Check *check, NLCheckedNodeId call,
                                   NLCheckedNodeView operation,
                                   const NLCheckedNodeId *args, NLValueId ref,
@@ -1404,18 +1403,15 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
     const NLSemanticValueView capability = c->values[ref - 1];
     const NLSemanticTypeView type = c->types[capability.type - 1].view;
     const NLPlaceId root = array_child_root(c, capability.references[0].place);
-    const bool loop_write = check->iterating && root;
-    if ((!check->in_source_loan && !loop_write) || !root ||
-        (!loop_write && c->places[root - 1].type != check->function_result) ||
-        type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
+    if (!root || type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
         type.is_exclusive || !nl_ordinary_copy_member_type(c, type.target) ||
         !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
         return write_ref(check, ref, span);
     NLIntegerSpanPoint point;
-    if (!nl_integer_span_point(check->artifact, c, args[0], loop_write,
+    if (!nl_integer_span_point(check->artifact, c, args[0], true,
                                checked_expression_range, check, &point))
         return host(check, NL_CHECK_OUT_OF_MEMORY, span);
-    if (!point.bounded || (!loop_write && !check->definition && !point.skipped))
+    if (!point.bounded)
         return write_ref(check, ref, span);
     if (!reference_live(check, ref, span))
         return false;
@@ -1460,8 +1456,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
         operation.results[0] = (NLCheckedResult){type.target, old};
     }
     *view(check, call) = operation;
-    if (!loop_write)
-        check->retained_array_skip |= point.skipped;
+    check->retained_array_skip |= point.skipped;
     return true;
 }
 

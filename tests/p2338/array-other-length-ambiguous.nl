@@ -22,21 +22,21 @@ fn pick(input: Array<u8,3>, index: usize) -> u8 {
 fn main() -> unit {
     let original = Array<u8,3>{u8(29), u8(57), u8(83)};
     let written = change(original, usize(0), usize(0), u8(71));
-    let untouched = change(written, usize(1), usize(1), u8(103));
-    let next = change(untouched, usize(0), usize(0), u8(97));
+    let second = change(written, usize(1), usize(1), u8(103));
+    let next = change(second, usize(0), usize(0), u8(97));
     let old = pick(original, usize(1));
     let after_write = pick(written, usize(1));
-    let after_skip = pick(untouched, usize(1));
+    let after_second = pick(second, usize(1));
     let sibling = pick(next, usize(0));
     let next_value = pick(next, usize(1));
     let next_sibling = pick(next, usize(2));
-    let still_unchanged = pick(untouched, usize(2));
+    let written_second = pick(second, usize(2));
     assert(old == u8(57));
     assert(after_write == u8(71));
-    assert(after_skip == u8(71));
+    assert(after_second == u8(71));
     assert(sibling == u8(29));
     assert(next_value == u8(97));
-    assert(next_sibling == u8(83));
-    assert(still_unchanged == u8(83));
+    assert(next_sibling == u8(103));
+    assert(written_second == u8(103));
     unit
 }

@@ -7,8 +7,11 @@ fn change(input: Array<u8,2>, index: usize) -> u8 {
 }
 fn main() -> unit {
     let input = Array<u8,2>{u8(72), u8(203)};
-    assert(change(input, usize(0)) == u8(72));
-    assert(change(input, usize(1)) == u8(203));
-    assert(change(input, usize(2)) == u8(0));
+    let old0 = change(input, usize(0));
+    assert(old0 == u8(72));
+    let old1 = change(input, usize(1));
+    assert(old1 == u8(203));
+    let old2 = change(input, usize(2));
+    assert(old2 == u8(0));
     unit
 }
