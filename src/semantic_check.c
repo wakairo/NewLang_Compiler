@@ -997,7 +997,16 @@ static bool ordinary_domain_read_ref(const NLSemanticContext *c, NLTypeId type)
            ref.target == nl_semantic_domain_type(c);
 }
 
+/* A pointer to any Copy object that a grant can hold. What the object is made
+ * of does not matter to the Domain that keeps it alive. */
 static bool ordinary_root_pointer(const NLSemanticContext *c, NLTypeId type)
+{
+    const NLSemanticTypeView pointer = c->types[type - 1].view;
+    return pointer.kind == NL_TYPE_PTR &&
+           nl_ordinary_copy_member_type(c, pointer.target);
+}
+
+static bool ordinary_product_pointer(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_link_pointer_type(c, type) &&
            nl_ordinary_copy_product_type(c, c->types[type - 1].view.target);
@@ -1016,6 +1025,17 @@ static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
 {
     return type == nl_semantic_domain_type(c) ||
            type == nl_semantic_core_type(c, NL_TYPE_ALLOCATION);
+}
+
+/* A scalar pointer without a Domain in the signature can also name a lexical
+ * object. Its definition keeps one symbolic target of its own. */
+static bool relative_root_pointer(const NLSemanticContext *c,
+                                  const NLFunctionEntry *function,
+                                  NLTypeId type)
+{
+    return ordinary_product_pointer(c, type) ||
+           (ordinary_root_pointer(c, type) &&
+            has_domain_ref_parameter(c, function));
 }
 
 static bool ordinary_resource_body(const NLSemanticContext *c,
@@ -4895,6 +4915,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     const bool sum_loan = ordinary_sum_loan_root(check, reference, type.access);
     if (!array_root && !sum_loan && !allocated_copy && !ordinary_product &&
         !linked_read && !lexical_integer_root(c, place) &&
+        !symbolic_domain_root(check, place) &&
         !(unplaced_independent_root(place) &&
           ordinary_scalar_ref(c, capability.type) &&
           symbolic_ref_formal(check, capability.type, reference))) {
@@ -19358,9 +19379,9 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
         nl_ordinary_copy_product_type(c, type) ||
         nl_ordinary_copy_sum_type(c, type))
         return true;
-    if (parameter &&
-        (ordinary_domain_read_ref(c, type) || ordinary_root_pointer(c, type) ||
-         ordinary_resource_owner(c, type)))
+    if (ordinary_root_pointer(c, type) ||
+        (parameter && (ordinary_domain_read_ref(c, type) ||
+                       ordinary_resource_owner(c, type))))
         return true;
     const NLSemanticTypeView t = c->types[type - 1].view;
     if (t.kind == NL_TYPE_SUM) {
@@ -19384,27 +19405,22 @@ static bool body_signature(const NLSemanticContext *c,
     if (!body_signature_type(c, result, false))
         return false;
     bool structured = copy_call_aggregate_type(c, result);
-    bool by_value = structured || nl_ordinary_copy_member_type(c, result);
-    bool root_pointer = false, resource_parameter = false;
+    bool by_value = structured || nl_ordinary_copy_member_type(c, result) ||
+                    ordinary_root_pointer(c, result);
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
         if (!body_signature_type(c, type, true))
             return false;
         const bool aggregate = copy_call_aggregate_type(c, type);
-        const bool pointer = ordinary_root_pointer(c, type);
-        const bool resource = ordinary_domain_read_ref(c, type) ||
-                              ordinary_resource_owner(c, type);
         structured |= aggregate;
-        root_pointer |= pointer;
-        resource_parameter |= resource;
         by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
                     ordinary_aggregate_ref(c, type) ||
-                    ordinary_scalar_ref(c, type) || resource || pointer;
+                    ordinary_scalar_ref(c, type) ||
+                    ordinary_domain_read_ref(c, type) ||
+                    ordinary_resource_owner(c, type) ||
+                    ordinary_root_pointer(c, type);
     }
-    /* This profile adds linked root pointers to signatures that carry a
-     * Domain loan or an original owner. Existing dedicated pointer-only
-     * writers keep their own admission and evidence requirements. */
-    return (!root_pointer || resource_parameter) && (!structured || by_value);
+    return !structured || by_value;
 }
 
 /* Definition checking must not depend on any caller's runtime/fixture state. */
@@ -19602,7 +19618,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
         const bool symbolic_root =
             model_owners && ordinary_root_pointer(c, type);
         if (t.kind == NL_TYPE_REF ||
-            (t.kind == NL_TYPE_PTR && !ordinary_root_pointer(c, type)) ||
+            (t.kind == NL_TYPE_PTR &&
+             !relative_root_pointer(c, &function, type)) ||
             symbolic_root) {
             NLValueId referent = domain;
             if (!referent)
@@ -20862,6 +20879,17 @@ register_function_unit(NLSemanticContext *context,
         if (!host(&check, registered, s->span))
             goto failure;
         d->function = check.context->function_count;
+        /* The object layout does not depend on where the first grant is. */
+        for (size_t p = 0; p < parameter; ++p)
+            if (ordinary_root_pointer(check.context, types[p]) &&
+                !nl_link_pointer_type(check.context, types[p])) {
+                const NLCheckStatus layout = nl_allocated_prepare_layout(
+                    check.context,
+                    check.context->types[types[p] - 1].view.target);
+                if (layout != NL_CHECK_SEMANTIC_UNSUPPORTED &&
+                    !host(&check, layout, s->span))
+                    goto failure;
+            }
         check.context->functions[d->function - 1].owner_receiver = owner;
         check.context->functions[d->function - 1].owner_producer = producer;
         check.context->functions[d->function - 1].custody_recipient = custody;

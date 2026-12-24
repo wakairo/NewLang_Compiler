@@ -1473,8 +1473,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         (decl->count && !decl->parameters) || decl->result != call->type ||
         copy_grant_handle(c, call->type) || copy_grant_bundle(c, call->type) ||
         call->type == nl_semantic_domain_type(c) ||
-        copy_grant_pointer(f, call) ||
-        nl_ordinary_integer_pointer_type(c, call->type, &pointer) ||
+        (nl_ordinary_integer_pointer_type(c, call->type, &pointer) &&
+         !copy_grant_pointer(f, call)) ||
         decl->caller_effects || decl->hidden_dependencies ||
         decl->owner_receiver || decl->owner_producer ||
         decl->custody_recipient || !predicate_name(f, call->name, decl->name))
@@ -1492,9 +1492,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             ((copy_grant_handle(c, actual->type) ||
               actual->type == nl_semantic_domain_type(c)) &&
              !copy_grant_owner_actual(plan, c, actual)) ||
-            (copy_grant_pointer(f, actual) &&
-             !nl_link_pointer_type(c, actual->type)) ||
-            nl_ordinary_integer_pointer_type(c, actual->type, &pointer))
+            (nl_ordinary_integer_pointer_type(c, actual->type, &pointer) &&
+             !copy_grant_pointer(f, actual)))
             return false;
         NLSemanticValueView capability;
         const bool adapts = actual->type != decl->parameters[i];
@@ -3361,6 +3360,17 @@ static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
            copy_call_emit_type(stream, c, type);
 }
 
+/* Every pointer that crosses a function boundary carries the grant handle.
+ * The plan admits no pointer to a lexical object there. */
+static bool copy_call_emit_boundary(FILE *stream, const NLSemanticContext *c,
+                                    NLTypeId type, bool writable)
+{
+    if (c->types[type - 1].view.kind == NL_TYPE_PTR)
+        return (writable || fputs("const ", stream) >= 0) &&
+               fputs("uintptr_t", stream) >= 0;
+    return copy_call_emit_declaration(stream, c, type, writable);
+}
+
 /* Save each evaluated actual before the next one can change its source. */
 static bool copy_call_emit_actuals(FILE *stream, const NLCheckedFragment *f,
                                    NLCheckedNodeId id, size_t depth,
@@ -3372,8 +3382,7 @@ static bool copy_call_emit_actuals(FILE *stream, const NLCheckedFragment *f,
         const NLCheckedNodeView *actual = nl_checked_node_view(f, arg);
         if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
             !v0_indent(stream, depth) ||
-            !copy_call_emit_declaration(stream, f->context, actual->type,
-                                        false) ||
+            !copy_call_emit_boundary(stream, f->context, actual->type, false) ||
             fprintf(stream, " nl_actual_%zu_%zu = ", id, i) < 0 ||
             !copy_call_emit_value(stream, f, arg, depth) ||
             fputs(";\n", stream) < 0)
@@ -3393,7 +3402,7 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
         return false;
     if (!v0_indent(stream, depth) ||
         (result && (fputs("const ", stream) < 0 ||
-                    !copy_call_emit_type(stream, f->context, call->type) ||
+                    !copy_call_emit_checked_type(stream, f, call) ||
                     fprintf(stream, " nl_call_%zu = ", id) < 0)) ||
         fprintf(stream, "nl_fn_%zu(", call->function) < 0)
         return false;
@@ -4393,13 +4402,14 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
     if (fputs("static ", stream) < 0 ||
         (decl->result == plan->unit
              ? fputs("void", stream) < 0
-             : !copy_call_emit_type(stream, f->context, decl->result)) ||
+             : !copy_call_emit_boundary(stream, f->context, decl->result,
+                                        true)) ||
         fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
         (!decl->count && fputs("void", stream) < 0))
         return false;
     for (size_t i = 0; i < decl->count; ++i)
         if ((i && fputs(", ", stream) < 0) ||
-            !copy_call_emit_declaration(
+            !copy_call_emit_boundary(
                 stream, f->context, decl->parameters[i],
                 copy_call_written(f, fn->first_formal + i)) ||
             fprintf(stream, " nl_local_%zu", fn->first_formal + i) < 0)
