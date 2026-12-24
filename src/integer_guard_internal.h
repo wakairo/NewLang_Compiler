@@ -15,8 +15,10 @@ typedef struct {
 
 typedef struct NLIntegerSpanBounds NLIntegerSpanBounds;
 
+/* Otherwise the arm is 0 or 1 of an IF, or the one-based variant that enters
+ * an arm of a MATCH. */
 enum {
-    NL_INTEGER_GUARD_JOIN = 2
+    NL_INTEGER_GUARD_JOIN = NL_SEMANTIC_MAX_VARIANTS + 1
 };
 
 /* IF arm 0 represents true and arm 1 false. The same operator spelling also
@@ -185,6 +187,36 @@ bool nl_integer_retained_range(const NLCheckedFragment *,
                                const NLSemanticContext *, NLCheckedNodeId,
                                const NLIntegerType *, NLIntegerRangeRefine,
                                void *, NLIntegerRange *, bool *contradictory);
+/* Comparisons between several evaluated integers on one path. The caller
+ * walks its own path and adds each guard to the inquiry. */
+typedef struct NLIntegerLinear NLIntegerLinear;
+bool nl_integer_guard_linear(NLIntegerLinear *, const NLIntegerGuard *,
+                             const NLSemanticContext *guard_world);
+typedef bool (*NLIntegerPathFacts)(void *, NLIntegerLinear *);
+typedef struct {
+    NLIntegerRangeRefine refine;
+    NLIntegerPathFacts facts;
+    void *context;
+} NLIntegerPath;
+/* Prove that a checked sum or difference fits. False signals workspace OOM. */
+bool nl_integer_linear_arithmetic(const NLCheckedFragment *,
+                                  const NLSemanticContext *,
+                                  const NLIntegerType *, NLIntegerOp,
+                                  NLCheckedNodeId left, NLCheckedNodeId right,
+                                  NLIntegerPath, bool *fits);
+bool nl_integer_replay_linear(const NLCheckedFragment *, NLCheckedNodeId site,
+                              const NLCheckedFragment *body,
+                              const NLIntegerType *, NLIntegerOp,
+                              NLCheckedNodeId left, NLCheckedNodeId right,
+                              bool *fits);
+/* Narrow the facts of the base span to those of its checked subspan. */
+bool nl_integer_subspan(const NLCheckedFragment *, const NLSemanticContext *,
+                        NLCheckedNodeId base, NLIntegerPath,
+                        NLSemanticValueView *span, bool *fits);
+bool nl_integer_replay_subspan(const NLCheckedFragment *, NLCheckedNodeId site,
+                               const NLCheckedFragment *body,
+                               NLCheckedNodeId base, NLSemanticValueView *span,
+                               bool *fits);
 bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLCheckedNodeId site,
                                         const NLCheckedFragment *body,
@@ -193,9 +225,11 @@ bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLIntegerRange *);
 /* A contradictory call specialization cannot stand in for the proof of an
  * element in the retained arm. The span belongs to the checked operation. */
-bool nl_integer_span_element_range(
-    const NLCheckedFragment *, const NLSemanticContext *, NLCheckedNodeId span,
-    NLCheckedNodeId operand, NLIntegerRangeRefine, void *, NLIntegerRange *);
+bool nl_integer_span_element_range(const NLCheckedFragment *,
+                                   const NLSemanticContext *,
+                                   NLCheckedNodeId span,
+                                   NLCheckedNodeId operand, NLIntegerPath,
+                                   NLIntegerRange *);
 bool nl_integer_replay_span_element_range(
     const NLCheckedFragment *, NLCheckedNodeId site,
     const NLCheckedFragment *body, NLCheckedNodeId span,
@@ -210,7 +244,7 @@ typedef struct {
 } NLIntegerSpanPoint;
 bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
                            NLCheckedNodeId reference, bool inductive_loop,
-                           NLIntegerRangeRefine, void *, NLIntegerSpanPoint *);
+                           NLIntegerPath, NLIntegerSpanPoint *);
 bool nl_integer_replay_span_point(const NLCheckedFragment *,
                                   NLCheckedNodeId site,
                                   const NLCheckedFragment *body,

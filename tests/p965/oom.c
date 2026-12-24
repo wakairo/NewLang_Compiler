@@ -126,16 +126,27 @@ static bool probe(const char *path, bool registration)
     } else {
         CHECK(registry(path, &base) && entry_tree(&n, &tree));
     }
-    CHECK(nl_sem_clone(base, &c) == NL_CHECK_OK);
     const NLSyntaxTree *inputs[] = {tree};
-    fail_at = SIZE_MAX;
-    injecting = recording = true;
     NLCheckedFragment *f = NULL;
-    NLCheckStatus status =
-        registration ? nl_semantic_register_function_unit(c, inputs, 1, NULL)
+    NLCheckStatus status;
+    /* All clones share one store of member lists. A first run fills it, so that
+     * every later run makes the same allocations. */
+    for (int run = 0; run < 2; ++run) {
+        nl_checked_destroy(f);
+        f = NULL;
+        nl_semantic_destroy(c);
+        c = NULL;
+        CHECK(nl_sem_clone(base, &c) == NL_CHECK_OK);
+        position = 0;
+        fail_at = SIZE_MAX;
+        injecting = recording = run == 1;
+        status = registration
+                     ? nl_semantic_register_function_unit(c, inputs, 1, NULL)
                      : nl_semantic_check_expression(c, tree, &f, NULL);
-    injecting = recording = false;
-    CHECK(status == NL_CHECK_OK && !hit && event_count == position);
+        injecting = recording = false;
+        CHECK(status == NL_CHECK_OK);
+    }
+    CHECK(!hit && event_count == position);
     for (size_t i = 0; i < event_count; ++i)
         if (events[i].scope)
             CHECK(choose(i));

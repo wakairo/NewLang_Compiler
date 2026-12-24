@@ -122,11 +122,12 @@ typedef enum {
     NL_INTEGER_SUB,
     NL_INTEGER_MUL,
     NL_INTEGER_DIV,
-    NL_INTEGER_REM
+    NL_INTEGER_REM,
+    NL_INTEGER_SHR
 } NLIntegerOp;
 
 static const char *const nl_integer_operators[] = {
-    NULL, "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%"};
+    NULL, "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", ">>"};
 
 static inline NLIntegerOp nl_integer_read_op(const NLSource *source,
                                              NLSourceSpan span)
@@ -362,6 +363,25 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
     return NL_INTEGER_PROVEN;
 }
 
+/* The count is a usize. It is not converted to the type of the operand, so
+ * it has no place in the same-type evaluation above. */
+static inline NLIntegerEvaluation
+nl_integer_shift_eval(const NLIntegerType *type, NLSemanticValueView value,
+                      NLSemanticValueView count, bool *known, size_t *bits)
+{
+    if (!nl_integer_representation(type) ||
+        type->family != NL_INTEGER_UNSIGNED || type->kind == NL_TYPE_USIZE)
+        return NL_INTEGER_FORBIDDEN;
+    if (!nl_integer_operand_bits_fit(type, value) ||
+        (count.scalar_known && count.scalar_value >= type->bits))
+        return NL_INTEGER_OUT_OF_RANGE;
+    if (!count.scalar_known)
+        return NL_INTEGER_UNPROVEN;
+    *known = value.scalar_known;
+    *bits = value.scalar_value >> count.scalar_value;
+    return NL_INTEGER_PROVEN;
+}
+
 /* Addition, subtraction, multiplication and division by a sign-definite
  * interval reach their extrema at the corners. Remainder instead has the
  * dividend's sign and is bounded by its magnitude and the divisor magnitude
@@ -415,6 +435,21 @@ static inline bool nl_integer_range_result(const NLIntegerType *type,
     }
     if (result)
         *result = bounds;
+    return true;
+}
+
+/* A larger count never gives a larger result. */
+static inline bool nl_integer_shift_range(const NLIntegerType *type,
+                                          NLIntegerRange value,
+                                          NLIntegerRange count,
+                                          NLIntegerRange *result)
+{
+    if (nl_integer_range_empty(value) || nl_integer_range_empty(count) ||
+        count.lower >= type->bits)
+        return false;
+    const uint64_t most =
+        count.upper < type->bits ? count.upper : type->bits - 1;
+    *result = (NLIntegerRange){value.lower >> most, value.upper >> count.lower};
     return true;
 }
 

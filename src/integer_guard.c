@@ -1,6 +1,7 @@
 #include "control.h"
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
+#include "linear_facts.h"
 #include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
 
@@ -131,16 +132,52 @@ static const NLCheckedFragment *range_parent(const NLCheckedFragment *f)
     return f->scalar_loop_owner;
 }
 
+static const NLCheckedFragment *function_fragment(const NLCheckedFragment *f)
+{
+    const NLCheckedFragment *parent = f;
+    for (size_t i = 0; parent && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
+        f = parent;
+        parent = range_parent(f);
+    }
+    return f;
+}
+
+/* The body of this call when it issued the result of the call. */
+static const NLCheckedFragment *
+value_callee(const NLCheckedFragment *f, NLCheckedNodeId call, NLValueId value)
+{
+    for (size_t i = 0; i < f->body_count; ++i)
+        if (f->body_calls[i] == call)
+            return f->bodies[i]->value_caller == f &&
+                           !f->bodies[i]->paths_closed &&
+                           value > f->bodies[i]->caller_values
+                       ? f->bodies[i]
+                       : NULL;
+    return NULL;
+}
+
 /* Qualify value IDs by the actual fragment before following Copy origins.
  * Disjoint arms can allocate the same numeric ID. CHECK supplies its current
- * lexical ancestry and replay authenticates each crossing in that ancestry. */
-static NLValueId copy_origin(const NLCheckedFragment **owner,
-                             const NLSemanticContext *world, NLValueId value,
-                             NLTypeId type)
+ * lexical ancestry and replay authenticates each crossing in that ancestry.
+ * A result can come from a callee and be a Copy of one of its actuals. The
+ * formals of the home function itself stay opaque, for every actual. */
+/* A Copy carries a scalar, or the variant of an ordinary sum. */
+static bool carried_value(const NLSemanticContext *world, NLValueId value,
+                          NLTypeId type, NLSemanticValueView *out)
+{
+    return nl_ordinary_copy_sum_type(world, type)
+               ? nl_semantic_value_view(world, value, out) && out->type == type
+               : nl_guard_scalar_value(world, value, type, out);
+}
+
+static NLValueId copy_origin_from(const NLCheckedFragment *home,
+                                  const NLCheckedFragment **owner,
+                                  const NLSemanticContext *world,
+                                  NLValueId value, NLTypeId type)
 {
     const NLCheckedFragment *f = *owner;
     NLSemanticValueView current;
-    if (!nl_guard_scalar_value(world, value, type, &current))
+    if (!carried_value(world, value, type, &current))
         return 0;
     for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
         const NLCheckedFragment *parent = range_parent(f);
@@ -148,15 +185,26 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
             f = parent;
             continue;
         }
+        if (f->value_caller && f != home && value <= f->caller_values) {
+            f = f->value_caller;
+            continue;
+        }
         const NLCheckedNodeView *copy = NULL;
-        for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedFragment *callee = NULL;
+        for (size_t i = 0; i < f->count && !copy && !callee; ++i) {
             const NLCheckedNodeView *n = &f->nodes[i];
-            if (n->kind == NL_CHECKED_IDENTIFIER && n->type == type &&
-                n->value_use == NL_VALUE_COPIED && n->result_count == 1 &&
-                n->results[0].value == value) {
+            if (n->type != type || n->result_count != 1 ||
+                n->results[0].value != value)
+                continue;
+            if (n->kind == NL_CHECKED_IDENTIFIER &&
+                n->value_use == NL_VALUE_COPIED)
                 copy = n;
-                break;
-            }
+            else if (n->kind == NL_CHECKED_REGISTERED_CALL)
+                callee = value_callee(f, i + 1, value);
+        }
+        if (callee) {
+            f = callee;
+            continue;
         }
         if (!copy) {
             *owner = f;
@@ -164,13 +212,22 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
         }
         NLSemanticValueView original;
         if (copy->copied_from >= value ||
-            !nl_guard_scalar_value(world, copy->copied_from, type, &original) ||
+            !carried_value(world, copy->copied_from, type, &original) ||
+            original.variant != current.variant ||
             original.scalar_known != current.scalar_known ||
             original.scalar_value != current.scalar_value)
             return 0;
         value = copy->copied_from;
     }
     return 0;
+}
+
+static NLValueId copy_origin(const NLCheckedFragment **owner,
+                             const NLSemanticContext *world, NLValueId value,
+                             NLTypeId type)
+{
+    return copy_origin_from(function_fragment(*owner), owner, world, value,
+                            type);
 }
 
 static NLValueId loop_origin(const NLCheckedFragment *body,
@@ -251,6 +308,14 @@ static const NLCheckedField *field_version(const NLCheckedFragment *f,
     return NULL;
 }
 
+static bool same_field_version(const NLCheckedField *x, const NLCheckedField *y)
+{
+    return x->parent == y->parent && x->child == y->child &&
+           x->parent_incarnation == y->parent_incarnation &&
+           x->child_incarnation == y->child_incarnation &&
+           x->child_fact == y->child_fact && x->old_value == y->old_value;
+}
+
 static const NLCheckedFragment *field_version_owner(const NLCheckedFragment *f,
                                                     NLValueFactId version)
 {
@@ -277,10 +342,11 @@ static bool same_observation(const NLCheckedFragment *f,
     if (operand->type != type || operand->result_count != 1 ||
         operand->results[0].type != type)
         return false;
+    const NLCheckedFragment *const home = function_fragment(f);
     const NLValueId a =
         copy_origin(&f, use_world, operand->results[0].value, type);
-    const NLValueId b =
-        copy_origin(&owner, guard_world, compared->results[0].value, type);
+    const NLValueId b = copy_origin_from(home, &owner, guard_world,
+                                         compared->results[0].value, type);
     if (!a || !b)
         return false;
     if (a == b && f == owner)
@@ -291,11 +357,7 @@ static bool same_observation(const NLCheckedFragment *f,
     const NLCheckedField *y = field_version(owner, b);
     const NLCheckedFragment *version_owner =
         x ? field_version_owner(f, x->child_fact) : NULL;
-    return x && y && x->parent == y->parent && x->child == y->child &&
-           x->parent_incarnation == y->parent_incarnation &&
-           x->child_incarnation == y->child_incarnation &&
-           x->child_fact == y->child_fact && x->old_value == y->old_value &&
-           version_owner &&
+    return x && y && same_field_version(x, y) && version_owner &&
            version_owner == field_version_owner(owner, y->child_fact);
 }
 
@@ -318,8 +380,8 @@ static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
         const NLCheckedNodeView *test = nl_checked_node_view(*owner, i);
         if ((nl_checked_usize_comparison_kind(test->kind) ||
              test->kind == NL_CHECKED_INTEGER_BINARY ||
-             (test->kind == NL_CHECKED_IF &&
-              test->name.start_byte < test->name.end_byte)) &&
+             ((test->kind == NL_CHECKED_IF || test->kind == NL_CHECKED_MATCH) &&
+              test->normal_arms > 1)) &&
             test->result_count == 1 && test->results[0].value == value)
             return i;
     }
@@ -346,6 +408,7 @@ typedef enum {
     EXCLUDE_VALUE,
     INTEGER_RANGE,
     INTEGER_ORDER,
+    LINEAR_FACTS,
     UNENTERED
 } GuardQuestion;
 typedef struct PredicateMemo PredicateMemo;
@@ -362,15 +425,37 @@ typedef struct {
     const NLIntegerSpanBounds *span_bounds;
     bool strict;
     const NLLoopLowerBound *loop_carry; /* optional direct observation */
+    NLIntegerLinear *linear;            /* collects what the edge establishes */
+    size_t joined; /* the atom of the IF whose arms are joined */
+    NLCheckedNodeId joined_site;
     PredicateMemo *memo;
 } GuardQuery;
 
 typedef struct {
     bool proved;
     NLIntegerRange range;
+    const NLLinearFact *facts;
 } GuardAnswer;
 
 static const GuardAnswer no_fact = {0}, proved = {.proved = true};
+
+/* Linear facts of an edge are lists in the workspace of one inquiry. */
+static GuardAnswer linear_answer(const NLLinearFact *facts)
+{
+    return (GuardAnswer){.proved = facts != NULL, .facts = facts};
+}
+static const NLLinearFact *linear_meet(NLIntegerLinear *, const NLLinearFact *,
+                                       const NLLinearFact *);
+static const NLLinearFact *linear_join(NLIntegerLinear *, const NLLinearFact *,
+                                       const NLLinearFact *);
+static const NLLinearFact *linear_comparison(NLIntegerLinear *,
+                                             const NLCheckedFragment *,
+                                             const NLSemanticContext *,
+                                             NLScalarComparison,
+                                             const NLCheckedNodeId operands[2]);
+static const NLLinearFact *linear_choice(NLIntegerLinear *, size_t atom,
+                                         const NLCheckedFragment *arm,
+                                         const NLLinearFact *);
 
 typedef struct {
     const NLCheckedFragment *owner;
@@ -479,25 +564,34 @@ static PredicateOrigin resolve_predicate(PredicateMemo *memo,
 }
 
 /* Sequenced facts intersect. Alternative execution paths keep their hull. */
-static GuardAnswer meet_facts(GuardAnswer a, GuardAnswer b)
+static GuardAnswer meet_facts(const GuardQuery *query, GuardAnswer a,
+                              GuardAnswer b)
 {
     if (!a.proved)
         return b;
     if (!b.proved)
         return a;
-    return (GuardAnswer){true, nl_integer_range_intersect(a.range, b.range)};
+    if (query->question == LINEAR_FACTS)
+        return linear_answer(linear_meet(query->linear, a.facts, b.facts));
+    return (GuardAnswer){.proved = true,
+                         .range = nl_integer_range_intersect(a.range, b.range)};
 }
 
-static GuardAnswer join_facts(GuardAnswer a, GuardAnswer b)
+static GuardAnswer join_facts(const GuardQuery *query, GuardAnswer a,
+                              GuardAnswer b)
 {
     if (!a.proved || !b.proved)
         return no_fact;
-    return (GuardAnswer){true, nl_integer_range_hull(a.range, b.range)};
+    if (query->question == LINEAR_FACTS)
+        return linear_answer(linear_join(query->linear, a.facts, b.facts));
+    return (GuardAnswer){.proved = true,
+                         .range = nl_integer_range_hull(a.range, b.range)};
 }
 
 static bool answered(const GuardQuery *query, GuardAnswer answer)
 {
-    return answer.proved && query->question != INTEGER_RANGE;
+    return answer.proved && query->question != INTEGER_RANGE &&
+           query->question != LINEAR_FACTS;
 }
 
 static NLIntegerRange comparison_range(NLScalarComparison relation,
@@ -545,6 +639,149 @@ static bool span_comparison_bound(const NLCheckedFragment *,
                                   const NLIntegerSpanBounds *,
                                   NLIntegerRange *);
 
+static GuardAnswer comparison_answers(const NLCheckedFragment *,
+                                      const NLSemanticContext *,
+                                      NLCheckedNodeId site, size_t arm,
+                                      const GuardQuery *);
+static GuardAnswer normal_facts(const NLCheckedFragment *,
+                                const NLSemanticContext *, NLCheckedNodeId,
+                                const GuardQuery *, size_t depth);
+
+/* One arm of a choice between Copy results, and how it is entered. */
+static const NLCheckedFragment *choice_arm(const NLCheckedFragment *owner,
+                                           NLCheckedNodeId site, size_t index,
+                                           const NLCheckedNodeView **root,
+                                           size_t *entry)
+{
+    const NLCheckedNodeView *const choice = nl_checked_node_view(owner, site);
+    const bool match = choice->kind == NL_CHECKED_MATCH;
+    const NLCheckedFragment *const arm =
+        match ? nl_checked_match_arm(owner, site, index)
+              : nl_checked_if_arm(owner, site, index);
+    *root = arm ? nl_checked_node_view(arm, arm->root) : NULL;
+    if (!*root ||
+        (*root)->kind != (match ? NL_CHECKED_MATCH_ARM : NL_CHECKED_IF_ARM) ||
+        (match &&
+         (arm->result_match_parent != owner || arm->result_match_node != site)))
+        return NULL;
+    *entry = match ? (*root)->variant : index;
+    return arm;
+}
+
+static GuardAnswer variant_answers(const NLCheckedFragment *,
+                                   const NLSemanticContext *, NLCheckedNodeId,
+                                   size_t variant, const GuardQuery *,
+                                   size_t depth);
+
+/* How this arm was entered. */
+static GuardAnswer entry_answers(const NLCheckedFragment *owner,
+                                 const NLSemanticContext *world,
+                                 NLCheckedNodeId site, size_t entry,
+                                 const GuardQuery *query, size_t depth)
+{
+    const NLCheckedNodeView *const choice = nl_checked_node_view(owner, site);
+    return choice->kind != NL_CHECKED_MATCH
+               ? comparison_answers(owner, world, site, entry, query)
+           : choice->initializer < site
+               ? variant_answers(owner, world, choice->initializer, entry,
+                                 query, depth)
+               : no_fact;
+}
+
+/* A literal or a constructor in the tail fixes the result of its arm. */
+static bool fixed_result(const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLCheckedNodeId id,
+                         size_t *result)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+    if (!n || n->result_count != 1)
+        return false;
+    const NLValueId value =
+        copy_origin(&f, world, n->results[0].value, n->type);
+    for (size_t i = 0; value && i < f->count; ++i) {
+        const NLCheckedNodeView *const from = &f->nodes[i];
+        if (from->result_count != 1 || from->results[0].value != value)
+            continue;
+        if (from->kind == NL_CHECKED_BOOL_LITERAL && from->scalar_result.known)
+            *result = !from->scalar_result.value;
+        else if (from->kind == NL_CHECKED_SUM_CONSTRUCTOR && from->variant)
+            *result = from->variant;
+        else
+            continue;
+        return true;
+    }
+    return false;
+}
+
+/* What an evaluated choice says once its result is known. Each arm that can
+ * give the result contributes its entry, its own checks and its tail. The
+ * result is the arm of a Bool, or a variant. */
+static GuardAnswer chosen_answers(const NLCheckedFragment *owner,
+                                  const NLSemanticContext *world,
+                                  NLCheckedNodeId site, size_t variant,
+                                  size_t truth, const GuardQuery *query,
+                                  bool assertion, size_t depth)
+{
+    const NLCheckedNodeView *const choice = nl_checked_node_view(owner, site);
+    GuardAnswer joined = no_fact;
+    size_t possible = 0;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return no_fact;
+    for (size_t i = 0; i < choice->item_count; ++i) {
+        const NLCheckedNodeView *root;
+        size_t entry, result;
+        const NLCheckedFragment *arm =
+            choice_arm(owner, site, i, &root, &entry);
+        if (!arm)
+            return no_fact;
+        const bool fixed = fixed_result(arm, arm->context, arm->root, &result);
+        /* A Return in the arm gives the choice no result at all. */
+        if (root->terminates ||
+            (fixed && result != (variant ? variant : truth)))
+            continue;
+        GuardAnswer answer =
+            entry_answers(owner, world, site, entry, query, depth + 1);
+        if (!answered(query, answer))
+            answer =
+                meet_facts(query, answer,
+                           normal_facts(arm, arm->context, root->initializer,
+                                        query, depth + 1));
+        if (!fixed && !answered(query, answer))
+            answer = meet_facts(
+                query, answer,
+                variant ? variant_answers(arm, arm->context, arm->root, variant,
+                                          query, depth + 1)
+                        : predicate_answers(arm, arm->context, arm->root, truth,
+                                            query, assertion, depth + 1));
+        joined = possible++ ? join_facts(query, joined, answer) : answer;
+    }
+    return joined;
+}
+
+/* A sum keeps no predicate of its own. The choice that built it does. */
+static GuardAnswer variant_answers(const NLCheckedFragment *owner,
+                                   const NLSemanticContext *world,
+                                   NLCheckedNodeId id, size_t variant,
+                                   const GuardQuery *query, size_t depth)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(owner, id);
+    if (!n || n->result_count != 1 || query->question == UNENTERED ||
+        !nl_ordinary_copy_sum_type(world, n->type))
+        return no_fact;
+    const NLValueId value =
+        copy_origin(&owner, world, n->results[0].value, n->type);
+    for (NLCheckedNodeId i = 1; value && i <= owner->count; ++i) {
+        const NLCheckedNodeView *const choice = nl_checked_node_view(owner, i);
+        if ((choice->kind == NL_CHECKED_IF ||
+             choice->kind == NL_CHECKED_MATCH) &&
+            choice->normal_arms > 1 && choice->result_count == 1 &&
+            choice->results[0].value == value)
+            return chosen_answers(owner, world, i, variant, 0, query, false,
+                                  depth);
+    }
+    return no_fact;
+}
+
 static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                                              PredicateKey key,
                                              const GuardQuery *query)
@@ -556,13 +793,17 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
     const bool assertion = key.assertion;
     /* Two reads of one field version observe the same integer. */
     const bool versions = assertion || !query->copies_only;
+    if (test->kind == NL_CHECKED_MATCH)
+        return chosen_answers(owner, world, comparison, 0, arm, query,
+                              assertion, depth);
     if (test->kind == NL_CHECKED_IF) {
         NLCheckedNodeId right;
         size_t decisive;
         const NLCheckedFragment *evaluated =
             nl_logical_right_arm(owner, comparison, &decisive, &right);
         if (!evaluated)
-            return no_fact;
+            return chosen_answers(owner, world, comparison, 0, arm, query,
+                                  assertion, depth);
         /* On the non-decisive result, the left and right terms both had
          * that truth value. On the decisive result, both ways of reaching it
          * must establish the queried fact. */
@@ -579,10 +820,11 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                               assertion, depth + 1);
         if (!answered(query, executed))
             executed = meet_facts(
-                executed,
+                query, executed,
                 predicate_answers(evaluated, evaluated->context, right, arm,
                                   query, assertion, depth + 1));
-        return arm == decisive ? join_facts(skipped, executed) : executed;
+        return arm == decisive ? join_facts(query, skipped, executed)
+                               : executed;
     }
     const NLScalarComparison op =
         test->kind == NL_CHECKED_INTEGER_BINARY
@@ -647,6 +889,11 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
     }
 
     const NLCheckedNodeId ids[] = {test->first_argument, left->next_argument};
+    if (query->question == LINEAR_FACTS)
+        return linear_answer(
+            integer->family == NL_INTEGER_UNSIGNED
+                ? linear_comparison(query->linear, owner, world, edge_op, ids)
+                : NULL);
     if (query->span_bounds && query->span_bounds->direct_point) {
         const NLIntegerSpanBounds *bounds = query->span_bounds;
         for (size_t i = 0; i < 2; ++i) {
@@ -656,8 +903,9 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                                  owner, world, nodes[i], versions) &&
                 exact_span_length(owner, world, ids[1 - i], integer, bounds))
                 return (GuardAnswer){
-                    true, comparison_range(relation, bounds->span->span_length,
-                                           mask)};
+                    .proved = true,
+                    .range = comparison_range(relation,
+                                              bounds->span->span_length, mask)};
         }
         return no_fact;
     }
@@ -679,7 +927,7 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             !nl_comparison_truth(arm ? opposite[op] : op,
                                  values[0].scalar_value,
                                  values[1].scalar_value))
-            return (GuardAnswer){true, {1, 0}};
+            return (GuardAnswer){.proved = true, .range = {1, 0}};
     }
     GuardAnswer answer = no_fact;
     for (size_t i = 0; i < 2; ++i) {
@@ -715,10 +963,11 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             }
             if (!nl_integer_range_empty(upper) &&
                 upper.upper <= query->span_bounds->span->span_length) {
-                answer = meet_facts(
-                    answer,
-                    (GuardAnswer){
-                        true, comparison_range(relation, upper.upper, mask)});
+                answer =
+                    meet_facts(query, answer,
+                               (GuardAnswer){.proved = true,
+                                             .range = comparison_range(
+                                                 relation, upper.upper, mask)});
                 continue;
             }
             if (!type_bound)
@@ -727,9 +976,10 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
         if (query->question == INTEGER_RANGE) {
             const uint64_t endpoint = relation == NL_COMPARE_LESS ? mask : 0;
             GuardAnswer found = {
-                true, comparison_range(
-                          relation, bound_known ? bound.scalar_value : endpoint,
-                          mask)};
+                .proved = true,
+                .range = comparison_range(
+                    relation, bound_known ? bound.scalar_value : endpoint,
+                    mask)};
             if (type_bound && bound_known && !query->lexical_bounds &&
                 nl_integer_range_empty(found.range)) {
                 /* A particular caller can skip this edge, e.g. count(0).
@@ -745,7 +995,7 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                     lexical.upper != bound.scalar_value)
                     found.range = comparison_range(relation, endpoint, mask);
             }
-            answer = meet_facts(answer, found);
+            answer = meet_facts(query, answer, found);
             continue;
         }
         const uint64_t limit = query->bound ^ sign;
@@ -820,9 +1070,10 @@ static GuardAnswer comparison_answers(const NLCheckedFragment *owner,
         if (!query->lexical_bounds && !query->copies_only && enters_right &&
             left && left->type == boolean && left->result_count == 1 &&
             nl_guard_scalar_value(world, left->results[0].value, boolean, &v) &&
-            v.scalar_known && v.scalar_value == (stop == 0))
+            v.scalar_known && v.scalar_value == (stop == 0) &&
+            query->question != LINEAR_FACTS)
             return query->question == INTEGER_RANGE
-                       ? (GuardAnswer){true, {1, 0}}
+                       ? (GuardAnswer){.proved = true, .range = {1, 0}}
                        : proved;
     }
     if (query->question == UNENTERED)
@@ -868,7 +1119,7 @@ static GuardAnswer normal_facts(const NLCheckedFragment *f,
                                 size_t depth)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, site);
-    if (node && node->kind == NL_CHECKED_IF)
+    if (node && (node->kind == NL_CHECKED_IF || node->kind == NL_CHECKED_MATCH))
         return guard_answers(f, world, site, NL_INTEGER_GUARD_JOIN, query,
                              depth);
     if (node &&
@@ -894,17 +1145,16 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
                                         const GuardQuery *query, size_t depth)
 {
     const NLCheckedNodeView *choice = nl_checked_node_view(f, site);
-    if (!choice || !choice->normal_arms || choice->normal_arms > 2 ||
-        choice->terminates)
+    if (!choice || !choice->normal_arms || choice->terminates)
         return no_fact;
     bool has_arm_fact = false;
     size_t normal = 0;
     GuardAnswer joined = no_fact;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedFragment *arm = nl_checked_if_arm(f, site, i);
-        const NLCheckedNodeView *root =
-            arm ? nl_checked_node_view(arm, arm->root) : NULL;
-        if (!root || root->kind != NL_CHECKED_IF_ARM)
+    for (size_t i = 0; i < choice->item_count; ++i) {
+        const NLCheckedNodeView *root;
+        size_t entry;
+        const NLCheckedFragment *arm = choice_arm(f, site, i, &root, &entry);
+        if (!arm)
             return no_fact;
         if (root->terminates) {
             const NLControlTarget *target = enclosing_return_target(f);
@@ -916,17 +1166,22 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
                                           query, depth + 1);
         has_arm_fact |= answer.proved;
         if (!answered(query, answer))
-            answer = meet_facts(answer,
-                                comparison_answers(f, world, site, i, query));
+            answer = meet_facts(
+                query, answer,
+                entry_answers(f, world, site, entry, query, depth + 1));
+        if (query->question == LINEAR_FACTS && query->joined_site == site &&
+            query->fragment == f)
+            answer = linear_answer(
+                linear_choice(query->linear, query->joined, arm, answer.facts));
         if (!answer.proved)
             return no_fact;
-        joined = normal ? join_facts(joined, answer) : answer;
+        joined = normal ? join_facts(query, joined, answer) : answer;
         ++normal;
     }
     /* A sole normal arm can carry its condition once the other arm's
      * Return is verified. Two normal arms need a fact from an arm body. */
     if (normal != choice->normal_arms ||
-        (query->question == FIND_COMPARISON && normal == 2 && !has_arm_fact))
+        (query->question == FIND_COMPARISON && normal > 1 && !has_arm_fact))
         return no_fact;
     return joined;
 }
@@ -939,9 +1194,11 @@ static GuardAnswer guard_answers(const NLCheckedFragment *owner,
     const NLCheckedNodeView *n = nl_checked_node_view(owner, site);
     if (!n || depth >= NL_SEMANTIC_MAX_DEPTH)
         return no_fact;
-    if (n->kind == NL_CHECKED_IF && arm == NL_INTEGER_GUARD_JOIN)
-        return joined_guard_answers(owner, world, site, query, depth);
-    if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_ASSERT)
+    if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH)
+        return arm == NL_INTEGER_GUARD_JOIN
+                   ? joined_guard_answers(owner, world, site, query, depth)
+                   : entry_answers(owner, world, site, arm, query, depth);
+    if (n->kind == NL_CHECKED_ASSERT)
         return comparison_answers(owner, world, site, arm, query);
     if (n->kind != NL_CHECKED_BLOCK || n->terminates || arm)
         return no_fact;
@@ -954,7 +1211,7 @@ static GuardAnswer guard_answers(const NLCheckedFragment *owner,
         const NLCheckedNodeView *v = nl_checked_node_view(owner, item);
         if (!v || item <= site || (v->next_item && v->next_item <= item))
             return no_fact;
-        answer = meet_facts(answer,
+        answer = meet_facts(query, answer,
                             normal_facts(owner, world, item_input(owner, item),
                                          query, depth + 1));
         if (answered(query, answer))
@@ -962,8 +1219,9 @@ static GuardAnswer guard_answers(const NLCheckedFragment *owner,
         item = v->next_item;
     }
     if (n->tail > site)
-        answer = meet_facts(
-            answer, normal_facts(owner, world, n->tail, query, depth + 1));
+        answer =
+            meet_facts(query, answer,
+                       normal_facts(owner, world, n->tail, query, depth + 1));
     return answer;
 }
 
@@ -1099,6 +1357,12 @@ static bool other_arm_returns(const NLCheckedFragment *f, NLCheckedNodeId site,
            nl_control_exits_only_return(other->exits, body->function_target);
 }
 
+static size_t entered_variant(const NLCheckedFragment *arm)
+{
+    const NLCheckedNodeView *const root = nl_checked_node_view(arm, arm->root);
+    return root && root->kind == NL_CHECKED_MATCH_ARM ? root->variant : 0;
+}
+
 bool nl_integer_guard_dominates(const NLIntegerGuard *g,
                                 const NLCheckedFragment *f,
                                 NLCheckedNodeId site,
@@ -1108,19 +1372,24 @@ bool nl_integer_guard_dominates(const NLIntegerGuard *g,
     if (!choice || g->arm > NL_INTEGER_GUARD_JOIN)
         return false;
     const NLCheckedNodeView *use = nl_checked_node_view(f, site);
-    size_t index = 2;
+    size_t index = NL_INTEGER_GUARD_JOIN;
+    const NLCheckedFragment *arm = NULL;
     for (size_t depth = 0; f != g->owner; ++depth) {
         if (depth >= NL_SEMANTIC_MAX_DEPTH || f == body)
             return false;
+        arm = f;
         f = nl_integer_guard_parent(f, &site, &index);
         if (!f)
             return false;
     }
     if (g->continuation_block)
-        return (choice->kind != NL_CHECKED_IF ||
+        return ((choice->kind != NL_CHECKED_IF &&
+                 choice->kind != NL_CHECKED_MATCH) ||
                 g->arm == NL_INTEGER_GUARD_JOIN ||
                 other_arm_returns(f, g->site, g->arm, body)) &&
                later_item(f, g->continuation_block, g->site, site);
+    if (choice->kind == NL_CHECKED_MATCH)
+        return arm && site == g->site && entered_variant(arm) == g->arm;
     if (choice->kind != NL_CHECKED_IF)
         return false;
     if (site == g->site && index == g->arm)
@@ -1146,14 +1415,18 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
      * the branch input values. Qualify their origins by fragment. */
     const NLSemanticContext *world = edge->context;
     size_t arm = NL_INTEGER_GUARD_JOIN;
+    const NLCheckedFragment *entered = NULL;
     GuardAnswer answer = no_fact;
     for (size_t depth = 0; edge && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
         const NLCheckedNodeView *use = nl_checked_node_view(edge, site);
         if (!use)
             return no_fact;
-        if (arm < 2 && use->kind == NL_CHECKED_IF) {
+        if (entered && use->kind == NL_CHECKED_MATCH)
+            arm = entered_variant(entered);
+        if ((arm < 2 && use->kind == NL_CHECKED_IF) ||
+            (entered && arm && use->kind == NL_CHECKED_MATCH)) {
             answer = meet_facts(
-                answer, guard_answers(edge, world, site, arm, query, 0));
+                query, answer, guard_answers(edge, world, site, arm, query, 0));
             if (answered(query, answer))
                 return answer;
         }
@@ -1173,7 +1446,8 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
                     nl_checked_node_view(edge, init);
                 if (expression && later_item(edge, b, init, site)) {
                     GuardAnswer found;
-                    if (expression->kind == NL_CHECKED_IF) {
+                    if (expression->kind == NL_CHECKED_IF ||
+                        expression->kind == NL_CHECKED_MATCH) {
                         found = guard_answers(edge, edge->context, init,
                                               NL_INTEGER_GUARD_JOIN, query, 0);
                         if (!found.proved)
@@ -1184,7 +1458,7 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
                     } else {
                         found = guard_answers(edge, world, init, 0, query, 0);
                     }
-                    answer = meet_facts(answer, found);
+                    answer = meet_facts(query, answer, found);
                     if (answered(query, answer))
                         return answer;
                 }
@@ -1193,6 +1467,7 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
         }
         if (edge == body)
             break;
+        entered = edge;
         edge = nl_integer_guard_parent(edge, &site, &arm);
     }
     return answer;
@@ -1282,7 +1557,7 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
                                    const NLIntegerType *type)
 {
     const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
-    if (!nl_integer_arithmetic(op))
+    if (!nl_integer_arithmetic(op) && op != NL_INTEGER_SHR)
         return NL_INTEGER_INVALID;
     if (node->kind == NL_CHECKED_INTEGER_BINARY)
         return op;
@@ -1534,11 +1809,16 @@ static size_t span_floor(const NLCheckedFragment *f, NLCheckedNodeId operand)
     return 0;
 }
 
+static bool linear_element_range(const NLCheckedFragment *,
+                                 const NLSemanticContext *,
+                                 NLCheckedNodeId base, NLCheckedNodeId index,
+                                 NLSemanticValueView span, NLIntegerPath,
+                                 NLIntegerRange *);
+
 bool nl_integer_span_point(const NLCheckedFragment *f,
                            const NLSemanticContext *world,
                            NLCheckedNodeId reference, bool inductive_loop,
-                           NLIntegerRangeRefine refine, void *path,
-                           NLIntegerSpanPoint *point)
+                           NLIntegerPath path, NLIntegerSpanPoint *point)
 {
     *point = (NLIntegerSpanPoint){0};
     const NLCheckedNodeView *ref = nl_checked_node_view(f, reference);
@@ -1583,16 +1863,22 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
         .span = &span,
         .minimum = span_floor(owner, base->next_argument),
         .direct_point = !inductive_loop,
-        .refine = refine,
-        .path = path};
+        .refine = path.refine,
+        .path = path.context};
     NLIntegerRange range =
         nl_integer_type_range(nl_integer_kind(NL_TYPE_USIZE));
-    const bool success =
-        inductive_loop
-            ? lexical_element_range(owner, world, base->next_argument, &bounds,
-                                    refine, path, &range)
-            : refine(path, owner, world, operand, &bounds, &range);
-    if (!success)
+    if (!span.span_open &&
+        !(inductive_loop ? lexical_element_range(
+                               owner, world, base->next_argument, &bounds,
+                               path.refine, path.context, &range)
+                         : path.refine(path.context, owner, world, operand,
+                                       &bounds, &range)))
+        return false;
+    if (inductive_loop &&
+        (span.span_open || nl_integer_range_empty(range) ||
+         range.upper >= span.span_length) &&
+        !linear_element_range(owner, world, element->first_argument,
+                              base->next_argument, span, path, &range))
         return false;
     point->bounded =
         !nl_integer_range_empty(range) && range.upper < span.span_length;
@@ -1682,8 +1968,9 @@ static bool intersect_copy_producer(ExpressionRangeWalk *walk,
     NLIntegerRange derived = nl_integer_type_range(type);
     if (!expression_range(walk, f, producer, type, depth, specialize,
                           &derived) ||
-        !remember_predicate(memo,
-                            (PredicateEntry){key, {.answer = {true, derived}}}))
+        !remember_predicate(
+            memo, (PredicateEntry){
+                      key, {.answer = {.proved = true, .range = derived}}}))
         return false;
     *range = nl_integer_range_intersect(*range, derived);
     return true;
@@ -1788,17 +2075,25 @@ static bool expression_range(ExpressionRangeWalk *walk,
                           range))
         return false;
     const NLIntegerOp op = range_operation(f, node, type);
+    const NLCheckedNodeView *const left =
+        nl_checked_node_view(f, node->first_argument);
     NLCheckedUsizeOperands operands;
     if (op != NL_INTEGER_INVALID && depth < NL_SEMANTIC_MAX_DEPTH &&
-        !nl_integer_range_empty(*range) &&
-        nl_checked_usize_operands(f, id, node, node->type, &operands)) {
-        NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs, derived;
+        !nl_integer_range_empty(*range) && left &&
+        (op == NL_INTEGER_SHR ||
+         nl_checked_usize_operands(f, id, node, node->type, &operands))) {
+        const NLIntegerType *const right_type =
+            op == NL_INTEGER_SHR ? nl_integer_kind(NL_TYPE_USIZE) : type;
+        NLIntegerRange lhs = nl_integer_type_range(type), derived;
+        NLIntegerRange rhs = nl_integer_type_range(right_type);
         if (!expression_range(walk, f, node->first_argument, type, depth + 1,
                               specialize, &lhs) ||
-            !expression_range(walk, f, operands.left->next_argument, type,
+            !expression_range(walk, f, left->next_argument, right_type,
                               depth + 1, specialize, &rhs))
             return false;
-        if (nl_integer_range_result(type, op, lhs, rhs, &derived))
+        if (op == NL_INTEGER_SHR
+                ? nl_integer_shift_range(type, lhs, rhs, &derived)
+                : nl_integer_range_result(type, op, lhs, rhs, &derived))
             *range = nl_integer_range_intersect(*range, derived);
     }
     bool lexical_literal = range_literal(node, type);
@@ -1894,6 +2189,616 @@ NLScalarBounds nl_integer_join_bounds(const NLIntegerType *type,
                          nl_integer_carried_exclusion(type, b, ones),
         .lower = hull.lower,
         .upper = hull.upper};
+}
+
+/* One evaluated unsigned integer. Reads of one unchanged field version are
+ * the same integer; a later version is another. */
+typedef struct {
+    const NLCheckedFragment *owner;
+    const NLSemanticContext *world;
+    NLValueId value;
+    const NLCheckedField *field;
+    const NLCheckedFragment *field_owner;
+    NLCheckedNodeId producer; /* in the owner, or zero */
+    uint64_t maximum;
+} LinearAtom;
+
+typedef struct LinearCell {
+    NLLinearFact fact;
+    struct LinearCell *previous;
+} LinearCell;
+
+struct NLIntegerLinear {
+    LinearAtom *atoms;
+    size_t atom_count, atom_capacity;
+    LinearCell *cells;
+    const NLLinearFact *facts;
+    const NLCheckedFragment *home; /* the function of the inquiry */
+    bool versions, failed;
+};
+
+static NLWide linear_maximum(const void *atoms, size_t atom)
+{
+    return ((const LinearAtom *)atoms)[atom].maximum;
+}
+
+static bool linear_proves(const NLIntegerLinear *l, const NLLinearFact *facts,
+                          const NLLinearForm *goal)
+{
+    return nl_linear_proves(facts, goal, linear_maximum, l->atoms);
+}
+
+static bool linear_contradicts(const NLIntegerLinear *l,
+                               const NLLinearFact *facts)
+{
+    return nl_linear_contradicts(facts, linear_maximum, l->atoms);
+}
+
+static const NLLinearFact *linear_fact(NLIntegerLinear *l, NLLinearForm form,
+                                       bool unequal, const NLLinearFact *next)
+{
+    LinearCell *const cell = malloc(sizeof(*cell));
+    if (!cell) {
+        l->failed = true;
+        return next;
+    }
+    *cell = (LinearCell){.fact = {next, form, unequal}, .previous = l->cells};
+    l->cells = cell;
+    return &cell->fact;
+}
+
+static const NLLinearFact *
+linear_meet(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
+{
+    for (; a; a = a->next)
+        b = linear_fact(l, a->form, a->unequal, b);
+    return b;
+}
+
+/* a <= b, with a distance that can be part of the comparison. */
+static const NLLinearFact *
+linear_at_most(NLIntegerLinear *l, const NLLinearForm *a, const NLLinearForm *b,
+               NLWide distance, const NLLinearFact *next)
+{
+    NLLinearForm form = *a;
+    const NLLinearForm offset = {.constant = distance};
+    return nl_linear_add(&form, b, -1) && nl_linear_add(&form, &offset, 1)
+               ? linear_fact(l, form, false, next)
+               : next;
+}
+
+static const NLLinearFact *linear_equal(NLIntegerLinear *l,
+                                        const NLLinearForm *a,
+                                        const NLLinearForm *b,
+                                        const NLLinearFact *next)
+{
+    return linear_at_most(l, a, b, 0, linear_at_most(l, b, a, 0, next));
+}
+
+static bool linear_entails(const NLIntegerLinear *l, const NLLinearFact *facts,
+                           const NLLinearFact *wanted)
+{
+    if (!wanted->unequal)
+        return linear_proves(l, facts, &wanted->form);
+    for (const NLLinearFact *f = facts; f; f = f->next)
+        if (f->unequal && nl_linear_same(&f->form, &wanted->form))
+            return true;
+    for (int sign = -1; sign <= 1; sign += 2) {
+        NLLinearForm strict = {.constant = 1};
+        if (nl_linear_add(&strict, &wanted->form, sign) &&
+            linear_proves(l, facts, &strict))
+            return true;
+    }
+    return false;
+}
+
+/* Only what holds on both edges remains after them. */
+static const NLLinearFact *
+linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
+{
+    const NLLinearFact *both = NULL;
+    for (const NLLinearFact *f = a; f; f = f->next)
+        if (linear_entails(l, b, f))
+            both = linear_fact(l, f->form, f->unequal, both);
+    for (const NLLinearFact *f = b; f; f = f->next)
+        if (linear_entails(l, a, f))
+            both = linear_fact(l, f->form, f->unequal, both);
+    return both;
+}
+
+static size_t linear_atom(NLIntegerLinear *l, LinearAtom atom)
+{
+    if (l->versions) {
+        atom.field = field_version(atom.owner, atom.value);
+        if (atom.field)
+            atom.field_owner =
+                field_version_owner(atom.owner, atom.field->child_fact);
+        if (!atom.field_owner)
+            atom.field = NULL;
+    }
+    for (size_t i = 0; i < l->atom_count; ++i) {
+        const LinearAtom *const known = &l->atoms[i];
+        const NLCheckedField *const x = known->field, *const y = atom.field;
+        if ((known->owner == atom.owner && known->value == atom.value) ||
+            (x && y && known->field_owner == atom.field_owner &&
+             same_field_version(x, y)))
+            return i;
+    }
+    if (l->atom_count == l->atom_capacity) {
+        const size_t capacity = l->atom_capacity ? l->atom_capacity * 2 : 32;
+        LinearAtom *const atoms =
+            capacity <= SIZE_MAX / sizeof(*atoms)
+                ? realloc(l->atoms, capacity * sizeof(*atoms))
+                : NULL;
+        if (!atoms) {
+            l->failed = true;
+            return SIZE_MAX;
+        }
+        l->atoms = atoms;
+        l->atom_capacity = capacity;
+    }
+    l->atoms[l->atom_count] = atom;
+    return l->atom_count++;
+}
+
+static const NLIntegerType *linear_type(const NLSemanticContext *world,
+                                        NLTypeId id)
+{
+    NLSemanticTypeView type;
+    const NLIntegerType *const integer = nl_semantic_type_view(world, id, &type)
+                                             ? nl_integer_kind(type.kind)
+                                             : NULL;
+    return nl_integer_representation(integer) &&
+                   integer->family == NL_INTEGER_UNSIGNED
+               ? integer
+               : NULL;
+}
+
+/* Find the operation that issued an evaluated value in its own fragment. */
+static NLCheckedNodeId linear_producer(const NLCheckedFragment *f,
+                                       NLValueId value, NLTypeId type)
+{
+    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
+        const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+        if (n->type != type || n->result_count != 1 ||
+            n->results[0].value != value || n->results[0].type != type)
+            continue;
+        if (n->kind == NL_CHECKED_NUMERIC_CONVERSION ||
+            n->kind == NL_CHECKED_SPAN_LENGTH ||
+            n->kind == NL_CHECKED_INTEGER_LITERAL ||
+            n->kind == NL_CHECKED_USIZE_LITERAL ||
+            n->kind == NL_CHECKED_U8_LITERAL ||
+            n->kind == NL_CHECKED_U16_LITERAL ||
+            n->kind == NL_CHECKED_INTEGER_BINARY ||
+            n->kind == NL_CHECKED_USIZE_ADDITION ||
+            n->kind == NL_CHECKED_USIZE_SUBTRACTION ||
+            n->kind == NL_CHECKED_USIZE_MULTIPLICATION ||
+            n->kind == NL_CHECKED_USIZE_DIVISION ||
+            n->kind == NL_CHECKED_USIZE_REMAINDER ||
+            ((n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) &&
+             n->normal_arms > 1))
+            return id;
+    }
+    return 0;
+}
+
+static bool linear_length(NLIntegerLinear *, const NLCheckedFragment *,
+                          const NLSemanticContext *, NLCheckedNodeId span,
+                          size_t depth, NLLinearForm *);
+
+/* An operation was admitted because its exact result fits. Its value then
+ * equals the same sum over the integers. A modular one can wrap, so it stays
+ * an atom of its own. */
+static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLCheckedNodeId id,
+                         size_t depth, NLLinearForm *out)
+{
+    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+    const NLIntegerType *const type =
+        node && node->result_count == 1 && node->results[0].type == node->type
+            ? linear_type(world, node->type)
+            : NULL;
+    if (!type || depth >= NL_SEMANTIC_MAX_DEPTH)
+        return false;
+    const NLCheckedFragment *owner = f;
+    const NLValueId value = copy_origin_from(
+        l->home, &owner, world, node->results[0].value, node->type);
+    if (!value)
+        return false;
+    const NLCheckedNodeId producer = linear_producer(owner, value, node->type);
+    const NLCheckedNodeView *const n = nl_checked_node_view(owner, producer);
+    *out = (NLLinearForm){0};
+    if (n && range_literal(n, type) && n->has_scalar_result &&
+        n->scalar_result.known) {
+        out->constant = n->scalar_result.value;
+        return true;
+    }
+    if (n && n->kind == NL_CHECKED_SPAN_LENGTH &&
+        linear_length(l, owner, world, n->first_argument, depth + 1, out))
+        return true;
+    const NLCheckedNodeView *const left =
+        n && n->first_argument < producer
+            ? nl_checked_node_view(owner, n->first_argument)
+            : NULL;
+    if (left && nl_ordinary_integer_conversion(owner, world, n) &&
+        linear_value(l, owner, world, n->first_argument, depth + 1, out))
+        return true;
+    const NLIntegerOp op =
+        n ? range_operation(owner, n, type) : NL_INTEGER_INVALID;
+    NLLinearForm a, b;
+    if (left && nl_integer_bounded_arithmetic(op) &&
+        left->next_argument < producer &&
+        linear_value(l, owner, world, n->first_argument, depth + 1, &a) &&
+        linear_value(l, owner, world, left->next_argument, depth + 1, &b)) {
+        *out = (NLLinearForm){0};
+        if (op == NL_INTEGER_MUL
+                ? (!b.count && nl_linear_add(out, &a, b.constant)) ||
+                      (!a.count && nl_linear_add(out, &b, a.constant))
+                : nl_linear_add(out, &a, 1) &&
+                      nl_linear_add(out, &b, op == NL_INTEGER_SUB ? -1 : 1))
+            return true;
+    }
+    const size_t atom =
+        linear_atom(l, (LinearAtom){.owner = owner,
+                                    .world = world,
+                                    .value = value,
+                                    .producer = producer,
+                                    .maximum = nl_integer_mask(type)});
+    if (atom == SIZE_MAX)
+        return false;
+    *out = (NLLinearForm){.count = 1, .terms = {{atom, 1}}};
+    return true;
+}
+
+/* The length of an open span is the evaluated extent of its own subspan. */
+static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
+                          const NLSemanticContext *world, NLCheckedNodeId id,
+                          size_t depth, NLLinearForm *out)
+{
+    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+    NLSemanticValueView span;
+    if (!node || node->result_count != 1 ||
+        !nl_semantic_value_view(world, node->results[0].value, &span) ||
+        span.type != node->type || span.reference_count)
+        return false;
+    *out = (NLLinearForm){.constant = span.span_length};
+    if (!span.span_open)
+        return true;
+    const NLCheckedNodeView *const source =
+        span_reference_source(&f, world, id + 1, node->results[0].value, span);
+    const NLCheckedNodeView *const base =
+        source && source->kind == NL_CHECKED_SUBSPAN
+            ? nl_checked_node_view(f, source->first_argument)
+            : NULL;
+    const NLCheckedNodeView *const start =
+        base ? nl_checked_node_view(f, base->next_argument) : NULL;
+    return start && linear_value(l, f, world, start->next_argument, depth, out);
+}
+
+static const NLLinearFact *linear_comparison(NLIntegerLinear *l,
+                                             const NLCheckedFragment *owner,
+                                             const NLSemanticContext *world,
+                                             NLScalarComparison op,
+                                             const NLCheckedNodeId operands[2])
+{
+    NLLinearForm a, b;
+    if (!linear_value(l, owner, world, operands[0], 0, &a) ||
+        !linear_value(l, owner, world, operands[1], 0, &b))
+        return NULL;
+    switch (op) {
+    case NL_COMPARE_LESS:
+        return linear_at_most(l, &a, &b, 1, NULL);
+    case NL_COMPARE_LESS_EQUAL:
+        return linear_at_most(l, &a, &b, 0, NULL);
+    case NL_COMPARE_GREATER:
+        return linear_at_most(l, &b, &a, 1, NULL);
+    case NL_COMPARE_GREATER_EQUAL:
+        return linear_at_most(l, &b, &a, 0, NULL);
+    case NL_COMPARE_EQUAL:
+        return linear_equal(l, &a, &b, NULL);
+    case NL_COMPARE_UNEQUAL:
+        return nl_linear_add(&a, &b, -1) ? linear_fact(l, a, true, NULL) : NULL;
+    default:
+        return NULL;
+    }
+}
+
+/* The joined value equals the tail of this arm. A bound of a single original
+ * is also a bound of the joined value, which the other arm can share. */
+static const NLLinearFact *linear_choice(NLIntegerLinear *l, size_t atom,
+                                         const NLCheckedFragment *arm,
+                                         const NLLinearFact *facts)
+{
+    const NLCheckedNodeView *const root = nl_checked_node_view(arm, arm->root);
+    const NLLinearForm joined = {.count = 1, .terms = {{atom, 1}}};
+    NLLinearForm tail;
+    if (!root || !linear_value(l, arm, arm->context, arm->root, 0, &tail))
+        return facts;
+    const NLLinearFact *result = linear_equal(l, &joined, &tail, facts);
+    if (tail.count == 1 && tail.terms[0].factor == 1 && !tail.constant)
+        for (const NLLinearFact *f = facts; f; f = f->next)
+            for (size_t i = 0; i < f->form.count; ++i) {
+                const NLWide factor = f->form.terms[i].factor;
+                NLLinearForm form = f->form;
+                if (form.terms[i].atom == tail.terms[0].atom &&
+                    nl_linear_add(&form, &tail, -factor) &&
+                    nl_linear_add(&form, &joined, factor))
+                    result = linear_fact(l, form, f->unequal, result);
+            }
+    return result;
+}
+
+bool nl_integer_guard_linear(NLIntegerLinear *l, const NLIntegerGuard *g,
+                             const NLSemanticContext *world)
+{
+    PredicateMemo memo = {0};
+    const GuardQuery query = {
+        .question = LINEAR_FACTS, .linear = l, .memo = &memo};
+    const GuardAnswer answer =
+        guard_answers(g->owner, world, g->site, g->arm, &query, 0);
+    free(memo.entries);
+    l->facts = linear_meet(l, answer.facts, l->facts);
+    l->failed |= memo.failed;
+    return !l->failed;
+}
+
+/* What the operation that issued an atom says of its value. */
+static void linear_definition(NLIntegerLinear *l, size_t index)
+{
+    const LinearAtom atom = l->atoms[index];
+    const NLCheckedNodeView *const n =
+        nl_checked_node_view(atom.owner, atom.producer);
+    if (!n)
+        return;
+    const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
+    if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) {
+        PredicateMemo memo = {0};
+        const GuardQuery query = {.fragment = atom.owner,
+                                  .question = LINEAR_FACTS,
+                                  .linear = l,
+                                  .joined = index,
+                                  .joined_site = atom.producer,
+                                  .memo = &memo};
+        const GuardAnswer answer = joined_guard_answers(
+            atom.owner, atom.world, atom.producer, &query, 0);
+        free(memo.entries);
+        l->failed |= memo.failed;
+        l->facts = linear_meet(l, answer.facts, l->facts);
+        return;
+    }
+    const NLIntegerType *const type = linear_type(atom.world, n->type);
+    const NLIntegerOp op = range_operation(atom.owner, n, type);
+    const bool shift = op == NL_INTEGER_SHR;
+    const NLCheckedNodeView *const left =
+        nl_checked_node_view(atom.owner, n->first_argument);
+    NLLinearForm a, b;
+    if (!(shift || nl_integer_divrem(op)) || !left ||
+        !linear_value(l, atom.owner, atom.world, n->first_argument, 0, &a) ||
+        !linear_value(l, atom.owner, atom.world, left->next_argument, 0, &b))
+        return;
+    l->facts = linear_at_most(l, &self, &a, 0, l->facts);
+    if (op == NL_INTEGER_REM) {
+        l->facts = linear_at_most(l, &self, &b, 1, l->facts);
+        return;
+    }
+    if (b.count || b.constant < 0 || (shift && b.constant >= type->bits))
+        return;
+    const NLWide divisor = shift ? (NLWide)1 << b.constant : b.constant;
+    NLLinearForm product = {0};
+    if (divisor && nl_linear_add(&product, &self, divisor)) {
+        l->facts = linear_at_most(l, &product, &a, 0, l->facts);
+        l->facts = linear_at_most(l, &a, &product, 1 - divisor, l->facts);
+    }
+}
+
+/* Two integers in order that are not equal are in strict order. */
+static const NLLinearFact *linear_strict(NLIntegerLinear *l,
+                                         const NLLinearFact *facts)
+{
+    const NLLinearFact *result = facts;
+    for (const NLLinearFact *f = facts; f; f = f->next)
+        for (int sign = -1; f->unequal && sign <= 1; sign += 2) {
+            const NLLinearForm one = {.constant = 1};
+            NLLinearForm form = {0};
+            if (nl_linear_add(&form, &f->form, sign) &&
+                linear_proves(l, facts, &form) && nl_linear_add(&form, &one, 1))
+                result = linear_fact(l, form, false, result);
+        }
+    return result;
+}
+
+/* Bounds that the value carries, or its value in this one call. An actual
+ * can contradict an edge of its callee. It then says nothing here. */
+static const NLLinearFact *linear_carried(NLIntegerLinear *l, size_t index,
+                                          const NLLinearFact *facts)
+{
+    const LinearAtom atom = l->atoms[index];
+    const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
+    NLSemanticValueView value;
+    if (!nl_semantic_value_view(atom.world, atom.value, &value))
+        return facts;
+    const NLScalarBounds bounds = value.scalar_bounds;
+    const NLLinearFact *result = facts;
+    if (bounds.present && !bounds.unentered) {
+        const NLLinearForm lower = {.constant = bounds.lower},
+                           upper = {.constant = bounds.upper};
+        result = linear_at_most(l, &lower, &self, 0, result);
+        result = linear_at_most(l, &self, &upper, 0, result);
+    }
+    if (value.scalar_known) {
+        const NLLinearForm known = {.constant = value.scalar_value};
+        result = linear_equal(l, &self, &known, result);
+    }
+    return result;
+}
+
+typedef struct {
+    const NLCheckedFragment *fragment;
+    const NLSemanticContext *world;
+    NLCheckedNodeId added, subtracted; /* zero when absent */
+    NLCheckedNodeId second;            /* also added */
+    NLCheckedNodeId length;            /* the length of this span is taken */
+    NLWide constant;
+} LinearGoal;
+
+static bool linear_goal(NLIntegerLinear *l, const LinearGoal *goal,
+                        NLLinearForm *out)
+{
+    NLLinearForm form;
+    *out = (NLLinearForm){.constant = goal->constant};
+    const NLCheckedNodeId ids[] = {goal->added, goal->second, goal->subtracted};
+    for (size_t i = 0; i < 3; ++i)
+        if (ids[i] &&
+            (!linear_value(l, goal->fragment, goal->world, ids[i], 0, &form) ||
+             !nl_linear_add(out, &form, i == 2 ? -1 : 1)))
+            return false;
+    return !goal->length || (linear_length(l, goal->fragment, goal->world,
+                                           goal->length, 0, &form) &&
+                             nl_linear_add(out, &form, -1));
+}
+
+/* The one reader of comparisons between several values on the current path.
+ * CHECK and the C17 replay differ only in how they walk that path. */
+static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
+                           NLIntegerPath path, bool *contradictory)
+{
+    NLLinearForm goal;
+    *contradictory = false;
+    if (!linear_goal(l, wanted, &goal) || !path.facts(path.context, l))
+        return false;
+    for (size_t i = 0; i < l->atom_count && !l->failed; ++i)
+        linear_definition(l, i);
+    const NLLinearFact *const facts = linear_strict(l, l->facts);
+    if (l->failed)
+        return false;
+    if (linear_proves(l, facts, &goal)) {
+        /* Contradictory facts prove nothing of this edge. */
+        *contradictory = linear_contradicts(l, facts);
+        return !*contradictory;
+    }
+    const NLLinearFact *carried = facts;
+    for (size_t i = 0; i < l->atom_count; ++i)
+        carried = linear_carried(l, i, carried);
+    carried = linear_strict(l, carried);
+    if (l->failed || !linear_proves(l, carried, &goal))
+        return false;
+    if (linear_contradicts(l, carried)) {
+        carried = facts;
+        for (size_t i = 0; i < l->atom_count; ++i) {
+            const NLLinearFact *const more = linear_carried(l, i, carried);
+            if (more != carried && !linear_contradicts(l, more))
+                carried = more;
+        }
+        carried = linear_strict(l, carried);
+    }
+    return linear_proves(l, carried, &goal) && !linear_contradicts(l, carried);
+}
+
+/* False signals workspace OOM. */
+static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
+                          bool *found)
+{
+    bool contradictory = true;
+    *found = false;
+    for (int copies_only = 0; copies_only < 2 && contradictory; ++copies_only) {
+        NLIntegerLinear l = {.versions = !copies_only,
+                             .home = function_fragment(goal->fragment)};
+        *found = linear_inquiry(&l, goal, path, &contradictory);
+        while (l.cells) {
+            LinearCell *const cell = l.cells;
+            l.cells = cell->previous;
+            free(cell);
+        }
+        free(l.atoms);
+        if (l.failed)
+            return false;
+    }
+    return true;
+}
+
+bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
+                                  const NLSemanticContext *world,
+                                  const NLIntegerType *type, NLIntegerOp op,
+                                  NLCheckedNodeId left, NLCheckedNodeId right,
+                                  NLIntegerPath path, bool *fits)
+{
+    *fits = false;
+    if (type->family != NL_INTEGER_UNSIGNED ||
+        (op != NL_INTEGER_ADD && op != NL_INTEGER_SUB && op != NL_INTEGER_SHR))
+        return true;
+    LinearGoal goal = {.fragment = f, .world = world};
+    if (op == NL_INTEGER_SHR) {
+        goal.added = right;
+        goal.constant = 1 - (NLWide)type->bits;
+    } else if (op == NL_INTEGER_SUB) {
+        goal.added = right;
+        goal.subtracted = left;
+    } else {
+        goal.added = left;
+        goal.second = right;
+        goal.constant = -(NLWide)nl_integer_mask(type);
+    }
+    return linear_proved(&goal, path, fits);
+}
+
+/* A constant start and extent keep the exact elements. Otherwise the span is
+ * open: its facts name every element that it can contain, and its length is
+ * the evaluated extent. */
+bool nl_integer_subspan(const NLCheckedFragment *f,
+                        const NLSemanticContext *world, NLCheckedNodeId base,
+                        NLIntegerPath path, NLSemanticValueView *span,
+                        bool *fits)
+{
+    const NLCheckedNodeView *const from = nl_checked_node_view(f, base);
+    const NLCheckedNodeView *const start =
+        from ? nl_checked_node_view(f, from->next_argument) : NULL;
+    *fits = false;
+    if (!start || !start->next_argument)
+        return true;
+    const LinearGoal goal = {.fragment = f,
+                             .world = world,
+                             .added = from->next_argument,
+                             .second = start->next_argument,
+                             .length = base};
+    if (!linear_proved(&goal, path, fits))
+        return false;
+    if (!*fits) {
+        /* When this call does not reach the subspan, any part of the base can
+         * stand for it. */
+        NLSemanticValueView part;
+        const NLCheckedNodeId ids[] = {goal.added, goal.second};
+        for (size_t i = 0; i < 2; ++i) {
+            const NLCheckedNodeView *const n = nl_checked_node_view(f, ids[i]);
+            *fits |=
+                n && n->result_count == 1 &&
+                nl_semantic_value_view(world, n->results[0].value, &part) &&
+                nl_integer_unentered(part);
+        }
+        span->span_open |= *fits;
+        return true;
+    }
+    NLIntegerLinear l = {.home = function_fragment(f)};
+    NLLinearForm first, extent;
+    const bool exact_start =
+        linear_value(&l, f, world, goal.added, 0, &first) && !first.count;
+    const bool exact_extent =
+        linear_value(&l, f, world, goal.second, 0, &extent) && !extent.count;
+    free(l.atoms);
+    if (l.failed)
+        return false;
+    if (exact_start && first.constant > span->span_length) {
+        *fits = false;
+        return true;
+    }
+    if (exact_start) {
+        span->span_start += (size_t)first.constant;
+        span->span_length -= (size_t)first.constant;
+    }
+    if (exact_start && exact_extent && !span->span_open)
+        span->span_length = (size_t)extent.constant;
+    else
+        span->span_open = true;
+    return true;
 }
 
 static bool index_in_span(NLIntegerRange range, size_t length)
@@ -1993,22 +2898,50 @@ static bool element_range(const NLCheckedFragment *f,
     return success;
 }
 
+/* Every element that an index below the length of the span can select. */
+static bool linear_element_range(const NLCheckedFragment *f,
+                                 const NLSemanticContext *world,
+                                 NLCheckedNodeId base, NLCheckedNodeId id,
+                                 NLSemanticValueView span, NLIntegerPath path,
+                                 NLIntegerRange *range)
+{
+    const LinearGoal goal = {.fragment = f,
+                             .world = world,
+                             .added = id,
+                             .length = base,
+                             .constant = 1};
+    bool below = false;
+    if (span.span_length && !linear_proved(&goal, path, &below))
+        return false;
+    if (below)
+        *range = (NLIntegerRange){0, span.span_length - 1};
+    return true;
+}
+
 bool nl_integer_span_element_range(const NLCheckedFragment *f,
                                    const NLSemanticContext *world,
                                    NLCheckedNodeId base_id, NLCheckedNodeId id,
-                                   NLIntegerRangeRefine refine, void *path,
-                                   NLIntegerRange *range)
+                                   NLIntegerPath path, NLIntegerRange *range)
 {
-    if (!element_range(f, world, base_id, id, refine, path, range))
-        return false;
     const NLCheckedNodeView *base = nl_checked_node_view(f, base_id);
     const NLCheckedNodeView *operand = nl_checked_node_view(f, id);
     NLSemanticValueView span, index;
-    /* When this call does not reach the element, each one can stand for it. */
-    if (base && base->result_count == 1 && operand &&
+    const bool known =
+        base && base->result_count == 1 && operand &&
         operand->result_count == 1 &&
-        nl_semantic_value_view(world, base->results[0].value, &span) &&
-        span.span_length && !index_in_span(*range, span.span_length) &&
+        nl_semantic_value_view(world, base->results[0].value, &span);
+    /* The facts of an open span do not say how long it is. */
+    if (known && span.span_open)
+        *range = (NLIntegerRange){1, 0};
+    else if (!element_range(f, world, base_id, id, path.refine, path.context,
+                            range))
+        return false;
+    if (!known || (!span.span_open && index_in_span(*range, span.span_length)))
+        return true;
+    if (!linear_element_range(f, world, base_id, id, span, path, range))
+        return false;
+    /* When this call does not reach the element, each one can stand for it. */
+    if (span.span_length && !index_in_span(*range, span.span_length) &&
         nl_semantic_value_view(world, operand->results[0].value, &index) &&
         nl_integer_unentered(index))
         *range = (NLIntegerRange){0, span.span_length - 1};
@@ -2245,6 +3178,47 @@ static bool expression_replay_range(void *context,
                                        span_bounds, range);
 }
 
+static bool expression_replay_facts(void *context, NLIntegerLinear *l)
+{
+    const ExpressionReplay *path = context;
+    PredicateMemo memo = {0};
+    const GuardQuery query = {
+        .question = LINEAR_FACTS, .linear = l, .memo = &memo};
+    const GuardAnswer answer =
+        prior_guard(path->fragment, path->site, path->body, &query);
+    free(memo.entries);
+    l->facts = linear_meet(l, answer.facts, l->facts);
+    l->failed |= memo.failed;
+    return !l->failed;
+}
+
+static NLIntegerPath replay_path(ExpressionReplay *path)
+{
+    return (NLIntegerPath){expression_replay_range, expression_replay_facts,
+                           path};
+}
+
+bool nl_integer_replay_linear(const NLCheckedFragment *f, NLCheckedNodeId site,
+                              const NLCheckedFragment *body,
+                              const NLIntegerType *type, NLIntegerOp op,
+                              NLCheckedNodeId left, NLCheckedNodeId right,
+                              bool *fits)
+{
+    ExpressionReplay path = {.fragment = f, .body = body, .site = site};
+    return nl_integer_linear_arithmetic(f, f->context, type, op, left, right,
+                                        replay_path(&path), fits);
+}
+
+bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
+                               const NLCheckedFragment *body,
+                               NLCheckedNodeId base, NLSemanticValueView *span,
+                               bool *fits)
+{
+    ExpressionReplay path = {.fragment = f, .body = body, .site = site};
+    return nl_integer_subspan(f, f->context, base, replay_path(&path), span,
+                              fits);
+}
+
 bool nl_integer_replay_expression_range(const NLCheckedFragment *f,
                                         NLCheckedNodeId site,
                                         const NLCheckedFragment *body,
@@ -2267,7 +3241,7 @@ bool nl_integer_replay_span_element_range(const NLCheckedFragment *f,
 {
     ExpressionReplay path = {f, body, site, loop};
     return nl_integer_span_element_range(f, f->context, span, operand,
-                                         expression_replay_range, &path, range);
+                                         replay_path(&path), range);
 }
 
 bool nl_integer_replay_span_point(const NLCheckedFragment *f,
@@ -2280,7 +3254,7 @@ bool nl_integer_replay_span_point(const NLCheckedFragment *f,
 {
     ExpressionReplay path = {f, body, site, loop};
     return nl_integer_span_point(f, f->context, reference, inductive_loop,
-                                 expression_replay_range, &path, point);
+                                 replay_path(&path), point);
 }
 
 NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,

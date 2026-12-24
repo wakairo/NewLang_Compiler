@@ -1154,7 +1154,7 @@ static NLSyntaxNode *allocated_call(NLParser *parser, NLSourceSpan name,
         if (!expect_punct(parser, '<', "ALLOCATED-CALL-TYPE",
                           "expected exact <H>"))
             return NULL;
-        target = source_name(parser, NL_SYNTAX_TYPE_NAME, false);
+        target = peek(parser) ? type_in_context(parser, true) : NULL;
         if (target == NULL ||
             !expect_punct(parser, '>', "ALLOCATED-CALL-TYPE", "expected >"))
             return NULL;
@@ -1695,6 +1695,8 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
     const bool suffix = (equality || inequality || less || greater) &&
                         punct(parser, '=') &&
                         parser->token.span.start_byte == first.end_byte;
+    const bool shift = greater && !suffix && punct(parser, '>') &&
+                       parser->token.span.start_byte == first.end_byte;
     if ((equality || inequality) && !suffix) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, first,
              "P5-EXPRESSION-UNSUPPORTED",
@@ -1702,12 +1704,12 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
                         : "expected one contiguous == operator");
         return NULL;
     }
-    const NLSourceSpan operator_span = {first.start_byte,
-                                        suffix ? parser->token.span.end_byte
-                                               : first.end_byte};
-    if (suffix)
+    const NLSourceSpan operator_span = {
+        first.start_byte,
+        suffix || shift ? parser->token.span.end_byte : first.end_byte};
+    if (suffix || shift)
         consume(parser);
-    const bool ordering = greater || (less && suffix);
+    const bool ordering = (greater && !shift) || (less && suffix);
     NLSyntaxNode *right = source_primary(parser);
     if (right == NULL)
         return NULL;
@@ -1718,6 +1720,7 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
              : subtraction    ? "USIZE-SUBTRACTION-SOURCE-PRECISION"
              : multiplication ? "USIZE-MULTIPLICATION-SOURCE-PRECISION"
              : addition       ? "USIZE-ADDITION-SOURCE-PRECISION"
+             : shift          ? "INTEGER-SHIFT-SOURCE-PRECISION"
              : ordering       ? "USIZE-COMPARISON-SOURCE-PRECISION"
              : less           ? "USIZE-LESS-THAN-SOURCE-PRECISION"
              : inequality     ? "ADDR-INEQUALITY-SOURCE-PRECISION"
@@ -1732,6 +1735,7 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
         : subtraction    ? NL_SYNTAX_USIZE_SUBTRACTION
         : multiplication ? NL_SYNTAX_USIZE_MULTIPLICATION
         : addition       ? NL_SYNTAX_USIZE_ADDITION
+        : shift          ? NL_SYNTAX_SHIFT
         : ordering       ? NL_SYNTAX_USIZE_ORDERING
         : less           ? NL_SYNTAX_USIZE_LESS_THAN
         : inequality     ? NL_SYNTAX_ADDR_INEQUALITY
@@ -1753,6 +1757,7 @@ static bool logical_term(NLParser *parser, const NLSyntaxNode *term)
     case NL_SYNTAX_USIZE_MULTIPLICATION:
     case NL_SYNTAX_USIZE_DIVISION:
     case NL_SYNTAX_USIZE_REMAINDER:
+    case NL_SYNTAX_SHIFT:
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, term->view.span,
              "LOGICAL-OPERAND-SYNTAX",
              "a logical item must be a single comparison or a Bool primary");

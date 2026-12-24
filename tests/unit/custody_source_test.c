@@ -1,4 +1,5 @@
 #include "../../src/semantic_internal.h"
+#include "../support/list_edit.h"
 #include "../support/node_checked.h"
 #include "newlang/checked_c_node.h"
 #include <stdint.h>
@@ -263,7 +264,7 @@ static bool poison(NLCheckedFragment *f)
             ++faults;
             const NLValueId owned_packet = call->custody_call.packet;
             const NLSemanticValueView owned = post->values[owned_packet - 1];
-            post->values[owned_packet - 1].fields[1] = owned.fields[2];
+            test_set_field(post, owned_packet, 1, owned.fields[2]);
             CHECK(invalid_codegen(f, id));
             post->values[owned_packet - 1] = owned;
             ++faults;
@@ -294,7 +295,7 @@ static bool poison(NLCheckedFragment *f)
             NLSemanticContext *current = (NLSemanticContext *)arm->context;
             const NLValueId packet = call->custody_call.packet;
             const NLSemanticValueView owner = current->values[packet - 1];
-            current->values[packet - 1].fields[1] = owner.fields[2];
+            test_set_field(current, packet, 1, owner.fields[2]);
             CHECK(invalid_codegen(f, id));
             current->values[packet - 1] = owner;
             ++faults;

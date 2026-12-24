@@ -12,7 +12,7 @@ typedef struct NLCheckedFragment NLCheckedFragment;
  * Identity categories are distinct contracts even though C uses size_t.
  * Never mix IDs from different contexts or categories. */
 #define NL_SEMANTIC_MAX_FIELDS                                                 \
-    16 /* P5 implementation budget, not language limit */
+    16 /* of a struct or a sum payload; an Array can have more elements */
 
 typedef size_t NLTypeId;
 typedef size_t NLSymbolId;
@@ -118,6 +118,11 @@ typedef enum {
     NL_CARRIER_AGGREGATE,
     NL_CARRIER_SUM
 } NLValueCarrier;
+/* Retained proofs compare references, values and places as bytes. Reserved
+ * members stay zero and leave these records without padding, which a copy
+ * need not preserve. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic error "-Wpadded"
 typedef struct {
     NLPlaceId place;
     NLIncarnationId incarnation;
@@ -125,6 +130,7 @@ typedef struct {
     NLProvenance provenance;
     bool readable;
     bool writable;
+    uint16_t reserved;
     NLOccurrenceId
         occurrence_dependency; /* refs only, separate from provenance */
 } NLReferenceFacts;
@@ -138,47 +144,51 @@ typedef struct {
     bool excludes_zero;
     bool excludes_ones;
     bool unentered; /* this call does not reach the evaluation */
+    uint32_t reserved;
     uint64_t lower;
     uint64_t upper;
 } NLScalarBounds;
-/* Bounded may-set, not a language limit. Inline facts are owned by the value
- * table; no borrowed pointers or branch snapshot IDs. When count != 0 the
- * singular reference field is absent and must not be used by consumers. */
-#define NL_SEMANTIC_MAX_REF_ALTERNATIVES 16
+/* A may-set with no branch snapshot IDs. The immutable list belongs to the
+ * family of contexts that issued the value. When count != 0 the singular
+ * reference field is absent and must not be used by consumers. */
 typedef struct {
     NLTypeId type;
     NLValueCarrier carrier;
-    NLPlaceId owner_place; /* carrier location, not pointer/ref referent */
     NLDependencyKnowledge dependencies;
+    NLPlaceId owner_place; /* carrier location, not pointer/ref referent */
     size_t value_dependency_count;
     NLValueDependency value_dependencies[NL_SEMANTIC_MAX_VALUE_DEPENDENCIES];
     NLDomainId domain; /* LifetimeDomain value identity only */
     NLReferenceFacts reference;
     size_t reference_count; /* zero: concrete reference; nonzero: joined ref */
-    NLReferenceFacts references[NL_SEMANTIC_MAX_REF_ALTERNATIVES];
-    size_t span_start, span_length; /* relative to the scoped Array root */
+    const NLReferenceFacts *references;
+    /* Relative to the scoped Array root. An open span has a start and length
+     * that are only known when it runs, within these elements. */
+    size_t span_start, span_length;
     NLPlaceId slot_place; /* unique empty typed occupancy responsibility */
     NLBackingRegionId allocation_region; /* final-deallocation authority */
     NLBackingRange occupancy; /* Storage/slot responsibility, value-owned */
     NLValueId
         aggregate_owner; /* member package carrier, not place/incarnation */
     size_t field_count;
-    NLValueId
-        fields[NL_SEMANTIC_MAX_FIELDS]; /* declaration order; owned members */
+    const NLValueId *fields; /* declaration order; owned members */
     size_t variant; /* one-based registered variant; zero means unknown */
     NLValueId sum_payload,
         sum_owner; /* owned package, no occurrence identity */
     bool scalar_known;
+    bool span_open;
+    uint8_t reserved[2];
+    uint32_t absent_variants; /* see payload_bounds */
     size_t scalar_value;
     NLScalarBounds scalar_bounds;
     /* For a sum of unknown variant: an ended package per variant that holds
      * proven integer bounds or pointer origins, or zero if neither is known.
      * A set bit in the mask says that the value never has that variant. */
     NLValueId payload_bounds[NL_SEMANTIC_MAX_VARIANTS];
-    uint32_t absent_variants;
 } NLSemanticValueView;
 typedef struct {
     NLAvailability availability;
+    uint32_t reserved;
     NLTypeId type;
     NLValueId value;
     NLPlaceId place; /* compiler-managed local carrier; not ref referent */
@@ -191,6 +201,7 @@ typedef struct {
                           * when that arm ends; it stands for any Domain */
     bool implicit_local; /* source-created bounded local root; place/incarnation
                            is its nominal implicit governing identity */
+    uint32_t reserved;
     NLDomainId governing_domain; /* zero: implicit compiler-managed local */
     NLIncarnationId incarnation;
     NLValueFactId current_fact;
@@ -202,9 +213,10 @@ typedef struct {
     NLPlaceId parent_aggregate;
     NLIncarnationId parent_incarnation;
     size_t parent_field_index, fixed_field_count;
-    NLPlaceId fixed_fields[NL_SEMANTIC_MAX_FIELDS];
+    const NLPlaceId *fixed_fields;
     NLBackingRange placement; /* live root only; not part of its value */
 } NLSemanticPlaceView;
+#pragma GCC diagnostic pop
 typedef struct {
     bool live;
     NLValueId value;

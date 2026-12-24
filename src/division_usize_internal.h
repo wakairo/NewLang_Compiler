@@ -4,7 +4,7 @@
 
 /* Existing per-parent body-call bound, shared by CHECK and C17. */
 enum {
-    NL_CHECKED_MAX_BODY_CALLS = 64,
+    NL_CHECKED_MAX_BODY_CALLS = 128,
     NL_QUANTITY_MAX_ARGUMENTS = 2
 };
 

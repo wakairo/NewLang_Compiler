@@ -159,8 +159,8 @@ def consumers(integer):
         found["divide-minimum"] = (low, -2, f"$T({low}) / $v", lambda v: quotient(low, v), integer)
     if integer == "usize":
         found["index"] = (0, 3, "loan_read(table) { |r| read(element(array_span(r), $v)) }", lambda v: 10 + v, "u8")
-        # The extent of a subspan has to be one exact value.
-        found["subspan"] = (2, 2, "loan_read(table) { |r| len(subspan(array_span(r), usize(1), $v)) }",
+        # The extent has to stay within the Array, whichever value it has.
+        found["subspan"] = (0, 3, "loan_read(table) { |r| len(subspan(array_span(r), usize(1), $v)) }",
                             lambda v: v, "usize")
     if integer in NARROW:
         narrow = NARROW[integer]
@@ -343,7 +343,10 @@ PAIRS = {
                               "else { break i; } }; u8(9) / d", "i", "x"),
     "exact-extent": ("", "x: usize", "usize", "let t = Array<u8,4>{u8(0), u8(1), u8(2), u8(3)}; "
                      "let i = if (x == usize(2)) { x } else { usize($v) }; let j = i; "
-                     "loan_read(t) { |r| len(subspan(array_span(r), j, usize(2))) }", "2", "1"),
+                     "loan_read(t) { |r| len(subspan(array_span(r), j, usize(2))) }", "2", "3"),
+    "known-extent": ("", "x: usize", "usize", "let t = Array<u8,4>{u8(0), u8(1), u8(2), u8(3)}; "
+                     "let i = if (x == usize(2)) { x } else { usize($v) }; let j = i; "
+                     "loan_read(t) { |r| len(subspan(array_span(r), j, usize(2))) }", "1", "3"),
     "field-read-again": (PAIR, "p: Pair", "u8", "if (p@a < u8(9)) { p@$v + u8(1) } else { u8(0) }", "a", "b"),
     "derived-range": ("", "x: u8", "u8", "if (u8(0) < x && x < u8(9)) { let d = x $v u8(1); u8(16) / d } "
                       "else { u8(0) }", "+", "-"),
@@ -407,7 +410,7 @@ def main(compiler, host, sanitizer):
                     SUPPORT["native"](compiler, host, sanitizer, source, directory)
                 else:
                     SUPPORT["reject"](compiler, source, directory,
-                                      "SPAN-SUBSPAN-BOUNDS" if name == "exact-extent" else PRECISION)
+                                      "SPAN-SUBSPAN-BOUNDS" if name in ("exact-extent", "known-extent") else PRECISION)
 
         def owned(integer):
             for consumer in ("add", "divide"):

@@ -226,7 +226,9 @@ static bool owned(Program *p, bool nine, bool attacks)
         const NLSemanticPlaceView b = last.after->places[roots[i] - 1];
         CHECK(a.incarnation == b.incarnation &&
               a.governing_domain == b.governing_domain &&
-              !memcmp(a.fixed_fields, b.fixed_fields, sizeof(a.fixed_fields)));
+              a.fixed_field_count == b.fixed_field_count &&
+              !memcmp(a.fixed_fields, b.fixed_fields,
+                      a.fixed_field_count * sizeof(*a.fixed_fields)));
     }
     const size_t owners[] = {2, 1, 3}, fields[] = {0, 1, 1}, old[] = {3, 3, 2};
     for (size_t i = 0; i < 3; ++i) {

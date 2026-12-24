@@ -458,15 +458,16 @@ NLCheckStatus nl_copy_body_event(NLCheckedFragment *f, NLCheckedNodeId id,
     NLSymbolId binding = 0;
     NLPlaceId root = 0;
     if (placement) {
-        /* This record receipt describes nominal fields. Fixed Array
-         * placement stays in the ordinary Copy and element checks. */
+        /* This receipt describes the two u8 fields of one record. Every
+         * other placement stays in the ordinary Copy and element checks, as
+         * the reads and changes of such a place do below. */
         if (n->kind != NL_CHECKED_BINDING || !n->symbol ||
-            n->symbol > c->binding_count ||
-            !nl_ordinary_copy_product_type(
-                c, c->bindings[n->symbol - 1].view.type))
+            n->symbol > c->binding_count)
             return NL_CHECK_OK;
         binding = n->symbol;
         root = c->bindings[binding - 1].view.place;
+        if (!copy_record_root(c, root))
+            return NL_CHECK_OK;
         if (!p) {
             p = calloc(1, sizeof(*p));
             if (!p)
@@ -606,9 +607,11 @@ NLCheckStatus nl_copy_body_seal_calls(NLCheckedFragment *f)
      * Stage every direct child's copy before publishing any attachment. This
      * also closes completed match-arm callers without importing parent worlds.
      * No recursion or partially built graph is a completed call witness. */
-    if (f->body_count > 64)
-        return NL_CHECK_RESOURCE_LIMIT;
-    NLCheckedNodeView *pending[64] = {0};
+    if (!f->body_count)
+        return NL_CHECK_OK;
+    NLCheckedNodeView **pending = calloc(f->body_count, sizeof(*pending));
+    if (!pending)
+        return NL_CHECK_OUT_OF_MEMORY;
     NLCheckStatus status = NL_CHECK_OK;
     for (size_t i = 0; i < f->body_count; ++i) {
         NLCopyBodyProof *child = f->bodies[i]->copy_body;
@@ -650,10 +653,12 @@ NLCheckStatus nl_copy_body_seal_calls(NLCheckedFragment *f)
         child->caller_source = f->source;
         child->caller_body = f->body_owner;
     }
+    free(pending);
     return NL_CHECK_OK;
 failure:
     for (size_t i = 0; i < f->body_count; ++i)
         free(pending[i]);
+    free(pending);
     for (size_t i = 0; i < f->body_count; ++i) {
         NLCopyBodyProof *p = f->bodies[i]->copy_body;
         if (p && p->readonly_local && !p->caller_nodes) {
@@ -1718,17 +1723,16 @@ static bool same_types(const NLSemanticContext *c,
          ++i) {
         const NLTypeEntry *a = &c->types[i], *b = &reference->types[i];
         if (!same_type_view(&a->view, &b->view, learned_core) ||
-            memcmp(a->field_types, b->field_types, sizeof(a->field_types)) ||
+            !nl_same_ids(a->field_types, b->field_types, a->view.field_count) ||
             memcmp(a->variant_types, b->variant_types,
                    sizeof(a->variant_types)) ||
             a->recursive_header != b->recursive_header ||
             a->nominal_family != b->nominal_family ||
             a->nominal_argument != b->nominal_argument ||
             a->incomplete != b->incomplete ||
-            a->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
             a->view.variant_count > NL_SEMANTIC_MAX_VARIANTS)
             return false;
-        for (size_t j = 0; j < a->view.field_count; ++j)
+        for (size_t j = 0; j < nl_type_label_count(a); ++j)
             if (!a->field_names[j] || !b->field_names[j] ||
                 strcmp(a->field_names[j], b->field_names[j]))
                 return false;

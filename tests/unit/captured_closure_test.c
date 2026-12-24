@@ -1,4 +1,5 @@
 #include "../../src/semantic_internal.h"
+#include "../support/list_edit.h"
 #include "../support/semantic_check.h"
 #include "newlang/checked_c_node.h"
 #include <stdint.h>
@@ -492,9 +493,9 @@ static bool poison(const char *path)
         const NLPlaceId root = write->field.parent;
         const NLPlaceId sibling =
             before_change->places[root - 1].fixed_fields[0];
-        before_change->places[root - 1].fixed_fields[1] = sibling;
+        test_set_child(before_change, root, 1, sibling);
         CHECK(rejected_certificate(top, entry));
-        before_change->places[root - 1].fixed_fields[1] = write->field.child;
+        test_set_child(before_change, root, 1, write->field.child);
         const NLValueId ref_id =
             before_change->bindings[write->field.base - 1].view.value;
         before_change->values[ref_id - 1].reference.writable = false;

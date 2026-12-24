@@ -41,10 +41,10 @@ static bool run(void)
                                                  .scalar_known = true,
                                                  .scalar_value = 9},
                            &payload) == NL_CHECK_OK);
+    const NLValueId members[] = {none, payload};
     CHECK(nl_sem_new_value(c,
-                           (NLSemanticValueView){.type = h,
-                                                 .field_count = 2,
-                                                 .fields = {none, payload}},
+                           (NLSemanticValueView){
+                               .type = h, .field_count = 2, .fields = members},
                            &aggregate) == NL_CHECK_OK);
     c->values[none - 1].carrier = c->values[payload - 1].carrier =
         NL_CARRIER_AGGREGATE;
