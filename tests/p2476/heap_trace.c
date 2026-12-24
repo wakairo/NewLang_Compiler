@@ -21,7 +21,11 @@
 #ifndef SOME
 #error "SOME: tag of Some; None is SOME - 1"
 #endif
-enum { NODE = LINKS * 16 + 8, SLACK = 64, FILL = 0xEE };
+enum {
+    NODE = LINKS * 16 + 8,
+    SLACK = 64,
+    FILL = 0xEE
+};
 void *__real_malloc(size_t);
 void *__wrap_malloc(size_t);
 void __wrap_free(void *);
