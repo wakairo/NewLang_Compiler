@@ -306,6 +306,10 @@ struct NLCheckedFragment {
     size_t arm_count;
     NLValueFactId branch_fact_prefix; /* original current-value facts */
     size_t branch_value_prefix; /* proven original IDs for IF exit rebasing */
+    /* The caller of this body shares its values. Later IDs belong to the
+     * body. This names where a value was issued and borrows no path fact. */
+    const struct NLCheckedFragment *value_caller;
+    size_t caller_values;
     void (*destroy_context)(NLSemanticContext *); /* arm snapshots only */
     struct NLCheckedFragment **bodies;
     NLCheckedNodeId *body_calls;

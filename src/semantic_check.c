@@ -8501,7 +8501,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         return false;
     }
     *body.artifact = (NLCheckedFragment){.source = body.source,
-                                         .context = caller->artifact->context};
+                                         .context = caller->artifact->context,
+                                         .value_caller = caller->artifact,
+                                         .caller_values = c->value_count};
     if (!host(&body, nl_h_custody_attach(caller->artifact, body.artifact),
               call_span))
         goto failure;

@@ -132,12 +132,38 @@ static const NLCheckedFragment *range_parent(const NLCheckedFragment *f)
     return f->scalar_loop_owner;
 }
 
+static const NLCheckedFragment *function_fragment(const NLCheckedFragment *f)
+{
+    const NLCheckedFragment *parent = f;
+    for (size_t i = 0; parent && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
+        f = parent;
+        parent = range_parent(f);
+    }
+    return f;
+}
+
+/* The body of this call when it issued the result of the call. */
+static const NLCheckedFragment *
+value_callee(const NLCheckedFragment *f, NLCheckedNodeId call, NLValueId value)
+{
+    for (size_t i = 0; i < f->body_count; ++i)
+        if (f->body_calls[i] == call)
+            return f->bodies[i]->value_caller == f &&
+                           value > f->bodies[i]->caller_values
+                       ? f->bodies[i]
+                       : NULL;
+    return NULL;
+}
+
 /* Qualify value IDs by the actual fragment before following Copy origins.
  * Disjoint arms can allocate the same numeric ID. CHECK supplies its current
- * lexical ancestry and replay authenticates each crossing in that ancestry. */
-static NLValueId copy_origin(const NLCheckedFragment **owner,
-                             const NLSemanticContext *world, NLValueId value,
-                             NLTypeId type)
+ * lexical ancestry and replay authenticates each crossing in that ancestry.
+ * A result can come from a callee and be a Copy of one of its actuals. The
+ * formals of the home function itself stay opaque, for every actual. */
+static NLValueId copy_origin_from(const NLCheckedFragment *home,
+                                  const NLCheckedFragment **owner,
+                                  const NLSemanticContext *world,
+                                  NLValueId value, NLTypeId type)
 {
     const NLCheckedFragment *f = *owner;
     NLSemanticValueView current;
@@ -149,15 +175,26 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
             f = parent;
             continue;
         }
+        if (f->value_caller && f != home && value <= f->caller_values) {
+            f = f->value_caller;
+            continue;
+        }
         const NLCheckedNodeView *copy = NULL;
-        for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedFragment *callee = NULL;
+        for (size_t i = 0; i < f->count && !copy && !callee; ++i) {
             const NLCheckedNodeView *n = &f->nodes[i];
-            if (n->kind == NL_CHECKED_IDENTIFIER && n->type == type &&
-                n->value_use == NL_VALUE_COPIED && n->result_count == 1 &&
-                n->results[0].value == value) {
+            if (n->type != type || n->result_count != 1 ||
+                n->results[0].value != value)
+                continue;
+            if (n->kind == NL_CHECKED_IDENTIFIER &&
+                n->value_use == NL_VALUE_COPIED)
                 copy = n;
-                break;
-            }
+            else if (n->kind == NL_CHECKED_REGISTERED_CALL)
+                callee = value_callee(f, i + 1, value);
+        }
+        if (callee) {
+            f = callee;
+            continue;
         }
         if (!copy) {
             *owner = f;
@@ -172,6 +209,14 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
         value = copy->copied_from;
     }
     return 0;
+}
+
+static NLValueId copy_origin(const NLCheckedFragment **owner,
+                             const NLSemanticContext *world, NLValueId value,
+                             NLTypeId type)
+{
+    return copy_origin_from(function_fragment(*owner), owner, world, value,
+                            type);
 }
 
 static NLValueId loop_origin(const NLCheckedFragment *body,
@@ -286,10 +331,11 @@ static bool same_observation(const NLCheckedFragment *f,
     if (operand->type != type || operand->result_count != 1 ||
         operand->results[0].type != type)
         return false;
+    const NLCheckedFragment *const home = function_fragment(f);
     const NLValueId a =
         copy_origin(&f, use_world, operand->results[0].value, type);
-    const NLValueId b =
-        copy_origin(&owner, guard_world, compared->results[0].value, type);
+    const NLValueId b = copy_origin_from(home, &owner, guard_world,
+                                         compared->results[0].value, type);
     if (!a || !b)
         return false;
     if (a == b && f == owner)
@@ -323,8 +369,7 @@ static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
         const NLCheckedNodeView *test = nl_checked_node_view(*owner, i);
         if ((nl_checked_usize_comparison_kind(test->kind) ||
              test->kind == NL_CHECKED_INTEGER_BINARY ||
-             (test->kind == NL_CHECKED_IF &&
-              test->name.start_byte < test->name.end_byte)) &&
+             (test->kind == NL_CHECKED_IF && test->normal_arms == 2)) &&
             test->result_count == 1 && test->results[0].value == value)
             return i;
     }
@@ -582,6 +627,73 @@ static bool span_comparison_bound(const NLCheckedFragment *,
                                   const NLIntegerSpanBounds *,
                                   NLIntegerRange *);
 
+static GuardAnswer comparison_answers(const NLCheckedFragment *,
+                                      const NLSemanticContext *,
+                                      NLCheckedNodeId site, size_t arm,
+                                      const GuardQuery *);
+static GuardAnswer normal_facts(const NLCheckedFragment *,
+                                const NLSemanticContext *, NLCheckedNodeId,
+                                const GuardQuery *, size_t depth);
+
+/* A literal tail fixes the Bool of its arm. */
+static bool literal_bool(const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLCheckedNodeId id,
+                         bool *truth)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+    const NLTypeId type = nl_semantic_core_type(world, NL_TYPE_BOOL);
+    const NLValueId value =
+        n && n->type == type && n->result_count == 1
+            ? copy_origin(&f, world, n->results[0].value, type)
+            : 0;
+    for (size_t i = 0; value && i < f->count; ++i)
+        if (f->nodes[i].kind == NL_CHECKED_BOOL_LITERAL &&
+            f->nodes[i].result_count == 1 &&
+            f->nodes[i].results[0].value == value &&
+            f->nodes[i].scalar_result.known) {
+            *truth = f->nodes[i].scalar_result.value != 0;
+            return true;
+        }
+    return false;
+}
+
+/* What an evaluated choice says once its result is known. Each arm that can
+ * give the result contributes its condition, its own checks and its tail. */
+static GuardAnswer chosen_answers(const NLCheckedFragment *owner,
+                                  const NLSemanticContext *world,
+                                  NLCheckedNodeId site, size_t result,
+                                  const GuardQuery *query, bool assertion,
+                                  size_t depth)
+{
+    GuardAnswer joined = no_fact;
+    size_t possible = 0;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedFragment *arm = nl_checked_if_arm(owner, site, i);
+        const NLCheckedNodeView *root =
+            arm ? nl_checked_node_view(arm, arm->root) : NULL;
+        bool truth;
+        if (!root || root->terminates)
+            return no_fact;
+        const bool literal =
+            literal_bool(arm, arm->context, arm->root, &truth);
+        if (literal && truth != (result == 0))
+            continue;
+        GuardAnswer answer = comparison_answers(owner, world, site, i, query);
+        if (!answered(query, answer))
+            answer = meet_facts(query, answer,
+                                normal_facts(arm, arm->context,
+                                             root->initializer, query,
+                                             depth + 1));
+        if (!literal && !answered(query, answer))
+            answer = meet_facts(query, answer,
+                                predicate_answers(arm, arm->context, arm->root,
+                                                  result, query, assertion,
+                                                  depth + 1));
+        joined = possible++ ? join_facts(query, joined, answer) : answer;
+    }
+    return joined;
+}
+
 static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                                              PredicateKey key,
                                              const GuardQuery *query)
@@ -599,7 +711,8 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
         const NLCheckedFragment *evaluated =
             nl_logical_right_arm(owner, comparison, &decisive, &right);
         if (!evaluated)
-            return no_fact;
+            return chosen_answers(owner, world, comparison, arm, query,
+                                  assertion, depth);
         /* On the non-decisive result, the left and right terms both had
          * that truth value. On the decisive result, both ways of reaching it
          * must establish the queried fact. */
@@ -1982,6 +2095,7 @@ struct NLIntegerLinear {
     size_t atom_count, atom_capacity;
     LinearCell *cells;
     const NLLinearFact *facts;
+    const NLCheckedFragment *home; /* the function of the inquiry */
     bool versions, failed;
 };
 
@@ -2168,8 +2282,8 @@ static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
     if (!type || depth >= NL_SEMANTIC_MAX_DEPTH)
         return false;
     const NLCheckedFragment *owner = f;
-    const NLValueId value =
-        copy_origin(&owner, world, node->results[0].value, node->type);
+    const NLValueId value = copy_origin_from(
+        l->home, &owner, world, node->results[0].value, node->type);
     if (!value)
         return false;
     const NLCheckedNodeId producer = linear_producer(owner, value, node->type);
@@ -2465,7 +2579,8 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
     bool contradictory = true;
     *found = false;
     for (int copies_only = 0; copies_only < 2 && contradictory; ++copies_only) {
-        NLIntegerLinear l = {.versions = !copies_only};
+        NLIntegerLinear l = {.versions = !copies_only,
+                             .home = function_fragment(goal->fragment)};
         *found = linear_inquiry(&l, goal, path, &contradictory);
         while (l.cells) {
             LinearCell *const cell = l.cells;
@@ -2524,7 +2639,7 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
         return false;
     if (!*fits)
         return true;
-    NLIntegerLinear l = {0};
+    NLIntegerLinear l = {.home = function_fragment(f)};
     NLLinearForm first, extent;
     const bool exact_start =
         linear_value(&l, f, world, goal.added, 0, &first) && !first.count;
