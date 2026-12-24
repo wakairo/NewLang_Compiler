@@ -66,13 +66,12 @@ def main() -> None:
                "fn main()->unit{" + prefix +
                "loan_write(head@next){|w|unit;replace(w,Option<ptr<Node>>::None)};unit}",
                "0: -1 2\n1: -1 1\n")
-        native("payload", declaration + "fn main()->unit{" + prefix + "head@payload;unit}",
-               "0: -1 2\n1: -1 1\n")
+        for name, operation in (("payload", "head@payload;"), ("root_write", "loan_write(head){|w|unit};")):
+            native(name, declaration + "fn main()->unit{" + prefix + operation + "unit}", "0: -1 2\n1: -1 1\n")
         controls = [
             ("unknown", "head@absent;", "FIELD-UNKNOWN-FIELD"),
             ("ptr_base", "p@next;", "FIELD-PROFILE"),
             ("ref_base", "loan_read(head){|r|r@next};", "P8-EXIT-DEPENDENCY"),
-            ("root_write", "loan_write(head){|w|unit};", "LOCAL-LOAN-PROFILE"),
             ("scope_escape", "let escaping=loan_write(head@next){|w|w};", "P8-EXIT-DEPENDENCY"),
             ("wrong_value", "loan_write(head@next){|w|replace(w,u8(7))};", "P3-TYPE-MISMATCH"),
             ("old_dot", "head.next;", "SOURCE-DOT-RESERVED"),
@@ -90,7 +89,7 @@ def main() -> None:
                  "P3-STALE-POINTER")
         if any(path.suffix != ".nl" for path in root.iterdir()):
             raise SystemExit("rejection-boundary test left a C/object/executable artifact")
-    print("Node @link: two-root C accepted and four further shapes run; invalid source and unsupported profile emit no C/native output")
+    print("Node @link: two-root C accepted and five further shapes run; invalid source and unsupported profile emit no C/native output")
 
 
 if __name__ == "__main__":
