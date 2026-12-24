@@ -1857,6 +1857,7 @@ tests/p2463/t2_fn.nl	0	-
 tests/p2463/transfer.nl	0	-
 tests/p2468/borrowed.nl	0	-
 tests/p2468/domain.nl	0	-
+tests/p2468/named_borrowed.nl	0	-
 tests/p2468/ordered.nl	0	-
 tests/p2468/ticket.nl	0	-
 tests/p2468/trial.nl	0	-

@@ -52,12 +52,24 @@ def main(compiler, host, sanitizer):
         domain = HERE / "domain.nl"
         ticket = HERE / "ticket.nl"
         borrowed = HERE / "borrowed.nl"
+        named_borrowed = HERE / "named_borrowed.nl"
         ordered = HERE / "ordered.nl"
         native(work, compiler, host, sanitizer, trial)
         native(work, compiler, host, sanitizer, domain)
         native(work, compiler, host, sanitizer, ticket)
         native(work, compiler, host, sanitizer, borrowed)
+        native(work, compiler, host, sanitizer, named_borrowed)
         native(work, compiler, host, sanitizer, ordered, ORDERED)
+        named = named_borrowed.read_text()
+        projected = work / "borrowed-field.nl"
+        record = "struct Reading { pad: u16, payload: u8, }\n\n" + named
+        record = record.replace("try_allocate_one<u8>", "try_allocate_one<Reading>")
+        record = record.replace("into_slot<u8>", "into_slot<Reading>")
+        record = record.replace("erase_slot<u8>", "erase_slot<Reading>")
+        record = record.replace("initialize(slot, u8(83), stable)",
+                                "initialize(slot, Reading { pad: u16(1), payload: u8(83) }, stable)")
+        projected.write_text(record.replace("read(root)", "read(root@payload)"))
+        native(work, compiler, host, sanitizer, projected)
         original = trial.read_text()
         renamed = original.replace("result", "planted").replace("relocated", "transported")
         renamed = renamed.replace("    let planted", "    let marker = u8(47);\n    let planted")
@@ -87,6 +99,19 @@ def main(compiler, host, sanitizer):
         reject("consume-during-borrow", borrowed.read_text().replace(
                "match loaned", "let premature = moved;\n                match loaned"),
                "P3-REF-CONFLICT")
+        wrong_domain = named.replace("let moved = pass_ticket(Ticket::Held(original));",
+                                     "let other = lifetime_domain();\n"
+                                     "            let moved = pass_ticket(Ticket::Held(other));")
+        reject("borrowed-other-domain", wrong_domain, "ALLOCATED-DOMAIN-MISMATCH")
+        escaped = named.replace("let before = loan_read(moved)",
+                                "let escaped = loan_read(moved)", 1)
+        escaped = escaped.replace("let root = ref_from_ptr(read, p, stable);\n"
+                                  "                        read(root)", "stable", 1)
+        escaped = escaped.replace("assert(before == u8(83))",
+                                  "let root = ref_from_ptr(read, p, escaped);\n"
+                                  "            let before = read(root);\n"
+                                  "            assert(before == u8(83))", 1)
+        reject("borrowed-payload-escape", escaped, "SUM-PAYLOAD-SCOPE")
         early = ordered.read_text().replace("fn sequence()", "fn sequence(stop: bool)")
         early = early.replace("    let ready = carried;",
                               "    if (stop) { return unit; } else { unit };\n    let ready = carried;")

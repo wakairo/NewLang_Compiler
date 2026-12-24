@@ -1288,7 +1288,8 @@ static void end_temporary(Check *check, NLValueId value)
 }
 
 static NLDomainId domain_reference(Check *check, NLValueId value,
-                                   bool exclusive, NLSourceSpan span)
+                                   bool exclusive, bool payload_read,
+                                   NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     const NLSemanticValueView v = c->values[value - 1];
@@ -1305,6 +1306,12 @@ static NLDomainId domain_reference(Check *check, NLValueId value,
     }
     if (!concrete_ref(check, value, span))
         return 0;
+    if (v.reference.occurrence_dependency && !payload_read) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+             "ALLOCATED-REF-DEPENDENCY-PRECISION",
+             "a borrowed Domain payload needs a scoped read use");
+        return 0;
+    }
     const NLValueId package = c->places[v.reference.place - 1].current_value;
     const NLDomainId domain = c->values[package - 1].domain;
     if (domain == 0 || domain > c->domain_count ||
@@ -1736,8 +1743,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "initialize value does not match slot target type");
             return false;
         }
-        const NLDomainId domain =
-            domain_reference(check, stable, false, view(check, args[2])->span);
+        const NLDomainId domain = domain_reference(check, stable, false, false,
+                                                   view(check, args[2])->span);
         if (domain == 0) {
             return false;
         }
@@ -1821,7 +1828,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             symbolic_owner_pointer(check, &token) &&
             !c->places[place - 1].placement.region) {
             const NLDomainId domain = domain_reference(
-                check, ending, true, view(check, args[1])->span);
+                check, ending, true, false, view(check, args[1])->span);
             if (!domain)
                 return false;
             const NLDomainId prior = c->places[place - 1].governing_domain;
@@ -1866,8 +1873,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             !scalar_root_type(check, old.type, view(check, args[0])->span)) {
             return false;
         }
-        const NLDomainId domain =
-            domain_reference(check, ending, true, view(check, args[1])->span);
+        const NLDomainId domain = domain_reference(check, ending, true, false,
+                                                   view(check, args[1])->span);
         if (domain == 0) {
             return false;
         }
@@ -8061,7 +8068,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         if (ordinary_domain_read_ref(c, expected)) {
             const NLCheckedNodeView *actual = view(caller, arguments[i]);
             const NLValueId value = one_result(caller, arguments[i]);
-            if (!value || !domain_reference(caller, value, false, actual->span))
+            if (!value ||
+                !domain_reference(caller, value, false, false, actual->span))
                 return false;
             continue;
         }
@@ -15832,10 +15840,20 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             return 0;
         }
         if (borrowed_affine && payload && !a->data.arm.wildcard) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
-                 "SUM-BORROWED-MATCH-PROFILE",
-                 "affine observation cannot yet bind a payload capability");
-            return 0;
+            const NLValueId member =
+                variant == value.variant &&
+                        payload == nl_semantic_domain_type(c)
+                    ? value.sum_payload
+                    : 0;
+            const NLDomainId domain = member ? c->values[member - 1].domain : 0;
+            if (!domain || domain > c->domain_count ||
+                !c->domains[domain - 1].live) {
+                fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
+                     "SUM-BORROWED-MATCH-PROFILE",
+                     "named affine borrow needs the current live Domain "
+                     "payload");
+                return 0;
+            }
         }
         if (!borrowed && payload != 0 && a->data.arm.wildcard &&
             !c->types[payload - 1].view.is_discardable) {
@@ -18269,10 +18287,21 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
              "unproved dependencies cannot be erased during ref acquisition");
         return 0;
     }
-    NLDomainId domain = domain_reference(check, sv, false, syntax->span);
+    NLDomainId domain =
+        domain_reference(check, sv, false, !write, syntax->span);
     NLReferenceFacts facts = pointer.reference;
     if (domain == 0)
         return 0;
+    const NLOccurrenceId occurrence =
+        c->values[sv - 1].reference.occurrence_dependency;
+    if (occurrence &&
+        (pointer.reference_count || facts.occurrence_dependency || owner ||
+         abstract || !nl_allocated_copy_type(c, pt.target))) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "ALLOCATED-REF-DEPENDENCY-PRECISION",
+             "borrowed Domain payload needs one current ordinary backing");
+        return 0;
+    }
     if (owner) {
         const NLDomainId prior = c->places[facts.place - 1].governing_domain;
         if (domain > check->symbolic_domains || (prior && prior != domain)) {
@@ -18350,6 +18379,16 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
     } else {
         if (conflicts(check, facts.place, PLACE_ACCESS, 0, syntax->span))
             return 0;
+        if (occurrence) {
+            NLBackingRange range;
+            if (live_link_origin(c, pt.target, facts, &range) != domain) {
+                fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
+                     "ALLOCATED-DOMAIN-MISMATCH",
+                     "borrowed Domain must govern the current read backing");
+                return 0;
+            }
+            facts.occurrence_dependency = occurrence;
+        }
         facts.scope = scope;
         facts.writable = write;
         result.reference = facts;
@@ -18436,7 +18475,7 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
              "typed ptr and real ordinary stable required");
         return 0;
     }
-    NLDomainId domain = domain_reference(check, sv, false, syntax->span);
+    NLDomainId domain = domain_reference(check, sv, false, false, syntax->span);
     if (!domain)
         return 0;
     const NLScopeId scope = stable.reference.scope;
@@ -18713,8 +18752,8 @@ static NLCheckedNodeId loan(Check *check, const NLSyntaxView *syntax)
                  "plan outside the P3 header subset");
             return 0;
         }
-        domain =
-            domain_reference(check, stable_binding.value, false, stable_span);
+        domain = domain_reference(check, stable_binding.value, false, false,
+                                  stable_span);
         if (domain == 0) {
             return 0;
         }
