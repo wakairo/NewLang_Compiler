@@ -607,9 +607,11 @@ NLCheckStatus nl_copy_body_seal_calls(NLCheckedFragment *f)
      * Stage every direct child's copy before publishing any attachment. This
      * also closes completed match-arm callers without importing parent worlds.
      * No recursion or partially built graph is a completed call witness. */
-    if (f->body_count > 64)
-        return NL_CHECK_RESOURCE_LIMIT;
-    NLCheckedNodeView *pending[64] = {0};
+    if (!f->body_count)
+        return NL_CHECK_OK;
+    NLCheckedNodeView **pending = calloc(f->body_count, sizeof(*pending));
+    if (!pending)
+        return NL_CHECK_OUT_OF_MEMORY;
     NLCheckStatus status = NL_CHECK_OK;
     for (size_t i = 0; i < f->body_count; ++i) {
         NLCopyBodyProof *child = f->bodies[i]->copy_body;
@@ -651,10 +653,12 @@ NLCheckStatus nl_copy_body_seal_calls(NLCheckedFragment *f)
         child->caller_source = f->source;
         child->caller_body = f->body_owner;
     }
+    free(pending);
     return NL_CHECK_OK;
 failure:
     for (size_t i = 0; i < f->body_count; ++i)
         free(pending[i]);
+    free(pending);
     for (size_t i = 0; i < f->body_count; ++i) {
         NLCopyBodyProof *p = f->bodies[i]->copy_body;
         if (p && p->readonly_local && !p->caller_nodes) {

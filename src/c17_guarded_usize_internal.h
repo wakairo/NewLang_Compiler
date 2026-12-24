@@ -34,9 +34,9 @@ static bool guarded_usize_emit(FILE *out, const NLCheckedFragment *entry)
         nl_checked_node_view(main.body, main.body->root);
     if (!outer || outer->argument_count || !root)
         return false;
-    /* Bounded by the existing 64 actual body custody slots. No persistent
+    /* Bounded by the actual body custody slots. No persistent
      * receipt, new issuer or copied semantic world: borrow during emission. */
-    NLGuardedUsizePlan helpers[64];
+    NLGuardedUsizePlan helpers[NL_CHECKED_MAX_BODY_CALLS];
     size_t count = 0;
     for (NLCheckedNodeId id = root->first_item; id;) {
         const NLCheckedNodeView *n = nl_checked_node_view(main.body, id);
@@ -52,7 +52,7 @@ static bool guarded_usize_emit(FILE *out, const NLCheckedFragment *entry)
             while (i < count && helpers[i].function != helper.function)
                 ++i;
             if (i == count) {
-                if (count == 64)
+                if (count == NL_CHECKED_MAX_BODY_CALLS)
                     return false;
                 helpers[count++] = helper;
             }

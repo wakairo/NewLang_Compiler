@@ -128,13 +128,44 @@ typedef struct {
  * this are therefore on more paths than are checked. */
 enum {
     PATH_WORLDS = 16, /* paths that one body is checked along */
-    PATH_CHOICES = PATH_WORLDS - 1
+    PATH_CHOICES = PATH_WORLDS - 1,
+    PATH_TRIALS = NL_SEMANTIC_MAX_ENTRIES, /* paths of single calls */
+    PATH_ROUNDS = 64                       /* passes that learn SITE_* */
 };
+
+/* A choice that nothing outside one call can tell apart ends with that call.
+ * This is used for a body with more paths than are checked one by one. Which
+ * calls those are is learned from passes that answer nothing else: a call
+ * around a choice is first checked along its own paths, and one whose paths end
+ * differently leaves the choice to the call around it. */
+typedef enum {
+    SITE_PLAIN, /* no choice reached this call */
+    SITE_CLOSED,
+    SITE_SPLIT
+} PathSite;
+
+typedef struct PathCall {
+    const NLSyntaxView *site;
+    const struct PathCall *outer;
+} PathCall;
+
+typedef struct {
+    struct {
+        const NLSyntaxView *syntax;
+        PathSite kind;
+    } *sites;
+    size_t count, rounds, trials;
+    const PathCall *call; /* the innermost call being checked */
+    bool closing;         /* the paths of the whole body are too many */
+    bool changed;         /* this pass only learns */
+    bool full;            /* out of host memory */
+} PathSites;
 
 /* One path through the joins that would mix different links. A body whose
  * joined worlds prove too little is checked again along each of its paths.
  * Every execution follows one of them, so all of them have to pass. */
 typedef struct {
+    PathSites *sites; /* shared by every path of the body */
     size_t pick[PATH_CHOICES], ways[PATH_CHOICES];
     size_t known; /* choices that this path has fixed or met */
     size_t used;  /* choices that this check has passed */
@@ -383,11 +414,59 @@ static Paths *open_paths(const Check *check)
     return check->loop || check->iterating ? NULL : check->paths;
 }
 
+static PathSite path_site(const PathSites *sites, const NLSyntaxView *syntax)
+{
+    for (size_t i = 0; i < sites->count; ++i)
+        if (sites->sites[i].syntax == syntax)
+            return sites->sites[i].kind;
+    return SITE_PLAIN;
+}
+
+/* What is learned holds from the next pass on. This one would mix the two. */
+static void learn_site(PathSites *sites, const NLSyntaxView *syntax,
+                       PathSite kind)
+{
+    size_t i = 0;
+    while (i < sites->count && sites->sites[i].syntax != syntax)
+        ++i;
+    if (i == sites->count) {
+        void *const grown =
+            realloc(sites->sites, (i + 1) * sizeof(*sites->sites));
+        sites->full |= !grown;
+        if (!grown)
+            return;
+        sites->sites = grown;
+        sites->sites[sites->count++].syntax = syntax;
+    }
+    sites->sites[i].kind = kind;
+    sites->changed = true;
+}
+
+/* The innermost call around a choice that is not known to let its paths
+ * differ might end it. A function exit chooses for the caller of its call. */
+static void learn_choice(PathSites *sites, bool at_exit)
+{
+    if (!sites->closing || sites->rounds == PATH_ROUNDS)
+        return;
+    const PathCall *call = sites->call;
+    if (call && at_exit)
+        call = call->outer;
+    while (call && path_site(sites, call->site) == SITE_SPLIT)
+        call = call->outer;
+    if (call && path_site(sites, call->site) == SITE_PLAIN)
+        learn_site(sites, call->site, SITE_CLOSED);
+}
+
 /* Which of the ways that meet here does this path come from? */
-static bool choose_path(Check *check, size_t ways, size_t *pick,
+static bool choose_path(Check *check, bool at_exit, size_t ways, size_t *pick,
                         NLSourceSpan span)
 {
     Paths *paths = check->paths;
+    learn_choice(paths->sites, at_exit);
+    if (paths->sites->changed) {
+        *pick = 0;
+        return true;
+    }
     if (paths->used == paths->known) {
         if (paths->known == PATH_CHOICES) {
             paths->limited = true;
@@ -6446,6 +6525,178 @@ static bool assertion_operand_syntax(const NLSyntaxView *node)
     }
 }
 
+static size_t allocation_sites(const Check *);
+
+/* One path of a call, checked apart from the world that goes on. It
+ * closes there when it passed, went on normally, and left what it began with
+ * in the same state as `first`, if one is given. */
+static bool closed_trial(Check *check, const NLSyntaxView *node,
+                         NLTypeId expected_parameter, Paths *paths,
+                         NLSemanticContext **first, NLCheckedResult *result,
+                         bool *closed)
+{
+    const NLHCustodyMark mark = nl_h_custody_mark(check->artifact);
+    size_t sites = allocation_sites(check);
+    /* The work of a trial counts, unlike its allocation sites. */
+    if (!check->branch_budget)
+        check->branch_budget = &check->branch_steps;
+    if (!check->body_budget)
+        check->body_budget = &check->body_steps;
+    Check branch = *check;
+    branch.paths = paths;
+    branch.normal_integer_guard = NULL;
+    branch.allocation_budget = &sites;
+    branch.context = NULL;
+    branch.artifact = calloc(1, sizeof(*branch.artifact));
+    *closed = false;
+    NLCheckStatus status =
+        branch.artifact ? NL_CHECK_OK : NL_CHECK_OUT_OF_MEMORY;
+    if (status == NL_CHECK_OK)
+        status = nl_sem_clone(check->context, &branch.context);
+    if (status != NL_CHECK_OK) {
+        free(branch.artifact);
+        return host(check, status, node->span);
+    }
+    *branch.artifact =
+        (NLCheckedFragment){.source = check->source,
+                            .context = branch.context,
+                            .destroy_context = nl_semantic_destroy};
+    status = nl_h_custody_attach(check->artifact, branch.artifact);
+    if (status == NL_CHECK_OK) {
+        const NLCheckedNodeId id = call(&branch, node, expected_parameter);
+        const NLCheckedNodeView *const end = id ? view(&branch, id) : NULL;
+        if (branch.status == NL_CHECK_OUT_OF_MEMORY)
+            status = branch.status;
+        else if (end && branch.status == NL_CHECK_OK && !branch.terminated &&
+                 !paths->limited && !paths->sites->changed &&
+                 end->result_count <= 1 &&
+                 !nl_control_exits_count(branch.artifact->exits) &&
+                 !nl_control_exits_count(branch.artifact->loop_returns)) {
+            const NLCheckedResult left =
+                end->result_count ? end->results[0]
+                                  : (NLCheckedResult){.type = end->type};
+            if (*first) {
+                status = nl_sem_same_continuation(check->context, *first,
+                                                  result->value, branch.context,
+                                                  left.value, closed);
+                *closed &= result->type == left.type;
+            } else {
+                *result = left;
+                status = nl_sem_clone(branch.context, first);
+                *closed = status == NL_CHECK_OK;
+            }
+        }
+    }
+    nl_h_custody_discard(check->artifact, branch.artifact, &mark);
+    return host(check, status, node->span);
+}
+
+/* Check every path of a call from here. When all of them end alike,
+ * the caller goes on along the first, and no choice made inside is left. */
+static bool close_paths(Check *check, const NLSyntaxView *node,
+                        NLTypeId expected_parameter, Paths *first,
+                        NLSemanticContext **end, NLCheckedResult *result,
+                        bool *closed)
+{
+    PathSites *const sites = check->paths->sites;
+    Paths paths = {.sites = sites, .impossible = check->paths->impossible};
+    for (size_t worlds = 1;; ++worlds) {
+        if (sites->trials == PATH_TRIALS) {
+            check->paths->limited = true;
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, node->span,
+                 "CONTROL-PATH-LIMIT",
+                 "too many paths of single calls are checked");
+            return false;
+        }
+        ++sites->trials;
+        if (!closed_trial(check, node, expected_parameter, &paths, end, result,
+                          closed))
+            return false;
+        if (worlds == 1)
+            *first = paths;
+        if (!*closed || !next_path(&paths))
+            return true;
+        if (worlds == PATH_WORLDS) {
+            *closed = false;
+            return true;
+        }
+        paths.used = 0;
+        paths.impossible = check->paths->impossible;
+    }
+}
+
+static NLCheckedNodeId closed_call(Check *check, const NLSyntaxView *node,
+                                   NLTypeId expected_parameter)
+{
+    Paths *const outer = check->paths;
+    PathSites *const sites = outer->sites;
+    Paths first;
+    NLSemanticContext *entry = NULL, *end = NULL;
+    NLCheckedResult result = {0};
+    bool closed = false;
+    NLCheckedNodeId id = 0;
+    if (!close_paths(check, node, expected_parameter, &first, &end, &result,
+                     &closed))
+        goto done;
+    if (!closed) {
+        if (!sites->changed) {
+            /* A pass that still learns takes the choices for its own. */
+            if (sites->rounds < PATH_ROUNDS)
+                learn_site(sites, node, SITE_SPLIT);
+            else
+                outer->limited = true;
+        }
+        id = call(check, node, expected_parameter);
+        goto done;
+    }
+    if (!host(check, nl_sem_clone(check->context, &entry), node->span))
+        goto done;
+    first.used = 0;
+    first.impossible = outer->impossible;
+    check->paths = &first;
+    id = call(check, node, expected_parameter);
+    check->paths = outer;
+    if (!id)
+        goto done;
+    /* The world that goes on is the one that the others were compared with. */
+    const NLCheckedNodeView *const node_end = view(check, id);
+    bool same = false;
+    if (!host(check,
+              nl_sem_same_continuation(
+                  entry, end, result.value, check->context,
+                  node_end->result_count ? node_end->results[0].value : 0,
+                  &same),
+              node->span)) {
+        id = 0;
+    } else if (!same || first.limited || first.used != first.known) {
+        outer->limited = true;
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, node->span,
+             "CONTROL-PATH-LIMIT", "a repeated call ends differently");
+        id = 0;
+    }
+done:
+    nl_semantic_destroy(entry);
+    nl_semantic_destroy(end);
+    return id;
+}
+
+static NLCheckedNodeId path_call(Check *check, const NLSyntaxView *node,
+                                 NLTypeId expected_parameter)
+{
+    if (!open_paths(check))
+        return call(check, node, expected_parameter);
+    PathSites *const sites = check->paths->sites;
+    const PathCall active = {.site = node, .outer = sites->call};
+    sites->call = &active;
+    const NLCheckedNodeId id =
+        path_site(sites, node) == SITE_CLOSED && !sites->changed &&
+                !check->owner_choice
+            ? closed_call(check, node, expected_parameter)
+            : call(check, node, expected_parameter);
+    sites->call = active.outer;
+    return id;
+}
+
 static NLCheckedNodeId evaluated_expression(Check *check,
                                             const NLSyntaxNode *syntax,
                                             NLTypeId expected_parameter)
@@ -6560,7 +6811,7 @@ static NLCheckedNodeId evaluated_expression(Check *check,
             !array4_ordinary_name(check, active->syntax.projection))
             result = array4_read(check, active);
         else
-            result = call(check, node, expected_parameter);
+            result = path_call(check, node, expected_parameter);
     } else if (node->kind == NL_SYNTAX_BLOCK) {
         result = source_block(check, node);
     } else if (node->kind == NL_SYNTAX_SUM_CONSTRUCTOR) {
@@ -11346,7 +11597,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
          different_links(c, (CopyIncoming){post[0], results[0].value},
                          (CopyIncoming){post[1], results[1].value}))) {
         size_t pick;
-        if (!choose_path(check, 2, &pick, syntax->span))
+        if (!choose_path(check, false, 2, &pick, syntax->span))
             return 0;
         picked = true;
         post[1 - pick] = post[pick];
@@ -11850,7 +12101,7 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
                                    check->function_place_floor) ||
                  different_links(c, edges[0], edges[i]);
     size_t pick = 0;
-    if (count > 1 && differ && !choose_path(check, count, &pick, span))
+    if (count > 1 && differ && !choose_path(check, true, count, &pick, span))
         return false;
     if (!differ)
         return true;
@@ -15547,7 +15798,8 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
                  different_links(c, (CopyIncoming){post[0], result[0].value},
                                  (CopyIncoming){post[i], result[i].value});
     if (differ) {
-        if (actual == SIZE_MAX && !choose_path(check, edges, &actual, span))
+        if (actual == SIZE_MAX &&
+            !choose_path(check, false, edges, &actual, span))
             return false;
         post[0] = post[actual];
         result[0] = result[actual];
@@ -19722,10 +19974,25 @@ static bool paths_may_differ(NLCheckStatus status,
 static bool another_path(Check *check, const Check *joined, size_t *worlds)
 {
     Paths *paths = check->paths;
+    if (paths->sites->full) {
+        check->status = NL_CHECK_OK;
+        (void)host(check, NL_CHECK_OUT_OF_MEMORY, joined->diagnostic.span);
+        return false;
+    }
+    paths->sites->trials = 0;
+    paths->sites->call = NULL;
+    if (paths->sites->changed && check->status != NL_CHECK_OUT_OF_MEMORY) {
+        paths->sites->changed = false;
+        ++paths->sites->rounds;
+        *paths = (Paths){.sites = paths->sites};
+        *worlds = 0;
+        return true;
+    }
     ++*worlds;
     if (check->status == NL_CHECK_OK) {
         paths->passed = true;
     } else if (check->status == NL_CHECK_OUT_OF_MEMORY ||
+               check->status == NL_CHECK_RESOURCE_LIMIT ||
                check->status == NL_CHECK_INTERNAL_ERROR ||
                (check->status == NL_CHECK_SEMANTIC_ERROR && paths->used < 2 &&
                 !paths->impossible)) {
@@ -19749,6 +20016,12 @@ static bool another_path(Check *check, const Check *joined, size_t *worlds)
         check->status = NL_CHECK_SEMANTIC_ERROR;
         check->diagnostic = paths->failure;
         return (more || paths->limited || paths->passed) && imprecise(check);
+    }
+    if ((more || paths->limited) && !paths->sites->closing) {
+        paths->sites->closing = true;
+        *paths = (Paths){.sites = paths->sites};
+        *worlds = 0;
+        return true;
     }
     if (more || paths->limited) {
         if (check->status == NL_CHECK_OK)
@@ -19775,9 +20048,9 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
 {
     Check walk = {.status = status, .diagnostic = *diagnostic};
     const Check joined = walk;
-    walk.paths = calloc(1, sizeof(*walk.paths));
-    if (!walk.paths)
-        return NL_CHECK_OUT_OF_MEMORY;
+    PathSites sites = {0};
+    Paths paths = {.sites = &sites};
+    walk.paths = &paths;
     size_t worlds = 0;
     do {
         NLSemanticContext *world = NULL;
@@ -19790,11 +20063,11 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
         nl_semantic_destroy(world);
     } while (another_path(&walk, &joined, &worlds));
     if (walk.status == NL_CHECK_OK) {
-        memset(walk.paths, 0, sizeof(*walk.paths));
+        paths = (Paths){.sites = &sites};
         walk.status = check_fragment_by(routes, walk.paths, context, tree, out,
                                         &walk.diagnostic, entry);
     }
-    free(walk.paths);
+    free(sites.sites);
     if (walk.status != NL_CHECK_OK)
         *diagnostic = walk.diagnostic;
     return walk.status;
@@ -20595,11 +20868,9 @@ static bool check_definition_paths(Check *registration, size_t function_id,
     if (!paths_may_differ(registration->status, &registration->diagnostic))
         return false;
     const Check joined = *registration;
-    Paths *paths = calloc(1, sizeof(*paths));
-    if (!paths)
-        return host(registration, NL_CHECK_OUT_OF_MEMORY,
-                    registration->diagnostic.span);
-    registration->paths = paths;
+    PathSites sites = {0};
+    Paths paths = {.sites = &sites};
+    registration->paths = &paths;
     size_t worlds = 0;
     do {
         registration->status = NL_CHECK_OK;
@@ -20607,7 +20878,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
                                     arm);
     } while (another_path(registration, &joined, &worlds));
     registration->paths = NULL;
-    free(paths);
+    free(sites.sites);
     return registration->status == NL_CHECK_OK;
 }
 
