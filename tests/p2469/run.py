@@ -85,8 +85,6 @@ def main(compiler, host, sanitizer):
             directory.mkdir()
             SUPPORT["reject"](compiler, path, directory, diagnostic)
 
-        reject("joined-write", replace(source, "ref_from_ptr(read, target, stable)",
-               "ref_from_ptr(write, target, stable)"), "P7-SINGULAR-REF-PRECISION")
         cleanup = """let empty = loan_exclusive_read(shared) { |z| destroy(left, z) };
             deallocate(left_allocation, erase_slot<Record>(empty));"""
         stale = replace(source, cleanup, "")
@@ -95,13 +93,55 @@ def main(compiler, host, sanitizer):
         stale = replace(stale, CHOICE + ";", CHOICE + ";\n                    " + cleanup)
         reject("stale-member", stale, "P3-STALE-POINTER")
 
+        # A write reaches the selected record alone.
+        use = """let node = ref_from_ptr(read, target, stable);
+                                read(node@amount)"""
+        check = "assert(observed == expected);"
+        value = """let {0}_now = loan_read(shared) {{ |stable|
+                        let node = ref_from_ptr(read, {0}, stable);
+                        read(node@amount)
+                    }};
+                    let {0}_want = if (pick) {{ u8({1}) }} else {{ u8({2}) }};
+                    assert({0}_now == {0}_want);
+"""
+        written = replace(source, use, """let node = ref_from_ptr(write, target, stable);
+                                replace(node@amount, u8(7))""")
+        positive("joined-write", replace(written, check, check + "\n" + value.format("left", 7, 61)
+                                         + value.format("right", 173, 7)))
+        cut = replace(source, use, """let node = ref_from_ptr(write, target, stable);
+                                let old = replace(node@next, Option<ptr<Record>>::None);
+                                read(node@amount)""")
+        follow = """let kept = loan_read(shared) { |stable|
+                        let node = ref_from_ptr(read, right, stable);
+                        read(node@next)
+                    };
+                    let seen = match kept {
+                        None => { u8(0) },
+                        Some(target) => {
+                            loan_read(shared) { |stable|
+                                let node = ref_from_ptr(read, target, stable);
+                                read(node@amount)
+                            }
+                        },
+                    };
+                    let want = if (pick) { u8(61) } else { u8(0) };
+                    assert(seen == want);
+"""
+        positive("joined-cut", replace(cut, check, check + "\n" + follow))
+        # One path leaves the old link, and its target has ended.
+        stale = replace(cut, cleanup, "")
+        stale = replace(stale, "None => { unit },\n                Some(second)",
+                        "None => { " + cleanup + " unit },\n                Some(second)")
+        stale = replace(stale, check, check + "\n" + cleanup + "\n" + follow)
+        reject("joined-cut-stale", stale, "P3-STALE-POINTER")
+
         other = replace(source, "let right = loan_read(shared)",
                         "let separate = lifetime_domain();\n                    let right = loan_read(separate)")
         other = replace(other, "loan_exclusive_read(shared) { |z| destroy(right, z) }",
                         "loan_exclusive_read(separate) { |z| destroy(right, z) }")
         other = replace(other, "deallocate(allocation, erase_slot<Record>(empty));",
                         "deallocate(allocation, erase_slot<Record>(empty));\n                    finalize_domain(separate);")
-        reject("different-domain", other, "P3-UNKNOWN-PROVENANCE")
+        reject("different-domain", other, "ALLOCATED-DOMAIN-MISMATCH")
 
         other = replace(source, "let observed = loan_read(shared)",
                         "let separate = lifetime_domain();\n                    let observed = loan_read(separate)")

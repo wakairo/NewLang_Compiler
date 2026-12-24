@@ -119,6 +119,7 @@ struct NLSemanticContext {
      * among them has no region until an operation models one. */
     size_t definition_owner_values;
     NLNominalFamily *nominal_family;
+    size_t return_mark; /* names the Return whose state this is, or 0 */
 };
 typedef struct {
     NLCheckedNodeId match;
@@ -445,6 +446,7 @@ bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,
                                     NLNominalLayout *);
 bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
+bool nl_root_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,
                              NLSemanticValueView);

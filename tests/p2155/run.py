@@ -61,6 +61,38 @@ CASES = {
     "byte-call": ("product 7 126\nproof 1\n", "126,126,126\n"),
 }
 
+# The callee returns the same pointer, and its target keeps its value.
+POINTER_MAIN = """fn main() -> unit {
+    match try_allocate_one<u8>() {
+        None => { unit },
+        Some(bundle) => {
+            let life = lifetime_domain();
+            let OneBacking { allocation, raw } = bundle;
+            let slot = into_slot<u8>(raw);
+            let source = loan_read(life) { |stable| initialize(slot, u8(29), stable) };
+            let message = load(source);
+            let code = message@code;
+            assert(code == u8(47));
+            let same = turn(message, source);
+            let old = loan_read(life) { |stable|
+                let place = ref_from_ptr(write, same, stable);
+                replace(place, u8(83))
+            };
+            assert(old == u8(29));
+            let now = loan_read(life) { |stable|
+                let place = ref_from_ptr(read, source, stable);
+                read(place)
+            };
+            assert(now == u8(83));
+            let empty = loan_exclusive_read(life) { |ending| destroy(source, ending) };
+            deallocate(allocation, erase_slot<u8>(empty));
+            finalize_domain(life);
+            unit
+        },
+    }
+}
+"""
+
 
 def trace_change(code, member):
     pointers = dict(re.findall(
@@ -108,12 +140,21 @@ def main(compiler, owned, host, sanitizer):
                 hosts=(host,), sanitizer=sanitizer)
 
         for name in ("unused-library", "byte-library", "ptr-selected", "ref-selected",
-                     "product-ref", "product-applied-ref"):
+                     "product-ref", "product-applied-ref", "product-ptr-result"):
             path = here / "source" / f"{name}.nl"
             check = invoke(compiler, "--check", path)
             assert check.returncode == 0 and not (check.stdout or check.stderr), check
             no_entry = invoke(compiler, path)
             assert no_entry.returncode == 3 and not no_entry.stdout, no_entry
+
+        definitions = {name: (here / "source" / f"product-ptr-{name}.nl").read_text()
+                       for name in ("result", "return")}
+        pointer = root / "product-ptr"
+        pointer.mkdir()
+        native(pointer, host, sanitizer,
+               emit(compiler, pointer, definitions["result"]
+                    + definitions["return"].replace("struct Message { code: u8 }\n", "")
+                                           .partition("fn main()")[0] + POINTER_MAIN, True), b"")
 
         for name, diagnostic in (
             ("wrong-actual", "P3-TYPE-MISMATCH"),
@@ -122,8 +163,6 @@ def main(compiler, owned, host, sanitizer):
             ("unused-cycle", "PRODUCT-CONTAINMENT-CYCLE"),
             ("authority-member", "PRODUCT-MEMBER-TYPE"),
             ("product-addr", "P8-SIGNATURE-PRECISION"),
-            ("product-ptr-result", "P8-SIGNATURE-PRECISION"),
-            ("product-ptr-return", "P8-SIGNATURE-PRECISION"),
         ):
             folder = root / name
             folder.mkdir()

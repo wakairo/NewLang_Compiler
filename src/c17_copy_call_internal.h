@@ -398,16 +398,21 @@ static bool copy_grant_pointer(const NLCheckedFragment *f,
 {
     NLSemanticTypeView type;
     NLSemanticValueView value;
-    NLSemanticPlaceView root;
-    return nl_semantic_type_view(f->context, node->type, &type) &&
-           type.kind == NL_TYPE_PTR &&
-           nl_allocated_copy_type(f->context, type.target) &&
-           copy_grant_package(f->context, node, &value) &&
-           !value.reference_count &&
-           value.reference.provenance == NL_PROVENANCE_VALID &&
-           nl_semantic_place_view(f->context, value.reference.place, &root) &&
-           root.type == type.target && root.independent_root &&
-           !root.implicit_local && !root.parent_aggregate && !root.parent_sum;
+    if (!nl_semantic_type_view(f->context, node->type, &type) ||
+        type.kind != NL_TYPE_PTR ||
+        !nl_allocated_copy_type(f->context, type.target) ||
+        !copy_grant_package(f->context, node, &value))
+        return false;
+    for (size_t i = 0; i < nl_sem_ref_count(value); ++i) {
+        const NLReferenceFacts ref = nl_sem_ref_fact(value, i);
+        NLSemanticPlaceView root;
+        if (ref.provenance != NL_PROVENANCE_VALID ||
+            !nl_semantic_place_view(f->context, ref.place, &root) ||
+            root.type != type.target || !root.independent_root ||
+            root.implicit_local || root.parent_aggregate || root.parent_sum)
+            return false;
+    }
+    return true;
 }
 
 /* Links and pointers to explicit roots carry an address value in the generated
@@ -485,7 +490,7 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     if (value->aggregate_owner &&
         !copy_call_aggregate_member(c, id, value->aggregate_owner))
         return false;
-    if (nl_link_pointer_type(c, type)) {
+    if (nl_root_pointer_type(c, type)) {
         plain = *value;
         plain.aggregate_owner = 0;
         return nl_link_pointer_package(c, type, plain);
@@ -550,13 +555,13 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
         a.field_count > NL_SEMANTIC_MAX_FIELDS ||
         a.scalar_known != b.scalar_known || a.scalar_value != b.scalar_value ||
         a.variant != b.variant ||
-        (nl_link_pointer_type(c, a.type) &&
+        (nl_root_pointer_type(c, a.type) &&
          (a.reference.place != b.reference.place ||
           a.reference.incarnation != b.reference.incarnation ||
           a.reference.provenance != b.reference.provenance)) ||
         ((a.sum_payload == 0) != (b.sum_payload == 0)))
         return false;
-    if (nl_link_pointer_type(c, a.type) &&
+    if (nl_root_pointer_type(c, a.type) &&
         (a.reference_count || b.reference_count)) {
         b.carrier = a.carrier;
         b.owner_place = a.owner_place;
@@ -1513,8 +1518,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         decl->count != decl->body->count ||
         decl->count > NL_SEMANTIC_MAX_PARAMETERS ||
         (decl->count && !decl->parameters) || decl->result != call->type ||
-        copy_grant_pointer(f, call) ||
-        nl_ordinary_integer_pointer_type(c, call->type, &pointer) ||
+        (nl_ordinary_integer_pointer_type(c, call->type, &pointer) &&
+         !copy_grant_pointer(f, call)) ||
         decl->caller_effects || decl->hidden_dependencies ||
         decl->owner_receiver || decl->owner_producer ||
         decl->custody_recipient || !predicate_name(f, call->name, decl->name))
@@ -1532,9 +1537,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
               copy_grant_handle(c, actual->type) ||
               actual->type == nl_semantic_domain_type(c)) &&
              !copy_grant_owner_actual(plan, c, actual)) ||
-            (copy_grant_pointer(f, actual) &&
-             !nl_link_pointer_type(c, actual->type)) ||
-            nl_ordinary_integer_pointer_type(c, actual->type, &pointer))
+            (nl_ordinary_integer_pointer_type(c, actual->type, &pointer) &&
+             !copy_grant_pointer(f, actual)))
             return false;
         NLSemanticValueView capability;
         const bool adapts = actual->type != decl->parameters[i];
@@ -3430,9 +3434,10 @@ static bool copy_call_emit_declaration(FILE *stream, const NLSemanticContext *c,
            copy_call_emit_type(stream, c, type);
 }
 
-/* A pointer member carries the grant handle, whatever its target is. */
-static bool copy_call_emit_member(FILE *stream, const NLSemanticContext *c,
-                                  NLTypeId type, bool writable)
+/* Every pointer that is a member or crosses a function boundary carries the
+ * grant handle. The plan admits no pointer to a lexical object there. */
+static bool copy_call_emit_boundary(FILE *stream, const NLSemanticContext *c,
+                                    NLTypeId type, bool writable)
 {
     if (c->types[type - 1].view.kind == NL_TYPE_PTR)
         return (writable || fputs("const ", stream) >= 0) &&
@@ -3451,8 +3456,7 @@ static bool copy_call_emit_actuals(FILE *stream, const NLCheckedFragment *f,
         const NLCheckedNodeView *actual = nl_checked_node_view(f, arg);
         if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
             !v0_indent(stream, depth) ||
-            !copy_call_emit_declaration(stream, f->context, actual->type,
-                                        false) ||
+            !copy_call_emit_boundary(stream, f->context, actual->type, false) ||
             fprintf(stream, " nl_actual_%zu_%zu = ", id, i) < 0 ||
             !copy_call_emit_value(stream, f, arg, depth) ||
             fputs(";\n", stream) < 0)
@@ -3472,7 +3476,7 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
         return false;
     if (!v0_indent(stream, depth) ||
         (result && (fputs("const ", stream) < 0 ||
-                    !copy_call_emit_type(stream, f->context, call->type) ||
+                    !copy_call_emit_checked_type(stream, f, call) ||
                     fprintf(stream, " nl_call_%zu = ", id) < 0)) ||
         fprintf(stream, "nl_fn_%zu(", call->function) < 0)
         return false;
@@ -3496,7 +3500,7 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
     for (NLCheckedNodeId r = item->first_argument; r;) {
         const NLCheckedNodeView *receiver = nl_checked_node_view(f, r);
         if (!v0_indent(stream, depth) ||
-            !copy_call_emit_member(stream, f->context, receiver->type,
+            !copy_call_emit_boundary(stream, f->context, receiver->type,
                                    copy_call_written(f, receiver->symbol)) ||
             fprintf(stream, " nl_local_%zu = nl_pattern_%zu.f%zu;\n",
                     receiver->symbol, id, receiver->field_index) < 0 ||
@@ -3817,7 +3821,7 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
         fputs(";\n", stream) < 0 ||
         (result &&
          (!v0_indent(stream, depth) ||
-          !copy_call_emit_type(stream, f->context, node->type) ||
+          !copy_call_emit_checked_type(stream, f, node) ||
           fprintf(stream, " nl_match_value_%zu_%zu;\n", depth, id) < 0)))
         return false;
     /* A C switch would capture a Break targeting the enclosing iteration.
@@ -4080,7 +4084,7 @@ static bool copy_call_emit_product(FILE *stream, const NLCheckedFragment *f,
         if (!copy_call_emit_expression(stream, f, field->initializer, depth,
                                        plan) ||
             !v0_indent(stream, depth) ||
-            !copy_call_emit_member(stream, f->context, field->type, false) ||
+            !copy_call_emit_boundary(stream, f->context, field->type, false) ||
             fprintf(stream, " nl_member_%zu = ", a) < 0 ||
             !copy_call_emit_value(stream, f, field->initializer, depth) ||
             fputs(";\n", stream) < 0)
@@ -4479,13 +4483,14 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
     if (fputs("static ", stream) < 0 ||
         (decl->result == plan->unit
              ? fputs("void", stream) < 0
-             : !copy_call_emit_type(stream, f->context, decl->result)) ||
+             : !copy_call_emit_boundary(stream, f->context, decl->result,
+                                        true)) ||
         fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
         (!decl->count && fputs("void", stream) < 0))
         return false;
     for (size_t i = 0; i < decl->count; ++i)
         if ((i && fputs(", ", stream) < 0) ||
-            !copy_call_emit_declaration(
+            !copy_call_emit_boundary(
                 stream, f->context, decl->parameters[i],
                 copy_call_written(f, fn->first_formal + i)) ||
             fprintf(stream, " nl_local_%zu", fn->first_formal + i) < 0)
