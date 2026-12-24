@@ -1,8 +1,11 @@
-"""Actual-source rejection boundary; native topology is tested separately."""
+"""Actual-source rejection boundary, and the final state of sources outside the two-root shape."""
 from pathlib import Path
 import sys
 import tempfile
 from checked_c_v0_test import negative, run
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2476"))
+from final_state import ends_with  # noqa: E402
 
 
 def unsupported(root: Path, compiler: str, name: str, text: str) -> None:
@@ -27,7 +30,7 @@ def accepted(root: Path, compiler: str, name: str, text: str) -> None:
 
 
 def main() -> None:
-    compiler, witness = sys.argv[1:]
+    compiler, witness, cc, sanitizer = sys.argv[1:]
     declaration = "struct Node{next:Option<ptr<Node>>,payload:u8}"
     prefix = ("let tail=Node{next:Option<ptr<Node>>::None,payload:u8(2)};"
               "let p=loan_read(tail){|r|ptr_from_ref(r)};"
@@ -35,6 +38,11 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="newlang-node-link-") as temp:
         root = Path(temp)
         actual = Path(witness).read_text(encoding="utf-8")
+
+        def native(name: str, text: str, want: str) -> None:
+            accepted(root, compiler, name, text)
+            ends_with(run([compiler, str(root / f"{name}.nl")]), cc, sanitizer, want)
+
         accepted(root, compiler, "two_roots", actual)
         accepted(root, compiler, "same_variant", declaration +
                     "fn main()->unit{" + prefix +
@@ -47,16 +55,20 @@ def main() -> None:
                     "let p=loan_read(c){|r|ptr_from_ref(r)};"
                     "loan_write(c@link){|w|replace(w,Option<ptr<Cell>>::Some(p))};"
                     "c@link;loan_read_ptr(p){|r|unit};unit}")
-        unsupported(root, compiler, "three_roots", declaration +
-                    "fn main()->unit{" + prefix +
-                    "let third=Node{next:Option<ptr<Node>>::None,payload:u8(3)};unit}")
-        unsupported(root, compiler, "whole_node_copy", declaration +
-                    "fn main()->unit{" + prefix + "let copy=head;unit}")
-        unsupported(root, compiler, "nonempty_loan_body", declaration +
-                    "fn main()->unit{" + prefix +
-                    "loan_write(head@next){|w|unit;replace(w,Option<ptr<Node>>::None)};unit}")
+        native("three_roots", declaration +
+               "fn main()->unit{" + prefix +
+               "let third=Node{next:Option<ptr<Node>>::None,payload:u8(3)};unit}",
+               "0: -1 2\n1: -1 1\n2: -1 3\n")
+        native("whole_node_copy", declaration +
+               "fn main()->unit{" + prefix + "let copy=head;unit}",
+               "0: -1 2\n1: -1 1\n2: -1 1\n")
+        native("nonempty_loan_body", declaration +
+               "fn main()->unit{" + prefix +
+               "loan_write(head@next){|w|unit;replace(w,Option<ptr<Node>>::None)};unit}",
+               "0: -1 2\n1: -1 1\n")
+        native("payload", declaration + "fn main()->unit{" + prefix + "head@payload;unit}",
+               "0: -1 2\n1: -1 1\n")
         controls = [
-            ("payload", "head@payload;", "NODE-LINK-FIELD-PROFILE"),
             ("unknown", "head@absent;", "FIELD-UNKNOWN-FIELD"),
             ("ptr_base", "p@next;", "FIELD-PROFILE"),
             ("ref_base", "loan_read(head){|r|r@next};", "P8-EXIT-DEPENDENCY"),
@@ -78,7 +90,7 @@ def main() -> None:
                  "P3-STALE-POINTER")
         if any(path.suffix != ".nl" for path in root.iterdir()):
             raise SystemExit("rejection-boundary test left a C/object/executable artifact")
-    print("Node @link: bounded two-root C accepted; invalid source and unsupported profile emit no C/native output")
+    print("Node @link: two-root C accepted and four further shapes run; invalid source and unsupported profile emit no C/native output")
 
 
 if __name__ == "__main__":

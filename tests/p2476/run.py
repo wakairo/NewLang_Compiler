@@ -3,12 +3,12 @@ The final links and values of generated programs match an independent interprete
 
 from pathlib import Path
 import random
-import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2429"))
+from final_state import observed, run_c17  # noqa: E402
 from links import nodes, store  # noqa: E402
 
 LINK = "Option<ptr<Node>>"
@@ -120,26 +120,6 @@ class Local:
                        for k, node in enumerate(self.state))
 
 
-def observed(c, fields, links, count):
-    """Print every node at the end of main. The program is otherwise the emitted one."""
-    found = re.findall(r"^    (?:const )?(nl_type_\d+) (nl_local_\d+) = nl_product_\d+;$", c, re.M)
-    assert len(found) == count and len({kind for kind, _ in found}) == 1, c
-    where = "".join(f" : l.some == (uintptr_t)&{name} ? {k}" for k, (_, name) in enumerate(found))
-    text = ""
-    for k, (_, name) in enumerate(found):
-        text += f'    printf("{k}:");\n'
-        for i, field in enumerate(fields):
-            at = f"{name}.f{i}"
-            if field in links:
-                known = where.replace("l.some", f"{at}.some")
-                text += f'    printf(" %d", {at}.tag == 1 ? -1{known} : -2);\n'
-            else:
-                text += f'    printf(" %ju", (uintmax_t){at});\n'
-        text += '    puts("");\n'
-    end = c.rindex("    return;\n}")
-    return "#include <stdio.h>\n" + c[:end] + text + c[end:]
-
-
 def again(node, access):
     return f"let c{node} = loan_read(d) {{ |s| let r = ref_from_ptr({access}, p{node}, s); ptr_from_ref(r) }};\n"
 
@@ -175,24 +155,15 @@ def run(args, code=0):
 
 def main():
     compiler, cc, sanitizer, count = *sys.argv[1:4], int(sys.argv[4]) if len(sys.argv) > 4 else 60
-    flags = [] if sanitizer == "none" else [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all", "-fno-pie", "-no-pie"]
     seen = {"native": 0, "check": 0}
     with TemporaryDirectory() as directory:
-        source, c, exe = (Path(directory) / name for name in ("a.nl", "a.c", "a"))
-
-        def native(text, want):
-            c.write_text(text)
-            for level in ("-O0", "-O2"):
-                run([cc, "-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", level, *flags, str(c), "-o", str(exe)])
-                out = run([str(exe)]).stdout
-                assert out == want, (source.read_text(), level, out, want)
-
+        source = Path(directory) / "a.nl"
         for name, text, code in allocated():
             source.write_text(text)
             got = run([compiler, str(source)], code)
             assert not code or "[P3-STALE-POINTER]" in got.stderr, (name, got.stderr)
             if not code:
-                native(got.stdout, "")
+                run_c17(cc, sanitizer, got.stdout, "")
         for seed in range(count):
             program = Local(seed)
             source.write_text(program.program())
@@ -200,7 +171,8 @@ def main():
                 seen["check"] += 1
                 continue
             c17 = run([compiler, str(source)]).stdout
-            native(observed(c17, program.fields, program.links, len(program.state)), program.expected())
+            run_c17(cc, sanitizer, observed(c17, program.fields, program.links, len(program.state)),
+                    program.expected())
             seen["native"] += 1
     assert seen["native"] * 2 > count, seen
     print("P2476 pointers from references PASS", seen)

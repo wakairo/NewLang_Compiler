@@ -6,6 +6,9 @@ import sys
 import tempfile
 from node_join_native_test import native, execute
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2476"))
+from final_state import ends_with  # noqa: E402
+
 
 def observer(manifest):
     records = []
@@ -123,15 +126,14 @@ def main():
             for mode in ([], ["--check"]):
                 bad = execute([compiler, *mode, str(path)])
                 assert bad.returncode == 3 and not bad.stdout and diagnostic in bad.stderr
-        # A legal Copy alias would require a broader producer graph contract.
+        # A Copy of the pointer names the same node (#2476).
         alias = root / "alias.nl"
         alias.write_text(text.replace("    let item=", "    let alias=peer_ptr;\n    let item=").replace("::Some(peer_ptr)", "::Some(alias)"))
         accepted = execute([compiler, "--check", str(alias)])
         assert (accepted.returncode, accepted.stdout, accepted.stderr) == (0, "", "")
-        refused = execute([compiler, str(alias)])
-        assert refused.returncode == 4 and not refused.stdout and "V1-BACKEND-UNSUPPORTED" in refused.stderr
+        ends_with(execute([compiler, str(alias)]), cc, sanitizer, "0: -1 29\n1: 0 61\n")
     print(json.dumps({"host": cc, "sanitizer": sanitizer, "cases": records,
-                      "semantic_negatives": list(negatives), "alias": "CHECK0/backend4/C0 profile refusal"}, indent=2))
+                      "semantic_negatives": list(negatives), "alias": "CHECK0/C17/native final state"}, indent=2))
 
 
 if __name__ == "__main__":
