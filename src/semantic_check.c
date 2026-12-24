@@ -9778,10 +9778,11 @@ static bool different_objects(const NLSemanticContext *c,
 {
     for (size_t i = 0; i < places; ++i) {
         const NLSemanticPlaceView *x = &a->places[i], *y = &b->places[i];
-        if (x->live != y->live)
+        /* A payload place comes and goes with the variant of its sum. */
+        if (x->live != y->live && (x->independent_root || y->independent_root))
             return true;
         const NLTypeId type = c->places[i].type;
-        if (x->live &&
+        if (x->live && y->live &&
             (c->types[type - 1].view.kind == NL_TYPE_PTR ||
              nl_link_type(c, type)) &&
             different_links(c, (CopyIncoming){a, x->current_value},
