@@ -2966,6 +2966,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2476_reference_pointers.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2492_carried_ranges.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2492/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2475_selected_link_writes.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2475/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3430,6 +3433,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2469_link_read_choices.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2479_carried_grants.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2476_reference_pointers.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2492_carried_ranges.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
