@@ -9778,8 +9778,10 @@ static bool different_objects(const NLSemanticContext *c,
                             (CopyIncoming){b, y->current_value}))
             return true;
     }
-    for (size_t i = 0; i < c->domain_count; ++i)
-        if (a->domains[i].live != b->domains[i].live)
+    /* An edge that left early never made the Domains that follow it. */
+    for (size_t i = 0; i < a->domain_count || i < b->domain_count; ++i)
+        if ((i < a->domain_count && a->domains[i].live) !=
+            (i < b->domain_count && b->domains[i].live))
             return true;
     return false;
 }
