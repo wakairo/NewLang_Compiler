@@ -89,6 +89,19 @@ def repeated(work, compiler, positive, reject):
         reject(f"undone-{count}-before", linked(called("whole", count) + called("half")), "P3-STALE-POINTER")
     positive("undone-deep", linked(called("deep8"), functions=FUNCTIONS + deep(8)))
 
+    # The number that every path returns is one result. Another number of one path stays with that path.
+    for name, number in (("one", 2), ("two", 3)):
+        counted = f"fn counted({SIGNATURE}) -> usize {{ let place = if (on) {{ {LINK}; usize(2) }} " \
+            f"else {{ usize({number}) }}; {UNDO}; place }}\n"
+        calls = "".join(f"let k{k} = loan_read(life) {{ |stable| counted(pick, p0, p1, stable) }};\n" for k in range(5))
+        text = linked(calls + "let items = Array<u8,3>{u8(1), u8(2), u8(3)};\n"
+                      "let item = loan_read(items) { |view| read(element(array_span(view), k4)) };\n",
+                      functions=FUNCTIONS + counted)
+        if name == "one":
+            positive("number-one", text)
+        else:
+            reject("number-two", text, "SPAN-ELEMENT-BOUNDS")
+
     # A list of the caller is the same list after one path took the node in and out again.
     for count in (1, 5):
         visits = "loan_read(shared) { |stable| " + "visit(pick, node, head, stable); " * count + "unit };"

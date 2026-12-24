@@ -72,6 +72,18 @@ static bool same_bounds(NLScalarBounds a, NLScalarBounds b)
            a.lower == b.lower && a.upper == b.upper;
 }
 
+/* Bounds that leave one number say as much as the number itself. */
+static bool same_scalar(const NLSemanticValueView *a,
+                        const NLSemanticValueView *b)
+{
+    const NLScalarBounds bounds = a->scalar_bounds;
+    return same_bounds(bounds, b->scalar_bounds) &&
+           ((a->scalar_known == b->scalar_known &&
+             a->scalar_value == b->scalar_value) ||
+            (a->scalar_known != b->scalar_known && bounds.present &&
+             !bounds.unentered && bounds.lower == bounds.upper));
+}
+
 static bool same_range(const Pairing *p, NLBackingRange a, NLBackingRange b)
 {
     return same_id(p->entry->region_count, a.region, b.region) &&
@@ -114,10 +126,7 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
                  b->allocation_region) ||
         !same_range(p, a->occupancy, b->occupancy) ||
         a->field_count != b->field_count || a->variant != b->variant ||
-        a->scalar_known != b->scalar_known ||
-        a->scalar_value != b->scalar_value ||
-        !same_bounds(a->scalar_bounds, b->scalar_bounds) ||
-        a->absent_variants != b->absent_variants)
+        !same_scalar(a, b) || a->absent_variants != b->absent_variants)
         return false;
     for (size_t i = 0; i < a->value_dependency_count; ++i)
         if (!same_id(p->entry->place_count, a->value_dependencies[i].place,
