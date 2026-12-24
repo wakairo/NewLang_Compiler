@@ -291,9 +291,19 @@ static bool emit_nominal_carrier(FILE *stream, const NLSemanticContext *c,
     if (fputs("typedef struct { ", stream) < 0)
         return false;
     for (size_t i = 0; i < count; ++i) {
+        const bool domain = fields[i] == nl_semantic_domain_type(c);
+        const bool handle =
+            !domain && (nl_product_owner_member(c, fields[i]) ||
+                        c->types[fields[i] - 1].view.kind == NL_TYPE_PTR);
         const bool nested =
             c->types[fields[i] - 1].view.kind == NL_TYPE_NOMINAL ||
             nl_link_type(c, fields[i]);
+        if (domain || handle) {
+            if (fprintf(stream, "%s f%zu; ", domain ? "uint8_t" : "uintptr_t",
+                        i) < 0)
+                return false;
+            continue;
+        }
         if (nested ? fprintf(stream, "nl_type_%zu f%zu; ", fields[i], i) < 0
                    : fprintf(stream, "%s f%zu; ",
                              v1_c_scalar_type(c, fields[i]), i) < 0)

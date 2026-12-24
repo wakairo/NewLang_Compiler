@@ -115,7 +115,13 @@ struct NLSemanticContext {
     NLValueFactId last_value_fact;
     NLRawRegionEntry *regions;
     size_t region_count, raw_interval_count;
+    /* The first values of an isolated definition are its formals. An owner
+     * among them has no region until an operation models one. */
+    size_t definition_owner_values;
     NLNominalFamily *nominal_family;
+    /* The Return whose state this is lies in an arm that no execution of the
+     * checked path enters. */
+    bool unreached_return;
 };
 typedef struct {
     NLCheckedNodeId match;
@@ -442,6 +448,7 @@ bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,
                                     NLNominalLayout *);
 bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
+bool nl_root_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,
                              NLSemanticValueView);
@@ -467,6 +474,8 @@ NLCheckStatus nl_raw_start_root(NLSemanticContext *, NLValueId slot, NLPlaceId);
 NLCheckStatus nl_raw_assume_root(NLSemanticContext *, NLValueId, NLDomainId,
                                  NLPlaceId *out);
 NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *, NLPlaceId);
+NLCheckStatus nl_raw_model_definition_storage(NLSemanticContext *, NLValueId,
+                                              size_t size, size_t alignment);
 void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);

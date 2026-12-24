@@ -147,7 +147,12 @@ def main():
             '                    check_scoped_ref(name, compiler, cc, root, path)\n'
             '                else:\n'
             '                    check_direct_call(name, compiler, (cc,), root, path)\n'
-            '                continue\n' + before
+            '                continue\n'
+            '            if name == "noncopy":\n'
+            '                # A Domain can now pass through echo. The call of\n'
+            '                # lifetime_domain with an argument stays an error.\n'
+            '                assert status == 3 and code == "P8-SIGNATURE-PRECISION"\n'
+            '                code = "ALLOCATED-SOURCE-PROFILE"\n' + before
         )
 
     if text.count(before) != 1:

@@ -23,9 +23,9 @@ foreach(mode faults coarse)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1420/U.nl")
 endforeach()
 add_test(NAME p1420_P_precision.unit COMMAND p1420_check negative
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1420/P.nl" P13-JOIN-PRECISION)
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1420/P.nl" ALLOCATED-DOMAIN-MISMATCH)
 add_test(NAME p1420_N_precision.unit COMMAND p1420_check negative
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1408/N-v1-divergent-originals.nl" P13-JOIN-PRECISION)
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1408/N-v1-divergent-originals.nl" ALLOCATED-DOMAIN-MISMATCH)
 add_test(NAME p1420_wrong_domain.unit COMMAND p1420_check negative
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1420/wrong-domain.nl" ALLOCATED-DOMAIN-MISMATCH)
 add_test(NAME p1420_ended_domain.unit COMMAND p1420_check negative

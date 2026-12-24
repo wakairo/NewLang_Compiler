@@ -1,85 +1,84 @@
-"""Checked-only data-flow evidence plus independent read-only native oracle."""
-import os
+"""Checked-only data-flow evidence plus the memory trace of the native program (#2476)."""
 import pathlib
-import re
 import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "p2476"))
+from heap_trace import (CHOSEN, RELEASE, SOME, WRITE, after, before, broken, change, check, free,  # noqa: E402
+                        instead)
+
 compiler, probe, cc, fixture, sanitizer = sys.argv[1:]
-support = pathlib.Path(__file__).resolve().parent
 actual = pathlib.Path(fixture).read_text()
 
-def run(args, **kwargs):
-    return subprocess.run(args, capture_output=True, text=True, **kwargs)
 
-def native(root, name, code, expectations, broken=False, plain=False):
-    source, exe = root / (name + ".c"), root / name
-    source.write_text(code)
-    head, tail, _, _ = expectations
-    command = [cc, "-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-DNDEBUG", str(source), "-o", str(exe)]
-    if not plain:
-        command += ["-fno-builtin-malloc", "-fno-builtin-free", str(support / "allocated_platform.c"), "-Wl,--wrap=malloc", "-Wl,--wrap=free", f"-DEXPECT_HEAD={head}", f"-DEXPECT_TAIL={tail}", '-DNEWLANG_HEAP_OBSERVER="' + str(support / "allocated_observer.h") + '"']
-    if sanitizer != "none":
-        command += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer", "-fno-pie", "-no-pie"]
-    built = run(command)
-    assert built.returncode == 0, (name, built.stderr)
-    executed = run([str(exe)])
-    if broken:
-        assert executed.returncode != 0, (name, "corrupted native lifecycle escaped oracle")
-    else:
-        assert executed.returncode == 0 and not executed.stderr, (name, executed)
-        if not plain:
-            env = dict(os.environ, NEWLANG_TEST_ALLOCATION_FAIL="1")
-            failed = run([str(exe)], env=env)
-            assert failed.returncode == 0 and not failed.stderr, (name, "None path failed", failed)
+def replace(text, old, new):
+    assert text.count(old) == 1, old
+    return text.replace(old, new)
 
-def positive(root, name, text, corrupt=False):
+
+def run(args):
+    return subprocess.run(args, capture_output=True, text=True)
+
+
+def compile_twice(root, name, text):
     source = root / (name + ".nl")
     source.write_text(text)
-    checked = run([probe, str(source)])
-    assert checked.returncode == 0, checked.stderr
-    expected = tuple(map(int, checked.stdout.split()))
-    emitted = run([compiler, str(source)])
-    again = run([compiler, str(source)])
-    assert emitted.returncode == 0 and emitted.stdout == again.stdout and not emitted.stderr
-    code = emitted.stdout
-    # E2: follow the emitted Copy from the exact checked symbol to reloan.
-    # The value expectations/symbol IDs above come from checked artifact views,
-    # never a source-text extraction or emitter-produced oracle.
-    p, stable = expected[2:]
-    copies = re.findall(r"const nl_node \* nl_v_(\d+) = nl_b_\d+_" + str(p) + r";", code)
-    reloan = re.search(r"const nl_node \*nl_v_(\d+) = nl_v_(\d+);\nNL_HEAP_RELOAN", code)
-    assert reloan and reloan.group(2) in copies, "reloan did not use selected checked ptr"
-    sc = re.findall(r"const nl_domain \* nl_v_(\d+) = nl_b_\d+_" + str(stable) + r";", code)
-    assert re.search(r"NL_HEAP_RELOAN\(nl_v_" + reloan.group(1) + r",nl_v_(\d+)->token\)", code).group(1) in sc
-    assert "sizeof(nl_node)==24" in code and "_Alignof(nl_node)==8" in code
-    native(root, name, code, expected)
-    native(root, name + "_plain", code, expected, plain=True)
-    if corrupt:
-        replacements = re.findall(r"\*nl_ref_(\d+) = nl_v_(\d+);", code)
-        assert len(replacements) == 2
-        free = re.search(r"free\(nl_v_\d+\.handle\);", code).group(0)
-        mutations = {
-            "missing_release": code.replace(free, "/* omitted platform release */"),
-            "extra_release": code.replace(free, free + "\nfree(NULL);"),
-            "no_unlink": code.replace("*nl_ref_" + replacements[1][0] + " = nl_v_" + replacements[1][1] + ";", "(void)nl_v_" + replacements[1][1] + "; /* unlink omitted */"),
-            "wrong_tag": code.replace(" = { 1, nl_v_", " = { 0, nl_v_", 1),
-            "wrong_pointer": re.sub(r"(nl_node_option (nl_v_\d+) = \{ 1, nl_v_\d+ \};)", r"\1 \2.ptr=NULL;", code, count=1),
-            "wrong_payload": code.replace("uint8_t nl_v_9 = 2;", "uint8_t nl_v_9 = 3;"),
-            "release_before_end": code.replace("NL_HEAP_END(nl_v_", "free(" + re.search(r"nl_allocation (nl_b_\d+_\d+) =", code).group(1) + ".handle); NL_HEAP_END(nl_v_", 1),
-        }
-        for reason, altered in mutations.items():
-            assert altered != code, reason
-            native(root, name + "_broken_" + reason, altered, expected, broken=True)
+    emitted, again = run([compiler, str(source)]), run([compiler, str(source)])
+    assert emitted.returncode == 0 and emitted.stdout == again.stdout and not emitted.stderr, (name, emitted)
+    return source, emitted.stdout
 
+
+def corruptions(code):
+    """Each entry breaks one duty of the generated program."""
+    yield "missing_release", change(code, RELEASE, 0, lambda m: "")
+    yield "extra_release", change(code, RELEASE, 0, after("free(NULL);"))
+    yield "no_unlink", change(code, WRITE, 1, lambda m: f"(void){m[2]};")
+    yield "no_link", change(code, WRITE, 0, lambda m: f"(void){m[2]};")
+    yield "wrong_pointer", change(code, SOME, 0, instead(0))
+    yield "wrong_payload", change(code, r"uint8_t (nl_\w+) ?= ?2;", 0, lambda m: m[0].replace("= 2", "= 3"))
+    yield "release_before_end", change(code, CHOSEN, 0, after(free(1)))
+
+
+# head is a local and tail is node 1. Reading the payload shows where the link of head leads, and the last
+# assertion shows that head was unlinked before tail ended.
+followed = replace(replace(replace(actual, """loan_read(life) { |stable|
+                    let access = ref_from_ptr(read, q, stable);
+                    unit
+                }""", """let payload = loan_read(life) { |stable|
+                    let access = ref_from_ptr(read, q, stable);
+                    read(access@payload)
+                };
+                assert(payload == u8(2));
+                unit"""), "None => { unit },\n            Some(q)", "None => { assert(false); unit },\n            Some(q)"),
+                   "        let empty_again =",
+                   "        match head@next { None => { unit }, Some(rest) => { assert(false); unit }, };\n"
+                   "        let empty_again =")
+arm = "            None => { unit },\n"
+variants = {
+    "primary": actual,
+    "renamed": actual.replace("Node", "Cell").replace("next", "link").replace("payload", "datum"),
+    "values": actual.replace("u8(1)", "u8(11)").replace("u8(2)", "u8(37)"),
+    "direct_tail": replace(actual, "ref_from_ptr(read, q, stable)", "ref_from_ptr(read, tail, stable)"),
+    "stability_alias": replace(actual, "let access = ref_from_ptr(read, q, stable);",
+                               "let borrowed=stable; let access=ref_from_ptr(read,q,borrowed);"),
+    # Finite copied-link match arm source order is immaterial to tag selection.
+    "arm_order": replace(replace(actual, arm, ""), "        };\n\n        let old_some",
+                         "            None => {unit},\n        };\n\n        let old_some"),
+}
 with tempfile.TemporaryDirectory(prefix="allocated-native-") as directory:
     root = pathlib.Path(directory)
-    positive(root, "primary", actual, True)
-    positive(root, "renamed", actual.replace("Node", "Cell").replace("next", "link").replace("payload", "datum"))
-    positive(root, "values", actual.replace("u8(1)", "u8(11)").replace("u8(2)", "u8(37)"))
-    positive(root, "direct_tail", actual.replace("ref_from_ptr(read, q, stable)", "ref_from_ptr(read, tail, stable)"))
-    positive(root, "stability_alias", actual.replace("let access = ref_from_ptr(read, q, stable);", "let borrowed=stable; let access=ref_from_ptr(read,q,borrowed);"))
-    # Finite copied-link match arm source order is immaterial to tag selection.
-    positive(root, "arm_order", actual.replace("            None => { unit },\n", "").replace("        };\n\n        let old_some", "            None => {unit},\n        };\n\n        let old_some", 1))
-print("allocated native lifecycle: real success/None, checked operand lowering, read-only identity/value oracle and corruption controls passed")
+    for name, text in variants.items():
+        source, code = compile_twice(root, name, text)
+        checked = run([probe, str(source)])
+        assert checked.returncode == 0, checked.stderr
+        head, tail, pointer, stable = map(int, checked.stdout.split())
+        assert (head, tail) == ((11, 37) if name == "values" else (1, 2)) and pointer != stable
+        check(cc, sanitizer, root, name, code, [tail], "", (1,))
+    _, code = compile_twice(root, "followed", followed)
+    check(cc, sanitizer, root, "followed", code, [2], "r1.v", (1,))
+    mutants = list(corruptions(code))
+    assert len(mutants) == 7
+    for name, altered in mutants:
+        broken(cc, root, name, altered, [2], "r1.v", (1,))
+print("allocated native lifecycle: real success/None, memory trace, followed link and 7 corruption controls passed")

@@ -172,12 +172,14 @@ static bool negative(const char *path)
     NLFunctionUnitDiagnostic d = {0};
     NLCopyCallAnchor anchor = {0};
     CHECK(nl_copy_state_anchor(p.context, &anchor) == NL_CHECK_OK);
-    CHECK(define(&p, &d) == NL_CHECK_ANALYSIS_PRECISION_LIMIT);
-    CHECK(strcmp(d.diagnostic.diagnostic.code, "P13-JOIN-PRECISION") == 0 &&
+    /* The join keeps both originals. The read then checks each of them. */
+    CHECK(define(&p, &d) == NL_CHECK_SEMANTIC_ERROR);
+    CHECK(strcmp(d.diagnostic.diagnostic.code, "ALLOCATED-DOMAIN-MISMATCH") ==
+              0 &&
           nl_copy_state_matches(p.context, &anchor));
     nl_copy_state_destroy(&anchor);
     destroy(&p);
-    puts("different-original precision refusal; no fabricated root PASS");
+    puts("different-original Domain refusal; no fabricated root PASS");
     return true;
 }
 static bool oom(const char *path)

@@ -1,97 +1,47 @@
-"""Portable finite ordinary-CLI -> unmodified C17 -> raw/passive native test."""
+"""The ordinary CLI output of the same-original pointer IF, traced and run plain in every allocation world (#2476).
+
+Both arms name node 2, so the arm itself leaves nothing in memory. A payload read inside one arm shows which arm runs:
+S takes the else arm and T takes the then arm.
+"""
 import hashlib
-import json
-import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
 import tempfile
 
-compiler_cli, host_cc, sanitizer, output_root = sys.argv[1:]
 tests = Path(__file__).resolve().parent
-output = Path(output_root)
-output.mkdir(parents=True, exist_ok=True)
-work = Path(tempfile.mkdtemp(prefix="p1412-", dir=output))
-sources = {
-    "S": (tests.parent / "p1408" / "S-v1-same-original-two-paths.nl",
-          "52160257c3527cabf8a321211fa876e77075002e1d4d04236e0236871f549852"),
+sys.path.insert(0, str(tests.parent / "p2476"))
+from heap_trace import check  # noqa: E402
+
+compiler, cc, sanitizer = sys.argv[1:]
+SOURCES = {
+    "S": (tests.parent / "p1408/S-v1-same-original-two-paths.nl",
+          "52160257c3527cabf8a321211fa876e77075002e1d4d04236e0236871f549852", "else"),
     "T": (tests / "T-v1-true-arm.nl",
-          "b7f82ca575af042156fd1567b8501a2528446d711a984d399f7cbdadf6ecb244"),
+          "b7f82ca575af042156fd1567b8501a2528446d711a984d399f7cbdadf6ecb244", "then"),
 }
-assert sanitizer in ("none", "address", "undefined"), sanitizer
-flags = [host_cc] + shlex.split(os.environ.get("CFLAGS", "")) + [
-    "-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
-if sanitizer != "none":
-    flags += ["-fsanitize=" + sanitizer, "-fno-omit-frame-pointer",
-              "-fno-sanitize-recover=all"]
-record = {"sources": {}, "sanitizer": sanitizer, "commands": [],
-          "cli": 0, "guest": 0, "expectation":
-          "raw S/T H2; passive S/T H2 real false/true arm, same original B, "
-          "initial None Copy; common S prefix H0/H1 cleanup0/1, IF NOT_REACHED"}
-manifest = work / "execution.json"
+ARMS = {"then": "back_ptr\n                    } else {", "else": "back_roundtrip\n                    };"}
+READ = "let seen = loan_read(back_life) { |s| let r = ref_from_ptr(read, back_ptr, s); read(r@payload) };\n"
+LINK = "1.0=2"  # front links to back
+NEXT = "r2.0"  # the selected pointer reads the link of back
 
 
-def save():
-    manifest.write_text(json.dumps(record, indent=2) + "\n")
+def emit(source, target):
+    p = subprocess.run([compiler, "--emit-c17-to", str(target), str(source)], capture_output=True, text=True)
+    assert p.returncode == 0 and not p.stdout and not p.stderr, p
+    return target.read_text()
 
 
-def execute(command, kind, name):
-    row = {"cmd": [str(x) for x in command], "kind": kind, "state": "started"}
-    record["commands"].append(row)
-    if kind in ("cli", "guest"):
-        record[kind] += 1
-    save()
-    run = subprocess.run(command, capture_output=True)
-    (work / (name + ".stdout")).write_bytes(run.stdout)
-    (work / (name + ".stderr")).write_bytes(run.stderr)
-    row.update(state="completed", exit=run.returncode)
-    save()
-    print(kind, name, "exit", run.returncode, flush=True)
-    if run.stdout:
-        print(run.stdout.decode(errors="replace"), end="", flush=True)
-    if run.returncode:
-        print(run.stderr.decode(errors="replace"), file=sys.stderr, flush=True)
-        raise SystemExit("P1412 failure; preserved apparatus and raw C: " + str(work))
-
-
-for name, (source, expected_sha) in sources.items():
-    assert hashlib.sha256(source.read_bytes()).hexdigest() == expected_sha
-    raw = work / (name + ".c")
-    record["sources"][name] = {"path": str(source), "sha256": expected_sha}
-    execute([compiler_cli, "--emit-c17-to", str(raw), str(source)], "cli", name)
-    data = raw.read_bytes()
-    assert data and b"int main(void)" in data
-    record["sources"][name]["C_sha256"] = hashlib.sha256(data).hexdigest()
-    save()
-
-# Two raw programs and four passive cases: six process runs, two CLI calls.
-plan = [("S", 2, False), ("T", 2, False), ("S", 2, True),
-        ("T", 2, True), ("S", 0, True), ("S", 1, True)]
-for i, (source, world, passive) in enumerate(plan, 1):
-    raw = work / (source + ".c")
-    expected_c = record["sources"][source]["C_sha256"]
-    assert hashlib.sha256(raw.read_bytes()).hexdigest() == expected_c
-    name = f"case-{i}-{source}-H{world}"
-    exe = work / name
-    mode_flags = flags + (["-O2"] if passive else ["-O0"])
-    if passive:
-        obj = work / (name + ".o")
-        branch = 1 if source == "S" else 0
-        execute(mode_flags + [f"-DTEST_WORLD={world}", f"-DTEST_BRANCH={branch}",
-                             "-Dmain=nl_generated_main",
-                             '-DNEWLANG_HEAP_OBSERVER="' + str(tests / "passive.h") + '"',
-                             "-c", str(raw), "-o", str(obj)], "compile", name + "-object")
-        execute(mode_flags + [f"-DTEST_WORLD={world}", str(obj),
-                             str(tests / "passive_driver.c"), "-Wl,--wrap=malloc",
-                             "-Wl,--wrap=free", "-o", str(exe)], "compile", name + "-link")
-    else:
-        execute(mode_flags + [str(raw), "-o", str(exe)], "compile", name + "-link")
-    record["commands"].append({"ELF": str(exe),
-                               "sha256": hashlib.sha256(exe.read_bytes()).hexdigest()})
-    execute([str(exe)], "guest", name)
-    assert hashlib.sha256(raw.read_bytes()).hexdigest() == expected_c
-assert record["cli"] == 2 and record["guest"] == 6
-record["result"] = "PASS"
-save()
-print("P1412 real newlangc / strict raw+passive native PASS; receipt", manifest)
+with tempfile.TemporaryDirectory(prefix="p1412-") as directory:
+    root = Path(directory)
+    for name, (source, digest, taken) in SOURCES.items():
+        text = source.read_text()
+        assert hashlib.sha256(text.encode()).hexdigest() == digest
+        check(cc, sanitizer, root, name, emit(source, root / f"{name}.out.c"), [41, 99], f"{LINK} {NEXT}", (2, 1))
+        for arm, ending in ARMS.items():
+            assert text.count(ending) == 1
+            changed = root / f"{name}-{arm}.nl"
+            changed.write_text(text.replace(ending, READ + ending))
+            steps = f"{LINK} r2.v {NEXT}" if arm == taken else f"{LINK} {NEXT}"
+            check(cc, sanitizer, root, changed.stem, emit(changed, root / f"{changed.stem}.out.c"), [41, 99], steps, (2, 1))
+print("P1412 both sources and both arms: three allocation worlds traced and plain PASS")

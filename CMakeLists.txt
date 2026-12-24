@@ -2957,8 +2957,20 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2468_affine_sums.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2468/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2479_carried_grants.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2479/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2469_link_read_choices.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2469/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_reference_pointers.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2475_selected_link_writes.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2475/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2475_path_limits.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2475/limits.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2447_unknown_index.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/run.py"
@@ -3096,7 +3108,7 @@ include(tests/p1455/CMakeLists.txt)
     foreach(group definition evidence precision faults)
         add_test(NAME typed_owner_${group}.unit COMMAND typed_owner_test ${group} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl)
     endforeach()
-    add_test(NAME typed_owner_source.integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/typed_owner_test.py $<TARGET_FILE:newlangc> ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl $<TARGET_FILE:typed_owner_test>)
+    add_test(NAME typed_owner_source.integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/typed_owner_test.py $<TARGET_FILE:newlangc> ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl $<TARGET_FILE:typed_owner_test> ${CMAKE_C_COMPILER} ${NEWLANG_SANITIZER})
 
     add_executable(two_heap_checked_probe tests/integration/two_heap_checked_probe.c)
     target_link_libraries(two_heap_checked_probe PRIVATE newlang_semantic newlang_parser)
@@ -3151,7 +3163,8 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME five_root_source.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/five_root_source_test.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:captured_closure_test>")
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:captured_closure_test>"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(five_checked_probe tests/integration/five_checked_probe.c)
     target_link_libraries(five_checked_probe PRIVATE newlang_semantic newlang_parser)
     add_executable(five_backend_test tests/unit/five_backend_test.c)
@@ -3285,7 +3298,8 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_link_source_test.py"
         "$<TARGET_FILE:newlangc>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     target_link_libraries(recursive_type_test PRIVATE newlang_semantic newlang_parser)
     target_link_options(recursive_type_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
     foreach(group parser identity source cycle negatives failures)
@@ -3414,6 +3428,10 @@ include(tests/p1455/CMakeLists.txt)
         p2463_transferred_owners.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2468_affine_sums.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2469_link_read_choices.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2479_carried_grants.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2476_reference_pointers.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(${p2437_loop_places_rollback}
         p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)

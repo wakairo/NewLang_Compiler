@@ -20,18 +20,11 @@ poison refusal, foreign A/B display-view destruction and selected real OOM,
 atomic rollback, no-clobber and retry. `probe.c` emits actual checked metadata
 for the independent native observer; that metadata never enters CHECK.
 
-`native.py` preserves emitted C unchanged and separates raw exit evidence
-from passive observations. `observer.h` retires every typed original alias
-before EndRoot, particularly C. After C disposal only live A/B fields are
-read. `observer_memory.c` is a separate translation unit without LTO; its
-extra read-only live-field observations describe the instrumented binary.
-Raw optimized physical read timing remains NOT_OBSERVED. No stale Some(C)
-value is evaluated for an after-free diagnostic.
-
-Local matrix: 26 guests across strict GCC/Clang O0/O2, six allocation worlds,
-ASan/LSan and UBSan, including one retained exact9 raw guest. Configured CTest
-uses seven guests per host. The old6/exact9 generated C hashes are checked by
-`cli.py`; their original sources/oracles/observer/runner remain unchanged.
+`native.py` runs the unchanged emitted C under `tests/p2476/heap_trace.c`, in
+all six allocation worlds, and also without the trace (#2476). The trace shows
+that C ends before the cached tail is read, that only live nodes are read, and
+that each node is released once. `cli.py` checks the steps of this source and of
+the old six and nine changes.
 
 Supported scope is this one selected finite continuation after exact9.
 Additional hops, arbitrary early original destruction, five-H payload reads,

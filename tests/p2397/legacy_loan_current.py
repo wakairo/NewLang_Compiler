@@ -17,6 +17,12 @@ CHANGES = {
          "'read_authority':('P3-TYPE-MISMATCH','registration')"),
         ("'wrong_field_type':('NODE-LINK-FIELD-PROFILE','registration')",
          "'wrong_field_type':('P3-TYPE-MISMATCH','registration')"),
+        # Both sources are native now (#2476).
+        ("assert rejected.returncode==4 and not rejected.stdout and case['expected_diagnostic'] in rejected.stderr,rejected",
+         "sys.path.insert(0,str(folder.parent/'p2476'))\n"
+         "        from local_trace import ends_with\n"
+         "        ends_with(rejected,cc,sanitizer,{'four_roots':'0=-,22 1=2,11 2=1,33 3=-,44',\n"
+         "                                         'third_write':'0=-,22 1=-,11 2=1,33'}[name])"),
     ),
     "p628": (
         ("else ('unsupported', 'LOCAL-LOAN-PROFILE')",

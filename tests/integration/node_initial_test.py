@@ -1,73 +1,46 @@
-"""Initial links from actual source/public owned evidence, with passive C reads."""
+"""Initial links from actual source and public owned evidence, with the trace of the local nodes and links (#2476)."""
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
-from node_join_native_test import native, execute
+from node_join_native_test import execute
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2476"))
+from heap_trace import SOME, change  # noqa: E402
+from local_trace import ends_with, follows, run_c17, traced  # noqa: E402
+
+# The trace that the source of each fixture asks for: peer, the pointer to it, item, and item@next.
+TRACES = {
+    "node_initial_some": ["node0: 0=-,29", "0: 0=-,29", "node1: 0=-,29 1=0,61", "0: 0=-,29 1=0,61", "end: 0=-,29 1=0,61"],
+    "node_initial_none": ["node0: 0=-,29", "0: 0=-,29", "node1: 0=-,29 1=-,61", "-: 0=-,29 1=-,61", "end: 0=-,29 1=-,61"],
+}
 
 
-def observer(manifest):
-    records = []
-    for line in manifest.splitlines():
-        symbol, kind, scalar, tag, target = [int(x) for x in line.split()[1:]]
-        records.append((symbol, kind, scalar, tag, target))
-    assert len(records) == 4 and sum(r[1] == 1 for r in records) == 2
-    events = ",\n".join("{" + ",".join(map(str, r)) + "}" for r in records)
-    return r'''
-#include <stdio.h>
-#include <stdlib.h>
-typedef struct { size_t symbol,kind,scalar,tag,target; } expected;
-static const expected events[] = {
-''' + events + r'''
-};
-static size_t index_at;
-static const nl_node *roots[256];
-static const nl_node_option *copies[256];
-static const nl_node *const *pointers[256];
-static void require(int c) {
-    if (!c) { fputs("native topology assertion failed\n",stderr); abort(); }
-}
-static const nl_node *target(size_t id) {
-    require(id < 256 && (id == 0 || roots[id] != NULL));
-    return roots[id];
-}
-static void observed_bind(size_t frame,size_t symbol,size_t kind,const void *address) {
-    require(index_at < sizeof(events)/sizeof(events[0]));
-    const expected *e=&events[index_at++];
-    require(frame == 0 && symbol < 256 && e->symbol == symbol && e->kind == kind);
-    if(kind == 1) {
-        const nl_node *p=address;
-        for(size_t i=0;i<256;++i) require(roots[i] != p);
-        require(p->f1 == e->scalar && p->f0.tag == e->tag && p->f0.ptr == target(e->target));
-        roots[symbol]=p;
-        printf("root=%p tag=%u ptr=%p payload=%u\n",(const void *)p,p->f0.tag,(const void *)p->f0.ptr,(unsigned)p->f1);
-    } else if(kind == 2) {
-        const nl_node *const *p=address;
-        require(*p == target(e->target)); pointers[symbol]=p;
-    } else {
-        require(kind == 3);
-        const nl_node_option *p=address;
-        require(p->tag == e->tag && p->ptr == target(e->target));
-        for(size_t i=0;i<256;++i) if(roots[i]) require(p != &roots[i]->f0);
-        copies[symbol]=p;
-    }
-}
-static void observed_finish(void) {
-    require(index_at == sizeof(events)/sizeof(events[0]));
-    for(size_t i=0;i<sizeof(events)/sizeof(events[0]);++i) {
-        const expected *e=&events[i];
-        if(e->kind == 1) {
-            const nl_node *p=roots[e->symbol];
-            require(p && p->f1 == e->scalar && p->f0.tag == e->tag && p->f0.ptr == target(e->target));
-        } else if(e->kind == 2) require(*pointers[e->symbol] == target(e->target));
-        else require(copies[e->symbol]->tag == e->tag && copies[e->symbol]->ptr == target(e->target));
-    }
-    puts("native topology observations complete");
-}
-#define NL_NODE_BIND(f,s,k,p) observed_bind(f,s,k,p)
-#define NL_NODE_FINISH() observed_finish()
-'''
+def check_manifest(manifest, trace):
+    """The owned evidence names the same nodes, payloads and links as the trace."""
+    rows = [[int(x) for x in line.split()[1:]] for line in manifest.splitlines()]
+    assert len(rows) == 4 and [row[1] for row in rows] == [1, 2, 1, 3]  # node, pointer, node, link
+    nodes = [row[0] for row in rows if row[1] == 1]
+    seen = []
+    for symbol, kind, scalar, tag, target in rows:
+        link = str(nodes.index(target)) if target else "-"
+        assert kind == 2 or (tag == 1) == (target != 0)
+        seen.append(f"{nodes.index(symbol)}={link},{scalar}" if kind == 1 else link)
+    assert seen == [trace[0].split()[-1], trace[1].split(":")[0], trace[2].split()[-1], trace[3].split(":")[0]], seen
+
+
+def corruptions(code):
+    """Each entry breaks the initial link or the payload of one node."""
+    yield "tag", change(code, SOME, 0, lambda m: "{0};\n(void)" + m[1] + ";")
+    yield "pointer", change(code, SOME, 0, lambda m: m[0].replace(m[1], "0") + "\n(void)" + m[1] + ";")
+    locals_ = re.findall(r"^ *(?:const )?(nl_type_\d+|nl_node) (nl_local_\d+|nl_b_\w+) = \w+;$", code, re.M)
+    nodes = [name for kind, name in locals_ if kind == locals_[0][0]]  # the first local is a node
+    assert len(nodes) == 2
+    for name in nodes:
+        yield "sibling " + name, change(code, r"^ *return(?: 0)?;$", 0,
+                                        lambda m, name=name: f"*(volatile uint8_t *)&{name}.f1 ^= 1;\n{m[0]}")
 
 
 def main():
@@ -86,30 +59,18 @@ def main():
             assert (again.returncode, again.stdout, again.stderr) == (0, emitted.stdout, "")
             owned = execute([probe, "view", str(source)])
             assert owned.returncode == 0 and not owned.stderr
-            header = root / (name + ".h")
-            header.write_text(observer(owned.stdout))
-            runs = [native(root, cc, name + opt + str(observed), emitted.stdout,
-                           header if observed else None, opt, sanitizer)
-                    for opt in ("-O0", "-O2") for observed in (False, True)]
+            trace = TRACES[name]
+            check_manifest(owned.stdout, trace)
+            follows(emitted, cc, sanitizer, trace)
             mutants = []
             if name == "node_initial_some":
-                import re
-                for label in ("tag", "pointer"):
-                    def replacement(match):
-                        pointer = match[1]
-                        return ("{ 0, " + pointer + " }" if label == "tag"
-                                else "{ 1, NULL };\n(void)" + pointer)
-                    broken, count = re.subn(r"\{ 1, (nl_v_\d+) \}", replacement, emitted.stdout, count=1)
-                    assert count == 1
-                    mutants.append(native(root, cc, label, broken, header, "-O2", sanitizer, False))
-                roots = [line.split()[1] for line in owned.stdout.splitlines() if line.split()[2] == "1"]
-                assert len(roots) == 2
-                for symbol in roots:
-                    broken = emitted.stdout.replace("NL_NODE_FINISH();", f"nl_b_0_{symbol}.f1 ^= 1;\nNL_NODE_FINISH();")
-                    mutants.append(native(root, cc, "sibling" + symbol, broken, header, "-O2", sanitizer, False))
+                for label, broken in corruptions(emitted.stdout):
+                    run_c17(cc, "none", traced(broken), lambda out: out.splitlines() != trace)
+                    mutants.append(label)
+                assert len(mutants) == 4
             records.append({"source": name, "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                             "C_bytes": len(emitted.stdout.encode()), "C_sha256": hashlib.sha256(emitted.stdout.encode()).hexdigest(),
-                            "checked_public_manifest": owned.stdout, "native": runs, "observer_mutants": mutants})
+                            "checked_public_manifest": owned.stdout, "trace": trace, "corruptions_noticed": mutants})
         text = (fixtures / "node_initial_some.nl").read_text()
         decl = "struct Node { next: Option<ptr<Node>>, payload: u8, }\n"
         negatives = {
@@ -123,15 +84,14 @@ def main():
             for mode in ([], ["--check"]):
                 bad = execute([compiler, *mode, str(path)])
                 assert bad.returncode == 3 and not bad.stdout and diagnostic in bad.stderr
-        # A legal Copy alias would require a broader producer graph contract.
+        # A Copy of the pointer names the same node (#2476).
         alias = root / "alias.nl"
         alias.write_text(text.replace("    let item=", "    let alias=peer_ptr;\n    let item=").replace("::Some(peer_ptr)", "::Some(alias)"))
         accepted = execute([compiler, "--check", str(alias)])
         assert (accepted.returncode, accepted.stdout, accepted.stderr) == (0, "", "")
-        refused = execute([compiler, str(alias)])
-        assert refused.returncode == 4 and not refused.stdout and "V1-BACKEND-UNSUPPORTED" in refused.stderr
+        ends_with(execute([compiler, str(alias)]), cc, sanitizer, "0=-,29 1=0,61")
     print(json.dumps({"host": cc, "sanitizer": sanitizer, "cases": records,
-                      "semantic_negatives": list(negatives), "alias": "CHECK0/backend4/C0 profile refusal"}, indent=2))
+                      "semantic_negatives": list(negatives), "alias": "CHECK0/C17/native final state"}, indent=2))
 
 
 if __name__ == "__main__":

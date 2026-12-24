@@ -64,6 +64,15 @@ bool nl_link_pointer_type(const NLSemanticContext *c, NLTypeId type)
             nl_ordinary_copy_product_type(c, target));
 }
 
+/* A pointer that can name an explicit typed root of ordinary Copy data. A
+ * link is one that a field may hold. */
+bool nl_root_pointer_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_link_pointer_type(c, type) ||
+           (type && type <= c->type_count &&
+            c->types[type - 1].view.kind == NL_TYPE_PTR &&
+            nl_ordinary_copy_member_type(c, c->types[type - 1].view.target));
+}
 bool nl_link_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_sum_type(c, type) &&
@@ -103,7 +112,7 @@ bool nl_link_pointer_package(const NLSemanticContext *c, NLTypeId type,
             expected.references[i] = fact;
         }
     }
-    return nl_link_pointer_type(c, type) && nl_node_value_same(value, expected);
+    return nl_root_pointer_type(c, type) && nl_node_value_same(value, expected);
 }
 
 bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
@@ -150,6 +159,55 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
            t.is_discardable &&
            (ordinary_copy_scalar(t.kind) || nl_link_type(c, type) ||
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
+}
+
+bool nl_product_owner_member(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && type <= c->type_count &&
+           (type == nl_semantic_domain_type(c) ||
+            c->types[type - 1].view.kind == NL_TYPE_ALLOCATION ||
+            c->types[type - 1].view.kind == NL_TYPE_STORAGE);
+}
+
+/* Which members one product may hold together (section 16.4). A pointer needs
+ * a member that owns something beside it. Holding them together states nothing
+ * about a common origin: ending and releasing check the actual values. */
+bool nl_product_member_type(const NLSemanticContext *c, NLTypeId type,
+                            bool owning)
+{
+    if (!type || type > c->type_count)
+        return false;
+    if (!owning)
+        return nl_ordinary_copy_member_type(c, type);
+    return nl_product_owner_member(c, type) ||
+           c->types[type - 1].view.kind == NL_TYPE_PTR ||
+           (nl_ordinary_copy_member_type(c, type) && !nl_link_type(c, type));
+}
+
+bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!type || type > c->type_count)
+        return false;
+    const NLTypeEntry *t = &c->types[type - 1];
+    /* The core grant is this same package of two members (section 3.2a). The
+     * fixed recursive node keeps its own transport rules. */
+    const bool grant = t->one_backing_target &&
+                       !nl_recursive_local_type(c, t->one_backing_target);
+    if (t->incomplete || t->recursive_header || t->allocated_target ||
+        (t->one_backing_target && !grant) || t->live_tail_target ||
+        t->nominal_family || t->view.kind != NL_TYPE_NOMINAL ||
+        (!t->view.layout_known && !grant) || t->view.is_copy ||
+        t->view.is_discardable || !t->view.field_count ||
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS)
+        return false;
+    bool owns = false;
+    for (size_t i = 0; i < t->view.field_count; ++i) {
+        if (!t->field_names[i] ||
+            !nl_product_member_type(c, t->field_types[i], true))
+            return false;
+        owns |= nl_product_owner_member(c, t->field_types[i]);
+    }
+    return owns;
 }
 
 /* A result is loose and an installed aggregate names its actual local place.
