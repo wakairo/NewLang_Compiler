@@ -104,7 +104,7 @@ add_library(newlang_parser STATIC src/parser.c)
 target_link_libraries(newlang_parser PUBLIC newlang_syntax newlang_lexer newlang_diagnostic)
 add_library(newlang_checked STATIC src/checked.c)
 target_link_libraries(newlang_checked PUBLIC newlang_syntax)
-add_library(newlang_semantic STATIC src/copy_body.c src/if_field.c src/array4.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/semantic_check.c src/unchecked_ref_internal.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/allocated_join.c src/captured_closure.c src/node_join.c src/node_links.c src/packet_fork.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/custody.c src/control.c)
+add_library(newlang_semantic STATIC src/copy_body.c src/if_field.c src/array4.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/value_lists.c src/linear_facts.c src/semantic_check.c src/unchecked_ref_internal.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/allocated_join.c src/captured_closure.c src/node_join.c src/node_links.c src/packet_fork.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/custody.c src/control.c)
 target_link_libraries(newlang_semantic PUBLIC newlang_checked newlang_diagnostic newlang_parser)
 add_library(newlang_checked_c_node STATIC src/checked_c_node.c src/checked_c_five.c
     src/readonly_u8_consumer_internal.c src/c17_division_usize.c)
@@ -2966,6 +2966,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2476_reference_pointers.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2492_carried_ranges.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2492/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p2476_release_region tests/p2476/release_region.c)
     target_link_libraries(p2476_release_region PRIVATE newlang_checked_c_node newlang_semantic)
     target_link_options(p2476_release_region PRIVATE -Wl,--wrap=nl_raw_apply)
@@ -3447,6 +3450,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2469_link_read_choices.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2479_carried_grants.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2476_reference_pointers.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2492_carried_ranges.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2493_ended_choices.integration PROPERTIES TIMEOUT 300)

@@ -60,7 +60,8 @@ void nl_semantic_destroy(NLSemanticContext *context)
         free(context->types[i].name);
         for (size_t v = 0; v < context->types[i].view.variant_count; ++v)
             free(context->types[i].variant_names[v]);
-        for (size_t f = 0; f < context->types[i].view.field_count; ++f) {
+        const size_t names = nl_type_label_count(&context->types[i]);
+        for (size_t f = 0; f < names; ++f) {
             free(context->types[i].field_names[f]);
         }
     }
@@ -91,6 +92,7 @@ void nl_semantic_destroy(NLSemanticContext *context)
     free(context->scopes);
     free(context->functions);
     nl_raw_dispose(context);
+    nl_lists_release(context);
     free(context);
 }
 
@@ -106,8 +108,10 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                                 .definition_owner_values =
                                     source->definition_owner_values,
                                 .unreached_return = source->unreached_return};
-    NLCheckStatus status = NL_CHECK_OK;
     void *storage = NULL;
+    NLCheckStatus status = nl_lists_share(source, copy);
+    if (status != NL_CHECK_OK)
+        goto failure;
     if (source->nominal_family) {
         if (source->nominal_family->owners == SIZE_MAX) {
             status = NL_CHECK_RESOURCE_LIMIT;
@@ -136,8 +140,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 .allocated_target = source->types[i].allocated_target,
                 .one_backing_target = source->types[i].one_backing_target,
                 .live_tail_target = source->types[i].live_tail_target};
-            memcpy(copy->types[i].field_types, source->types[i].field_types,
-                   sizeof(copy->types[i].field_types));
+            copy->types[i].field_types = source->types[i].field_types;
             memcpy(copy->types[i].variant_types, source->types[i].variant_types,
                    sizeof(copy->types[i].variant_types));
             ++copy->type_count;
@@ -147,7 +150,8 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 if (status != NL_CHECK_OK)
                     goto failure;
             }
-            for (size_t f = 0; f < source->types[i].view.field_count; ++f) {
+            const size_t names = nl_type_label_count(&source->types[i]);
+            for (size_t f = 0; f < names; ++f) {
                 status = copy_name(source->types[i].field_names[f],
                                    &copy->types[i].field_names[f]);
                 if (status != NL_CHECK_OK)
@@ -440,23 +444,26 @@ NLCheckStatus nl_nominal_instantiate(NLSemanticContext *c, NLTypeId argument,
                                   .is_copy = true,
                                   .is_discardable = true,
                                   .field_count = family->field_count}};
+    NLTypeId members[NL_SEMANTIC_MAX_FIELDS] = {0};
     for (size_t i = 0; i < family->field_count; ++i) {
         const NLTypeId fixed = family->fields[i].type;
         const NLTypeId type = fixed ? fixed : argument;
         const NLSemanticTypeView field = c->types[type - 1].view;
-        entry.field_types[i] = type;
+        members[i] = type;
         entry.view.is_copy &= field.is_copy;
         entry.view.is_discardable &= field.is_discardable;
     }
     NLNominalLayout layout;
-    if (!nl_nominal_layout(c, entry.field_types, entry.view.field_count,
-                           &layout))
+    if (!nl_nominal_layout(c, members, entry.view.field_count, &layout))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     entry.view.layout_known = true;
     entry.view.size = layout.size;
     entry.view.alignment = layout.alignment;
 
-    NLCheckStatus status = NL_CHECK_OK;
+    NLCheckStatus status =
+        nl_list_ids(c, members, family->field_count, &entry.field_types);
+    if (status != NL_CHECK_OK)
+        return status;
     for (size_t i = 0; i < family->field_count; ++i) {
         status = copy_name(family->fields[i].name, &entry.field_names[i]);
         if (status != NL_CHECK_OK)
@@ -488,8 +495,9 @@ NLCheckStatus nl_semantic_create(NLSemanticContext **out_context)
     }
     *context = (NLSemanticContext){0};
     NLTypeId type_id;
-    NLCheckStatus status =
-        nl_sem_nominal(context, "unit", true, true, &type_id);
+    NLCheckStatus status = nl_lists_create(context);
+    if (status == NL_CHECK_OK)
+        status = nl_sem_nominal(context, "unit", true, true, &type_id);
     if (status != NL_CHECK_OK) {
         goto failure;
     }
@@ -711,9 +719,23 @@ NLCheckStatus nl_sem_new_value(NLSemanticContext *c, NLSemanticValueView value,
     value.owner_place = 0;
     value.aggregate_owner = 0;
     value.sum_owner = 0;
+    status = nl_list_ids(c, value.fields, value.field_count, &value.fields);
+    if (status == NL_CHECK_OK)
+        status = nl_list_references(c, value.references, value.reference_count,
+                                    &value.references);
+    if (status != NL_CHECK_OK)
+        return status;
     c->values[c->value_count++] = value;
     *out = c->value_count;
     return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_sem_set_fields(NLSemanticContext *c, NLValueId value,
+                                const NLValueId *fields, size_t count)
+{
+    NLSemanticValueView *const v = &c->values[value - 1];
+    v->field_count = count;
+    return nl_list_ids(c, fields, count, &v->fields);
 }
 
 NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *c, NLValueFactId *out)
@@ -761,8 +783,11 @@ NLCheckStatus nl_sem_new_place(NLSemanticContext *c, NLTypeId type,
         return status;
     }
     c->places = storage;
-    c->places[c->place_count++] =
-        (NLSemanticPlaceView){.type = type, .independent_root = root};
+    NLSemanticPlaceView created = {.type = type, .independent_root = root};
+    status = nl_list_ids(c, NULL, 0, &created.fixed_fields);
+    if (status != NL_CHECK_OK)
+        return status;
+    c->places[c->place_count++] = created;
     *out = c->place_count;
     return value == 0 ? NL_CHECK_OK : nl_sem_install(c, *out, value, domain);
 }
@@ -807,7 +832,10 @@ static NLCheckStatus bind_scope(NLSemanticContext *c, const char *name,
     c->bindings = storage;
     c->bindings[c->binding_count++] = (NLBindingEntry){
         .name = owned_name,
-        .view = {value ? NL_AVAILABLE : NL_CONSUMED, type, value, place}};
+        .view = {.availability = value ? NL_AVAILABLE : NL_CONSUMED,
+                 .type = type,
+                 .value = value,
+                 .place = place}};
     *out = c->binding_count;
     return NL_CHECK_OK;
 }
@@ -846,6 +874,11 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
     NLCheckStatus status = nl_sem_new_value(c, original, &id);
     if (status != NL_CHECK_OK)
         return status;
+    size_t *const members = original.field_count
+                                ? nl_list_draft_ids(c, original.field_count)
+                                : NULL;
+    if (original.field_count && !members)
+        return NL_CHECK_OUT_OF_MEMORY;
     for (size_t f = 0; f < original.field_count; ++f) {
         NLValueId member;
         status = nl_sem_copy_value(c, original.fields[f], &member);
@@ -853,7 +886,12 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
             return status;
         c->values[member - 1].carrier = NL_CARRIER_AGGREGATE;
         c->values[member - 1].aggregate_owner = id;
-        c->values[id - 1].fields[f] = member;
+        members[f] = member;
+    }
+    if (members) {
+        status = nl_sem_set_fields(c, id, members, original.field_count);
+        if (status != NL_CHECK_OK)
+            return status;
     }
     if (original.sum_payload != 0) {
         NLValueId payload;
@@ -1366,8 +1404,11 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
         entry->view.is_copy = copy;
         entry->view.is_discardable = discard;
         entry->view.field_count = count;
-        for (size_t f = 0; f < count; ++f) {
-            entry->field_types[f] = fields[f].type;
+        NLTypeId members[NL_SEMANTIC_MAX_FIELDS];
+        for (size_t f = 0; f < count; ++f)
+            members[f] = fields[f].type;
+        status = nl_list_ids(candidate, members, count, &entry->field_types);
+        for (size_t f = 0; status == NL_CHECK_OK && f < count; ++f) {
             status = copy_name(fields[f].name, &entry->field_names[f]);
             if (status != NL_CHECK_OK)
                 break;

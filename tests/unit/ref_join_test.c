@@ -43,9 +43,6 @@ static bool lifecycle(void)
     CHECK(nl_semantic_register_function(f.sem.context, "accept_unit", &unit, 1,
                                         unit, false, false) == NL_CHECK_OK);
     CHECK(join_ok(&f, "accept_unit(observe(copy))"));
-    /* A copied public view is not mutable context storage. */
-    copy.references[0].scope = 0;
-    CHECK(join_value(&f, "copy", &copy) && join_facts_equal(v, copy));
     CHECK(nl_semantic_end_scope(f.sem.context, f.b_scope) == NL_CHECK_OK);
     CHECK(join_reject(&f, "copy", NL_CHECK_SEMANTIC_ERROR, "P3-DEAD-SCOPE"));
     TestState before;
@@ -62,8 +59,13 @@ static bool boundary(void)
 {
     JoinFixture f = {0};
     CHECK(join_create(&f, true));
-    NLValueId inputs[NL_SEMANTIC_MAX_REF_ALTERNATIVES + 1];
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_REF_ALTERNATIVES + 1; ++i) {
+    /* Elements of one Array are bounded by its length; separate originals by
+     * this number. */
+    enum {
+        ALTERNATIVES = 16
+    };
+    NLValueId inputs[ALTERNATIVES + 1];
+    for (size_t i = 0; i < ALTERNATIVES + 1; ++i) {
         NLScopeId scope;
         NLSymbolId symbol;
         CHECK(nl_semantic_scope(f.sem.context, 0, true, &scope) == NL_CHECK_OK);
@@ -74,24 +76,26 @@ static bool boundary(void)
         CHECK(nl_semantic_seed_reference(
                   f.sem.context, name, f.read_type,
                   (NLReferenceFacts){f.a_place, place.incarnation, scope,
-                                     NL_PROVENANCE_VALID, true, false, 0},
+                                     NL_PROVENANCE_VALID, true, false, 0, 0},
                   &symbol) == NL_CHECK_OK);
         NLSemanticBindingView binding;
         CHECK(nl_semantic_binding_view(f.sem.context, symbol, &binding));
         inputs[i] = binding.value;
     }
     NLValueId result;
-    CHECK(nl_semantic_join_references(f.sem.context, inputs,
-                                      NL_SEMANTIC_MAX_REF_ALTERNATIVES,
+    CHECK(nl_semantic_join_references(f.sem.context, inputs, ALTERNATIVES,
                                       &result) == NL_CHECK_OK);
     NLSemanticValueView view;
     CHECK(nl_semantic_value_view(f.sem.context, result, &view) &&
-          view.reference_count == NL_SEMANTIC_MAX_REF_ALTERNATIVES);
+          view.reference_count == ALTERNATIVES);
     TestState before;
     CHECK(test_state(f.sem.context, &before));
     NLValueId sentinel = 999;
+    CHECK(nl_semantic_join_references(f.sem.context, inputs, ALTERNATIVES + 1,
+                                      &sentinel) == NL_CHECK_RESOURCE_LIMIT);
+    CHECK(sentinel == 999 && test_unchanged(f.sem.context, &before));
     CHECK(nl_semantic_join_references(f.sem.context, inputs,
-                                      NL_SEMANTIC_MAX_REF_ALTERNATIVES + 1,
+                                      NL_SEMANTIC_MAX_ENTRIES + 1,
                                       &sentinel) == NL_CHECK_RESOURCE_LIMIT);
     CHECK(sentinel == 999 && test_unchanged(f.sem.context, &before));
     CHECK(nl_semantic_join_references(f.sem.context, inputs, 0, &sentinel) ==
@@ -108,13 +112,13 @@ static bool invalid_facts(void)
     NLSemanticPlaceView p;
     CHECK(nl_semantic_place_view(f.sem.context, f.a_place, &p));
     const NLReferenceFacts bad[] = {{f.a_place, p.incarnation + 1, f.a_scope,
-                                     NL_PROVENANCE_VALID, true, false, 0},
+                                     NL_PROVENANCE_VALID, true, false, 0, 0},
                                     {f.a_place, p.incarnation, f.a_scope,
-                                     NL_PROVENANCE_UNKNOWN, true, false, 0},
+                                     NL_PROVENANCE_UNKNOWN, true, false, 0, 0},
                                     {f.a_place, p.incarnation, f.a_scope,
-                                     NL_PROVENANCE_INVALID, true, false, 0},
+                                     NL_PROVENANCE_INVALID, true, false, 0, 0},
                                     {f.a_place, p.incarnation, f.a_scope,
-                                     NL_PROVENANCE_VALID, false, false, 0}};
+                                     NL_PROVENANCE_VALID, false, false, 0, 0}};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         NLSymbolId symbol;
         char name[24];
@@ -146,7 +150,7 @@ static bool invalid_facts(void)
               f.sem.context, "laundered", f.read_type,
               (NLReferenceFacts){occurrence.payload_place, p.incarnation,
                                  f.parent_scope, NL_PROVENANCE_VALID, true,
-                                 false, 0},
+                                 false, 0, 0},
               &symbol) == NL_CHECK_OK);
     CHECK(join_reject(&f, "observe(laundered)", NL_CHECK_SEMANTIC_ERROR,
                       "P6-OCCURRENCE-DEPENDENCY"));

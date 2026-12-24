@@ -1,4 +1,5 @@
 #include "../../src/semantic_internal.h"
+#include "../support/list_edit.h"
 #include "../support/node_checked.h"
 #include "newlang/checked_c_node.h"
 #include <stdio.h>
@@ -251,7 +252,7 @@ static bool inspect(NLCheckedFragment *f, size_t *producers, size_t *receivers,
                         v->producer.head_domain;
                     break;
                 case 7:
-                    post->values[package_id - 1].fields[2] = package.fields[1];
+                    test_set_field(post, package_id, 2, package.fields[1]);
                     break;
                 case 8:
                     post->regions[v->producer.range.region - 1]

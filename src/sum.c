@@ -93,8 +93,7 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         .scalar_known = !sum && !entry->view.field_count && value.scalar_known,
         .scalar_value =
             !sum && !entry->view.field_count ? value.scalar_value : 0};
-    for (size_t i = 0; i < expected.field_count; ++i)
-        expected.fields[i] = value.fields[i];
+    expected.fields = value.fields;
     if ((domain && (!value.domain || value.domain > c->domain_count)) ||
         !nl_node_value_same(value, expected))
         return false;

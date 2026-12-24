@@ -163,6 +163,12 @@ NLCheckStatus nl_recursive_complete(NLSemanticContext *c, NLTypeId header,
     }
     if (fields[count - 1].type != nl_semantic_core_type(c, NL_TYPE_U8))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
+    NLTypeId members[4];
+    for (size_t i = 0; i < count; ++i)
+        members[i] = fields[i].type;
+    status = nl_list_ids(c, members, count, &c->types[header - 1].field_types);
+    if (status != NL_CHECK_OK)
+        return status;
     char *names[4] = {0};
     for (size_t i = 0; i < count; ++i) {
         names[i] = owned(fields[i].name);
@@ -178,7 +184,6 @@ NLCheckStatus nl_recursive_complete(NLSemanticContext *c, NLTypeId header,
     t->view.is_discardable = true;
     for (size_t i = 0; i < count; ++i) {
         t->field_names[i] = names[i];
-        t->field_types[i] = fields[i].type;
         t->view.is_copy =
             t->view.is_copy && c->types[fields[i].type - 1].view.is_copy;
         t->view.is_discardable =

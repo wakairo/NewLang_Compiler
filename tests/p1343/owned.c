@@ -1,4 +1,5 @@
 #include "../p1280/support.h"
+#include "../support/list_edit.h"
 #include "copy_body_internal.h"
 #include <errno.h>
 
@@ -285,9 +286,9 @@ static void attacks(PInput *p, const char *path, size_t input)
     valid(p, input);
     NLSemanticContext *post = (NLSemanticContext *)r.current.post_world;
     NLPlaceId fixed = post->places[outer - 1].fixed_fields[0];
-    post->places[outer - 1].fixed_fields[0] = r.current.child;
+    test_set_child(post, outer, 0, r.current.child);
     rejected(&r);
-    post->places[outer - 1].fixed_fields[0] = fixed;
+    test_set_child(post, outer, 0, fixed);
     valid(p, input);
     NLSemanticContext *continuing =
         (NLSemanticContext *)r.current.iteration->context;

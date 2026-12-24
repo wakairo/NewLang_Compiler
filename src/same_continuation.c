@@ -18,8 +18,8 @@ typedef struct {
 } Pairing;
 
 /* A member that is added to these views has to be compared below. */
-_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 1200 &&
-                                       sizeof(NLSemanticPlaceView) == 248 &&
+_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 432 &&
+                                       sizeof(NLSemanticPlaceView) == 128 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
                                        sizeof(NLScalarBounds) == 24 &&
@@ -28,7 +28,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 1200 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
                                        sizeof(NLRawRegionEntry) == 64 &&
-                                       sizeof(NLSemanticContext) == 192),
+                                       sizeof(NLSemanticContext) == 200),
                "compare the new member of a semantic view");
 
 static bool same_id(size_t entry, size_t a, size_t b)
@@ -121,6 +121,7 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
         !same_reference(p, a->reference, b->reference) ||
         a->reference_count != b->reference_count ||
         a->span_start != b->span_start || a->span_length != b->span_length ||
+        a->span_open != b->span_open ||
         !same_id(p->entry->place_count, a->slot_place, b->slot_place) ||
         !same_id(p->entry->region_count, a->allocation_region,
                  b->allocation_region) ||

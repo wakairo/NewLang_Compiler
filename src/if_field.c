@@ -62,8 +62,8 @@ static bool same_tree(const NLSemanticContext *a, const NLSemanticContext *b,
     const NLSemanticPlaceView *x = &a->places[place - 1];
     const NLSemanticPlaceView *y = &b->places[place - 1];
     if (memcmp(x, y, sizeof(*x)) ||
-        x->fixed_field_count > NL_SEMANTIC_MAX_FIELDS || !x->current_value ||
-        x->current_value > a->value_count ||
+        !nl_list_holds(x->fixed_fields, x->fixed_field_count) ||
+        !x->current_value || x->current_value > a->value_count ||
         y->current_value > b->value_count ||
         !nl_node_value_same(a->values[x->current_value - 1],
                             b->values[y->current_value - 1]))

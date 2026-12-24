@@ -25,6 +25,36 @@ typedef struct {
     NLValueId definition_allocation; /* temporary definition model */
 } NLRawRegionEntry;
 
+/* The members of a value, the parts of a place and the alternatives of a
+ * reference can be as many as an Array has elements. A context and its clones
+ * keep one immutable copy of each such list. Two lists of one family are the
+ * same exactly when they stand at the same address. */
+typedef struct NLValueLists NLValueLists;
+bool nl_list_holds(const void *list, size_t count);
+NLCheckStatus nl_lists_create(NLSemanticContext *);
+NLCheckStatus nl_lists_share(const NLSemanticContext *, NLSemanticContext *);
+void nl_lists_release(NLSemanticContext *);
+NLCheckStatus nl_list_ids(NLSemanticContext *, const size_t *, size_t,
+                          const size_t **);
+NLCheckStatus nl_list_references(NLSemanticContext *, const NLReferenceFacts *,
+                                 size_t, const NLReferenceFacts **);
+/* A list to fill in before its value or place is issued. The family frees it.
+ * nl_list_room returns the given draft, or a larger copy, with one free entry
+ * after the first count. */
+size_t *nl_list_draft_ids(NLSemanticContext *, size_t count);
+NLReferenceFacts *nl_list_draft_references(NLSemanticContext *, size_t count);
+NLReferenceFacts *nl_list_room(NLSemanticContext *, const NLReferenceFacts *,
+                               size_t count);
+static inline bool nl_same_ids(const size_t *a, const size_t *b, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (a[i] != b[i])
+            return false;
+    return true;
+}
+NLCheckStatus nl_sem_set_fields(NLSemanticContext *, NLValueId,
+                                const NLValueId *, size_t);
+
 typedef struct {
     size_t size, alignment, maximum;
 } NLNominalUsizeTarget;
@@ -64,11 +94,15 @@ typedef struct {
     NLTypeId
         option_target; /* canonical Option instantiation argument, not name */
     NLSemanticTypeView view;
-    char *field_names[NL_SEMANTIC_MAX_FIELDS];
-    NLTypeId field_types[NL_SEMANTIC_MAX_FIELDS];
+    char *field_names[NL_SEMANTIC_MAX_FIELDS]; /* none for an element */
+    const NLTypeId *field_types;
     char *variant_names[NL_SEMANTIC_MAX_VARIANTS];
     NLTypeId variant_types[NL_SEMANTIC_MAX_VARIANTS];
 } NLTypeEntry;
+static inline size_t nl_type_label_count(const NLTypeEntry *type)
+{
+    return type->view.kind == NL_TYPE_ARRAY ? 0 : type->view.field_count;
+}
 typedef struct {
     char *name;
     NLSemanticBindingView view;
@@ -95,6 +129,7 @@ typedef struct {
     NLFunctionBody *body; /* owned retained plan, NULL for signature-only */
 } NLFunctionEntry;
 struct NLSemanticContext {
+    NLValueLists *lists;
     NLSemanticOccurrenceView *occurrences;
     size_t occurrence_count;
     NLTypeEntry *types;
@@ -271,6 +306,11 @@ struct NLCheckedFragment {
     size_t arm_count;
     NLValueFactId branch_fact_prefix; /* original current-value facts */
     size_t branch_value_prefix; /* proven original IDs for IF exit rebasing */
+    /* The caller of this body shares its values. Later IDs belong to the
+     * body. This names where a value was issued and borrows no path fact. */
+    const struct NLCheckedFragment *value_caller;
+    size_t caller_values;
+    bool paths_closed;
     void (*destroy_context)(NLSemanticContext *); /* arm snapshots only */
     struct NLCheckedFragment **bodies;
     NLCheckedNodeId *body_calls;
@@ -437,7 +477,7 @@ static inline bool nl_fixed_frame_same(NLSemanticPlaceView a,
         a.parent_field_index != b.parent_field_index ||
         a.fixed_field_count != b.fixed_field_count)
         return false;
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_FIELDS; ++i)
+    for (size_t i = 0; i < a.fixed_field_count; ++i)
         if (a.fixed_fields[i] != b.fixed_fields[i])
             return false;
     return true;

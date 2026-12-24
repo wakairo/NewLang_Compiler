@@ -64,9 +64,6 @@ def repeated(work, compiler, positive, reject):
     def linked(change, functions=FUNCTIONS):
         return program(2, functions, change, FOLLOW, 1)
 
-    def linked(change, functions=FUNCTIONS):
-        return program(2, functions, change, FOLLOW, 1)
-
     def often(text, count):
         return replace(text, "fn main()", "fn work()") + \
             "fn main() -> unit {\n" + "work();\n" * count + "unit }\n"
@@ -135,6 +132,25 @@ def left(work, compiler, positive, reject):
     reject("left-pointer-ended", split(met + ending, meet, 1), "P3-STALE-POINTER")
     # Only one arm of the callee confirms what the caller would need.
     reject("left-confirmed", split(ending + index), "SPAN-ELEMENT-BOUNDS")
+
+    # The caller goes on along one path of a call that returns two numbers. What it knew of that one says nothing
+    # about the result.
+    numbers = f"""fn early({SIGNATURE}, first: usize, second: usize) -> usize {{
+    if (on) {{ link(p, Option<ptr<Node>>::Some(q), stable); return first; }} else {{ unit }};
+    second
+}}
+fn number({SIGNATURE}, first: usize, second: usize) -> usize {{
+    let result = early(on, p, q, stable, first, second); {CUT}; result
+}}
+"""
+    sizes = "".join(f"let {name} = if (chance()) {{ usize(3) }} else {{ usize(99) }};\n"
+                    for name in ("first", "second", "most"))
+    for name in ("first", "second"):
+        text = program(4, FUNCTIONS + numbers, sizes + f"assert({name} <= most);\n"
+                       "let result = loan_read(life) { |stable| number(pick, p0, p1, stable, first, second) };\n"
+                       f"let rest = most - {name};\n" + ending, FOLLOW, 1)
+        positive(f"left-{name}", text)
+        reject(f"left-{name}-result", replace(text, f"most - {name}", "most - result"), "USIZE-SUBTRACTION-PRECISION")
 
     # A function has up to 128 calls.
     for count in (127, 128):

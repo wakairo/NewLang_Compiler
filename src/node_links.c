@@ -29,7 +29,6 @@ static bool same_types(const NLSemanticContext *issued,
             x.field_count != y.field_count ||
             x.element_count != y.element_count || x.size != y.size ||
             x.alignment != y.alignment ||
-            x.field_count > NL_SEMANTIC_MAX_FIELDS ||
             x.variant_count > NL_SEMANTIC_MAX_VARIANTS ||
             a->incomplete != b->incomplete ||
             a->recursive_header != b->recursive_header ||
@@ -40,11 +39,11 @@ static bool same_types(const NLSemanticContext *issued,
             a->one_backing_target != b->one_backing_target ||
             a->live_tail_target != b->live_tail_target ||
             !same_name(a->name, b->name) ||
-            memcmp(a->field_types, b->field_types, sizeof(a->field_types)) ||
+            !nl_same_ids(a->field_types, b->field_types, x.field_count) ||
             memcmp(a->variant_types, b->variant_types,
                    sizeof(a->variant_types)))
             return false;
-        for (size_t j = 0; j < x.field_count; ++j)
+        for (size_t j = 0; j < nl_type_label_count(a); ++j)
             if (!same_name(a->field_names[j], b->field_names[j]))
                 return false;
         for (size_t j = 0; j < x.variant_count; ++j)
