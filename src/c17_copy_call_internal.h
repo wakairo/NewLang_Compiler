@@ -169,6 +169,8 @@ static bool copy_grant_owner_actual(const CopyCallPlan *plan,
     NLSemanticValueView value;
     if (!copy_grant_package(c, node, &value))
         return false;
+    if (copy_grant_bundle(c, node->type))
+        return value.field_count == 2;
     if (node->type == nl_semantic_core_type(c, NL_TYPE_ALLOCATION))
         return value.allocation_region &&
                value.allocation_region <= c->region_count;
@@ -419,6 +421,12 @@ static bool copy_call_layout(const NLSemanticContext *c, NLTypeId type,
                                       layout->alignment == t->view.alignment));
 }
 
+/* A declared product. The core grant keeps its own C representation. */
+static bool copy_call_owner_product(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_owner_product_type(c, type) && !copy_grant_bundle(c, type);
+}
+
 /* An owning product carries these members beside its Copy values. */
 static bool copy_call_owner_member(const NLSemanticContext *c, NLTypeId type)
 {
@@ -429,7 +437,7 @@ static bool copy_call_owner_member(const NLSemanticContext *c, NLTypeId type)
 static bool copy_call_value_product(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_product_type(c, type) ||
-           nl_owner_product_type(c, type);
+           copy_call_owner_product(c, type);
 }
 
 static bool copy_call_aggregate_member(const NLSemanticContext *c, NLValueId id,
@@ -1495,7 +1503,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         decl->count != decl->body->count ||
         decl->count > NL_SEMANTIC_MAX_PARAMETERS ||
         (decl->count && !decl->parameters) || decl->result != call->type ||
-        copy_grant_bundle(c, call->type) || copy_grant_pointer(f, call) ||
+        copy_grant_pointer(f, call) ||
         nl_ordinary_integer_pointer_type(c, call->type, &pointer) ||
         decl->caller_effects || decl->hidden_dependencies ||
         decl->owner_receiver || decl->owner_producer ||
@@ -1510,8 +1518,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         const NLCheckedNodeView *actual = nl_checked_node_view(f, arg);
         if (!actual || arg == id ||
             actual->parameter_type != decl->parameters[i] ||
-            copy_grant_bundle(c, actual->type) ||
-            ((copy_grant_handle(c, actual->type) ||
+            ((copy_grant_bundle(c, actual->type) ||
+              copy_grant_handle(c, actual->type) ||
               actual->type == nl_semantic_domain_type(c)) &&
              !copy_grant_owner_actual(plan, c, actual)) ||
             (copy_grant_pointer(f, actual) &&
@@ -2847,7 +2855,7 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                             copy_call_link_read_domain(frame, node, &joined));
     const bool authority_sum = nl_ordinary_sum_type(c, node->type) &&
                                !nl_ordinary_copy_sum_type(c, node->type);
-    const bool owning = nl_owner_product_type(c, node->type);
+    const bool owning = copy_call_owner_product(c, node->type);
     if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
@@ -2966,7 +2974,7 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     switch (node->kind) {
     case NL_CHECKED_DOMAIN_FINALIZE:
-        return a->kind == NL_CHECKED_IDENTIFIER && !a->next_argument &&
+        return copy_call_value(plan, frame, a) && !a->next_argument &&
                a->type == nl_semantic_domain_type(c) &&
                node->type == plan->unit;
     case NL_CHECKED_INTO_SLOT:
@@ -4264,12 +4272,17 @@ static bool copy_call_emit_grant_operation(FILE *stream,
                                            const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    if (node->kind == NL_CHECKED_DOMAIN_CREATE ||
-        node->kind == NL_CHECKED_DOMAIN_FINALIZE)
+    if (node->kind == NL_CHECKED_DOMAIN_CREATE)
         return true;
     const NLCheckedNodeId left = node->first_argument;
     if (!copy_call_emit_expression(stream, f, left, depth, plan))
         return false;
+    /* Ending a Domain has no action of its own, but its operand may. */
+    if (node->kind == NL_CHECKED_DOMAIN_FINALIZE)
+        return nl_checked_node_view(f, left)->kind == NL_CHECKED_IDENTIFIER ||
+               (v0_indent(stream, depth) && fputs("(void)", stream) >= 0 &&
+                copy_call_emit_value(stream, f, left, depth) &&
+                fputs(";\n", stream) >= 0);
     switch (node->kind) {
     case NL_CHECKED_INTO_SLOT:
     case NL_CHECKED_ERASE_SLOT:

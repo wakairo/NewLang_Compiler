@@ -180,10 +180,15 @@ bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
     if (!type || type > c->type_count)
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
+    /* The core grant is this same package of two members (section 3.2a). The
+     * fixed recursive node keeps its own transport rules. */
+    const bool grant = t->one_backing_target &&
+                       !nl_recursive_local_type(c, t->one_backing_target);
     if (t->incomplete || t->recursive_header || t->allocated_target ||
-        t->one_backing_target || t->live_tail_target || t->nominal_family ||
-        t->view.kind != NL_TYPE_NOMINAL || !t->view.layout_known ||
-        t->view.is_copy || t->view.is_discardable || !t->view.field_count ||
+        (t->one_backing_target && !grant) || t->live_tail_target ||
+        t->nominal_family || t->view.kind != NL_TYPE_NOMINAL ||
+        (!t->view.layout_known && !grant) || t->view.is_copy ||
+        t->view.is_discardable || !t->view.field_count ||
         t->view.field_count > NL_SEMANTIC_MAX_FIELDS)
         return false;
     bool owns = false;

@@ -427,6 +427,19 @@ static NLTypeId check_type_application(Check *check, const NLSyntaxView *node,
     return nominal_application(check, node, completing);
 }
 
+/* Every ordinary target shares one core grant type. */
+static NLTypeId core_grant_type(Check *check, NLSourceSpan span)
+{
+    const NLTypeId target =
+        check->relay_header ? check->relay_header
+                            : nl_semantic_core_type(check->context, NL_TYPE_U8);
+    NLTypeId option = 0;
+    return host(check, nl_allocated_registry(check->context, target, &option),
+                span)
+               ? check->context->types[option - 1].variant_types[1]
+               : 0;
+}
+
 static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
 {
     const NLSyntaxView *const node = nl_syntax_node_view(syntax);
@@ -476,15 +489,8 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
                     result = complete_unit_type(check, &check->unit_types[i]);
                     break;
                 }
-        if (result == 0 && check->relay_header &&
-            equal_name(check, node->data.name, "OneBacking")) {
-            NLTypeId option = 0;
-            if (host(check,
-                     nl_allocated_registry(check->context, check->relay_header,
-                                           &option),
-                     node->span))
-                result = check->context->types[option - 1].variant_types[1];
-        }
+        if (result == 0 && equal_name(check, node->data.name, "OneBacking"))
+            result = core_grant_type(check, node->span);
         if (result == 0 && equal_name(check, node->data.name, "LiveTail")) {
             NLTypeId h = 0;
             for (size_t i = 0; i < check->context->type_count; ++i)
@@ -502,12 +508,7 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
             else
                 (void)host(check, status, node->span);
         }
-        if (result == 0 && check->status == NL_CHECK_OK &&
-            equal_name(check, node->data.name, "OneBacking")) {
-            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
-                 "ONEBACKING-TYPE-PROFILE",
-                 "OneBacking in a signature requires the fixed node shape");
-        } else if (result == 0 && check->status == NL_CHECK_OK) {
+        if (result == 0 && check->status == NL_CHECK_OK) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, node->span, "P3-UNKNOWN-TYPE",
                  "unknown semantic type name");
         } else if (result != 0 &&
@@ -6614,6 +6615,10 @@ static NLTypeId aggregate_type(Check *check, const NLSyntaxView *use)
             return i + 1;
         }
     }
+    /* A pattern may name the core grant before its value is checked. */
+    if (use->kind == NL_SYNTAX_AGGREGATE_BINDING &&
+        equal_name(check, name, "OneBacking"))
+        return core_grant_type(check, name);
     fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P5-UNKNOWN-AGGREGATE",
          "unknown registered aggregate type");
     return 0;
@@ -6760,7 +6765,9 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
          !nl_c17_pair_type(check->context, type,
                            nl_semantic_core_type(check->context, NL_TYPE_U8))))
         retain_entry_world(check, check->result_world);
-    const bool owning = nl_owner_product_type(check->context, type);
+    /* Only a successful allocation issues a core grant (section 3.2a). */
+    const bool owning = nl_owner_product_type(check->context, type) &&
+                        !check->context->types[type - 1].one_backing_target;
     if (check->result_world && owning)
         retain_entry_world(check, check->result_world);
     const bool live_tail =
@@ -14946,7 +14953,10 @@ static bool allocated_exits(Check *branch, NLSourceSpan span)
         if (!branch->in_function_body || branch->in_source_loan ||
             !nl_control_target_same(edge->target, branch->function_target) ||
             edge->count != 1 || result.type != branch->function_result ||
-            !normal_match_value(post, &result))
+            /* An owner that was already there may leave through this edge.
+             * The checks below still end everything this function made. */
+            !(normal_match_value(post, &result) ||
+              ordinary_resource_owner(post, result.type)))
             return false;
         for (size_t j = branch->function_domain_floor; j < post->domain_count;
              ++j)
@@ -15383,7 +15393,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
                 fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, arms[i]->span,
                      "ALLOCATED-RETURN-PRECISION",
                      "Return requires its exact closed allocation frame and "
-                     "an ordinary Copy result");
+                     "an ordinary Copy or received owner result");
             goto failure;
         }
         has_copy_return |= copy_return;
@@ -19781,6 +19791,14 @@ static bool check_definition_path(Check *registration, size_t function_id,
         }
         const bool symbolic_root =
             model_owners && ordinary_root_pointer(c, type);
+        /* The caller's allocation has already settled this layout. */
+        if (t.kind == NL_TYPE_PTR && !nl_recursive_local_type(c, t.target)) {
+            const NLCheckStatus layout =
+                nl_allocated_prepare_layout(c, t.target);
+            if (layout != NL_CHECK_SEMANTIC_UNSUPPORTED &&
+                !host(&definition, layout, span))
+                goto failure;
+        }
         if (t.kind == NL_TYPE_REF ||
             (t.kind == NL_TYPE_PTR && !ordinary_root_pointer(c, type)) ||
             symbolic_root) {

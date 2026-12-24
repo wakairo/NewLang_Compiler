@@ -169,6 +169,40 @@ def main(compiler, host, sanitizer):
             "    let ended = unlink", "    finalize_domain(shared);\n    let ended = unlink")),
             "P3-GOVERNED-ROOTS-LIVE")
 
+        native(HERE / "transfer.nl", {
+            (0, False): "A1 A2 F2 A3 F3 A4 F4 F1 A5 F5", (1, False): "N1",
+            (2, False): "A1 N2 A3 F3 A4 F4 F1 A5 F5", (3, False): "A1 A2 F2 N3 A4 F4 F1 A5 F5",
+            (4, False): "A1 A2 F2 A3 F3 N4 F1 A5 F5", (5, False): "A1 A2 F2 A3 F3 A4 F4 F1 N5"})
+        transfer = (HERE / "transfer.nl").read_text()
+        reject("grant-twice", changed(transfer, (
+            "    release(relay(scratch));\n", "    release(relay(scratch));\n    release(scratch);\n")),
+            "P3-USE-AFTER-CONSUME")
+        reject("grant-dropped", changed(transfer, ("    release(relay(scratch));\n", "")),
+               "P5-SCOPE-OBLIGATION")
+        reject("grant-lost-on-failure", changed(transfer, (
+            "None => { return life; }", "None => { return lifetime_domain(); }")),
+            "P5-SCOPE-OBLIGATION")
+        reject("grant-extra-on-failure", changed(transfer, (
+            "    let scratch = match", "    let extra = lifetime_domain();\n    let scratch = match"), (
+            "    release(relay(scratch));\n    life\n",
+            "    release(relay(scratch));\n    finalize_domain(extra);\n    life\n")),
+            "P5-SCOPE-OBLIGATION")
+        reject("grant-forged", """fn forge(owner: Allocation, part: Storage) -> unit {
+    let made = OneBacking { allocation: owner, raw: part };
+    unit
+}
+fn main() -> unit { unit }
+""", "P8-SIGNATURE-PRECISION")
+        reject("grant-forged-local", """fn main() -> unit {
+    match try_allocate_one<u8>() { None => { unit }, Some(grant) => {
+        let OneBacking { allocation, raw } = grant;
+        let made = OneBacking { allocation: allocation, raw: raw };
+        let OneBacking { allocation, raw } = made;
+        deallocate(allocation, raw)
+    }, }
+}
+""", "P8-BODY-PROFILE")
+
         for name, fields in (("ptr", "at: ptr<u8>"), ("ptr-copy", "at: ptr<u8>, seen: u8"),
                              ("link", "life: LifetimeDomain, at: Option<ptr<Node>>"),
                              ("nested", "owned: Kept")):
