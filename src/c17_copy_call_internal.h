@@ -3501,7 +3501,7 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
         const NLCheckedNodeView *receiver = nl_checked_node_view(f, r);
         if (!v0_indent(stream, depth) ||
             !copy_call_emit_boundary(stream, f->context, receiver->type,
-                                   copy_call_written(f, receiver->symbol)) ||
+                                     copy_call_written(f, receiver->symbol)) ||
             fprintf(stream, " nl_local_%zu = nl_pattern_%zu.f%zu;\n",
                     receiver->symbol, id, receiver->field_index) < 0 ||
             !v0_indent(stream, depth) ||
