@@ -1,6 +1,7 @@
 #include "../../src/semantic_internal.h"
 #include "../p671/fragment.h"
 #include "../support/semantic_check.h"
+#include "../support/list_edit.h"
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -557,10 +558,9 @@ static bool resource(void)
             .view.place;
     const NLValueId parent = invalid->places[root - 1].current_value;
     const NLValueId right = invalid->values[parent - 1].fields[1];
-    invalid->values[parent - 1].fields[1] =
-        invalid->values[parent - 1].fields[0];
+    test_set_field(invalid, parent, 1, invalid->values[parent - 1].fields[0]);
     CHECK(nl_fixed_validate(invalid) == NL_CHECK_INTERNAL_ERROR);
-    invalid->values[parent - 1].fields[1] = right;
+    test_set_field(invalid, parent, 1, right);
     const NLPlaceId child = invalid->places[root - 1].fixed_fields[0];
     invalid->places[child - 1].parent_incarnation++;
     CHECK(!nl_fixed_live(invalid, child) &&

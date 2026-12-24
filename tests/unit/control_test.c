@@ -322,13 +322,12 @@ static bool origins(void)
                            &other_place) == NL_CHECK_OK);
     NLSemanticPlaceView other;
     CHECK(nl_semantic_place_view(f.context, other_place, &other));
+    const NLReferenceFacts originals[] = {
+        {place, pv.incarnation, scope, NL_PROVENANCE_VALID, true, true, 0, 0},
+        {other_place, other.incarnation, scope, NL_PROVENANCE_VALID, true, true,
+         0, 0}};
     NLSemanticValueView may = {
-        .type = ref,
-        .reference_count = 2,
-        .references = {{place, pv.incarnation, scope, NL_PROVENANCE_VALID, true,
-                        true, 0, 0},
-                       {other_place, other.incarnation, scope,
-                        NL_PROVENANCE_VALID, true, true, 0, 0}}};
+        .type = ref, .reference_count = 2, .references = originals};
     CHECK(nl_sem_new_value(f.context, may, &may_ref) == NL_CHECK_OK);
     NLControlState *blockers = NULL, *dropped = NULL;
     CHECK(nl_control_state_create(f.context, &blockers) == NL_CHECK_OK);

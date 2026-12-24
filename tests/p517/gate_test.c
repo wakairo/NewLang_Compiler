@@ -5,6 +5,7 @@
 #include "../../src/main.c"
 #undef main
 #include "../support/node_checked.h"
+#include "../support/list_edit.h"
 void *__real_malloc(size_t);
 void *__real_realloc(void *, size_t);
 void *__real_calloc(size_t, size_t);
@@ -229,7 +230,7 @@ static bool controls(const char *file)
                    w->places[which - 1] = saved);
         }
         NLSemanticPlaceView saved = w->places[root - 1];
-        REFUSE(w->places[root - 1].fixed_fields[0] = child[1],
+        REFUSE(test_set_child(w, root, 0, child[1]),
                w->places[root - 1] = saved);
         NLCheckedNodeView *ar = &arm->nodes[arm->root - 1];
         const NLCheckedNodeView ar_saved = *ar;

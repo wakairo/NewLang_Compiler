@@ -43,9 +43,6 @@ static bool lifecycle(void)
     CHECK(nl_semantic_register_function(f.sem.context, "accept_unit", &unit, 1,
                                         unit, false, false) == NL_CHECK_OK);
     CHECK(join_ok(&f, "accept_unit(observe(copy))"));
-    /* A copied public view is not mutable context storage. */
-    copy.references[0].scope = 0;
-    CHECK(join_value(&f, "copy", &copy) && join_facts_equal(v, copy));
     CHECK(nl_semantic_end_scope(f.sem.context, f.b_scope) == NL_CHECK_OK);
     CHECK(join_reject(&f, "copy", NL_CHECK_SEMANTIC_ERROR, "P3-DEAD-SCOPE"));
     TestState before;
@@ -62,8 +59,12 @@ static bool boundary(void)
 {
     JoinFixture f = {0};
     CHECK(join_create(&f, true));
-    NLValueId inputs[NL_SEMANTIC_MAX_REF_ALTERNATIVES + 1];
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_REF_ALTERNATIVES + 1; ++i) {
+    /* The number of alternatives has no limit of its own. */
+    enum {
+        ALTERNATIVES = 40
+    };
+    NLValueId inputs[ALTERNATIVES];
+    for (size_t i = 0; i < ALTERNATIVES; ++i) {
         NLScopeId scope;
         NLSymbolId symbol;
         CHECK(nl_semantic_scope(f.sem.context, 0, true, &scope) == NL_CHECK_OK);
@@ -81,17 +82,16 @@ static bool boundary(void)
         inputs[i] = binding.value;
     }
     NLValueId result;
-    CHECK(nl_semantic_join_references(f.sem.context, inputs,
-                                      NL_SEMANTIC_MAX_REF_ALTERNATIVES,
+    CHECK(nl_semantic_join_references(f.sem.context, inputs, ALTERNATIVES,
                                       &result) == NL_CHECK_OK);
     NLSemanticValueView view;
     CHECK(nl_semantic_value_view(f.sem.context, result, &view) &&
-          view.reference_count == NL_SEMANTIC_MAX_REF_ALTERNATIVES);
+          view.reference_count == ALTERNATIVES);
     TestState before;
     CHECK(test_state(f.sem.context, &before));
     NLValueId sentinel = 999;
     CHECK(nl_semantic_join_references(f.sem.context, inputs,
-                                      NL_SEMANTIC_MAX_REF_ALTERNATIVES + 1,
+                                      NL_SEMANTIC_MAX_ENTRIES + 1,
                                       &sentinel) == NL_CHECK_RESOURCE_LIMIT);
     CHECK(sentinel == 999 && test_unchanged(f.sem.context, &before));
     CHECK(nl_semantic_join_references(f.sem.context, inputs, 0, &sentinel) ==

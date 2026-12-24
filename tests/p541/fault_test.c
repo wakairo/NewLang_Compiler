@@ -3,6 +3,7 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
 #include "newlang/array4.h"
+#include "../support/list_edit.h"
 #include <stdint.h>
 #include <stdlib.h>
 void *__real_malloc(size_t);
@@ -96,7 +97,7 @@ static bool exercise(const char *path)
                 copy->places[child - 1].parent_aggregate = peer.root;
                 break;
             case 1:
-                copy->places[a.root - 1].fixed_fields[1] = child;
+                test_set_child(copy, a.root, 1, child);
                 break;
             case 2:
                 copy->places[a.root - 1].live = false;
@@ -124,7 +125,7 @@ static bool exercise(const char *path)
                 copy->types[a.array_type - 1].view.kind = NL_TYPE_NOMINAL;
                 break;
             case 10:
-                copy->values[a.value - 1].fields[3] = a.elements[0].value;
+                test_set_field(copy, a.value, 3, a.elements[0].value);
                 break;
             case 11:
                 copy->places[a.root - 1].type = copy->type_count + 1;
@@ -173,10 +174,10 @@ static bool exercise(const char *path)
             for (size_t e = 0; e < 4; ++e) {
                 const NLArray4Element a = p[0].elements[e],
                                       b = p[1].elements[e];
-                copy->places[p[0].root - 1].fixed_fields[e] = b.place;
-                copy->places[p[1].root - 1].fixed_fields[e] = a.place;
-                copy->values[p[0].value - 1].fields[e] = b.value;
-                copy->values[p[1].value - 1].fields[e] = a.value;
+                test_set_child(copy, p[0].root, e, b.place);
+                test_set_child(copy, p[1].root, e, a.place);
+                test_set_field(copy, p[0].value, e, b.value);
+                test_set_field(copy, p[1].value, e, a.value);
                 copy->places[a.place - 1].parent_aggregate = p[1].root;
                 copy->places[a.place - 1].parent_incarnation = p[1].incarnation;
                 copy->places[b.place - 1].parent_aggregate = p[0].root;

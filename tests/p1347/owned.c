@@ -204,7 +204,8 @@ static void valid(PInput *p, size_t index)
                nl_copy_trio(pb->entry, caller_root, second) &&
                first[0].incarnation == second[0].incarnation &&
                !memcmp(first[0].fixed_fields, second[0].fixed_fields,
-                       sizeof(first[0].fixed_fields)));
+                       first[0].fixed_field_count *
+                           sizeof(*first[0].fixed_fields)));
         size_t changes = 0;
         for (NLCheckedNodeId id = a.call + 1; id < b.call; ++id) {
             const NLCheckedNodeView *n = nl_checked_node_view(a.caller, id);

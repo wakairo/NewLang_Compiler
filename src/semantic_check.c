@@ -5069,7 +5069,8 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     }
     NLDomainId link_domain = 0;
     bool linked_read = type.access == NL_ACCESS_READ &&
-                       capability.reference_count && !check->loop;
+                       capability.reference_count && !check->loop &&
+                       !array_root;
     for (size_t i = 0; linked_read && i < capability.reference_count; ++i) {
         const NLReferenceFacts origin = capability.references[i];
         const NLDomainId domain = link_read_origin(c, origin);
@@ -10134,6 +10135,10 @@ static NLValueId join_read_candidates(Check *check,
 {
     const NLSemanticContext *c = check->context;
     CopyIncoming held[COPY_JOIN_EDGES];
+    if (ref->reference_count > COPY_JOIN_EDGES) {
+        (void)host(check, NL_CHECK_RESOURCE_LIMIT, span);
+        return 0;
+    }
     for (size_t i = 0; i < ref->reference_count; ++i)
         held[i] = (CopyIncoming){
             c, c->places[ref->references[i].place - 1].current_value};

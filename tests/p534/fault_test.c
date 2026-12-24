@@ -4,6 +4,7 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
 #include "newlang/array4.h"
+#include "../support/list_edit.h"
 #include <stdlib.h>
 void *__real_malloc(size_t);
 void *__real_realloc(void *, size_t);
@@ -57,7 +58,7 @@ static bool exercise(const char *path)
             copy->places[child - 1].parent_aggregate = issued.elements[1].place;
             break;
         case 1:
-            copy->places[root - 1].fixed_fields[1] = child;
+            test_set_child(copy, root, 1, child);
             break;
         case 2:
             copy->places[root - 1].live = false;
@@ -79,7 +80,7 @@ static bool exercise(const char *path)
             copy->types[issued.array_type - 1].view.kind = NL_TYPE_NOMINAL;
             break;
         case 8:
-            copy->values[issued.value - 1].fields[3] = issued.elements[0].value;
+            test_set_field(copy, issued.value, 3, issued.elements[0].value);
             break;
         case 9:
             altered.fact = ++copy->places[root - 1].current_fact;

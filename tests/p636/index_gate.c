@@ -4,6 +4,7 @@
 #include "../../src/main.c"
 #undef main
 #include "../support/node_checked.h"
+#include "../support/list_edit.h"
 
 static bool driver(const TestNode *n)
 {
@@ -82,8 +83,8 @@ static bool controls(NLSemanticContext *c, const TestNode *n)
     REFUSE("aggregate_type_past_end", aggregate->type = c->type_count + 1);
     REFUSE("aggregate_field_count",
            aggregate->field_count = NL_SEMANTIC_MAX_FIELDS + 1);
-    REFUSE("member_value_zero", aggregate->fields[0] = 0);
-    REFUSE("member_value_past_end", aggregate->fields[0] = c->value_count + 1);
+    REFUSE("member_value_zero", test_set_field(c, saved_root.current_value, 0, 0));
+    REFUSE("member_value_past_end", test_set_field(c, saved_root.current_value, 0, c->value_count + 1));
 #undef REFUSE
     if (n != NULL) {
         /* Zero parent is a legitimate no-parent sentinel, not an invalid
