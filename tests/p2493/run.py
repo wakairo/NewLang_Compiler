@@ -130,6 +130,16 @@ def left(work, compiler, positive, reject):
     reject("left-result", split(told + ending + f"if (was) {{ unit }} else {{ {cut} }};\n"), "P3-STALE-POINTER")
     positive("left-pointer", split(met + ending, meet, 0))
     reject("left-pointer-ended", split(met + ending, meet, 1), "P3-STALE-POINTER")
+    # Every path leaves a link. Which node it names is part of what is left.
+    either = f"""fn either(on: bool, p: ptr<Node>, q: ptr<Node>, r: ptr<Node>, stable: ref<read,LifetimeDomain>) -> unit {{
+    if (on) {{ link(p, Option<ptr<Node>>::Some(q), stable) }} else {{ link(p, Option<ptr<Node>>::Some(r), stable) }}
+}}
+"""
+    chosen = "let chosen = loan_read(life) { |stable| either(pick, p0, p1, p2, stable) };\n" + ending
+    again = "loan_read(life) { |stable| either(pick, p0, p1, p1, stable) };\n"
+    for name, last, stale in (("first", "", 1), ("second", "", 2), ("same", again, 1)):
+        reject(f"left-{name}-node", program(4, FUNCTIONS + either, chosen + last, FOLLOW, stale), "P3-STALE-POINTER")
+    positive("left-again", program(4, FUNCTIONS + either, chosen + again, FOLLOW, 2))
     # Only one arm of the callee confirms what the caller would need.
     reject("left-confirmed", split(ending + index), "SPAN-ELEMENT-BOUNDS")
 
