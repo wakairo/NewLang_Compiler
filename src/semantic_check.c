@@ -1051,7 +1051,8 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                         (type.kind == NL_TYPE_BOOL ||
                          type.kind == NL_TYPE_ARRAY ||
                          type.kind == NL_TYPE_SPAN || array_point_copy ||
-                         joined_link_copy || nl_integer_kind(type.kind))
+                         joined_link_copy || nl_integer_kind(type.kind) ||
+                         nl_ordinary_copy_sum_type(c, binding.type))
                     ? binding.value
                     : 0,
             .value_use = type.is_copy ? NL_VALUE_COPIED : NL_VALUE_CONSUMED,
@@ -7888,7 +7889,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                          init->kind == NL_CHECKED_BLOCK))
                 (void)nl_integer_guard_at(check->artifact, c,
                                           completed->initializer, 0, &guard);
-            else if (init && init->kind == NL_CHECKED_IF)
+            else if (init && (init->kind == NL_CHECKED_IF ||
+                              init->kind == NL_CHECKED_MATCH))
                 (void)nl_integer_guard_at(check->artifact, c,
                                           completed->initializer,
                                           NL_INTEGER_GUARD_JOIN, &guard);
@@ -16800,6 +16802,12 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         branch.in_match_arm = true;
         branch.binding_floor = branch.arm_floor = c->binding_count;
         branch.has_arm_floor = true;
+        IntegerGuardPath entered = {.world = c,
+                                    .outer = check->integer_guard_path};
+        if ((result_match || owned_match) &&
+            nl_integer_guard_at(check->artifact, c, id, variants[i],
+                                &entered.guard))
+            branch.integer_guard_path = &entered;
         if (!host(&branch, nl_sem_clone(c, &branch.context), a->span))
             goto failure;
         branch.artifact = malloc(sizeof(*branch.artifact));

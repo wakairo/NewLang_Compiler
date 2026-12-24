@@ -15,8 +15,10 @@ typedef struct {
 
 typedef struct NLIntegerSpanBounds NLIntegerSpanBounds;
 
+/* Otherwise the arm is 0 or 1 of an IF, or the one-based variant that enters
+ * an arm of a MATCH. */
 enum {
-    NL_INTEGER_GUARD_JOIN = 2
+    NL_INTEGER_GUARD_JOIN = NL_SEMANTIC_MAX_VARIANTS + 1
 };
 
 /* IF arm 0 represents true and arm 1 false. The same operator spelling also

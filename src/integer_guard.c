@@ -160,6 +160,15 @@ value_callee(const NLCheckedFragment *f, NLCheckedNodeId call, NLValueId value)
  * lexical ancestry and replay authenticates each crossing in that ancestry.
  * A result can come from a callee and be a Copy of one of its actuals. The
  * formals of the home function itself stay opaque, for every actual. */
+/* A Copy carries a scalar, or the variant of an ordinary sum. */
+static bool carried_value(const NLSemanticContext *world, NLValueId value,
+                          NLTypeId type, NLSemanticValueView *out)
+{
+    return nl_ordinary_copy_sum_type(world, type)
+               ? nl_semantic_value_view(world, value, out) && out->type == type
+               : nl_guard_scalar_value(world, value, type, out);
+}
+
 static NLValueId copy_origin_from(const NLCheckedFragment *home,
                                   const NLCheckedFragment **owner,
                                   const NLSemanticContext *world,
@@ -167,7 +176,7 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
 {
     const NLCheckedFragment *f = *owner;
     NLSemanticValueView current;
-    if (!nl_guard_scalar_value(world, value, type, &current))
+    if (!carried_value(world, value, type, &current))
         return 0;
     for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
         const NLCheckedFragment *parent = range_parent(f);
@@ -202,7 +211,8 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
         }
         NLSemanticValueView original;
         if (copy->copied_from >= value ||
-            !nl_guard_scalar_value(world, copy->copied_from, type, &original) ||
+            !carried_value(world, copy->copied_from, type, &original) ||
+            original.variant != current.variant ||
             original.scalar_known != current.scalar_known ||
             original.scalar_value != current.scalar_value)
             return 0;
@@ -369,7 +379,8 @@ static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
         const NLCheckedNodeView *test = nl_checked_node_view(*owner, i);
         if ((nl_checked_usize_comparison_kind(test->kind) ||
              test->kind == NL_CHECKED_INTEGER_BINARY ||
-             (test->kind == NL_CHECKED_IF && test->normal_arms == 2)) &&
+             ((test->kind == NL_CHECKED_IF || test->kind == NL_CHECKED_MATCH) &&
+              test->normal_arms > 1)) &&
             test->result_count == 1 && test->results[0].value == value)
             return i;
     }
@@ -635,63 +646,138 @@ static GuardAnswer normal_facts(const NLCheckedFragment *,
                                 const NLSemanticContext *, NLCheckedNodeId,
                                 const GuardQuery *, size_t depth);
 
-/* A literal tail fixes the Bool of its arm. */
-static bool literal_bool(const NLCheckedFragment *f,
+/* One arm of a choice between Copy results, and how it is entered. */
+static const NLCheckedFragment *choice_arm(const NLCheckedFragment *owner,
+                                           NLCheckedNodeId site, size_t index,
+                                           const NLCheckedNodeView **root,
+                                           size_t *entry)
+{
+    const NLCheckedNodeView *const choice = nl_checked_node_view(owner, site);
+    const bool match = choice->kind == NL_CHECKED_MATCH;
+    const NLCheckedFragment *const arm =
+        match ? nl_checked_match_arm(owner, site, index)
+              : nl_checked_if_arm(owner, site, index);
+    *root = arm ? nl_checked_node_view(arm, arm->root) : NULL;
+    if (!*root ||
+        (*root)->kind != (match ? NL_CHECKED_MATCH_ARM : NL_CHECKED_IF_ARM) ||
+        (match && (arm->result_match_parent != owner ||
+                   arm->result_match_node != site)))
+        return NULL;
+    *entry = match ? (*root)->variant : index;
+    return arm;
+}
+
+static GuardAnswer variant_answers(const NLCheckedFragment *,
+                                   const NLSemanticContext *, NLCheckedNodeId,
+                                   size_t variant, const GuardQuery *,
+                                   size_t depth);
+
+/* How this arm was entered. */
+static GuardAnswer entry_answers(const NLCheckedFragment *owner,
+                                 const NLSemanticContext *world,
+                                 NLCheckedNodeId site, size_t entry,
+                                 const GuardQuery *query, size_t depth)
+{
+    const NLCheckedNodeView *const choice = nl_checked_node_view(owner, site);
+    return choice->kind != NL_CHECKED_MATCH
+               ? comparison_answers(owner, world, site, entry, query)
+           : choice->initializer < site
+               ? variant_answers(owner, world, choice->initializer, entry,
+                                 query, depth)
+               : no_fact;
+}
+
+/* A literal or a constructor in the tail fixes the result of its arm. */
+static bool fixed_result(const NLCheckedFragment *f,
                          const NLSemanticContext *world, NLCheckedNodeId id,
-                         bool *truth)
+                         size_t *result)
 {
     const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
-    const NLTypeId type = nl_semantic_core_type(world, NL_TYPE_BOOL);
+    if (!n || n->result_count != 1)
+        return false;
     const NLValueId value =
-        n && n->type == type && n->result_count == 1
-            ? copy_origin(&f, world, n->results[0].value, type)
-            : 0;
-    for (size_t i = 0; value && i < f->count; ++i)
-        if (f->nodes[i].kind == NL_CHECKED_BOOL_LITERAL &&
-            f->nodes[i].result_count == 1 &&
-            f->nodes[i].results[0].value == value &&
-            f->nodes[i].scalar_result.known) {
-            *truth = f->nodes[i].scalar_result.value != 0;
-            return true;
-        }
+        copy_origin(&f, world, n->results[0].value, n->type);
+    for (size_t i = 0; value && i < f->count; ++i) {
+        const NLCheckedNodeView *const from = &f->nodes[i];
+        if (from->result_count != 1 || from->results[0].value != value)
+            continue;
+        if (from->kind == NL_CHECKED_BOOL_LITERAL && from->scalar_result.known)
+            *result = !from->scalar_result.value;
+        else if (from->kind == NL_CHECKED_SUM_CONSTRUCTOR && from->variant)
+            *result = from->variant;
+        else
+            continue;
+        return true;
+    }
     return false;
 }
 
 /* What an evaluated choice says once its result is known. Each arm that can
- * give the result contributes its condition, its own checks and its tail. */
+ * give the result contributes its entry, its own checks and its tail. The
+ * result is the arm of a Bool, or a variant. */
 static GuardAnswer chosen_answers(const NLCheckedFragment *owner,
                                   const NLSemanticContext *world,
-                                  NLCheckedNodeId site, size_t result,
-                                  const GuardQuery *query, bool assertion,
-                                  size_t depth)
+                                  NLCheckedNodeId site, size_t variant,
+                                  size_t truth, const GuardQuery *query,
+                                  bool assertion, size_t depth)
 {
+    const NLCheckedNodeView *const choice = nl_checked_node_view(owner, site);
     GuardAnswer joined = no_fact;
     size_t possible = 0;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedFragment *arm = nl_checked_if_arm(owner, site, i);
-        const NLCheckedNodeView *root =
-            arm ? nl_checked_node_view(arm, arm->root) : NULL;
-        bool truth;
-        if (!root || root->terminates)
+    if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return no_fact;
+    for (size_t i = 0; i < choice->item_count; ++i) {
+        const NLCheckedNodeView *root;
+        size_t entry, result;
+        const NLCheckedFragment *arm =
+            choice_arm(owner, site, i, &root, &entry);
+        if (!arm)
             return no_fact;
-        const bool literal =
-            literal_bool(arm, arm->context, arm->root, &truth);
-        if (literal && truth != (result == 0))
+        const bool fixed = fixed_result(arm, arm->context, arm->root, &result);
+        /* A Return in the arm gives the choice no result at all. */
+        if (root->terminates || (fixed && result != (variant ? variant : truth)))
             continue;
-        GuardAnswer answer = comparison_answers(owner, world, site, i, query);
+        GuardAnswer answer =
+            entry_answers(owner, world, site, entry, query, depth + 1);
         if (!answered(query, answer))
             answer = meet_facts(query, answer,
                                 normal_facts(arm, arm->context,
                                              root->initializer, query,
                                              depth + 1));
-        if (!literal && !answered(query, answer))
-            answer = meet_facts(query, answer,
-                                predicate_answers(arm, arm->context, arm->root,
-                                                  result, query, assertion,
-                                                  depth + 1));
+        if (!fixed && !answered(query, answer))
+            answer = meet_facts(
+                query, answer,
+                variant ? variant_answers(arm, arm->context, arm->root, variant,
+                                          query, depth + 1)
+                        : predicate_answers(arm, arm->context, arm->root, truth,
+                                            query, assertion, depth + 1));
         joined = possible++ ? join_facts(query, joined, answer) : answer;
     }
     return joined;
+}
+
+/* A sum keeps no predicate of its own. The choice that built it does. */
+static GuardAnswer variant_answers(const NLCheckedFragment *owner,
+                                   const NLSemanticContext *world,
+                                   NLCheckedNodeId id, size_t variant,
+                                   const GuardQuery *query, size_t depth)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(owner, id);
+    if (!n || n->result_count != 1 || query->question == UNENTERED ||
+        !nl_ordinary_copy_sum_type(world, n->type))
+        return no_fact;
+    const NLValueId value =
+        copy_origin(&owner, world, n->results[0].value, n->type);
+    for (NLCheckedNodeId i = 1; value && i <= owner->count; ++i) {
+        const NLCheckedNodeView *const choice = nl_checked_node_view(owner, i);
+        if ((choice->kind == NL_CHECKED_IF ||
+             choice->kind == NL_CHECKED_MATCH) &&
+            choice->normal_arms > 1 && choice->result_count == 1 &&
+            choice->results[0].value == value)
+            return chosen_answers(owner, world, i, variant, 0, query, false,
+                                  depth);
+    }
+    return no_fact;
 }
 
 static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
@@ -705,13 +791,16 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
     const bool assertion = key.assertion;
     /* Two reads of one field version observe the same integer. */
     const bool versions = assertion || !query->copies_only;
+    if (test->kind == NL_CHECKED_MATCH)
+        return chosen_answers(owner, world, comparison, 0, arm, query,
+                              assertion, depth);
     if (test->kind == NL_CHECKED_IF) {
         NLCheckedNodeId right;
         size_t decisive;
         const NLCheckedFragment *evaluated =
             nl_logical_right_arm(owner, comparison, &decisive, &right);
         if (!evaluated)
-            return chosen_answers(owner, world, comparison, arm, query,
+            return chosen_answers(owner, world, comparison, 0, arm, query,
                                   assertion, depth);
         /* On the non-decisive result, the left and right terms both had
          * that truth value. On the decisive result, both ways of reaching it
@@ -1028,7 +1117,8 @@ static GuardAnswer normal_facts(const NLCheckedFragment *f,
                                 size_t depth)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, site);
-    if (node && node->kind == NL_CHECKED_IF)
+    if (node &&
+        (node->kind == NL_CHECKED_IF || node->kind == NL_CHECKED_MATCH))
         return guard_answers(f, world, site, NL_INTEGER_GUARD_JOIN, query,
                              depth);
     if (node &&
@@ -1054,17 +1144,16 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
                                         const GuardQuery *query, size_t depth)
 {
     const NLCheckedNodeView *choice = nl_checked_node_view(f, site);
-    if (!choice || !choice->normal_arms || choice->normal_arms > 2 ||
-        choice->terminates)
+    if (!choice || !choice->normal_arms || choice->terminates)
         return no_fact;
     bool has_arm_fact = false;
     size_t normal = 0;
     GuardAnswer joined = no_fact;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedFragment *arm = nl_checked_if_arm(f, site, i);
-        const NLCheckedNodeView *root =
-            arm ? nl_checked_node_view(arm, arm->root) : NULL;
-        if (!root || root->kind != NL_CHECKED_IF_ARM)
+    for (size_t i = 0; i < choice->item_count; ++i) {
+        const NLCheckedNodeView *root;
+        size_t entry;
+        const NLCheckedFragment *arm = choice_arm(f, site, i, &root, &entry);
+        if (!arm)
             return no_fact;
         if (root->terminates) {
             const NLControlTarget *target = enclosing_return_target(f);
@@ -1077,7 +1166,8 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
         has_arm_fact |= answer.proved;
         if (!answered(query, answer))
             answer = meet_facts(query, answer,
-                                comparison_answers(f, world, site, i, query));
+                                entry_answers(f, world, site, entry, query,
+                                              depth + 1));
         if (query->question == LINEAR_FACTS && query->joined_site == site &&
             query->fragment == f)
             answer = linear_answer(
@@ -1090,7 +1180,7 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
     /* A sole normal arm can carry its condition once the other arm's
      * Return is verified. Two normal arms need a fact from an arm body. */
     if (normal != choice->normal_arms ||
-        (query->question == FIND_COMPARISON && normal == 2 && !has_arm_fact))
+        (query->question == FIND_COMPARISON && normal > 1 && !has_arm_fact))
         return no_fact;
     return joined;
 }
@@ -1103,9 +1193,11 @@ static GuardAnswer guard_answers(const NLCheckedFragment *owner,
     const NLCheckedNodeView *n = nl_checked_node_view(owner, site);
     if (!n || depth >= NL_SEMANTIC_MAX_DEPTH)
         return no_fact;
-    if (n->kind == NL_CHECKED_IF && arm == NL_INTEGER_GUARD_JOIN)
-        return joined_guard_answers(owner, world, site, query, depth);
-    if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_ASSERT)
+    if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH)
+        return arm == NL_INTEGER_GUARD_JOIN
+                   ? joined_guard_answers(owner, world, site, query, depth)
+                   : entry_answers(owner, world, site, arm, query, depth);
+    if (n->kind == NL_CHECKED_ASSERT)
         return comparison_answers(owner, world, site, arm, query);
     if (n->kind != NL_CHECKED_BLOCK || n->terminates || arm)
         return no_fact;
@@ -1264,6 +1356,12 @@ static bool other_arm_returns(const NLCheckedFragment *f, NLCheckedNodeId site,
            nl_control_exits_only_return(other->exits, body->function_target);
 }
 
+static size_t entered_variant(const NLCheckedFragment *arm)
+{
+    const NLCheckedNodeView *const root = nl_checked_node_view(arm, arm->root);
+    return root && root->kind == NL_CHECKED_MATCH_ARM ? root->variant : 0;
+}
+
 bool nl_integer_guard_dominates(const NLIntegerGuard *g,
                                 const NLCheckedFragment *f,
                                 NLCheckedNodeId site,
@@ -1273,19 +1371,24 @@ bool nl_integer_guard_dominates(const NLIntegerGuard *g,
     if (!choice || g->arm > NL_INTEGER_GUARD_JOIN)
         return false;
     const NLCheckedNodeView *use = nl_checked_node_view(f, site);
-    size_t index = 2;
+    size_t index = NL_INTEGER_GUARD_JOIN;
+    const NLCheckedFragment *arm = NULL;
     for (size_t depth = 0; f != g->owner; ++depth) {
         if (depth >= NL_SEMANTIC_MAX_DEPTH || f == body)
             return false;
+        arm = f;
         f = nl_integer_guard_parent(f, &site, &index);
         if (!f)
             return false;
     }
     if (g->continuation_block)
-        return (choice->kind != NL_CHECKED_IF ||
+        return ((choice->kind != NL_CHECKED_IF &&
+                 choice->kind != NL_CHECKED_MATCH) ||
                 g->arm == NL_INTEGER_GUARD_JOIN ||
                 other_arm_returns(f, g->site, g->arm, body)) &&
                later_item(f, g->continuation_block, g->site, site);
+    if (choice->kind == NL_CHECKED_MATCH)
+        return arm && site == g->site && entered_variant(arm) == g->arm;
     if (choice->kind != NL_CHECKED_IF)
         return false;
     if (site == g->site && index == g->arm)
@@ -1311,12 +1414,16 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
      * the branch input values. Qualify their origins by fragment. */
     const NLSemanticContext *world = edge->context;
     size_t arm = NL_INTEGER_GUARD_JOIN;
+    const NLCheckedFragment *entered = NULL;
     GuardAnswer answer = no_fact;
     for (size_t depth = 0; edge && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
         const NLCheckedNodeView *use = nl_checked_node_view(edge, site);
         if (!use)
             return no_fact;
-        if (arm < 2 && use->kind == NL_CHECKED_IF) {
+        if (entered && use->kind == NL_CHECKED_MATCH)
+            arm = entered_variant(entered);
+        if ((arm < 2 && use->kind == NL_CHECKED_IF) ||
+            (entered && arm && use->kind == NL_CHECKED_MATCH)) {
             answer = meet_facts(
                 query, answer, guard_answers(edge, world, site, arm, query, 0));
             if (answered(query, answer))
@@ -1338,7 +1445,8 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
                     nl_checked_node_view(edge, init);
                 if (expression && later_item(edge, b, init, site)) {
                     GuardAnswer found;
-                    if (expression->kind == NL_CHECKED_IF) {
+                    if (expression->kind == NL_CHECKED_IF ||
+                        expression->kind == NL_CHECKED_MATCH) {
                         found = guard_answers(edge, edge->context, init,
                                               NL_INTEGER_GUARD_JOIN, query, 0);
                         if (!found.proved)
@@ -1358,6 +1466,7 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
         }
         if (edge == body)
             break;
+        entered = edge;
         edge = nl_integer_guard_parent(edge, &site, &arm);
     }
     return answer;
@@ -2257,7 +2366,8 @@ static NLCheckedNodeId linear_producer(const NLCheckedFragment *f,
             n->kind == NL_CHECKED_USIZE_MULTIPLICATION ||
             n->kind == NL_CHECKED_USIZE_DIVISION ||
             n->kind == NL_CHECKED_USIZE_REMAINDER ||
-            (n->kind == NL_CHECKED_IF && n->normal_arms == 2))
+            ((n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) &&
+             n->normal_arms > 1))
             return id;
     }
     return 0;
@@ -2432,7 +2542,7 @@ static void linear_definition(NLIntegerLinear *l, size_t index)
     if (!n)
         return;
     const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
-    if (n->kind == NL_CHECKED_IF) {
+    if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) {
         PredicateMemo memo = {0};
         const GuardQuery query = {.fragment = atom.owner,
                                   .question = LINEAR_FACTS,
