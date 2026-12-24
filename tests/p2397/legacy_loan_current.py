@@ -17,6 +17,20 @@ CHANGES = {
          "'read_authority':('P3-TYPE-MISMATCH','registration')"),
         ("'wrong_field_type':('NODE-LINK-FIELD-PROFILE','registration')",
          "'wrong_field_type':('P3-TYPE-MISMATCH','registration')"),
+        # Both sources are native now (#2476). The nodes are in source order; -1 is None.
+        ("assert rejected.returncode==4 and not rejected.stdout and case['expected_diagnostic'] in rejected.stderr,rejected",
+         "assert rejected.returncode==0 and not rejected.stderr,rejected\n"
+         "        final={'four_roots':'0: -1 22\\n1: 2 11\\n2: 1 33\\n3: -1 44\\n',"
+         "'third_write':'0: -1 22\\n1: -1 11\\n2: 1 33\\n'}[name]\n"
+         "        sys.path.insert(0,str(folder.parent/'p2476'))\n"
+         "        from run import observed as nodes_at_end\n"
+         "        with tempfile.TemporaryDirectory(prefix='p572-native-') as tmp:\n"
+         "            c=Path(tmp)/'a.c';exe=Path(tmp)/'a'\n"
+         "            c.write_text(nodes_at_end(rejected.stdout,['next','payload'],['next'],final.count(':')))\n"
+         "            for opt in ['-O0','-O2']:\n"
+         "                built=run([cc,'-std=c17','-Wall','-Wextra','-Wpedantic','-Werror',opt,*flags,str(c),'-o',str(exe)])\n"
+         "                assert built.returncode==0,built.stderr\n"
+         "                ran=run([str(exe)]);assert ran.returncode==0 and not ran.stderr and ran.stdout==final,(name,opt,ran)"),
     ),
     "p628": (
         ("else ('unsupported', 'LOCAL-LOAN-PROFILE')",

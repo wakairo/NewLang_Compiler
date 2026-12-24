@@ -408,6 +408,15 @@ static bool copy_grant_pointer(const NLCheckedFragment *f,
            !root.implicit_local && !root.parent_aggregate && !root.parent_sum;
 }
 
+/* Links and pointers to explicit roots carry an address value in the generated
+ * C. A pointer to a local integer remains a C pointer. */
+static bool copy_call_address_pointer(const NLCheckedFragment *f,
+                                      const NLCheckedNodeView *node)
+{
+    return nl_link_pointer_type(f->context, node->type) ||
+           copy_grant_pointer(f, node);
+}
+
 static bool copy_call_layout(const NLSemanticContext *c, NLTypeId type,
                              NLNominalLayout *layout)
 {
@@ -800,8 +809,9 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
                                       node->results[0].value, 0);
     if (nl_link_pointer_type(c, node->type))
         return plan->world_sealed && decl->view.value == original &&
-               node->copied_from == original &&
                copy_call_package(c, node->type, original, 0, &before) &&
+               /* CHECK records the source of a copy of several targets. */
+               node->copied_from == (before.reference_count ? original : 0) &&
                copy_call_same_package(c, original, node->results[0].value, 0);
     if (c->types[node->type - 1].view.kind == NL_TYPE_SPAN) {
         if (!plan->world_sealed || decl->view.value != original ||
@@ -2539,9 +2549,9 @@ static bool copy_call_read(CopyCallPlan *plan, CopyCallFrame *frame,
            copy_call_scalar_value(f, node, &result);
 }
 
-static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
-                                       const CopyCallFrame *frame,
-                                       const NLCheckedNodeView *node)
+static bool copy_call_pointer_from_ref(CopyCallPlan *plan, CopyCallFrame *frame,
+                                       const NLCheckedNodeView *node,
+                                       size_t depth)
 {
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *ref =
@@ -2550,19 +2560,33 @@ static bool copy_call_pointer_from_ref(const CopyCallPlan *plan,
     NLSemanticValueView capability, pointer;
     if (node->argument_count != 1 || !ref || ref->next_argument ||
         !node->has_reference_result ||
-        !predicate_name(f, node->name, "ptr_from_ref") ||
-        !nl_ordinary_integer_pointer_type(f->context, node->type, &type) ||
-        !nl_c17_scalar_ref(f->context, ref->type, type.target,
-                           NL_ACCESS_READ) ||
-        !copy_call_reference(plan, frame, ref, &capability) ||
-        !copy_call_root_loan(frame, &capability.reference) ||
-        !copy_call_pointer(f->context, node->type, node->results[0].value,
-                           &pointer))
+        !predicate_name(f, node->name, "ptr_from_ref"))
         return false;
+    if (copy_call_address_pointer(f, node)) {
+        /* The address of a scoped referent keeps its original identity. Only
+         * the scope and the occurrence of the loan end with the reference. */
+        if (!plan->world_sealed ||
+            !copy_call_ref_type(f->context, ref->type, &type) ||
+            type.target != f->context->types[node->type - 1].view.target ||
+            !copy_call_scoped_value(frame, ref, &capability) ||
+            !copy_grant_package(f->context, node, &pointer) ||
+            !copy_call_expression(plan, frame, node->first_argument, depth + 1))
+            return false;
+    } else if (!nl_ordinary_integer_pointer_type(f->context, node->type,
+                                                 &type) ||
+               !nl_c17_scalar_ref(f->context, ref->type, type.target,
+                                  NL_ACCESS_READ) ||
+               !copy_call_reference(plan, frame, ref, &capability) ||
+               !copy_call_root_loan(frame, &capability.reference) ||
+               !copy_call_pointer(f->context, node->type,
+                                  node->results[0].value, &pointer)) {
+        return false;
+    }
     NLSemanticValueView expected = {.type = node->type,
                                     .reference = capability.reference,
                                     .dependencies = capability.dependencies};
     expected.reference.scope = 0;
+    expected.reference.occurrence_dependency = 0;
     NLSemanticValueView recorded = pointer;
     recorded.reference = node->reference_result;
     return nl_node_value_same(pointer, recorded) &&
@@ -3116,7 +3140,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
             return copy_call_grant_loan(plan, frame, node, depth);
         return copy_call_loan(plan, frame, node, depth);
     case NL_CHECKED_PTR_FROM_REF:
-        return copy_call_pointer_from_ref(plan, frame, node);
+        return copy_call_pointer_from_ref(plan, frame, node, depth);
     case NL_CHECKED_LINK_READ:
         return copy_call_read(plan, frame, node, depth);
     case NL_CHECKED_REPLACE:
@@ -3275,7 +3299,9 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     if (node->kind == NL_CHECKED_LINK_READ)
         return fprintf(stream, "nl_read_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_PTR_FROM_REF)
-        return copy_call_emit_value(stream, f, node->first_argument, depth);
+        return (!copy_call_address_pointer(f, node) ||
+                fputs("(uintptr_t)", stream) >= 0) &&
+               copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_INTEGER_BINARY ||
         nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
@@ -4367,6 +4393,9 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                (node->type != plan->unit ||
                 (v0_indent(stream, depth) &&
                  fprintf(stream, "(void)nl_read_%zu;\n", id) >= 0));
+    if (kind == NL_CHECKED_PTR_FROM_REF)
+        return copy_call_emit_expression(stream, f, node->first_argument, depth,
+                                         plan);
     if (kind == NL_CHECKED_REPLACE || kind == NL_CHECKED_STORE)
         return copy_call_emit_change(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_IF)

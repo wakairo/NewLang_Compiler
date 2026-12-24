@@ -195,7 +195,8 @@ static inline NLCheckStatus nl_control_profile_tree(
                 !node->reference_result.writable &&
                 nl_ordinary_integer_pointer_type(world, node->type, &type))
                 profile->integer_pointer = true;
-            else
+            else if (!node->has_reference_result ||
+                     !nl_link_pointer_type(world, node->type))
                 profile->retained_loan = true;
         }
         profile->retained_loan |= node->kind == NL_CHECKED_SWAP;
