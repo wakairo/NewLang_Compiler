@@ -79,6 +79,7 @@ TOLD = "let c = loan_read(d) { |s| let r = ref_from_ptr(read, p0, s); read(r@on)
 EITHER = TOLD + f"if (c) {{ {store(0, 'Some(p1)')} unit }} else {{ {store(0, 'None')} unit }};\n"
 LOOP = "loop (i = usize(0)) { if (i < usize(2)) { BODY continue(i + usize(1)); } else { break unit; } };\n"
 SETTER = f"fn set(n: ref<write, Node>, l: {LINK}) -> unit {{ store(n@next, l); unit }}\n"
+NOT = "fn not(on: bool) -> bool { if (on) { false } else { true } }\n"
 FIELD = f"fn clear(l: ref<write, {LINK}>) -> unit {{ store(l, {LINK}::None); unit }}\n"
 
 
@@ -97,6 +98,8 @@ def accepted():
                                 + known(FOLLOW))
     yield "some-on-both", nodes(2, TOLD + f"if (c) {{ {store(0, 'Some(p1)')} unit }} else {{ {store(0, 'Some(p1)')} "
                                 "unit };" + known(FOLLOW, "u16(200)", reached))
+    yield "either-some", nodes(2, EITHER + known(FOLLOW, "u16(200)", reached))
+    yield "either-none", nodes(2, EITHER.replace("if (c)", "if (not(c))") + known(FOLLOW), None, NOT)
     yield "none-in-loop", nodes(1, LOOP.replace("BODY", known(FOLLOW)))
     yield "none-chain", nodes(1, READ + "match l { None => { unit }, Some(q) => { loan_read(d) { |s| "
                               "let r = ref_from_ptr(write, q, s); match read(r@next) { None => { unit }, Some(z) => { "
@@ -123,8 +126,7 @@ def rejected():
                                f"store(r@next, {LINK}::Some(p1)) }}; unit }}, }};\nEND" + follow), stale
     yield "some-by-call", nodes(2, "loan_read(d) { |s| let r = ref_from_ptr(write, p0, s); "
                                 f"set(r, {LINK}::Some(p1)) }};\nEND" + follow, [0], SETTER), stale
-    yield "either", nodes(2, EITHER + follow), unknown
-    yield "either-ended", dead(EITHER + "END" + follow), unknown
+    yield "either-ended", dead(EITHER + "END" + follow), stale
     # Only the first iteration has the None of the entry.
     yield "loop-field", dead("END" + LOOP.replace("BODY", follow + store(0, "Some(p1)"))), unknown
     yield "loop-value", dead(f"END loop (i = usize(0), l = {LINK}::None) {{ if (i < usize(2)) {{ match l {{ "
