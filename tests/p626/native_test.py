@@ -8,6 +8,12 @@ import runpy
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'p2476'))
+from local_trace import follows  # noqa: E402
+
+# The README Node: peer, the pointer to it, item with that link, and item@next (tests/fixtures/node_initial_some.nl).
+NODE_TRACE = ['node0: 0=-,29', '0: 0=-,29', 'node1: 0=-,29 1=0,61', '0: 0=-,29 1=0,61', 'end: 0=-,29 1=0,61']
+
 
 def validate_gates(run, require, if_gate, less_gate, source):
     gates = {}
@@ -133,7 +139,6 @@ def main():
                                   if_public=evidence, bindings=bindings, native=statuses, synthetic_native=synthetic,
                                   gates=gates, sanitizer=sanitizer)))
         current_if = runpy.run_path(str(root.parent / "p2177" / "if_coverage.py"))["observe"]
-        baseline = json.loads((root / 'evidence/baseline.json').read_text())
         for name, digest in frozen['controls'].items():
             source = root.parent.parent / name
             require(hashlib.sha256(source.read_bytes()).hexdigest() == digest, 'control source changed')
@@ -142,10 +147,9 @@ def main():
                 continue
             check, emitted = run([compiler, '--check', str(source)]), run([compiler, str(source)])
             require(check.returncode == emitted.returncode == 0 and not check.stdout and not check.stderr and
-                    not emitted.stderr and hashlib.sha256(emitted.stdout.encode()).hexdigest() == baseline[name]['c17']['stdout_sha256'],
-                    'equality IF / README Node CLI control changed')
-            native = execute(folder, cc, source.stem, emitted.stdout, 0, sanitizer)
-            print(json.dumps(dict(control=name, check=0, c17=0, native=native)))
+                    not emitted.stderr, 'README Node CLI control changed')
+            follows(emitted, cc, sanitizer, NODE_TRACE)
+            print(json.dumps(dict(control=name, check=0, c17=0, trace=NODE_TRACE)))
     print('P626 finite ordinary CLI less-than Copy condition -> pure u8 IF; no new public authority or general IF effect')
 
 

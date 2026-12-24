@@ -3105,7 +3105,7 @@ include(tests/p1455/CMakeLists.txt)
     foreach(group definition evidence precision faults)
         add_test(NAME typed_owner_${group}.unit COMMAND typed_owner_test ${group} ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl)
     endforeach()
-    add_test(NAME typed_owner_source.integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/typed_owner_test.py $<TARGET_FILE:newlangc> ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl $<TARGET_FILE:typed_owner_test>)
+    add_test(NAME typed_owner_source.integration COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/typed_owner_test.py $<TARGET_FILE:newlangc> ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/live_tail_handoff.nl $<TARGET_FILE:typed_owner_test> ${CMAKE_C_COMPILER} ${NEWLANG_SANITIZER})
 
     add_executable(two_heap_checked_probe tests/integration/two_heap_checked_probe.c)
     target_link_libraries(two_heap_checked_probe PRIVATE newlang_semantic newlang_parser)
@@ -3160,7 +3160,8 @@ include(tests/p1455/CMakeLists.txt)
     endforeach()
     add_test(NAME five_root_source.integration
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/five_root_source_test.py"
-        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:captured_closure_test>")
+        "${NEWLANG_BEFORE_GCC_GUARD}" "$<TARGET_FILE:captured_closure_test>"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(five_checked_probe tests/integration/five_checked_probe.c)
     target_link_libraries(five_checked_probe PRIVATE newlang_semantic newlang_parser)
     add_executable(five_backend_test tests/unit/five_backend_test.c)

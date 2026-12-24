@@ -45,15 +45,11 @@ actual source → production registration/checker → separately owned fragments
 `two_heap_checked_probe.c` はemitterを呼ばず、owned artifactのinitialize/scalar、selected operands、
 root/domain/scope、field identityを抽出する。integrationはそれとgenerated Cのoperand flowを比較する。
 
-`two_heap_observer.h` は別のP-owned read-only oracle。generated Cとは別ファイルで管理し、
-heapの初期化・link変更・repair・freeを行わない。自身の有限bookkeepingだけを更新する。
-H bytesはlive中だけ読む。EndRoot後のraw/release/free/finishは記録済みinteger identity/orderだけを読む。
-NDEBUGでもVERIFYが有効。general tail payload read sourceは追加せず、observerがlive H_tの
-payload/linkをread-onlyに読むことはruntime observationとして明示的に区別する。
-
-`two_heap_platform.c` は指定first/second callへのNULL注入だけを行い、その他はreal malloc/freeへ
-そのまま委譲する。allocation size/回数を記録するが、principal authorityやNodeを作らない。
-observer自体にallocation pathは無い。shimのreal allocation failureはNoneを返し、cleanupしない。
+`tests/p2476/heap_trace.c` が、生成されたprogramの全メモリの読み書き・確保・解放を受け取る。
+生成Cの名前・hook・書き方には依存しない（#2476）。期待する手順は、試験がsourceから手で書く。
+解放したmemoryは返さずに保持するので、解放後の読み書きと二重解放も記録に残る。
+copyしたpointerは、それを通してpayloadを読むsourceの版で確かめる。
+`two_heap_platform.c` は、ほかの試験がNULL注入に使う。
 
 | 同じ生成programのnative outcome | Observer evidence |
 |---|---|
@@ -61,19 +57,19 @@ observer自体にallocation pathは無い。shimのreal allocation failureはNon
 | second NULL | headのみinitialize、source cleanup、1 matching free |
 | both success | 異なる二個のreal malloc regionが同時live、head.link None→Some(actual tail)→None、Option Copy/Some(q)/D_t ref、tail/headの2 matching frees |
 
-観測はexit 0 aloneではなく、actual malloc identities、head自身のfield address/tag/ptr、
-selected q、checked D_h/D_t/root/incarnation/scope、old-values、両payload保存、EndRoot/free順をassertする。
-observerなしの同生成CもNDEBUGで同じ三経路を実行する。
+観測はexit 0 aloneではなく、実際のnode、headのfieldと変化の順、両payloadの保存、free順を比べる。
+checked D_h/D_t/root/incarnation/scopeは、probeの出力をsourceの手順と比べて確かめる。
+記録を付けない同生成CもNDEBUGで同じ三経路を実行する。
 
 ## Destructive / failure evidence
 
-- 7 actual-source native variants: verbatim、renamed H/link/payload、changed u8 values、
-  selected head ptr/stability+root alias、owner transfer alias、selected tail ptr/stability alias、inner arm order。
-  各variantはobserverあり/なし × success/first NULL/second NULL、計42 positive native runs。
-- 17 generated-C mutations: wrong head/tail ptr、lexical proxy、wrong field、forced tag/copied ptr、
-  missed write/unlink、cross free/swapped release/double free/free early、second-NULL head leak、
-  hidden cleanup、wrong domain/range identity、wrong q reloan。
-  全てhost Cとしてcompileしてobserverで検出する。単なるcompiler errorを検出証拠にしない。
+- 8 actual-source native variants: verbatim、renamed H/link/payload、changed u8 values、
+  selected head ptr/stability+root alias、owner transfer alias、selected tail ptr/stability alias、inner arm order、
+  copyしたpointerでpayloadを読む版。各variantは記録あり/なし × success/first NULL/second NULL。
+- 17 generated-C mutations: wrong head/tail ptr、unrelated node、wrong field、forced tag/copied ptr、
+  wrong payload、missed write/unlink、cross/interior free、swapped release/double free/free early、
+  second-NULL head leak、hidden cleanup、wrong q reloan。
+  全てhost Cとしてcompileして記録の差で検出する。単なるcompiler errorを検出証拠にしない。
   arbitrary third regionやtraversal/general allocatorのcorruption coverageとは主張しない。
 - `two_heap_backend.unit`: 既存heap-link 32 metadata attacks + selected operand substitution、
   malloc OOM/clean retryをfull two-H artifactへ適用。

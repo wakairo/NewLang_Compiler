@@ -8,6 +8,12 @@ import runpy
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'p2476'))
+from local_trace import follows  # noqa: E402
+
+# The README Node: peer, the pointer to it, item with that link, and item@next (tests/fixtures/node_initial_some.nl).
+NODE_TRACE = ['node0: 0=-,29', '0: 0=-,29', 'node1: 0=-,29 1=0,61', '0: 0=-,29 1=0,61', 'end: 0=-,29 1=0,61']
+
 
 def main():
     compiler, probe, identity_gate, comparison_gate, rollback_gate, cc, directory, sanitizer = sys.argv[1:]
@@ -121,7 +127,6 @@ def main():
                 gates[tag] = fault.stdout.strip()
             print(json.dumps(dict(source=name, check=0, c17=0, source_sha256=oracle['sha256'], c17_sha256=hashlib.sha256(text.encode()).hexdigest(),
                                   comparison=comparison, owned=e, native=native, synthetic_native=synthetic, gates=gates, sanitizer=sanitizer)))
-        baseline = json.loads((root / 'evidence/baseline.json').read_text())
         for name, digest in manifest['controls'].items():
             source = root.parent.parent / name
             require(hashlib.sha256(source.read_bytes()).hexdigest() == digest, 'old source control changed')
@@ -132,9 +137,10 @@ def main():
                 assert current("p626", source, folder, compiler, cc, sanitizer)
                 continue
             check, emitted = run([compiler, '--check', str(source)]), run([compiler, str(source)])
-            require(check.returncode == emitted.returncode == 0 and not check.stdout and not check.stderr and not emitted.stderr and
-                    hashlib.sha256(emitted.stdout.encode()).hexdigest() == baseline[name]['c17']['stdout_sha256'], 'old C17 control changed')
-            print(json.dumps(dict(control=name, check=0, c17=0, native=execute(folder, cc, source.stem, emitted.stdout, 0, sanitizer))))
+            require(check.returncode == emitted.returncode == 0 and not check.stdout and not check.stderr and not emitted.stderr,
+                    'old C17 control changed')
+            follows(emitted, cc, sanitizer, NODE_TRACE)
+            print(json.dumps(dict(control=name, check=0, c17=0, trace=NODE_TRACE)))
     print('P628 actual original Pair write after source-issued less-than Copy IF; no new authority/public validator')
 
 

@@ -5,7 +5,7 @@ import tempfile
 from checked_c_v0_test import negative, run
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2476"))
-from final_state import ends_with  # noqa: E402
+from local_trace import ends_with  # noqa: E402
 
 
 def unsupported(root: Path, compiler: str, name: str, text: str) -> None:
@@ -58,16 +58,16 @@ def main() -> None:
         native("three_roots", declaration +
                "fn main()->unit{" + prefix +
                "let third=Node{next:Option<ptr<Node>>::None,payload:u8(3)};unit}",
-               "0: -1 2\n1: -1 1\n2: -1 3\n")
+               "0=-,2 1=-,1 2=-,3")
         native("whole_node_copy", declaration +
                "fn main()->unit{" + prefix + "let copy=head;unit}",
-               "0: -1 2\n1: -1 1\n2: -1 1\n")
+               "0=-,2 1=-,1 2=-,1")
         native("nonempty_loan_body", declaration +
                "fn main()->unit{" + prefix +
                "loan_write(head@next){|w|unit;replace(w,Option<ptr<Node>>::None)};unit}",
-               "0: -1 2\n1: -1 1\n")
+               "0=-,2 1=-,1")
         for name, operation in (("payload", "head@payload;"), ("root_write", "loan_write(head){|w|unit};")):
-            native(name, declaration + "fn main()->unit{" + prefix + operation + "unit}", "0: -1 2\n1: -1 1\n")
+            native(name, declaration + "fn main()->unit{" + prefix + operation + "unit}", "0=-,2 1=-,1")
         controls = [
             ("unknown", "head@absent;", "FIELD-UNKNOWN-FIELD"),
             ("ptr_base", "p@next;", "FIELD-PROFILE"),

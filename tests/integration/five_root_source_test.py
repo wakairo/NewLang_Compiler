@@ -1,4 +1,4 @@
-"""#237 public source regressions; native evidence has a separate test."""
+"""#237 public source regressions, and what each accepted program does to its nodes (#2476)."""
 import hashlib
 import json
 import pathlib
@@ -6,7 +6,14 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "p2476"))
+from five_roots import LINKS, ORDER  # noqa: E402
+from heap_trace import check as check_steps  # noqa: E402
+
+VALUES = [1, 2, 3, 4, 5]
+
 compiler, evidence = map(lambda p: str(pathlib.Path(p).resolve()), sys.argv[1:3])
+cc, sanitizer = sys.argv[3:]
 repo = pathlib.Path(__file__).resolve().parents[2]
 canonical = (pathlib.Path(__file__).with_name("spec_snapshots") / "five_root_positive.nl").read_text(encoding="utf-8")
 source = "".join(line for line in canonical.splitlines(keepends=True) if not line.lstrip().startswith("//"))
@@ -78,6 +85,11 @@ for site in range(2, 6):
         assert wrong != segment
         cases.append((f"none-{site}-wrong-cleanup", source[:opening] + wrong + source[end:], 3, "P4-ALLOCATION-MISMATCH", "semantic-reject"))
 
+# The accepted sources whose links differ from the canonical ones.
+STEPS = {
+    "same-address-reset": LINKS.replace("2.0=3", "2.1=4"),  # A.prev names C again
+    "library-tail-policy": LINKS.replace("2.1=4", "2.1=3"),  # A.prev names B
+}
 observations = []
 with tempfile.TemporaryDirectory(prefix="five-root-source-") as directory:
     root = pathlib.Path(directory)
@@ -89,11 +101,14 @@ with tempfile.TemporaryDirectory(prefix="five-root-source-") as directory:
         b = subprocess.run([compiler, filename], cwd=root, capture_output=True)
         assert (a.returncode, a.stdout, a.stderr) == (b.returncode, b.stdout, b.stderr), name
         if status == 0:
-            retained = a.stdout.startswith(b"/* Draft17.30 bounded five-root C17;")
-            assert a.returncode == 0 and retained != (classification == "ordinary-route") and not a.stderr, (name, a.returncode, a.stderr)
+            assert a.returncode == 0 and not a.stderr, (name, a.returncode, a.stderr)
         else:
             assert a.returncode == status and code.encode() in a.stderr and not a.stdout, (name, a.returncode, a.stderr)
         assert set(root.iterdir()) == before, (name, "unexpected file publication")
+        if status == 0:
+            with tempfile.TemporaryDirectory(prefix="five-root-native-") as native:
+                check_steps(cc, sanitizer, pathlib.Path(native), name, a.stdout.decode(), VALUES,
+                            STEPS.get(name, LINKS), ORDER, links=3)
         if classification == "source-accepted":
             checked = subprocess.run([evidence, "full-evidence", filename, "5"], cwd=root, capture_output=True)
             assert checked.returncode == 0 and b"seven actual field facts" in checked.stdout, (name, checked.stderr)
@@ -103,5 +118,5 @@ with tempfile.TemporaryDirectory(prefix="five-root-source-") as directory:
         observations.append({"input": name, "sha256": hashlib.sha256(text.encode()).hexdigest(),
                              "classification": classification, "exit": a.returncode,
                              "stdout_sha256": hashlib.sha256(a.stdout).hexdigest(), "stderr": a.stderr.decode(), "output_files_created": []})
-print(json.dumps({"claim": "full source semantic admission and staged CLI C output; native evidence separate; no cJSON PASS",
+print(json.dumps({"claim": "full source semantic admission and the memory trace of the staged CLI C output; no cJSON PASS",
                   "observations": observations}, indent=2))

@@ -1,10 +1,13 @@
-"""Draft17.27 applicability controls; accepted source may now lower to C."""
+"""Draft17.27 applicability controls, and what each accepted program does to its nodes (#2476)."""
 import pathlib
 import subprocess
 import sys
 import tempfile
 
-compiler, fixture, evidence = sys.argv[1:]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "p2476"))
+from heap_trace import check  # noqa: E402
+
+compiler, fixture, evidence, cc, sanitizer = sys.argv[1:]
 source = pathlib.Path(fixture).read_text()
 call = "receive_and_release_tail(ptr_t, allocation_t, life_t);"
 read = """    loan_read(tail_life) { |stable_t|
@@ -70,9 +73,11 @@ with tempfile.TemporaryDirectory() as directory:
         runs = [subprocess.run([compiler, str(path)], capture_output=True) for _ in range(2)]
         for run in runs:
             assert run.returncode == 0 and not run.stderr, (name, run.returncode, run.stderr)
-            assert b"static void nl_owner_" in run.stdout, (name, "missing receiver C")
         assert runs[0].stdout == runs[1].stdout
         assert runs[0].stderr == runs[1].stderr
+        # Node 1 is the donor's head and node 2 is the tail that the receiver ends, before main ends the head.
+        with tempfile.TemporaryDirectory() as native:
+            check(cc, sanitizer, pathlib.Path(native), name, runs[0].stdout.decode(), [1, 2], "1.0=2 r1.0 1.0=-", (2, 1))
         subprocess.run([evidence, "evidence", str(path)], check=True)
     for name, (text, code) in negatives.items():
         path = root / (name + ".nl")

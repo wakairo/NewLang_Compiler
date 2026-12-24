@@ -11,7 +11,7 @@ add_test(NAME p1387_validator_oom.unit COMMAND p1387_owned validate-oom "${p1387
 add_test(NAME p1387_emitter_oom.unit COMMAND p1387_owned emit-oom "${p1387_sources}/U-proposed-nine.nl")
 add_test(NAME p1387_source.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1387/cli.py" "${NEWLANG_BEFORE_GCC_GUARD}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1387")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1387" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
 add_test(NAME p1387_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1387/native.py" "$<TARGET_FILE:newlangc>"
     "$<TARGET_FILE:five_checked_probe>" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1387"
