@@ -1865,6 +1865,7 @@ tests/p2468/trial.nl	0	-
 tests/p2469/selected_link.nl	0	-
 tests/p2475/choose_pointer.nl	0	-
 tests/p2475/conditional_insert.nl	0	-
+tests/p2476/product_results.nl	0	-
 tests/p2476/two_releases.nl	0	-
 tests/p2479/grants.nl	0	-
 tests/p2479/lease.nl	0	-

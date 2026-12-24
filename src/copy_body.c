@@ -458,15 +458,16 @@ NLCheckStatus nl_copy_body_event(NLCheckedFragment *f, NLCheckedNodeId id,
     NLSymbolId binding = 0;
     NLPlaceId root = 0;
     if (placement) {
-        /* This record receipt describes nominal fields. Fixed Array
-         * placement stays in the ordinary Copy and element checks. */
+        /* This receipt describes the two u8 fields of one record. Every
+         * other placement stays in the ordinary Copy and element checks, as
+         * the reads and changes of such a place do below. */
         if (n->kind != NL_CHECKED_BINDING || !n->symbol ||
-            n->symbol > c->binding_count ||
-            !nl_ordinary_copy_product_type(
-                c, c->bindings[n->symbol - 1].view.type))
+            n->symbol > c->binding_count)
             return NL_CHECK_OK;
         binding = n->symbol;
         root = c->bindings[binding - 1].view.place;
+        if (!copy_record_root(c, root))
+            return NL_CHECK_OK;
         if (!p) {
             p = calloc(1, sizeof(*p));
             if (!p)

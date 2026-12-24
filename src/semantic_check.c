@@ -6361,9 +6361,17 @@ static bool retain_integer_proof(Check *check, NLCheckedNodeId id)
                                    &contradictory))
         return host(check, NL_CHECK_OUT_OF_MEMORY, node->span);
     NLSemanticValueView *const v = &c->values[value - 1];
-    const bool zero = integer_excluded(check, id, *v, type, 0);
-    const bool ones =
-        integer_excluded(check, id, *v, type, nl_integer_mask(type));
+    /* The new range can exclude a pattern by itself. Record that now, so that
+     * a caller that retains the same value again finds nothing to add. The
+     * entry result is already sealed by then. */
+    NLSemanticValueView bounded = *v;
+    bounded.scalar_bounds = (NLScalarBounds){
+        .present = true, .lower = range.lower, .upper = range.upper};
+    const uint64_t mask = nl_integer_mask(type);
+    const bool zero = nl_integer_carried_exclusion(type, bounded, 0) ||
+                      integer_excluded(check, id, *v, type, 0);
+    const bool ones = nl_integer_carried_exclusion(type, bounded, mask) ||
+                      integer_excluded(check, id, *v, type, mask);
     const bool unentered = contradictory && check->caller;
     v->scalar_bounds = (NLScalarBounds){.present = unentered || zero || ones ||
                                                    range.lower != all.lower ||
