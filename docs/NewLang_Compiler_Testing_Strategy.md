@@ -188,6 +188,35 @@ diagnostic category where stable, and deterministic behavior.
 
 Do not freeze exact diagnostic prose unnecessarily during early development.
 
+### 12.1 Measuring a general rule
+
+Progress on a general rule (Development Process §4.1.2) is measured in two ways. Neither
+replaces the other, and neither is a fixed pass percentage.
+
+**Equivalent rewrites.** State what must still hold after a meaning-preserving change, rather
+than listing shapes. Prefer mechanical rewrites of existing positive programs plus differential
+tests. For example, a join that works in `if` works in the equivalent `match`, and a loan body
+that works inline works after extraction into a helper that keeps its lifetime, authority,
+evaluation order, and effects.
+
+- Write down the preconditions of the rewrite.
+- Both sides of a positive pair must reach the expected values, state, and exit. Two rejections
+  are a miss, not a match.
+- Equal generated C text is not a general requirement.
+- Check neighbouring negative programs separately for false acceptance and for the intended
+  diagnostic.
+
+**Independent reach.** An independent author fixes programs and expected results before seeing
+any result. Report how many eligible positive programs reach the expected execution through the
+ordinary CLI, as numerator and denominator.
+
+- Passing CHECK alone is not success.
+- Separate the first stopping layer, programs not run, and programs whose eligibility awaits a
+  ruling.
+- Never mix fixed regressions with new independent programs.
+- Zero false acceptance is not proof of safety. Also report how many negatives reached the
+  intended check, because a program refused earlier says nothing about it.
+
 ## 13. Negative/destructive tests
 
 Compiler correctness depends heavily on rejection.
@@ -287,6 +316,11 @@ module seam        -> integration
 semantic mismatch  -> oracle/semantic
 CLI artifact bug   -> end-to-end
 ```
+
+Tests are assets. Keep reusable tests, rewriters, and regressions for repaired bugs in this
+repository. A published independent program may become a regression, but it no longer counts as
+an unseen independent program. Sealing and publication follow the
+[Evidence policy §7](NewLang_Evidence_Archive_and_Codex_Cloud_Disk_Policy.md#7-ci以外の試験集合の保全).
 
 ## 23. New-module PR expectation
 
