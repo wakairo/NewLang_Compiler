@@ -85,8 +85,8 @@ def main(compiler, host, sanitizer):
             directory.mkdir()
             SUPPORT["reject"](compiler, path, directory, diagnostic)
 
-        positive("joined-write", replace(source, "ref_from_ptr(read, target, stable)",
-                                         "ref_from_ptr(write, target, stable)"))
+        reject("joined-write", replace(source, "ref_from_ptr(read, target, stable)",
+               "ref_from_ptr(write, target, stable)"), "P7-SINGULAR-REF-PRECISION")
         cleanup = """let empty = loan_exclusive_read(shared) { |z| destroy(left, z) };
             deallocate(left_allocation, erase_slot<Record>(empty));"""
         stale = replace(source, cleanup, "")

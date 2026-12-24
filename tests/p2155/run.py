@@ -108,7 +108,7 @@ def main(compiler, owned, host, sanitizer):
                 hosts=(host,), sanitizer=sanitizer)
 
         for name in ("unused-library", "byte-library", "ptr-selected", "ref-selected",
-                     "product-ref", "product-applied-ref", "product-ptr-result"):
+                     "product-ref", "product-applied-ref"):
             path = here / "source" / f"{name}.nl"
             check = invoke(compiler, "--check", path)
             assert check.returncode == 0 and not (check.stdout or check.stderr), check
@@ -122,6 +122,8 @@ def main(compiler, owned, host, sanitizer):
             ("unused-cycle", "PRODUCT-CONTAINMENT-CYCLE"),
             ("authority-member", "PRODUCT-MEMBER-TYPE"),
             ("product-addr", "P8-SIGNATURE-PRECISION"),
+            ("product-ptr-result", "P8-SIGNATURE-PRECISION"),
+            ("product-ptr-return", "P8-SIGNATURE-PRECISION"),
         ):
             folder = root / name
             folder.mkdir()
