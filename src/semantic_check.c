@@ -7169,13 +7169,22 @@ static bool aggregate_fields(Check *check, NLTypeId type,
          f = nl_syntax_next_argument(f)) {
         const NLSyntaxView *v = nl_syntax_node_view(f);
         const NLSourceSpan name =
-            construction ? v->data.binding.name : v->data.name;
+            construction ? v->data.binding.name : v->data.receiver.field;
         size_t index = entry->view.field_count;
+        bool reversed = false;
         for (size_t j = 0; j < entry->view.field_count; ++j) {
             if (equal_name(check, name, entry->field_names[j])) {
                 index = j;
                 break;
             }
+            reversed |=
+                !construction &&
+                equal_name(check, v->data.receiver.name, entry->field_names[j]);
+        }
+        if (index == entry->view.field_count && reversed) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P5-AGGREGATE-FIELD",
+                 "unknown aggregate field; a pattern is written field: name");
+            return false;
         }
         if (index == entry->view.field_count || seen[index]) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P5-AGGREGATE-FIELD",
@@ -7476,8 +7485,9 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
     NLCheckedNodeId result = 0;
     const NLSyntaxNode *r = receivers;
     for (size_t i = 0; i < count; ++i) {
-        spans[i] = receivers == NULL ? syntax->data.binding.name
-                                     : nl_syntax_node_view(r)->data.name;
+        spans[i] = receivers == NULL
+                       ? syntax->data.binding.name
+                       : nl_syntax_node_view(r)->data.receiver.name;
         names[i] = source_name_copy(check, spans[i]);
         if (names[i] == NULL || !fresh_name(check, names[i], spans[i]))
             goto cleanup;
@@ -21379,8 +21389,9 @@ static bool nominal_pattern_name(const Check *check,
 {
     for (const NLSyntaxNode *field = pattern->data.aggregate.fields; field;
          field = nl_syntax_next_argument(field))
-        if (local_octet_same_name(check->source, name,
-                                  nl_syntax_node_view(field)->data.name))
+        if (local_octet_same_name(
+                check->source, name,
+                nl_syntax_node_view(field)->data.receiver.name))
             return true;
     return false;
 }

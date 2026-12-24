@@ -751,9 +751,36 @@ static NLSyntaxNode *source_name(NLParser *parser, NLSyntaxKind kind,
     const NLSourceSpan span = parser->token.span;
     consume(parser);
     NLSyntaxNode *result = node(parser, kind, span);
-    if (result != NULL)
+    if (result != NULL && kind == NL_SYNTAX_RECEIVER) {
+        result->view.data.receiver.name = span;
+        result->view.data.receiver.field = span;
+    } else if (result != NULL) {
         result->view.data.name = span;
+    }
     return result;
+}
+
+/* field_name [':' binding_name] of a whole-value pattern. */
+static NLSyntaxNode *pattern_field(NLParser *parser)
+{
+    NLSyntaxNode *field = source_name(parser, NL_SYNTAX_RECEIVER, false);
+    if (field == NULL)
+        return NULL;
+    if (punct(parser, ':')) {
+        consume(parser);
+        const NLSyntaxNode *name =
+            source_name(parser, NL_SYNTAX_RECEIVER, true);
+        if (name == NULL)
+            return NULL;
+        field->view.data.receiver.name = name->view.data.receiver.name;
+        field->view.span.end_byte = name->view.span.end_byte;
+    }
+    if (punct(parser, '{') || punct(parser, '(') || punct(parser, '.')) {
+        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
+             "P5-PATTERN-UNSUPPORTED", "nested pattern outside P5");
+        return NULL;
+    }
+    return field;
 }
 
 static NLSyntaxNode *source_continue(NLParser *parser)
@@ -1858,7 +1885,7 @@ static NLSyntaxNode *source_binding(NLParser *parser)
         NLSyntaxNode *first = source_name(parser, NL_SYNTAX_RECEIVER, false);
         if (first == NULL)
             return NULL;
-        const NLSourceSpan name = first->view.data.name;
+        const NLSourceSpan name = first->view.data.receiver.name;
         NLSyntaxNode *type_arguments = NULL;
         if (punct(parser, '<')) {
             type_arguments = nominal_type_list(parser, false);
@@ -1877,19 +1904,11 @@ static NLSyntaxNode *source_binding(NLParser *parser)
             if (result == NULL)
                 return NULL;
             for (;;) {
-                NLSyntaxNode *field =
-                    source_name(parser, NL_SYNTAX_RECEIVER, false);
+                NLSyntaxNode *field = pattern_field(parser);
                 if (field == NULL)
                     return NULL;
                 link_node(&head, &tail, field);
                 ++count;
-                if (punct(parser, ':') || punct(parser, '{') ||
-                    punct(parser, '(') || punct(parser, '.')) {
-                    fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED,
-                         parser->token.span, "P5-PATTERN-UNSUPPORTED",
-                         "renaming/nested pattern outside P5");
-                    return NULL;
-                }
                 if (!punct(parser, ','))
                     break;
                 consume(parser);

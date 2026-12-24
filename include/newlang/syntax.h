@@ -120,7 +120,12 @@ typedef struct {
         } integer_literal;
         NLSourceSpan
             usize_digits;  /* USIZE_LITERAL: decimal mathematical integer. */
-        NLSourceSpan name; /* TYPE_NAME / EXPR_NAME / RECEIVER. */
+        NLSourceSpan name; /* TYPE_NAME / EXPR_NAME. */
+        struct {
+            NLSourceSpan name;  /* the local being introduced */
+            NLSourceSpan field; /* aggregate pattern label; equals name in the
+                                   short form and outside such a pattern */
+        } receiver;
         struct {
             const NLSyntaxNode *type, *elements;
             size_t count; /* declared extent for a type, initializer count for a
