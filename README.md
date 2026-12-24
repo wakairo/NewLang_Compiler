@@ -417,7 +417,7 @@ by the driver. Only after these checks does `newlangc SOURCE` emit bounded
 C17 reference code to stdout, including the
 [initial Some fixture](#initial-some-first-user-quickstart-no-llvm).
 Semantic rejection emits no C bytes. Checked programs beyond the finite
-emitter profiles report `V1-BACKEND-UNSUPPORTED`.
+emitter profiles report `V1-BACKEND-UNSUPPORTED` and exit 4.
 
 The Checked-C path is a bounded bootstrap/reference execution vehicle
 for selected V0/V1/AVS, local-root and Node profiles; it is not a general
