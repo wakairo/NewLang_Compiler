@@ -124,10 +124,11 @@ typedef struct {
     NLCheckedNodeId trial;
 } BoundAllocation;
 
+/* Each choice on a path leaves at least one other path. More choices than
+ * this are therefore on more paths than are checked. */
 enum {
-    PATH_WORLDS = 16,  /* paths that one body is checked along */
-    PATH_CHOICES = 64, /* joins that one path decides */
-    PATH_RETURNS = 64
+    PATH_WORLDS = 16, /* paths that one body is checked along */
+    PATH_CHOICES = PATH_WORLDS - 1
 };
 
 /* One path through the joins that would mix different links. A body whose
@@ -138,9 +139,7 @@ typedef struct {
     size_t known; /* choices that this path has fixed or met */
     size_t used;  /* choices that this check has passed */
     bool limited;
-    bool impossible;            /* inside an arm that a known tag excludes */
-    bool returns[PATH_RETURNS]; /* the same, at each marked Return state */
-    size_t return_count;
+    bool impossible; /* inside an arm that a known tag excludes */
     /* Pointer failures behind two or more choices, which may exclude each
      * other. They are certain only when no path passes. */
     bool failed, passed;
@@ -399,6 +398,11 @@ static bool choose_path(Check *check, size_t ways, size_t *pick,
         }
         paths->pick[paths->known] = 0;
         paths->ways[paths->known++] = ways;
+    } else if (paths->ways[paths->used] != ways) {
+        paths->limited = true;
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+             "CONTROL-PATH-LIMIT", "a repeated arm meets other joins");
+        return false;
     }
     *pick = paths->pick[paths->used++];
     return true;
@@ -415,16 +419,30 @@ static bool next_path(Paths *paths)
     return true;
 }
 
+/* The choices that one arm made, from the first to before the last. */
+typedef struct {
+    size_t first, last;
+} PathChoices;
+
 /* A checked arm runs again in the world that goes on. It repeats its own
  * choices. The result restores the count of all that were made. */
-static size_t begin_path_replay(Paths *paths, size_t choices, bool impossible)
+static size_t begin_path_replay(Paths *paths, PathChoices arm, bool impossible)
 {
     if (!paths)
         return 0;
     const size_t used = paths->used;
-    paths->used = choices;
+    paths->used = arm.first;
     paths->impossible |= impossible;
     return used;
+}
+
+/* An arm that met other choices this time followed no path that is counted. */
+static void end_path_replay(Paths *paths, PathChoices arm, size_t used)
+{
+    if (!paths)
+        return;
+    paths->limited |= paths->used != arm.last;
+    paths->used = used;
 }
 
 /* The target that an excluded arm assumed for its link lasts until the arm or
@@ -7469,11 +7487,10 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
     check->returned = value.result_count == 0 ? (NLCheckedResult){.type = 1}
                                               : value.results[0];
     NLControlState *post = NULL;
-    Paths *const paths = open_paths(check);
-    if (paths && paths->return_count < PATH_RETURNS) {
-        paths->returns[paths->return_count++] = paths->impossible;
-        check->context->return_mark = paths->return_count;
-    }
+    /* Every Return says this of its own state. A loop repeats its code, so
+     * nothing there is left out. */
+    const Paths *const paths = open_paths(check);
+    check->context->unreached_return = paths && paths->impossible;
     if (!host(check,
               nl_control_state_capture(check->loop == NULL ? NULL
                                                            : check->loop->entry,
@@ -11073,7 +11090,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     NLSemanticContext *c = check->context;
     Paths *const paths = open_paths(check);
     const bool impossible = paths && paths->impossible;
-    size_t choices[2] = {0};
+    PathChoices choices[2] = {{0}};
     IntegerGuardPath guarded_edges[2] = {
         {.world = c, .outer = check->integer_guard_path},
         {.world = c, .outer = check->integer_guard_path}};
@@ -11122,10 +11139,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             goto failure;
         sites[i] = allocation_sites(check);
-        choices[i] = paths ? paths->used : 0;
+        choices[i].first = paths ? paths->used : 0;
         NLCheckedNodeId body = expression(&branch, arms[i]);
         if (body == 0)
             goto failure;
+        choices[i].last = paths ? paths->used : 0;
         if (paths)
             paths->impossible = impossible;
         forget_assumed(branch.context, c->place_count);
@@ -11262,8 +11280,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         const size_t used = begin_path_replay(paths, choices[sole], false);
         NLCheckedNodeId body =
             replay_branch_state(check, arms[sole], sites[sole]);
-        if (paths)
-            paths->used = used;
+        end_path_replay(paths, choices[sole], used);
         check->integer_guard_path = edge->outer;
         if (body == 0)
             return 0;
@@ -11812,8 +11829,7 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
         const NLControlExitView *exit = nl_control_exit_view(exits, i);
         const NLSemanticContext *edge =
             nl_control_state_context((NLControlState *)exit->state);
-        if (exit->kind != NL_EXIT_RETURN ||
-            (edge->return_mark && paths->returns[edge->return_mark - 1]))
+        if (exit->kind != NL_EXIT_RETURN || edge->unreached_return)
             continue;
         source[count] = exit;
         edges[count++] = (CopyIncoming){edge, exit->values[0].value};
@@ -15780,6 +15796,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
     }
     NLTypeId normal_type = 0;
     size_t normal = 0, sole = 0, sites[2] = {0};
+    PathChoices choices[2] = {{0}};
     bool has_copy_return = false, carries = false;
     NLCheckedField current = {0};
     Paths *const paths = open_paths(check);
@@ -15838,6 +15855,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
         branch.allocation_bundle = binder;
         branch.relay_hops = 0;
         sites[i] = allocation_sites(check);
+        choices[i].first = paths ? paths->used : 0;
         NLCheckedNodeId body =
             raw_capture && i == 1
                 ? allocated_owner_choice(
@@ -15848,6 +15866,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
                 : expression(&branch, arms[i]->data.arm.body);
         if (body == 0)
             goto failure;
+        choices[i].last = paths ? paths->used : 0;
         if (paths)
             paths->impossible = impossible;
         forget_assumed(branch.context, c->place_count);
@@ -16014,9 +16033,11 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
         return id;
     }
     if (ordinary && normal == 1 && carries) {
+        const size_t used = begin_path_replay(paths, choices[sole], false);
         if (!replay_grant_arm(check, id, arms[sole], option, h, sole == 1,
                               sites[sole], syntax->span))
             return 0;
+        end_path_replay(paths, choices[sole], used);
         if (check->result_world)
             retain_entry_world(check, check->result_world);
         nl_h_origin_finish_site(check->artifact, id);
@@ -16689,7 +16710,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     size_t sites[NL_SEMANTIC_MAX_VARIANTS] = {0};
     Paths *const paths = open_paths(check);
     const bool impossible = paths && paths->impossible;
-    size_t choices[NL_SEMANTIC_MAX_VARIANTS] = {0};
+    PathChoices choices[NL_SEMANTIC_MAX_VARIANTS] = {{0}};
     for (size_t i = 0; i < count; ++i) {
         if (variants[i] == value.variant)
             actual_index = i;
@@ -16754,12 +16775,13 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             branch.borrowed_arm = &selected;
         }
         sites[i] = allocation_sites(check);
-        choices[i] = paths ? paths->used : 0;
+        choices[i].first = paths ? paths->used : 0;
         if (paths)
             paths->impossible |= value.variant && variants[i] != value.variant;
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
+        choices[i].last = paths ? paths->used : 0;
         if (paths)
             paths->impossible = impossible;
         const bool exits =
@@ -16940,8 +16962,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                  input, variants[normal_index], borrowed_root,
                                  sites[normal_index], &result))
             return 0;
-        if (paths)
-            paths->used = used;
+        end_path_replay(paths, choices[normal_index], used);
         end_temporary(check, input);
         view(check, id)->normal_arms = normal;
         view(check, id)->type = normal_type;
@@ -17092,8 +17113,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                        sites[chosen_index]);
     if (body == 0)
         goto chosen_failure;
-    if (paths)
-        paths->used = used;
+    end_path_replay(paths, choices[chosen_index], used);
     check->terminated = chosen.terminated;
     check->returned = chosen.returned;
     view(check, id)->normal_arms = normal;
@@ -19713,7 +19733,7 @@ static bool another_path(Check *check, const Check *joined, size_t *worlds)
     }
     const bool more = !paths->limited && next_path(paths);
     if (more && *worlds < PATH_WORLDS) {
-        paths->used = paths->return_count = 0;
+        paths->used = 0;
         paths->impossible = false;
         return true;
     }

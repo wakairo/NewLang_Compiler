@@ -105,7 +105,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                                 .last_value_fact = source->last_value_fact,
                                 .definition_owner_values =
                                     source->definition_owner_values,
-                                .return_mark = source->return_mark};
+                                .unreached_return = source->unreached_return};
     NLCheckStatus status = NL_CHECK_OK;
     void *storage = NULL;
     if (source->nominal_family) {

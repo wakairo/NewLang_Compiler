@@ -119,7 +119,9 @@ struct NLSemanticContext {
      * among them has no region until an operation models one. */
     size_t definition_owner_values;
     NLNominalFamily *nominal_family;
-    size_t return_mark; /* names the Return whose state this is, or 0 */
+    /* The Return whose state this is lies in an arm that no execution of the
+     * checked path enters. */
+    bool unreached_return;
 };
 typedef struct {
     NLCheckedNodeId match;
