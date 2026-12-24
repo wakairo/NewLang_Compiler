@@ -3162,7 +3162,7 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
                a->next_argument != id && b && !b->next_argument &&
                from.kind == NL_TYPE_ALLOCATION &&
                b->type == nl_semantic_core_type(c, NL_TYPE_STORAGE) &&
-               node->type == plan->unit &&
+               node->type == plan->unit && c17_release_region(c, a, b) &&
                copy_call_expression(plan, frame, a->next_argument, depth + 1);
     default:
         return false;

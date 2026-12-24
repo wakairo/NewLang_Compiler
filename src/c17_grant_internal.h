@@ -21,6 +21,25 @@ typedef struct {
     char text[131072];
 } GrantEmitter;
 
+/* A release names one allocation twice: by its Allocation and by its Storage.
+ * The generated C needs only the first, so nothing later could notice that the
+ * checked evidence joins two different ones. */
+static bool c17_release_region(const NLSemanticContext *c,
+                               const NLCheckedNodeView *allocation,
+                               const NLCheckedNodeView *storage)
+{
+    NLSemanticValueView owner, bytes;
+    return allocation->result_count == 1 && storage->result_count == 1 &&
+           nl_semantic_value_view(c, allocation->results[0].value, &owner) &&
+           nl_semantic_value_view(c, storage->results[0].value, &bytes) &&
+           owner.allocation_region &&
+           owner.allocation_region <= c->region_count &&
+           bytes.occupancy.region == owner.allocation_region &&
+           bytes.occupancy.start == 0 &&
+           bytes.occupancy.length ==
+               c->regions[owner.allocation_region - 1].view.size;
+}
+
 static bool grant_put(GrantEmitter *e, const char *fmt, ...)
 {
     va_list args;
@@ -271,7 +290,8 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
     case NL_CHECKED_DOMAIN_FINALIZE:
         return a && a->kind == NL_CHECKED_IDENTIFIER;
     case NL_CHECKED_DEALLOCATE:
-        return a && b && grant_node(e, f, arg) && grant_node(e, f, second) &&
+        return a && b && c17_release_region(c, a, b) && grant_node(e, f, arg) &&
+               grant_node(e, f, second) &&
                grant_put(e, "free(heap[t%zu]);\n", arg);
     case NL_CHECKED_LOAN_HEADER:
         /* This emitter's refs are grant handles. A lexical ref is a C
