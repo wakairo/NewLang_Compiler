@@ -9404,7 +9404,7 @@ static bool join_read_links(Check *check, NLSemanticValueView *joined,
 {
     const NLSemanticContext *c = check->context;
     const NLTypeId target = c->types[joined->type - 1].view.target;
-    if (check->loop || !nl_allocated_copy_type(c, target))
+    if (!nl_allocated_copy_type(c, target))
         return true;
     NLSemanticValueView result = {.type = joined->type};
     for (size_t edge = 0; edge < count; ++edge) {
@@ -11280,7 +11280,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
         /* Without one common package the result keeps the candidates. */
-        link_pointer = root_pointer && pointer_prefix == 0 && !check->loop;
+        link_pointer = root_pointer && pointer_prefix == 0;
         if (pointer_prefix == 0 && !link_pointer) {
             if (returning || check->ptr_value_demand != syntax ||
                 !check->allocated_slice ||
