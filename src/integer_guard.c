@@ -2761,8 +2761,21 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
                              .length = base};
     if (!linear_proved(&goal, path, fits))
         return false;
-    if (!*fits)
+    if (!*fits) {
+        /* When this call does not reach the subspan, any part of the base can
+         * stand for it. */
+        NLSemanticValueView part;
+        const NLCheckedNodeId ids[] = {goal.added, goal.second};
+        for (size_t i = 0; i < 2; ++i) {
+            const NLCheckedNodeView *const n = nl_checked_node_view(f, ids[i]);
+            *fits |=
+                n && n->result_count == 1 &&
+                nl_semantic_value_view(world, n->results[0].value, &part) &&
+                nl_integer_unentered(part);
+        }
+        span->span_open |= *fits;
         return true;
+    }
     NLIntegerLinear l = {.home = function_fragment(f)};
     NLLinearForm first, extent;
     const bool exact_start =

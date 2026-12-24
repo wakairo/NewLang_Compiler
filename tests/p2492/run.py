@@ -271,6 +271,19 @@ fn second(path: ref<read,Array<u8,8>>, n: usize) -> u8 {
         ("empty", "usize(1) < n", "usize(1) <= n", ELEMENT),
         ("capacity", "usize(1) < n", "usize(1) < usize(8)", ELEMENT),
         ("cut", "n <= usize(8)", "n <= usize(9)", SUBSPAN))),
+    # A call whose actual contradicts the check does not reach the subspan.
+    "skipped-subspan": ("""struct Pair { a: usize, b: usize }
+fn f(x: usize) -> usize {
+    if (x <= usize(3)) {
+        let v = x;
+        let t = Array<u8,4>{u8(0), u8(1), u8(2), u8(3)};
+        let p = Pair { a: x, b: v }; let n = p@b;
+        loan_read(t) { |r| len(subspan(array_span(r), usize(1), n)) }
+    } else { usize(9) }
+}
+""" + main_of("let x = f(usize(18446744073709551615));", "assert(x == usize(9));",
+              "let y = f(usize(3));", "assert(y == usize(3));"), QUIET, (
+        ("bound", "x <= usize(3)", "x <= usize(4)", SUBSPAN),)),
     "shift": ("""
 fn high(x: u32, n: usize) -> u32 { if (n < usize(32)) { x >> n } else { u32(0) } }
 fn digit(a: ref<read,Array<u8,16>>, x: u8) -> u8 {
