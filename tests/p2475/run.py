@@ -169,8 +169,20 @@ def main(compiler, host, sanitizer):
             other = replace(other, f"erase_slot<{item}>(right_empty));",
                             f"erase_slot<{item}>(right_empty)); finalize_domain(separate);")
             reject(f"choose-{target}-domain", other, "ALLOCATED-DOMAIN-MISMATCH", "semantic")
-            reads = replace(other, "put(chosen, u8(9), stable)", "get(chosen, stable)")
-            reject(f"choose-{target}-domain-read", reads, "ALLOCATED-DOMAIN-MISMATCH", "semantic")
+            field = "" if target == "u8" else "@value"
+            put = "put(chosen, u8(9), stable)"
+            for use, body in {
+                "read-call": "get(chosen, stable)",
+                "read": f"let at = ref_from_ptr(read, chosen, stable); read(at{field})",
+                "write": "let at = ref_from_ptr(write, chosen, stable); "
+                         f"replace(at{field}, u8(9))",
+            }.items():
+                reject(f"choose-{target}-domain-{use}", replace(other, put, body),
+                       "ALLOCATED-DOMAIN-MISMATCH", "semantic")
+            early = replace(other, "choose(pick, left, right)", "choose(pick, right, left)")
+            early = replace(early, "loan_read(shared) { |stable| put(chosen, u8(9), stable) }",
+                            "loan_exclusive_read(shared) { |ending| destroy(chosen, ending) }")
+            reject(f"choose-{target}-domain-end", early, "P3-DOMAIN-MISMATCH", "semantic")
             ends = replace(text, "destroy(right, ending)", "destroy(chosen, ending)")
             reject(f"choose-{target}-wrong-end", ends, "P4-ALLOCATION-MISMATCH", "semantic")
 

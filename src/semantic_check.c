@@ -1943,7 +1943,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "P3-PTR-REQUIRED", "take/destroy requires ptr<T>");
             return false;
         }
-        if (!reference_live(check, ptr, view(check, args[0])->span)) {
+        if (!reference_live(check, ptr, view(check, args[0])->span) ||
+            !concrete_ref(check, ptr, view(check, args[0])->span)) {
             return false;
         }
         const NLPlaceId place = token.reference.place;
@@ -2439,7 +2440,8 @@ static bool owner_entry(Check *check, NLCheckedNodeId id,
             return false;
         }
     }
-    if (!reference_live(check, values[0], span))
+    if (!reference_live(check, values[0], span) ||
+        !concrete_ref(check, values[0], span))
         return false;
     check->status = nl_owner_relations(c, values, &d, span, &check->diagnostic);
     if (check->status != NL_CHECK_OK)
@@ -2528,6 +2530,7 @@ static bool producer_entry(Check *check, NLCheckedNodeId id,
         return false;
     const NLReferenceFacts tail = c->values[values[1] - 1].reference;
     if (!reference_live(check, values[1], span) ||
+        !concrete_ref(check, values[1], span) ||
         !host(check, nl_raw_validate(c), span) ||
         conflicts(check, tail.place, PLACE_END, 0, span))
         return false;
@@ -19099,18 +19102,21 @@ static NLCheckedNodeId allocated_domain_loan(Check *check,
     }
     if (s->data.loan.is_exclusive) {
         for (size_t i = 0; i < c->value_count; ++i) {
-            NLSemanticValueView v = c->values[i];
-            if (v.carrier != NL_CARRIER_ENDED &&
-                c->types[v.type - 1].view.kind == NL_TYPE_REF &&
-                v.reference.scope != 0 &&
-                c->scopes[v.reference.scope - 1].active &&
-                v.reference.place != 0 &&
-                c->places[v.reference.place - 1].governing_domain ==
-                    header.loan.domain) {
-                fail(check, NL_CHECK_SEMANTIC_ERROR, s->span,
-                     "ALLOCATED-DOMAIN-CONFLICT",
-                     "live governed ref blocks exclusive ending authority");
-                return 0;
+            const NLSemanticValueView v = c->values[i];
+            if (v.carrier == NL_CARRIER_ENDED ||
+                c->types[v.type - 1].view.kind != NL_TYPE_REF)
+                continue;
+            for (size_t j = 0; j < nl_sem_ref_count(v); ++j) {
+                const NLReferenceFacts ref = nl_sem_ref_fact(v, j);
+                if (ref.scope != 0 && c->scopes[ref.scope - 1].active &&
+                    ref.place != 0 &&
+                    c->places[ref.place - 1].governing_domain ==
+                        header.loan.domain) {
+                    fail(check, NL_CHECK_SEMANTIC_ERROR, s->span,
+                         "ALLOCATED-DOMAIN-CONFLICT",
+                         "live governed ref blocks exclusive ending authority");
+                    return 0;
+                }
             }
         }
     }
@@ -19209,7 +19215,8 @@ static NLCheckedNodeId loan(Check *check, const NLSyntaxView *syntax)
                  "ptr loan requires stability evidence for governing domain");
             return 0;
         }
-        if (!reference_live(check, binding_view.value, source_span)) {
+        if (!reference_live(check, binding_view.value, source_span) ||
+            !concrete_ref(check, binding_view.value, source_span)) {
             return 0;
         }
         if (c->places[source_value.reference.place - 1].parent_sum != 0) {

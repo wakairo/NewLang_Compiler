@@ -1442,8 +1442,8 @@ tests/p2155/source/predicate-only.nl	0	-
 tests/p2155/source/product-addr.nl	3	P8-SIGNATURE-PRECISION
 tests/p2155/source/product-applied-ref.nl	3	P3-UNKNOWN-CALLEE
 tests/p2155/source/product-if.nl	0	-
-tests/p2155/source/product-ptr-result.nl	3	P8-SIGNATURE-PRECISION
-tests/p2155/source/product-ptr-return.nl	3	P8-SIGNATURE-PRECISION
+tests/p2155/source/product-ptr-result.nl	3	P3-UNKNOWN-CALLEE
+tests/p2155/source/product-ptr-return.nl	0	-
 tests/p2155/source/product-ref.nl	3	P3-UNKNOWN-CALLEE
 tests/p2155/source/ptr-selected.nl	3	P3-UNKNOWN-CALLEE
 tests/p2155/source/ref-selected.nl	3	P3-UNKNOWN-CALLEE
