@@ -22,6 +22,7 @@ typedef struct {
     NLSemanticBackingView view;
     NLRawInterval *intervals; /* owning full-range partition */
     size_t count;
+    NLValueId definition_allocation; /* temporary definition model */
 } NLRawRegionEntry;
 
 typedef struct {
@@ -365,6 +366,8 @@ NLCheckStatus nl_sem_bind(NLSemanticContext *, const char *, NLValueId,
                           NLSymbolId *);
 NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *, const char *, NLValueId,
                                    size_t binding_floor, NLSymbolId *);
+NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *, const char *, NLTypeId,
+                                   size_t binding_floor);
 NLCheckStatus nl_sem_copy_value(NLSemanticContext *, NLValueId, NLValueId *);
 void nl_sem_end_value(NLSemanticContext *, NLValueId);
 NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
@@ -434,7 +437,10 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *, NLPlaceId);
 void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
+bool nl_ordinary_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,
+                                    NLNominalLayout *);
 bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,
@@ -460,6 +466,7 @@ NLCheckStatus nl_raw_start_root(NLSemanticContext *, NLValueId slot, NLPlaceId);
 /* The target that an unreached arm assumes for a link. */
 NLCheckStatus nl_raw_assume_root(NLSemanticContext *, NLValueId, NLDomainId,
                                  NLPlaceId *out);
+NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *, NLPlaceId);
 void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);

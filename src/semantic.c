@@ -758,9 +758,9 @@ bool nl_sem_lexical_name_admissible(const void *bytes, size_t length)
     return nl_ordinary_name_class(bytes, length) == NL_NAME_ADMISSIBLE;
 }
 
-NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *c, const char *name,
-                                   NLValueId value, size_t floor,
-                                   NLSymbolId *out)
+static NLCheckStatus bind_scope(NLSemanticContext *c, const char *name,
+                                NLTypeId type, NLValueId value, size_t floor,
+                                NLSymbolId *out)
 {
     if (!nl_sem_lexical_name_admissible(name, strlen(name)))
         return NL_CHECK_SEMANTIC_ERROR;
@@ -768,8 +768,8 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *c, const char *name,
         if (!c->bindings[i].hidden && strcmp(c->bindings[i].name, name) == 0)
             return NL_CHECK_SEMANTIC_ERROR;
     }
-    if (value == 0 || value > c->value_count ||
-        c->values[value - 1].carrier != NL_CARRIER_LOOSE) {
+    if (type == 0 || type > c->type_count ||
+        (value && c->values[value - 1].carrier != NL_CARRIER_LOOSE)) {
         return NL_CHECK_INTERNAL_ERROR;
     }
     char *owned_name = NULL;
@@ -778,8 +778,7 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *c, const char *name,
         return status;
     }
     NLPlaceId place;
-    status =
-        nl_sem_new_place(c, c->values[value - 1].type, 0, true, value, &place);
+    status = nl_sem_new_place(c, type, 0, true, value, &place);
     if (status != NL_CHECK_OK) {
         free(owned_name);
         return status;
@@ -794,9 +793,27 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *c, const char *name,
     c->bindings = storage;
     c->bindings[c->binding_count++] = (NLBindingEntry){
         .name = owned_name,
-        .view = {NL_AVAILABLE, c->values[value - 1].type, value, place}};
+        .view = {value ? NL_AVAILABLE : NL_CONSUMED, type, value, place}};
     *out = c->binding_count;
     return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *c, const char *name,
+                                   NLValueId value, size_t floor,
+                                   NLSymbolId *out)
+{
+    const NLTypeId type =
+        value && value <= c->value_count ? c->values[value - 1].type : 0;
+    return bind_scope(c, name, type, value, floor, out);
+}
+
+/* A held trial has a lexical name, but only the consuming MATCH can expose
+ * its package. The selected arm owns the payload. */
+NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *c, const char *name,
+                                   NLTypeId type, size_t floor)
+{
+    NLSymbolId symbol;
+    return bind_scope(c, name, type, 0, floor, &symbol);
 }
 
 NLCheckStatus nl_sem_bind(NLSemanticContext *c, const char *name,
@@ -1469,16 +1486,36 @@ NLCheckStatus nl_semantic_seed_scalar(NLSemanticContext *c, const char *name,
     return status;
 }
 
-bool nl_ordinary_copy_sum_type(const NLSemanticContext *c, NLTypeId type)
+bool nl_ordinary_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!c || !type || type > c->type_count)
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
     return entry->ordinary_sum_depth && !entry->incomplete &&
-           entry->view.kind == NL_TYPE_SUM && entry->view.is_copy &&
-           entry->view.is_discardable && entry->view.layout_known &&
+           entry->view.kind == NL_TYPE_SUM && entry->view.layout_known &&
            entry->view.variant_count &&
            entry->view.variant_count <= NL_SEMANTIC_MAX_VARIANTS;
+}
+
+bool nl_ordinary_copy_sum_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_sum_type(c, type) && c->types[type - 1].view.is_copy &&
+           c->types[type - 1].view.is_discardable;
+}
+
+bool nl_ordinary_sum_payload_layout(const NLSemanticContext *c, NLTypeId type,
+                                    NLNominalLayout *layout)
+{
+    /* An ordinary C17 Domain carrier uses a single octet. Its identity
+     * and obligations belong to the original semantic package. */
+    if (type == nl_semantic_domain_type(c)) {
+        *layout = (NLNominalLayout){.size = 1, .alignment = 1};
+        return true;
+    }
+    return (nl_ordinary_copy_sum_type(c, type) ||
+            nl_ordinary_copy_member_type(c, type) ||
+            nl_link_pointer_type(c, type)) &&
+           nl_nominal_layout(c, &type, 1, layout);
 }
 
 /* The ordinary carrier is an octet tag followed by the aligned union of
@@ -1497,11 +1534,7 @@ bool nl_ordinary_sum_layout(const NLSemanticContext *c,
         if (!payload)
             continue;
         NLNominalLayout layout;
-        if (!nl_ordinary_copy_sum_type(c, payload) &&
-            !nl_ordinary_copy_member_type(c, payload) &&
-            !nl_link_pointer_type(c, payload))
-            return false;
-        if (!nl_nominal_layout(c, &payload, 1, &layout))
+        if (!nl_ordinary_sum_payload_layout(c, payload, &layout))
             return false;
         if (layout.size > largest)
             largest = layout.size;
@@ -1526,8 +1559,18 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS)
         return NL_CHECK_RESOURCE_LIMIT;
     NLTypeEntry completed = *entry;
-    for (size_t i = 0; i < count; ++i)
-        completed.variant_types[i] = variants[i].payload;
+    bool copy = true, discardable = true;
+    for (size_t i = 0; i < count; ++i) {
+        const NLTypeId payload = variants[i].payload;
+        if (payload) {
+            if (payload > c->type_count ||
+                (!entry->name && payload == nl_semantic_domain_type(c)))
+                return NL_CHECK_SEMANTIC_UNSUPPORTED;
+            copy &= c->types[payload - 1].view.is_copy;
+            discardable &= c->types[payload - 1].view.is_discardable;
+        }
+        completed.variant_types[i] = payload;
+    }
     NLSumLayout layout;
     if (!nl_ordinary_sum_layout(c, completed.variant_types, count, &layout))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
@@ -1555,8 +1598,8 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     completed.incomplete = false;
     completed.ordinary_sum_depth = depth;
     completed.view = (NLSemanticTypeView){.kind = NL_TYPE_SUM,
-                                          .is_copy = true,
-                                          .is_discardable = true,
+                                          .is_copy = copy,
+                                          .is_discardable = discardable,
                                           .layout_known = true,
                                           .size = layout.size,
                                           .alignment = layout.alignment,

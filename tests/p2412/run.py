@@ -63,8 +63,28 @@ fn main() -> unit""").replace("loan_read(input) { |r| observe(r) }",
     let saved = full;
     read(element(saved, usize(1)))""")
         array_wide = array.replace("u8", "u16").replace("u16(41)", "u16(501)")
+        # The former "ineligible" fixture stopped at the old signature precision limit.
+        # An unused declaration must still be checked independently.
+        unused_domain = ("fn ignore(input: ref<read,LifetimeDomain>) -> unit { unit }\n"
+                         "fn main() -> unit { unit }\n")
+        domain_call = """fn ignore(input: ref<read,LifetimeDomain>) -> unit { unit }
+fn main() -> unit {
+    match try_allocate_one<u8>() {
+        None => { unit },
+        Some(grant) => {
+            let OneBacking { allocation, raw } = grant;
+            let life = lifetime_domain();
+            loan_read(life) { |stable| ignore(stable) };
+            finalize_domain(life);
+            deallocate(allocation, raw)
+        },
+    }
+}
+"""
         for name, program in (("sum-relay", sum_relay), ("array-relay", array_relay),
-                              ("array-copied-span", array_span), ("array-wide", array_wide)):
+                              ("array-copied-span", array_span), ("array-wide", array_wide),
+                              ("unused-domain-formal", unused_domain),
+                              ("domain-loan-call", domain_call)):
             source = Path(tmp) / (name + ".nl")
             source.write_text(program)
             native(name, source)
@@ -94,9 +114,6 @@ fn main() -> unit""").replace("loan_read(input) { |r| observe(r) }",
             ("closed-scope", original.replace("loan_read(input) { |r| observe(r) }",
                                               "observe(loan_read(input) { |r| r })", 1),
              "P8-EXIT-DEPENDENCY"),
-            ("ineligible", "fn ignore(input: ref<read,LifetimeDomain>) -> unit { unit }\n"
-                           "fn main() -> unit { unit }\n",
-             "P8-SIGNATURE-PRECISION"),
             ("invalid-definition", original.split("fn main()", 1)[0].replace(
                 "output: ref<write,Signal>", "output: ref<read,Signal>") +
                 "fn main() -> unit { unit }\n", "P3-TYPE-MISMATCH"),

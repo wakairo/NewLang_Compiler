@@ -172,8 +172,8 @@ typedef struct {
     size_t scalar_value;
     NLScalarBounds scalar_bounds;
     /* For a sum of unknown variant: an ended package per variant that holds
-     * the bounds of its payload, or zero when nothing is proved of it. A set
-     * bit in the mask says that the value never has that variant. */
+     * proven integer bounds or pointer origins, or zero if neither is known.
+     * A set bit in the mask says that the value never has that variant. */
     NLValueId payload_bounds[NL_SEMANTIC_MAX_VARIANTS];
     uint32_t absent_variants;
 } NLSemanticValueView;
