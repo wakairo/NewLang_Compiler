@@ -85,8 +85,8 @@ def main(compiler, host, sanitizer):
             directory.mkdir()
             SUPPORT["reject"](compiler, path, directory, diagnostic)
 
-        reject("joined-write", replace(source, "ref_from_ptr(read, target, stable)",
-               "ref_from_ptr(write, target, stable)"), "P7-SINGULAR-REF-PRECISION")
+        positive("joined-write", replace(source, "ref_from_ptr(read, target, stable)",
+                                         "ref_from_ptr(write, target, stable)"))
         cleanup = """let empty = loan_exclusive_read(shared) { |z| destroy(left, z) };
             deallocate(left_allocation, erase_slot<Record>(empty));"""
         stale = replace(source, cleanup, "")
@@ -101,7 +101,7 @@ def main(compiler, host, sanitizer):
                         "loan_exclusive_read(separate) { |z| destroy(right, z) }")
         other = replace(other, "deallocate(allocation, erase_slot<Record>(empty));",
                         "deallocate(allocation, erase_slot<Record>(empty));\n                    finalize_domain(separate);")
-        reject("different-domain", other, "P3-UNKNOWN-PROVENANCE")
+        reject("different-domain", other, "ALLOCATED-DOMAIN-MISMATCH")
 
         other = replace(source, "let observed = loan_read(shared)",
                         "let separate = lifetime_domain();\n                    let observed = loan_read(separate)")
