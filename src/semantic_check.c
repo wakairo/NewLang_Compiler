@@ -4854,6 +4854,9 @@ static bool symbolic_scalar_writer(const Check *check, NLPlaceId place)
     return false;
 }
 
+static NLValueId join_read_candidates(Check *, const NLSemanticValueView *,
+                                      NLSourceSpan);
+
 static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
 {
     if (s->data.call.argument_count != 1) {
@@ -4945,7 +4948,9 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (conflicts(check, referent, PLACE_ACCESS, ref, span))
         return 0;
     NLValueId copy = 0;
-    if (capability.reference_count)
+    if (linked_read)
+        copy = join_read_candidates(check, &capability, s->span);
+    else if (capability.reference_count)
         copy = unknown_product_member(check, place.type, s->span, 0);
     else if (!host(check, nl_sem_copy_value(c, place.current_value, &copy),
                    s->span))
@@ -4953,7 +4958,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (!copy)
         return 0;
     bool found = false;
-    for (size_t i = 0; i < capability.reference_count; ++i)
+    for (size_t i = 0; !linked_read && i < capability.reference_count; ++i)
         if (!fold_bounds(
                 check, copy, &found, c,
                 c->places[capability.references[i].place - 1].current_value,
@@ -9645,6 +9650,19 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
                    !join_bounds(check, result, incoming, count, span)
                ? 0
                : result;
+}
+
+/* A read through one of several originals yields what each of them holds. */
+static NLValueId join_read_candidates(Check *check,
+                                      const NLSemanticValueView *ref,
+                                      NLSourceSpan span)
+{
+    const NLSemanticContext *c = check->context;
+    CopyIncoming held[COPY_JOIN_EDGES];
+    for (size_t i = 0; i < ref->reference_count; ++i)
+        held[i] = (CopyIncoming){
+            c, c->places[ref->references[i].place - 1].current_value};
+    return join_copy_packages(check, held, ref->reference_count, span);
 }
 
 static NLValueId join_copy_members(Check *check,
