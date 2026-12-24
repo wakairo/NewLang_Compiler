@@ -18,7 +18,8 @@ set(p1393_dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393")
 set(p1393_retained_live "${p1393_dir}/sources/P2-C-live-current-tail-read.nl")
 add_test(NAME p1393_retained_live_source.integration COMMAND "${Python3_EXECUTABLE}"
     "${p1393_dir}/retained_live.py" "$<TARGET_FILE:newlangc>"
-    "$<TARGET_FILE:p1393_owned>" "${p1393_retained_live}")
+    "$<TARGET_FILE:p1393_owned>" "${p1393_retained_live}"
+    --host "${CMAKE_C_COMPILER}" --sanitizer "${NEWLANG_SANITIZER}")
 add_test(NAME p1393_retained_live_oom.unit COMMAND p1393_owned oom "${p1393_retained_live}")
 add_test(NAME p1393_retained_live_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${p1393_dir}/native.py" "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1393_probe>"
@@ -34,4 +35,5 @@ add_test(NAME p1863_shared_writer_oom.unit
     COMMAND p1393_owned writer-oom "${p1863_shared_writer}")
 add_test(NAME p1863_shared_writer_source.integration COMMAND "${Python3_EXECUTABLE}"
     "${p1393_dir}/retained_live.py" "$<TARGET_FILE:newlangc>"
-    "$<TARGET_FILE:p1393_probe>" "${p1863_shared_writer}" --shared-writer)
+    "$<TARGET_FILE:p1393_probe>" "${p1863_shared_writer}" --shared-writer
+    --host "${CMAKE_C_COMPILER}" --sanitizer "${NEWLANG_SANITIZER}")
