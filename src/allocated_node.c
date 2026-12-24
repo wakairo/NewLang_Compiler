@@ -8,7 +8,9 @@ bool nl_allocated_copy_type(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView view;
     return nl_semantic_type_view(c, type, &view) && view.layout_known &&
-           view.size && view.alignment && nl_ordinary_copy_member_type(c, type);
+           view.size && view.alignment &&
+           (nl_ordinary_copy_member_type(c, type) ||
+            nl_fixed_array_type(c, type));
 }
 
 bool nl_allocated_type(const NLSemanticContext *c, NLTypeId type)

@@ -68,7 +68,8 @@ typedef enum {
     NL_SYNTAX_SUM_DECLARATION,
     NL_SYNTAX_FIXED_ARRAY_TYPE,
     NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR,
-    NL_SYNTAX_BOOL_LITERAL /* §6.2, exact spelling in span */
+    NL_SYNTAX_BOOL_LITERAL, /* §6.2, exact spelling in span */
+    NL_SYNTAX_SHIFT         /* §5.5 flat >>; data.equality atoms */
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */

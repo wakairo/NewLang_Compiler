@@ -5459,6 +5459,35 @@ static NLCheckedNodeId usize_division_failure(Check *check, NLSourceSpan span,
     return 0;
 }
 
+static NLCheckedNodeId
+integer_binary_result(Check *check, const NLSyntaxView *syntax,
+                      NLCheckedNodeId left, NLCheckedNodeId right,
+                      NLTypeId type, bool known, size_t bits)
+{
+    const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLValueId value = new_value(
+        check,
+        (NLSemanticValueView){
+            .type = type, .scalar_known = known, .scalar_value = bits},
+        syntax->span);
+    if (!value)
+        return 0;
+    end_temporary(check, view(check, left)->results[0].value);
+    end_temporary(check, view(check, right)->results[0].value);
+    view(check, left)->next_argument = right;
+    return add(check,
+               (NLCheckedNodeView){.kind = NL_CHECKED_INTEGER_BINARY,
+                                   .span = syntax->span,
+                                   .name = operator,
+                                   .type = type,
+                                   .first_argument = left,
+                                   .argument_count = 2,
+                                   .result_count = 1,
+                                   .results = {{type, value}},
+                                   .has_scalar_result = true,
+                                   .scalar_result = {type, known, bits}});
+}
+
 static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                                       NLCheckedNodeId left,
                                       NLCheckedNodeId right)
@@ -5527,30 +5556,71 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
                                    syntax->span, BODY_DIAGNOSTIC_ARITHMETIC);
         return 0;
     }
-    const NLTypeId type = nl_integer_comparison(op)
-                              ? nl_semantic_core_type(c, NL_TYPE_BOOL)
-                              : lhs.type;
-    const NLValueId value = new_value(
-        check,
-        (NLSemanticValueView){
-            .type = type, .scalar_known = known, .scalar_value = bits},
-        syntax->span);
-    if (!value)
+    return integer_binary_result(check, syntax, left, right,
+                                 nl_integer_comparison(op)
+                                     ? nl_semantic_core_type(c, NL_TYPE_BOOL)
+                                     : lhs.type,
+                                 known, bits);
+}
+
+/* The left operand is a fixed-width unsigned value and the count a usize
+ * below its width. The count is never converted to the other type. */
+static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
+{
+    const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLCheckedNodeId left = expression(check, syntax->data.equality.left);
+    const NLCheckedNodeId right =
+        left ? expression(check, syntax->data.equality.right) : 0;
+    if (!right)
         return 0;
-    end_temporary(check, lhs.results[0].value);
-    end_temporary(check, rhs.results[0].value);
-    view(check, left)->next_argument = right;
-    return add(check,
-               (NLCheckedNodeView){.kind = NL_CHECKED_INTEGER_BINARY,
-                                   .span = syntax->span,
-                                   .name = operator,
-                                   .type = type,
-                                   .first_argument = left,
-                                   .argument_count = 2,
-                                   .result_count = 1,
-                                   .results = {{type, value}},
-                                   .has_scalar_result = true,
-                                   .scalar_result = {type, known, bits}});
+    const NLSemanticContext *const c = check->context;
+    const NLCheckedNodeView lhs = *view(check, left), rhs = *view(check, right);
+    const NLIntegerType *const type = checked_integer(c, lhs.type);
+    if (check->terminated || !type || type->family != NL_INTEGER_UNSIGNED ||
+        type->kind == NL_TYPE_USIZE ||
+        rhs.type != nl_semantic_core_type(c, NL_TYPE_USIZE) ||
+        lhs.result_count != 1 || rhs.result_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, operator, "INTEGER-SHIFT-TYPE",
+             "a shift takes a u8, u16, u32 or u64 and a usize count");
+        return 0;
+    }
+    const NLSemanticValueView a = c->values[lhs.results[0].value - 1];
+    const NLSemanticValueView b = c->values[rhs.results[0].value - 1];
+    if (a.dependencies != NL_DEPENDENCY_FREE ||
+        b.dependencies != NL_DEPENDENCY_FREE || a.value_dependency_count ||
+        b.value_dependency_count) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operator,
+             "INTEGER-DEPENDENCY-PRECISION",
+             "integer operands need dependency-free values");
+        return 0;
+    }
+    bool known = false;
+    size_t bits = 0;
+    const NLIntegerEvaluation result =
+        nl_integer_shift_eval(type, a, b, &known, &bits);
+    if (result != NL_INTEGER_PROVEN) {
+        bool fits = nl_integer_unentered(a) || nl_integer_unentered(b) ||
+                    logical_right_not_evaluated(check);
+        if (!fits && !nl_integer_linear_arithmetic(
+                         check->artifact, c, type, NL_INTEGER_SHR, left, right,
+                         checked_path(check), &fits)) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
+            return 0;
+        }
+        if (!fits) {
+            fail(check,
+                 result == NL_INTEGER_UNPROVEN
+                     ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                     : NL_CHECK_SEMANTIC_ERROR,
+                 operator,
+                 result == NL_INTEGER_UNPROVEN ? "INTEGER-SHIFT-PRECISION"
+                                               : "INTEGER-SHIFT-RANGE",
+                 "the count must be proved less than the operand's width");
+            return 0;
+        }
+    }
+    return integer_binary_result(check, syntax, left, right, lhs.type, known,
+                                 bits);
 }
 
 /* Numeric comparison never proves root identity or memory access. Unknown
@@ -6095,8 +6165,9 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
         !reference_live(check, values[0], s->span))
         return 0;
     const NLSemanticPlaceView root = c->places[base.reference.place - 1];
-    if (!unplaced_independent_root(root) ||
-        (!root.implicit_local && !(check->definition && formal)))
+    if (!root.independent_root || root.parent_aggregate || root.parent_sum ||
+        (!root.implicit_local && !root.placement.region &&
+         !(check->definition && formal)))
         return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0] : 0;
     const NLSemanticTypeView array = c->types[root.type - 1].view;
     const size_t length = full ? array.element_count : base.span_length;
@@ -6512,6 +6583,7 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         node->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
         node->kind != NL_SYNTAX_USIZE_DIVISION &&
         node->kind != NL_SYNTAX_USIZE_REMAINDER &&
+        node->kind != NL_SYNTAX_SHIFT &&
         node->kind != NL_SYNTAX_ARRAY4_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_AGGREGATE &&
@@ -6559,6 +6631,8 @@ static NLCheckedNodeId evaluated_expression(Check *check,
                node->kind == NL_SYNTAX_USIZE_SUBTRACTION ||
                node->kind == NL_SYNTAX_USIZE_MULTIPLICATION) {
         result = usize_arithmetic(check, syntax);
+    } else if (node->kind == NL_SYNTAX_SHIFT) {
+        result = integer_shift(check, node);
     } else if (node->kind == NL_SYNTAX_U8_LITERAL ||
                node->kind == NL_SYNTAX_U16_LITERAL ||
                node->kind == NL_SYNTAX_INTEGER_LITERAL ||
@@ -8391,6 +8465,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                  (caller->definition &&
                   aggregate_formal_loan(caller, type.target, type.access,
                                         ref))))
+                continue;
+            if (nl_fixed_array_type(c, type.target) && ref.scope &&
+                !ref.occurrence_dependency &&
+                allocated_copy_root(caller, place))
                 continue;
             if (nl_link_type(c, type.target) && place.parent_aggregate &&
                 ordinary_product_place(c, place))
@@ -19694,6 +19772,7 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
          root->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
          root->kind != NL_SYNTAX_USIZE_DIVISION &&
          root->kind != NL_SYNTAX_USIZE_REMAINDER &&
+         root->kind != NL_SYNTAX_SHIFT &&
          root->kind != NL_SYNTAX_LOCAL_READ_LOAN &&
          root->kind != NL_SYNTAX_LOCAL_WRITE_LOAN &&
          root->kind != NL_SYNTAX_ALLOCATED_TRY &&

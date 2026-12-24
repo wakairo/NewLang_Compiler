@@ -660,8 +660,8 @@ static const NLCheckedFragment *choice_arm(const NLCheckedFragment *owner,
     *root = arm ? nl_checked_node_view(arm, arm->root) : NULL;
     if (!*root ||
         (*root)->kind != (match ? NL_CHECKED_MATCH_ARM : NL_CHECKED_IF_ARM) ||
-        (match && (arm->result_match_parent != owner ||
-                   arm->result_match_node != site)))
+        (match &&
+         (arm->result_match_parent != owner || arm->result_match_node != site)))
         return NULL;
     *entry = match ? (*root)->variant : index;
     return arm;
@@ -735,15 +735,16 @@ static GuardAnswer chosen_answers(const NLCheckedFragment *owner,
             return no_fact;
         const bool fixed = fixed_result(arm, arm->context, arm->root, &result);
         /* A Return in the arm gives the choice no result at all. */
-        if (root->terminates || (fixed && result != (variant ? variant : truth)))
+        if (root->terminates ||
+            (fixed && result != (variant ? variant : truth)))
             continue;
         GuardAnswer answer =
             entry_answers(owner, world, site, entry, query, depth + 1);
         if (!answered(query, answer))
-            answer = meet_facts(query, answer,
-                                normal_facts(arm, arm->context,
-                                             root->initializer, query,
-                                             depth + 1));
+            answer =
+                meet_facts(query, answer,
+                           normal_facts(arm, arm->context, root->initializer,
+                                        query, depth + 1));
         if (!fixed && !answered(query, answer))
             answer = meet_facts(
                 query, answer,
@@ -1117,8 +1118,7 @@ static GuardAnswer normal_facts(const NLCheckedFragment *f,
                                 size_t depth)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, site);
-    if (node &&
-        (node->kind == NL_CHECKED_IF || node->kind == NL_CHECKED_MATCH))
+    if (node && (node->kind == NL_CHECKED_IF || node->kind == NL_CHECKED_MATCH))
         return guard_answers(f, world, site, NL_INTEGER_GUARD_JOIN, query,
                              depth);
     if (node &&
@@ -1165,9 +1165,9 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
                                           query, depth + 1);
         has_arm_fact |= answer.proved;
         if (!answered(query, answer))
-            answer = meet_facts(query, answer,
-                                entry_answers(f, world, site, entry, query,
-                                              depth + 1));
+            answer = meet_facts(
+                query, answer,
+                entry_answers(f, world, site, entry, query, depth + 1));
         if (query->question == LINEAR_FACTS && query->joined_site == site &&
             query->fragment == f)
             answer = linear_answer(
@@ -1556,7 +1556,7 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
                                    const NLIntegerType *type)
 {
     const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
-    if (!nl_integer_arithmetic(op))
+    if (!nl_integer_arithmetic(op) && op != NL_INTEGER_SHR)
         return NL_INTEGER_INVALID;
     if (node->kind == NL_CHECKED_INTEGER_BINARY)
         return op;
@@ -2074,17 +2074,25 @@ static bool expression_range(ExpressionRangeWalk *walk,
                           range))
         return false;
     const NLIntegerOp op = range_operation(f, node, type);
+    const NLCheckedNodeView *const left =
+        nl_checked_node_view(f, node->first_argument);
     NLCheckedUsizeOperands operands;
     if (op != NL_INTEGER_INVALID && depth < NL_SEMANTIC_MAX_DEPTH &&
-        !nl_integer_range_empty(*range) &&
-        nl_checked_usize_operands(f, id, node, node->type, &operands)) {
-        NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs, derived;
+        !nl_integer_range_empty(*range) && left &&
+        (op == NL_INTEGER_SHR ||
+         nl_checked_usize_operands(f, id, node, node->type, &operands))) {
+        const NLIntegerType *const right_type =
+            op == NL_INTEGER_SHR ? nl_integer_kind(NL_TYPE_USIZE) : type;
+        NLIntegerRange lhs = nl_integer_type_range(type), derived;
+        NLIntegerRange rhs = nl_integer_type_range(right_type);
         if (!expression_range(walk, f, node->first_argument, type, depth + 1,
                               specialize, &lhs) ||
-            !expression_range(walk, f, operands.left->next_argument, type,
+            !expression_range(walk, f, left->next_argument, right_type,
                               depth + 1, specialize, &rhs))
             return false;
-        if (nl_integer_range_result(type, op, lhs, rhs, &derived))
+        if (op == NL_INTEGER_SHR
+                ? nl_integer_shift_range(type, lhs, rhs, &derived)
+                : nl_integer_range_result(type, op, lhs, rhs, &derived))
             *range = nl_integer_range_intersect(*range, derived);
     }
     bool lexical_literal = range_literal(node, type);
@@ -2557,25 +2565,28 @@ static void linear_definition(NLIntegerLinear *l, size_t index)
         l->facts = linear_meet(l, answer.facts, l->facts);
         return;
     }
-    const NLIntegerOp op =
-        range_operation(atom.owner, n, linear_type(atom.world, n->type));
+    const NLIntegerType *const type = linear_type(atom.world, n->type);
+    const NLIntegerOp op = range_operation(atom.owner, n, type);
+    const bool shift = op == NL_INTEGER_SHR;
     const NLCheckedNodeView *const left =
         nl_checked_node_view(atom.owner, n->first_argument);
     NLLinearForm a, b;
-    if (!nl_integer_divrem(op) || !left ||
+    if (!(shift || nl_integer_divrem(op)) || !left ||
         !linear_value(l, atom.owner, atom.world, n->first_argument, 0, &a) ||
         !linear_value(l, atom.owner, atom.world, left->next_argument, 0, &b))
         return;
     l->facts = linear_at_most(l, &self, &a, 0, l->facts);
     if (op == NL_INTEGER_REM) {
         l->facts = linear_at_most(l, &self, &b, 1, l->facts);
-    } else if (!b.count && b.constant > 0) {
-        NLLinearForm product = {0};
-        if (nl_linear_add(&product, &self, b.constant)) {
-            l->facts = linear_at_most(l, &product, &a, 0, l->facts);
-            l->facts =
-                linear_at_most(l, &a, &product, 1 - b.constant, l->facts);
-        }
+        return;
+    }
+    if (b.count || b.constant < 0 || (shift && b.constant >= type->bits))
+        return;
+    const NLWide divisor = shift ? (NLWide)1 << b.constant : b.constant;
+    NLLinearForm product = {0};
+    if (divisor && nl_linear_add(&product, &self, divisor)) {
+        l->facts = linear_at_most(l, &product, &a, 0, l->facts);
+        l->facts = linear_at_most(l, &a, &product, 1 - divisor, l->facts);
     }
 }
 
@@ -2712,10 +2723,13 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
 {
     *fits = false;
     if (type->family != NL_INTEGER_UNSIGNED ||
-        (op != NL_INTEGER_ADD && op != NL_INTEGER_SUB))
+        (op != NL_INTEGER_ADD && op != NL_INTEGER_SUB && op != NL_INTEGER_SHR))
         return true;
     LinearGoal goal = {.fragment = f, .world = world};
-    if (op == NL_INTEGER_SUB) {
+    if (op == NL_INTEGER_SHR) {
+        goal.added = right;
+        goal.constant = 1 - (NLWide)type->bits;
+    } else if (op == NL_INTEGER_SUB) {
         goal.added = right;
         goal.subtracted = left;
     } else {

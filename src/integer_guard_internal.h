@@ -225,9 +225,11 @@ bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLIntegerRange *);
 /* A contradictory call specialization cannot stand in for the proof of an
  * element in the retained arm. The span belongs to the checked operation. */
-bool nl_integer_span_element_range(
-    const NLCheckedFragment *, const NLSemanticContext *, NLCheckedNodeId span,
-    NLCheckedNodeId operand, NLIntegerPath, NLIntegerRange *);
+bool nl_integer_span_element_range(const NLCheckedFragment *,
+                                   const NLSemanticContext *,
+                                   NLCheckedNodeId span,
+                                   NLCheckedNodeId operand, NLIntegerPath,
+                                   NLIntegerRange *);
 bool nl_integer_replay_span_element_range(
     const NLCheckedFragment *, NLCheckedNodeId site,
     const NLCheckedFragment *body, NLCheckedNodeId span,
