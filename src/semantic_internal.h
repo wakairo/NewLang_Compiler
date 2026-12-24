@@ -443,6 +443,7 @@ bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,
                                     NLNominalLayout *);
 bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
+bool nl_root_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,
                              NLSemanticValueView);

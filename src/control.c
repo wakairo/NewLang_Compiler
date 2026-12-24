@@ -214,7 +214,7 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
         if (!holder || !value ||
             c->values[value - 1].dependencies != NL_DEPENDENCY_FREE ||
             (c->values[value - 1].reference.place &&
-             !nl_link_pointer_type(c, c->values[value - 1].type)))
+             !nl_root_pointer_type(c, c->values[value - 1].type)))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         places = i + 1;
     }
@@ -231,7 +231,7 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
      * later place can get the same ID. */
     for (size_t i = 0; i < b->value_count; ++i)
         if (b->values[i].reference.place > a->place_count &&
-            nl_link_pointer_type(b, b->values[i].type))
+            nl_root_pointer_type(b, b->values[i].type))
             b->values[i].reference = (NLReferenceFacts){0};
     return NL_CHECK_OK;
 }
@@ -1185,7 +1185,7 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         (a->scalar_known &&
          (!b->scalar_known || a->scalar_value != b->scalar_value)))
         return false;
-    if (nl_link_pointer_type(h, a->type) &&
+    if (nl_root_pointer_type(h, a->type) &&
         (a->reference.place || a->reference_count)) {
         /* The iteration assumes the origins, including all alternatives.
          * The supplied Copy package can carry those facts at a new place. */

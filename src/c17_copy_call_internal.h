@@ -396,16 +396,21 @@ static bool copy_grant_pointer(const NLCheckedFragment *f,
 {
     NLSemanticTypeView type;
     NLSemanticValueView value;
-    NLSemanticPlaceView root;
-    return nl_semantic_type_view(f->context, node->type, &type) &&
-           type.kind == NL_TYPE_PTR &&
-           nl_allocated_copy_type(f->context, type.target) &&
-           copy_grant_package(f->context, node, &value) &&
-           !value.reference_count &&
-           value.reference.provenance == NL_PROVENANCE_VALID &&
-           nl_semantic_place_view(f->context, value.reference.place, &root) &&
-           root.type == type.target && root.independent_root &&
-           !root.implicit_local && !root.parent_aggregate && !root.parent_sum;
+    if (!nl_semantic_type_view(f->context, node->type, &type) ||
+        type.kind != NL_TYPE_PTR ||
+        !nl_allocated_copy_type(f->context, type.target) ||
+        !copy_grant_package(f->context, node, &value))
+        return false;
+    for (size_t i = 0; i < nl_sem_ref_count(value); ++i) {
+        const NLReferenceFacts ref = nl_sem_ref_fact(value, i);
+        NLSemanticPlaceView root;
+        if (ref.provenance != NL_PROVENANCE_VALID ||
+            !nl_semantic_place_view(f->context, ref.place, &root) ||
+            root.type != type.target || !root.independent_root ||
+            root.implicit_local || root.parent_aggregate || root.parent_sum)
+            return false;
+    }
+    return true;
 }
 
 static bool copy_call_layout(const NLSemanticContext *c, NLTypeId type,
@@ -438,7 +443,7 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     plain.field_count = 0;
     if (nl_ordinary_sum_type(c, type))
         return nl_ordinary_sum_package(c, type, id);
-    if (nl_link_pointer_type(c, type))
+    if (nl_root_pointer_type(c, type))
         return nl_link_pointer_package(c, type, *value);
     if (value->sum_owner) {
         NLSemanticValueView owner;
@@ -509,13 +514,13 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
         a.field_count > NL_SEMANTIC_MAX_FIELDS ||
         a.scalar_known != b.scalar_known || a.scalar_value != b.scalar_value ||
         a.variant != b.variant ||
-        (nl_link_pointer_type(c, a.type) &&
+        (nl_root_pointer_type(c, a.type) &&
          (a.reference.place != b.reference.place ||
           a.reference.incarnation != b.reference.incarnation ||
           a.reference.provenance != b.reference.provenance)) ||
         ((a.sum_payload == 0) != (b.sum_payload == 0)))
         return false;
-    if (nl_link_pointer_type(c, a.type) &&
+    if (nl_root_pointer_type(c, a.type) &&
         (a.reference_count || b.reference_count)) {
         b.carrier = a.carrier;
         b.owner_place = a.owner_place;
@@ -3748,7 +3753,7 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
         fputs(";\n", stream) < 0 ||
         (result &&
          (!v0_indent(stream, depth) ||
-          !copy_call_emit_type(stream, f->context, node->type) ||
+          !copy_call_emit_checked_type(stream, f, node) ||
           fprintf(stream, " nl_match_value_%zu_%zu;\n", depth, id) < 0)))
         return false;
     /* A C switch would capture a Break targeting the enclosing iteration.

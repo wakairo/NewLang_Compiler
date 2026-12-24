@@ -64,6 +64,15 @@ bool nl_link_pointer_type(const NLSemanticContext *c, NLTypeId type)
             nl_ordinary_copy_product_type(c, target));
 }
 
+/* A pointer that can name an explicit typed root of ordinary Copy data. A
+ * link is one that a field may hold. */
+bool nl_root_pointer_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_link_pointer_type(c, type) ||
+           (type && type <= c->type_count &&
+            c->types[type - 1].view.kind == NL_TYPE_PTR &&
+            nl_ordinary_copy_member_type(c, c->types[type - 1].view.target));
+}
 bool nl_link_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_sum_type(c, type) &&
@@ -103,7 +112,7 @@ bool nl_link_pointer_package(const NLSemanticContext *c, NLTypeId type,
             expected.references[i] = fact;
         }
     }
-    return nl_link_pointer_type(c, type) && nl_node_value_same(value, expected);
+    return nl_root_pointer_type(c, type) && nl_node_value_same(value, expected);
 }
 
 bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)

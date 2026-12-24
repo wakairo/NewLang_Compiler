@@ -1001,7 +1001,7 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
         original.reference_count &&
         array_child_root(c, original.references[0].place);
     const bool joined_link_copy =
-        original.reference_count && nl_link_pointer_type(c, binding.type);
+        original.reference_count && nl_root_pointer_type(c, binding.type);
     const NLCheckedNodeId id = add(
         check,
         (NLCheckedNodeView){
@@ -9366,6 +9366,20 @@ static NLDomainId live_link_origin(const NLSemanticContext *c, NLTypeId target,
                : 0;
 }
 
+/* An original that ended before the paths split has ended on each of them. */
+static bool ended_link_origin(const NLSemanticContext *c, NLTypeId target,
+                              NLReferenceFacts ref)
+{
+    if (!ref.place || ref.place > c->place_count ||
+        ref.provenance != NL_PROVENANCE_VALID || !ref.readable || ref.scope ||
+        ref.occurrence_dependency)
+        return false;
+    const NLSemanticPlaceView p = c->places[ref.place - 1];
+    return !p.live && p.independent_root && !p.implicit_local && !p.unreached &&
+           !p.parent_aggregate && !p.parent_sum && p.type == target &&
+           p.incarnation == ref.incarnation;
+}
+
 /* The candidates can belong to different Domains. Each use checks its own
  * against all of them. */
 static bool join_read_links(Check *check, NLSemanticValueView *joined,
@@ -9388,11 +9402,14 @@ static bool join_read_links(Check *check, NLSemanticValueView *joined,
             NLBackingRange original, arrived;
             const NLDomainId common =
                 live_link_origin(c, target, ref, &original);
-            if (!common ||
-                common != live_link_origin(in.world, target, ref, &arrived) ||
-                original.region != arrived.region ||
-                original.start != arrived.start ||
-                original.length != arrived.length)
+            const bool ended = ended_link_origin(c, target, ref) &&
+                               ended_link_origin(in.world, target, ref);
+            if (!ended &&
+                (!common ||
+                 common != live_link_origin(in.world, target, ref, &arrived) ||
+                 original.region != arrived.region ||
+                 original.start != arrived.start ||
+                 original.length != arrived.length))
                 return true;
             if (!ref_alternative(check, &result, ref, span))
                 return false;
@@ -11246,8 +11263,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
         /* Without one common package the result keeps the candidates. */
-        link_pointer =
-            root_pointer && pointer_prefix == 0 && !returning && !check->loop;
+        link_pointer = root_pointer && pointer_prefix == 0 && !check->loop;
         if (pointer_prefix == 0 && !link_pointer) {
             if (returning || check->ptr_value_demand != syntax ||
                 !check->allocated_slice ||
@@ -11894,10 +11910,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
 {
     NLSemanticContext *c = check->context;
     const bool product = nl_ordinary_copy_product_type(c, declared);
-    if ((!product && !flat_copy(c, declared) &&
-         !nl_ordinary_copy_sum_type(c, declared) &&
-         !joins_exit_pointer(check, declared)) ||
-        c->region_count != 0)
+    const bool pointer = joins_exit_pointer(check, declared);
+    if (!product && !flat_copy(c, declared) &&
+        !nl_ordinary_copy_sum_type(c, declared) && !pointer)
         goto precision;
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
          ++k) {
@@ -11919,7 +11934,8 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
             bool fields[NL_SEMANTIC_MAX_ENTRIES] = {false};
             /* The function boundary folds the actual Return snapshots even
              * when there is no lexical normal successor to supply a frame. */
-            if (!nl_ordinary_copy_member_type(c, declared) || e->count != 1 ||
+            if ((!nl_ordinary_copy_member_type(c, declared) && !pointer) ||
+                e->count != 1 ||
                 !check_function_return_effect(
                     check, b, (NLCheckedResult){.type = declared}, e->values[0],
                     check->function_value_prefix, check->function_fact_prefix,
@@ -11941,8 +11957,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
         for (size_t j = c->domain_count; j < b->domain_count; ++j)
             if (b->domains[j].live)
                 goto precision;
-        for (size_t j = 0; j < b->region_count; ++j)
-            if (b->regions[j].view.live)
+        for (size_t j = 0; j < c->region_count || j < b->region_count; ++j)
+            if ((j < c->region_count && c->regions[j].view.live) !=
+                (j < b->region_count && b->regions[j].view.live))
                 goto precision;
         for (size_t j = check->function_binding_floor; j < c->binding_count;
              ++j)
@@ -14604,7 +14621,8 @@ static bool normal_match_value(const NLSemanticContext *c,
         return result->result_count == 1 &&
                nl_ordinary_copy_loose_product(c, type,
                                               result->results[0].value);
-    if (!nl_ordinary_copy_sum_type(c, type))
+    const bool pointer = nl_root_pointer_type(c, type);
+    if (!pointer && !nl_ordinary_copy_sum_type(c, type))
         return nl_ordinary_copy_member_type(c, type) &&
                normal_scalar_result(c, result, c->types[type - 1].view.kind);
     const NLCheckedResult output = result->results[0];
@@ -14612,7 +14630,9 @@ static bool normal_match_value(const NLSemanticContext *c,
     return result->result_count == 1 && output.type == type &&
            nl_semantic_value_view(c, output.value, &value) &&
            value.carrier == NL_CARRIER_LOOSE && !value.owner_place &&
-           !value.sum_owner && nl_ordinary_sum_package(c, type, output.value);
+           !value.sum_owner &&
+           (pointer ? nl_link_pointer_package(c, type, value)
+                    : nl_ordinary_sum_package(c, type, output.value));
 }
 
 static bool normal_u8_result(const NLSemanticContext *c,
@@ -15430,10 +15450,11 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         for (size_t i = 0; i < edges; ++i)
             incoming[i] = (CopyIncoming){post[i], result[i].value};
         const bool link =
-            !check->loop && !match->borrowed && nl_link_type(c, match->type);
+            nl_root_pointer_type(c, match->type) ||
+            (!check->loop && !match->borrowed && nl_link_type(c, match->type));
         const bool imported = changed || match->borrowed;
         if (link)
-            joined = join_link_result(check, incoming, edges, span);
+            joined = join_copy_packages(check, incoming, edges, span);
         else if (imported)
             joined = join_copy_packages(check, incoming, edges, span);
         else
@@ -16853,9 +16874,11 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     const bool unreached =
         value.variant && value.variant != variants[chosen_index];
     NLPlaceId assumed = 0;
-    if (paths && unreached &&
-        !assume_link_target(&chosen, binder, &assumed, chosen_arm->span))
-        goto chosen_failure;
+    if (paths && unreached) {
+        check->unreached = chosen.unreached = true;
+        if (!assume_link_target(&chosen, binder, &assumed, chosen_arm->span))
+            goto chosen_failure;
+    }
     const size_t used =
         begin_path_replay(paths, choices[chosen_index], unreached);
     NLCheckedNodeId body =
@@ -18716,7 +18739,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
         !pointer.reference.place && !pointer.reference_count;
     const bool joined_link = pointer.reference_count && !write &&
                              !check->loop &&
-                             nl_link_pointer_type(c, pointer.type);
+                             nl_root_pointer_type(c, pointer.type);
     if (!abstract &&
         ((!joined_link && !concrete_ref(check, pv, syntax->span)) ||
          !reference_live(check, pv, syntax->span)))
