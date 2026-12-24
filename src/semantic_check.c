@@ -9268,13 +9268,14 @@ static NLDomainId live_link_origin(const NLSemanticContext *c, NLTypeId target,
                : 0;
 }
 
+/* The candidates can belong to different Domains. Each use checks its own
+ * against all of them. */
 static bool join_read_links(Check *check, NLSemanticValueView *joined,
                             const CopyIncoming *incoming, size_t count,
                             NLSourceSpan span)
 {
     const NLSemanticContext *c = check->context;
     const NLTypeId target = c->types[joined->type - 1].view.target;
-    NLDomainId domain = 0;
     if (check->loop || !nl_allocated_copy_type(c, target))
         return true;
     NLSemanticValueView result = {.type = joined->type};
@@ -9289,13 +9290,12 @@ static bool join_read_links(Check *check, NLSemanticValueView *joined,
             NLBackingRange original, arrived;
             const NLDomainId common =
                 live_link_origin(c, target, ref, &original);
-            if (!common || (domain && common != domain) ||
+            if (!common ||
                 common != live_link_origin(in.world, target, ref, &arrived) ||
                 original.region != arrived.region ||
                 original.start != arrived.start ||
                 original.length != arrived.length)
                 return true;
-            domain = common;
             if (!ref_alternative(check, &result, ref, span))
                 return false;
         }
@@ -11015,10 +11015,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
         /* Without one common package the result keeps the candidates. */
-        link_pointer = pointer_prefix == 0 && !returning && !check->loop &&
-                       nl_link_pointer_type(c, types[0]) &&
-                       !nl_recursive_local_type(
-                           c, c->types[types[0] - 1].view.target);
+        link_pointer =
+            pointer_prefix == 0 && !returning && !check->loop &&
+            nl_link_pointer_type(c, types[0]) &&
+            !nl_recursive_local_type(c, c->types[types[0] - 1].view.target);
         if (pointer_prefix == 0 && !link_pointer) {
             if (returning || check->ptr_value_demand != syntax ||
                 !check->allocated_slice ||
@@ -11081,8 +11081,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (ordinary) {
             if (counts[0] && !link_pointer &&
                 (results[i].type != types[0] ||
-                              !nl_ordinary_copy_package(
-                                  post[i], types[0], results[i].value, 0, 0))) {
+                 !nl_ordinary_copy_package(post[i], types[0], results[i].value,
+                                           0, 0))) {
                 if_precision(check, syntax->span);
                 return 0;
             }
@@ -19445,12 +19445,11 @@ static bool body_signature(const NLSemanticContext *c,
             return false;
         const bool aggregate = copy_call_aggregate_type(c, type);
         structured |= aggregate;
-        by_value &= aggregate || nl_ordinary_copy_member_type(c, type) ||
-                    ordinary_aggregate_ref(c, type) ||
-                    ordinary_scalar_ref(c, type) ||
-                    ordinary_domain_read_ref(c, type) ||
-                    ordinary_resource_owner(c, type) ||
-                    ordinary_root_pointer(c, type);
+        by_value &=
+            aggregate || nl_ordinary_copy_member_type(c, type) ||
+            ordinary_aggregate_ref(c, type) || ordinary_scalar_ref(c, type) ||
+            ordinary_domain_read_ref(c, type) ||
+            ordinary_resource_owner(c, type) || ordinary_root_pointer(c, type);
     }
     return !structured || by_value;
 }
