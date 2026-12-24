@@ -360,6 +360,13 @@ NLCheckStatus nl_sem_function_exit(const NLSemanticContext *,
 /* Concrete candidate state helpers; no general allocator/transaction DSL. */
 NLCheckStatus nl_sem_clone(const NLSemanticContext *, NLSemanticContext **);
 void nl_sem_commit(NLSemanticContext *, NLSemanticContext *);
+/* Do two worlds that one expression left behind from the same entry, each with
+ * its result or 0, go on in the same way? False where that is not shown. */
+NLCheckStatus nl_sem_same_continuation(const NLSemanticContext *entry,
+                                       const NLSemanticContext *a,
+                                       NLValueId left,
+                                       const NLSemanticContext *b,
+                                       NLValueId right, bool *same);
 NLCheckStatus nl_sem_compound(NLSemanticContext *, NLSemanticTypeKind, NLTypeId,
                               NLAccessSyntax, bool, NLTypeId *);
 NLCheckStatus nl_sem_new_value(NLSemanticContext *, NLSemanticValueView,
