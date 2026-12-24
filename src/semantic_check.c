@@ -427,6 +427,16 @@ static size_t begin_path_replay(Paths *paths, size_t choices, bool impossible)
     return used;
 }
 
+/* The target that an excluded arm assumed for its link lasts until the arm or
+ * the function that goes on from it ends. No execution ever holds it. */
+static void forget_assumed(NLSemanticContext *c, size_t floor)
+{
+    for (size_t i = floor; i < c->place_count; ++i)
+        if (c->places[i].live && c->places[i].unreached &&
+            c->places[i].independent_root)
+            nl_raw_forget_root(c, i + 1);
+}
+
 /* No execution of this path enters the arm, so a violation there is no
  * violation of the program. */
 static void unreached_failure(const Paths *paths, Check *branch)
@@ -1761,6 +1771,9 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             return false;
         }
         for (size_t i = 0; i < c->place_count; ++i) {
+            if (c->places[i].live && c->places[i].governing_domain == domain &&
+                c->places[i].unreached)
+                nl_raw_forget_root(c, i + 1);
             if (c->places[i].live && c->places[i].governing_domain == domain) {
                 fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
                      "P3-GOVERNED-ROOTS-LIVE",
@@ -7358,6 +7371,7 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
     if (!end_bindings(check, check->function_binding_floor, syntax->span))
         return 0;
     leave_borrowed_arms(check, NULL);
+    forget_assumed(check->context, check->function_place_floor);
     NLCheckStatus status =
         nl_sem_function_exit(check->context, check->function_scope_floor,
                              check->function_place_floor);
@@ -7872,8 +7886,10 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
     const NLFunctionEntry *active = local_body_function(check);
     if (active && !active->count && !strcmp(active->name, "main"))
         check->relay_site = &relay_site;
+    const size_t places = check->context->place_count;
     check->artifact->root = source_block(check, syntax);
     check->relay_site = NULL;
+    forget_assumed(check->context, places);
     if (check->artifact->root == 0 ||
         !body_result(check, check->function_result, check->artifact->root,
                      syntax->span))
@@ -11022,6 +11038,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             goto failure;
         if (paths)
             paths->impossible = impossible;
+        forget_assumed(branch.context, c->place_count);
         outcomes[i] = *view(&branch, body);
         if (logical && (branch.terminated || outcomes[i].result_count != 1 ||
                         outcomes[i].type != cond.type)) {
@@ -15668,6 +15685,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
             goto failure;
         if (paths)
             paths->impossible = impossible;
+        forget_assumed(branch.context, c->place_count);
         NLCheckedNodeView result = *view(&branch, body);
         const bool copy_return =
             ordinary && nl_control_exits_count(branch.artifact->exits) != 0;
@@ -16577,8 +16595,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                 goto failure;
             (void)leave_borrowed_arm(&branch, &selected);
         }
-        if (assumed)
-            nl_raw_forget_root(branch.context, assumed);
+        forget_assumed(branch.context, c->place_count);
         if (!branch.terminated) {
             ++normal;
             normal_index = i;
@@ -16888,8 +16905,6 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                        sites[chosen_index]);
     if (body == 0)
         goto chosen_failure;
-    if (assumed)
-        nl_raw_forget_root(c, assumed);
     if (paths)
         paths->used = used;
     check->terminated = chosen.terminated;
@@ -19479,9 +19494,10 @@ static bool another_path(Check *check, const Check *joined, size_t *worlds)
         paths->passed = true;
     } else if (check->status == NL_CHECK_OUT_OF_MEMORY ||
                check->status == NL_CHECK_INTERNAL_ERROR ||
-               (check->status == NL_CHECK_SEMANTIC_ERROR && paths->used < 2)) {
+               (check->status == NL_CHECK_SEMANTIC_ERROR && paths->used < 2 &&
+                !paths->impossible)) {
         return false;
-    } else if (!paths->limited &&
+    } else if (!paths->limited && !paths->impossible &&
                !strcmp(check->diagnostic.diagnostic.category, "semantic")) {
         if (!paths->failed)
             paths->failure = check->diagnostic;
