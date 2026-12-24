@@ -107,8 +107,8 @@ static bool registration(void)
     CHECK(test_unchanged(f.context, &before));
     nl_syntax_tree_destroy(tree);
     nl_source_destroy(source);
-    char calls[600] = "{";
-    for (size_t i = 0; i < 65; ++i)
+    char calls[1000] = "{";
+    for (size_t i = 0; i < 129; ++i)
         strcat(calls, "noop();");
     strcat(calls, "}");
     CHECK(test_rejected(f.context, calls, TEST_SOURCE, NL_CHECK_RESOURCE_LIMIT,
