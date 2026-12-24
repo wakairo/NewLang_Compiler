@@ -2963,6 +2963,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2469_link_read_choices.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2469/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_reference_pointers.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2447_unknown_index.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2447/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3288,7 +3291,8 @@ include(tests/p1455/CMakeLists.txt)
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/node_link_source_test.py"
         "$<TARGET_FILE:newlangc>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl")
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/node_link_semantic.nl"
+        "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     target_link_libraries(recursive_type_test PRIVATE newlang_semantic newlang_parser)
     target_link_options(recursive_type_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
     foreach(group parser identity source cycle negatives failures)
@@ -3418,6 +3422,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2468_affine_sums.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2469_link_read_choices.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2479_carried_grants.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2476_reference_pointers.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(${p2437_loop_places_rollback}
         p2437_loop_places_named_output.unit PROPERTIES TIMEOUT 180)
