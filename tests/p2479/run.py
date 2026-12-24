@@ -169,6 +169,14 @@ def main(compiler, host, sanitizer):
             "    let ended = unlink", "    finalize_domain(shared);\n    let ended = unlink")),
             "P3-GOVERNED-ROOTS-LIVE")
 
+        # A consumed name stays taken in its own scope (section 27.1a).
+        native(HERE / "renamed.nl", SINGLE)
+        renamed = (HERE / "renamed.nl").read_text()
+        reject("name-taken-in-scope", changed(renamed, (
+            "let life = lifetime_domain()", "let region = lifetime_domain()"), (
+            "loan_read(life)", "loan_read(region)"), ("region: life }", "region: region }")),
+            "P5-DUPLICATE-BINDING")
+
         native(HERE / "transfer.nl", {
             (0, False): "A1 A2 F2 A3 F3 A4 F4 F1 A5 F5", (1, False): "N1",
             (2, False): "A1 N2 A3 F3 A4 F4 F1 A5 F5", (3, False): "A1 A2 F2 N3 A4 F4 F1 A5 F5",
