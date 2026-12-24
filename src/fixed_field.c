@@ -152,6 +152,50 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
+bool nl_product_owner_member(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && type <= c->type_count &&
+           (type == nl_semantic_domain_type(c) ||
+            c->types[type - 1].view.kind == NL_TYPE_ALLOCATION ||
+            c->types[type - 1].view.kind == NL_TYPE_STORAGE);
+}
+
+/* Which members one product may hold together (section 16.4). A pointer needs
+ * a member that owns something beside it. Holding them together states nothing
+ * about a common origin: ending and releasing check the actual values. */
+bool nl_product_member_type(const NLSemanticContext *c, NLTypeId type,
+                            bool owning)
+{
+    if (!type || type > c->type_count)
+        return false;
+    if (!owning)
+        return nl_ordinary_copy_member_type(c, type);
+    return nl_product_owner_member(c, type) ||
+           c->types[type - 1].view.kind == NL_TYPE_PTR ||
+           (nl_ordinary_copy_member_type(c, type) && !nl_link_type(c, type));
+}
+
+bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!type || type > c->type_count)
+        return false;
+    const NLTypeEntry *t = &c->types[type - 1];
+    if (t->incomplete || t->recursive_header || t->allocated_target ||
+        t->one_backing_target || t->live_tail_target || t->nominal_family ||
+        t->view.kind != NL_TYPE_NOMINAL || !t->view.layout_known ||
+        t->view.is_copy || t->view.is_discardable || !t->view.field_count ||
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS)
+        return false;
+    bool owns = false;
+    for (size_t i = 0; i < t->view.field_count; ++i) {
+        if (!t->field_names[i] ||
+            !nl_product_member_type(c, t->field_types[i], true))
+            return false;
+        owns |= nl_product_owner_member(c, t->field_types[i]);
+    }
+    return owns;
+}
+
 /* A result is loose and an installed aggregate names its actual local place.
  * Each resolved member belongs to its actual parent in this same world. */
 static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,

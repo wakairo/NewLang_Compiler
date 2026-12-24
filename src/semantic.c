@@ -102,7 +102,9 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         return NL_CHECK_OUT_OF_MEMORY;
     }
     *copy = (NLSemanticContext){.last_incarnation = source->last_incarnation,
-                                .last_value_fact = source->last_value_fact};
+                                .last_value_fact = source->last_value_fact,
+                                .definition_owner_values =
+                                    source->definition_owner_values};
     NLCheckStatus status = NL_CHECK_OK;
     void *storage = NULL;
     if (source->nominal_family) {
@@ -397,6 +399,17 @@ bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
              * reads an expired C pointer. */
             field.size = sizeof(uintptr_t);
             field.alignment = _Alignof(uintptr_t);
+            field.layout_known = true;
+        } else if (field.kind == NL_TYPE_PTR ||
+                   field.kind == NL_TYPE_ALLOCATION ||
+                   field.kind == NL_TYPE_STORAGE) {
+            /* The parts of one allocation travel as the same address. */
+            field.size = sizeof(uintptr_t);
+            field.alignment = _Alignof(uintptr_t);
+            field.layout_known = true;
+        } else if (fields[i] == nl_semantic_domain_type(c)) {
+            field.size = 1;
+            field.alignment = 1;
             field.layout_known = true;
         }
         if (!field.layout_known || !field.size || !field.alignment ||
@@ -859,9 +872,10 @@ void nl_sem_end_value(NLSemanticContext *c, NLValueId value)
     const NLSemanticValueView original = c->values[value - 1];
     if (original.sum_payload != 0)
         nl_sem_end_value(c, original.sum_payload);
-    for (size_t f = 0; f < original.field_count; ++f) {
-        nl_sem_end_value(c, original.fields[f]);
-    }
+    /* A package that was taken apart no longer owns its members. */
+    for (size_t f = 0; f < original.field_count; ++f)
+        if (c->values[original.fields[f] - 1].aggregate_owner == value)
+            nl_sem_end_value(c, original.fields[f]);
     c->values[value - 1].carrier = NL_CARRIER_ENDED;
     c->values[value - 1].owner_place = 0;
     c->values[value - 1].aggregate_owner = 0;
@@ -1224,6 +1238,7 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
          c->types[result - 1].view.kind == NL_TYPE_ARRAY) &&
         c->types[result - 1].live_tail_target == 0 && !relay && !choice &&
         (!body || (!nl_ordinary_copy_product_type(c, result) &&
+                   !nl_owner_product_type(c, result) &&
                    !nl_fixed_array_type(c, result)))) {
         return NL_CHECK_SEMANTIC_UNSUPPORTED; /* no opaque aggregate result mint
                                                */
@@ -1317,7 +1332,9 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
         return NL_CHECK_SEMANTIC_ERROR;
     if (count > NL_SEMANTIC_MAX_FIELDS)
         return NL_CHECK_RESOURCE_LIMIT;
-    bool copy = true, discard = true;
+    bool copy = true, discard = true, owning = false;
+    for (size_t f = 0; product && f < count; ++f)
+        owning |= nl_product_owner_member(c, fields[f].type);
     for (size_t f = 0; f < count; ++f) {
         if (fields[f].name == NULL || fields[f].name[0] == 0 ||
             fields[f].type == 0 || fields[f].type > c->type_count)
@@ -1325,7 +1342,7 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
         if (c->types[fields[f].type - 1].incomplete)
             return NL_CHECK_SEMANTIC_ERROR;
         const NLSemanticTypeView t = c->types[fields[f].type - 1].view;
-        if (product ? !nl_ordinary_copy_member_type(c, fields[f].type)
+        if (product ? !nl_product_member_type(c, fields[f].type, owning)
                     : (t.field_count != 0 || fields[f].type == 2 ||
                        (t.kind != NL_TYPE_NOMINAL && t.kind != NL_TYPE_BOOL &&
                         t.kind != NL_TYPE_BYTE && t.kind != NL_TYPE_U8 &&
