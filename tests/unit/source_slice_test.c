@@ -69,6 +69,7 @@ static bool parser_tests(void)
         "Pair{_:x}",
         "let Pair{_}=x",
         "let Pair{a,b} = pair;",
+        "let Pair{a:renamed,b}=p", /* §16.1 field_name: binding_name */
         "f({let x=y;x},Pair{a:x,b:y})"};
     for (size_t i = 0; i < sizeof(valid) / sizeof(valid[0]); ++i)
         CHECK(parse_case(valid[i], NL_PARSE_OK));
@@ -78,10 +79,11 @@ static bool parser_tests(void)
                              "Pair{a:x b:y}"};
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
         CHECK(parse_case(invalid[i], NL_PARSE_SYNTAX_ERROR));
-    const char *unsupported[] = {
-        "let(a,_)=f()",     "let(a,(b,c))=f()", "let Pair{a:renamed,b}=p",
-        "struct Pair{a:T}", "{ |x:T| x }",      "let [a,b]=x",
-        "Pair{a,b}",        "let Pair{a,..}=p", "let Pair{a{b},c}=p"};
+    const char *unsupported[] = {"let(a,_)=f()",       "let(a,(b,c))=f()",
+                                 "let Pair{a:_,b}=p",  "struct Pair{a:T}",
+                                 "{ |x:T| x }",        "let [a,b]=x",
+                                 "Pair{a,b}",          "let Pair{a,..}=p",
+                                 "let Pair{a{b},c}=p", "let Pair{a:P{b},c}=p"};
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); ++i)
         CHECK(parse_case(unsupported[i], NL_PARSE_SYNTAX_UNSUPPORTED));
     /* Source order, structural roles and precise name spans. */
