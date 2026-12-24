@@ -228,6 +228,49 @@ fn f(n: usize) -> u8 {
 }
 """ + main_of("let x = f(usize(3));", "assert(x == u8(5));"), QUIET, (
         ("written-one", "array_span(w), usize(16)", "array_span(w), usize(17)", ELEMENT),)),
+    "loop-later-write": ("""
+fn f(a: ref<read,Array<u8,8>>, n: usize) -> u8 {
+    let i = usize(3);
+    let small = i < usize(8);
+    loop (k = usize(0), t = u8(0)) {
+        if (k < n) {
+            let v = if (small) { read(element(array_span(a), usize(3))) } else { u8(0) };
+            let j = i;
+            let w = if (j < usize(8)) { read(element(array_span(a), j)) } else { v };
+            loan_write(i) { |c| store(c, usize(9)) };
+            continue(k + usize(1), w);
+        } else { break t; }
+    }
+}
+""" + main_of(f"let t = {array(8)};", "let x = loan_read(t) { |r| f(r, usize(3)) };",
+              "assert(x == u8(3));"), QUIET, (
+        ("check-before-loop", "if (j < usize(8))", "if (small)", ELEMENT),
+        ("known-at-entry", "if (j < usize(8))", "if (k < n)", ELEMENT))),
+    "either-condition": ("""
+fn f(a: ref<read,Array<u8,8>>, i: usize, all: bool) -> u8 {
+    let ok = i < usize(8) && all;
+    if (ok) { read(element(array_span(a), i)) } else { u8(0) }
+}
+""" + main_of(f"let t = {array(8)};", "let x = loan_read(t) { |r| f(r, usize(6), true) };",
+              "assert(x == u8(6));"), QUIET, (
+        ("or", "&& all", "|| all", ELEMENT),
+        ("other-arm", "{ read(element(array_span(a), i)) } else { u8(0) }",
+         "{ u8(0) } else { read(element(array_span(a), i)) }", ELEMENT))),
+    # Cutting the logical length once makes a read past it a missing check, although
+    # it stays inside the array (the shape of CVE-2025-9086).
+    "logical-length": ("""
+fn second(path: ref<read,Array<u8,8>>, n: usize) -> u8 {
+    if (n <= usize(8)) {
+        let s = subspan(array_span(path), usize(0), n);
+        if (usize(1) < n) { read(element(s, usize(1))) } else { u8(0) }
+    } else { u8(0) }
+}
+""" + main_of(f"let t = {array(8)};", "let x = loan_read(t) { |r| second(r, usize(2)) };",
+              "assert(x == u8(1));", "let y = loan_read(t) { |r| second(r, usize(1)) };",
+              "assert(y == u8(0));"), QUIET, (
+        ("empty", "usize(1) < n", "usize(1) <= n", ELEMENT),
+        ("capacity", "usize(1) < n", "usize(1) < usize(8)", ELEMENT),
+        ("cut", "n <= usize(8)", "n <= usize(9)", SUBSPAN))),
     "shift": ("""
 fn high(x: u32, n: usize) -> u32 { if (n < usize(32)) { x >> n } else { u32(0) } }
 fn digit(a: ref<read,Array<u8,16>>, x: u8) -> u8 {
