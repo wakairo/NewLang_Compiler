@@ -8,7 +8,8 @@ add_test(NAME p1393_temporal_oom.unit COMMAND p1393_owned oom "${CMAKE_CURRENT_S
 add_executable(p1393_probe tests/p1393/probe.c)
 target_link_libraries(p1393_probe PRIVATE newlang_semantic newlang_parser)
 add_test(NAME p1393_source.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393/cli.py" "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393/cli.py" "${NEWLANG_BEFORE_GCC_GUARD}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393"
+    "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
 add_test(NAME p1393_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393/native.py" "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:p1393_probe>"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1393" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

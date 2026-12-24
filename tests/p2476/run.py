@@ -8,7 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2429"))
-from final_state import observed, run_c17  # noqa: E402
+from local_trace import ends_with, run_c17  # noqa: E402
 from links import nodes, store  # noqa: E402
 
 LINK = "Option<ptr<Node>>"
@@ -115,9 +115,9 @@ class Local:
 
     def expected(self):
         def show(name, value):
-            return (-1 if value is None else value) if name in self.links else value
-        return "".join(f"{k}:" + "".join(f" {show(name, node[name])}" for name in self.fields) + "\n"
-                       for k, node in enumerate(self.state))
+            return "-" if name in self.links and value is None else str(value)
+        return " ".join(f"{k}=" + ",".join(show(name, node[name]) for name in self.fields)
+                        for k, node in enumerate(self.state))
 
 
 def again(node, access):
@@ -170,9 +170,8 @@ def main():
             if subprocess.run([compiler, "--check", str(source)], capture_output=True, timeout=60).returncode:
                 seen["check"] += 1
                 continue
-            c17 = run([compiler, str(source)]).stdout
-            run_c17(cc, sanitizer, observed(c17, program.fields, program.links, len(program.state)),
-                    program.expected())
+            ends_with(run([compiler, str(source)]), cc, sanitizer, program.expected(),
+                      fields=program.fields, links=program.links)
             seen["native"] += 1
     assert seen["native"] * 2 > count, seen
     print("P2476 pointers from references PASS", seen)

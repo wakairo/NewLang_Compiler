@@ -30,6 +30,5 @@ add_test(NAME p1412_output_malloc_oom.unit COMMAND p1412_emitter oom
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1408/S-v1-same-original-two-paths.nl")
 add_test(NAME p1412_cli_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1412/native_ci.py" "$<TARGET_FILE:newlangc>"
-    "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-    "${CMAKE_CURRENT_BINARY_DIR}/p1412-ci-native")
+    "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
 set_tests_properties(p1412_cli_native.integration PROPERTIES TIMEOUT 120)

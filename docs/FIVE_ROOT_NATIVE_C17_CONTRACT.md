@@ -75,28 +75,24 @@ provides five checked original identities/payloads and six scoped root,
 projection/mode and occurrence records to the test observer. It does not
 invoke the emitter or create a positive authority prelude.
 
-`five_platform.c` interposes only generated application's guest malloc/free.
-Nth-call NULL injection (1..5) is separate from compiler OOM. Each success
-uses real platform malloc; no heap bytes are initialized or repaired there.
+`tests/p2476/heap_trace.c` receives every memory access, request and release of
+the generated program and reads no generated name, hook or spelling (#2476).
+Nth-call NULL injection (1..5) is separate from compiler OOM. Released memory is
+kept, so that an access or a release after the release is part of the trace.
 
-`five_observer.h` maintains test bookkeeping and reads live application
-objects. It checks actual distinct addresses, scalar payloads, old/new Option
-values, root/domain/projection/mode correspondence and every explicit terminal
-sequence. Immediately after Change six, before any EndRoot, it inspects all
-15 sibling fields, including the exact seven required structural facts.
-**After this snapshot it never reads Node fields again.** Remaining EndRoot
-and free-order observations use captured integer addresses and checked IDs.
-It never writes, links, unlinks or frees application storage.
+The test states the expected steps from the source: five nodes, the six link
+writes in order, and the releases in reverse order. After each write the trace
+shows all three links and the payload of the node, so the seven required
+structural facts are visible.
 
-The observer's seven-fact library policy is independent of emission. Changing
-`A.prev=C` to the memory-safe `A.prev=B` remains source-admitted and produces
-different real C, but deliberately fails this policy oracle. It is not a
+The seven-fact library policy is independent of emission. Changing
+`A.prev=C` to the memory-safe `A.prev=B` remains source-admitted and gives a
+different trace, so it deliberately fails this policy. It is not a
 language-invalid result or a checker finding. Alpha/arm/constructor-argument
-permutations and canonical comments preserve the real topology; constructor
-permutations visibly alter generated C rather than a hardcoded body.
+permutations and canonical comments preserve the real topology.
 
-The same production output is also compiled without observer hooks for all
-six worlds, and with neither observer nor allocation shim for real-platform
+The same production output is also compiled without the trace for all
+six worlds, and with neither trace nor allocation shim for real-platform
 all-Some execution. Instrumentation is not required for correct behavior.
 
 ## Failure/ownership contract and limits
@@ -117,9 +113,8 @@ Tests exhaust all 845 allocator failure points in revalidation plus emission,
 check unchanged snapshot/view/output/length, and compare clean retry bytes.
 57 certificate poisons and 110 additional traversal/scalar/payload/entry/
 domain/loan poisons must fail before any C publication. Source negatives keep
-their established diagnostics. Native C mutants fail via active observer
-checks, exit 77 before invalid real free/dereference; post-free requests use
-pre-captured integer identity, not a load of an indeterminate freed pointer.
+their established diagnostics. Native C mutants are noticed by the
+memory trace, which keeps released memory and passes no invalid release on.
 Sanitizer crashes after UB are not accepted evidence.
 
 This contract stops at **five-root pre-detach native execution**. It does not

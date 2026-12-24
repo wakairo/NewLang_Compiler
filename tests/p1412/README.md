@@ -35,16 +35,9 @@ and e30944a; its current file is mechanically forward-formatted, including
 line/column changes, with no assertion or expected-value change. The semantic
 negative and original ptr-copy OOM registrations remain active.
 
-`native.py PACKET` performs exactly eight process runs (one raw, seven passive),
-without modifying generated C: GCC/Clang O0/O2, true/false IF, H0/H1/H2 cleanup.
-Clang observations also use ASan/UBSan/LSan. It refuses to repeat a saved ledger.
-
-`p1412_cli_native.integration` uses the portable `native_ci.py` adapter with
-CTest-provided real newlangc, host C compiler and sanitizer. It uses a fresh
-output directory, emits S/T once each, and compiles the unmodified output with
-strict C17: raw S/T at O0, passive S/T H2 at O2, and passive common-prefix S
-H0/H1 at O2 (six guest runs). The existing observer checks actual arm selection,
-original identity, initial None Copy and exactly-once cleanup. It never writes
-guest state. H0/H1 do not reach the IF. Raw C, commands, exit status, hashes and
-failed apparatus are retained in the printed receipt directory. This does not
-establish general soundness, all allocator failure sites or Product PASS.
+`p1412_cli_native.integration` (`native_ci.py`) emits S and T with the real
+newlangc and runs the unmodified output under `tests/p2476/heap_trace.c` in all
+three allocation worlds, and also without the trace at O0 and O2 (#2476). Both
+arms name the same node, so a variant with a payload read inside one arm shows
+which arm runs. This does not establish general soundness, all allocator failure
+sites or Product PASS.

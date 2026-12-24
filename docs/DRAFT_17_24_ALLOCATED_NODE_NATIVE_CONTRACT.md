@@ -84,22 +84,17 @@ source checking: scalar values and selected ptr/stability symbols. The Python
 harness uses those results for expected values and checks emitted operand use.
 The emitter has no source AST/text input.
 
-`allocated_observer.h` only observes actual native values/addresses and event
-order. Its abort-on-failure checks remain active under NDEBUG. It never writes a
-Node, initializes topology, allocates or frees. H memory reads occur before
-EndRoot; after release only integer address observations remain. The observer
-checks distinct lexical/heap objects, initialized scalar/tag values, linked and
-copied Option values, Some binder, selected reloan pointer/token, actual unlink,
-EndRoot/raw/finalize order and one matching platform release.
+`tests/p2476/heap_trace.c` receives every memory access, request and release of
+the generated program and reads no generated name, hook or spelling (#2476).
+The test states the expected trace from the source: initialization, reads,
+unlink and one release, and only the request when it fails. The head is a local,
+so a variant of the source reads the payload through the copied link and asserts
+the unlink. The program without the trace is compiled and run too.
 
-`allocated_platform.c` is a separate test-only platform-call interceptor.
-Success delegates the generated malloc unchanged. Controlled failure returns
-only NULL. Free instrumentation checks the exact generated request and delegates
-that request to real free; it supplies no additional cleanup. Test-only
-`-fno-builtin-malloc/free` preserves call interception. Unobserved generated C is
-also compiled/executed. Instrumentation is inert in ordinary product output.
+`allocated_platform.c` is a separate test-only platform-call interceptor that
+other native tests still use.
 
-Corrupted generated-C controls must strict-compile and fail the observer: wrong
+Corrupted generated-C controls must be noticed by the same trace: wrong
 tag/pointer/payload, omitted unlink, missing/extra release, and release before
 EndRoot. They demonstrate observation sensitivity, not independent Red Team
 review or complete memory-safety proof.

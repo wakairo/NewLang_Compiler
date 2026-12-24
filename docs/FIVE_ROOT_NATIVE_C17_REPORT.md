@@ -114,7 +114,7 @@ ctest --test-dir build-five --output-on-failure
 ./build-five/newlangc tests/fixtures/five_root_three_field.nl > five.c
 gcc -std=c17 -Wall -Wextra -Wpedantic -Werror five.c -o five
 ./five
-NEWLANG_FIVE_EVIDENCE=/tmp/five-native.json python3 tests/integration/five_native_test.py \
+python3 tests/integration/five_native_test.py \
   build-five/newlangc build-five/five_checked_probe gcc \
   tests/fixtures/five_root_three_field.nl none
 ```

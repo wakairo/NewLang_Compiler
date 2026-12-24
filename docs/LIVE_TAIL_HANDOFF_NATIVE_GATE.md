@@ -62,16 +62,11 @@ static asserts を継承する。NewLang C ABI/layout保証へ昇格しない。
 checked INIT / ROOT / FIELD / CALL証拠を取得する。observer expectationsはこの独立probeから渡す。
 emitterのsource spellingや生成Cの定数から期待値を作らない。
 
-`handoff_observer.h` は既存two-heap observerの独立したread-only拡張。
-Hのbytesを書かず、authorityを作らず、link修復やfreeをしない。mutableなのは観測bookkeepingのみ。
-既存 `two_heap_platform.c` のNULL-only shimは成功時にreal malloc/freeへ必ず委譲する。
-observerはmallocで得た実アドレス、physical link None→Some(tail)→None、Option Copy、selected safe reloan、
-checked field/scope/root identity、EndRoot→full raw→finalize→release→real freeを検査する。
-
-transfer/receiver entryでは、元のtail ptr/handle/D、donor A/D carrierゼロ、fresh callee parameter address、
-checked parameter symbolを確認する。free callbackはcallee entry/exitの間にtailを一度だけ解放し、
-その後donorがheadを解放したことを区別する。EndRoot後はH bytesを読み直さない。
-NDEBUGでもVERIFYは有効で、observerなしの同じ生成Cのplain nativeも実行する。
+`tests/p2476/heap_trace.c` が、生成されたprogramの全メモリの読み書き・確保・解放を受け取る。
+生成Cの名前・hook・書き方には依存しない（#2476）。期待する手順は、試験がsourceから手で書く。
+headのlinkがNone→Some(tail)→Noneと変わること、receiverがtailを先に一度だけ解放し、その後でheadが解放されることを、
+この記録で確かめる。receiverが受け取ったnodeを読むsourceの版で、渡されたpointerも確かめる。
+記録を付けない同じ生成Cのplain nativeも実行する。`handoff_observer.h` はlive_returnの試験だけが使う。
 
 同じ生成Cを3つの実malloc結果で実行する:
 
@@ -87,13 +82,13 @@ optional receiver readがある場合は既存4 root/scope観測にsame-D receiv
 
 ## Falsification / rollback / regression
 
-- native primary / renamed H・fields・parameter binders・receiver / optional readなしの3 source variants。
-  それぞれ3 outcomesをobserverあり/なしでNDEBUG実行し、generated Cは2回生成して完全一致。
+- native primary / renamed H・fields・parameter binders・receiver / optional readなし /
+  receiverがpayloadを読む版の4 source variants。それぞれ3 outcomesを記録あり/なしでNDEBUG実行し、generated Cは2回生成して完全一致。
 - 三同型mismatch、Consumed donor、stale ptr、scope conflict等の既存21 actual-source negativesは維持。
-  rejectionはC公開前。既存8 semantic positivesはreal receiver Cの生成を要求する。
+  rejectionはC公開前。既存8 semantic positivesは、生成Cの実行記録がsourceの手順と一致することを要求する。
 - 10 generated-C corruption controls: wrong callee tail ptr / wrong call ptr / forged Some / missing unlink /
   cross free / donor premature tail free / double free / early free / second-NULL head leak / omitted receiver free。
-  random crashやsanitizer failureのみをPASSにせず、observerのSIGABRTを要求する。
+  random crashやsanitizer failureのみをPASSにせず、記録の差を要求する。
 - 32 checked certificate / operand / entry / post / scope / mismatched or cloned-world mutationsが
   unsupportedでoutput NULL・length sentinel不変。その後restorationで同じCをregenerate。
 - 二つのstaged buffer mallocを個別fault injectionし、OOM時no output、clean retryで完全一致。
