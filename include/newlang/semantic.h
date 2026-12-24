@@ -162,7 +162,9 @@ typedef struct {
     NLReferenceFacts reference;
     size_t reference_count; /* zero: concrete reference; nonzero: joined ref */
     const NLReferenceFacts *references;
-    size_t span_start, span_length; /* relative to the scoped Array root */
+    /* Relative to the scoped Array root. An open span has a start and length
+     * that are only known when it runs, within these elements. */
+    size_t span_start, span_length;
     NLPlaceId slot_place; /* unique empty typed occupancy responsibility */
     NLBackingRegionId allocation_region; /* final-deallocation authority */
     NLBackingRange occupancy; /* Storage/slot responsibility, value-owned */
@@ -174,7 +176,8 @@ typedef struct {
     NLValueId sum_payload,
         sum_owner; /* owned package, no occurrence identity */
     bool scalar_known;
-    uint8_t reserved[3];
+    bool span_open;
+    uint8_t reserved[2];
     uint32_t absent_variants; /* see payload_bounds */
     size_t scalar_value;
     NLScalarBounds scalar_bounds;

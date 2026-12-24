@@ -1697,6 +1697,12 @@ static bool checked_expression_range(void *, const NLCheckedFragment *,
                                      const NLCheckedNodeView *,
                                      const NLIntegerSpanBounds *,
                                      NLIntegerRange *);
+static bool checked_linear_facts(void *, NLIntegerLinear *);
+static NLIntegerPath checked_path(Check *check)
+{
+    return (NLIntegerPath){checked_expression_range, checked_linear_facts,
+                           check};
+}
 
 /* The index can select one of several children. Check every possible child of
  * that point selection, observing all conflict and dependency rules. Its
@@ -1718,7 +1724,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
         return write_ref(check, ref, span);
     NLIntegerSpanPoint point;
     if (!nl_integer_span_point(check->artifact, c, args[0], true,
-                               checked_expression_range, check, &point))
+                               checked_path(check), &point))
         return host(check, NL_CHECK_OUT_OF_MEMORY, span);
     if (!point.bounded)
         return write_ref(check, ref, span);
@@ -3438,6 +3444,15 @@ static bool integer_order_on_path(Check *check, const NLCheckedNodeView *lower,
             return true;
     }
     return false;
+}
+
+static bool checked_linear_facts(void *context, NLIntegerLinear *linear)
+{
+    const Check *check = context;
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (!nl_integer_guard_linear(linear, &p->guard, p->world))
+            return false;
+    return true;
 }
 
 static bool checked_expression_range(void *context,
@@ -5380,10 +5395,18 @@ static bool integer_interval_precondition(Check *check,
     }
     left_range.local = nl_integer_value_range(type, a, lhs);
     right_range.local = nl_integer_value_range(type, b, rhs);
-    return nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
-                                            NULL) ||
-           loop_range_obligation(check, type, op, left_range, right_range,
-                                 lhs_node->span);
+    if (nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
+                                         NULL) ||
+        loop_range_obligation(check, type, op, left_range, right_range,
+                              lhs_node->span))
+        return true;
+    bool fits;
+    if (check->status != NL_CHECK_OK)
+        return false;
+    if (!nl_integer_linear_arithmetic(owner, world, type, op, left, right,
+                                      checked_path(check), &fits))
+        return host(check, NL_CHECK_OUT_OF_MEMORY, lhs_node->span);
+    return fits;
 }
 
 static bool
@@ -6012,11 +6035,8 @@ static bool array4_ordinary_name(Check *check, const NLSyntaxNode *call_node)
     return false;
 }
 
-static bool array_subscript_range(Check *check, NLCheckedNodeId operand,
-                                  NLCheckedNodeId element_span,
-                                  NLIntegerRange *range)
+static bool array_subscript(Check *check, NLCheckedNodeId operand)
 {
-    const NLIntegerType *usize = nl_integer_kind(NL_TYPE_USIZE);
     const NLCheckedNodeView *node = view(check, operand);
     if (node->type != nl_semantic_core_type(check->context, NL_TYPE_USIZE) ||
         node->result_count != 1 ||
@@ -6026,15 +6046,7 @@ static bool array_subscript_range(Check *check, NLCheckedNodeId operand,
              "span bounds require ordinary usize values");
         return false;
     }
-    *range = nl_integer_type_range(usize);
-    const bool proved =
-        element_span ? nl_integer_span_element_range(
-                           check->artifact, check->context, element_span,
-                           operand, checked_expression_range, check, range)
-                     : nl_integer_expression_range(
-                           check->artifact, check->context, operand, usize,
-                           checked_expression_range, check, range);
-    return proved || host(check, NL_CHECK_OUT_OF_MEMORY, node->span);
+    return true;
 }
 
 static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
@@ -6065,6 +6077,7 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     const NLSemanticValueView base = c->values[values[0] - 1];
     const NLSemanticTypeView type = c->types[base.type - 1].view;
     const bool full = kind == NL_CHECKED_ARRAY_SPAN;
+    const NLIntegerType *const usize = nl_integer_kind(NL_TYPE_USIZE);
     const bool formal =
         (!check->in_source_loan || check->definition) &&
         aggregate_formal_loan(check, type.target, type.access, base.reference);
@@ -6094,19 +6107,35 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     NLSemanticValueView result = base;
     result.span_start = start;
     result.span_length = length;
+    result.span_open = !full && base.span_open;
     if (full) {
         result.type = compound(check, NL_TYPE_SPAN, root.type, type.access,
                                false, s->span);
     } else if (kind == NL_CHECKED_SPAN_LENGTH) {
         result = (NLSemanticValueView){
             .type = nl_semantic_core_type(c, NL_TYPE_USIZE),
-            .scalar_known = true,
-            .scalar_value = length};
+            .scalar_known = !base.span_open,
+            .scalar_value = base.span_open ? 0 : length,
+            .scalar_bounds = {.present = base.span_open, .upper = length}};
+    } else if (kind == NL_CHECKED_SUBSPAN) {
+        bool fits;
+        if (!array_subscript(check, args[1]) ||
+            !array_subscript(check, args[2]))
+            return 0;
+        if (!nl_integer_subspan(check->artifact, c, args[0],
+                                checked_path(check), &result, &fits)) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+            return 0;
+        }
+        if (!fits) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
+                 "SPAN-SUBSPAN-BOUNDS",
+                 "subspan needs proved start and extent");
+            return 0;
+        }
     } else {
-        NLIntegerRange index;
-        const NLCheckedNodeId element_span =
-            kind == NL_CHECKED_SPAN_ELEMENT ? args[0] : 0;
-        if (element_span && check->loop && check->loop->lower.minimum) {
+        NLIntegerRange index = nl_integer_type_range(usize);
+        if (check->loop && check->loop->lower.minimum) {
             NLSpanFloor *floor = malloc(sizeof(*floor));
             if (!floor) {
                 (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
@@ -6116,59 +6145,47 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                                    check->artifact->span_floors};
             check->artifact->span_floors = floor;
         }
-        if (!array_subscript_range(check, args[1], element_span, &index))
+        if (!array_subscript(check, args[1]))
             return 0;
-        if (kind == NL_CHECKED_SUBSPAN) {
-            NLIntegerRange extent;
-            if (!array_subscript_range(check, args[2], 0, &extent))
-                return 0;
-            if (index.lower != index.upper || extent.lower != extent.upper ||
-                index.upper > length || extent.upper > length - index.upper) {
-                fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
-                     "SPAN-SUBSPAN-BOUNDS",
-                     "subspan needs proved start and extent");
-                return 0;
-            }
-            result.span_start += (size_t)index.lower;
-            result.span_length = (size_t)extent.lower;
-        } else {
-            if (nl_integer_range_empty(index) || index.upper >= length) {
-                fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
-                     "SPAN-ELEMENT-BOUNDS",
-                     "element needs an index below the span length");
-                return 0;
-            }
-            const size_t alternatives = (size_t)(index.upper - index.lower + 1);
-            result = (NLSemanticValueView){
-                .type = compound(check, NL_TYPE_REF, array.target, type.access,
-                                 false, s->span),
-                .dependencies = base.dependencies,
-                .value_dependency_count = base.value_dependency_count};
-            memcpy(result.value_dependencies, base.value_dependencies,
-                   sizeof(result.value_dependencies));
-            NLReferenceFacts *const elements =
-                nl_list_draft_references(c, alternatives);
-            if (!elements) {
-                (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
-                return 0;
-            }
-            result.references = elements;
-            for (size_t i = 0; i < alternatives; ++i) {
-                const NLPlaceId child =
-                    root.fixed_fields[start + index.lower + i];
-                if (!nl_fixed_live(c, child) ||
-                    c->places[child - 1].type != array.target)
-                    return host(check, NL_CHECK_INTERNAL_ERROR, s->span)
-                               ? args[0]
-                               : 0;
-                NLReferenceFacts ref = base.reference;
-                ref.place = child;
-                ref.incarnation = c->places[child - 1].incarnation;
-                if (alternatives == 1)
-                    result.reference = ref;
-                else
-                    elements[result.reference_count++] = ref;
-            }
+        if (!nl_integer_span_element_range(check->artifact, c, args[0], args[1],
+                                           checked_path(check), &index)) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+            return 0;
+        }
+        if (nl_integer_range_empty(index) || index.upper >= length) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
+                 "SPAN-ELEMENT-BOUNDS",
+                 "element needs an index below the span length");
+            return 0;
+        }
+        const size_t alternatives = (size_t)(index.upper - index.lower + 1);
+        result = (NLSemanticValueView){
+            .type = compound(check, NL_TYPE_REF, array.target, type.access,
+                             false, s->span),
+            .dependencies = base.dependencies,
+            .value_dependency_count = base.value_dependency_count};
+        memcpy(result.value_dependencies, base.value_dependencies,
+               sizeof(result.value_dependencies));
+        NLReferenceFacts *const elements =
+            nl_list_draft_references(c, alternatives);
+        if (!elements) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+            return 0;
+        }
+        result.references = elements;
+        for (size_t i = 0; i < alternatives; ++i) {
+            const NLPlaceId child = root.fixed_fields[start + index.lower + i];
+            if (!nl_fixed_live(c, child) ||
+                c->places[child - 1].type != array.target)
+                return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0]
+                                                                     : 0;
+            NLReferenceFacts ref = base.reference;
+            ref.place = child;
+            ref.incarnation = c->places[child - 1].incarnation;
+            if (alternatives == 1)
+                result.reference = ref;
+            else
+                elements[result.reference_count++] = ref;
         }
     }
     if (!result.type)
@@ -14575,7 +14592,7 @@ static bool node_unit_value_same(NLSemanticValueView a, NLSemanticValueView b)
         a.domain != b.domain || ref_order(a.reference, b.reference) != 0 ||
         a.reference_count != b.reference_count ||
         a.span_start != b.span_start || a.span_length != b.span_length ||
-        a.slot_place != b.slot_place ||
+        a.span_open != b.span_open || a.slot_place != b.slot_place ||
         a.allocation_region != b.allocation_region ||
         a.occupancy.region != b.occupancy.region ||
         a.occupancy.start != b.occupancy.start ||
