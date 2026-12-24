@@ -1,4 +1,6 @@
-# Pank Minus 0.8 完成判定の設計
+# v0 完成判定の設計
+
+対象は [CURRENT_SPEC](reference/CURRENT_SPEC.md) が選ぶ仕様。照合済みの版は Pank Minus 0.7。過去の測定結果は、測定した当時の版に紐付けて読む。
 
 縮約・確定した [v0 仕様](reference/NewLang_v0_spec.md) を実装したかを、次の四観点で判定する。個別の検証手段と段階的な解析の拡張をここに記録する。仕様の記述を短くした量や、テスト件数を完成度に換算しない。
 
@@ -117,6 +119,9 @@
 | [§34.9 反復と制御の退出](reference/NewLang_v0_spec.md#349-反復と制御の退出) | 型の合う carry、複数 continue、break と return の分離 | 一つの active loop に既存の call と制御を組み合わせ、後退辺の状態と数回後の退出を照合 | later iteration で不成立の条件、型・個数不一致、外側 availability 不一致、iteration-local escape を拒否 | 停止する正例を strict C17/native で照合。正常退出のない例は CHECK と制御の証拠を確認 |
 | [§34.10 名義型の完結と明示適用](reference/NewLang_v0_spec.md#3410-名義型の完結と明示適用) | 同じ型の reuse、同幅別型、幅の異なる usize | 明示適用の複数元値を別の積、scope、普通の値渡しへ流す | 別 nominal の pattern、wrong arity、未使用の不完全定義を拒否 | 普通の CLI で実 field と幅を切り詰めない値を照合 |
 | [§34.11 固定 Array と非逃避の反復処理](reference/NewLang_v0_spec.md#3411-固定-array-と非逃避の反復処理) | 実初期化順、consumer の呼出し順と回数、元 Copy の可用性 | outer Copy alias と状態変化・実要素の使用を組み合わせる | escape、captured affine availability の変化、要素の不正 discard を区別 | 選んだ producer の普通の source を実行する。producer がない場合は capability の意味条件を独立して照合 |
+| §§5.6、6、21.8 名前と型の解決 | `true`／`false`、core 整数型、`byte` が、周囲の宣言に依存せず同じ意味になる | field／variant の label と同じ綴りの局所名を、同じ関数で使う。label は実型で解決する | 普通の字句 namespace へ導入できない名前の宣言を拒否 | 名前だけを変えた通常の source で、判定と結果が変わらない |
+| §§7.4、8.4、27.4 短絡評価と直接呼出し | `&&`／`\|\|` の各項に、比較、literal、束縛、field の読出し、直接呼出しを置く。左から一度ずつ評価する | 前の項で確かめた事実を後の項の評価に使う。論理式を `if` の条件、`let`、結果に置く | 評価しない項の型の誤り、一部の到達辺で成り立たない前提、`&&` と `\|\|` の混在を拒否 | 評価された辺だけで、呼出しの効果と回数を native で照合 |
+| §§18.1、25.2b、25.9、34.6 固定 Array の通常の値 | 公開構築、local、全体 Copy、値の引数と結果 | Copy した後に片方の要素を変え、貸出から span を取り、関数を越えて渡す | 要素数・型の不一致、範囲外、貸出の scope からの逃避を拒否 | 別々の Array の実値と span の範囲を native で照合 |
 | [§34.12 型・値・状態の共通操作](reference/NewLang_v0_spec.md#3412-型値状態の共通操作) | 型・値・評価順、実 old value と place | 更新の前後で同一 child と sibling、実配置と Copy 別束縛を比較する | 不正な利用、重なる依存、mode や lifetime の違反を拒否 | 選択済み source と target で実値と no-output を照合 |
 
 §§34.1、34.7、34.12 の `assert(P)` は選択済みの比較・論理・literal・局所 Copy 値で観測する。同じ実 operand の除数・範囲・添字の真の前提、check mode の false 診断 trap、assume mode の真の入力での同じ結果を区別する。assume mode の false は実行しない。表現の異なる同じ Copy 値で前提が保持される場合と、alias による更新後に古い memory version の前提を使えない場合を対照にする。checked evidence では assertion の由来を照合し、権限・解放・scope・Defined・EndRoot の検査が依然として必要なことを対照にする。

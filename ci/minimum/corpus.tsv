@@ -1867,6 +1867,7 @@ tests/p2475/choose_pointer.nl	0	-
 tests/p2475/conditional_insert.nl	0	-
 tests/p2479/grants.nl	0	-
 tests/p2479/lease.nl	0	-
+tests/p2479/renamed.nl	0	-
 tests/p2479/shared.nl	0	-
 tests/p2479/transfer.nl	0	-
 tests/p466/none.nl	0	-
