@@ -21,7 +21,7 @@ ORDERED = {
 }
 
 
-def native(directory, compiler, host, sanitizer, source, scenarios=SINGLE):
+def native(directory, compiler, host, sanitizer, source, scenarios=SINGLE, *, sizes=False):
     success = SUPPORT["success"]
     assert not success(compiler, "--check", source)
     emitted = success(compiler, source)
@@ -31,6 +31,8 @@ def native(directory, compiler, host, sanitizer, source, scenarios=SINGLE):
     flags = []
     if sanitizer != "none":
         flags.extend((f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"))
+    if sizes:
+        flags.append("-DP2429_TRACE_SIZES")
     for opt in ("-O0", "-O2"):
         binary = directory / f"{source.stem}{opt}"
         # Preserve the allocator observer even when the host can elide a pair.
@@ -43,6 +45,47 @@ def native(directory, compiler, host, sanitizer, source, scenarios=SINGLE):
                                     env=env, timeout=30)
             assert result.returncode == 0 and not result.stderr, result
             assert result.stdout.strip() == expected, (source, opt, fail, later, result)
+
+
+def mixed_trials(work, compiler, host, sanitizer):
+    original = HERE / "mixed_trials.nl"
+    text = original.read_text()
+    second = "    let second = try_allocate_one<u32>();\n    match second {"
+    direct = "    match try_allocate_one<u32>() {"
+    first = "    match try_allocate_one<u8>() {"
+    bound_first = "    let first = try_allocate_one<u8>();\n    match first {"
+    both_bound = text.replace(first, bound_first)
+    prefix, matched, suffix = text.partition(second)
+    assert matched == second
+    helper_body = prefix.replace("fn main()", "fn release_first()").removesuffix(";\n")
+    called_first = (helper_body + "\n}\n\nfn main() -> unit {\n    release_first();\n"
+                    + second + suffix)
+    cases = (
+        ("mixed-direct", text.replace(second, direct), 1, 4),
+        ("mixed-same-type", text.replace("try_allocate_one<u8>()", "try_allocate_one<u32>()"), 4, 4),
+        ("mixed-first-bound", both_bound.replace(second, direct), 1, 4),
+        ("mixed-both-bound", both_bound, 1, 4),
+        ("mixed-reversed", both_bound.replace(second, second.replace("<u32>", "<u8>"))
+         .replace(bound_first, bound_first.replace("<u8>", "<u32>")), 4, 1),
+        ("mixed-same-size", both_bound.replace(second, second.replace("<u32>", "<i32>"))
+         .replace(bound_first, bound_first.replace("<u8>", "<u32>")), 4, 4),
+        ("mixed-first-helper", called_first, 1, 4),
+    )
+
+    def observe(source, first_size, second_size):
+        outcomes = {
+            (0, False): f"A1:{first_size} F1:{first_size} A2:{second_size} F2:{second_size}",
+            (1, False): f"N1:{first_size} A2:{second_size} F2:{second_size}",
+            (1, True): f"N1:{first_size} N2:{second_size}",
+            (2, False): f"A1:{first_size} F1:{first_size} N2:{second_size}",
+        }
+        native(work, compiler, host, sanitizer, source, outcomes, sizes=True)
+
+    observe(original, 1, 4)
+    for name, case, first_size, second_size in cases:
+        path = work / f"{name}.nl"
+        path.write_text(case)
+        observe(path, first_size, second_size)
 
 
 def main(compiler, host, sanitizer):
@@ -60,6 +103,7 @@ def main(compiler, host, sanitizer):
         native(work, compiler, host, sanitizer, borrowed)
         native(work, compiler, host, sanitizer, named_borrowed)
         native(work, compiler, host, sanitizer, ordered, ORDERED)
+        mixed_trials(work, compiler, host, sanitizer)
         named = named_borrowed.read_text()
         projected = work / "borrowed-field.nl"
         record = "struct Reading { pad: u16, payload: u8, }\n\n" + named
@@ -122,6 +166,14 @@ def main(compiler, host, sanitizer):
     unit
 }
 """, "ALLOCATED-OUTCOME-PRECISION")
+        mixed = (HERE / "mixed_trials.nl").read_text()
+        first, marker, second = mixed.partition("    let second")
+        assert marker
+        wrong_size = second.replace("deallocate(allocation, raw)",
+                                    "let wrong = into_slot<u8>(raw);\n"
+                                    "            let raw_again = erase_slot<u8>(wrong);\n"
+                                    "            deallocate(allocation, raw_again)")
+        reject("mixed-wrong-slot-size", first + marker + wrong_size, "P4-SLOT-SIZE")
         reject("discard-domain", """sum Ticket { Held(LifetimeDomain), }
 fn main() -> unit {
     let original = lifetime_domain();

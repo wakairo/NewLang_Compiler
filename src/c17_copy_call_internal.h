@@ -1137,11 +1137,14 @@ static bool copy_call_item_input(CopyCallPlan *plan, CopyCallFrame *frame,
         value->kind == NL_CHECKED_TRY_ALLOCATE_ONE && value->symbol) {
         const NLSemanticContext *c = frame->fragment->context;
         NLSemanticBindingView binding;
+        /* Ordinary trials share the registered Option and OneBacking. The
+         * consuming match authenticates this trial's own target and layout. */
         if (!plan->world_sealed || frame->bound_trial ||
             !value->allocation_trial || value->result_count || !value->type ||
             value->type > c->type_count ||
-            c->types[value->type - 1].allocated_target !=
-                value->allocation_target ||
+            !nl_allocated_copy_type(
+                c, c->types[value->type - 1].allocated_target) ||
+            !nl_allocated_copy_type(c, value->allocation_target) ||
             !nl_semantic_binding_view(c, value->symbol, &binding) ||
             binding.type != value->type ||
             binding.availability != NL_CONSUMED || binding.value)
