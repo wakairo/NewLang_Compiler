@@ -1863,6 +1863,10 @@ tests/p2468/ordered.nl	0	-
 tests/p2468/ticket.nl	0	-
 tests/p2468/trial.nl	0	-
 tests/p2469/selected_link.nl	0	-
+tests/p2479/grants.nl	0	-
+tests/p2479/lease.nl	0	-
+tests/p2479/shared.nl	0	-
+tests/p2479/transfer.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-
