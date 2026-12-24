@@ -810,7 +810,9 @@ static bool reference_live(Check *check, NLValueId value, NLSourceSpan span)
     const NLSemanticValueView v = check->context->values[value - 1];
     for (size_t i = 0; i < nl_sem_ref_count(v); ++i)
         if (!reference_fact_live(check, value, nl_sem_ref_fact(v, i), span)) {
-            candidate_failure(check, v);
+            /* A ref must not outlive the scope of any candidate. */
+            if (check->context->types[v.type - 1].view.kind == NL_TYPE_PTR)
+                candidate_failure(check, v);
             return false;
         }
     return true;
