@@ -102,7 +102,8 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         return NL_CHECK_OUT_OF_MEMORY;
     }
     *copy = (NLSemanticContext){.last_incarnation = source->last_incarnation,
-                                .last_value_fact = source->last_value_fact};
+                                .last_value_fact = source->last_value_fact,
+                                .return_mark = source->return_mark};
     NLCheckStatus status = NL_CHECK_OK;
     void *storage = NULL;
     if (source->nominal_family) {

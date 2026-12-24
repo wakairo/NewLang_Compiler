@@ -124,7 +124,31 @@ typedef struct {
     NLCheckedNodeId trial;
 } BoundAllocation;
 
+enum {
+    PATH_WORLDS = 16,  /* paths that one body is checked along */
+    PATH_CHOICES = 64, /* joins that one path decides */
+    PATH_RETURNS = 64
+};
+
+/* One path through the joins that would mix different links. A body whose
+ * joined worlds prove too little is checked again along each of its paths.
+ * Every execution follows one of them, so all of them have to pass. */
+typedef struct {
+    size_t pick[PATH_CHOICES], ways[PATH_CHOICES];
+    size_t known; /* choices that this path has fixed or met */
+    size_t used;  /* choices that this check has passed */
+    bool limited;
+    bool impossible;            /* inside an arm that a known tag excludes */
+    bool returns[PATH_RETURNS]; /* the same, at each marked Return state */
+    size_t return_count;
+    /* Pointer failures behind two or more choices, which may exclude each
+     * other. They are certain only when no path passes. */
+    bool failed, passed;
+    NLCheckDiagnostic failure;
+} Paths;
+
 typedef struct Check {
+    Paths *paths;            /* borrowed while one path of a body is checked */
     LoopRoutes *loop_routes; /* borrowed through one checked unit */
     NLCheckedFragment *origin_root, *origin_invocation;
     NLCheckedNodeId origin_call;
@@ -352,6 +376,66 @@ static NLCheckedNodeId add(Check *check, NLCheckedNodeView node)
     NLCheckedNodeId id = 0;
     (void)host(check, nl_checked_add(check->artifact, node, &id), node.span);
     return id;
+}
+
+/* A loop repeats its code, so no single choice there stands for a path. */
+static Paths *open_paths(const Check *check)
+{
+    return check->loop || check->iterating ? NULL : check->paths;
+}
+
+/* Which of the ways that meet here does this path come from? */
+static bool choose_path(Check *check, size_t ways, size_t *pick,
+                        NLSourceSpan span)
+{
+    Paths *paths = check->paths;
+    if (paths->used == paths->known) {
+        if (paths->known == PATH_CHOICES) {
+            paths->limited = true;
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                 "CONTROL-PATH-LIMIT",
+                 "too many joins on one path mix different links");
+            return false;
+        }
+        paths->pick[paths->known] = 0;
+        paths->ways[paths->known++] = ways;
+    }
+    *pick = paths->pick[paths->used++];
+    return true;
+}
+
+static bool next_path(Paths *paths)
+{
+    while (paths->known &&
+           paths->pick[paths->known - 1] + 1 == paths->ways[paths->known - 1])
+        --paths->known;
+    if (!paths->known)
+        return false;
+    ++paths->pick[paths->known - 1];
+    return true;
+}
+
+/* A checked arm runs again in the world that goes on. It repeats its own
+ * choices. The result restores the count of all that were made. */
+static size_t begin_path_replay(Paths *paths, size_t choices, bool impossible)
+{
+    if (!paths)
+        return 0;
+    const size_t used = paths->used;
+    paths->used = choices;
+    paths->impossible |= impossible;
+    return used;
+}
+
+/* No execution of this path enters the arm, so a violation there is no
+ * violation of the program. */
+static void unreached_failure(const Paths *paths, Check *branch)
+{
+    if (paths && paths->impossible &&
+        branch->status == NL_CHECK_SEMANTIC_ERROR) {
+        branch->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        branch->diagnostic.diagnostic.category = "precision";
+    }
 }
 
 static NLTypeId compound(Check *check, NLSemanticTypeKind kind, NLTypeId target,
@@ -7285,6 +7369,11 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
     check->returned = value.result_count == 0 ? (NLCheckedResult){.type = 1}
                                               : value.results[0];
     NLControlState *post = NULL;
+    Paths *const paths = open_paths(check);
+    if (paths && paths->return_count < PATH_RETURNS) {
+        paths->returns[paths->return_count++] = paths->impossible;
+        check->context->return_mark = paths->return_count;
+    }
     if (!host(check,
               nl_control_state_capture(check->loop == NULL ? NULL
                                                            : check->loop->entry,
@@ -7773,6 +7862,7 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
                                        &check->artifact->function_target),
               syntax->span))
         return false;
+    const bool impossible = check->paths && check->paths->impossible;
     check->function_target = check->artifact->function_target;
     check->function_value_prefix = check->context->value_count;
     check->function_fact_prefix = check->context->last_value_fact;
@@ -7802,6 +7892,8 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
     }
     if (!join_if_function_exits(check))
         return false;
+    if (check->paths)
+        check->paths->impossible = impossible;
     for (size_t i = check->function_scope_floor;
          i < check->context->scope_count; ++i)
         check->context->scopes[i].active = false;
@@ -8178,6 +8270,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     NLSemanticContext *owner_before = NULL;
     bool scalar_h_read = false, result_world = false;
     Check body = {.caller = caller,
+                  .paths = caller->paths,
                   .scalar_h_read = &scalar_h_read,
                   .result_world = &result_world,
                   .body_budget = caller->body_budget,
@@ -9573,6 +9666,91 @@ static NLReferenceFacts join_link_target(const NLSemanticContext *c,
                : (NLReferenceFacts){0};
 }
 
+/* A link to an original of one arm alone is as good as unknown here. */
+static size_t common_targets(const NLSemanticContext *c,
+                             const NLSemanticValueView *link,
+                             NLReferenceFacts *out)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < nl_sem_ref_count(*link); ++i) {
+        const NLReferenceFacts ref = nl_sem_ref_fact(*link, i);
+        if (!ref.place || ref.place > c->place_count)
+            return 0;
+        out[count++] = ref;
+    }
+    return count;
+}
+
+/* Would one joined value mix the links of these two packages? */
+static bool different_links(const NLSemanticContext *c, CopyIncoming a,
+                            CopyIncoming b)
+{
+    if (!a.value != !b.value)
+        return true;
+    if (!a.value)
+        return false;
+    const NLSemanticValueView *x = &a.world->values[a.value - 1],
+                              *y = &b.world->values[b.value - 1];
+    if (x->type != y->type || x->type > c->type_count)
+        return x->type != y->type;
+    if (c->types[x->type - 1].view.kind == NL_TYPE_PTR) {
+        NLReferenceFacts left[NL_SEMANTIC_MAX_REF_ALTERNATIVES],
+            right[NL_SEMANTIC_MAX_REF_ALTERNATIVES];
+        const size_t count = common_targets(c, x, left);
+        if (count != common_targets(c, y, right))
+            return true;
+        for (size_t i = 0; i < count; ++i)
+            if (ref_order(left[i], right[i]) != 0)
+                return true;
+        return false;
+    }
+    if (nl_link_type(c, x->type)) {
+        for (size_t v = 1; v <= c->types[x->type - 1].view.variant_count; ++v) {
+            const CopyIncoming edge[] = {a, b};
+            CopyIncoming payload[2] = {{0}};
+            for (size_t i = 0; i < 2; ++i) {
+                const NLSemanticValueView *sum = i ? y : x;
+                payload[i] = (CopyIncoming){
+                    edge[i].world, absent_variant(sum, v) ? 0
+                                   : sum->variant ? sum->sum_payload
+                                                  : sum->payload_bounds[v - 1]};
+            }
+            if (absent_variant(x, v) != absent_variant(y, v) ||
+                different_links(c, payload[0], payload[1]))
+                return true;
+        }
+        return false;
+    }
+    for (size_t i = 0; i < x->field_count; ++i)
+        if (different_links(c, (CopyIncoming){a.world, x->fields[i]},
+                            (CopyIncoming){b.world, y->fields[i]}))
+            return true;
+    return false;
+}
+
+/* Do two edges leave the outer objects with different links or lifetimes? */
+static bool different_objects(const NLSemanticContext *c,
+                              const NLSemanticContext *a,
+                              const NLSemanticContext *b, size_t places)
+{
+    for (size_t i = 0; i < places; ++i) {
+        const NLSemanticPlaceView *x = &a->places[i], *y = &b->places[i];
+        if (x->live != y->live)
+            return true;
+        const NLTypeId type = c->places[i].type;
+        if (x->live &&
+            (c->types[type - 1].view.kind == NL_TYPE_PTR ||
+             nl_link_type(c, type)) &&
+            different_links(c, (CopyIncoming){a, x->current_value},
+                            (CopyIncoming){b, y->current_value}))
+            return true;
+    }
+    for (size_t i = 0; i < c->domain_count; ++i)
+        if (a->domains[i].live != b->domains[i].live)
+            return true;
+    return false;
+}
+
 /* Each package was verified in its own world. Import the facts that all
  * incoming edges agree on, without carrying branch-local IDs across them. */
 static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
@@ -9617,7 +9795,7 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
             return 0;
         return result;
     }
-    if (nl_link_pointer_type(check->context, value.type)) {
+    if (check->context->types[value.type - 1].view.kind == NL_TYPE_PTR) {
         value.reference = join_link_target(check->context, incoming, count);
         return !value.reference.place &&
                        !join_read_links(check, &value, incoming, count, span)
@@ -10770,6 +10948,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (id == 0)
         return 0;
     NLSemanticContext *c = check->context;
+    Paths *const paths = open_paths(check);
+    const bool impossible = paths && paths->impossible;
+    size_t choices[2] = {0};
     IntegerGuardPath guarded_edges[2] = {
         {.world = c, .outer = check->integer_guard_path},
         {.world = c, .outer = check->integer_guard_path}};
@@ -10818,9 +10999,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             goto failure;
         sites[i] = allocation_sites(check);
+        choices[i] = paths ? paths->used : 0;
         NLCheckedNodeId body = expression(&branch, arms[i]);
         if (body == 0)
             goto failure;
+        if (paths)
+            paths->impossible = impossible;
         outcomes[i] = *view(&branch, body);
         if (logical && (branch.terminated || outcomes[i].result_count != 1 ||
                         outcomes[i].type != cond.type)) {
@@ -10916,7 +11100,19 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         !host(check, nl_if_field_plan(check->artifact, id, c, &field_join_root),
               syntax->span))
         return 0;
-    if (returning && (product_exit || !all_return ||
+    /* The function exit follows one Return where their links differ. */
+    const bool separate_returns =
+        paths && all_return &&
+        (different_objects(c, post[0], post[1], check->function_place_floor) ||
+         different_links(
+             c,
+             (CopyIncoming){post[0],
+                            nl_checked_node_view(evidence[0], evidence[0]->root)
+                                ->returned.value},
+             (CopyIncoming){post[1],
+                            nl_checked_node_view(evidence[1], evidence[1]->root)
+                                ->returned.value}));
+    if (returning && (product_exit || !all_return || separate_returns ||
                       (caller_copy_change && !field_join_root))) {
         if (caller_copy_change && check->result_world)
             retain_entry_world(check, check->result_world);
@@ -10939,8 +11135,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         const bool guarded = edge->guard.owner != NULL;
         if (guarded)
             check->integer_guard_path = edge;
+        const size_t used = begin_path_replay(paths, choices[sole], false);
         NLCheckedNodeId body =
             replay_branch_state(check, arms[sole], sites[sole]);
+        if (paths)
+            paths->used = used;
         check->integer_guard_path = edge->outer;
         if (body == 0)
             return 0;
@@ -10992,6 +11191,19 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     }
     if (!same_outer_availability(check, post, 2, syntax->span))
         return 0;
+    bool picked = false;
+    if (paths && !returning &&
+        (different_objects(c, post[0], post[1], c->place_count) ||
+         different_links(c, (CopyIncoming){post[0], results[0].value},
+                         (CopyIncoming){post[1], results[1].value}))) {
+        size_t pick;
+        if (!choose_path(check, 2, &pick, syntax->span))
+            return 0;
+        picked = true;
+        post[1 - pick] = post[pick];
+        evidence[1 - pick] = evidence[pick];
+        results[1 - pick] = results[pick];
+    }
     if (!returning && counts[0] == 1 &&
         c->types[types[0] - 1].live_tail_target &&
         results[0].value == results[1].value) {
@@ -11015,7 +11227,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             caller_field_changed = true;
     returning_field_update &= caller_field_changed;
     if (!field_join_root && (!returning || returning_field_update) &&
-        !product &&
+        !product && !picked &&
         !host(check, nl_if_field_plan(check->artifact, id, c, &field_join_root),
               syntax->span))
         return 0;
@@ -11028,15 +11240,14 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     NLValueId pointer_prefix = 0;
     NLValueId opaque_prefix[2] = {0};
     bool opaque = false, link_pointer = false;
+    const bool root_pointer = pointer && ordinary_root_pointer(c, types[0]);
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     bool ordinary = product;
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
         /* Without one common package the result keeps the candidates. */
         link_pointer =
-            pointer_prefix == 0 && !returning && !check->loop &&
-            nl_link_pointer_type(c, types[0]) &&
-            !nl_recursive_local_type(c, c->types[types[0] - 1].view.target);
+            root_pointer && pointer_prefix == 0 && !returning && !check->loop;
         if (pointer_prefix == 0 && !link_pointer) {
             if (returning || check->ptr_value_demand != syntax ||
                 !check->allocated_slice ||
@@ -11220,9 +11431,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         return 0;
     /* Only the completed same-original C1 proof opts this actual call into
      * the existing result seal, including its already-issued arm worlds. */
-    if (!returning && (pointer_prefix || opaque) && check->result_world)
+    if (!returning && ((pointer_prefix && !root_pointer) || opaque) &&
+        check->result_world)
         *check->result_world = true;
-    if ((ordinary || link) && check->result_world)
+    if ((ordinary || link || (root_pointer && !returning)) &&
+        check->result_world)
         retain_entry_world(check, check->result_world);
     return id;
 }
@@ -11235,6 +11448,16 @@ static NLPlaceId enclosing_root(const NLSemanticContext *c, NLPlaceId place)
             return place;
         place = p.parent_sum ? p.parent_sum : p.parent_aggregate;
     }
+}
+
+/* The payload of a sum, at any depth, comes and goes with the variant that
+ * the sum holds. */
+static bool conditional_place(const NLSemanticContext *c, NLPlaceId place)
+{
+    while (!c->places[place - 1].parent_sum &&
+           c->places[place - 1].parent_aggregate)
+        place = c->places[place - 1].parent_aggregate;
+    return c->places[place - 1].parent_sum != 0;
 }
 
 /* On a function exit, compare a Copy aggregate through its installed
@@ -11295,6 +11518,13 @@ static bool changed_sum_exit(const NLSemanticContext *c,
            nl_ordinary_sum_package(post, b.type, b.current_value);
 }
 
+/* A pointer that leaves through a loop has no joined candidates yet. */
+static bool joins_exit_pointer(const Check *check, NLTypeId type)
+{
+    return ordinary_root_pointer(check->context, type) &&
+           !nl_control_exits_count(check->artifact->loop_returns);
+}
+
 static bool check_function_return_effect(const Check *check,
                                          const NLSemanticContext *post,
                                          NLCheckedResult final,
@@ -11310,6 +11540,7 @@ static bool check_function_return_effect(const Check *check,
     const bool product = nl_ordinary_copy_product_type(c, final.type);
     if (!product && !flat_copy(c, final.type) &&
         !nl_ordinary_copy_sum_type(c, final.type) &&
+        !joins_exit_pointer(check, final.type) &&
         (final.value == 0 || final.value != returned.value ||
          final.value > prefix))
         return false;
@@ -11342,6 +11573,8 @@ static bool check_function_return_effect(const Check *check,
                 return false;
             continue;
         }
+        if (conditional_place(c, j + 1)) /* compared with the sum above it */
+            continue;
         if (!same_place_frame(a, b))
             return false;
         /* IDs assigned on opposite sides of a fork do not identify one fact. */
@@ -11435,6 +11668,74 @@ static bool branch_exit_evidence(Check *check,
     return true;
 }
 
+/* Where the ways out of this function leave different links, one path leaves
+ * through one of them. The caller goes on with exactly that state. */
+static bool follow_function_exit(Check *check, NLCheckedResult final,
+                                 bool *followed, NLSourceSpan span)
+{
+    Paths *const paths = open_paths(check);
+    NLSemanticContext *c = check->context;
+    const NLControlExits *exits = check->artifact->exits;
+    if (!paths || nl_control_exits_count(check->artifact->loop_returns))
+        return true;
+    CopyIncoming edges[COPY_JOIN_EDGES];
+    const NLControlExitView *source[COPY_JOIN_EDGES];
+    size_t count = 0;
+    if (!check->terminated && !paths->impossible) {
+        source[count] = NULL;
+        edges[count++] = (CopyIncoming){c, final.value};
+    }
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const NLControlExitView *exit = nl_control_exit_view(exits, i);
+        const NLSemanticContext *edge =
+            nl_control_state_context((NLControlState *)exit->state);
+        if (exit->kind != NL_EXIT_RETURN ||
+            (edge->return_mark && paths->returns[edge->return_mark - 1]))
+            continue;
+        source[count] = exit;
+        edges[count++] = (CopyIncoming){edge, exit->values[0].value};
+    }
+    if (!count) /* the whole call is on no execution of this path */
+        return true;
+    bool differ = count == 1;
+    for (size_t i = 1; i < count && !differ; ++i)
+        differ = different_objects(c, edges[0].world, edges[i].world,
+                                   check->function_place_floor) ||
+                 different_links(c, edges[0], edges[i]);
+    size_t pick = 0;
+    if (count > 1 && differ && !choose_path(check, count, &pick, span))
+        return false;
+    if (!differ)
+        return true;
+    *followed = true;
+    if (!source[pick])
+        return true;
+    const CopyIncoming edge = edges[pick];
+    bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
+    for (size_t i = 0; i < check->function_place_floor; ++i) {
+        const NLSemanticPlaceView x = c->places[i], y = edge.world->places[i];
+        updates[i] = x.live && !x.fixed_field_count && !x.parent_sum &&
+                     (!same_current_place(x, y) ||
+                      x.current_fact > check->function_fact_prefix ||
+                      x.current_value > check->function_value_prefix);
+    }
+    if (!join_copy_changes(check, &edge.world, 1, NULL, updates, span))
+        return false;
+    if (final.value) {
+        const NLValueId old = final.value;
+        final.value = join_copy_packages(check, &edge, 1, span);
+        if (!final.value)
+            return false;
+        end_temporary(check, old);
+    }
+    NLCheckedNodeView *root = view(check, check->artifact->root);
+    if (check->terminated)
+        check->returned = root->returned = final;
+    else if (root->result_count)
+        root->results[0] = final;
+    return true;
+}
+
 static bool join_if_function_exits(Check *check)
 {
     NLCheckedNodeView root = *view(check, check->artifact->root);
@@ -11464,6 +11765,11 @@ static bool join_if_function_exits(Check *check)
         found = true;
     }
     if (!found)
+        return true;
+    bool followed = false;
+    if (!follow_function_exit(check, final, &followed, root.span))
+        return false;
+    if (followed)
         return true;
     for (size_t i = 0; i < check->function_place_floor; ++i) {
         if (!changed[i] || nl_if_call_effect_place(check->artifact, i + 1))
@@ -11544,6 +11850,25 @@ static bool join_if_function_exits(Check *check)
             end_temporary(check, final.value);
             final.value = joined;
         }
+    } else if (final.value &&
+               !nl_control_exits_count(check->artifact->loop_returns) &&
+               (nl_link_type(check->context, final.type) ||
+                ordinary_root_pointer(check->context, final.type))) {
+        CopyIncoming edges[COPY_JOIN_EDGES];
+        size_t count = 0;
+        if (!check->terminated)
+            edges[count++] = (CopyIncoming){check->context, final.value};
+        for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+            const NLControlExitView *exit = nl_control_exit_view(exits, i);
+            edges[count++] = (CopyIncoming){
+                nl_control_state_context((NLControlState *)exit->state),
+                exit->values[0].value};
+        }
+        const NLValueId old = final.value;
+        final.value = join_copy_packages(check, edges, count, root.span);
+        if (!final.value)
+            return false;
+        end_temporary(check, old);
     } else if ((flat_copy(check->context, final.type) ||
                 nl_ordinary_copy_sum_type(check->context, final.type)) &&
                final.value != 0) {
@@ -11570,7 +11895,8 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     NLSemanticContext *c = check->context;
     const bool product = nl_ordinary_copy_product_type(c, declared);
     if ((!product && !flat_copy(c, declared) &&
-         !nl_ordinary_copy_sum_type(c, declared)) ||
+         !nl_ordinary_copy_sum_type(c, declared) &&
+         !joins_exit_pointer(check, declared)) ||
         c->region_count != 0)
         goto precision;
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
@@ -15058,8 +15384,24 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         result[edges++] = root->results[0];
     }
     bool changed = false, updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!same_outer_availability(check, post, edges, span) ||
-        !end_common_originals(check, post, edges, 0, &changed, span))
+    if (!same_outer_availability(check, post, edges, span))
+        return false;
+    const size_t normal = edges;
+    bool differ = false;
+    for (size_t i = 1; open_paths(check) && i < edges && !differ; ++i)
+        differ = different_objects(c, post[0], post[i], c->place_count) ||
+                 different_links(c, (CopyIncoming){post[0], result[0].value},
+                                 (CopyIncoming){post[i], result[i].value});
+    if (differ) {
+        if (actual == SIZE_MAX && !choose_path(check, edges, &actual, span))
+            return false;
+        post[0] = post[actual];
+        result[0] = result[actual];
+        arm[0] = arm[actual];
+        edges = 1;
+        actual = SIZE_MAX;
+    }
+    if (!end_common_originals(check, post, edges, 0, &changed, span))
         return false;
     const NLValueId input = match->borrowed ? 0 : match->input;
     NLPlaceId target = 0;
@@ -15073,7 +15415,6 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
              "normal arm changes more than its outer Copy places");
         return false;
     }
-    const size_t normal = edges;
     /* A known normal tag chooses one edge. The others were still checked. */
     if (actual != SIZE_MAX) {
         post[0] = post[actual];
@@ -15239,6 +15580,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
     size_t normal = 0;
     bool has_copy_return = false;
     NLCheckedField current = {0};
+    Paths *const paths = open_paths(check);
+    const bool impossible = paths && paths->impossible;
     for (size_t i = 0; i < 2; ++i) {
         Check branch = *check;
         branch.context = NULL;
@@ -15302,6 +15645,8 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
                 : expression(&branch, arms[i]->data.arm.body);
         if (body == 0)
             goto failure;
+        if (paths)
+            paths->impossible = impossible;
         NLCheckedNodeView result = *view(&branch, body);
         const bool copy_return =
             ordinary && nl_control_exits_count(branch.artifact->exits) != 0;
@@ -16116,6 +16461,9 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
         view(check, id)->packet_fork.post_world = check->artifact->packet_post;
     }
     size_t sites[NL_SEMANTIC_MAX_VARIANTS] = {0};
+    Paths *const paths = open_paths(check);
+    const bool impossible = paths && paths->impossible;
+    size_t choices[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t i = 0; i < count; ++i) {
         if (variants[i] == value.variant)
             actual_index = i;
@@ -16180,9 +16528,14 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             branch.borrowed_arm = &selected;
         }
         sites[i] = allocation_sites(check);
+        choices[i] = paths ? paths->used : 0;
+        if (paths)
+            paths->impossible |= value.variant && variants[i] != value.variant;
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
+        if (paths)
+            paths->impossible = impossible;
         const bool exits =
             nl_control_exits_count(branch.artifact->exits) ||
             nl_control_exits_count(branch.artifact->loop_returns);
@@ -16315,6 +16668,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
             return 0;
         continue;
     failure:
+        unreached_failure(paths, &branch);
         if (branch.status != NL_CHECK_OK) {
             check->status = branch.status;
             check->diagnostic = branch.diagnostic;
@@ -16354,10 +16708,15 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
      * keeps that arm's exact state. */
     if (borrowed) {
         NLValueId result = 0;
+        const size_t used = begin_path_replay(
+            paths, choices[normal_index],
+            value.variant && value.variant != variants[normal_index]);
         if (!replay_borrowed_arm(check, nl_syntax_node_view(arms[normal_index]),
                                  input, variants[normal_index], borrowed_root,
                                  sites[normal_index], &result))
             return 0;
+        if (paths)
+            paths->used = used;
         end_temporary(check, input);
         view(check, id)->normal_arms = normal;
         view(check, id)->type = normal_type;
@@ -16491,6 +16850,9 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     if (!function_arm(&chosen, chosen_arm, replay_input, variants[chosen_index],
                       normal_replay, array_update ? &binder : NULL))
         goto chosen_failure;
+    const size_t used = begin_path_replay(
+        paths, choices[chosen_index],
+        value.variant && value.variant != variants[chosen_index]);
     NLCheckedNodeId body =
         result_match ? replay_branch_state(&chosen, chosen_arm->data.arm.body,
                                            sites[chosen_index])
@@ -16498,6 +16860,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                        sites[chosen_index]);
     if (body == 0)
         goto chosen_failure;
+    if (paths)
+        paths->used = used;
     check->terminated = chosen.terminated;
     check->returned = chosen.returned;
     view(check, id)->normal_arms = normal;
@@ -18917,7 +19281,7 @@ typedef enum {
 } Entry;
 
 static NLCheckStatus
-check_fragment_by(LoopRoutes *routes, NLSemanticContext *context,
+check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
                   const NLSyntaxTree *tree, NLCheckedFragment **out,
                   NLCheckDiagnostic *diagnostic, Entry entry)
 {
@@ -18970,6 +19334,7 @@ check_fragment_by(LoopRoutes *routes, NLSemanticContext *context,
     }
     Check check = {.source = nl_syntax_tree_source(tree),
                    .loop_routes = routes,
+                   .paths = paths,
                    .closure_probe = entry == CHECK_CLOSURE_EXPRESSION};
     if (!host(&check, nl_sem_clone(context, &check.context), root->span)) {
         goto failure;
@@ -19054,18 +19419,129 @@ failure:
     return check.status;
 }
 
+/* A joined world forgets which links belong together. It can then miss a proof
+ * or follow a link that no execution leaves behind. */
+static bool paths_may_differ(NLCheckStatus status,
+                             const NLCheckDiagnostic *diagnostic)
+{
+    if (status != NL_CHECK_SEMANTIC_ERROR)
+        return status == NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    const char *const code = diagnostic->diagnostic.code;
+    return !strcmp(code, "P3-STALE-POINTER") ||
+           !strcmp(code, "ALLOCATED-DOMAIN-MISMATCH");
+}
+
+static bool imprecise(Check *check)
+{
+    check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    check->diagnostic.diagnostic.category = "precision";
+    return false;
+}
+
+/* Take the next path of a body, after one was checked. True while another is
+ * left. Otherwise the check holds the answer for the whole body: `joined` was
+ * its failure with joined worlds. */
+static bool another_path(Check *check, const Check *joined, size_t *worlds)
+{
+    Paths *paths = check->paths;
+    ++*worlds;
+    if (check->status == NL_CHECK_OK) {
+        paths->passed = true;
+    } else if (check->status == NL_CHECK_OUT_OF_MEMORY ||
+               check->status == NL_CHECK_INTERNAL_ERROR ||
+               (check->status == NL_CHECK_SEMANTIC_ERROR && paths->used < 2)) {
+        return false;
+    } else if (!paths->limited &&
+               !strcmp(check->diagnostic.diagnostic.category, "semantic")) {
+        if (!paths->failed)
+            paths->failure = check->diagnostic;
+        paths->failed = true;
+    } else if (!paths->limited) {
+        inherit_check_diagnostic(check, joined);
+        return joined->status == NL_CHECK_SEMANTIC_ERROR && imprecise(check);
+    }
+    const bool more = !paths->limited && next_path(paths);
+    if (more && *worlds < PATH_WORLDS) {
+        paths->used = paths->return_count = 0;
+        paths->impossible = false;
+        return true;
+    }
+    if (paths->failed) {
+        check->status = NL_CHECK_SEMANTIC_ERROR;
+        check->diagnostic = paths->failure;
+        return (more || paths->limited || paths->passed) && imprecise(check);
+    }
+    if (more || paths->limited) {
+        if (check->status == NL_CHECK_OK)
+            inherit_check_diagnostic(check, joined);
+        check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        check->diagnostic.diagnostic = (NLDiagnostic){
+            NL_DIAG_ERROR,
+            "precision",
+            "CONTROL-PATH-LIMIT",
+            "links differ along more paths than are checked one by one",
+            NULL,
+            NULL,
+            0};
+    }
+    return false;
+}
+
+static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
+                                          NLSemanticContext *context,
+                                          const NLSyntaxTree *tree,
+                                          NLCheckedFragment **out,
+                                          NLCheckDiagnostic *diagnostic,
+                                          Entry entry, NLCheckStatus status)
+{
+    Check walk = {.status = status, .diagnostic = *diagnostic};
+    const Check joined = walk;
+    walk.paths = calloc(1, sizeof(*walk.paths));
+    if (!walk.paths)
+        return NL_CHECK_OUT_OF_MEMORY;
+    size_t worlds = 0;
+    do {
+        NLSemanticContext *world = NULL;
+        NLCheckedFragment *artifact = NULL;
+        walk.status = nl_sem_clone(context, &world);
+        if (walk.status == NL_CHECK_OK)
+            walk.status = check_fragment_by(routes, walk.paths, world, tree,
+                                            &artifact, &walk.diagnostic, entry);
+        nl_checked_destroy(artifact);
+        nl_semantic_destroy(world);
+    } while (another_path(&walk, &joined, &worlds));
+    if (walk.status == NL_CHECK_OK) {
+        memset(walk.paths, 0, sizeof(*walk.paths));
+        walk.status = check_fragment_by(routes, walk.paths, context, tree, out,
+                                        &walk.diagnostic, entry);
+    }
+    free(walk.paths);
+    if (walk.status != NL_CHECK_OK)
+        *diagnostic = walk.diagnostic;
+    return walk.status;
+}
+
 static NLCheckStatus check_fragment(NLSemanticContext *context,
                                     const NLSyntaxTree *tree,
                                     NLCheckedFragment **out,
                                     NLCheckDiagnostic *diagnostic, Entry entry)
 {
     LoopRoutes routes = {0};
-    const NLCheckStatus status =
-        check_fragment_by(&routes, context, tree, out, diagnostic, entry);
-    if (status != NL_CHECK_ANALYSIS_PRECISION_LIMIT || !routes.shaped)
-        return status;
-    routes.ordinary_only = true;
-    return check_fragment_by(&routes, context, tree, out, diagnostic, entry);
+    NLCheckDiagnostic unread = {0};
+    if (!diagnostic)
+        diagnostic = &unread;
+    NLCheckStatus status =
+        check_fragment_by(&routes, NULL, context, tree, out, diagnostic, entry);
+    if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && routes.shaped) {
+        routes.ordinary_only = true;
+        status = check_fragment_by(&routes, NULL, context, tree, out,
+                                   diagnostic, entry);
+    }
+    return paths_may_differ(status, diagnostic) &&
+                   (entry == CHECK_SOURCE || entry == CHECK_EXPRESSION)
+               ? check_fragment_paths(&routes, context, tree, out, diagnostic,
+                                      entry, status)
+               : status;
 }
 
 NLCheckStatus nl_semantic_check_type(NLSemanticContext *c,
@@ -19608,6 +20084,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     }
     NLSemanticContext *owner_before = NULL;
     Check definition = {
+        .paths = registration->paths,
         .source =
             registration->context->functions[function_id - 1].body->source,
         .in_function_body = true,
@@ -19815,16 +20292,40 @@ failure:
     return false;
 }
 
+static bool check_definition_paths(Check *registration, size_t function_id,
+                                   bool owner_selector, size_t arm)
+{
+    if (check_definition_path(registration, function_id, owner_selector, arm))
+        return true;
+    if (!paths_may_differ(registration->status, &registration->diagnostic))
+        return false;
+    const Check joined = *registration;
+    Paths *paths = calloc(1, sizeof(*paths));
+    if (!paths)
+        return host(registration, NL_CHECK_OUT_OF_MEMORY,
+                    registration->diagnostic.span);
+    registration->paths = paths;
+    size_t worlds = 0;
+    do {
+        registration->status = NL_CHECK_OK;
+        (void)check_definition_path(registration, function_id, owner_selector,
+                                    arm);
+    } while (another_path(registration, &joined, &worlds));
+    registration->paths = NULL;
+    free(paths);
+    return registration->status == NL_CHECK_OK;
+}
+
 static bool check_definition(Check *registration, size_t function_id)
 {
     const NLFunctionEntry *entry =
         &registration->context->functions[function_id - 1];
     const bool owner_selector = nl_owner_choice_signature(
         registration->context, entry->parameters, entry->count, entry->result);
-    return check_definition_path(registration, function_id, owner_selector,
-                                 0) &&
+    return check_definition_paths(registration, function_id, owner_selector,
+                                  0) &&
            (!owner_selector ||
-            check_definition_path(registration, function_id, true, 1));
+            check_definition_paths(registration, function_id, true, 1));
 }
 
 NLCheckStatus nl_semantic_register_function_body(

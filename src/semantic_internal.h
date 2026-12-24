@@ -116,6 +116,7 @@ struct NLSemanticContext {
     NLRawRegionEntry *regions;
     size_t region_count, raw_interval_count;
     NLNominalFamily *nominal_family;
+    size_t return_mark; /* names the Return whose state this is, or 0 */
 };
 typedef struct {
     NLCheckedNodeId match;
