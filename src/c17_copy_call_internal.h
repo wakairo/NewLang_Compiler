@@ -259,7 +259,7 @@ static NLDomainId copy_call_link_read_domain(const CopyCallFrame *frame,
     if (!node || !copy_call_ref_type(c, node->type, &type) ||
         type.access != NL_ACCESS_READ || !copy_grant_package(c, node, value) ||
         value->reference_count < 2 ||
-        value->reference_count > NL_SEMANTIC_MAX_REF_ALTERNATIVES ||
+        !nl_list_holds(value->references, value->reference_count) ||
         value->dependencies != NL_DEPENDENCY_FREE ||
         value->value_dependency_count || value->reference.place)
         return 0;
@@ -459,7 +459,7 @@ static bool copy_call_aggregate_member(const NLSemanticContext *c, NLValueId id,
 {
     NLSemanticValueView owner;
     if (!nl_semantic_value_view(c, parent, &owner) ||
-        owner.field_count > NL_SEMANTIC_MAX_FIELDS)
+        !nl_list_holds(owner.fields, owner.field_count))
         return false;
     for (size_t i = 0; i < owner.field_count; ++i)
         if (owner.fields[i] == id)
@@ -552,7 +552,7 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
         !nl_semantic_value_view(c, left, &a) ||
         !nl_semantic_value_view(c, right, &b) || a.type != b.type ||
         a.field_count != b.field_count ||
-        a.field_count > NL_SEMANTIC_MAX_FIELDS ||
+        !nl_list_holds(a.fields, a.field_count) ||
         a.scalar_known != b.scalar_known || a.scalar_value != b.scalar_value ||
         a.variant != b.variant ||
         (nl_root_pointer_type(c, a.type) &&

@@ -1718,17 +1718,16 @@ static bool same_types(const NLSemanticContext *c,
          ++i) {
         const NLTypeEntry *a = &c->types[i], *b = &reference->types[i];
         if (!same_type_view(&a->view, &b->view, learned_core) ||
-            memcmp(a->field_types, b->field_types, sizeof(a->field_types)) ||
+            !nl_same_ids(a->field_types, b->field_types, a->view.field_count) ||
             memcmp(a->variant_types, b->variant_types,
                    sizeof(a->variant_types)) ||
             a->recursive_header != b->recursive_header ||
             a->nominal_family != b->nominal_family ||
             a->nominal_argument != b->nominal_argument ||
             a->incomplete != b->incomplete ||
-            a->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
             a->view.variant_count > NL_SEMANTIC_MAX_VARIANTS)
             return false;
-        for (size_t j = 0; j < a->view.field_count; ++j)
+        for (size_t j = 0; j < nl_type_label_count(a); ++j)
             if (!a->field_names[j] || !b->field_names[j] ||
                 strcmp(a->field_names[j], b->field_names[j]))
                 return false;

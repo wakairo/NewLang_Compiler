@@ -138,10 +138,11 @@ NLCheckStatus nl_allocated_registry(NLSemanticContext *c, NLTypeId h,
         return s;
     c->types[bundle - 1].one_backing_target = h;
     c->types[bundle - 1].view.field_count = 2;
-    c->types[bundle - 1].field_types[0] =
-        nl_semantic_core_type(c, NL_TYPE_ALLOCATION);
-    c->types[bundle - 1].field_types[1] =
-        nl_semantic_core_type(c, NL_TYPE_STORAGE);
+    const NLTypeId members[] = {nl_semantic_core_type(c, NL_TYPE_ALLOCATION),
+                                nl_semantic_core_type(c, NL_TYPE_STORAGE)};
+    s = nl_list_ids(c, members, 2, &c->types[bundle - 1].field_types);
+    if (s != NL_CHECK_OK)
+        return s;
     s = string_copy("allocation", &c->types[bundle - 1].field_names[0]);
     if (s == NL_CHECK_OK)
         s = string_copy("raw", &c->types[bundle - 1].field_names[1]);
@@ -271,13 +272,13 @@ NLCheckStatus nl_allocated_grant(NLSemanticContext *c, NLTypeId option,
         event->backing =
             c->values[event->allocation_authority - 1].allocation_region;
         NLTypeId type = c->types[option - 1].variant_types[1];
-        s = nl_sem_new_value(
-            c,
-            (NLSemanticValueView){.type = type,
-                                  .field_count = 2,
-                                  .fields = {event->allocation_authority,
-                                             event->storage_authority}},
-            &bundle);
+        const NLValueId members[] = {event->allocation_authority,
+                                     event->storage_authority};
+        s = nl_sem_new_value(c,
+                             (NLSemanticValueView){.type = type,
+                                                   .field_count = 2,
+                                                   .fields = members},
+                             &bundle);
         if (s != NL_CHECK_OK)
             return s;
         for (size_t i = 0; i < 2; ++i) {
@@ -367,8 +368,10 @@ NLCheckStatus nl_live_tail_registry(NLSemanticContext *c, NLTypeId h,
                                nl_semantic_core_type(c, NL_TYPE_ALLOCATION),
                                nl_semantic_domain_type(c)};
     const char *names[] = {"owned_ptr", "owned_allocation", "owned_domain"};
+    s = nl_list_ids(c, fields, 3, &c->types[t - 1].field_types);
+    if (s != NL_CHECK_OK)
+        return s;
     for (size_t i = 0; i < 3; ++i) {
-        c->types[t - 1].field_types[i] = fields[i];
         s = string_copy(names[i], &c->types[t - 1].field_names[i]);
         if (s != NL_CHECK_OK)
             return s;

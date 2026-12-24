@@ -15,13 +15,6 @@ const NLCheckedField *
 nl_array4_update_change(const NLCheckedFragment *, const NLSemanticContext *,
                         NLCheckedNodeId, NLSymbolId payload,
                         NLSymbolId destination, const NLArray4UpdateSource *);
-static char *owned(const char *s)
-{
-    char *p = malloc(strlen(s) + 1);
-    if (p)
-        memcpy(p, s, strlen(s) + 1);
-    return p;
-}
 static bool array_element_layout(const NLSemanticContext *c, NLTypeId element,
                                  NLNominalLayout *layout)
 {
@@ -42,7 +35,7 @@ bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
     if (t.kind != NL_TYPE_ARRAY || entry->name || entry->incomplete ||
         !t.target || t.target >= type || !t.is_copy || !t.is_discardable ||
         !t.layout_known || t.element_count != t.field_count ||
-        t.element_count > NL_SEMANTIC_MAX_FIELDS)
+        !nl_list_holds(entry->field_types, t.element_count))
         return false;
     NLNominalLayout layout;
     if (!array_element_layout(c, t.target, &layout) ||
@@ -62,7 +55,8 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
     NLNominalLayout layout;
     if (!array_element_layout(c, target, &layout))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
-    if (extent > NL_SEMANTIC_MAX_FIELDS ||
+    /* No value of the type could be issued with more elements. */
+    if (extent > NL_SEMANTIC_MAX_ENTRIES ||
         (extent && layout.size > SIZE_MAX / extent))
         return NL_CHECK_RESOURCE_LIMIT;
     for (size_t i = 0; i < c->type_count; ++i)
@@ -85,26 +79,23 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
                               .alignment = extent ? layout.alignment : 1,
                               .field_count = extent,
                               .element_count = extent}};
-    for (size_t i = 0; i < extent; ++i) {
-        char index[3 * sizeof(i) + 1];
-        (void)snprintf(index, sizeof(index), "%zu", i);
-        t.field_names[i] = owned(index);
-        t.field_types[i] = target;
-        if (!t.field_names[i])
-            goto oom;
-    }
+    NLTypeId *const members = nl_list_draft_ids(c, extent);
+    if (!members)
+        return NL_CHECK_OUT_OF_MEMORY;
+    for (size_t i = 0; i < extent; ++i)
+        members[i] = target;
+    const NLCheckStatus status =
+        nl_list_ids(c, members, extent, &t.field_types);
+    if (status != NL_CHECK_OK)
+        return status;
     NLTypeEntry *table =
         realloc(c->types, (c->type_count + 1) * sizeof(*table));
     if (!table)
-        goto oom;
+        return NL_CHECK_OUT_OF_MEMORY;
     c->types = table;
     c->types[c->type_count++] = t;
     *out = c->type_count;
     return NL_CHECK_OK;
-oom:
-    for (size_t i = 0; i < extent; ++i)
-        free(t.field_names[i]);
-    return NL_CHECK_OUT_OF_MEMORY;
 }
 
 NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)

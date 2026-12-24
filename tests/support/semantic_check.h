@@ -128,7 +128,7 @@ static inline bool test_reference(NLSemanticContext *context, const char *name,
     CHECK(nl_semantic_seed_reference(
               context, name, type,
               (NLReferenceFacts){place, p.incarnation, scope,
-                                 NL_PROVENANCE_VALID, true, true, 0},
+                                 NL_PROVENANCE_VALID, true, true, 0, 0},
               out) == NL_CHECK_OK);
     if (out_scope != NULL) {
         *out_scope = scope;

@@ -4576,6 +4576,13 @@ static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
     }
     const NLTypeId element = entry->field_types[index];
     NLSemanticValueView projected = {.reference_count = base.reference_count};
+    NLReferenceFacts *const alternatives =
+        nl_list_draft_references(c, base.reference_count);
+    if (!alternatives) {
+        (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+        return 0;
+    }
+    projected.references = alternatives;
     NLDomainId domain = 0;
     for (size_t i = 0; i < base.reference_count; ++i) {
         NLReferenceFacts ref = base.references[i];
@@ -4598,7 +4605,7 @@ static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
             return 0;
         ref.place = child;
         ref.incarnation = c->places[child - 1].incarnation;
-        projected.references[i] = ref;
+        alternatives[i] = ref;
     }
     projected.type =
         compound(check, NL_TYPE_REF, element, NL_ACCESS_READ, false, s->span);
@@ -6139,6 +6146,13 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                 .value_dependency_count = base.value_dependency_count};
             memcpy(result.value_dependencies, base.value_dependencies,
                    sizeof(result.value_dependencies));
+            NLReferenceFacts *const elements =
+                nl_list_draft_references(c, alternatives);
+            if (!elements) {
+                (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+                return 0;
+            }
+            result.references = elements;
             for (size_t i = 0; i < alternatives; ++i) {
                 const NLPlaceId child =
                     root.fixed_fields[start + index.lower + i];
@@ -6153,7 +6167,7 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                 if (alternatives == 1)
                     result.reference = ref;
                 else
-                    result.references[result.reference_count++] = ref;
+                    elements[result.reference_count++] = ref;
             }
         }
     }
@@ -6825,6 +6839,14 @@ static bool aggregate_fields(Check *check, NLTypeId type,
     return true;
 }
 
+static NLValueId *draft_ids(Check *check, size_t count, NLSourceSpan span)
+{
+    NLValueId *const ids = nl_list_draft_ids(check->context, count);
+    if (!ids)
+        (void)host(check, NL_CHECK_OUT_OF_MEMORY, span);
+    return ids;
+}
+
 static NLValueId receive_aggregate_members(Check *check,
                                            NLSemanticValueView package,
                                            NLSourceSpan span)
@@ -6850,12 +6872,13 @@ static NLValueId unknown_owner_product(Check *definition, NLTypeId type,
     NLSemanticContext *c = definition->context;
     NLSemanticValueView package = {
         .type = type, .field_count = c->types[type - 1].view.field_count};
+    NLValueId members[NL_SEMANTIC_MAX_FIELDS] = {0};
+    package.fields = members;
     for (size_t i = 0; i < package.field_count; ++i) {
         const NLTypeId member = c->types[type - 1].field_types[i];
         if (member == nl_semantic_domain_type(c)) {
             NLDomainId identity;
-            if (!host(definition,
-                      nl_sem_new_domain(c, &identity, &package.fields[i]),
+            if (!host(definition, nl_sem_new_domain(c, &identity, &members[i]),
                       span))
                 return 0;
             definition->symbolic_domains = identity;
@@ -6880,12 +6903,11 @@ static NLValueId unknown_owner_product(Check *definition, NLTypeId type,
                 .provenance = NL_PROVENANCE_VALID,
                 .readable = true,
                 .writable = true};
-            package.fields[i] = new_value(definition, pointer, span);
+            members[i] = new_value(definition, pointer, span);
         } else {
-            package.fields[i] =
-                unknown_product_member(definition, member, span, 0);
+            members[i] = unknown_product_member(definition, member, span, 0);
         }
-        if (!package.fields[i])
+        if (!members[i])
             return 0;
     }
     return receive_aggregate_members(definition, package, span);
@@ -6905,10 +6927,14 @@ static NLValueId unknown_product_member(Check *check, NLTypeId type,
         !nl_fixed_array_type(check->context, type))
         return new_value(check, package, span);
     package.field_count = t->view.field_count;
+    const NLTypeId *const types = t->field_types;
+    NLValueId *const members = draft_ids(check, package.field_count, span);
+    if (!members)
+        return 0;
+    package.fields = members;
     for (size_t i = 0; i < package.field_count; ++i) {
-        package.fields[i] =
-            unknown_product_member(check, t->field_types[i], span, depth + 1);
-        if (!package.fields[i])
+        members[i] = unknown_product_member(check, types[i], span, depth + 1);
+        if (!members[i])
             return 0;
     }
     return receive_aggregate_members(check, package, span);
@@ -6961,6 +6987,8 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
     NLSemanticContext *c = check->context;
     NLSemanticValueView package = {.type = type,
                                    .field_count = syntax->data.aggregate.count};
+    NLValueId members[NL_SEMANTIC_MAX_FIELDS] = {0};
+    package.fields = members;
     const NLCheckedNodeId id =
         add(check, (NLCheckedNodeView){.kind = NL_CHECKED_AGGREGATE,
                                        .span = syntax->span,
@@ -7012,7 +7040,7 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
                  "usize field needs a direct typed decimal literal");
             return 0;
         }
-        package.fields[index] = value;
+        members[index] = value;
         const NLCheckedNodeId field_id =
             add(check, (NLCheckedNodeView){.kind = NL_CHECKED_AGGREGATE_FIELD,
                                            .span = field->span,
@@ -9164,6 +9192,10 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
             (NLCheckedNodeView){.kind = kind, .span = s->span, .type = type});
     if (!id)
         return 0;
+    NLValueId *const members = draft_ids(check, extent, s->span);
+    if (!members)
+        return 0;
+    package.fields = members;
     const NLSyntaxNode *element = s->data.array4.elements;
     NLCheckedNodeId previous = 0;
     bool has_some = false;
@@ -9209,7 +9241,7 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
             }
             has_some = true;
         }
-        package.fields[i] = value;
+        members[i] = value;
         if (previous)
             view(check, previous)->next_argument = child;
         else
@@ -9389,22 +9421,39 @@ static int ref_order(NLReferenceFacts a, NLReferenceFacts b)
     return 0;
 }
 
+/* The elements of one Array are bounded by its length. Every use joins the
+ * separate originals one by one. */
+enum {
+    MAX_SEPARATE_ORIGINALS = 16
+};
+
 static bool ref_alternative(Check *check, NLSemanticValueView *join,
                             NLReferenceFacts fact, NLSourceSpan span)
 {
-    size_t i = 0;
+    const NLSemanticContext *c = check->context;
+    size_t i = 0, separate = 0;
     while (i < join->reference_count &&
            ref_order(join->references[i], fact) < 0)
         ++i;
     if (i < join->reference_count && ref_order(join->references[i], fact) == 0)
         return true;
-    if (join->reference_count == NL_SEMANTIC_MAX_REF_ALTERNATIVES) {
+    for (size_t j = 0; j < join->reference_count; ++j)
+        separate += !array_child_root(c, join->references[j].place);
+    if (separate >= MAX_SEPARATE_ORIGINALS &&
+        !array_child_root(c, fact.place)) {
         (void)host(check, NL_CHECK_RESOURCE_LIMIT, span);
         return false;
     }
+    NLReferenceFacts *const list =
+        nl_list_room(check->context, join->references, join->reference_count);
+    if (!list) {
+        (void)host(check, NL_CHECK_OUT_OF_MEMORY, span);
+        return false;
+    }
     for (size_t j = join->reference_count; j > i; --j)
-        join->references[j] = join->references[j - 1];
-    join->references[i] = fact;
+        list[j] = list[j - 1];
+    list[i] = fact;
+    join->references = list;
     ++join->reference_count;
     return true;
 }
@@ -9538,13 +9587,18 @@ static bool join_read_links(Check *check, NLSemanticValueView *joined,
     /* An exact pointer can have different written access in the incoming
      * worlds. Keep only access common to the facts for that same origin. */
     size_t distinct = 0;
+    NLReferenceFacts *const originals =
+        nl_list_draft_references(check->context, result.reference_count);
+    if (!originals)
+        return host(check, NL_CHECK_OUT_OF_MEMORY, span);
     for (size_t i = 0; i < result.reference_count; ++i) {
         const NLReferenceFacts ref = result.references[i];
-        if (distinct && result.references[distinct - 1].place == ref.place)
-            result.references[distinct - 1].writable &= ref.writable;
+        if (distinct && originals[distinct - 1].place == ref.place)
+            originals[distinct - 1].writable &= ref.writable;
         else
-            result.references[distinct++] = ref;
+            originals[distinct++] = ref;
     }
+    result.references = originals;
     result.reference_count = distinct;
     if (distinct == 1) {
         result.reference = result.references[0];
@@ -9831,8 +9885,8 @@ static bool different_links(const NLSemanticContext *c, CopyIncoming a,
     if (x->type != y->type || x->type > c->type_count)
         return x->type != y->type;
     if (c->types[x->type - 1].view.kind == NL_TYPE_PTR) {
-        NLReferenceFacts left[NL_SEMANTIC_MAX_REF_ALTERNATIVES],
-            right[NL_SEMANTIC_MAX_REF_ALTERNATIVES];
+        NLReferenceFacts left[MAX_SEPARATE_ORIGINALS],
+            right[MAX_SEPARATE_ORIGINALS];
         const size_t count = common_targets(c, x, left);
         if (count != common_targets(c, y, right))
             return true;
@@ -9953,14 +10007,18 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
         value.scalar_value = first->scalar_value;
     /* A Return fold can read the destination world. Resolve each member
      * by ID because a recursive join can resize that world's value table. */
+    NLValueId *const fields = draft_ids(check, value.field_count, span);
+    if (!fields)
+        return 0;
+    value.fields = fields;
     for (size_t i = 0; i < value.field_count; ++i) {
         for (size_t edge = 0; edge < count; ++edge) {
             const CopyIncoming in = incoming[edge];
             members[edge] = (CopyIncoming){
                 in.world, in.world->values[in.value - 1].fields[i]};
         }
-        value.fields[i] = join_copy_packages(check, members, count, span);
-        if (!value.fields[i])
+        fields[i] = join_copy_packages(check, members, count, span);
+        if (!fields[i])
             return 0;
     }
     const NLValueId result = receive_aggregate_members(check, value, span);
@@ -14523,7 +14581,7 @@ static bool node_unit_value_same(NLSemanticValueView a, NLSemanticValueView b)
         a.occupancy.start != b.occupancy.start ||
         a.occupancy.length != b.occupancy.length ||
         a.field_count != b.field_count ||
-        memcmp(a.fields, b.fields, sizeof(a.fields)) != 0 ||
+        !nl_same_ids(a.fields, b.fields, a.field_count) ||
         a.variant != b.variant || a.sum_payload != b.sum_payload ||
         a.sum_owner != b.sum_owner || a.scalar_known != b.scalar_known ||
         a.scalar_value != b.scalar_value)
@@ -14548,7 +14606,7 @@ static bool matched_package(const NLSemanticContext *c, NLValueId id,
         return false;
     const NLSemanticValueView v = c->values[id - 1];
     if (v.sum_owner != sum || v.aggregate_owner != product ||
-        v.field_count > NL_SEMANTIC_MAX_FIELDS)
+        !nl_list_holds(v.fields, v.field_count))
         return false;
     consumed[id - 1] = true;
     if (v.sum_payload &&
@@ -14614,7 +14672,10 @@ static bool fixed_arm_frame(const NLSemanticContext *before,
         if (!sibling || sibling > before->value_count ||
             change->new_value > after->value_count)
             return false;
-        expected.fields[change->index] = change->new_value;
+        NLValueId members[2];
+        members[change->index] = change->new_value;
+        members[1 - change->index] = sibling;
+        expected.fields = members;
         if (!nl_node_value_same(expected, after->values[new_root - 1]))
             return false;
     }
@@ -15143,8 +15204,7 @@ bool nl_packet_same_entry(const NLSemanticContext *a,
             x->live_tail_target != y->live_tail_target ||
             x->option_target != y->option_target ||
             x->ordinary_result != y->ordinary_result ||
-            memcmp(x->field_types, y->field_types, sizeof(x->field_types)) !=
-                0 ||
+            !nl_same_ids(x->field_types, y->field_types, u.field_count) ||
             memcmp(x->variant_types, y->variant_types,
                    sizeof(x->variant_types)) != 0)
             return false;
@@ -19062,6 +19122,13 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
     const NLScopeId scope = c->values[sv - 1].reference.scope;
     NLSemanticValueView result = {.type = type};
     if (joined_link) {
+        NLReferenceFacts *const origins =
+            nl_list_draft_references(c, pointer.reference_count);
+        if (!origins) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
+            return 0;
+        }
+        result.references = origins;
         for (size_t i = 0; i < pointer.reference_count; ++i) {
             NLReferenceFacts origin = pointer.references[i];
             NLBackingRange range;
@@ -19076,7 +19143,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
                 return 0;
             origin.scope = scope;
             origin.writable = false;
-            result.references[result.reference_count++] = origin;
+            origins[result.reference_count++] = origin;
         }
     } else {
         if (conflicts(check, facts.place, PLACE_ACCESS, 0, syntax->span))
@@ -20236,6 +20303,7 @@ static void clear_definition_state(NLSemanticContext *c)
     const size_t type_count = c->type_count, function_count = c->function_count;
     *c = (NLSemanticContext){.types = types,
                              .type_count = type_count,
+                             .lists = c->lists,
                              .functions = functions,
                              .function_count = function_count,
                              .nominal_family = c->nominal_family};
@@ -20451,7 +20519,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
                 place, c->places[place - 1].incarnation,
                 scope, NL_PROVENANCE_VALID,
                 true,  t.kind == NL_TYPE_PTR || t.access == NL_ACCESS_WRITE,
-                0};
+                0,     0};
         }
         if (t.kind == NL_TYPE_SUM && !nl_ordinary_copy_sum_type(c, type)) {
             value.variant = 1;
