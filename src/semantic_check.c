@@ -16848,11 +16848,16 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     }
     NLSymbolId binder = 0;
     if (!function_arm(&chosen, chosen_arm, replay_input, variants[chosen_index],
-                      normal_replay, array_update ? &binder : NULL))
+                      normal_replay, &binder))
         goto chosen_failure;
-    const size_t used = begin_path_replay(
-        paths, choices[chosen_index],
-        value.variant && value.variant != variants[chosen_index]);
+    const bool unreached =
+        value.variant && value.variant != variants[chosen_index];
+    NLPlaceId assumed = 0;
+    if (paths && unreached &&
+        !assume_link_target(&chosen, binder, &assumed, chosen_arm->span))
+        goto chosen_failure;
+    const size_t used =
+        begin_path_replay(paths, choices[chosen_index], unreached);
     NLCheckedNodeId body =
         result_match ? replay_branch_state(&chosen, chosen_arm->data.arm.body,
                                            sites[chosen_index])
@@ -16860,6 +16865,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                        sites[chosen_index]);
     if (body == 0)
         goto chosen_failure;
+    if (assumed)
+        nl_raw_forget_root(c, assumed);
     if (paths)
         paths->used = used;
     check->terminated = chosen.terminated;
