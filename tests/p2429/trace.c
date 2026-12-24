@@ -11,6 +11,7 @@ void __wrap_free(void *);
 static struct {
     void *memory;
     long request;
+    size_t size;
 } live[256];
 static long requests;
 
@@ -20,13 +21,23 @@ static long setting(const char *name)
     return text ? strtol(text, NULL, 10) : 0;
 }
 
+static void trace(char event, long request, size_t size)
+{
+#ifdef P2429_TRACE_SIZES
+    printf("%c%ld:%zu ", event, request, size);
+#else
+    (void)size;
+    printf("%c%ld ", event, request);
+#endif
+}
+
 void *__wrap_malloc(size_t size)
 {
     const long fail = setting("P2429_FAIL");
     ++requests;
     if (fail &&
         (requests == fail || (requests > fail && setting("P2429_LATER")))) {
-        printf("N%ld ", requests);
+        trace('N', requests, size);
         return NULL;
     }
     for (size_t i = 0; i < sizeof(live) / sizeof(*live); ++i) {
@@ -34,9 +45,10 @@ void *__wrap_malloc(size_t size)
             continue;
         live[i].memory = __real_malloc(size);
         live[i].request = requests;
+        live[i].size = size;
         if (!live[i].memory)
             abort();
-        printf("A%ld ", requests);
+        trace('A', requests, size);
         return live[i].memory;
     }
     abort();
@@ -47,7 +59,7 @@ void __wrap_free(void *memory)
     for (size_t i = 0; i < sizeof(live) / sizeof(*live); ++i) {
         if (!memory || live[i].memory != memory)
             continue;
-        printf("F%ld ", live[i].request);
+        trace('F', live[i].request, live[i].size);
         live[i].memory = NULL;
         __real_free(memory);
         return;
