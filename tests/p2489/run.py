@@ -107,6 +107,10 @@ def main(compiler, host, sanitizer):
 
         for name, body in ACCEPTED.items():
             accept(name, SMALL.format(body), {(0, False): ""})
+        applied = changed((HERE.parent / "p2119" / "reading.nl").read_text(), (
+            "{reserve, active} = wire", "{active: octets, reserve} = wire"), (
+            "active_copy = active", "active_copy = octets"))
+        accept("applied-type", applied, {(0, False): ""})
         for name, (body, code) in SEMANTIC.items():
             reject(name, SMALL.format(body), code, b"error(semantic)")
         reject("reversed", SMALL.format("let Pair { x: a, b } = pair;"), "P5-AGGREGATE-FIELD",
