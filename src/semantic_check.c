@@ -790,14 +790,19 @@ static bool reference_fact_live(Check *check, NLValueId value,
     return true;
 }
 
+static bool imprecise(Check *check)
+{
+    check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    check->diagnostic.diagnostic.category = "precision";
+    return false;
+}
+
 /* One of several candidates can belong to a path that does not reach this
  * operation. Its violation is no proof that the program is wrong. */
 static void candidate_failure(Check *check, NLSemanticValueView value)
 {
-    if (value.reference_count && check->status == NL_CHECK_SEMANTIC_ERROR) {
-        check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-        check->diagnostic.diagnostic.category = "precision";
-    }
+    if (value.reference_count && check->status == NL_CHECK_SEMANTIC_ERROR)
+        (void)imprecise(check);
 }
 
 static bool reference_live(Check *check, NLValueId value, NLSourceSpan span)
@@ -18972,8 +18977,14 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
         /* Known-false is never converted to assumed. Ordinary checked
          * acquisition keeps all of its existing checks and diagnostics. */
         id = checked_allocated_ref(check, syntax);
-        if (!id)
+        if (!id) {
+            /* The author vouches for the joined pointer. A path that names
+             * another target contradicts that, so it proves no violation. */
+            if (check->paths && check->paths->used &&
+                check->status == NL_CHECK_SEMANTIC_ERROR)
+                (void)imprecise(check);
             return 0;
+        }
         target = view(check, id)->lifetime_place;
     } else {
         const NLUncheckedProof *recipe = nl_h_unchecked_data(check->artifact);
@@ -19483,13 +19494,6 @@ static bool paths_may_differ(NLCheckStatus status,
     const char *const code = diagnostic->diagnostic.code;
     return !strcmp(code, "P3-STALE-POINTER") ||
            !strcmp(code, "ALLOCATED-DOMAIN-MISMATCH");
-}
-
-static bool imprecise(Check *check)
-{
-    check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    check->diagnostic.diagnostic.category = "precision";
-    return false;
 }
 
 /* Take the next path of a body, after one was checked. True while another is
