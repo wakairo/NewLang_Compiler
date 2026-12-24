@@ -7085,7 +7085,9 @@ static bool close_stage(DiagnosticStage *stage, bool selected)
 
 /* The retained route keeps every program that it already compiles. Where it
  * refuses one, the ordinary route decides the same source. A definite error of
- * either route is the answer; otherwise the first refusal is reported. A host
+ * either route is the answer. Otherwise a program that either route's CHECK
+ * accepts was refused by code generation alone, which --check would confirm;
+ * that refusal is reported before one by CHECK, and else the first. A host
  * failure is no refusal: it is reported as it is. */
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
@@ -7104,6 +7106,10 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         nl_source_destroy(source);
         return report_error("V0-C-OUTPUT", "cannot stage diagnostics", path, 1);
     }
+    enum {
+        CHECK_REFUSED = 3,
+        GENERATION_REFUSED = 4
+    };
     for (size_t i = 0; i < 2; ++i) {
         diagnostics = stages[i].stream;
         results[i] = compile_v0_reading(path, check_only, export_name, output,
@@ -7113,7 +7119,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||
                              status == NL_CHECK_OUT_OF_MEMORY;
-        if (decided || readings[0].undeclared)
+        if (decided || readings[0].undeclared ||
+            (results[0] == CHECK_REFUSED && results[i] == GENERATION_REFUSED))
             selected = i;
         if (decided || !readings[0].retained)
             break;
