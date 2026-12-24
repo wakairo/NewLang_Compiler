@@ -24,6 +24,7 @@ CALL = "loan_read(shared) { |stable| insert_if(pick, node, head, stable) };"
 HELPER = ("fn insert_if(on: bool, node: ptr<Node>, place: ptr<Node>, "
           "stable: ref<read,LifetimeDomain>) -> unit {{ {} }}\n")
 INSERT = "insert_after(node, place, stable)"
+LATER = "let own = lifetime_domain(); finalize_domain(own); unit"
 PLACES = {
     "loan": ("loan_read(shared) { |stable| if (pick) "
              "{ insert_after(node, head, stable) } else { unit } };", ""),
@@ -34,6 +35,12 @@ PLACES = {
         f"if (on) {{ {INSERT}; return unit; }} else {{ unit }}; unit")),
     "skip": (CALL, HELPER.format(
         f"if (on) {{ unit }} else {{ return unit; }}; {INSERT}")),
+    # The early exit has never made the Domain that follows it.
+    "domain": (CALL, HELPER.format(
+        f"if (on) {{ {INSERT}; return unit; }} else {{ unit }}; {LATER}")),
+    "same": ("later(pick); " + CALL,
+             HELPER.format(f"if (on) {{ {INSERT}; return unit; }} else {{ unit }}; unit")
+             + f"fn later(on: bool) -> unit {{ if (on) {{ return unit; }} else {{ unit }}; {LATER} }}\n"),
     "nested": (CALL, HELPER.format("insert_inner(node, on, place, stable)")
                + "fn insert_inner(node: ptr<Node>, on: bool, place: ptr<Node>, "
                "stable: ref<read,LifetimeDomain>) -> unit "
