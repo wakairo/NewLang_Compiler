@@ -696,12 +696,24 @@ static bool reference_fact_live(Check *check, NLValueId value,
     return true;
 }
 
+/* One of several candidates can belong to a path that does not reach this
+ * operation. Its violation is no proof that the program is wrong. */
+static void candidate_failure(Check *check, NLSemanticValueView value)
+{
+    if (value.reference_count && check->status == NL_CHECK_SEMANTIC_ERROR) {
+        check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        check->diagnostic.diagnostic.category = "precision";
+    }
+}
+
 static bool reference_live(Check *check, NLValueId value, NLSourceSpan span)
 {
     const NLSemanticValueView v = check->context->values[value - 1];
     for (size_t i = 0; i < nl_sem_ref_count(v); ++i)
-        if (!reference_fact_live(check, value, nl_sem_ref_fact(v, i), span))
+        if (!reference_fact_live(check, value, nl_sem_ref_fact(v, i), span)) {
+            candidate_failure(check, v);
             return false;
+        }
     return true;
 }
 
@@ -9328,8 +9340,11 @@ static bool incoming_payload(const CopyIncoming *incoming, size_t count,
     return *supplied != 0;
 }
 
-/* Import link origins only for an ordinary choice's result. Joins of outer
- * mutable places, loop state and function returns keep their existing rules. */
+static NLReferenceFacts join_link_target(const NLSemanticContext *,
+                                         const CopyIncoming *, size_t);
+
+/* Import the link origins of a choice. The state that a loop carries keeps
+ * its own rule. */
 static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
                                   size_t count, NLSourceSpan span)
 {
@@ -9357,9 +9372,12 @@ static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
             continue;
         size_t supplied;
         NLSemanticValueView proof = {.type = type};
-        if (incoming_payload(incoming, count, v, members, &supplied) &&
-            !join_read_links(check, &proof, members, supplied, span))
-            return 0;
+        if (incoming_payload(incoming, count, v, members, &supplied)) {
+            proof.reference = join_link_target(c, members, supplied);
+            if (!proof.reference.place &&
+                !join_read_links(check, &proof, members, supplied, span))
+                return 0;
+        }
         if (!value.variant && !proof.reference.place && !proof.reference_count)
             continue;
         const NLValueId payload = new_value(check, proof, span);
@@ -9560,6 +9578,9 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
     NLSemanticValueView value = {.type = first->type,
                                  .field_count = first->field_count};
     CopyIncoming members[COPY_JOIN_EDGES];
+    /* A stored link keeps each original that an edge can have left there. */
+    if (!check->loop && nl_link_type(check->context, value.type))
+        return join_link_result(check, incoming, count, span);
     /* A common tag carries the join of its real payloads. Different tags
      * retain only the ordinary unknown sum, never one arm's private ID. */
     if (nl_ordinary_copy_sum_type(check->context, value.type)) {
@@ -9593,7 +9614,10 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
     }
     if (nl_link_pointer_type(check->context, value.type)) {
         value.reference = join_link_target(check->context, incoming, count);
-        return new_value(check, value, span);
+        return !value.reference.place &&
+                       !join_read_links(check, &value, incoming, count, span)
+                   ? 0
+                   : new_value(check, value, span);
     }
     value.scalar_known = first->scalar_known;
     for (size_t edge = 1; edge < count && value.scalar_known; ++edge) {
@@ -10985,12 +11009,17 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     const bool pointer = c->types[types[0] - 1].view.kind == NL_TYPE_PTR;
     NLValueId pointer_prefix = 0;
     NLValueId opaque_prefix[2] = {0};
-    bool opaque = false;
+    bool opaque = false, link_pointer = false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     bool ordinary = product;
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
-        if (pointer_prefix == 0) {
+        /* Without one common package the result keeps the candidates. */
+        link_pointer = pointer_prefix == 0 && !returning && !check->loop &&
+                       nl_link_pointer_type(c, types[0]) &&
+                       !nl_recursive_local_type(
+                           c, c->types[types[0] - 1].view.target);
+        if (pointer_prefix == 0 && !link_pointer) {
             if (returning || check->ptr_value_demand != syntax ||
                 !check->allocated_slice ||
                 !nl_recursive_local_type(c,
@@ -11038,10 +11067,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         return 0;
     NLPlaceId updated = 0;
     if (!returning && !field_join_root &&
-        (product || nl_ordinary_copy_member_type(c, types[0]))) {
+        (product || link_pointer ||
+         nl_ordinary_copy_member_type(c, types[0]))) {
         const size_t frames =
             normal_edge_frames(check, post, 2, 0, updates, &updated);
-        ordinary |= frames == 2 && updated;
+        ordinary |= frames == 2 && (updated || link_pointer);
         if (product && frames != 2) {
             if_precision(check, syntax->span);
             return 0;
@@ -11049,7 +11079,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     }
     for (size_t i = 0; i < 2; ++i) {
         if (ordinary) {
-            if (counts[0] && (results[i].type != types[0] ||
+            if (counts[0] && !link_pointer &&
+                (results[i].type != types[0] ||
                               !nl_ordinary_copy_package(
                                   post[i], types[0], results[i].value, 0, 0))) {
                 if_precision(check, syntax->span);
@@ -18389,6 +18420,7 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
                 fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
                      "ALLOCATED-DOMAIN-MISMATCH",
                      "every link target requires the matching live domain");
+                candidate_failure(check, pointer);
                 return 0;
             }
             if (conflicts(check, origin.place, PLACE_ACCESS, 0, syntax->span))
