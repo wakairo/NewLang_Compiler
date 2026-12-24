@@ -2974,6 +2974,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2476_refusal_codes.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/refusals.py"
         "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2476_product_results.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/product_results.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p2475_selected_link_writes.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2475/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
