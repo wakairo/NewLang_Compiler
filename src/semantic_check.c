@@ -9959,15 +9959,13 @@ static NLReferenceFacts join_link_target(const NLSemanticContext *c,
 
 /* A link to an original of one arm alone is as good as unknown here. */
 static size_t common_targets(const NLSemanticContext *c,
-                             const NLSemanticValueView *link,
-                             NLReferenceFacts *out)
+                             const NLSemanticValueView *link)
 {
-    size_t count = 0;
-    for (size_t i = 0; i < nl_sem_ref_count(*link); ++i) {
+    const size_t count = nl_sem_ref_count(*link);
+    for (size_t i = 0; i < count; ++i) {
         const NLReferenceFacts ref = nl_sem_ref_fact(*link, i);
         if (!ref.place || ref.place > c->place_count)
             return 0;
-        out[count++] = ref;
     }
     return count;
 }
@@ -9985,13 +9983,11 @@ static bool different_links(const NLSemanticContext *c, CopyIncoming a,
     if (x->type != y->type || x->type > c->type_count)
         return x->type != y->type;
     if (c->types[x->type - 1].view.kind == NL_TYPE_PTR) {
-        NLReferenceFacts left[MAX_SEPARATE_ORIGINALS],
-            right[MAX_SEPARATE_ORIGINALS];
-        const size_t count = common_targets(c, x, left);
-        if (count != common_targets(c, y, right))
+        const size_t count = common_targets(c, x);
+        if (count != common_targets(c, y))
             return true;
         for (size_t i = 0; i < count; ++i)
-            if (ref_order(left[i], right[i]) != 0)
+            if (ref_order(nl_sem_ref_fact(*x, i), nl_sem_ref_fact(*y, i)) != 0)
                 return true;
         return false;
     }

@@ -1,7 +1,7 @@
 #include "../../src/semantic_internal.h"
+#include "../support/list_edit.h"
 #include "../support/node_checked.h"
 #include "newlang/checked_c_node.h"
-#include "../support/list_edit.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

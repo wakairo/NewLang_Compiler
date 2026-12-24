@@ -182,8 +182,8 @@ static inline bool test_place_equal(NLSemanticPlaceView a,
            a.parent_incarnation == b.parent_incarnation &&
            a.parent_field_index == b.parent_field_index &&
            a.fixed_field_count == b.fixed_field_count &&
-           memcmp(a.fixed_fields, b.fixed_fields, a.fixed_field_count * sizeof(*a.fixed_fields)) ==
-               0 &&
+           memcmp(a.fixed_fields, b.fixed_fields,
+                  a.fixed_field_count * sizeof(*a.fixed_fields)) == 0 &&
            test_range_equal(a.placement, b.placement);
 }
 
@@ -274,7 +274,8 @@ static inline bool test_unchanged(NLSemanticContext *context,
               x.aggregate_owner == y.aggregate_owner &&
               x.field_count == y.field_count && x.variant == y.variant &&
               x.sum_payload == y.sum_payload && x.sum_owner == y.sum_owner &&
-              memcmp(x.fields, y.fields, x.field_count * sizeof(*x.fields)) == 0 &&
+              memcmp(x.fields, y.fields, x.field_count * sizeof(*x.fields)) ==
+                  0 &&
               x.dependencies == y.dependencies &&
               x.value_dependency_count == y.value_dependency_count &&
               memcmp(x.value_dependencies, y.value_dependencies,

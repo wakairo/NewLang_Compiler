@@ -1,9 +1,9 @@
 /* Controlled negative copies of actual source-issued checkpoints only.
  * Acceptance/refusal always uses the PUBLIC collection validator/C17 API. */
 #include "../../src/semantic_internal.h"
+#include "../support/list_edit.h"
 #include "../support/node_checked.h"
 #include "newlang/array4.h"
-#include "../support/list_edit.h"
 #include <stdint.h>
 #include <stdlib.h>
 void *__real_malloc(size_t);

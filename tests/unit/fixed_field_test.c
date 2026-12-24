@@ -1,7 +1,7 @@
 #include "../../src/semantic_internal.h"
 #include "../p671/fragment.h"
-#include "../support/semantic_check.h"
 #include "../support/list_edit.h"
+#include "../support/semantic_check.h"
 #include <stdint.h>
 #include <stdlib.h>
 

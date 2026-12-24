@@ -4,8 +4,8 @@
 #define main newlang_driver_main
 #include "../../src/main.c"
 #undef main
-#include "../support/node_checked.h"
 #include "../support/list_edit.h"
+#include "../support/node_checked.h"
 void *__real_malloc(size_t);
 void *__real_realloc(void *, size_t);
 void *__real_calloc(size_t, size_t);

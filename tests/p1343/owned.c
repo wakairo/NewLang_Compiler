@@ -1,6 +1,6 @@
 #include "../p1280/support.h"
-#include "copy_body_internal.h"
 #include "../support/list_edit.h"
+#include "copy_body_internal.h"
 #include <errno.h>
 
 static bool armed, fired;

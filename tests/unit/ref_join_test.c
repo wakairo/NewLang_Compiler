@@ -59,12 +59,13 @@ static bool boundary(void)
 {
     JoinFixture f = {0};
     CHECK(join_create(&f, true));
-    /* The number of alternatives has no limit of its own. */
+    /* Elements of one Array are bounded by its length; separate originals by
+     * this number. */
     enum {
-        ALTERNATIVES = 40
+        ALTERNATIVES = 16
     };
-    NLValueId inputs[ALTERNATIVES];
-    for (size_t i = 0; i < ALTERNATIVES; ++i) {
+    NLValueId inputs[ALTERNATIVES + 1];
+    for (size_t i = 0; i < ALTERNATIVES + 1; ++i) {
         NLScopeId scope;
         NLSymbolId symbol;
         CHECK(nl_semantic_scope(f.sem.context, 0, true, &scope) == NL_CHECK_OK);
@@ -90,6 +91,9 @@ static bool boundary(void)
     TestState before;
     CHECK(test_state(f.sem.context, &before));
     NLValueId sentinel = 999;
+    CHECK(nl_semantic_join_references(f.sem.context, inputs, ALTERNATIVES + 1,
+                                      &sentinel) == NL_CHECK_RESOURCE_LIMIT);
+    CHECK(sentinel == 999 && test_unchanged(f.sem.context, &before));
     CHECK(nl_semantic_join_references(f.sem.context, inputs,
                                       NL_SEMANTIC_MAX_ENTRIES + 1,
                                       &sentinel) == NL_CHECK_RESOURCE_LIMIT);

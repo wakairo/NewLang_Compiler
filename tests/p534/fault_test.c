@@ -2,9 +2,9 @@
  * cloned corrupted worlds; acceptance is always the PUBLIC validator/emitter.
  * All worlds originate in actual source, never in host semantic seeds. */
 #include "../../src/semantic_internal.h"
+#include "../support/list_edit.h"
 #include "../support/node_checked.h"
 #include "newlang/array4.h"
-#include "../support/list_edit.h"
 #include <stdlib.h>
 void *__real_malloc(size_t);
 void *__real_realloc(void *, size_t);
