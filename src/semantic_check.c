@@ -1132,7 +1132,8 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                          type.kind == NL_TYPE_ARRAY ||
                          type.kind == NL_TYPE_SPAN || array_point_copy ||
                          joined_link_copy || nl_integer_kind(type.kind) ||
-                         nl_ordinary_copy_sum_type(c, binding.type))
+                         nl_ordinary_copy_sum_type(c, binding.type) ||
+                         nl_ordinary_copy_product_type(c, binding.type))
                     ? binding.value
                     : 0,
             .value_use = type.is_copy ? NL_VALUE_COPIED : NL_VALUE_CONSUMED,
@@ -17205,6 +17206,11 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                        : function_arm(&branch, a, input, variants[i], true,
                                       &binder)))
             goto failure;
+        if (branch.artifact->result_match_parent && !borrowed && binder) {
+            branch.artifact->result_match_payload =
+                branch.context->bindings[binder - 1].view.value;
+            branch.artifact->result_match_variant = variants[i];
+        }
         NLPlaceId assumed = 0;
         branch.unreached |= value.variant && variants[i] != value.variant;
         if (branch.unreached && !borrowed &&

@@ -212,6 +212,8 @@ static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->result_match_parent);
     PART(f->result_match_node);
     PART(f->result_match_arm_index);
+    PART(f->result_match_payload);
+    PART(f->result_match_variant);
     PART(f->grant_parent);
     PART(f->branch_value_prefix);
     PART(f->branch_fact_prefix);

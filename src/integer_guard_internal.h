@@ -37,13 +37,9 @@ const NLCheckedFragment *nl_logical_right_arm(const NLCheckedFragment *,
                                               NLCheckedNodeId, size_t *decisive,
                                               NLCheckedNodeId *right);
 
-static inline bool nl_guard_scalar_value(const NLSemanticContext *c,
-                                         NLValueId id, NLTypeId type,
-                                         NLSemanticValueView *out)
+static inline bool nl_plain_scalar(NLSemanticValueView v, NLTypeId type)
 {
-    NLSemanticValueView v;
-    if (!nl_semantic_value_view(c, id, &v) || v.type != type ||
-        (!v.scalar_known && v.scalar_value) ||
+    if (v.type != type || (!v.scalar_known && v.scalar_value) ||
         v.dependencies != NL_DEPENDENCY_FREE || v.value_dependency_count ||
         v.domain || v.reference.place || v.reference.incarnation ||
         v.reference.scope || v.reference.provenance != NL_PROVENANCE_UNKNOWN ||
@@ -52,6 +48,16 @@ static inline bool nl_guard_scalar_value(const NLSemanticContext *c,
         v.slot_place || v.allocation_region || v.occupancy.region ||
         v.occupancy.start || v.occupancy.length || v.aggregate_owner ||
         v.field_count || v.sum_owner || v.sum_payload || v.variant)
+        return false;
+    return true;
+}
+
+static inline bool nl_guard_scalar_value(const NLSemanticContext *c,
+                                         NLValueId id, NLTypeId type,
+                                         NLSemanticValueView *out)
+{
+    NLSemanticValueView v;
+    if (!nl_semantic_value_view(c, id, &v) || !nl_plain_scalar(v, type))
         return false;
     if (out)
         *out = v;

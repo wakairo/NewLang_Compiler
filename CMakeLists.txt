@@ -2995,6 +2995,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2493_skipped_arms.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2493/arms.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2493_kept_relations.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2493/relations.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2489_pattern_names.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2489/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3462,6 +3465,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2493_ended_choices.integration PROPERTIES TIMEOUT 300)
     set_tests_properties(p2493_left_choices.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2493_skipped_arms.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2493_kept_relations.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2489_pattern_names.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2437_loop_places.integration PROPERTIES TIMEOUT 600)
     set_tests_properties(${p2437_loop_places_rollback}

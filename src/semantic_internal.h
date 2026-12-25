@@ -247,6 +247,9 @@ struct NLCheckedFragment {
     const struct NLCheckedFragment *result_match_parent;
     NLCheckedNodeId result_match_node;
     size_t result_match_arm_index;
+    /* What the arm of this variant received from its operand. */
+    NLValueId result_match_payload;
+    size_t result_match_variant;
     /* The same lineage for an arm of a Copy grant. Its site and arm index are
      * authenticated by the origin record. */
     const struct NLCheckedFragment *grant_parent;
@@ -422,6 +425,10 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *, const char *, NLValueId,
 NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *, const char *, NLTypeId,
                                    size_t binding_floor);
 NLCheckStatus nl_sem_copy_value(NLSemanticContext *, NLValueId, NLValueId *);
+/* The part of this package that a Copy of it issued this many IDs after the
+ * package itself, or zero. */
+NLValueId nl_sem_copied_part(const NLSemanticContext *, NLValueId package,
+                             size_t offset);
 void nl_sem_end_value(NLSemanticContext *, NLValueId);
 NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
 NLCheckStatus nl_sem_new_scope(NLSemanticContext *, NLScopeId, bool,
