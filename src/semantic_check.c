@@ -8146,6 +8146,50 @@ static bool end_bindings(Check *check, size_t floor, NLSourceSpan span)
 
 /* The one common return boundary; unit has no package, not a synthetic result.
  */
+/* A binding from the floor on holds this value, or once held it. */
+static bool binding_of(const NLSemanticContext *c, size_t floor, NLValueId id,
+                       bool available)
+{
+    for (size_t i = floor; i < c->binding_count; ++i)
+        if (c->bindings[i].view.value == id &&
+            (!available || c->bindings[i].view.availability == NL_AVAILABLE))
+            return true;
+    return false;
+}
+
+/* An edge that leaves early drops the operands evaluated before it. An owner
+ * among them has no binding any more, so the end of the scopes does not see
+ * it. What the target itself waits for stays with the target. */
+static bool end_operands(Check *check, const LoopControl *loop,
+                         const NLCheckedResult *results, size_t count,
+                         NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticContext *const entry =
+        loop ? nl_control_state_context(loop->entry) : NULL;
+    for (size_t i = 0; i < c->value_count; ++i) {
+        const NLSemanticValueView *const v = &c->values[i];
+        if (v->carrier != NL_CARRIER_LOOSE || v->owner_place ||
+            v->aggregate_owner || v->sum_owner ||
+            c->types[v->type - 1].view.is_discardable)
+            continue;
+        bool kept = binding_of(c, 0, i + 1, true);
+        for (size_t j = 0; j < count; ++j)
+            kept |= results[j].value == i + 1;
+        if (kept || (loop ? i < entry->value_count &&
+                                entry->values[i].carrier == NL_CARRIER_LOOSE &&
+                                !binding_of(entry, 0, i + 1, true)
+                          : i < check->function_value_prefix &&
+                                !binding_of(c, check->function_binding_floor,
+                                            i + 1, false)))
+            continue;
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P5-OPERAND-OBLIGATION",
+             "an operand evaluated before this exit still has to be ended");
+        return false;
+    }
+    return true;
+}
+
 static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
 {
     if (!check->in_function_body || check->in_source_loan) {
@@ -8185,7 +8229,9 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
                                   check->function_scope_floor),
               syntax->span))
         return 0;
-    if (!end_bindings(check, check->function_binding_floor, syntax->span))
+    if (!end_bindings(check, check->function_binding_floor, syntax->span) ||
+        !end_operands(check, NULL, value.results, value.result_count,
+                      syntax->span))
         return 0;
     leave_borrowed_arms(check, NULL);
     forget_assumed(check->context, check->function_place_floor);
@@ -13066,11 +13112,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                 !c->types[c->bindings[j].view.type - 1].view.is_copy &&
                 (j >= b->binding_count ||
                  b->bindings[j].view.availability != NL_CONSUMED ||
-                 c->bindings[j].view.value != b->bindings[j].view.value ||
-                 (b->values[c->bindings[j].view.value - 1].carrier !=
-                      NL_CARRIER_ENDED &&
-                  !(e->count == 1 && edge_keeps(b, 0, e->values[0].value,
-                                                c->bindings[j].view.value)))))
+                 c->bindings[j].view.value != b->bindings[j].view.value))
                 goto precision;
     }
     for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
@@ -13097,7 +13139,8 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                 nl_control_exit_view(check->artifact->exits, k);
             const NLSemanticContext *b =
                 nl_control_state_context((NLControlState *)e->state);
-            if (b->values[j].carrier != NL_CARRIER_ENDED)
+            if (b->values[j].carrier != NL_CARRIER_ENDED &&
+                !edge_keeps(b, 0, e->values[0].value, j + 1))
                 ended = false;
         }
         if (ended)
@@ -13224,7 +13267,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
                      "entry");
                 return 0;
             }
-    if (!end_bindings(check, loop->bindings, syntax->span))
+    if (!end_bindings(check, loop->bindings, syntax->span) ||
+        !end_operands(check, loop, results, count, syntax->span))
         return 0;
     leave_borrowed_arms(check, loop->source_entry
                                    ? loop->source_entry->borrowed_arm
@@ -15324,7 +15368,8 @@ check_body:
          */
         for (size_t j = 0; j < c->value_count; ++j) {
             if (c->types[c->values[j].type - 1].view.is_copy ||
-                c->values[j].carrier != NL_CARRIER_LOOSE || j + 1 == value)
+                c->values[j].carrier != NL_CARRIER_LOOSE ||
+                (!package && j + 1 == value))
                 continue;
             bool ended = true;
             for (size_t k = 0; k < nl_control_exits_count(body.artifact->exits);
@@ -15336,7 +15381,8 @@ check_body:
                 const NLSemanticContext *b =
                     nl_control_state_context((NLControlState *)e->state);
                 if (j >= b->value_count ||
-                    b->values[j].carrier != NL_CARRIER_ENDED)
+                    (b->values[j].carrier != NL_CARRIER_ENDED &&
+                     !(package && edge_keeps(b, 0, e->values[0].value, j + 1))))
                     ended = false;
             }
             if (ended)
