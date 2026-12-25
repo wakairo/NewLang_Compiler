@@ -1873,7 +1873,7 @@ static bool checked_linear_facts(void *, NLIntegerLinear *);
 static NLIntegerPath checked_path(Check *check)
 {
     return (NLIntegerPath){checked_expression_range, checked_linear_facts,
-                           check, true};
+                           check};
 }
 
 /* The index can select one of several children. Check every possible child of
@@ -14687,7 +14687,6 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     NLCheckedFragment *body_artifact = NULL, *previous = NULL;
     NLSemanticContext *body_context = NULL;
     NLLoopHeader *last = NULL;
-    NLLoopRelations *refused = NULL;
     NLCheckedNodeId id = 0;
     size_t i = 0;
     for (const NLSyntaxNode *p = syntax->data.loop.parameters; p != NULL;
@@ -14747,14 +14746,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
      * one. Other loops keep no fact of the entry in their parameters, unless
      * no Continue is allowed in them. */
     const bool ordinary_control = ordinary_loop_control(&loop);
-    const bool start_forgetting =
-        !ordinary_control && !loop.parent && !check->loan_in_loop;
-    bool forget = start_forgetting;
-    refused = nl_loop_relations_create(initials, 0, NULL);
-    if (!refused) {
-        (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
-        goto cleanup;
-    }
+    bool forget = !ordinary_control && !loop.parent && !check->loan_in_loop;
     size_t passes = 0;
     bool changes[NL_SEMANTIC_MAX_ENTRIES] = {false};
     const NLHCustodyMark mark = nl_h_custody_mark(check->artifact);
@@ -14792,12 +14784,6 @@ check_body:
         loop.lower.body = body_artifact;
         body_artifact->scalar_loop_owner = check->artifact;
         body_artifact->branch_value_prefix = c->value_count;
-        body_artifact->loop_relations =
-            nl_loop_relations_create(initials, count, refused);
-        if (!body_artifact->loop_relations) {
-            (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
-            goto cleanup;
-        }
     }
     body.binding_floor = body.arm_floor = loop.bindings;
     body.has_arm_floor = true;
@@ -14879,33 +14865,6 @@ check_body:
                  "a continue successor fails the header's exact invariant");
         goto body_failure;
     }
-    /* Without one of the relations, the body is checked from the entry. */
-    status = body_artifact->loop_relations
-                 ? nl_loop_relations_close(body_artifact, checked_path(check),
-                                           refused)
-                 : NL_CHECK_OK;
-    if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
-        nl_loop_header_destroy(last);
-        last = NULL;
-        nl_loop_header_destroy(loop.header);
-        loop.header = NULL;
-        nl_h_custody_discard(check->artifact, body_artifact, &mark);
-        body_artifact = NULL;
-        passes = 0;
-        forget = start_forgetting;
-        memset(changes, 0, sizeof(changes));
-        if (check->allocation_budget)
-            *check->allocation_budget = allocations;
-        if (!host(check,
-                  nl_loop_header_create_bounded(loop.entry, loop.target, slots,
-                                                count, true, false,
-                                                &loop.header),
-                  syntax->span))
-            goto cleanup;
-        goto check_body;
-    }
-    if (!host(&body, status, syntax->span))
-        goto body_failure;
     /* A type-wide proof needs no induction. When an operation uses
      * the hypothesis, the complete same-target transfer must close before
      * any caller-visible exit or checked header is published. */
@@ -15249,7 +15208,6 @@ cleanup:
     nl_semantic_destroy(body_context);
     nl_loop_header_destroy(loop.header);
     nl_loop_header_destroy(last);
-    free(refused);
     nl_control_state_destroy(loop.entry);
     nl_control_target_destroy(loop.target);
     return check->status == NL_CHECK_OK ? id : 0;
