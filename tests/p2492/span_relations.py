@@ -32,7 +32,8 @@ TWO = """struct Room { left: usize, on: bool }
 fn f(s: span<read,u8>, t: span<read,u8>, off: usize, i: usize, c: bool) -> u8 {
     if (off <= len(s)) { if (off <= len(t)) {
         let b = Room { left: len(%s) - off, on: c };
-        let o = if (c) { Option<usize>::Some(%s) } else { Option<usize>::None };
+        let Room { left, on } = b;
+        let o = if (on) { Option<usize>::Some(%s) } else { Option<usize>::None };
         let v = match o { None => { usize(0) }, Some(kept) => { kept }, };
         if (i < v) { read(element(s, off + i)) } else { u8(0) }
     } else { u8(0) } } else { u8(0) }
@@ -78,7 +79,7 @@ def main(compiler, host, sanitizer):
                 # Without the relation, not even the sum of the index is known.
                 code = "USIZE-ADDITION-PRECISION" if kind == "element" else code
                 refuse(f"{name}-{kind}", body(carry, use), code)
-        runs("two-spans", TWO % ("s", "b@left") + """fn main() -> unit {
+        runs("two-spans", TWO % ("s", "left") + """fn main() -> unit {
     let a = Array<u8,4>{u8(1), u8(2), u8(3), u8(4)};
     let x = loan_read(a) { |r| f(subspan(array_span(r), usize(0), usize(2)), array_span(r), usize(1), usize(0), true) };
     assert(x == u8(2));
@@ -86,7 +87,7 @@ def main(compiler, host, sanitizer):
 }
 """)
         for name, text in {"other-span": TWO % ("s", "len(t) - off"),
-                           "other-span-in-field": TWO % ("t", "b@left")}.items():
+                           "other-span-in-field": TWO % ("t", "left")}.items():
             refuse(name, text, "SPAN-ELEMENT-BOUNDS")
 
 

@@ -646,7 +646,8 @@ static bool copy_call_formal_span(const NLSemanticContext *c,
             !c->types[root.type - 1].view.unknown_extent ||
             c->types[root.type - 1].view.target !=
                 c->types[given.type - 1].view.target ||
-            bound.reference.writable != given.reference.writable)
+            bound.reference.writable !=
+                (c->types[given.type - 1].view.access == NL_ACCESS_WRITE))
             return false;
         given.reference = bound.reference;
         given.span_length = bound.span_length;

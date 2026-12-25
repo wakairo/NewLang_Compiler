@@ -226,7 +226,9 @@ fn pass(s: span<write,u8>) -> usize { let n = put(s); assert(n < usize(9)); let 
               "let e = if (f) { u8(1) } else { u8(0) };", "assert(e == u8(0));",
               f"let g = loan_read(b) {{ |r| find_or({READ}::Some(array_span(r)), u8(0), true) }};",
               "let h = if (g) { u8(1) } else { u8(0) };", "assert(h == u8(0));",
-              "let n = loan_write(b) { |r| pass(array_span(r)) };", "assert(n == usize(0));"), (
+              "let n = loan_write(b) { |r| pass(array_span(r)) };", "assert(n == usize(0));",
+              "let w = loan_write(b) { |r| find(array_span(r), u8(0)) };",
+              "let k = if (w) { u8(1) } else { u8(0) };", "assert(k == u8(0));"), (
         ("unchecked", "if (usize(0) < len(s))", "if (usize(0) < usize(1))", ELEMENT),
     )),
     "short-argument": (SHORT + main_of(
