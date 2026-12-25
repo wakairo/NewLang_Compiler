@@ -684,3 +684,13 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **KEEP** DI-016／027–029／040／042 の固定領域・要素・実貸出の区別、実 target layout、§25.2a の全体値消費、§25.9 の lexical span を通る明示アクセス。
 - **INTENTIONALLY REPLACE** 要素型と長さを `Array<Option<u8>,4>` に固定した公開構築。具体的で完結した storable・Sized・Copy の `T`、固定長 `N`、厳密型の全初期化を共通条件にする。ordinary local、Copy、普通の by-value parameter／result を同じ値規則で扱い、別配置と実 child・依存を保持する。個別型だけに値渡しを加える案では同じ性質を持つ他の固定 Array を区別する根拠がない。 [Array の裁定候補](https://github.com/wakairo/NewLang_Compiler/issues/2265#issuecomment-7838982602)
 - **DEFER** non-Copy Array の新規公開構築・普通の値境界、追加 field と generic の位置、一般の ref／span 署名。規範は §§18.1、25.2b、25.9、34.6 に置く。
+
+<a id="di-048"></a>
+
+### DI-048 — 全体分解で受け取る名前を変える形（Issue #2489）
+
+- **決定：** オーナー、2026-12-24。`field_name: binding_name` を §16.1 に選ぶ。 [決定と条件](https://github.com/wakairo/NewLang_Compiler/issues/2489)
+- **#2405 との関係：** 同じ構文は [#2405](https://github.com/wakairo/NewLang_Compiler/issues/2405) で見送った。理由は「分けて移せば書ける」で、再検討の条件は「今の書き方が不合理になる実利用例」だった。 [#2466 の独立例4件](https://github.com/wakairo/NewLang_Compiler/issues/2477#issuecomment-8033535472) で、消費済みの名前との重なりにより正しい内容が止まり、オーナーが採用を決めた。
+- **KEEP：** 全fieldを1回ずつ、RHSは一度、全体の消費、一括の導入、部分移動なし、束縛名は fresh。消費済みの名前の再束縛は拒否のまま。
+- **INTENTIONALLY REPLACE：** §16.1 の「renaming はこのformに含めない」。
+- **DEFER：** rest、入れ子のパターン、`_` による破棄、`match` の中での積の分解。

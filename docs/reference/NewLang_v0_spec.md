@@ -320,7 +320,7 @@ source で表現でき、対象上で完全な storable layout と正のサイ�
 
 `try_allocate_one<T>`、`into_slot<T>`、`erase_slot<T>` の明示した型引数つき形はこの経路の primitive operands を解決する。`T` の選択は ordinary 型名と既存の型適用規則に従う。普通の call に見える `lifetime_domain`、`initialize`、`destroy`、`finalize_domain`、`deallocate`、`ref_from_ptr`、`ptr_from_ref`、`read`、`replace` は同じ名前に見える lexical binding があれば §21.8 に従って解決する。それが無い位置で、ここで選択された名前・引数形を core operation に解決する。どちらの経路でも、解決後の applicability や権限の失敗により別の callable へ読み替えない。`ref_from_ptr` の core mode はその引数位置の `read` 又は `write`。失敗した write を read に弱めて受理しない。この判断による名前の全域予約は行わない。
 
-whole pattern は RHS の型を独立に解決してから選ぶ。RHS が実 core 型の `OneBacking` なら既存の core whole pattern を使い、他の RHS の型は §16.1 と ordinary 型名の照合に従う。同じ綴りの lexical 型や同じラベルの積は core 型と区別する。RHS の評価は一度であり、core 型の一致も、個々の grant に対する元の権限の証明を置き換えない。
+whole pattern は RHS の型を独立に解決してから選ぶ。RHS が実 core 型の `OneBacking` なら既存の core whole pattern を使い、その形にも §16.1 の `field_binding` を当てる。他の RHS の型は §16.1 と ordinary 型名の照合に従う。同じ綴りの lexical 型や同じラベルの積は core 型と区別する。RHS の評価は一度であり、core 型の一致も、個々の grant に対する元の権限の証明を置き換えない。
 
 この経路の貸出は §13.8 の exactly-once lexical body を使う。初期化の root を支配する Domain は、その場所の既存の普通の read loan から受け取る。既存の live typed root を `ref_from_ptr(read,p,stable)` 又は `ref_from_ptr(write,p,stable)` で借りるには、§10.1 の actual ptr provenance、current incarnation、同じ実 Domain の stability、scope、表現、範囲、各 mode の access を確認する。write 用 ptr 再貸出の結果は ordinary `ref<write,T>` であり、排他的終了の権限を持たない。正当な checked write loan での root の置換には §17.4 の `replace` を使い、実旧値の返却、root incarnation の保存、更新に依存する current facts と貸出の検査を行う。通常の合法な同じ値の Copy 別束縛でも、root と Domain の対応を失わない。
 
@@ -3551,7 +3551,8 @@ non-Copy constituent を取り出す場合は aggregate 全体を value-use し�
 v0 の最小canonical source formとして、semantic contextで既知のfixed-shape nominal aggregateに対し:
 
 ```text
-aggregate_binding := 'let' TypeName '{' field_name (',' field_name)* [','] '}' '=' expression
+aggregate_binding := 'let' TypeName '{' field_binding (',' field_binding)* [','] '}' '=' expression
+field_binding     := field_name [':' binding_name]
 ```
 
 をwhole-value destructuring bindingとして固定する。
@@ -3560,19 +3561,21 @@ aggregate_binding := 'let' TypeName '{' field_name (',' field_name)* [','] '}' '
 
 ```text
 let Pair { a, b } = pair;
+let Lease { region: r, allotment: a, location } = lease;
 ```
 
 このclosed formでは:
 
 - aggregateは少なくとも1 fieldを持つ。
-- patternはそのaggregateの全fieldをexactly once指定する。
+- patternはそのaggregateの全fieldをexactly once指定する。照合するのは `field_name` で、`binding_name` は照合に使わない。
 - duplicate / missing / unknown fieldはcompile error。
-- pattern中の各 `field_name` は同名のfresh local bindingも導入するshorthandとする。
-- そのfresh local binding nameには§4.9および§21.8のordinary-name admissibility ruleを適用する。
+- `field_name: binding_name` は、そのfieldの値を `binding_name` で受ける。`field_name` だけの形は `field_name: field_name` と同じ意味とする。
+- 束縛名は互いに異なり、current lexical scope に対する fresh binding 名でなければならない。消費済みの束縛の名前も fresh ではない。
+- 束縛名には§4.9および§21.8のordinary-name admissibility ruleを適用し、field名には適用しない。
   従って `let Type { unit } = expression` に加え、
   `let Type { match } = expression` 等もfield label自体ではなく、同名のreserved ordinary local bindingを導入しようとする点で不受理。
 - field label `unit` / `fn` / `let` / `return` / `match` / `if` / `else` / `loop` / `continue` / `break` 自体を一般に禁止するruleはこの版では追加しない。
-- renaming / rest / nested patternはこのformに含めない。
+- rest / nested patternはこのformに含めない。
 - RHSは一度だけ評価し、whole aggregate valueを得た後にdestructureする。
 - RHSがordinary bindingのnon-Copy aggregateならそのbinding全体をconsumeする。
 - RHSがCopy aggregateなら通常のvalue-useに従ってaggregate valueをcopyし、source bindingはAvailableのまま。
