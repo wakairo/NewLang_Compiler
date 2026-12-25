@@ -8837,10 +8837,21 @@ static bool unknown_span(Check *check, size_t first, NLSemanticValueView *span,
     return true;
 }
 
+/* The body sees a span that its caller passed. An Array without elements has
+ * none to stand for them, so a fresh unknown span takes its place. */
+static bool formal_span(Check *check, size_t first, NLSemanticValueView *span,
+                        NLSourceSpan at, bool *fresh)
+{
+    nl_formal_span(check->context, span);
+    *fresh = !span->span_length;
+    return !*fresh || unknown_span(check, first, span, at);
+}
+
 /* The parameter keeps the actual case, but its span is as unknown as a direct
  * parameter. For None, some span that nobody passed fills the other arm. */
 static NLValueId formal_span_option(Check *check, size_t first,
-                                    NLValueId actual, NLSourceSpan at)
+                                    NLValueId actual, NLSourceSpan at,
+                                    bool *fresh)
 {
     NLSemanticContext *const c = check->context;
     NLSemanticValueView option = c->values[actual - 1];
@@ -8851,10 +8862,11 @@ static NLValueId formal_span_option(Check *check, size_t first,
         span = c->values[given - 1];
         span.owner_place = 0;
         span.sum_owner = 0;
-        nl_formal_span(c, &span);
-    } else if (!unknown_span(check, first, &span, at)) {
-        return 0;
     }
+    *fresh = !given;
+    if (!(given ? formal_span(check, first, &span, at, fresh)
+                : unknown_span(check, first, &span, at)))
+        return 0;
     span.carrier = option.variant == 2 ? NL_CARRIER_SUM : NL_CARRIER_ENDED;
     const NLValueId part = new_value(check, span, at);
     if (!part)
@@ -8869,10 +8881,13 @@ static NLValueId formal_span_option(Check *check, size_t first,
     return value;
 }
 
-/* Nothing can hold the span that filled the arm of an absent one. */
-static void end_unknown_span(NLSemanticContext *c, NLValueId option)
+/* Nothing can hold the span that the call made up. */
+static void end_unknown_span(NLSemanticContext *c, NLValueId formal)
 {
-    const NLValueId span = nl_span_option_payload(c->values[option - 1]);
+    const NLSemanticValueView value = c->values[formal - 1];
+    const NLValueId span = nl_span_option_type(c, value.type)
+                               ? nl_span_option_payload(value)
+                               : formal;
     const NLScopeId scope = c->values[span - 1].reference.scope;
     const NLPlaceId place = c->values[span - 1].reference.place;
     c->scopes[scope - 1].active = false;
@@ -8901,14 +8916,29 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     }
     ++*caller->body_budget;
     NLSemanticContext *c = caller->context;
-    NLValueId options[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    NLValueId spans[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    bool fresh[NL_SEMANTIC_MAX_PARAMETERS] = {false};
     const size_t first_place = c->place_count;
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView *const actual = view(caller, arguments[i]);
         if (nl_span_option_type(c, function->parameters[i])) {
-            options[i] = formal_span_option(
-                caller, first_place, actual->results[0].value, actual->span);
-            if (!options[i])
+            spans[i] = formal_span_option(caller, first_place,
+                                          actual->results[0].value,
+                                          actual->span, &fresh[i]);
+            if (!spans[i])
+                return false;
+        } else if (span_type(c, function->parameters[i])) {
+            const NLValueId given = one_result(caller, arguments[i]);
+            if (!given || !concrete_ref(caller, given, actual->span) ||
+                !reference_live(caller, given, actual->span))
+                return false;
+            NLSemanticValueView span = c->values[given - 1];
+            if (span.type == function->parameters[i] && span.span_formal)
+                continue;
+            span.type = function->parameters[i];
+            if (!formal_span(caller, first_place, &span, actual->span,
+                             &fresh[i]) ||
+                !(spans[i] = new_value(caller, span, actual->span)))
                 return false;
         }
     }
@@ -9144,22 +9174,16 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         bool scoped_read_adaptation = false;
         /* Contextual ordinary write->read compatibility produces a fresh
          * parameter capability, retaining all facts and the caller package. */
-        if (c->values[value - 1].type != function->parameters[i] ||
-            (span_type(c, function->parameters[i]) &&
-             (!c->values[value - 1].span_formal ||
-              !c->values[value - 1].span_length))) {
+        if (!spans[i] && c->values[value - 1].type != function->parameters[i]) {
             NLSemanticValueView weakened = c->values[value - 1];
-            if (span_type(c, function->parameters[i]))
-                nl_formal_span(c, &weakened);
-            scoped_read_adaptation = argument.contextually_weakened ||
-                                     span_type(c, function->parameters[i]);
+            scoped_read_adaptation = argument.contextually_weakened;
             weakened.type = function->parameters[i];
             value = new_value(&body, weakened, (NLSourceSpan){0});
             if (value == 0)
                 goto failure;
         }
-        if (options[i]) {
-            value = options[i];
+        if (spans[i]) {
+            value = spans[i];
             scoped_read_adaptation = true;
         }
         NLSymbolId symbol;
@@ -9261,8 +9285,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
          !owner_function_result(&body, owner_before, call_span)))
         goto failure;
     for (size_t i = 0; i < function->count; ++i)
-        if (options[i] && c->values[options[i] - 1].variant == 1)
-            end_unknown_span(c, options[i]);
+        if (fresh[i])
+            end_unknown_span(c, spans[i]);
     nl_semantic_destroy(owner_before);
     owner_before = NULL;
     if (relay) {
@@ -21180,8 +21204,10 @@ static bool check_definition_path(Check *registration, size_t function_id,
             goto failure;
         if (nl_span_option_type(c, type)) {
             const NLValueId unknown = new_value(&definition, value, span);
-            values[i] =
-                unknown ? formal_span_option(&definition, 0, unknown, span) : 0;
+            bool fresh;
+            values[i] = unknown ? formal_span_option(&definition, 0, unknown,
+                                                     span, &fresh)
+                                : 0;
             if (!values[i])
                 goto failure;
             continue;

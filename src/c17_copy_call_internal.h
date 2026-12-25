@@ -633,6 +633,27 @@ static bool copy_call_reference_copy(NLSemanticValueView original,
     return nl_node_value_same(original, copy);
 }
 
+/* What CHECK binds for a span that the caller passes. */
+static bool copy_call_formal_span(const NLSemanticContext *c,
+                                  NLSemanticValueView given,
+                                  NLSemanticValueView bound)
+{
+    nl_formal_span(c, &given);
+    if (!given.span_length) {
+        /* No element of the empty Array can be selected through this. */
+        NLSemanticPlaceView root;
+        if (!nl_semantic_place_view(c, bound.reference.place, &root) ||
+            !c->types[root.type - 1].view.unknown_extent ||
+            c->types[root.type - 1].view.target !=
+                c->types[given.type - 1].view.target ||
+            bound.reference.writable != given.reference.writable)
+            return false;
+        given.reference = bound.reference;
+        given.span_length = bound.span_length;
+    }
+    return copy_call_reference_copy(given, bound);
+}
+
 /* A valid pointer package may outlive its pointee as an opaque source value.
  * C17 cannot evaluate that pointer after the storage duration ends. Require
  * its exact integer root to have an already emitted declaration in the
@@ -1638,8 +1659,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             if (given.sum_payload) {
                 if (!nl_semantic_value_view(c, given.sum_payload, &capability))
                     return false;
-                nl_formal_span(c, &capability);
-                if (!copy_call_reference_copy(capability, part))
+                if (!copy_call_array_loan(frame, &capability.reference) ||
+                    !copy_call_formal_span(c, capability, part))
                     return false;
             }
         } else if (span) {
@@ -1650,8 +1671,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                 !nl_semantic_value_view(c, formal->view.value, &bound))
                 return false;
             capability.type = formal->view.type;
-            nl_formal_span(c, &capability);
-            if (!copy_call_reference_copy(capability, bound))
+            if (!copy_call_formal_span(c, capability, bound) ||
+                !copy_call_array_loan(frame, &bound.reference))
                 return false;
         } else if (adapts) {
             NLSemanticValueView bound;
