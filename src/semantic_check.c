@@ -6445,12 +6445,14 @@ static bool array_formal_loan(const Check *check, NLTypeId backing,
 {
     const NLSemanticContext *c = check->context;
     const NLSemanticPlaceView place = c->places[ref.place - 1];
-    if (heap_field_place(c, place)) {
-        ref.place = place.parent_aggregate;
-        ref.incarnation = place.parent_incarnation;
-        backing = c->places[ref.place - 1].type;
-    }
-    return aggregate_formal_loan(check, backing, access, ref);
+    if (aggregate_formal_loan(check, backing, access, ref))
+        return true;
+    if (!heap_field_place(c, place))
+        return false;
+    ref.place = place.parent_aggregate;
+    ref.incarnation = place.parent_incarnation;
+    return aggregate_formal_loan(check, c->places[ref.place - 1].type, access,
+                                 ref);
 }
 
 static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
@@ -9165,6 +9167,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             if (nl_fixed_array_type(c, place.type) && ref.scope &&
                 !ref.occurrence_dependency &&
                 allocated_copy_root(caller, place))
+                continue;
+            if (span_type(c, expected) && heap_field_place(c, place) &&
+                ref.scope && !ref.occurrence_dependency)
                 continue;
             if (nl_link_type(c, type.target) && place.parent_aggregate &&
                 ordinary_product_place(c, place))
@@ -22186,6 +22191,9 @@ static bool complete_nominal_applications(Check *check,
     for (const NLSyntaxNode *n = tree->nodes; n; n = n->owned_next) {
         const NLSyntaxView *v = nl_syntax_node_view(n);
         if (v->kind == NL_SYNTAX_FIXED_ARRAY_TYPE && !check_type(check, n))
+            return false;
+        if (v->kind == NL_SYNTAX_EXPR_CALL && v->data.call.type &&
+            !heap_array_type(check, v->data.call.type, v->span))
             return false;
         if ((v->kind == NL_SYNTAX_TYPE_APPLICATION ||
              v->kind == NL_SYNTAX_AGGREGATE ||

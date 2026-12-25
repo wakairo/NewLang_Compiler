@@ -2668,9 +2668,11 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_semantic_type_view(c, node->type, &result_type))
         return false;
     const bool allocated = full && copy_grant_ref_domain(frame, base);
-    if (full && !allocated ? !copy_call_reference(plan, frame, base, &input)
-                           : !copy_call_expression(
-                                 plan, frame, node->first_argument, depth + 1))
+    const bool field = base->kind == NL_CHECKED_FIELD_REF;
+    if (full && !allocated && !field
+            ? !copy_call_reference(plan, frame, base, &input)
+            : !copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1))
         return false;
     const NLSemanticTypeView array = c->types[backing.type - 1].view;
     if (base_type.target != (full ? backing.type : array.target))

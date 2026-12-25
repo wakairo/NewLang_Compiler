@@ -2351,7 +2351,8 @@ static NLSyntaxNode *function_unit(NLParser *parser)
             if (n->view.kind == NL_SYNTAX_TYPE_APPLICATION) {
                 const NLSourceSpan name = n->view.data.aggregate.type_name;
                 if (nl_array4_word(parser->source, name, "Result") ||
-                    nl_array4_word(parser->source, name, "Option"))
+                    nl_array4_word(parser->source, name, "Option") ||
+                    nl_array4_word(parser->source, name, "HeapArray"))
                     continue;
                 fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, n->view.span,
                      "P2-SYNTAX-UNSUPPORTED",
