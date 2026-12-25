@@ -226,7 +226,8 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
         }
         const NLCheckedNodeView *copy = NULL;
         const NLCheckedFragment *callee = NULL;
-        for (size_t i = 0; i < f->count && !copy && !callee; ++i) {
+        NLValueId part = 0;
+        for (size_t i = 0; i < f->count && !copy && !callee && !part; ++i) {
             const NLCheckedNodeView *n = &f->nodes[i];
             if (n->type != type || n->result_count != 1 ||
                 n->results[0].value != value)
@@ -234,6 +235,9 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
             if (n->kind == NL_CHECKED_IDENTIFIER &&
                 n->value_use == NL_VALUE_COPIED)
                 copy = n;
+            else if (n->kind == NL_CHECKED_FIELD_READ && n->field.present &&
+                     n->value_use == NL_VALUE_COPIED)
+                part = n->field.old_value;
             else if (n->kind == NL_CHECKED_REGISTERED_CALL)
                 callee = value_callee(f, i + 1, value);
         }
@@ -243,7 +247,9 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
         }
         NLSemanticValueView original;
         if (!copy) {
-            const NLValueId part = copied_part(f, world, value);
+            /* A read of a field copied the part that the place then held. */
+            if (!part)
+                part = copied_part(f, world, value);
             if (part && part < value &&
                 carried_part(world, part, type, &original) &&
                 original.variant == current.variant &&

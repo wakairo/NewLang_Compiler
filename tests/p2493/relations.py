@@ -88,8 +88,6 @@ LOST = {
     "inner-choice": f"let k = if (i < w) {{ Way::Near(w) }} else {{ Way::Lost }}; "
                     f"let o = if (c) {{ Way::Near({ROOM}) }} else {{ k }}; " + MATCH.format("near", "usize(0)"),
     "one-loop-result": LOOP.format(f"if (c) {{ break {ROOM}; }} else {{ break w; }}"),
-    # A value read from a place again is a new value.
-    "read-field": f"let b = {room()}; let v = b@left;",
     "call-of-another": "let v = mk(w, c);",
     "call-early-result": "let v = early(off, w, c);",
     "call-sum-of-another": "let o = way(off, w, c); " + MATCH.format("usize(0)", "far"),
