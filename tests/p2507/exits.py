@@ -40,6 +40,14 @@ fn fill(grant: OneBacking, first: u16) -> Lease {
 }
 """ + UNIT
 
+GRANT = """fn two(g: OneBacking, k: usize) -> unit {{
+    let OneBacking {{ allocation, raw }} = g;
+    deallocate(allocation, raw);
+    unit
+}}
+fn f(g: OneBacking, c: bool) -> unit {{ {} unit }}
+""" + UNIT.replace("{", "{{").replace("}", "}}")
+
 A = "release_heap(a);"
 B = "release_heap(b);"
 # The owners made before, the use of {} beside them, and what ends them.
@@ -94,6 +102,35 @@ def programs():
         yield f"{where}-{way}-stays", function(
             made(names) + f"    let v = {use.format(operand)};"), True
     yield "lease", LEASE, True
+    # The rule is about owners, not about heap arrays.
+    yield "grant-return", GRANT.format("two(g, if (c) { return unit; } else { usize(1) });"), False
+    yield "grant-break", GRANT.format(
+        "loop () { two(g, if (c) { break unit; } else { usize(1) }); break unit; };"), False
+    yield "grant-stays", GRANT.format("two(g, usize(1));"), True
+    # The owner is older than the target of the exit, and moved after it began.
+    late = "one(a, if (c) {{ {} }} else {{ k }})"
+    first = "let u = if (c) {{ {} {} }} else {{ k }}; one(a, u)"
+    for right in (False, True):
+        def using(leave):
+            return first.format(A, leave) if right else late.format(leave)
+        yield f"parameter-{right}", HELPERS + (
+            f"fn f(c: bool, k: usize, a: {HEAP}) -> usize {{\n"
+            f"    {using('return k;')}\n}}\n") + UNIT, right
+        yield f"before-loop-{right}", function(
+            made("a") + f"    let x = loop () {{ let y = {{ {using('break k;')} }}; break y; }};"), right
+    # An owner that a loop or a function gave back has no earlier self left.
+    yield "loop-result", function(
+        made("a") + "    let x = loop () { if (c) { break a; } else { break a; } };\n"
+        "    if (c) { release_heap(x); return unit; } else { unit };\n    release_heap(x);"), True
+    yield "call-result", HELPERS + (
+        f"fn same(c: bool, a: {HEAP}) -> {HEAP} {{ if (c) {{ return a; }} else {{ return a; }} }}\n"
+        f"fn wrap(c: bool, a: {HEAP}) -> Text {{\n"
+        "    if (c) { return Text { data: a, used: usize(1) }; }\n"
+        "    else { return Text { data: a, used: usize(2) }; }\n}\n"
+        "fn main() -> unit {\n" + made("a") + "    let c = usize(1) < usize(2);\n"
+        "    let t = wrap(c, same(c, a));\n"
+        "    if (c) { let v = close(t, usize(1)); return unit; } else { unit };\n"
+        "    let v = close(t, usize(1));\n    unit\n}\n"), True
     # The second allocation fails after the first is a member.
     second = "match try_heap_array<u8>(k) {{ None => {{ {} }}, Some(x) => {{ x }}, }}"
     yield "second-trial", function(

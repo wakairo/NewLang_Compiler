@@ -13143,8 +13143,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                 nl_control_exit_view(check->artifact->exits, k);
             const NLSemanticContext *b =
                 nl_control_state_context((NLControlState *)e->state);
-            if (b->values[j].carrier != NL_CARRIER_ENDED &&
-                !edge_keeps(b, 0, e->values[0].value, j + 1))
+            if (b->values[j].carrier != NL_CARRIER_ENDED)
                 ended = false;
         }
         if (ended)
