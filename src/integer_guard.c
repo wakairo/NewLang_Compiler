@@ -183,6 +183,28 @@ static bool carried_part(const NLSemanticContext *world, NLValueId value,
     return nl_plain_scalar(*out, type);
 }
 
+/* It issues an integer of its own, and does not pass one on. */
+static bool integer_operation(NLCheckedKind kind)
+{
+    switch (kind) {
+    case NL_CHECKED_NUMERIC_CONVERSION:
+    case NL_CHECKED_SPAN_LENGTH:
+    case NL_CHECKED_INTEGER_LITERAL:
+    case NL_CHECKED_USIZE_LITERAL:
+    case NL_CHECKED_U8_LITERAL:
+    case NL_CHECKED_U16_LITERAL:
+    case NL_CHECKED_INTEGER_BINARY:
+    case NL_CHECKED_USIZE_ADDITION:
+    case NL_CHECKED_USIZE_SUBTRACTION:
+    case NL_CHECKED_USIZE_MULTIPLICATION:
+    case NL_CHECKED_USIZE_DIVISION:
+    case NL_CHECKED_USIZE_REMAINDER:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* A Copy of a package issues its parts right after itself. A part has the
  * value of the same part of the package that was copied. */
 static NLValueId copied_part(const NLCheckedFragment *f,
@@ -227,11 +249,13 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
         const NLCheckedNodeView *copy = NULL;
         const NLCheckedFragment *callee = NULL;
         NLValueId part = 0;
+        bool issued = false;
         for (size_t i = 0; i < f->count && !copy && !callee && !part; ++i) {
             const NLCheckedNodeView *n = &f->nodes[i];
-            if (n->type != type || n->result_count != 1 ||
-                n->results[0].value != value)
+            if (n->results[0].value != value || n->type != type ||
+                n->result_count != 1)
                 continue;
+            issued |= integer_operation(n->kind);
             if (n->kind == NL_CHECKED_IDENTIFIER &&
                 n->value_use == NL_VALUE_COPIED)
                 copy = n;
@@ -248,7 +272,7 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
         NLSemanticValueView original;
         if (!copy) {
             /* A read of a field copied the part that the place then held. */
-            if (!part)
+            if (!part && !issued)
                 part = copied_part(f, world, value);
             if (part && part < value &&
                 carried_part(world, part, type, &original) &&
@@ -2495,19 +2519,7 @@ static NLCheckedNodeId linear_producer(const NLCheckedFragment *f,
         if (n->type != type || n->result_count != 1 ||
             n->results[0].value != value || n->results[0].type != type)
             continue;
-        if (n->kind == NL_CHECKED_NUMERIC_CONVERSION ||
-            n->kind == NL_CHECKED_SPAN_LENGTH ||
-            n->kind == NL_CHECKED_INTEGER_LITERAL ||
-            n->kind == NL_CHECKED_USIZE_LITERAL ||
-            n->kind == NL_CHECKED_U8_LITERAL ||
-            n->kind == NL_CHECKED_U16_LITERAL ||
-            n->kind == NL_CHECKED_INTEGER_BINARY ||
-            n->kind == NL_CHECKED_USIZE_ADDITION ||
-            n->kind == NL_CHECKED_USIZE_SUBTRACTION ||
-            n->kind == NL_CHECKED_USIZE_MULTIPLICATION ||
-            n->kind == NL_CHECKED_USIZE_DIVISION ||
-            n->kind == NL_CHECKED_USIZE_REMAINDER ||
-            n->kind == NL_CHECKED_LOOP ||
+        if (integer_operation(n->kind) || n->kind == NL_CHECKED_LOOP ||
             ((n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) &&
              n->normal_arms > 1))
             return id;
