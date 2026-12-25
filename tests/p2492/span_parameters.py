@@ -139,6 +139,19 @@ UNCALLED = {
     "rows": ROWS % "h",
 }
 
+# The body writes one element of the other parameter. Which one it is, or where
+# that parameter starts, decides whether it is the element read before.
+PLACED = """fn g(r: ref<write,Array<usize,4>>, x: span<write,usize>, i: usize) -> u8 {
+    store(element(array_span(r), usize(2)), usize(1));
+    if (%s < len(x)) { store(element(x, %s), usize(99)); unit } else { unit };
+    let h = read(element(array_span(r), usize(2)));
+    """ + CHOOSE % "h" + """
+}
+"""
+OVERLAPS["unknown-index"] = shared(PLACED % ("i", "i"), "g(r, array_span(w), usize(2))")
+OVERLAPS["moved-start"] = shared(PLACED % ("usize(0)", "usize(0)"),
+                                 "g(r, subspan(array_span(w), usize(2), usize(2)), usize(0))")
+
 # What one arm established about a length says nothing where the arm was not
 # taken. The callers of tests/p2493/arms.py know the length, and these do not.
 ARMS = {
@@ -183,6 +196,38 @@ CASES = {
         ("missing-arm", "None => { missing }, ", "", "P6-EXHAUSTIVENESS"),
         ("past-the-end", "usize(4), usize(0)", "usize(5), usize(0)", SUBSPAN),
         ("too-long", "usize(4), usize(0)", "usize(1), usize(4)", SUBSPAN),
+    )),
+    "option-passed-twice": ("""fn g(o: Option<span<write,u8>>) -> usize {
+    match o {
+        None => { usize(7) },
+        Some(s) => { if (usize(0) < len(s)) { store(element(s, usize(0)), u8(9)); unit } else { unit }; len(s) },
+    }
+}
+fn twice(o: Option<span<write,u8>>) -> usize { let x = g(o); let y = g(o); if (x == y) { y } else { usize(0) } }
+fn then(o: Option<span<write,u8>>) -> usize { let x = g(o); match o { None => { x }, Some(s) => { len(s) }, } }
+fn both(o: Option<span<write,u8>>, p: Option<span<write,u8>>) -> usize {
+    let x = g(o); let y = g(p); let z = g(o); if (x == z) { y } else { usize(0) }
+}
+""" + main_of(BYTES, *(line for call, result in (
+            ("twice(%s)", 7), ("then(%s)", 7), ("both(%s, %s)", 7)) for line in (
+            f"{{ let v = {call.replace('%s', 'Option<span<write,u8>>::None')}; assert(v == usize({result})); unit }};",
+            f"{{ let v = loan_write(b) {{ |r| {call.replace('%s', 'Option<span<write,u8>>::Some(array_span(r))')} }};"
+            " assert(v == usize(4)); unit };")),
+        "let v = loan_write(b) { |r| both(Option<span<write,u8>>::None, "
+        "Option<span<write,u8>>::Some(array_span(r))) };", "assert(v == usize(4));"), (
+        ("unchecked", "if (usize(0) < len(s))", "if (usize(0) < usize(1))", ELEMENT),
+    )),
+    "array-without-elements": (FIND + """fn put(s: span<write,u8>) -> usize {
+    if (usize(0) < len(s)) { store(element(s, usize(0)), u8(9)); unit } else { unit }; len(s)
+}
+fn pass(s: span<write,u8>) -> usize { let n = put(s); assert(n < usize(9)); let m = put(s); n }
+""" + main_of("let b = Array<u8,0>{};",
+              "let f = loan_read(b) { |r| find(array_span(r), u8(0)) };",
+              "let e = if (f) { u8(1) } else { u8(0) };", "assert(e == u8(0));",
+              f"let g = loan_read(b) {{ |r| find_or({READ}::Some(array_span(r)), u8(0), true) }};",
+              "let h = if (g) { u8(1) } else { u8(0) };", "assert(h == u8(0));",
+              "let n = loan_write(b) { |r| pass(array_span(r)) };", "assert(n == usize(0));"), (
+        ("unchecked", "if (usize(0) < len(s))", "if (usize(0) < usize(1))", ELEMENT),
     )),
     "short-argument": (SHORT + main_of(
         BYTES,
