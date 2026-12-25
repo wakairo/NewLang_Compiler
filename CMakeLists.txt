@@ -109,7 +109,21 @@ target_link_libraries(newlang_semantic PUBLIC newlang_checked newlang_diagnostic
 add_library(newlang_checked_c_node STATIC src/checked_c_node.c src/checked_c_five.c
     src/readonly_u8_consumer_internal.c src/c17_division_usize.c)
 target_link_libraries(newlang_checked_c_node PUBLIC newlang_semantic)
-add_executable(newlangc src/main.c)
+# The compiler names itself in what it generates by the hash of its sources.
+file(GLOB NEWLANG_IDENTITY_SOURCES CONFIGURE_DEPENDS
+    src/*.c src/*.h include/newlang/*.h)
+set(NEWLANG_IDENTITY_HEADER
+    "${CMAKE_CURRENT_BINARY_DIR}/identity/newlang_source_identity.h")
+add_custom_command(OUTPUT "${NEWLANG_IDENTITY_HEADER}"
+    COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DOUTPUT=${NEWLANG_IDENTITY_HEADER}"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/source_identity.cmake"
+    DEPENDS ${NEWLANG_IDENTITY_SOURCES} cmake/source_identity.cmake
+    VERBATIM)
+add_executable(newlangc src/main.c "${NEWLANG_IDENTITY_HEADER}")
+target_include_directories(newlangc PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}/identity")
+target_compile_definitions(newlangc PRIVATE NEWLANG_HAVE_SOURCE_IDENTITY)
 target_link_libraries(newlangc PRIVATE newlang_checked_c_node newlang_semantic newlang_diagnostic)
 
 include(CTest)
@@ -2987,6 +3001,12 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2507_heap_array_forms.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/forms.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2491_copy_elements.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2491/copy_elements.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2514_c_library.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2514/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2506_field_reads.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2506/fields.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3496,6 +3516,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2492_span_relations.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2507_heap_arrays.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2507_heap_array_forms.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2491_copy_elements.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2514_c_library.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
     foreach(part RANGE 5)
         set_tests_properties(p2506_loop_relations_${part}.integration PROPERTIES TIMEOUT 180)

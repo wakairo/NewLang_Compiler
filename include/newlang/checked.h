@@ -92,6 +92,7 @@ typedef enum {
     NL_CHECKED_SPAN_LENGTH,
     NL_CHECKED_SUBSPAN,
     NL_CHECKED_SPAN_ELEMENT,
+    NL_CHECKED_COPY_ELEMENTS, /* section 25.6a */
     /* Section 3.2c. The result of the trial is an Option of the array. */
     NL_CHECKED_TRY_HEAP_ARRAY,
     NL_CHECKED_RELEASE_HEAP,

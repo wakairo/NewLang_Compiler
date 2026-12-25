@@ -239,6 +239,15 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *, NLCheckedNodeId site,
                                const NLCheckedFragment *body,
                                NLCheckedNodeId base, NLSemanticValueView *span,
                                bool *fits);
+/* Prove that two spans have one length. False signals workspace OOM. */
+bool nl_integer_same_length(const NLCheckedFragment *,
+                            const NLSemanticContext *, NLCheckedNodeId left,
+                            NLCheckedNodeId right, NLIntegerPath, bool *same);
+bool nl_integer_replay_same_length(const NLCheckedFragment *,
+                                   NLCheckedNodeId site,
+                                   const NLCheckedFragment *body,
+                                   NLCheckedNodeId left, NLCheckedNodeId right,
+                                   bool *same);
 bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLCheckedNodeId site,
                                         const NLCheckedFragment *body,

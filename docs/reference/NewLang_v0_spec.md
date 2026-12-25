@@ -4382,6 +4382,8 @@ ordinary function declarationは§28.2のsingle ordinary lexical namespaceに属
 implementationは一つまたは複数のphysical source inputからtop-level ordinary function declarationsを収集してよい。
 semantic unitへの所属とvisibilityは§28に従う。
 
+C から呼べる関数は、§31.1 の `export(c)` の形で宣言する。
+
 普通の積では、適格な名義型・明示適用型を値渡しの引数・結果の型に使える位置を §16.4 で定める。普通の評価、新しい仮引数束縛、scope と退出の規則を適用する。
 
 §26.1 で選ぶ concrete closed sum は同節に従い、この ordinary function の by-value parameter と result に使える。既存の評価順、formal、通常の scope と退出の規則を適用する。
@@ -6151,6 +6153,44 @@ spanより長生きしてはならない。
 `element` はrange capabilityからpoint capabilityへのtyped projectionであり、
 pointer arithmeticをsource semanticsとして導入しない。
 
+## 25.6a 要素をまとめて写す `copy_elements`
+
+```text
+copy_elements(
+    dst: span<write,T>,
+    src: span<read,T>
+) -> unit
+```
+
+precondition は `len(dst) == len(src)` とする。成立を示せない呼出しは拒否する。長い方の一部だけを写す時は、先に `subspan` で長さをそろえる。
+
+`T` は §25.11 の仮引数に使える要素型とし、`dst` と `src` で厳密に一致させる。`span<write,T>` の `src` は §25.8 の弱化で渡せる。`dst` に `span<read,T>` は渡せない。
+
+- **意味。** 引数を順に一度ずつ評価した後、`src` の全要素の値を読み、その後で、同じ index の `dst` の要素へ書く。二つの範囲が重なっていても、書かれる値は、どの書込みよりも前の `src` の値である。
+- **長さ0。** 何も読み書きしない。番地も使わない。
+- **寿命。** 要素の寿命は変わらない。`dst` の要素は、写す前から live で初期化済みである。書込みは各要素への `store` と同じく扱い、§17.4 の条件を適用する。要素への既存の ref は、有効なまま新しい値を読む。
+- **事実。** 写した後は、`dst` と重なりうる要素の現在値の事実を残さない。先に読んで束縛した値、範囲、長さの事実は変わらない。`src` の値の事実を `dst` へ移すことは要求しない。
+- **効果。** `dst` の範囲全体への Change と、`src` の範囲全体の読取りとする。二つが重ならないことは導かない。
+
+積の要素では、値として写す。写した後の `dst` の padding の内容は定めない。
+
+名前は字句優先で解決する。
+
+```newlang
+fn append_at(to: span<write,u8>, at: usize, from: span<read,u8>) -> bool {
+    let n = len(from);
+    if (at <= len(to)) {
+        let room = len(to) - at;
+        if (n <= room) {
+            copy_elements(subspan(to, at, n), from);
+            true
+        } else { false }
+    } else { false }
+}
+```
+
+`from` が `to` の一部と重なる呼出しでも、写される値は、写す前の `from` の値である。
+
 ## 25.7 subspan
 
 conceptual operation:
@@ -6286,8 +6326,8 @@ spanだけのためには導入せずDeferredとする。
 
 普通の非 generic 関数の仮引数の型に、`span<read,T>`、`span<write,T>`、`Option<span<read,T>>`、`Option<span<write,T>>` を使える。この位置の `T` は、§25.2b の要素型のうち、数値型、`bool`、`byte` と、それらだけから成る積及び固定 Array とする。
 
-- **渡せる値。** 実引数は、生きた貸出又は仮引数から §§25.7–25.9 に従って得た実 span とする。要素型は厳密に一致させる。`write` の実引数は `read` の仮引数に §25.8 の弱化で渡せる。逆は拒否する。長さ0の span も渡せる。固定 Array からの暗黙の変換はない。
-- **`Option`。** `Option<span<mode,T>>` の値は、実引数の位置で `None` 又は `Some(実 span)` から構築するか、同じ型の仮引数をそのまま渡して与える。仮引数は §26 の exhaustive な by-value `match` で使う。`None` と、長さ0の span を持つ `Some` は別の値である。target のアドレス表現が空であることだけで両者を同一視してはならない。
+- **渡せる値。** 実引数は、生きた貸出又は仮引数から §§25.7–25.9 に従って得た実 span、又は §31.1 の入口が作る span とする。要素型は厳密に一致させる。`write` の実引数は `read` の仮引数に §25.8 の弱化で渡せる。逆は拒否する。長さ0の span も渡せる。固定 Array からの暗黙の変換はない。
+- **`Option`。** `Option<span<mode,T>>` の値は、実引数の位置で `None` 又は `Some(実 span)` から構築するか、同じ型の仮引数をそのまま渡して与える。§31.1 の入口も、この値を作れる。仮引数は §26 の exhaustive な by-value `match` で使う。`None` と、長さ0の span を持つ `Some` は別の値である。target のアドレス表現が空であることだけで両者を同一視してはならない。
 - **寿命。** 実引数の span は、元の貸出の scope と §13.5a の依存をすべて保って渡る。`subspan`、`Option` の構築と `match`、次の関数への受渡しでも失わない。span と `Option` の値を、結果、field、その他の保存位置、呼出しより長い scope へ出せない。span の仮引数を得ても、元の Array や root の寿命を終える権限は生じない。
 - **束縛。** span と `Option<span<mode,T>>` の束縛は、`loan_read`／`loan_write` の対象にしない。仮引数が表す範囲と長さは、その束縛の scope の間変わらない。`if`、`match`、`loop` の結果や `loop` parameter として、span を選び又は運ぶ形はここで選ばない。
 - **本体の検査。** 実引数の長さを仮定しない。`len(s)` は、呼出しの間変わらない未知の `usize` とする。§25.6–7 の範囲の条件は、本体が確かめた事実から証明する。caller だけが確かめた条件は使えない。
@@ -7944,7 +7984,7 @@ source locationはdiagnostic / tooling metadataとして保持してよい。
 
 ### 普通の実行 entry
 
-実行する unit の入口は、unit 内で一意に解決する普通の非 generic 宣言 `fn main() -> unit` とする。普通の呼出しと同じ型・本体・各退出を検査する。正常完了で unit を返す。その他の型・引数形を入口にしない。入口のない unit も型・定義を検査できる。定義の検査と実行可能成果物の発行は別の判定とする。
+実行する unit の入口は、unit 内で一意に解決する普通の非 generic 宣言 `fn main() -> unit` とする。普通の呼出しと同じ型・本体・各退出を検査する。正常完了で unit を返す。その他の型・引数形を入口にしない。入口のない unit も型・定義を検査できる。定義の検査と実行可能成果物の発行は別の判定とする。C のプログラムに組み込む成果物は §31.1 に従い、`main` を要しない。
 
 ## 28.2 single lexical namespace
 
@@ -8220,6 +8260,7 @@ fatal diagnostic trap は recoverable failure mechanism ではない。
 - invalid value conversion precondition
 - requires function precondition violation
 - LifetimeDomain finalization precondition violation
+- §31.1 の C の側の約束に反する呼出し
 - その他 specification で precondition violation と定義されたもの
 
 ordinary safe API を合法的に使用した caller は、その API 内部の unchecked obligation の責任を負わない。
@@ -8243,7 +8284,146 @@ v0 native core semantics は C ABI に合わせて歪めない。
 - compatibility frontend / generated shimがtarget C compilerへexact ABI loweringを委ねることを許す
 
 C ABI aggregate compatibility、stable native ABI、direct target-specific aggregate classifierは v0 core の必須要件ではない。
-normative FFI surface自体は§34のとおりDeferredである。
+§31.1 の入口を除き、normative FFI surface自体は§34のとおりDeferredである。
+
+## 31.1 C から Pank を呼ぶ入口
+
+普通の非 generic 関数の宣言に `export(c)` を付けると、同じプログラムの C のコードから、その関数を C の関数として呼べる。
+
+```text
+exported_function_decl :=
+    'export' '(' 'c' ')' 'fn' function_name '(' [export_parameter (',' export_parameter)*] ')'
+        '->' result_type lexical_block
+
+export_parameter :=
+    ['nonnull'] ['cstr'] parameter_name ':' parameter_type
+```
+
+`export` は宣言の先頭で直後に `(` が続く時だけ、`nonnull` と `cstr` は仮引数の名前の前に置かれた時だけ、この意味を持つ。どれも名前として予約しない。直後に `:` が来る綴りは、仮引数の名前である。
+
+Pank の中からは、`export(c)` の無い関数と同じように呼べる。印と、以下の境目の確認は、Pank の中の呼出しには関係しない。
+
+### C の形
+
+C の関数名は、Pank の関数名と同じ綴りとする。C の仮引数は、Pank の仮引数の順に、次の表のとおり並べる。C の仮引数の名前は Pank と同じとし、`span` の個数には、その名前に `_len` を付ける。C の形は宣言の名前、仮引数の名前、型と印、結果の型だけで決まり、本体には依存しない。
+
+| Pank の仮引数 | C の仮引数 | 入口で `NULL` が来た時 |
+| --- | --- | --- |
+| `x: V` | `V` に対応する C の型の値1つ | — |
+| `x: Option<V>` | `const V *` | `None`。`NULL` でなければ、入口で1回読んだ値の `Some` |
+| `nonnull r: ref<read,V>` | `const V *` | 停止 |
+| `nonnull r: ref<write,V>` | `V *` | 停止 |
+| `nonnull r: ref<read,Array<V,N>>` | `const V *`。先頭の要素を指す | 停止 |
+| `nonnull r: ref<write,Array<V,N>>` | `V *`。先頭の要素を指す | 停止 |
+| `s: Option<span<read,V>>` | `const V *`、`size_t` の2つ | 長さによらず `None` |
+| `s: Option<span<write,V>>` | `V *`、`size_t` の2つ | 長さによらず `None` |
+| `nonnull s: span<read,V>` | `const V *`、`size_t` の2つ | 停止。長さが0でも同じ |
+| `nonnull s: span<write,V>` | `V *`、`size_t` の2つ | 停止。長さが0でも同じ |
+| `cstr s: Option<span<read,u8>>` | `const char *` | `None` |
+| `nonnull cstr s: span<read,u8>` | `const char *` | 停止 |
+
+`V` は、固定幅の数値型、`usize`、`bool`、`byte` のどれかとする。C の型は、`iN` が `intN_t`、`uN` と `mN` が `uintN_t`、`usize` が `size_t`、`bool` が `bool`、`byte` が `uint8_t` である。`N` は1以上とする。
+
+結果の型は `V` 又は `unit` とする。`unit` は C の `void` になる。
+
+表の `ref<mode,V>` と `ref<mode,Array<V,N>>` は、`export(c)` の無い普通の非 generic 関数の仮引数にも使える。
+
+表に無い型と印の組合せは、宣言の位置で拒否する。特に、印の無い `ref<…>` と `span<…>` は拒否する。ポインタが `NULL` でないことは、作者が `nonnull` と書いた時だけ前提になる。
+
+### 範囲の値
+
+- **長さ。** `size_t` の引数は、バイト数ではなく要素の個数である。`span` の `len` はこの個数になる。
+- **長さ0。** `NULL` でない番地と0の組は、長さ0の `span` になる。`Option` では `Some` であり、`None` とは別の値である。この番地の先は読み書きしない。
+- **C の文字列。** `cstr` は、最初の値0の `char` の手前までを `span` とする。長さに終わりの0を含めない。先頭が0なら長さ0の `span` になる。`NULL` かどうかを、文字を読む前に決める。
+
+### 境目の確認
+
+次のどれかが成り立つ呼出しは、診断 trap で停止する。停止する時は、本体を始めず、引数の指す領域に何も書かない。
+
+1. `nonnull` の引数が `NULL` である。
+2. `NULL` でない範囲の大きさ（個数と要素の大きさの、数学上の積）が、target の `PTRDIFF_MAX` を超える。
+3. `NULL` でない範囲の先頭の番地に大きさを足すと、target の番地の上限を超える。
+4. 二つの引数の範囲が1バイト以上重なり、少なくとも一方が `write` である。ただし、両方が同じ要素型の `span` である時を除く。
+5. 長さ0でない範囲の先頭の番地が、要素の型の、target の alignment に合わない。
+
+どれも、桁あふれで結果が変わらないように判定する。2、3、5 は、`Option<V>` の `NULL` でない引数にも、`V` 一つの範囲として適用する。
+
+4 の範囲は、`span` と `cstr` ではその全要素、`ref` では指す値の全体とする。長さ0の範囲は何とも重ならず、端が接するだけの二つの範囲も重ならない。`None` になる引数は範囲を持たない。`Option<V>` の引数は、確認の後、本体の前に値を読み終えるので、4 の対象にしない。除いた組、つまり同じ要素型の二つの `span` は重なってよく、§25.11 の規則に従う。
+
+1〜5 に当たる呼出しは、生成されたヘッダの宣言を通していれば、次の「C の側の約束」に反していても停止する。`cstr` の終わりを探す読取りが約束の2に反する時だけを除く。
+
+診断は、関数、引数、上のどの番号かを示す。二つ以上が成り立つ時に、どれを示すかは定めない。
+
+この確認は §8.4 の `assert` ではなく、`contracts=assume` でも省略しない。生成物は、この確認が不要であると C コンパイラに伝える宣言を、同じ引数に付けてはならない。
+
+### C の側の約束
+
+次は境目で確かめられない。呼ぶ側の C がすべて守る。
+
+1. 範囲の全体が、要素の型で読める、生きた、初期化済みの領域である。`ref<write,…>` の指す先と `write` の範囲も、本体が先に書く場合を含めて初期化済みで、書込みもできる。`bool` の要素は0か1である。`Option<V>` の `NULL` でない引数でも同じとする。
+2. `cstr` の引数は、終わりの0まで読める。
+3. 呼出しの間、ほかのスレッドや signal handler が、その領域を解放せず、書き換えない。`write` の領域は、読みもしない。
+4. 同じ記憶を、別の番地の二つの引数として渡さない。
+5. 生成されたヘッダの宣言を通し、その仮引数の型のポインタで呼ぶ。型の違うポインタの警告を、キャストで消さない。ただし、`char`、`signed char`、`unsigned char` の並びを、`uint8_t` 又は `int8_t` の範囲へキャストして渡すのはよい。
+6. 呼出しが戻る前に、`longjmp` や、スレッドの取消しなどで、その実行を打ち切らない。signal handler から打ち切ることも同じとする。プログラム全体の終了は、ここに含めない。
+
+約束に反する呼出しは未定義動作とし、Pank の保証に含めない。約束を守った呼出しについては、普通の Pank の関数と同じ保証が成り立つ。§20.4 の普通の関数の責任は、この入口でも変わらない。`export(c)` の関数は、上の約束のほかに、呼ぶ側だけが知る条件を前提にできない。
+
+### 本体から見た引数
+
+境目から得た `ref` と `span` は、呼出しの間だけ有効な借りた範囲である。持ち主、`BackingRegion` の権利、解放の責務は渡らない。§§11、25.11 の、結果や保存位置へ出せない規則がそのまま適用される。
+
+`export(c)` の関数は、Pank の中に呼出しが無くても、境目の確認を通るすべての引数について検査する。`cstr` の範囲に値0の要素が無いことは、本体の検査に使わない。ある呼出し元の事実を使わなければ成り立たない本体や、許される重なりのどれかで成り立たない本体は拒否する。
+
+### 名前と生成物
+
+`export(c)` の関数を一つ以上持つ unit から、C のプログラムに組み込む成果物と、そのヘッダを作れる。この成果物に `main` は要らない。`main` があれば普通の関数として検査するが、プログラムの入口にはせず、外から呼べる名前にもしない。`export(c)` の関数が無い unit から、この成果物を作ることは拒否する。
+
+この成果物で、外から見える名前は `export(c)` の関数だけとする。次の名前の関数に `export(c)` を付けることは拒否する。
+
+- `main`
+- C17 又は C23 の予約語
+- `_` で始まる名前と、`nl_` で始まる名前
+- C17 の標準ライブラリが定める関数、object、型、macro の名前
+
+仮引数の名前が C17 若しくは C23 の予約語又は C17 の標準ライブラリの型若しくは macro の名前である宣言、及び、`_len` を付けた名前が別の仮引数と重なる宣言も拒否する。
+
+それ以外の C の関数やほかのライブラリとの名前の重なりは、作者が避ける。ヘッダにも、対象の環境の関数と同じ名前を避けることを示す。
+
+ヘッダは、関数ごとに、C の宣言、引数と Pank の仮引数の対応、`NULL` の扱い、境目で確かめること、C の側の約束を示す。`write` の引数には、指す先が呼出しの前に初期化済みであることも示す。
+
+別々に作った成果物は、それぞれ別の unit であり、互いを C のコードとして扱う。
+
+### この版で選ばないもの
+
+積、直和、`HeapArray`、`ptr`、§25.11 が許すほかの要素型、入れ子の固定 Array、`NULL` のありうる `ref<write,…>`、`Option` の結果、Pank の名前と異なる C の名前、Pank から C の関数を呼ぶこと、C 以外の言語の入口は **Deferred** とする。
+
+### 例
+
+```newlang
+export(c) fn cfg_value_kind(cstr value: Option<span<read,u8>>) -> u8 {
+    match value {
+        None => { u8(0) },
+        Some(text) => { if (len(text) == usize(0)) { u8(1) } else { u8(2) } },
+    }
+}
+
+export(c) fn cfg_find(nonnull text: span<read,u8>, x: u8, nonnull out: ref<write,usize>) -> bool {
+    store(out, usize(0));
+    loop (i = usize(0)) {
+        if (i < len(text)) {
+            if (read(element(text, i)) == x) { store(out, i); return true; } else { continue(i + usize(1)); }
+        } else { return false; }
+    }
+}
+```
+
+```c
+uint8_t cfg_value_kind(const char *value);
+bool cfg_find(const uint8_t *text, size_t text_len, uint8_t x, size_t *out);
+```
+
+`cfg_value_kind(NULL)` は0、`cfg_value_kind("")` は1を返す。`cfg_find(NULL, 0, 1, &n)` は停止する。`out` が `text` の範囲の中を指す呼出しも停止する。
 
 ---
 
@@ -8381,10 +8561,12 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | 裁定 | 内容 |
 | --- | --- |
 | v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）、既に得た Array 値の `consume_array`（§25.2a）。 |
+| v0 で選ぶ | C から Pank の関数を呼ぶ入口 `export(c)`。数、`bool`、`byte`、それらの範囲と固定 Array、C の文字列（§31.1）。 |
+| v0 で選ぶ | 長さの等しい二つの span の間で要素をまとめて写す `copy_elements`（§25.6a）。 |
 | v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field（§3.2c）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
 | Deferred | `HeapArray` の置換・伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
-| Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
+| Deferred | general external/static backing、device／MMIO と、§31.1 の入口を除く public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは §31.1 のほかに、公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 
 この裁定は §24 の call entry の範囲・effect、§25 の nonescape、通常の Copy／move と各正常出口での non-Discardable package の処理を検査対象とする。証明の下限と観測は [完成判定の設計](../NewLang_v0_Completion_Design.md#第7ステップの解析拡張と観測) に示す。

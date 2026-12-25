@@ -3016,6 +3016,7 @@ typedef struct {
     const NLSemanticContext *world;
     NLCheckedNodeId added, subtracted; /* zero when absent */
     NLCheckedNodeId second;            /* also added */
+    NLCheckedNodeId extent;            /* the length of this span is added */
     NLCheckedNodeId length;            /* the length of this span is taken */
     NLWide constant;
     /* Or a relation of a loop, where the parameters stand for the values that
@@ -3065,9 +3066,13 @@ static bool linear_goal(NLIntegerLinear *l, const LinearGoal *goal,
             (!linear_value(l, goal->fragment, goal->world, ids[i], 0, &form) ||
              !nl_linear_add(out, &form, i == 2 ? -1 : 1)))
             return false;
-    return !goal->length || (linear_length(l, goal->fragment, goal->world,
-                                           goal->length, 0, &form) &&
-                             nl_linear_add(out, &form, -1));
+    const NLCheckedNodeId spans[] = {goal->extent, goal->length};
+    for (size_t i = 0; i < 2; ++i)
+        if (spans[i] && (!linear_length(l, goal->fragment, goal->world,
+                                        spans[i], 0, &form) ||
+                         !nl_linear_add(out, &form, i ? -1 : 1)))
+            return false;
+    return true;
 }
 
 /* The one reader of comparisons between several values on the current path.
@@ -3235,6 +3240,19 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
     else
         span->span_open = true;
     return true;
+}
+
+bool nl_integer_same_length(const NLCheckedFragment *f,
+                            const NLSemanticContext *world,
+                            NLCheckedNodeId left, NLCheckedNodeId right,
+                            NLIntegerPath path, bool *same)
+{
+    const LinearGoal at_most = {
+        .fragment = f, .world = world, .extent = left, .length = right};
+    const LinearGoal at_least = {
+        .fragment = f, .world = world, .extent = right, .length = left};
+    return linear_proved(&at_most, path, same) &&
+           (!*same || linear_proved(&at_least, path, same));
 }
 
 static bool index_in_span(NLIntegerRange range, size_t length)
@@ -4008,6 +4026,17 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
     return nl_integer_subspan(f, f->context, base, replay_path(&path), span,
                               fits);
+}
+
+bool nl_integer_replay_same_length(const NLCheckedFragment *f,
+                                   NLCheckedNodeId site,
+                                   const NLCheckedFragment *body,
+                                   NLCheckedNodeId left, NLCheckedNodeId right,
+                                   bool *same)
+{
+    ExpressionReplay path = {.fragment = f, .body = body, .site = site};
+    return nl_integer_same_length(f, f->context, left, right,
+                                  replay_path(&path), same);
 }
 
 bool nl_integer_replay_expression_range(const NLCheckedFragment *f,
