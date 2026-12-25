@@ -167,8 +167,9 @@ typedef struct {
 typedef struct {
     PathSites *sites; /* shared by every path of the body */
     size_t pick[PATH_CHOICES], ways[PATH_CHOICES];
-    size_t known; /* choices that this path has fixed or met */
-    size_t used;  /* choices that this check has passed */
+    bool owner[PATH_CHOICES]; /* chose which allocation is handed on */
+    size_t known;             /* choices that this path has fixed or met */
+    size_t used;              /* choices that this check has passed */
     bool limited;
     bool impossible; /* inside an arm that a known tag excludes */
     /* Pointer failures behind two or more choices, which may exclude each
@@ -487,6 +488,37 @@ static bool choose_path(Check *check, bool at_exit, size_t ways, size_t *pick,
         return false;
     }
     *pick = paths->pick[paths->used++];
+    return true;
+}
+
+/* The value holds the duty to release one allocation. */
+static bool owner_package(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && type <= c->type_count &&
+           c->types[type - 1].one_backing_target;
+}
+
+/* Which allocation is handed on? Nothing ends such a choice before the call
+ * around it does, so a second one on the same path would double the paths each
+ * time. It counts as too many, and the calls that end alike are closed. */
+static bool choose_owner(Check *check, bool at_exit, size_t ways, size_t *pick,
+                         NLSourceSpan span)
+{
+    Paths *paths = check->paths;
+    const size_t at = paths->used;
+    if (!choose_path(check, at_exit, ways, pick, span))
+        return false;
+    if (paths->sites->changed)
+        return true;
+    for (size_t i = 0; i < at; ++i)
+        if (paths->owner[i]) {
+            paths->limited = true;
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                 "CONTROL-PATH-LIMIT",
+                 "one path chooses between allocations again");
+            return false;
+        }
+    paths->owner[at] = true;
     return true;
 }
 
@@ -3994,7 +4026,7 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                                      size_t function_id)
 {
     NLSemanticContext *const c = check->context;
-    const NLFunctionEntry function = c->functions[function_id - 1];
+    NLFunctionEntry function = c->functions[function_id - 1];
     /* Ordinary calls and core replace share lexical-first resolution.
      * A local binding can hide either callee. */
     if ((function.kind == NL_CHECKED_REGISTERED_CALL ||
@@ -4180,6 +4212,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         arguments[i] = argument(check, argument_syntax, expected);
         if (arguments[i] == 0)
             return 0;
+        /* The argument may have replaced the world and its function table. */
+        function = c->functions[function_id - 1];
         if (check->terminated) {
             fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
                  "P9-OPERAND-TERMINATION",
@@ -8429,6 +8463,15 @@ cleanup:
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span);
 
+/* Each way out hands one allocation back and has released what the others
+ * hand back. No joined state describes that, so one path takes one way. */
+static bool separate_owner_exits(const Check *check)
+{
+    return open_paths(check) &&
+           owner_package(check->context, check->function_result) &&
+           !nl_control_exits_count(check->artifact->loop_returns);
+}
+
 static bool body_result(Check *check, NLTypeId declared, NLCheckedNodeId body,
                         NLSourceSpan span)
 {
@@ -8464,6 +8507,9 @@ static bool body_result(Check *check, NLTypeId declared, NLCheckedNodeId body,
             return true;
         if (check->returned.type == declared)
             return true;
+        /* The function exit follows one Return and takes its result. */
+        if (separate_owner_exits(check))
+            return true;
         return zero_normal_returns(check, declared, body, span);
     }
     if (result.type != declared || result.result_count > 1 ||
@@ -8480,6 +8526,7 @@ static bool body_result(Check *check, NLTypeId declared, NLCheckedNodeId body,
  * source control/result/exit path. Call-site publication remains transactional.
  */
 static bool join_if_function_exits(Check *);
+static void if_precision(Check *, NLSourceSpan);
 
 static bool function_block(Check *check, const NLSyntaxView *syntax)
 {
@@ -8520,6 +8567,10 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
     }
     if (!join_if_function_exits(check))
         return false;
+    if (check->terminated && !check->returned.type) {
+        if_precision(check, syntax->span);
+        return false;
+    }
     if (check->paths)
         check->paths->impossible = impossible;
     for (size_t i = check->function_scope_floor;
@@ -11943,7 +11994,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     /* The function exit follows one Return where their links differ. */
     const bool separate_returns =
         paths && all_return &&
-        (different_objects(c, post[0], post[1], check->function_place_floor) ||
+        (separate_owner_exits(check) ||
+         different_objects(c, post[0], post[1], check->function_place_floor) ||
          different_links(
              c,
              (CopyIncoming){post[0],
@@ -12030,13 +12082,16 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     }
     if (!same_outer_availability(check, post, 2, syntax->span))
         return 0;
+    const bool owner =
+        !returning && counts[0] == 1 && owner_package(c, types[0]);
     bool picked = false;
     if (paths && !returning &&
-        (different_objects(c, post[0], post[1], c->place_count) ||
+        (owner || different_objects(c, post[0], post[1], c->place_count) ||
          different_links(c, (CopyIncoming){post[0], results[0].value},
                          (CopyIncoming){post[1], results[1].value}))) {
         size_t pick;
-        if (!choose_path(check, false, 2, &pick, syntax->span))
+        if (!(owner ? choose_owner : choose_path)(check, false, 2, &pick,
+                                                  syntax->span))
             return 0;
         picked = true;
         post[1 - pick] = post[pick];
@@ -12121,10 +12176,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         }
         identity = results[0].value;
         /* Same ID must denote the unchanged original package, not a mutation
-         * or an authority whose conditional effects are unrepresented. */
-        if (nl_sum_authority(c, types[0]) ||
-            c->types[types[0] - 1].view.kind == NL_TYPE_SUM ||
-            c->types[types[0] - 1].view.field_count != 0) {
+         * or an authority whose conditional effects are unrepresented. One
+         * path has no conditional effect. */
+        if (!(owner && picked) &&
+            (nl_sum_authority(c, types[0]) ||
+             c->types[types[0] - 1].view.kind == NL_TYPE_SUM ||
+             c->types[types[0] - 1].view.field_count != 0)) {
             if_precision(check, syntax->span);
             return 0;
         }
@@ -12371,6 +12428,14 @@ static bool check_function_return_effect(const Check *check,
                                          bool *changed, bool *fields)
 {
     const NLSemanticContext *c = check->context;
+    /* The path that leaves here takes this whole state with it. The package
+     * is one that the caller had before the call. */
+    if (separate_owner_exits(check))
+        return post && returned.type == check->function_result &&
+               returned.value && returned.value <= prefix &&
+               returned.value <= check->function_value_prefix &&
+               post->scope_count >= check->function_scope_floor &&
+               post->place_count >= check->function_place_floor;
     if (!post || final.type != returned.type ||
         post->scope_count < check->function_scope_floor ||
         post->place_count < check->function_place_floor)
@@ -12534,13 +12599,15 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
     }
     if (!count) /* the whole call is on no execution of this path */
         return true;
-    bool differ = count == 1;
+    const bool owner = separate_owner_exits(check);
+    bool differ = count == 1 || owner;
     for (size_t i = 1; i < count && !differ; ++i)
         differ = different_objects(c, edges[0].world, edges[i].world,
                                    check->function_place_floor) ||
                  different_links(c, edges[0], edges[i]);
     size_t pick = 0;
-    if (count > 1 && differ && !choose_path(check, true, count, &pick, span))
+    if (count > 1 && differ &&
+        !(owner ? choose_owner : choose_path)(check, true, count, &pick, span))
         return false;
     if (!differ)
         return true;
@@ -12548,6 +12615,19 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
     if (!source[pick])
         return true;
     const CopyIncoming edge = edges[pick];
+    NLCheckedNodeView *const root = view(check, check->artifact->root);
+    if (owner) {
+        NLSemanticContext *world = NULL;
+        if (!host(check, nl_sem_clone(edge.world, &world), span))
+            return false;
+        nl_sem_commit(c, world);
+        final = (NLCheckedResult){check->function_result, edge.value};
+        if (check->terminated)
+            check->returned = root->returned = final;
+        else
+            root->results[0] = final;
+        return true;
+    }
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     for (size_t i = 0; i < check->function_place_floor; ++i) {
         const NLSemanticPlaceView x = c->places[i], y = edge.world->places[i];
@@ -12565,7 +12645,6 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
             return false;
         end_temporary(check, old);
     }
-    NLCheckedNodeView *root = view(check, check->artifact->root);
     if (check->terminated)
         check->returned = root->returned = final;
     else if (root->result_count)
@@ -16193,7 +16272,7 @@ static NLCheckedNodeId allocated_owner_choice(Check *branch,
     nl_h_custody_commit(branch->artifact, alternate, NL_CUSTODY_OWNER_ALTERNATE,
                         0);
     if (branch->result_world)
-        *branch->result_world = true;
+        retain_entry_world(branch, branch->result_world);
     return body;
 failure:
     nl_checked_destroy(alternate);
