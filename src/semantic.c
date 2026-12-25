@@ -667,7 +667,7 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
         (kind != NL_TYPE_REF && kind != NL_TYPE_SPAN &&
          (exclusive || access != NL_ACCESS_READ)) ||
         (kind == NL_TYPE_SPAN &&
-         (exclusive || !nl_fixed_array_type(c, target)))) {
+         (exclusive || !nl_array_element_type(c, target)))) {
         return NL_CHECK_INTERNAL_ERROR;
     }
     /* Only direct ptr<H> participates before H completion. */
@@ -904,6 +904,30 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
     }
     *out = id;
     return NL_CHECK_OK;
+}
+
+/* The same order as above. */
+static NLValueId copied_part(const NLSemanticContext *c, NLValueId package,
+                             size_t *offset)
+{
+    if (!package || package > c->value_count)
+        return 0;
+    if (!*offset)
+        return package;
+    --*offset;
+    const NLSemanticValueView *const v = &c->values[package - 1];
+    for (size_t f = 0; f < v->field_count; ++f) {
+        const NLValueId part = copied_part(c, v->fields[f], offset);
+        if (part)
+            return part;
+    }
+    return v->sum_payload ? copied_part(c, v->sum_payload, offset) : 0;
+}
+
+NLValueId nl_sem_copied_part(const NLSemanticContext *c, NLValueId package,
+                             size_t offset)
+{
+    return copied_part(c, package, &offset);
 }
 
 void nl_sem_end_value(NLSemanticContext *c, NLValueId value)
@@ -1569,6 +1593,15 @@ bool nl_ordinary_sum_payload_layout(const NLSemanticContext *c, NLTypeId type,
      * and obligations belong to the original semantic package. */
     if (type == nl_semantic_domain_type(c)) {
         *layout = (NLNominalLayout){.size = 1, .alignment = 1};
+        return true;
+    }
+    if (c->types[type - 1].view.kind == NL_TYPE_SPAN) {
+        struct span {
+            const void *data;
+            size_t length;
+        };
+        *layout = (NLNominalLayout){.size = sizeof(struct span),
+                                    .alignment = _Alignof(struct span)};
         return true;
     }
     return (nl_ordinary_copy_sum_type(c, type) ||

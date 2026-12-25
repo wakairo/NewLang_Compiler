@@ -10,6 +10,7 @@ typedef enum {
     NL_SYNTAX_TYPE_NAME,
     NL_SYNTAX_TYPE_PTR,
     NL_SYNTAX_TYPE_REF,
+    NL_SYNTAX_TYPE_SPAN, /* the data of a ref type */
     NL_SYNTAX_EXPR_NAME,
     NL_SYNTAX_EXPR_CALL,
     NL_SYNTAX_BINDING,

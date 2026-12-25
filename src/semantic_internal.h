@@ -195,7 +195,15 @@ NLCheckStatus nl_array4_registry(NLSemanticContext *, NLTypeId *);
 bool nl_array4_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_fixed_array_registry(NLSemanticContext *, NLTypeId, size_t,
                                       NLTypeId *);
+NLCheckStatus nl_unknown_array_registry(NLSemanticContext *, NLTypeId,
+                                        NLTypeId *);
 bool nl_fixed_array_type(const NLSemanticContext *, NLTypeId);
+bool nl_array_element_type(const NLSemanticContext *, NLTypeId);
+/* The span that a callee receives. Its body learns no extent from a call. */
+void nl_formal_span(const NLSemanticContext *, NLSemanticValueView *);
+bool nl_span_package(const NLSemanticContext *, NLSemanticValueView);
+bool nl_span_option_type(const NLSemanticContext *, NLTypeId);
+NLValueId nl_span_option_payload(NLSemanticValueView);
 
 NLCheckStatus nl_array4_capture(NLCheckedFragment *, NLCheckedNodeId,
                                 const NLSemanticContext *);
@@ -247,6 +255,9 @@ struct NLCheckedFragment {
     const struct NLCheckedFragment *result_match_parent;
     NLCheckedNodeId result_match_node;
     size_t result_match_arm_index;
+    /* What the arm of this variant received from its operand. */
+    NLValueId result_match_payload;
+    size_t result_match_variant;
     /* The same lineage for an arm of a Copy grant. Its site and arm index are
      * authenticated by the origin record. */
     const struct NLCheckedFragment *grant_parent;
@@ -422,6 +433,10 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *, const char *, NLValueId,
 NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *, const char *, NLTypeId,
                                    size_t binding_floor);
 NLCheckStatus nl_sem_copy_value(NLSemanticContext *, NLValueId, NLValueId *);
+/* The part of this package that a Copy of it issued this many IDs after the
+ * package itself, or zero. */
+NLValueId nl_sem_copied_part(const NLSemanticContext *, NLValueId package,
+                             size_t offset);
 void nl_sem_end_value(NLSemanticContext *, NLValueId);
 NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
 NLCheckStatus nl_sem_new_scope(NLSemanticContext *, NLScopeId, bool,

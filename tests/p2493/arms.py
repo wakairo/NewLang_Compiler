@@ -27,6 +27,9 @@ READ = "see(read(element(t, p)))"
 TWICE = "let y = if (d) {{ {0} }} else {{ {0} }}; y"
 RETURN = "if (p < q) { usize(1) } else { return u8(0); }"
 LOOP = "loop (i = usize(0)) {{ if (i < usize(1)) {{ continue(i + usize(1)); }} else {{ break {}; }} }}"
+RESULT = "let n = loop (i = usize(0)) {{ {} }};"
+LEFT = "if (c) { break usize(0); } else { unit }; "
+REST = "let y = if (d) { usize(5) - p } else { usize(5) - p }; break y;"
 ASSERT = "assert(p < q); usize(1)"
 
 
@@ -58,6 +61,8 @@ CASES = {
              LOOP.format(BELOW.format("assert(p < q); " + joined("usize(1)"), READ))),
     "break": (LOOP.format(BELOW.format(joined(TWICE.format(RETURN.replace("return", "break"))), READ)), ELEMENT,
               LOOP.format(BELOW.format(joined("usize(1)"), f"if (p < q) {{ {READ} }} else {{ u8(0) }}"))),
+    "loop-result": (BELOW.format(RESULT.format(LEFT + "assert(p < usize(6)); " + REST), READ), ELEMENT,
+                    BELOW.format(RESULT.format("assert(p < usize(6)); " + LEFT + REST), READ)),
     "difference": (BELOW.format(joined(TWICE.format(RETURN)),
                                 "let m = q - p; if (m < usize(6)) { see(read(element(t, m))) } else { u8(0) }"),
                    "USIZE-SUBTRACTION-PRECISION",

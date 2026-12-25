@@ -4303,6 +4303,8 @@ semantic unitへの所属とvisibilityは§28に従う。
 
 §25.2b の適格な `Array<T,N>` も、この普通の非 generic 関数の値 parameter と result に使える。引数と formal、返す値と result 型の実 `T` と `N` はそれぞれ厳密に一致させる。通常の全体値の Copy で元の値は Available のまま、callee は fresh formal を持つ。配置、依存、正常な尾部と明示 Return、異常時の責務は §§13.5a、18.2–8、19、27 に従う。値の受渡しから caller の元の Array への貸出は生じない。
 
+`span<mode,T>` と `Option<span<mode,T>>` は、§25.11 が選ぶ要素型と条件に従い、この普通の非 generic 関数の parameter に使える。result には使えない。
+
 ### ordinary function declaration visibility
 
 同じv0 semantic compilation unitに属する本profileのordinary function declarationについて、
@@ -5933,7 +5935,7 @@ v0ではrecoverable mid-decomposition failure protocolを導入しない。
 
 完成した値は普通の local、全体の Copy、及び §18.1 の普通の非 generic 関数の値 parameter・result に使える。Copy した別の local は別配置で、その子への更新は元の Array の子を更新しない。通常の値や子が持つ依存は Copy や値の受渡しでも保つ。例えば `Array<u8,2>{u8(1), u8(2)}`、`Array<bool,0>{}`、`Array<Option<u8>,4>{e0, e1, e2, e3}` は同じ規則の例である。`consume_array` は §25.2a の全体値と実要素の規則に従う。
 
-要素の公開アクセスは §25.9 の実 lexical loan から得る span を使う。実 `usize` の範囲、child の identity、access mode、実 scope と依存を確認する。実 child の read や replace は §17.4、要素の match は該当する既存の規則に従い、実旧値・sibling・各到達辺の post-state を区別する。non-Copy Array の新しい公開構築と普通の関数値境界、Array の Copy 積 field（§16.4）、利用者定義 generic の新しい適格位置、一般の ref／span parameter・result は Deferred。
+要素の公開アクセスは §25.9 の実 lexical loan から得る span を使う。実 `usize` の範囲、child の identity、access mode、実 scope と依存を確認する。実 child の read や replace は §17.4、要素の match は該当する既存の規則に従い、実旧値・sibling・各到達辺の post-state を区別する。non-Copy Array の新しい公開構築と普通の関数値境界、Array の Copy 積 field（§16.4）、利用者定義 generic の新しい適格位置、§25.11 が選ばない span parameter、一般の ref parameter、ref／span result は Deferred。
 
 ## 25.3 span type
 
@@ -6144,9 +6146,10 @@ Cのarray-to-pointer decayに相当するimplicit conversionは導入しない�
 Array から span への変換は、次に選ぶ明示的な typed operation とする。
 
 - 既に source で利用できる、完成した live 固定 Array が Available な直接 lexical local にあるとき、§13.8 の `loan_read(array) { |r| … }` 又は実 write access のある `loan_write(array) { |r| … }` を使える。`array_span(r)` はこの binder の実 Array と同じ mode・長さ・scope・依存をもつ span を返す。公開構築は §25.2b、貸出 place は §13.8 に従う。
+- `array_span(r)` の `r` には、上の binder のほか、選択済み関数の仮引数、又は §10.1 の `ref_from_ptr` から得た、完成した live 固定 Array 全体の実 ordinary ref を使える。
 - 同じ loan body 内に、実 span を local に受けるか、`len(s)`、`element(s, i)`、`subspan(s, start, count)` の位置引数に渡せる。添字と部分範囲は `usize` 値と実際の bounds の証明で決める。§25.6–8 の mode と scope を保存する。長さゼロの span も元の lexical scope を越えない。
 - `element` が返した実 child ref に対する公開操作は §17.4 に従う。各操作は scope と実 mode を保ち、独立した element lifetime を始めたり終えたりしない。
-- 各 call は §24 冒頭の lexical-first lookup に従う。ユーザー関数の同じ綴りや同じ数値が、実 span 由来の mode、bounds 又は actual child の証拠になることはない。ref／span とそれに依存する値・状態は body 終了前に §13.8 の scope 検査を受ける。一般の span formal や function result の source、custom backing、暗黙の貸出や `unchecked` の新形式は追加しない。
+- 各 call は §24 冒頭の lexical-first lookup に従う。ユーザー関数の同じ綴りや同じ数値が、実 span 由来の mode、bounds 又は actual child の証拠になることはない。ref／span とそれに依存する値・状態は body 終了前に §13.8 の scope 検査を受ける。span の formal は §25.11 が選ぶものに限る。span を返す function result の source、custom backing、暗黙の貸出や `unchecked` の新形式は追加しない。
 
 ## 25.10 dynamic container / custom backing bridge
 
@@ -6155,7 +6158,7 @@ Array から span への変換は、次に選ぶ明示的な typed operation と
 
 ## 25.11 scope / function boundary
 
-span は ordinary ref と同様に scope-bound / nonescaping である。次は capability の意味条件であり、v0 で選ぶ source 位置は §25.9 に従う。
+span は ordinary ref と同様に scope-bound / nonescaping である。次は capability の意味条件であり、v0 で選ぶ source 位置は §25.9 と本節の「普通の関数の仮引数」に従う。
 
 意味条件:
 
@@ -6188,6 +6191,40 @@ fn tail(s: span<read,T>) -> span<read,T>
 
 `ResultScopeDeps = InputScopeDeps(...)` のようなinterprocedural borrowed-result lifetime polymorphismは、
 spanだけのためには導入せずDeferredとする。
+
+### 普通の関数の仮引数
+
+普通の非 generic 関数の仮引数の型に、`span<read,T>`、`span<write,T>`、`Option<span<read,T>>`、`Option<span<write,T>>` を使える。この位置の `T` は、§25.2b の要素型のうち、数値型、`bool`、`byte` と、それらだけから成る積及び固定 Array とする。
+
+- **渡せる値。** 実引数は、生きた貸出又は仮引数から §§25.7–25.9 に従って得た実 span とする。要素型は厳密に一致させる。`write` の実引数は `read` の仮引数に §25.8 の弱化で渡せる。逆は拒否する。長さ0の span も渡せる。固定 Array からの暗黙の変換はない。
+- **`Option`。** `Option<span<mode,T>>` の値は、実引数の位置で `None` 又は `Some(実 span)` から構築するか、同じ型の仮引数をそのまま渡して与える。仮引数は §26 の exhaustive な by-value `match` で使う。`None` と、長さ0の span を持つ `Some` は別の値である。target のアドレス表現が空であることだけで両者を同一視してはならない。
+- **寿命。** 実引数の span は、元の貸出の scope と §13.5a の依存をすべて保って渡る。`subspan`、`Option` の構築と `match`、次の関数への受渡しでも失わない。span と `Option` の値を、結果、field、その他の保存位置、呼出しより長い scope へ出せない。span の仮引数を得ても、元の Array や root の寿命を終える権限は生じない。
+- **束縛。** span と `Option<span<mode,T>>` の束縛は、`loan_read`／`loan_write` の対象にしない。仮引数が表す範囲と長さは、その束縛の scope の間変わらない。`if`、`match`、`loop` の結果や `loop` parameter として、span を選び又は運ぶ形はここで選ばない。
+- **本体の検査。** 実引数の長さを仮定しない。`len(s)` は、呼出しの間変わらない未知の `usize` とする。§25.6–7 の範囲の条件は、本体が確かめた事実から証明する。caller だけが確かめた条件は使えない。
+- **重なり。** 仮引数どうし、及び仮引数の span と他の ref が同じ要素を指さないことを仮定しない。型の上で重なりうる要素への書込みの後は、どの仮引数から見た現在値の事実も残さない。先に読んで束縛した値、範囲、長さは変わらない。actual の対応を当てはめる検査をこれに代えるときは、関数の中からの呼出しと `Option` を通した呼出しを含むすべての呼出しで行い、呼出しで確かめるまで重なりが無いものとして受理しない。`span<write,T>` は排他ではなく、`noalias` を導かない。
+- **呼出しの後。** `span<write,T>` を渡した呼出しは、範囲全体への Change とする（§25.12）。caller は、重なりうる要素の現在値の事実を、どの束縛から見たものも残さない。関数が他の仮引数を通して起こす Change、Reset、EndRoot、Unknown も、範囲の依存を持つ値に対して §§13.5b、17.4、26.17–18 の競合条件で照合する。
+- **直和の payload。** 直和の payload 又はその内側にある固定 Array から得た span は渡せない。関数が受け取った ref から span を作る場合は、呼出しごとに実際の元で判定する。
+
+代表例:
+
+```newlang
+fn find(s: span<read,u8>, x: u8) -> bool {
+    loop (i = usize(0)) {
+        if (i < len(s)) {
+            if (read(element(s, i)) == x) { return true; } else { continue(i + usize(1)); }
+        } else { return false; }
+    }
+}
+
+fn find_or(s: Option<span<read,u8>>, x: u8, missing: bool) -> bool {
+    match s {
+        None => { missing },
+        Some(present) => { find(present, x) },
+    }
+}
+```
+
+`find_or(Option<span<read,u8>>::None, u8(1), true)` は `true` を返す。長さ0の span を `Some` で渡した場合は `false` を返す。
 
 これはspan固有の問題ではなく、ordinary refをfunctionから返せないv0の既存境界と同じである。
 ## 25.12 effect summary / overlap precision
@@ -6419,6 +6456,8 @@ Result<T,E>:
 §16.3 の自己 pointer に対する `Option<ptr<Self>>` は、同じ concrete nominal Option の例である。構築・match・Copy に以下の普通の規則を用いる。
 
 §3.2a の typed allocation は §3.2a の core nominal type を payload に持つ concrete `Option<OneBacking>` を返す。その既知の instantiation は §26.9–13 で扱う。
+
+`Option<span<mode,T>>` は §25.11 の仮引数と、その実引数の位置に限って使える。payload の span は元の scope と依存を保ち、`Option` に入れても保存できる値にはならない。
 
 ## 26.3 construction
 
@@ -8251,9 +8290,9 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 
 | 裁定 | 内容 |
 | --- | --- |
-| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、既に得た Array 値の `consume_array`（§25.2a）。 |
+| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）、既に得た Array 値の `consume_array`（§25.2a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
-| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref／span formal・borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 

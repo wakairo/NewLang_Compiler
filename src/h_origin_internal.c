@@ -1009,7 +1009,7 @@ bool nl_h_custody_borrow_valid(const NLCheckedFragment *f)
     if (!f || !f->h_origin || !f->h_origin->published)
         return true;
     const struct NLHOriginOwner *o = f->h_origin;
-    if (!validate_custody(o->root, true, NULL))
+    if (!o->held && !validate_custody(o->root, true, NULL))
         return false;
     if (custody_parent(o, f))
         return true;

@@ -694,3 +694,14 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **KEEP：** 全fieldを1回ずつ、RHSは一度、全体の消費、一括の導入、部分移動なし、束縛名は fresh。消費済みの名前の再束縛は拒否のまま。
 - **INTENTIONALLY REPLACE：** §16.1 の「renaming はこのformに含めない」。
 - **DEFER：** rest、入れ子のパターン、`_` による破棄、`match` の中での積の分解。
+
+<a id="di-049"></a>
+
+### DI-049 — 普通の関数の span 仮引数（Issue #2491）
+
+- **決定：** オーナー、2026-12-24。固定 Array から借りた範囲を、普通の関数の引数に書けるようにする。 [決定](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8048546212) · [要素を絞った文案](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8039347413) · [反例の検討](https://github.com/wakairo/NewLang_Compiler/issues/2495#issuecomment-8048627943)
+- **旧規則との関係：** span が関数の引数になれること、返せないこと、保存できないことは、旧 Draft 17.49 §25.11 から意味として決まっていた。書ける source の位置だけを、ここで選ぶ。 [旧規則との照合](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8048459406)
+- **KEEP：** DI-035／040／047 の、範囲は持ち主ではないこと、metadata から権限が生じないこと、暗黙の配列変換が無いこと、`write` が排他でないこと。
+- **INTENTIONALLY REPLACE：** §§25.2b、25.9、34.6 と DI-047 の「span の仮引数は Deferred」。`Option<span<mode,T>>` は、範囲が無いことと長さ0の範囲を区別する C の契約のため、仮引数に限って選ぶ。
+- **狭くした所：** 要素から直和と `ptr` を除く。直和の payload が書換えで終わる反例を、型で避けるため。payload の中の固定 Array 由来の範囲も渡せない。どちらも、後で緩めても書けていたプログラムは変わらない。
+- **DEFER：** 範囲を返す、保存する、`if`／`match`／`loop` で選び又は運ぶ形、generic の span 仮引数、直和と `ptr` を要素に持つ範囲、動的な持ち主からの範囲。

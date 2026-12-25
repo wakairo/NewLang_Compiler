@@ -380,6 +380,7 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
     const bool is_result = word(parser, "Result");
     const bool is_ptr = word(parser, "ptr");
     const bool is_ref = word(parser, "ref");
+    const bool is_span = !is_exclusive && word(parser, "span");
     consume(parser);
     if (!peek(parser)) {
         goto done;
@@ -393,18 +394,19 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
         goto done;
     }
     if ((nominal_position || is_result) && !is_exclusive && !is_ptr &&
-        !is_ref && punct(parser, '<')) {
+        !is_ref && !is_span && punct(parser, '<')) {
         const NLSyntaxNode *arguments = nominal_type_list(parser, false);
         result = type_application(parser, name_span, arguments);
         goto done;
     }
-    if (!is_ptr && !is_ref && punct(parser, '<')) {
+    if (!is_ptr && !is_ref && !is_span && punct(parser, '<')) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
              "P2-SYNTAX-UNSUPPORTED",
              "general generic type syntax is outside P2");
         goto done;
     }
-    if (!is_exclusive && (!(is_ptr || is_ref) || !punct(parser, '<'))) {
+    if (!is_exclusive &&
+        (!(is_ptr || is_ref || is_span) || !punct(parser, '<'))) {
         result = node(parser, NL_SYNTAX_TYPE_NAME, name_span);
         if (result != NULL) {
             result->view.data.name = name_span;
@@ -416,9 +418,9 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
         goto done;
     }
     NLAccessSyntax access = NL_ACCESS_READ;
-    if (is_ref && (!mode(parser, &access) ||
-                   !expect_punct(parser, ',', "P2-EXPECTED-TYPE-COMMA",
-                                 "expected comma after ref access mode"))) {
+    if (!is_ptr && (!mode(parser, &access) ||
+                    !expect_punct(parser, ',', "P2-EXPECTED-TYPE-COMMA",
+                                  "expected comma after the access mode"))) {
         goto done;
     }
     NLSyntaxNode *const target = type_in_context(parser, false);
@@ -430,7 +432,10 @@ static NLSyntaxNode *type_in_context(NLParser *parser, bool nominal_position)
                       "expected > to close capability type")) {
         goto done;
     }
-    result = node(parser, is_ptr ? NL_SYNTAX_TYPE_PTR : NL_SYNTAX_TYPE_REF,
+    result = node(parser,
+                  is_ptr    ? NL_SYNTAX_TYPE_PTR
+                  : is_span ? NL_SYNTAX_TYPE_SPAN
+                            : NL_SYNTAX_TYPE_REF,
                   (NLSourceSpan){first.start_byte, end});
     if (result != NULL) {
         if (is_ptr) {
