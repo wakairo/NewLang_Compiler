@@ -2214,6 +2214,7 @@ struct NLIntegerLinear {
     LinearCell *cells;
     const NLLinearFact *facts;
     const NLCheckedFragment *home; /* the function of the inquiry */
+    const NLCheckedFragment *site; /* the edge where it asks */
     bool versions, failed;
 };
 
@@ -2542,13 +2543,49 @@ bool nl_integer_guard_linear(NLIntegerLinear *l, const NLIntegerGuard *g,
     return !l->failed;
 }
 
-/* What the operation that issued an atom says of its value. */
+/* Whether every execution that reaches the inquiry evaluated this atom. A
+ * choice can have skipped the arm that did, unless every other arm left the
+ * function. Atoms of a skipped arm are listed too, because the inquiry reads
+ * the arms of a joined value. */
+static bool linear_evaluated(const NLIntegerLinear *l, size_t index)
+{
+    const NLCheckedFragment *f = l->atoms[index].owner;
+    for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        const NLCheckedFragment *around = l->site;
+        for (size_t i = 0; around && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
+            if (around == f)
+                return true;
+            around = range_parent(around);
+        }
+        const NLCheckedFragment *const parent =
+            f->if_parent ? f->if_parent : f->result_match_parent;
+        if (parent) {
+            const NLCheckedNodeView *const choice = nl_checked_node_view(
+                parent,
+                f->if_parent ? f->if_parent_node : f->result_match_node);
+            const NLCheckedNodeView *const root =
+                nl_checked_node_view(f, f->root);
+            if (!choice || choice->normal_arms != 1 || !root ||
+                root->terminates)
+                return false;
+            f = parent;
+        } else if (f->scalar_loop_owner) {
+            return false;
+        } else {
+            f = f->grant_parent ? f->grant_parent : f->value_caller;
+        }
+    }
+    return false;
+}
+
+/* What the operation that issued an atom says of its value. This holds only
+ * where the operation was evaluated. */
 static void linear_definition(NLIntegerLinear *l, size_t index)
 {
     const LinearAtom atom = l->atoms[index];
     const NLCheckedNodeView *const n =
         nl_checked_node_view(atom.owner, atom.producer);
-    if (!n)
+    if (!n || !linear_evaluated(l, index))
         return;
     const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
     if (n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) {
@@ -2607,15 +2644,16 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *l,
     return result;
 }
 
-/* Bounds that the value carries, or its value in this one call. An actual
- * can contradict an edge of its callee. It then says nothing here. */
+/* Bounds that an evaluated value carries, or its value in this one call. An
+ * actual can contradict an edge of its callee. It then says nothing here. */
 static const NLLinearFact *linear_carried(NLIntegerLinear *l, size_t index,
                                           const NLLinearFact *facts)
 {
     const LinearAtom atom = l->atoms[index];
     const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
     NLSemanticValueView value;
-    if (!nl_semantic_value_view(atom.world, atom.value, &value))
+    if (!nl_semantic_value_view(atom.world, atom.value, &value) ||
+        !linear_evaluated(l, index))
         return facts;
     const NLScalarBounds bounds = value.scalar_bounds;
     const NLLinearFact *result = facts;
@@ -2702,7 +2740,8 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
     *found = false;
     for (int copies_only = 0; copies_only < 2 && contradictory; ++copies_only) {
         NLIntegerLinear l = {.versions = !copies_only,
-                             .home = function_fragment(goal->fragment)};
+                             .home = function_fragment(goal->fragment),
+                             .site = goal->fragment};
         *found = linear_inquiry(&l, goal, path, &contradictory);
         while (l.cells) {
             LinearCell *const cell = l.cells;
