@@ -73,6 +73,14 @@ ACCEPTED = {
 }
 """ + main_of(A, "let x = loan_read(a) { |r| first(array_span(r), array_span(r)) };",
               "release_heap(a);"),
+    "option-known-arm": END + f"""fn same(c: bool, a: {HEAP}) -> Option<{HEAP}> {{
+    let k = if (c) {{
+        let o = Option<{HEAP}>::Some(a);
+        match o {{ None => {{ return {NONE}; }}, Some(k) => {{ k }}, }}
+    }} else {{ a }};
+    Option<{HEAP}>::Some(k)
+}}
+""" + main_of(A, "end(same(true, a));", B.replace("release_heap(a); ", ""), "end(same(false, b));"),
     "option-known-none": main_of(
         f"let o = {NONE};",
         "match o { None => { unit }, Some(a) => { release_heap(a); return unit; }, };"),
