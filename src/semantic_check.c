@@ -4026,7 +4026,7 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                                      size_t function_id)
 {
     NLSemanticContext *const c = check->context;
-    const NLFunctionEntry function = c->functions[function_id - 1];
+    NLFunctionEntry function = c->functions[function_id - 1];
     /* Ordinary calls and core replace share lexical-first resolution.
      * A local binding can hide either callee. */
     if ((function.kind == NL_CHECKED_REGISTERED_CALL ||
@@ -4212,6 +4212,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         arguments[i] = argument(check, argument_syntax, expected);
         if (arguments[i] == 0)
             return 0;
+        /* The argument may have replaced the world and its function table. */
+        function = c->functions[function_id - 1];
         if (check->terminated) {
             fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
                  "P9-OPERAND-TERMINATION",

@@ -39,10 +39,39 @@ CHOICES = {
     "value": ("", f"let picked = if (keep) {{ {SECOND} first }} else {{ {FIRST} second }};"),
     "renamed": ("", f"let kept = if (keep) {{ {SECOND} first }} else {{ {FIRST} second }}; let picked = kept;"),
 }
+TAKERS = f"""fn drop(x: OneBacking) -> unit {{ {release("x")} unit }}
+fn drop_first(x: OneBacking, n: usize) -> unit {{ {release("x")} unit }}
+fn drop_second(n: usize, x: OneBacking) -> unit {{ {release("x")} unit }}
+fn same(x: OneBacking) -> OneBacking {{ x }}
+fn number(x: OneBacking) -> usize {{ {release("x")} usize(3) }}
+fn perhaps(x: OneBacking) -> Option<usize> {{ {release("x")} Option<usize>::Some(usize(3)) }}
+struct Pair {{ a: usize, b: usize }}
+"""
+DIRECT, EITHER = "choose(keep, first, second)", "if (keep) { usize(1) } else { usize(2) }"
+# The call stands inside another expression, which goes on with the state that the call leaves.
+PLACES = {
+    "argument": f"drop({DIRECT});",
+    "first argument": f"drop_first({DIRECT}, {EITHER});",
+    "second argument": f"drop_second({EITHER}, {DIRECT});",
+    "nested": f"drop(same({DIRECT}));",
+    "nested twice": f"drop_second(usize(1), same(same({DIRECT})));",
+    "initializer": f"let pair = Pair {{ a: number({DIRECT}), b: {EITHER} }};",
+    "last initializer": f"let pair = Pair {{ a: {EITHER}, b: number({DIRECT}) }};",
+    "match": f"match perhaps({DIRECT}) {{ None => {{ unit }}, Some(n) => {{ unit }}, }};",
+    "condition": f"if (number({DIRECT}) < usize(4)) {{ unit }} else {{ unit }};",
+    "operand": f"let sum = usize(1) + number({DIRECT});",
+    "returned": "drop(outer(keep, first, second));",
+    "returned nested": "drop(inner(keep, first, second));",
+}
+OUTER = f"fn outer{PARAMETERS} {{ return {DIRECT}; }}\nfn inner{PARAMETERS} {{ return same({DIRECT}); }}\n"
 
 
 def program(choice, keep=(True,), end=PICKED, change=None):
-    functions, picked = CHOICES[choice]
+    if choice in PLACES:
+        functions, picked = BOTH + TAKERS + (OUTER if "returned" in choice else ""), PLACES[choice]
+        end = end.removeprefix(PICKED)
+    else:
+        functions, picked = CHOICES[choice]
     step = f"""fn step(keep: bool) -> unit {{
     match try_allocate_one<Node>() {{
         None => {{ unit }},
@@ -110,7 +139,7 @@ def main():
             path.write_text(text)
             return subprocess.run([compiler, *options, str(path)], capture_output=True, text=True)
 
-        for number, choice in enumerate(CHOICES):
+        for number, choice in enumerate([*CHOICES, *PLACES]):
             for keep in ((True,), (False,), (True, False)):
                 result = compiled(program(choice, keep))
                 assert result.returncode == 0 and not result.stderr, (choice, keep, result)
@@ -130,11 +159,17 @@ def main():
             assert (got.returncode, got.stdout.split()) == (0, expected((True, False), 0)), (choice, got)
             native += 1
             for name, (parts, codes) in BROKEN.items():
+                if choice in PLACES and name in ("leak", "released twice", "raw of the other"):
+                    continue  # the kept allocation has no name here, or another reason comes first
                 for options in (["--check"], []):
                     result = compiled(program(choice, **parts), *options)
                     code = re.findall(r"\[([A-Z][A-Z0-9-]+)\]", result.stderr)
                     assert result.returncode == 3 and not result.stdout and code[0] in codes, (choice, name, result)
                 refused += 1
+        for text, code in ((f"same({DIRECT});", "P5-DISCARDABLE-REQUIRED"), (f"let kept = same({DIRECT});", "P5-SCOPE-OBLIGATION")):
+            leak = compiled(program("argument").replace(PLACES["argument"], text), "--check")
+            assert leak.returncode == 3 and code in leak.stderr, (text, leak)
+            refused += 1
         # Paths would double with each call. Sixteen of them are the most that one body is checked along.
         many = compiled(program("returns", (True, False) * 32))
         assert many.returncode == 0 and not many.stderr, many
@@ -143,7 +178,7 @@ def main():
         body = once[once.index("    match"):once.index("\n}\nfn main")]
         result = compiled(once.replace(body, body + ";\n" + body), "--check")
         assert result.returncode == 3 and "ALLOCATED-CARDINALITY-PROFILE" in result.stderr, result
-    assert (native, refused) == (72, 48), (native, refused)
+    assert (native, refused) == (216, 110), (native, refused)
     print(f"helper choices: {native} native runs, {refused} broken programs refused")
 
 
