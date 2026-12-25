@@ -2,6 +2,7 @@
 #define _XOPEN_SOURCE 700
 #endif
 #include "address_data_internal.h"
+#include "array4_source_internal.h"
 #include "c17_local_field_internal.h"
 #include "checked_c_target.h"
 #include "checked_c_transport_internal.h"
@@ -40,10 +41,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define NEWLANG_VERSION "0.1.0 (P0 bootstrap)"
+
 static const char help[] =
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
+    "       newlangc --emit-c-library OUTPUT SOURCE\n"
     "       newlangc --experimental-c17-u8-export FUNCTION SOURCE\n"
     "NewLang production compiler P0 bootstrap.\n"
     "  --version  Print the deterministic compiler version.\n"
@@ -55,6 +59,9 @@ static const char help[] =
     "             omit them and requires the source assertions to be true.\n"
     "  --emit-c17-to OUTPUT SOURCE\n"
     "             Stage and replace a named C17 file (POSIX local host).\n"
+    "  --emit-c-library OUTPUT SOURCE\n"
+    "             Write OUTPUT.c and OUTPUT.h, with which C calls the\n"
+    "             export(c) functions. main is not needed.\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
     "             Experimental Copy-only u8 export with a fixed C17 header;\n"
     "             not general FFI.\n"
@@ -6432,7 +6439,7 @@ static size_t v0_export_function(const NLSemanticContext *c, const char *name)
     return selected;
 }
 
-#include "c17_copy_call_internal.h"
+#include "c17_export_internal.h"
 #include "c17_grant_internal.h"
 
 /* The comparison consumer owns the selected scalar prefix and any suffix.
@@ -6521,6 +6528,122 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
 
 #include "c17_guarded_usize_internal.h"
 
+/* The generated files of a C library begin with what made them. */
+#ifdef NEWLANG_HAVE_SOURCE_IDENTITY
+#include "newlang_source_identity.h"
+#else
+#define NEWLANG_SOURCE_IDENTITY "unidentified"
+#endif
+
+static int report_export_failure(const NLSource *source,
+                                 const NLSyntaxView *function,
+                                 NLCheckDiagnostic diagnostic)
+{
+    diagnostic.span = function->data.function.name;
+    return render_check_failure(source, &diagnostic, (NLSourceSpan){0});
+}
+
+/* Checks every exported function as C calls it (section 31.1). With a library,
+ * it then emits the functions, their C definitions and the header. */
+static int compile_exports(const char *path, const NLSource *source,
+                           const NLSyntaxTree *unit, NLSemanticContext *context,
+                           const ExportLibrary *library, bool assume_contracts,
+                           NLCheckStatus *failure)
+{
+    const NLSyntaxView *const root =
+        nl_syntax_node_view(nl_syntax_tree_root(unit));
+    ExportCall *const calls =
+        calloc(root->data.function_unit.count, sizeof(*calls));
+    CopyCallPlan plan = {.assume_contracts = assume_contracts};
+    size_t count = 0;
+    int result = 1;
+    if (!calls)
+        return report_error("V0-C-RESOURCE", "cannot plan the C entries", path,
+                            1);
+    for (const NLSyntaxNode *n = root->data.function_unit.declarations; n;
+         n = nl_syntax_next_argument(n)) {
+        const NLSyntaxView *const declaration = nl_syntax_node_view(n);
+        if (declaration->kind != NL_SYNTAX_FUNCTION ||
+            !declaration->data.function.exported)
+            continue;
+        ExportCall *const call = &calls[count++];
+        call->declaration = declaration;
+        for (size_t i = 0; i < context->function_count; ++i)
+            if (nl_array4_word(source, declaration->data.function.name,
+                               context->functions[i].name))
+                call->function = i + 1;
+        NLCheckDiagnostic diagnostic = {0};
+        const NLCheckStatus status =
+            export_call_check(call, context, &diagnostic);
+        if (status != NL_CHECK_OK) {
+            *failure = status;
+            result = report_export_failure(source, declaration, diagnostic);
+            goto done;
+        }
+        if (!library)
+            continue;
+        const CopyCallAdmission admission = copy_call_enter(
+            &plan, call->entry, nl_h_custody_entry_evidence(call->entry), true,
+            true);
+        if (admission != COPY_CALL_READY) {
+            result =
+                admission == COPY_CALL_RESOURCE
+                    ? report_error("V0-C-RESOURCE",
+                                   "integer range replay workspace unavailable",
+                                   path, 1)
+                : admission == COPY_CALL_INVALID
+                    ? report_error("V0-C-EVIDENCE",
+                                   "invalid checked entry evidence", path, 1)
+                    : report_error("V1-BACKEND-UNSUPPORTED",
+                                   "the exported function uses a construct "
+                                   "outside the C17 backend",
+                                   context->functions[call->function - 1].name,
+                                   4);
+            goto done;
+        }
+        /* The next call extends the context. This one is already validated. */
+        nl_h_custody_hold(call->entry);
+    }
+    result = 0;
+    if (!library)
+        goto done;
+    if (!count) {
+        result = report_error(
+            "EXPORT-NONE", "a C library needs an export(c) function", path, 4);
+        goto done;
+    }
+    if (copy_call_complete(&plan, context) != COPY_CALL_READY) {
+        result = report_error("V1-BACKEND-UNSUPPORTED",
+                              "a type of the unit has no C17 carrier", path, 4);
+        goto done;
+    }
+    const char *const slash = strrchr(path, '/');
+    char *origin = NULL;
+    size_t length = 0;
+    FILE *const stream = open_memstream(&origin, &length);
+    bool ok = stream != NULL;
+    if (ok) {
+        ok = fprintf(stream,
+                     "/* Generated from %s. Change that file, not this one.\n"
+                     " * newlangc " NEWLANG_VERSION
+                     ", sources " NEWLANG_SOURCE_IDENTITY "\n"
+                     " * --emit-c-library --contracts=%s */\n",
+                     slash ? slash + 1 : path,
+                     assume_contracts ? "assume" : "check") >= 0;
+        ok = fclose(stream) == 0 && ok &&
+             export_emit_library(library, &plan, context, calls, count,
+                                 origin) &&
+             fflush(library->source) == 0 && fflush(library->header) == 0;
+        free(origin);
+    }
+    if (!ok)
+        result = report_error("V0-C-OUTPUT", "failed to emit the C library",
+                              path, 1);
+done:
+    export_calls_destroy(calls, count);
+    return result;
+}
+
 /* One reading of the unit's link declarations. The retained route reads a
  * bounded recursive declaration. The ordinary route reads the same
  * declaration as a product whose members include links. */
@@ -6534,6 +6657,7 @@ typedef struct {
 
 static int compile_v0_reading(const char *path, bool check_only,
                               const char *export_name, FILE *output,
+                              const ExportLibrary *library,
                               bool assume_contracts, LinkReading *reading)
 {
     reading->status = NL_CHECK_SEMANTIC_UNSUPPORTED;
@@ -6586,6 +6710,22 @@ static int compile_v0_reading(const char *path, bool check_only,
         result =
             render_check_failure(source, &unit_diagnostic.diagnostic, cause);
         goto cleanup;
+    }
+
+    if (library || check_only) {
+        bool exports = library != NULL, entry_point = false;
+        for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
+            if (n->view.kind == NL_SYNTAX_FUNCTION) {
+                exports |= n->view.data.function.exported;
+                entry_point |=
+                    nl_array4_word(source, n->view.data.function.name, "main");
+            }
+        if (exports) {
+            result = compile_exports(path, source, unit, context, library,
+                                     assume_contracts, &reading->status);
+            if (result || library || !entry_point)
+                goto cleanup;
+        }
     }
 
     if (export_name == NULL) {
@@ -7091,6 +7231,7 @@ static bool close_stage(DiagnosticStage *stage, bool selected)
  * failure is no refusal: it is reported as it is. */
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
+                                        const ExportLibrary *library,
                                         bool assume_contracts)
 {
     NLSource *source = NULL;
@@ -7112,8 +7253,9 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     };
     for (size_t i = 0; i < 2; ++i) {
         diagnostics = stages[i].stream;
-        results[i] = compile_v0_reading(path, check_only, export_name, output,
-                                        assume_contracts, &readings[i]);
+        results[i] =
+            compile_v0_reading(path, check_only, export_name, output, library,
+                               assume_contracts, &readings[i]);
         diagnostics = NULL;
         const NLCheckStatus status = readings[i].status;
         const bool decided = results[i] <= 1 ||
@@ -7136,7 +7278,7 @@ static int compile_v0_to(const char *path, bool check_only,
                          const char *export_name, FILE *output)
 {
     return compile_v0_to_with_contracts(path, check_only, export_name, output,
-                                        false);
+                                        NULL, false);
 }
 
 static int compile_v0_with_contracts(const char *path, bool check_only,
@@ -7153,7 +7295,7 @@ static int compile_v0_with_contracts(const char *path, bool check_only,
     if (!stage)
         return report_error("V0-C-OUTPUT", "cannot stage Checked-C", path, 1);
     int result = compile_v0_to_with_contracts(path, false, export_name, stage,
-                                              assume_contracts);
+                                              NULL, assume_contracts);
     if (result == 0) {
         char buffer[8192];
         size_t count;
@@ -7191,20 +7333,26 @@ static bool output_target_safe(const char *target, const char *source)
             input.st_ino != destination.st_ino);
 }
 
-static int emit_c17_to_with_contracts(const char *output, const char *source,
-                                      bool assume_contracts)
+/* A named output appears only after everything was written to its sibling. */
+typedef struct {
+    char *target, *temporary;
+    FILE *stream;
+    bool created;
+} StagedOutput;
+
+static bool staged_open(StagedOutput *staged, const char *output,
+                        const char *source)
 {
-    char *directory = NULL, *parent = NULL, *target = NULL, *temporary = NULL;
-    FILE *stream = NULL;
-    int fd = -1, result = 1;
-    bool created = false;
+    char *directory = NULL, *parent = NULL;
+    int fd = -1;
+    bool ok = false;
     const char *slash = strrchr(output, '/');
     const char *leaf = slash ? slash + 1 : output;
     if (*leaf == '\0' || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0)
-        goto io_error;
+        goto done;
     directory = strdup(output);
     if (directory == NULL)
-        goto io_error;
+        goto done;
     if (slash == NULL) {
         directory[0] = '.';
         directory[1] = '\0';
@@ -7213,62 +7361,127 @@ static int emit_c17_to_with_contracts(const char *output, const char *source,
     }
     parent = realpath(directory, NULL);
     if (parent == NULL)
-        goto io_error;
+        goto done;
     size_t length = strlen(parent), name_length = strlen(leaf);
     if (name_length > SIZE_MAX - sizeof("/.tmp.XXXXXX") ||
         length > SIZE_MAX - name_length - sizeof("/.tmp.XXXXXX"))
-        goto io_error;
-    target = malloc(length + name_length + 2);
-    temporary = malloc(length + name_length + sizeof("/.tmp.XXXXXX"));
-    if (target == NULL || temporary == NULL)
-        goto io_error;
-    memcpy(target, parent, length);
-    if (target[length - 1] != '/')
-        target[length++] = '/';
-    memcpy(target + length, leaf, name_length + 1);
-    if (!output_target_safe(target, source))
-        goto io_error;
-    strcpy(temporary, target);
-    strcat(temporary, ".tmp.XXXXXX");
-    fd = mkstemp(temporary); /* exclusive, unpredictable, mode0600 sibling */
+        goto done;
+    staged->target = malloc(length + name_length + 2);
+    staged->temporary = malloc(length + name_length + sizeof("/.tmp.XXXXXX"));
+    if (staged->target == NULL || staged->temporary == NULL)
+        goto done;
+    memcpy(staged->target, parent, length);
+    if (staged->target[length - 1] != '/')
+        staged->target[length++] = '/';
+    memcpy(staged->target + length, leaf, name_length + 1);
+    if (!output_target_safe(staged->target, source))
+        goto done;
+    strcpy(staged->temporary, staged->target);
+    strcat(staged->temporary, ".tmp.XXXXXX");
+    /* exclusive, unpredictable, mode0600 sibling */
+    fd = mkstemp(staged->temporary);
     if (fd < 0)
-        goto io_error;
-    created = true;
-    stream = fdopen(fd, "wb");
-    if (stream == NULL)
-        goto io_error;
+        goto done;
+    staged->created = true;
+    staged->stream = fdopen(fd, "wb");
+    if (staged->stream == NULL)
+        goto done;
     fd = -1; /* stream owns the descriptor */
-    result = compile_v0_to_with_contracts(source, false, NULL, stream,
-                                          assume_contracts);
-    const int closed = fclose(stream);
-    stream = NULL;
-    if (closed != 0 && result == 0)
-        goto io_error;
-    if (result == 0) {
-        if (!output_target_safe(target, source) ||
-            rename(temporary, target) != 0)
-            goto io_error;
-        created = false;
-    }
-    goto cleanup;
-
-io_error:
-    result = report_error("V0-C-FILE", "cannot safely write named C17 output",
-                          output, 1);
-cleanup:
-    if (stream != NULL)
-        (void)fclose(stream);
+    ok = true;
+done:
     if (fd >= 0)
         (void)close(fd);
-    if (created && unlink(temporary) != 0)
-        result =
-            report_error("V0-C-FILE-CLEANUP",
-                         "cannot remove temporary C17 output", temporary, 1);
-    free(temporary);
-    free(target);
     free(parent);
     free(directory);
+    return ok;
+}
+
+static bool staged_close(StagedOutput *staged)
+{
+    FILE *const stream = staged->stream;
+    staged->stream = NULL;
+    return fclose(stream) == 0;
+}
+
+static bool staged_publish(StagedOutput *staged, const char *source)
+{
+    if (!output_target_safe(staged->target, source) ||
+        rename(staged->temporary, staged->target) != 0)
+        return false;
+    staged->created = false;
+    return true;
+}
+
+static int staged_destroy(StagedOutput *staged, int result)
+{
+    if (staged->stream != NULL)
+        (void)fclose(staged->stream);
+    if (staged->created && unlink(staged->temporary) != 0)
+        result = report_error("V0-C-FILE-CLEANUP",
+                              "cannot remove temporary C17 output",
+                              staged->temporary, 1);
+    free(staged->temporary);
+    free(staged->target);
     return result;
+}
+
+static int emit_c17_to_with_contracts(const char *output, const char *source,
+                                      bool assume_contracts)
+{
+    StagedOutput staged = {0};
+    int result = 1;
+    bool ok = staged_open(&staged, output, source);
+    if (ok) {
+        result = compile_v0_to_with_contracts(
+            source, false, NULL, staged.stream, NULL, assume_contracts);
+        ok = staged_close(&staged) || result != 0;
+        if (ok && result == 0)
+            ok = staged_publish(&staged, source);
+    }
+    if (!ok)
+        result = report_error(
+            "V0-C-FILE", "cannot safely write named C17 output", output, 1);
+    return staged_destroy(&staged, result);
+}
+
+/* The leaf name of the output also stands in an include line and in a macro. */
+static bool library_name_safe(const char *name)
+{
+    static const char allowed[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                  "abcdefghijklmnopqrstuvwxyz0123456789_-.";
+    return *name && *name != '.' && name[strspn(name, allowed)] == '\0';
+}
+
+/* Writes OUTPUT.c and OUTPUT.h. */
+static int emit_c_library(const char *output, const char *source,
+                          bool assume_contracts)
+{
+    StagedOutput staged[2] = {{0}};
+    const char *const slash = strrchr(output, '/');
+    const size_t length = strlen(output);
+    char *const path = malloc(length + 3);
+    int result = 1;
+    bool ok = path != NULL && library_name_safe(slash ? slash + 1 : output);
+    for (size_t i = 0; ok && i < 2; ++i) {
+        memcpy(path, output, length);
+        memcpy(path + length, i ? ".h" : ".c", 3);
+        ok = staged_open(&staged[i], path, source);
+    }
+    if (ok) {
+        const ExportLibrary library = {staged[0].stream, staged[1].stream,
+                                       slash ? slash + 1 : output};
+        result = compile_v0_to_with_contracts(source, false, NULL, NULL,
+                                              &library, assume_contracts);
+        const bool closed = staged_close(&staged[0]) & staged_close(&staged[1]);
+        ok = closed || result != 0;
+        for (size_t i = 0; ok && result == 0 && i < 2; ++i)
+            ok = staged_publish(&staged[i], source);
+    }
+    if (!ok)
+        result = report_error("V0-C-FILE", "cannot safely write the C library",
+                              output, 1);
+    free(path);
+    return staged_destroy(&staged[1], staged_destroy(&staged[0], result));
 }
 
 static int emit_c17_to(const char *output, const char *source)
@@ -7320,6 +7533,10 @@ int main(int argc, char **argv)
                                                              arguments[3], true)
                                 : emit_c17_to(arguments[2], arguments[3]);
     }
+    if (argc == 4 && strcmp(arguments[1], "--emit-c-library") == 0 &&
+        arguments[2][0] != '-' && arguments[2][0] != '\0' &&
+        arguments[3][0] != '-')
+        return emit_c_library(arguments[2], arguments[3], assume_contracts);
     if (argc == 4 &&
         strcmp(arguments[1], "--experimental-c17-u8-export") == 0 &&
         arguments[3][0] != '-') {
@@ -7334,7 +7551,7 @@ int main(int argc, char **argv)
                             "use --help for usage", 2);
     }
     if (strcmp(arguments[1], "--version") == 0) {
-        return fputs("newlangc 0.1.0 (P0 bootstrap)\n", stdout) >= 0 &&
+        return fputs("newlangc " NEWLANG_VERSION "\n", stdout) >= 0 &&
                        fflush(stdout) == 0
                    ? 0
                    : 1;

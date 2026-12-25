@@ -103,11 +103,12 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
     if (copy == NULL) {
         return NL_CHECK_OUT_OF_MEMORY;
     }
-    *copy = (NLSemanticContext){.last_incarnation = source->last_incarnation,
-                                .last_value_fact = source->last_value_fact,
-                                .definition_owner_values =
-                                    source->definition_owner_values,
-                                .unreached_return = source->unreached_return};
+    *copy = (NLSemanticContext){
+        .last_incarnation = source->last_incarnation,
+        .last_value_fact = source->last_value_fact,
+        .definition_owner_values = source->definition_owner_values,
+        .unreached_return = source->unreached_return,
+        .external_arguments = source->external_arguments};
     void *storage = NULL;
     NLCheckStatus status = nl_lists_share(source, copy);
     if (status != NL_CHECK_OK)

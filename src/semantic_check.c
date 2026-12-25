@@ -6,6 +6,7 @@
 #include "copy_body_internal.h"
 #include "copy_old_result_internal.h"
 #include "division_usize_internal.h"
+#include "export_internal.h"
 #include "fixed_field_internal.h"
 #include "function_body_internal.h"
 #include "guarded_usize_internal.h"
@@ -4366,8 +4367,11 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
     /* Finish each call-local child only at the call's return, after all later
      * argument evaluation and the primitive. No child-derived result escapes
      * the supported user-call contract. Forwarded package results stay alive.
+     * Nothing follows a call from C, whose retained world is already sealed.
      */
-    for (size_t i = 0; i < function.count; ++i) {
+    const bool from_c =
+        c->external_arguments && check->artifact == check->origin_root;
+    for (size_t i = 0; i < function.count && !from_c; ++i) {
         const NLCheckedNodeView *argument_view = view(check, arguments[i]);
         if (argument_view->reborrow_scope != 0) {
             c->scopes[argument_view->reborrow_scope - 1].active = false;
@@ -9380,6 +9384,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .function_place_floor = place_floor,
                   .body_function = view(caller, call_id)->function};
     const bool resource_owner = ordinary_resource_body(c, function);
+    if (!body.definition && caller->artifact == caller->origin_root &&
+        c->external_arguments)
+        retain_entry_world(caller, &result_world);
     if (!body.definition &&
         (resource_owner || has_domain_ref_parameter(c, function)))
         retain_entry_world(caller, &result_world);
@@ -21758,6 +21765,78 @@ failure:
     return false;
 }
 
+/* One argument that C passes (section 31.1). Nothing is known about it but its
+ * type. The boundary refuses every overlap of a writable argument, except of
+ * two spans of one element type, which `first` lets share one place. */
+static NLValueId external_argument(Check *check, NLTypeId type, size_t first)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticTypeView t = c->types[type - 1].view;
+    NLSemanticValueView value = {.type = type};
+    if (t.kind == NL_TYPE_REF) {
+        const NLValueId referent =
+            unknown_product_member(check, t.target, (NLSourceSpan){0}, 0);
+        NLPlaceId place;
+        NLScopeId scope;
+        if (!referent ||
+            !host(check,
+                  nl_sem_new_place(c, t.target, 0, true, referent, &place),
+                  (NLSourceSpan){0}) ||
+            !host(check, nl_sem_new_scope(c, 0, true, &scope),
+                  (NLSourceSpan){0}))
+            return 0;
+        c->places[place - 1].implicit_local = true;
+        value.reference =
+            (NLReferenceFacts){.place = place,
+                               .incarnation = c->places[place - 1].incarnation,
+                               .scope = scope,
+                               .provenance = NL_PROVENANCE_VALID,
+                               .readable = true,
+                               .writable = t.access == NL_ACCESS_WRITE};
+    }
+    if (t.kind == NL_TYPE_SPAN &&
+        !unknown_span(check, first, &value, (NLSourceSpan){0}))
+        return 0;
+    const NLValueId argument = new_value(check, value, (NLSourceSpan){0});
+    bool fresh;
+    return argument && nl_span_option_type(c, type)
+               ? formal_span_option(check, first, argument, (NLSourceSpan){0},
+                                    &fresh)
+               : argument;
+}
+
+NLCheckStatus nl_semantic_bind_external_arguments(NLSemanticContext *context,
+                                                  size_t function,
+                                                  const char *const *names)
+{
+    Check check = {0};
+    NLCheckStatus status = nl_sem_clone(context, &check.context);
+    if (status != NL_CHECK_OK)
+        return status;
+    const size_t count = check.context->functions[function - 1].count;
+    const size_t first = check.context->place_count;
+    for (size_t i = 0; i < count; ++i) {
+        const NLValueId value = external_argument(
+            &check, check.context->functions[function - 1].parameters[i],
+            first);
+        NLSymbolId symbol;
+        if (!value) {
+            status = check.status;
+            goto failure;
+        }
+        status =
+            nl_sem_bind_in_scope(check.context, names[i], value, 0, &symbol);
+        if (status != NL_CHECK_OK)
+            goto failure;
+    }
+    check.context->external_arguments = true;
+    nl_sem_commit(context, check.context);
+    return NL_CHECK_OK;
+failure:
+    nl_semantic_destroy(check.context);
+    return status;
+}
+
 static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm)
 {
@@ -22483,6 +22562,52 @@ cleanup:
     return ok;
 }
 
+/* The names and the C form of a function that C can call (section 31.1). */
+static bool exported_declaration(Check *check, const NLSyntaxView *function,
+                                 const char *name,
+                                 const NLFunctionParameter *parameters,
+                                 NLTypeId result)
+{
+    if (!nl_export_function_name(name)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, function->data.function.name,
+             "EXPORT-NAME",
+             "C or its library gives this name a meaning of its own");
+        return false;
+    }
+    if (!nl_export_result(check->context, result)) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED,
+             nl_syntax_node_view(function->data.function.result)->span,
+             "EXPORT-RESULT", "C receives a number, bool, byte or unit");
+        return false;
+    }
+    size_t i = 0;
+    for (const NLSyntaxNode *n = function->data.function.parameters; n;
+         n = nl_syntax_next_argument(n), ++i) {
+        const NLSyntaxView *p = nl_syntax_node_view(n);
+        NLExportParameter form;
+        const char *const refusal = nl_export_parameter(
+            check->context, parameters[i].type, p->data.parameter.nonnull,
+            p->data.parameter.cstr, &form);
+        if (refusal) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, p->span,
+                 "EXPORT-PARAMETER", refusal);
+            return false;
+        }
+        bool free = nl_export_parameter_name(parameters[i].name);
+        for (size_t j = 0;
+             nl_export_counted(&form) && j < function->data.function.count; ++j)
+            free &=
+                !nl_export_length_name(parameters[i].name, parameters[j].name);
+        if (!free) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, p->data.parameter.name,
+                 "EXPORT-PARAMETER-NAME",
+                 "the C declaration cannot use this name");
+            return false;
+        }
+    }
+    return true;
+}
+
 static NLCheckStatus
 register_function_unit(NLSemanticContext *context,
                        const NLSyntaxTree *const *inputs, size_t count,
@@ -22834,6 +22959,9 @@ register_function_unit(NLSemanticContext *context,
         }
         const NLTypeId result = check_type(&check, s->data.function.result);
         if (result == 0)
+            goto failure;
+        if (s->data.function.exported &&
+            !exported_declaration(&check, s, d->name, d->parameters, result))
             goto failure;
         const bool owner =
             nl_owner_signature(check.context, types, parameter, result);

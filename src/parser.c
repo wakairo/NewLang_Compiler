@@ -2013,15 +2013,46 @@ static bool structural_name(NLParser *parser, NLSourceSpan span)
     return false;
 }
 
+/* A mark stands before the name. Before a colon the same word is the name. */
+static bool parameter_mark(NLParser *parser, const char *spelling,
+                           NLSyntaxNode **parameter)
+{
+    if (!*parameter ||
+        !nl_array4_word(parser->source, (*parameter)->view.data.name,
+                        spelling) ||
+        !peek(parser) || punct(parser, ':'))
+        return false;
+    *parameter = source_name(parser, NL_SYNTAX_PARAMETER, false);
+    return true;
+}
+
 static NLSyntaxNode *function_declaration(NLParser *parser)
 {
     const NLSourceSpan start = parser->token.span;
+    const bool exported = word(parser, "export");
+    if (exported) {
+        consume(parser);
+        if (!expect_punct(parser, '(', "EXPORT-DECLARATION",
+                          "expected export(c) fn"))
+            return NULL;
+        if (!word(parser, "c")) {
+            if (peek(parser))
+                fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
+                     "EXPORT-LANGUAGE", "only export(c) is selected");
+            return NULL;
+        }
+        consume(parser);
+        if (!expect_punct(parser, ')', "EXPORT-DECLARATION",
+                          "expected export(c) fn"))
+            return NULL;
+    }
     if (!expect_word(parser, "fn", "P11-DECLARATION", "expected top-level fn"))
         return NULL;
     NLSyntaxNode *name = source_name(parser, NL_SYNTAX_FUNCTION, false);
     if (name == NULL || !structural_name(parser, name->view.data.name))
         return NULL;
     name->view.data.function.name = name->view.data.name;
+    name->view.data.function.exported = exported;
     if (punct(parser, '<')) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
              "P11-GENERIC-DECLARATION",
@@ -2036,10 +2067,17 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
         do {
             NLSyntaxNode *parameter =
                 source_name(parser, NL_SYNTAX_PARAMETER, false);
+            const bool nonnull =
+                exported && parameter_mark(parser, "nonnull", &parameter);
+            const bool cstr =
+                exported && parameter_mark(parser, "cstr", &parameter);
             if (parameter == NULL ||
                 !structural_name(parser, parameter->view.data.name))
                 return NULL;
-            parameter->view.data.parameter.name = parameter->view.data.name;
+            const NLSourceSpan label = parameter->view.data.name;
+            parameter->view.data.parameter.name = label;
+            parameter->view.data.parameter.nonnull = nonnull;
+            parameter->view.data.parameter.cstr = cstr;
             if (!expect_punct(parser, ':', "P11-PARAMETER-COLON",
                               "expected parameter :"))
                 return NULL;
