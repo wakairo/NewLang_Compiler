@@ -3091,8 +3091,12 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
             !nl_linear_agreed(facts, &goal, linear_maximum, l->atoms);
         return !*contradictory;
     }
+    /* The value of the result can be asked for where the bounds of one call
+     * say nothing of the iteration that broke, so a Break needs the relation
+     * itself. */
+    const bool breaks = wanted->relation && !wanted->arguments;
     const NLLinearFact *carried = facts;
-    for (size_t i = 0; i < l->atom_count; ++i)
+    for (size_t i = 0; !breaks && i < l->atom_count; ++i)
         carried = linear_carried(l, i, carried);
     carried = linear_strict(l, carried);
     l->goal = goal;

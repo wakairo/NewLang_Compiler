@@ -170,6 +170,10 @@ def held(place):
     return value
 
 
+def asked_before(s, t, n):
+    return len(s) if len(t) >= 2 else len(s) - n if n <= len(s) else 99
+
+
 def changed(text, old, new):
     assert text.count(old) == 1, (text, old)
     return text.replace(old, new)
@@ -196,6 +200,13 @@ def cases():
                     "size - k", down)), SUBTRACT),
                    ("asked-then-returned", alone(program(after + "if (len(t) == usize(1)) { if (n < size) { return size - k; } "
                     "else { unit }; unit } else { unit }; size - k", down)), SUBTRACT)])
+    # The condition is asked in the arm of the loop, and the result is used after the arm, where the numbers of one call
+    # say nothing of the loop.
+    first = (f"let k = if (len(t) < usize(2)) {{ if (n <= len(s)) {{ {HOLD} }} else {{ return usize(99); }} }} "
+             "else { usize(0) }; len(s) - k")
+    places.append([("asked-before", program(first, asked_before), None),
+                   ("asked-before-other", alone(program(changed(first, "n <= len(s)", "n <= len(t)"), asked_before)),
+                    NESTED)])
     others.append([(name, alone(program(body, down)), ELEMENT) for name, body in CIRCULAR.items()])
     others.append([(name, alone(program(body, down)), code) for name, (body, code) in BEYOND.items()])
     return forms, places + others
