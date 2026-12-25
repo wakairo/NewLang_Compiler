@@ -24,7 +24,7 @@ typedef struct {
     NLTypeId unit, u8, u16, byte, usize, boolean;
     const NLCheckedFragment *entry;
     bool uses_usize, uses_product, uses_sum, uses_array, uses_bool_layout;
-    bool uses_heap;
+    bool uses_heap, tries_heap, releases_heap;
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
@@ -3347,6 +3347,7 @@ static bool copy_call_heap(CopyCallPlan *plan, CopyCallFrame *frame,
         !copy_call_expression(plan, frame, node->first_argument, depth + 1))
         return false;
     plan->uses_heap = plan->uses_usize = plan->uses_array = true;
+    *(release ? &plan->releases_heap : &plan->tries_heap) = true;
     if (release)
         return node->type == plan->unit && !node->result_count &&
                nl_heap_array_type(c, arg->type);
@@ -5013,10 +5014,12 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
      * empty and a too large request; with two, GCC 14 loses the relation of an
      * index to the length in a later loop. */
     if (plan->uses_heap &&
-        fputs("typedef struct { void *data; size_t length; } nl_heap_array;\n"
-              "static void *(*volatile nl_allocate_zeroed)(size_t, size_t) = "
+        fputs("typedef struct { void *data; size_t length; } nl_heap_array;\n",
+              stream) < 0)
+        return false;
+    if (plan->tries_heap &&
+        fputs("static void *(*volatile nl_allocate_zeroed)(size_t, size_t) = "
               "calloc;\n"
-              "static void (*volatile nl_release_zeroed)(void *) = free;\n"
               "static inline _Bool nl_try_heap_array(nl_heap_array *array, "
               "size_t length, size_t size)\n"
               "{\n"
@@ -5025,7 +5028,11 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
               "    if (length - 1 < PTRDIFF_MAX / size)\n"
               "        array->data = nl_allocate_zeroed(length, size);\n"
               "    return !length || array->data;\n"
-              "}\n"
+              "}\n",
+              stream) < 0)
+        return false;
+    if (plan->releases_heap &&
+        fputs("static void (*volatile nl_release_zeroed)(void *) = free;\n"
               "static inline void nl_release_heap(nl_heap_array array)\n"
               "{\n"
               "    if (array.length)\n"

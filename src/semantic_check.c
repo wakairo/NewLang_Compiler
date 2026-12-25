@@ -12189,7 +12189,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                                      check->function_target);
     const bool product_exit =
         nl_ordinary_copy_product_type(c, check->function_result) ||
-        c->types[check->function_result - 1].view.owns_heap;
+        (check->function_result &&
+         c->types[check->function_result - 1].view.owns_heap);
     const bool caller_copy_change =
         returning && check->in_function_body && !check->allocated_slice &&
         nl_ordinary_copy_member_type(c, check->function_result) &&
