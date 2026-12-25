@@ -906,6 +906,30 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
     return NL_CHECK_OK;
 }
 
+/* The same order as above. */
+static NLValueId copied_part(const NLSemanticContext *c, NLValueId package,
+                             size_t *offset)
+{
+    if (!package || package > c->value_count)
+        return 0;
+    if (!*offset)
+        return package;
+    --*offset;
+    const NLSemanticValueView *const v = &c->values[package - 1];
+    for (size_t f = 0; f < v->field_count; ++f) {
+        const NLValueId part = copied_part(c, v->fields[f], offset);
+        if (part)
+            return part;
+    }
+    return v->sum_payload ? copied_part(c, v->sum_payload, offset) : 0;
+}
+
+NLValueId nl_sem_copied_part(const NLSemanticContext *c, NLValueId package,
+                             size_t offset)
+{
+    return copied_part(c, package, &offset);
+}
+
 void nl_sem_end_value(NLSemanticContext *c, NLValueId value)
 {
     const NLSemanticValueView original = c->values[value - 1];
