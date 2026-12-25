@@ -323,6 +323,8 @@ Pは認可scope内のprivate実装・test・局所修復・再検証を自律的
 実質リスクに比例する検証を満たした後、**Cのsubstantive PASSに基づき
 Cがmergeを実行してよい**。重要なownership／failure／source-issued authority
 変更には適切な独立R/Fを用い、全Trackの署名や旧Rの再実行を一律gateにしない。
+安全に関わる事実の生成・伝播・合流・失効を変える変更が相互作用する時は、
+採用する統合差分を独立に審査する。個別の合格だけで、統合後の保証を判断しない。
 Cは採用直前のHEAD・base・証拠を確認し、review済みHEADとの一致を条件にmergeして、
 採用後の実main SHA／parents／treeと必要なpostmerge CIを確認・記録する。
 将来の一般coverage完成だけを理由に、安全な先行incrementの採用を保留しない。
