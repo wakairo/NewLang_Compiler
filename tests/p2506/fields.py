@@ -67,6 +67,30 @@ PAIRS = {
                            BOX + "let o = Option<usize>::Some(w); let v = match o { None => { usize(0) }, "
                            "Some(kept) => { " + write("left", "kept") + "b@left }, };"),
 }
+# No execution reaches the last arm. The first test alone proves its read, in CHECK and before code generation.
+AGREED = """fn f(s: span<read,usize>, n: usize, z: usize, c: bool) -> usize {
+    if (n >= len(s)) { return usize(77); } else { unit };
+    let y = if (c) { let r = loop (p = len(s), q = z) { break q; }; r } else { return usize(76); };
+    if (z != len(s)) { return usize(77); } else { unit };
+    if (z == n) { read(element(s, n)) } else { y }
+}
+fn main() -> unit {
+    let a = Array<usize,2>{usize(1), usize(3)};
+    let n = loan_read(a) { |x| read(element(array_span(x), usize(0))) };
+    let r = loan_read(a) { |x| f(array_span(x), n, if (n < usize(9)) { n + usize(1) } else { n }, true) };
+    unit
+}
+"""
+# Only the contradiction would prove the last subtraction. It proves nothing.
+CONTRADICTED = """struct Room { left: usize, other: usize }
+fn f(n: usize, z: usize) -> usize {
+    let w = Room { left: z, other: usize(0) };
+    assert(w@left < usize(3));
+    if (n < w@left) { return usize(0); } else { unit };
+    if (w@left < usize(9)) { usize(0) } else { let q = w@left + usize(5); n - q }
+}
+fn main() -> unit { unit }
+"""
 
 
 def main(compiler, host, sanitizer):
@@ -81,6 +105,14 @@ def main(compiler, host, sanitizer):
                 outputs = directory / f"{name}-{kind}"
                 outputs.mkdir()
                 reject(compiler, path, outputs, code)
+        path = directory / "agreed.nl"
+        path.write_text(AGREED)
+        native(compiler, host, sanitizer, path, directory)
+        path = directory / "contradicted.nl"
+        path.write_text(CONTRADICTED)
+        outputs = directory / "contradicted"
+        outputs.mkdir()
+        reject(compiler, path, outputs, "USIZE-SUBTRACTION-PRECISION")
 
 
 if __name__ == "__main__":

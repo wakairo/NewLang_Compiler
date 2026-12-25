@@ -2887,7 +2887,8 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *l,
 }
 
 /* Whether facts that agree prove the goal by themselves. Each fact is kept if
- * it agrees with the ones kept before it, from either end of the list. */
+ * it agrees with the ones kept before it. CHECK and the C17 replay list the
+ * same facts in different orders, so both ends of the list are a start. */
 static bool linear_agreed(NLIntegerLinear *l, const NLLinearFact *facts,
                           const NLLinearForm *goal)
 {
