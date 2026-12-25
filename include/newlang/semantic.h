@@ -81,6 +81,9 @@ typedef struct {
     size_t variant_count; /* registered closed sum, zero otherwise */
     size_t field_count;   /* aggregate member count; fixed Array elements too */
     size_t element_count; /* structural Array count; zero for other kinds */
+    /* The Array behind a span parameter, whose extent no body knows. Each of
+     * its two elements stands for any number of them. */
+    bool unknown_extent;
     size_t size, alignment; /* compiler/target facts, not aggregate ABI */
 } NLSemanticTypeView;
 
@@ -177,7 +180,8 @@ typedef struct {
         sum_owner; /* owned package, no occurrence identity */
     bool scalar_known;
     bool span_open;
-    uint8_t reserved[2];
+    bool span_formal; /* its length is unknown, whatever this call passed */
+    uint8_t reserved;
     uint32_t absent_variants; /* see payload_bounds */
     size_t scalar_value;
     NLScalarBounds scalar_bounds;

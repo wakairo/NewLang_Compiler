@@ -667,7 +667,7 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
         (kind != NL_TYPE_REF && kind != NL_TYPE_SPAN &&
          (exclusive || access != NL_ACCESS_READ)) ||
         (kind == NL_TYPE_SPAN &&
-         (exclusive || !nl_fixed_array_type(c, target)))) {
+         (exclusive || !nl_array_element_type(c, target)))) {
         return NL_CHECK_INTERNAL_ERROR;
     }
     /* Only direct ptr<H> participates before H completion. */
@@ -1569,6 +1569,15 @@ bool nl_ordinary_sum_payload_layout(const NLSemanticContext *c, NLTypeId type,
      * and obligations belong to the original semantic package. */
     if (type == nl_semantic_domain_type(c)) {
         *layout = (NLNominalLayout){.size = 1, .alignment = 1};
+        return true;
+    }
+    if (c->types[type - 1].view.kind == NL_TYPE_SPAN) {
+        struct span {
+            const void *data;
+            size_t length;
+        };
+        *layout = (NLNominalLayout){.size = sizeof(struct span),
+                                    .alignment = _Alignof(struct span)};
         return true;
     }
     return (nl_ordinary_copy_sum_type(c, type) ||

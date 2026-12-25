@@ -210,6 +210,8 @@ typedef struct Check {
     const bool *replayed_changes; /* places that CHECK found a loop to change */
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool lexical_octet_calls; /* call lookup in a selected discard unit */
+    bool span_position; /* the next type is that of an ordinary parameter */
+    bool span_option;   /* the next expression is an argument or scrutinee */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
     const Exchange *exchange;           /* borrowed while checking one swap */
     bool capture_copy_body; /* actual or unpublished local-Copy contents */
@@ -610,10 +612,17 @@ static bool predefined_result_application(Check *check, const NLSyntaxView *s)
 static NLTypeId scalar_option_application(Check *, const NLSyntaxView *);
 
 static NLTypeId check_type_application(Check *check, const NLSyntaxView *node,
-                                       bool completing)
+                                       bool completing, bool span_position)
 {
-    if (equal_name(check, node->data.aggregate.type_name, "Option"))
-        return scalar_option_application(check, node);
+    if (equal_name(check, node->data.aggregate.type_name, "Option")) {
+        const NLSyntaxView *const payload =
+            nl_syntax_node_view(node->data.aggregate.type_arguments);
+        check->span_position =
+            span_position && payload && payload->kind == NL_SYNTAX_TYPE_SPAN;
+        const NLTypeId option = scalar_option_application(check, node);
+        check->span_position = false;
+        return option;
+    }
     if (predefined_result_application(check, node))
         return result_application(check, node);
     return nominal_application(check, node, completing);
@@ -632,12 +641,35 @@ static NLTypeId core_grant_type(Check *check, NLSourceSpan span)
                : 0;
 }
 
+/* No element holds a sum or an address, so a write through a span ends no
+ * capability that another parameter can carry. */
+static bool span_parameter_element(const NLSemanticContext *c, NLTypeId type,
+                                   size_t depth)
+{
+    const NLTypeEntry *const t = &c->types[type - 1];
+    if (nl_integer_kind(t->view.kind) || t->view.kind == NL_TYPE_BOOL ||
+        t->view.kind == NL_TYPE_BYTE)
+        return true;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return false;
+    if (nl_fixed_array_type(c, type))
+        return span_parameter_element(c, t->view.target, depth + 1);
+    if (!nl_ordinary_copy_product_type(c, type))
+        return false;
+    for (size_t i = 0; i < t->view.field_count; ++i)
+        if (!span_parameter_element(c, t->field_types[i], depth + 1))
+            return false;
+    return true;
+}
+
 static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
 {
     const NLSyntaxView *const node = nl_syntax_node_view(syntax);
     if (!enter(check, node->span)) {
         return 0;
     }
+    const bool span_position = check->span_position;
+    check->span_position = false;
     NLTypeId result = 0;
     if (node->kind == NL_SYNTAX_ARRAY4_TYPE) {
         (void)host(check, nl_array4_registry(check->context, &result),
@@ -661,7 +693,7 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
                        &result),
                    node->span);
     } else if (node->kind == NL_SYNTAX_TYPE_APPLICATION) {
-        result = check_type_application(check, node, false);
+        result = check_type_application(check, node, false, span_position);
     } else if (node->kind == NL_SYNTAX_TYPE_NAME) {
         const NLIntegerType *integer =
             nl_integer_type_name(check->source, node->data.name);
@@ -782,6 +814,23 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
                 is_ref ? node->data.ref_type.access : NL_ACCESS_READ,
                 is_ref && node->data.ref_type.is_exclusive, node->span);
         }
+    } else if (node->kind == NL_SYNTAX_TYPE_SPAN) {
+        const NLTypeId target = check_type(check, node->data.ref_type.target);
+        if (!target) {
+            /* the element type already failed */
+        } else if (!span_position) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, node->span,
+                 "SPAN-TYPE-POSITION",
+                 "a span type is only the type of a function parameter");
+        } else if (!span_parameter_element(check->context, target, 0)) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, node->span,
+                 "SPAN-PARAMETER-ELEMENT",
+                 "a span parameter holds numbers, bool, byte, or products and "
+                 "fixed Arrays of them");
+        } else {
+            result = compound(check, NL_TYPE_SPAN, target,
+                              node->data.ref_type.access, false, node->span);
+        }
     } else {
         fail(check, NL_CHECK_INTERNAL_ERROR, node->span, "P3-INTERNAL",
              "expected type syntax");
@@ -858,7 +907,10 @@ static bool reference_fact_live(Check *check, NLValueId value,
              "pointer/ref does not refer to a current live incarnation");
         return false;
     }
-    if (p.type != type.target) {
+    if (type.kind == NL_TYPE_SPAN
+            ? !nl_fixed_array_type(c, p.type) ||
+                  c->types[p.type - 1].view.target != type.target
+            : p.type != type.target) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P3-REFERENT-TYPE",
              "referent type does not match pointer/ref target");
         return false;
@@ -1165,12 +1217,17 @@ static NLCheckedNodeId identifier(Check *check, const NLSyntaxView *syntax)
 static bool ref_compatible(NLSemanticTypeView actual,
                            NLSemanticTypeView expected)
 {
-    return actual.kind == NL_TYPE_REF && expected.kind == NL_TYPE_REF &&
-           actual.target == expected.target &&
+    return (actual.kind == NL_TYPE_REF || actual.kind == NL_TYPE_SPAN) &&
+           actual.kind == expected.kind && actual.target == expected.target &&
            actual.is_exclusive == expected.is_exclusive &&
            (actual.access == expected.access ||
             (!actual.is_exclusive && actual.access == NL_ACCESS_WRITE &&
              expected.access == NL_ACCESS_READ));
+}
+
+static bool span_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return c->types[type - 1].view.kind == NL_TYPE_SPAN;
 }
 
 static bool ordinary_product_ref(const NLSemanticContext *c, NLTypeId type)
@@ -1454,6 +1511,7 @@ static NLCheckedNodeId argument(Check *check, const NLSyntaxNode *syntax,
         if (id && !retain_integer_proof(check, id))
             return 0;
     } else {
+        check->span_option = true;
         id = expression_for_parameter(check, syntax, expected);
     }
     if (check->terminated)
@@ -4977,6 +5035,13 @@ static bool caller_formal(const Check *check, size_t index,
 static bool scoped_formal(const Check *check, size_t index,
                           NLSemanticValueView *formal)
 {
+    const NLSemanticContext *c = check->context;
+    NLSemanticBindingView binding;
+    if (nl_semantic_binding_view(c, check->function_binding_floor + index + 1,
+                                 &binding) &&
+        nl_span_option_type(c, binding.type))
+        return nl_semantic_value_view(
+            c, nl_span_option_payload(c->values[binding.value - 1]), formal);
     return caller_formal(check, index, formal) &&
            !formal->reference.occurrence_dependency;
 }
@@ -5013,14 +5078,40 @@ static bool aggregate_formal_loan(const Check *check, NLTypeId target,
         return false;
     const NLFunctionEntry *function = &c->functions[check->body_function - 1];
     for (size_t i = 0; i < function->count; ++i) {
-        const NLTypeId type = function->parameters[i];
+        NLTypeId type = function->parameters[i];
+        if (nl_span_option_type(c, type))
+            type = c->types[type - 1].option_target;
         const NLSemanticTypeView parameter = c->types[type - 1].view;
         NLSemanticValueView formal;
-        if (ordinary_aggregate_ref(c, type) && parameter.target == target &&
-            parameter.access == access && scoped_formal(check, i, &formal) &&
-            !formal.reference_count && formal.reference.place == ref.place &&
+        const bool whole =
+            ordinary_aggregate_ref(c, type) && parameter.target == target;
+        const bool part = span_type(c, type) &&
+                          nl_fixed_array_type(c, target) &&
+                          c->types[target - 1].view.target == parameter.target;
+        if ((whole || part) && parameter.access == access &&
+            scoped_formal(check, i, &formal) && !formal.reference_count &&
+            formal.reference.place == ref.place &&
             formal.reference.incarnation == ref.incarnation &&
             formal.reference.scope == ref.scope)
+            return true;
+    }
+    return false;
+}
+
+static int ref_order(NLReferenceFacts, NLReferenceFacts);
+
+/* The caller lent this very element. */
+static bool element_formal(const Check *check, NLReferenceFacts ref)
+{
+    const NLSemanticContext *c = check->context;
+    if (!check->body_function || check->body_function > c->function_count)
+        return false;
+    const NLFunctionEntry *function = &c->functions[check->body_function - 1];
+    for (size_t i = 0; i < function->count; ++i) {
+        NLSemanticValueView formal;
+        if (c->types[function->parameters[i] - 1].view.kind == NL_TYPE_REF &&
+            scoped_formal(check, i, &formal) && !formal.reference_count &&
+            ref_order(formal.reference, ref) == 0)
             return true;
     }
     return false;
@@ -5144,7 +5235,8 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
         root.place = array_root;
         root.incarnation = place.parent_incarnation;
         if (!aggregate_formal_loan(check, c->places[array_root - 1].type,
-                                   type.access, root))
+                                   type.access, root) &&
+            !element_formal(check, reference))
             array_root = 0;
     }
     NLDomainId link_domain = 0;
@@ -6230,13 +6322,17 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     const NLSemanticTypeView type = c->types[base.type - 1].view;
     const bool full = kind == NL_CHECKED_ARRAY_SPAN;
     const NLIntegerType *const usize = nl_integer_kind(NL_TYPE_USIZE);
+    const bool capability =
+        type.kind == (full ? NL_TYPE_REF : NL_TYPE_SPAN) && !type.is_exclusive;
+    const NLTypeId backing = capability && base.reference.place
+                                 ? c->places[base.reference.place - 1].type
+                                 : 0;
     const bool formal =
-        (!check->in_source_loan || check->definition) &&
-        aggregate_formal_loan(check, type.target, type.access, base.reference);
-    if ((!check->in_source_loan && !formal) || type.is_exclusive ||
-        type.kind != (full ? NL_TYPE_REF : NL_TYPE_SPAN) ||
-        !nl_fixed_array_type(c, type.target) || !base.reference.scope ||
-        base.reference.occurrence_dependency) {
+        backing && (!check->in_source_loan || check->definition) &&
+        aggregate_formal_loan(check, backing, type.access, base.reference);
+    if (!backing || (!check->in_source_loan && !formal) ||
+        !nl_fixed_array_type(c, full ? type.target : backing) ||
+        !base.reference.scope || base.reference.occurrence_dependency) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
              "SPAN-LOAN-REQUIRED",
              "span requires a current lexical Array loan");
@@ -6253,7 +6349,9 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     const NLSemanticTypeView array = c->types[root.type - 1].view;
     const size_t length = full ? array.element_count : base.span_length;
     const size_t start = full ? 0 : base.span_start;
-    if (start > array.element_count || length > array.element_count - start ||
+    const bool unknown = array.unknown_extent;
+    if ((!unknown && (start > array.element_count ||
+                      length > array.element_count - start)) ||
         root.fixed_field_count != array.element_count)
         return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0] : 0;
 
@@ -6262,14 +6360,15 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     result.span_length = length;
     result.span_open = !full && base.span_open;
     if (full) {
-        result.type = compound(check, NL_TYPE_SPAN, root.type, type.access,
+        result.type = compound(check, NL_TYPE_SPAN, array.target, type.access,
                                false, s->span);
     } else if (kind == NL_CHECKED_SPAN_LENGTH) {
         result = (NLSemanticValueView){
             .type = nl_semantic_core_type(c, NL_TYPE_USIZE),
             .scalar_known = !base.span_open,
             .scalar_value = base.span_open ? 0 : length,
-            .scalar_bounds = {.present = base.span_open, .upper = length}};
+            .scalar_bounds = {.present = base.span_open,
+                              .upper = base.span_formal ? SIZE_MAX : length}};
     } else if (kind == NL_CHECKED_SUBSPAN) {
         bool fits;
         if (!array_subscript(check, args[1]) ||
@@ -6286,6 +6385,8 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                  "subspan needs proved start and extent");
             return 0;
         }
+        if (unknown)
+            result.span_start = 0;
     } else {
         NLIntegerRange index = nl_integer_type_range(usize);
         if (check->loop && check->loop->lower.minimum) {
@@ -6311,6 +6412,9 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                  "element needs an index below the span length");
             return 0;
         }
+        /* No position tells the elements of an unknown Array apart. */
+        if (unknown)
+            index = (NLIntegerRange){0, array.element_count - 1};
         const size_t alternatives = (size_t)(index.upper - index.lower + 1);
         result = (NLSemanticValueView){
             .type = compound(check, NL_TYPE_REF, array.target, type.access,
@@ -6878,6 +6982,8 @@ static NLCheckedNodeId evaluated_expression(Check *check,
                 return 0;
             }
     }
+    const bool span_option = check->span_option;
+    check->span_option = false;
     if (node->kind == NL_SYNTAX_EXPR_NAME) {
         result = equal_name(check, node->data.name, "unit")
                      ? add(check, (NLCheckedNodeView){.kind = NL_CHECKED_UNIT,
@@ -6970,6 +7076,12 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
              "ASSERT-CONDITION-PROFILE",
              "assert can only read a lexical Copy value or fixed Copy field");
+        result = 0;
+    }
+    if (result && !span_option &&
+        nl_span_option_type(check->context, view(check, result)->type)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, node->span, "SPAN-OPTION-POSITION",
+             "an Option of a span is only an argument or a match scrutinee");
         result = 0;
     }
     --check->depth;
@@ -8686,6 +8798,92 @@ static bool owner_function_result(Check *body, const NLSemanticContext *before,
     return false;
 }
 
+/* A parameter names some part of some Array. All spans of one element type
+ * share that Array here, because two actual spans can overlap. Its place comes
+ * after the first ones. */
+static bool unknown_span(Check *check, size_t first, NLSemanticValueView *span,
+                         NLSourceSpan at)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticTypeView type = c->types[span->type - 1].view;
+    NLTypeId array;
+    NLScopeId scope;
+    if (!host(check, nl_unknown_array_registry(c, type.target, &array), at) ||
+        !host(check, nl_sem_new_scope(c, 0, true, &scope), at))
+        return false;
+    NLPlaceId place = 0;
+    for (size_t i = first; !place && i < c->place_count; ++i)
+        if (c->places[i].type == array && c->places[i].independent_root)
+            place = i + 1;
+    if (!place) {
+        const NLValueId package = unknown_product_member(check, array, at, 0);
+        if (!package ||
+            !host(check, nl_sem_new_place(c, array, 0, true, package, &place),
+                  at))
+            return false;
+        c->places[place - 1].implicit_local = true;
+    }
+    span->reference =
+        (NLReferenceFacts){.place = place,
+                           .incarnation = c->places[place - 1].incarnation,
+                           .scope = scope,
+                           .provenance = NL_PROVENANCE_VALID,
+                           .readable = true,
+                           .writable = type.access == NL_ACCESS_WRITE};
+    span->span_length = SIZE_MAX;
+    span->span_open = true;
+    span->span_formal = true;
+    return true;
+}
+
+/* The parameter keeps the actual case, but its span is as unknown as a direct
+ * parameter. For None, some span that nobody passed fills the other arm. */
+static NLValueId formal_span_option(Check *check, size_t first,
+                                    NLValueId actual, NLSourceSpan at)
+{
+    NLSemanticContext *const c = check->context;
+    NLSemanticValueView option = c->values[actual - 1];
+    const NLValueId given = nl_span_option_payload(option);
+    NLSemanticValueView span = {.type =
+                                    c->types[option.type - 1].option_target};
+    if (given) {
+        span = c->values[given - 1];
+        span.owner_place = 0;
+        span.sum_owner = 0;
+        nl_formal_span(c, &span);
+    } else if (!unknown_span(check, first, &span, at)) {
+        return 0;
+    }
+    span.carrier = option.variant == 2 ? NL_CARRIER_SUM : NL_CARRIER_ENDED;
+    const NLValueId part = new_value(check, span, at);
+    if (!part)
+        return 0;
+    if (option.variant == 2)
+        option.sum_payload = part;
+    else
+        option.payload_bounds[1] = part;
+    const NLValueId value = new_value(check, option, at);
+    if (value && option.variant == 2)
+        c->values[part - 1].sum_owner = value;
+    return value;
+}
+
+/* Nothing can hold the span that filled the arm of an absent one. */
+static void end_unknown_span(NLSemanticContext *c, NLValueId option)
+{
+    const NLValueId span = nl_span_option_payload(c->values[option - 1]);
+    const NLScopeId scope = c->values[span - 1].reference.scope;
+    const NLPlaceId place = c->values[span - 1].reference.place;
+    c->scopes[scope - 1].active = false;
+    for (NLValueId i = 1; i <= c->value_count; ++i)
+        if (c->values[i - 1].reference.scope == scope)
+            nl_sem_end_value(c, i);
+    nl_sem_end_value(c, c->places[place - 1].current_value);
+    for (NLPlaceId i = 1; i <= c->place_count; ++i)
+        if (nl_fixed_contains(c, place, i))
+            c->places[i - 1].live = false;
+}
+
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -8702,6 +8900,17 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     }
     ++*caller->body_budget;
     NLSemanticContext *c = caller->context;
+    NLValueId options[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    const size_t first_place = c->place_count;
+    for (size_t i = 0; i < function->count; ++i) {
+        const NLCheckedNodeView *const actual = view(caller, arguments[i]);
+        if (nl_span_option_type(c, function->parameters[i])) {
+            options[i] = formal_span_option(
+                caller, first_place, actual->results[0].value, actual->span);
+            if (!options[i])
+                return false;
+        }
+    }
     const size_t binding_floor = c->binding_count, scope_floor = c->scope_count,
                  place_floor = c->place_count;
     const NLSourceSpan call_span = view(caller, call_id)->span;
@@ -8709,7 +8918,17 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     for (size_t i = 0; i < function->count; ++i)
         structured |= copy_call_aggregate_type(c, function->parameters[i]);
     for (size_t i = 0; i < function->count; ++i) {
-        const NLTypeId expected = function->parameters[i];
+        NLTypeId expected = function->parameters[i];
+        NLValueId option = 0;
+        if (nl_span_option_type(c, expected)) {
+            const NLValueId given = one_result(caller, arguments[i]);
+            if (!given)
+                return false;
+            if (c->values[given - 1].variant != 2)
+                continue;
+            option = c->values[given - 1].sum_payload;
+            expected = c->types[expected - 1].option_target;
+        }
         if (ordinary_domain_read_ref(c, expected)) {
             const NLCheckedNodeView *actual = view(caller, arguments[i]);
             const NLValueId value = one_result(caller, arguments[i]);
@@ -8718,12 +8937,13 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                 return false;
             continue;
         }
-        const bool lexical = ordinary_aggregate_ref(c, expected) &&
-                             !ordinary_product_ref(c, expected);
+        const bool lexical =
+            span_type(c, expected) || (ordinary_aggregate_ref(c, expected) &&
+                                       !ordinary_product_ref(c, expected));
         if (!lexical && !(structured && ordinary_scalar_ref(c, expected)))
             continue;
         const NLCheckedNodeView *actual = view(caller, arguments[i]);
-        const NLValueId id = actual->results[0].value;
+        const NLValueId id = option ? option : actual->results[0].value;
         if (!concrete_ref(caller, id, actual->span) ||
             !reference_live(caller, id, actual->span))
             return false;
@@ -8738,10 +8958,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                 !ref.occurrence_dependency &&
                 (place.implicit_local ||
                  (caller->definition &&
-                  aggregate_formal_loan(caller, type.target, type.access,
-                                        ref))))
+                  aggregate_formal_loan(caller, place.type, type.access, ref))))
                 continue;
-            if (nl_fixed_array_type(c, type.target) && ref.scope &&
+            if (nl_fixed_array_type(c, place.type) && ref.scope &&
                 !ref.occurrence_dependency &&
                 allocated_copy_root(caller, place))
                 continue;
@@ -8924,13 +9143,23 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         bool scoped_read_adaptation = false;
         /* Contextual ordinary write->read compatibility produces a fresh
          * parameter capability, retaining all facts and the caller package. */
-        if (c->values[value - 1].type != function->parameters[i]) {
+        if (c->values[value - 1].type != function->parameters[i] ||
+            (span_type(c, function->parameters[i]) &&
+             (!c->values[value - 1].span_formal ||
+              !c->values[value - 1].span_length))) {
             NLSemanticValueView weakened = c->values[value - 1];
-            scoped_read_adaptation = argument.contextually_weakened;
+            if (span_type(c, function->parameters[i]))
+                nl_formal_span(c, &weakened);
+            scoped_read_adaptation = argument.contextually_weakened ||
+                                     span_type(c, function->parameters[i]);
             weakened.type = function->parameters[i];
             value = new_value(&body, weakened, (NLSourceSpan){0});
             if (value == 0)
                 goto failure;
+        }
+        if (options[i]) {
+            value = options[i];
+            scoped_read_adaptation = true;
         }
         NLSymbolId symbol;
         if (!host(&body,
@@ -8956,7 +9185,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                 retain_entry_world(caller, &result_world);
         }
         if (!body.definition &&
-            (ordinary_aggregate_ref(c, function->parameters[i]) ||
+            (span_type(c, function->parameters[i]) ||
+             ordinary_aggregate_ref(c, function->parameters[i]) ||
              (ordinary_scalar_ref(c, function->parameters[i]) &&
               (structured || scoped_read_adaptation))))
             retain_entry_world(caller, &result_world);
@@ -9029,6 +9259,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         (owner_selector &&
          !owner_function_result(&body, owner_before, call_span)))
         goto failure;
+    for (size_t i = 0; i < function->count; ++i)
+        if (options[i] && c->values[options[i] - 1].variant == 1)
+            end_unknown_span(c, options[i]);
     nl_semantic_destroy(owner_before);
     owner_before = NULL;
     if (relay) {
@@ -9427,6 +9660,7 @@ static NLCheckedNodeId sum_constructor(Check *check, const NLSyntaxView *s)
     const NLSyntaxView *qualifier =
         nl_syntax_node_view(s->data.constructor.type);
     if (qualifier) {
+        check->span_position = true;
         type = check_type(check, s->data.constructor.type);
         if (type == 0)
             return 0;
@@ -10192,6 +10426,12 @@ static NLValueId alternative_payload(Check *check, NLValueId sum,
         c->values[sum - 1].variant
             ? 0
             : c->values[sum - 1].payload_bounds[variant - 1];
+    if (c->types[type - 1].view.kind == NL_TYPE_SPAN) {
+        NLSemanticValueView part =
+            c->values[c->values[sum - 1].payload_bounds[variant - 1] - 1];
+        part.carrier = NL_CARRIER_LOOSE;
+        return new_value(check, part, span);
+    }
     if (bounds && nl_link_pointer_type(c, type)) {
         const NLSemanticValueView proof = c->values[bounds - 1];
         if (proof.carrier != NL_CARRIER_ENDED ||
@@ -14950,7 +15190,8 @@ static bool node_unit_value_same(NLSemanticValueView a, NLSemanticValueView b)
         a.domain != b.domain || ref_order(a.reference, b.reference) != 0 ||
         a.reference_count != b.reference_count ||
         a.span_start != b.span_start || a.span_length != b.span_length ||
-        a.span_open != b.span_open || a.slot_place != b.slot_place ||
+        a.span_open != b.span_open || a.span_formal != b.span_formal ||
+        a.slot_place != b.slot_place ||
         a.allocation_region != b.allocation_region ||
         a.occupancy.region != b.occupancy.region ||
         a.occupancy.start != b.occupancy.start ||
@@ -16823,6 +17064,7 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                                      check->context),
               syntax->span))
         return 0;
+    check->span_option = true;
     NLCheckedNodeId init = expression(check, syntax->data.match.scrutinee);
     if (init == 0 || check->terminated)
         return init;
@@ -19116,9 +19358,10 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
           (!write && nl_ordinary_sum_type(c, root.type)))) ||
         (check->allocated_slice && custody_type(c, root.type)) ||
         (!write && nl_recursive_local_type(c, root.type)) || array_loan;
-    if (!stability_root.implicit_local || !visible || !root.live ||
-        root.governing_domain != 0 || !stability_root.independent_root ||
-        root.parent_sum != 0 || root.placement.region != 0 || !supported_type) {
+    if (nl_span_option_type(c, root.type) || !stability_root.implicit_local ||
+        !visible || !root.live || root.governing_domain != 0 ||
+        !stability_root.independent_root || root.parent_sum != 0 ||
+        root.placement.region != 0 || !supported_type) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
              "LOCAL-LOAN-PROFILE",
              "requires a supported current lexical root or fixed field");
@@ -20648,7 +20891,8 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
         nl_ordinary_copy_sum_type(c, type) || ordinary_resource_owner(c, type))
         return true;
     if (ordinary_root_pointer(c, type) ||
-        (parameter && ordinary_domain_read_ref(c, type)))
+        (parameter &&
+         (ordinary_domain_read_ref(c, type) || span_type(c, type))))
         return true;
     const NLSemanticTypeView t = c->types[type - 1].view;
     if (t.kind == NL_TYPE_SUM) {
@@ -20684,7 +20928,7 @@ static bool body_signature(const NLSemanticContext *c,
         by_value &=
             aggregate || nl_ordinary_copy_member_type(c, type) ||
             ordinary_aggregate_ref(c, type) || ordinary_scalar_ref(c, type) ||
-            ordinary_domain_read_ref(c, type) ||
+            ordinary_domain_read_ref(c, type) || span_type(c, type) ||
             ordinary_resource_owner(c, type) || ordinary_root_pointer(c, type);
     }
     return !structured || by_value;
@@ -20924,6 +21168,17 @@ static bool check_definition_path(Check *registration, size_t function_id,
                 scope, NL_PROVENANCE_VALID,
                 true,  t.kind == NL_TYPE_PTR || t.access == NL_ACCESS_WRITE,
                 0,     0};
+        }
+        if (t.kind == NL_TYPE_SPAN &&
+            !unknown_span(&definition, 0, &value, span))
+            goto failure;
+        if (nl_span_option_type(c, type)) {
+            const NLValueId unknown = new_value(&definition, value, span);
+            values[i] =
+                unknown ? formal_span_option(&definition, 0, unknown, span) : 0;
+            if (!values[i])
+                goto failure;
+            continue;
         }
         if (t.kind == NL_TYPE_SUM && !nl_ordinary_copy_sum_type(c, type)) {
             value.variant = 1;
@@ -21692,7 +21947,7 @@ static bool complete_nominal_applications(Check *check,
              v->kind == NL_SYNTAX_AGGREGATE_BINDING) &&
             v->data.aggregate.type_arguments &&
             !(v->kind == NL_SYNTAX_TYPE_APPLICATION
-                  ? check_type_application(check, v, true)
+                  ? check_type_application(check, v, true, true)
                   : nominal_application(check, v, true)))
             return false;
     }
@@ -22107,6 +22362,7 @@ register_function_unit(NLSemanticContext *context,
                     goto failure;
                 }
             }
+            check.span_position = true;
             const NLTypeId type = check_type(&check, p->data.parameter.type);
             if (type == 0)
                 goto failure;

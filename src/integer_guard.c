@@ -1618,13 +1618,17 @@ static bool same_reference_copy(NLSemanticValueView a, NLSemanticValueView b)
 }
 
 /* A projection can be bound and copied. Cross only the original prefix of a
- * fork and authenticate each Copy before using the issuing operation. */
-static const NLCheckedNodeView *
-span_reference_source(const NLCheckedFragment **owner,
-                      const NLSemanticContext *world, NLCheckedNodeId before,
-                      NLValueId value, NLSemanticValueView input)
+ * fork and authenticate each Copy before using the issuing operation. What no
+ * operation of the function issued is the package of a parameter. */
+static const NLCheckedNodeView *span_original(const NLCheckedFragment **owner,
+                                              const NLSemanticContext *world,
+                                              NLCheckedNodeId before,
+                                              NLValueId *original,
+                                              NLSemanticValueView input)
 {
     const NLCheckedFragment *f = *owner;
+    NLValueId value = *original;
+    *original = 0;
     for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
         const NLCheckedFragment *parent = range_parent(f);
         if (parent && value <= f->branch_value_prefix) {
@@ -1658,13 +1662,24 @@ span_reference_source(const NLCheckedFragment **owner,
             before = (NLCheckedNodeId)(copy - f->nodes) + 1;
             continue;
         }
-        if (source) {
-            *owner = f;
-            return source;
-        }
-        return NULL;
+        *owner = f;
+        *original = value;
+        return source;
     }
     return NULL;
+}
+
+static const NLCheckedNodeView *
+span_reference_source(const NLCheckedFragment **owner,
+                      const NLSemanticContext *world, NLCheckedNodeId before,
+                      NLValueId value, NLSemanticValueView input)
+{
+    const NLCheckedFragment *f = *owner;
+    const NLCheckedNodeView *const source =
+        span_original(&f, world, before, &value, input);
+    if (source)
+        *owner = f;
+    return source;
 }
 
 /* A completed inquiry can have no fact. Failure means range workspace OOM. */
@@ -1720,10 +1735,10 @@ static bool span_length_fact(const NLCheckedFragment *f,
     /* A different span can give a numerical bound only if its own checked
      * source fixes that length without a particular caller's scalar values.
      * The target span and its placement remain separate obligations. */
-    NLSemanticTypeView span_type, array_type;
-    if (!nl_semantic_type_view(world, input.type, &span_type) ||
-        span_type.kind != NL_TYPE_SPAN ||
-        !nl_semantic_type_view(world, span_type.target, &array_type) ||
+    NLSemanticPlaceView root;
+    NLSemanticTypeView array_type;
+    if (!nl_semantic_place_view(world, input.reference.place, &root) ||
+        !nl_semantic_type_view(world, root.type, &array_type) ||
         array_type.kind != NL_TYPE_ARRAY ||
         input.span_start > array_type.element_count ||
         input.span_length > array_type.element_count - input.span_start)
@@ -1847,12 +1862,13 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
         span.type != base->type || span.reference_count || !span.span_length)
         return true;
     const NLCheckedFragment *span_owner = owner;
-    const NLCheckedNodeView *source =
-        span_reference_source(&span_owner, world, element->first_argument + 1,
-                              base->results[0].value, span);
+    NLValueId original = base->results[0].value;
+    const NLCheckedNodeView *source = span_original(
+        &span_owner, world, element->first_argument + 1, &original, span);
     const NLCheckedNodeView *loan =
         span_loan(owner, element->span, span.reference);
-    if (!source || source->kind == NL_CHECKED_SPAN_ELEMENT ||
+    if ((source ? source->kind == NL_CHECKED_SPAN_ELEMENT
+                : !original || !span.span_open) ||
         (loan ? loan->loan.access != NL_ACCESS_WRITE || loan->loan.from_ptr ||
                     loan->field.present
               : !inductive_loop))
@@ -2451,7 +2467,9 @@ static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
     return true;
 }
 
-/* The length of an open span is the evaluated extent of its own subspan. */
+/* The length of an open span is the evaluated extent of its own subspan. The
+ * length of a parameter, or of what a match takes out of one, is one unknown
+ * integer, the same for every Copy. */
 static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
                           const NLSemanticContext *world, NLCheckedNodeId id,
                           size_t depth, NLLinearForm *out)
@@ -2465,8 +2483,19 @@ static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
     *out = (NLLinearForm){.constant = span.span_length};
     if (!span.span_open)
         return true;
+    NLValueId original = node->results[0].value;
     const NLCheckedNodeView *const source =
-        span_reference_source(&f, world, id + 1, node->results[0].value, span);
+        span_original(&f, world, id + 1, &original, span);
+    if (!source && original && range_parent(f) == f->result_match_parent) {
+        const size_t atom = linear_atom(
+            l, (LinearAtom){.owner = f,
+                            .world = world,
+                            .value = original,
+                            .maximum = span.span_formal ? SIZE_MAX
+                                                        : span.span_length});
+        *out = (NLLinearForm){.count = 1, .terms = {{atom, 1}}};
+        return atom != SIZE_MAX;
+    }
     const NLCheckedNodeView *const base =
         source && source->kind == NL_CHECKED_SUBSPAN
             ? nl_checked_node_view(f, source->first_argument)
@@ -2825,6 +2854,11 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
     free(l.atoms);
     if (l.failed)
         return false;
+    if (exact_start && span->span_formal &&
+        first.constant >= span->span_length) {
+        /* This call has no such element. Each one can stand for it. */
+        return true;
+    }
     if (exact_start && first.constant > span->span_length) {
         *fits = false;
         return true;

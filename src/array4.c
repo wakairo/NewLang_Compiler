@@ -26,6 +26,12 @@ static bool array_element_layout(const NLSemanticContext *c, NLTypeId element,
            nl_nominal_layout(c, &element, 1, layout);
 }
 
+bool nl_array_element_type(const NLSemanticContext *c, NLTypeId element)
+{
+    NLNominalLayout layout;
+    return array_element_layout(c, element, &layout);
+}
+
 bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!type || type > c->type_count)
@@ -49,8 +55,8 @@ bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
     return true;
 }
 
-NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
-                                      size_t extent, NLTypeId *out)
+static NLCheckStatus array_registry(NLSemanticContext *c, NLTypeId target,
+                                    size_t extent, bool unknown, NLTypeId *out)
 {
     NLNominalLayout layout;
     if (!array_element_layout(c, target, &layout))
@@ -62,7 +68,8 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
     for (size_t i = 0; i < c->type_count; ++i)
         if (c->types[i].view.kind == NL_TYPE_ARRAY &&
             c->types[i].view.target == target &&
-            c->types[i].view.element_count == extent) {
+            c->types[i].view.element_count == extent &&
+            c->types[i].view.unknown_extent == unknown) {
             if (!nl_fixed_array_type(c, i + 1))
                 return NL_CHECK_INTERNAL_ERROR;
             *out = i + 1;
@@ -78,7 +85,8 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
                               .size = extent ? layout.size * extent : 1,
                               .alignment = extent ? layout.alignment : 1,
                               .field_count = extent,
-                              .element_count = extent}};
+                              .element_count = extent,
+                              .unknown_extent = unknown}};
     NLTypeId *const members = nl_list_draft_ids(c, extent);
     if (!members)
         return NL_CHECK_OUT_OF_MEMORY;
@@ -96,6 +104,60 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
     c->types[c->type_count++] = t;
     *out = c->type_count;
     return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
+                                      size_t extent, NLTypeId *out)
+{
+    return array_registry(c, target, extent, false, out);
+}
+
+NLCheckStatus nl_unknown_array_registry(NLSemanticContext *c, NLTypeId target,
+                                        NLTypeId *out)
+{
+    return array_registry(c, target, 2, true, out);
+}
+
+/* An empty part of an Array selects no element at all. The whole Array then
+ * stands for what the body could reach behind its own length check. */
+void nl_formal_span(const NLSemanticContext *c, NLSemanticValueView *span)
+{
+    if (!span->span_length) {
+        const NLTypeId array = c->places[span->reference.place - 1].type;
+        span->span_start = 0;
+        span->span_length = c->types[array - 1].view.element_count;
+    }
+    span->span_open = true;
+    span->span_formal = true;
+}
+
+/* One part of one current Array, under the scope of its loan. */
+bool nl_span_package(const NLSemanticContext *c, NLSemanticValueView span)
+{
+    const NLReferenceFacts ref = span.reference;
+    return span.type && span.type <= c->type_count &&
+           c->types[span.type - 1].view.kind == NL_TYPE_SPAN &&
+           !span.reference_count && ref.place && ref.place <= c->place_count &&
+           nl_fixed_array_type(c, c->places[ref.place - 1].type) &&
+           c->types[c->places[ref.place - 1].type - 1].view.target ==
+               c->types[span.type - 1].view.target &&
+           ref.scope && ref.incarnation && ref.readable &&
+           ref.provenance == NL_PROVENANCE_VALID && !span.sum_payload &&
+           !span.field_count && !span.scalar_known && !span.domain;
+}
+
+bool nl_span_option_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!nl_ordinary_sum_type(c, type))
+        return false;
+    const NLTypeId payload = c->types[type - 1].option_target;
+    return payload && c->types[payload - 1].view.kind == NL_TYPE_SPAN;
+}
+
+/* What the arm of Some receives, also when this world has None. */
+NLValueId nl_span_option_payload(NLSemanticValueView option)
+{
+    return option.variant == 2 ? option.sum_payload : option.payload_bounds[1];
 }
 
 NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)

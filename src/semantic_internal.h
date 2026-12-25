@@ -195,7 +195,15 @@ NLCheckStatus nl_array4_registry(NLSemanticContext *, NLTypeId *);
 bool nl_array4_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_fixed_array_registry(NLSemanticContext *, NLTypeId, size_t,
                                       NLTypeId *);
+NLCheckStatus nl_unknown_array_registry(NLSemanticContext *, NLTypeId,
+                                        NLTypeId *);
 bool nl_fixed_array_type(const NLSemanticContext *, NLTypeId);
+bool nl_array_element_type(const NLSemanticContext *, NLTypeId);
+/* The span that a callee receives. Its body learns no extent from a call. */
+void nl_formal_span(const NLSemanticContext *, NLSemanticValueView *);
+bool nl_span_package(const NLSemanticContext *, NLSemanticValueView);
+bool nl_span_option_type(const NLSemanticContext *, NLTypeId);
+NLValueId nl_span_option_payload(NLSemanticValueView);
 
 NLCheckStatus nl_array4_capture(NLCheckedFragment *, NLCheckedNodeId,
                                 const NLSemanticContext *);

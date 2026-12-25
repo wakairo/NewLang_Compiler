@@ -53,7 +53,9 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
     const bool sum = nl_ordinary_sum_type(c, type);
     const bool pointer = nl_link_pointer_type(c, type);
     const bool domain = type == nl_semantic_domain_type(c);
-    if (!sum && !pointer && !domain && !nl_ordinary_copy_member_type(c, type))
+    const bool span = c->types[type - 1].view.kind == NL_TYPE_SPAN;
+    if (!sum && !pointer && !domain && !span &&
+        !nl_ordinary_copy_member_type(c, type))
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
     if (value.sum_owner) {
@@ -78,6 +80,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
     }
     if (pointer)
         return nl_link_pointer_package(c, type, value);
+    if (span)
+        return nl_span_package(c, value);
     NLSemanticValueView expected = {
         .type = type,
         .carrier = value.carrier,
