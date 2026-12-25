@@ -211,6 +211,22 @@ def artifacts(compiler, host, work):
     succeed(pair / "both")
 
 
+def unreached_types(compiler, host, work):
+    """A type that only an unreached function has still needs its definition."""
+    drop = "match x { None => { unit }, Some(h) => { release_heap(h); unit }, }"
+    for name, declared, used, result in (
+        ("sum", f"fn drop(x: Option<HeapArray<u8>>) -> unit {{ {drop} }}",
+         "x: Option<u16>", "match x { None => { u8(0) }, Some(v) => { u8(1) }, }"),
+        ("product", "struct H { h: HeapArray<u8> }\n"
+         "fn drop(x: H) -> unit { let H { h } = x; release_heap(h) }\n"
+         "struct P { a: u8 }\nfn make() -> P { P { a: u8(1) } }", "", "let p = make(); p@a"),
+    ):
+        source = work / f"unreached_{name}.nl"
+        source.write_text(f"{declared}\nexport(c) fn f({used}) -> u8 {{ {result} }}\n")
+        succeed(compiler, "--emit-c-library", work / name, source)
+        succeed(host, "-std=c17", *WARNINGS, "-c", work / f"{name}.c", "-o", work / f"{name}.o")
+
+
 def main(compiler, host, sanitizer):
     if sanitizer == "address":
         os.environ["ASAN_OPTIONS"] = "handle_abort=0:detect_leaks=1"
@@ -221,6 +237,7 @@ def main(compiler, host, sanitizer):
         assert checked[0].split("*/", 1)[1] == assumed[0].split("*/", 1)[1]
         declarations(compiler, work)
         artifacts(compiler, host, work)
+        unreached_types(compiler, host, work)
 
 
 if __name__ == "__main__":

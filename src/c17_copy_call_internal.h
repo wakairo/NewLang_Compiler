@@ -5132,6 +5132,16 @@ typedef enum {
     COPY_CALL_READY
 } CopyCallAdmission;
 
+/* A carrier that holds a heap array names its definition, even when no
+ * emitted function allocates or releases one. */
+static void copy_call_hold(CopyCallPlan *plan, const NLSemanticContext *c,
+                           NLTypeId member)
+{
+    const bool heap = nl_heap_array_type(c, member);
+    plan->uses_heap |= heap;
+    plan->uses_usize |= heap || member == plan->usize;
+}
+
 /* Nominal IDs precede payload resolution. Emit complete payload definitions
  * before their parents, irrespective of source order. */
 static bool copy_call_collect_sum(CopyCallPlan *plan,
@@ -5152,7 +5162,8 @@ static bool copy_call_collect_sum(CopyCallPlan *plan,
     state[type - 1] = 1;
     for (size_t v = 0; v < sum->view.variant_count; ++v) {
         const NLTypeId payload = sum->variant_types[v];
-        plan->uses_usize |= payload && payload == plan->usize;
+        if (payload)
+            copy_call_hold(plan, c, payload);
         plan->uses_product |= nl_ordinary_copy_product_type(c, payload);
         if (nl_ordinary_copy_sum_type(c, payload) &&
             !copy_call_collect_sum(plan, c, payload, state, depth + 1))
@@ -5258,7 +5269,7 @@ static CopyCallAdmission copy_call_complete(CopyCallPlan *plan,
             return COPY_CALL_UNSUPPORTED;
         const NLTypeEntry *t = &c->types[i - 1];
         for (size_t j = 0; j < t->view.field_count; ++j) {
-            plan->uses_usize |= t->field_types[j] == plan->usize;
+            copy_call_hold(plan, c, t->field_types[j]);
             plan->uses_bool_layout |= t->field_types[j] == plan->boolean;
         }
     }
