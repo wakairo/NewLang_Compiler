@@ -55,9 +55,11 @@ static NLCheckStatus export_call_check(ExportCall *call, NLSemanticContext *c,
         fprintf(stream, "%s%s", i ? ", " : "", names[i]);
     }
     fputc(')', stream);
+    const bool written = !ferror(stream);
+    const bool closed = fclose(stream) == 0;
     NLCheckStatus status = NL_CHECK_OUT_OF_MEMORY;
     NLParseDiagnostic unread = {0};
-    if (!ferror(stream) & !fclose(stream) &&
+    if (written && closed &&
         nl_source_create(text, length, "<c-entry>", &call->source) ==
             NL_SOURCE_OK &&
         nl_parser_create(call->source, &call->parser) == NL_PARSE_OK &&

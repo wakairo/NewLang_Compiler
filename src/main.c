@@ -7472,8 +7472,9 @@ static int emit_c_library(const char *output, const char *source,
                                        slash ? slash + 1 : output};
         result = compile_v0_to_with_contracts(source, false, NULL, NULL,
                                               &library, assume_contracts);
-        const bool closed = staged_close(&staged[0]) & staged_close(&staged[1]);
-        ok = closed || result != 0;
+        const bool code = staged_close(&staged[0]);
+        const bool header = staged_close(&staged[1]);
+        ok = (code && header) || result != 0;
         for (size_t i = 0; ok && result == 0 && i < 2; ++i)
             ok = staged_publish(&staged[i], source);
     }
