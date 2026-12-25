@@ -1681,6 +1681,14 @@ static NLValueId storage_operand(Check *check, NLCheckedNodeId id,
     return one_result(check, id);
 }
 
+/* True for the expression that stands for the calls from C. Nothing follows its
+ * call, so nothing may change the world that the call has sealed. */
+static bool called_from_c(const Check *check)
+{
+    return check->context->external_arguments &&
+           check->artifact == check->origin_root;
+}
+
 static void end_temporary(Check *check, NLValueId value)
 {
     nl_sem_end_value(check->context, value);
@@ -4367,11 +4375,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
     /* Finish each call-local child only at the call's return, after all later
      * argument evaluation and the primitive. No child-derived result escapes
      * the supported user-call contract. Forwarded package results stay alive.
-     * Nothing follows a call from C, whose retained world is already sealed.
      */
-    const bool from_c =
-        c->external_arguments && check->artifact == check->origin_root;
-    for (size_t i = 0; i < function.count && !from_c; ++i) {
+    for (size_t i = 0; i < function.count && !called_from_c(check); ++i) {
         const NLCheckedNodeView *argument_view = view(check, arguments[i]);
         if (argument_view->reborrow_scope != 0) {
             c->scopes[argument_view->reborrow_scope - 1].active = false;
@@ -6877,7 +6882,8 @@ static bool retain_integer_proof(Check *check, NLCheckedNodeId id)
 {
     const NLCheckedNodeView *node = view(check, id);
     NLSemanticContext *c = check->context;
-    if (node->terminates || node->result_count != 1)
+    if (node->terminates || node->result_count != 1 ||
+        (node->kind == NL_CHECKED_REGISTERED_CALL && called_from_c(check)))
         return true;
     const NLIntegerType *type = checked_integer(c, node->type);
     const NLValueId value = node->results[0].value;
@@ -9384,8 +9390,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .function_place_floor = place_floor,
                   .body_function = view(caller, call_id)->function};
     const bool resource_owner = ordinary_resource_body(c, function);
-    if (!body.definition && caller->artifact == caller->origin_root &&
-        c->external_arguments)
+    if (!body.definition && called_from_c(caller))
         retain_entry_world(caller, &result_world);
     if (!body.definition &&
         (resource_owner || has_domain_ref_parameter(c, function)))
