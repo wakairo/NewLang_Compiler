@@ -203,7 +203,21 @@ typedef struct {
     NLIntegerRangeRefine refine;
     NLIntegerPathFacts facts;
     void *context;
+    bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
 } NLIntegerPath;
+/* What every iteration of a loop keeps between its parameters and the values
+ * from before it. An inquiry that fails without one asks for it. The entry
+ * and every Continue have to prove it. */
+typedef struct NLLoopRelations NLLoopRelations;
+NLLoopRelations *nl_loop_relations_create(const NLCheckedNodeId *initials,
+                                          size_t count,
+                                          const NLLoopRelations *refused);
+/* Prove all of them for a checked body. One that an edge does not keep moves
+ * to the refused ones, and the body has to be checked again without it. The
+ * path is the one to the loop. */
+NLCheckStatus nl_loop_relations_close(const NLCheckedFragment *body,
+                                      NLIntegerPath, NLLoopRelations *refused);
+NLCheckStatus nl_loop_relations_replay(const NLCheckedFragment *body);
 /* Prove that a checked sum or difference fits. False signals workspace OOM. */
 bool nl_integer_linear_arithmetic(const NLCheckedFragment *,
                                   const NLSemanticContext *,
