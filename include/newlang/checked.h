@@ -92,6 +92,9 @@ typedef enum {
     NL_CHECKED_SPAN_LENGTH,
     NL_CHECKED_SUBSPAN,
     NL_CHECKED_SPAN_ELEMENT,
+    /* Section 3.2c. The result of the trial is an Option of the array. */
+    NL_CHECKED_TRY_HEAP_ARRAY,
+    NL_CHECKED_RELEASE_HEAP,
     NL_CHECKED_BOOL_LITERAL /* §6.2, known core bool with its exact span */
 } NLCheckedKind;
 typedef enum {
@@ -244,7 +247,8 @@ typedef struct {
                             */
     size_t continue_edges, break_edges, return_edges;
     NLValueUse value_use;
-    NLValueId copied_from; /* Checked scalar identifier's evaluated input. */
+    NLValueId copied_from; /* Checked scalar identifier's evaluated input, or
+                              the heap array of a span. */
     bool contextually_weakened;
     NLTypeId parameter_type;
     NLScopeId reborrow_scope;

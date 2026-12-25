@@ -99,6 +99,12 @@ typedef struct {
     char *variant_names[NL_SEMANTIC_MAX_VARIANTS];
     NLTypeId variant_types[NL_SEMANTIC_MAX_VARIANTS];
 } NLTypeEntry;
+/* Every authority of such a value lies in its own members. Ordinary Copy data
+ * can be duplicated and dropped; a heap array only moves (section 3.2c). */
+static inline bool nl_package_type(const NLSemanticTypeView *type)
+{
+    return type->owns_heap || (type->is_copy && type->is_discardable);
+}
 static inline size_t nl_type_label_count(const NLTypeEntry *type)
 {
     return type->view.kind == NL_TYPE_ARRAY ? 0 : type->view.field_count;
@@ -197,7 +203,11 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *, NLTypeId, size_t,
                                       NLTypeId *);
 NLCheckStatus nl_unknown_array_registry(NLSemanticContext *, NLTypeId,
                                         NLTypeId *);
+NLCheckStatus nl_heap_array_registry(NLSemanticContext *, NLTypeId,
+                                     NLTypeId *);
 bool nl_fixed_array_type(const NLSemanticContext *, NLTypeId);
+/* The owner of elements whose number is only known when it runs. */
+bool nl_heap_array_type(const NLSemanticContext *, NLTypeId);
 bool nl_array_element_type(const NLSemanticContext *, NLTypeId);
 /* The span that a callee receives. Its body learns no extent from a call. */
 void nl_formal_span(const NLSemanticContext *, NLSemanticValueView *);

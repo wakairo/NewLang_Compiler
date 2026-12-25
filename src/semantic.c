@@ -450,6 +450,8 @@ NLCheckStatus nl_nominal_instantiate(NLSemanticContext *c, NLTypeId argument,
         const NLTypeId type = fixed ? fixed : argument;
         const NLSemanticTypeView field = c->types[type - 1].view;
         members[i] = type;
+        if (field.owns_heap)
+            return NL_CHECK_SEMANTIC_UNSUPPORTED;
         entry.view.is_copy &= field.is_copy;
         entry.view.is_discardable &= field.is_discardable;
     }
@@ -670,6 +672,8 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
          (exclusive || !nl_array_element_type(c, target)))) {
         return NL_CHECK_INTERNAL_ERROR;
     }
+    if (kind != NL_TYPE_REF && c->types[target - 1].view.owns_heap)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     /* Only direct ptr<H> participates before H completion. */
     if (!nl_recursive_value_type(c, target) &&
         !(kind == NL_TYPE_PTR && c->types[target - 1].incomplete &&
@@ -870,6 +874,9 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
                                 NLValueId *out)
 {
     const NLSemanticValueView original = c->values[source - 1];
+    /* The whole package has one release, whoever asks for a second one. */
+    if (c->types[original.type - 1].view.owns_heap)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     NLValueId id;
     NLCheckStatus status = nl_sem_new_value(c, original, &id);
     if (status != NL_CHECK_OK)
@@ -1395,7 +1402,7 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
         return NL_CHECK_SEMANTIC_ERROR;
     if (count > NL_SEMANTIC_MAX_FIELDS)
         return NL_CHECK_RESOURCE_LIMIT;
-    bool copy = true, discard = true, owning = false;
+    bool copy = true, discard = true, owning = false, heap = false;
     for (size_t f = 0; product && f < count; ++f)
         owning |= nl_product_owner_member(c, fields[f].type);
     for (size_t f = 0; f < count; ++f) {
@@ -1416,6 +1423,7 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
                 return NL_CHECK_SEMANTIC_ERROR;
         copy = copy && t.is_copy;
         discard = discard && t.is_discardable;
+        heap |= t.owns_heap;
     }
     NLSemanticContext *candidate = NULL;
     NLCheckStatus status = nl_sem_clone(c, &candidate);
@@ -1427,6 +1435,7 @@ static NLCheckStatus register_aggregate(NLSemanticContext *c, const char *name,
         entry->incomplete = false;
         entry->view.is_copy = copy;
         entry->view.is_discardable = discard;
+        entry->view.owns_heap = heap;
         entry->view.field_count = count;
         NLTypeId members[NL_SEMANTIC_MAX_FIELDS];
         for (size_t f = 0; f < count; ++f)
@@ -1582,8 +1591,8 @@ bool nl_ordinary_sum_type(const NLSemanticContext *c, NLTypeId type)
 
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
-    return nl_ordinary_sum_type(c, type) && c->types[type - 1].view.is_copy &&
-           c->types[type - 1].view.is_discardable;
+    return nl_ordinary_sum_type(c, type) &&
+           nl_package_type(&c->types[type - 1].view);
 }
 
 bool nl_ordinary_sum_payload_layout(const NLSemanticContext *c, NLTypeId type,
@@ -1651,13 +1660,18 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS)
         return NL_CHECK_RESOURCE_LIMIT;
     NLTypeEntry completed = *entry;
-    bool copy = true, discardable = true;
+    bool copy = true, discardable = true, heap = false;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId payload = variants[i].payload;
         if (payload) {
             if (payload > c->type_count ||
                 (!entry->name && payload == nl_semantic_domain_type(c)))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
+            if (c->types[payload - 1].view.owns_heap &&
+                (payload != entry->option_target ||
+                 !nl_heap_array_type(c, payload)))
+                return NL_CHECK_SEMANTIC_UNSUPPORTED;
+            heap |= c->types[payload - 1].view.owns_heap;
             copy &= c->types[payload - 1].view.is_copy;
             discardable &= c->types[payload - 1].view.is_discardable;
         }
@@ -1695,7 +1709,8 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
                                           .layout_known = true,
                                           .size = layout.size,
                                           .alignment = layout.alignment,
-                                          .variant_count = count};
+                                          .variant_count = count,
+                                          .owns_heap = heap};
     *entry = completed;
     return NL_CHECK_OK;
 }

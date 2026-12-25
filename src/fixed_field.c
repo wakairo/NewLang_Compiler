@@ -123,8 +123,8 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
     if (t->incomplete || t->recursive_header || t->allocated_target ||
         t->one_backing_target || t->live_tail_target ||
         t->view.kind != NL_TYPE_NOMINAL || !t->view.field_count ||
-        t->view.field_count > NL_SEMANTIC_MAX_FIELDS || !t->view.is_copy ||
-        !t->view.is_discardable)
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
+        !nl_package_type(&t->view))
         return false;
     if (t->nominal_family && !nl_nominal_instance(c, type))
         return false;
@@ -143,7 +143,9 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
         if (nl_link_type(c, member))
             continue;
         const NLTypeEntry *m = &c->types[member - 1];
-        if (!m->view.is_copy || !m->view.is_discardable ||
+        if (nl_heap_array_type(c, member))
+            continue;
+        if (!nl_package_type(&m->view) ||
             !(ordinary_copy_scalar(m->view.kind) ||
               (m->view.kind == NL_TYPE_NOMINAL && m->view.layout_known &&
                m->view.field_count && !m->incomplete && !m->recursive_header)))
@@ -155,9 +157,8 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
 bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView t;
-    return nl_semantic_type_view(c, type, &t) && t.is_copy &&
-           t.is_discardable &&
-           (ordinary_copy_scalar(t.kind) || nl_link_type(c, type) ||
+    return nl_semantic_type_view(c, type, &t) && nl_package_type(&t) &&
+           (nl_heap_array_type(c, type) || ordinary_copy_scalar(t.kind) || nl_link_type(c, type) ||
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
@@ -181,7 +182,8 @@ bool nl_product_member_type(const NLSemanticContext *c, NLTypeId type,
         return nl_ordinary_copy_member_type(c, type);
     return nl_product_owner_member(c, type) ||
            c->types[type - 1].view.kind == NL_TYPE_PTR ||
-           (nl_ordinary_copy_member_type(c, type) && !nl_link_type(c, type));
+           (!c->types[type - 1].view.owns_heap &&
+            nl_ordinary_copy_member_type(c, type) && !nl_link_type(c, type));
 }
 
 bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
@@ -242,6 +244,8 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
                                         aggregate ? t->view.field_count : 0,
                                     .scalar_known = value.scalar_known,
                                     .scalar_value = value.scalar_value};
+    if (nl_heap_array_type(c, type))
+        expected.length_value = value.length_value;
     expected.fields = value.fields;
     if (!nl_node_value_same(value, expected))
         return false;

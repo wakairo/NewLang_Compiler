@@ -306,7 +306,10 @@ static bool emit_nominal_carrier(FILE *stream, const NLSemanticContext *c,
         }
         if (nested ? fprintf(stream, "nl_type_%zu f%zu; ", fields[i], i) < 0
                    : fprintf(stream, "%s f%zu; ",
-                             v1_c_scalar_type(c, fields[i]), i) < 0)
+                             nl_heap_array_type(c, fields[i])
+                                 ? "nl_heap_array"
+                                 : v1_c_scalar_type(c, fields[i]),
+                             i) < 0)
             return false;
     }
     if (fprintf(stream,
