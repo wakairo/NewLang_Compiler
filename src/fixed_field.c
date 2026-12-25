@@ -618,7 +618,7 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
         !nl_heap_array_type(c, c->places[root - 1].type))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     const bool product = nl_ordinary_copy_product_type(c, p.type) ||
-                         nl_heap_array_type(c, p.type);
+                         nl_fixed_array_type(c, p.type);
     if (product) {
         const NLCheckStatus status = nl_fixed_validate(c);
         if (status != NL_CHECK_OK)

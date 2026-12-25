@@ -2872,7 +2872,8 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     NLSemanticPlaceView child, root;
     NLSemanticValueView package;
     if (!frame->function ||
-        !nl_ordinary_copy_member_type(f->context, incoming->type) ||
+        !(nl_ordinary_copy_member_type(f->context, incoming->type) ||
+          nl_fixed_array_type(f->context, incoming->type)) ||
         !nl_semantic_place_view(f->context, first.place, &child) ||
         !nl_semantic_place_view(f->context, child.parent_aggregate, &root) ||
         !nl_fixed_array_type(f->context, root.type) ||

@@ -1913,7 +1913,9 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
     const NLSemanticTypeView type = c->types[capability.type - 1].view;
     const NLPlaceId root = array_child_root(c, capability.references[0].place);
     if (!root || type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
-        type.is_exclusive || !nl_ordinary_copy_member_type(c, type.target) ||
+        type.is_exclusive ||
+        !(nl_ordinary_copy_member_type(c, type.target) ||
+          nl_fixed_array_type(c, type.target)) ||
         !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
         return write_ref(check, ref, span);
     NLIntegerSpanPoint point;

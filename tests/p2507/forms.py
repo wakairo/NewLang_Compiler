@@ -137,7 +137,24 @@ fn put(t: ref<write,Two>) -> unit {
         "        p@y",
         "    } else { u32(7) } };",
         "assert(x == u32(7));", "release_heap(a);"),
-    "element-array": main_of(take("a", "Array<u32,3>", "usize(3)"), "release_heap(a);"),
+    "element-array": """fn fill(s: span<write,Array<u16,3>>, v: Array<u16,3>) -> unit {
+    loop (i = usize(0)) {
+        if (i < len(s)) { store(element(s, i), v); continue(i + usize(1)); }
+        else { return unit; }
+    }
+}
+fn last(s: span<read,Array<u16,3>>) -> u16 {
+    if (usize(2) < len(s)) {
+        let e = read(element(s, usize(2)));
+        loan_read(e) { |r| read(element(array_span(r), usize(1))) }
+    } else { u16(5) }
+}
+""" + main_of(
+        take("a", "Array<u16,3>", "usize(3)"),
+        "let zero = loan_read(a) { |r| last(array_span(r)) }; assert(zero == u16(0));",
+        "loan_write(a) { |w| fill(array_span(w), Array<u16,3>{u16(4), u16(5), u16(6)}) };",
+        "let x = loan_read(a) { |r| last(array_span(r)) }; assert(x == u16(5));",
+        "release_heap(a);"),
     "element-byte": main_of(take("a", "byte", "usize(3)"), "release_heap(a);"),
     "beside-allocation": "struct S { x: u8 }\n" + main_of(
         A, "match try_allocate_one<S>() {", "    None => { unit },",
