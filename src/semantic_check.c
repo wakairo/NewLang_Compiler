@@ -8176,6 +8176,10 @@ static bool end_operands(Check *check, const LoopControl *loop,
         bool kept = binding_of(c, 0, i + 1, true);
         for (size_t j = 0; j < count; ++j)
             kept |= results[j].value == i + 1;
+        /* This one stands beside the formal Allocation, which is seen itself.
+         */
+        for (size_t j = 0; j < c->region_count; ++j)
+            kept |= c->regions[j].definition_allocation == i + 1;
         if (kept || (loop ? i < entry->value_count &&
                                 entry->values[i].carrier == NL_CARRIER_LOOSE &&
                                 !binding_of(entry, 0, i + 1, true)

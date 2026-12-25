@@ -29,6 +29,17 @@ fn inner(c: bool, k: usize) -> usize {{
 }}
 """
 
+# The definition models the backing of the formal grant beside its parts.
+LEASE = """struct Lease { region: LifetimeDomain, allotment: Allocation, location: ptr<u16>, }
+fn fill(grant: OneBacking, first: u16) -> Lease {
+    let OneBacking { raw, allocation } = grant;
+    let slot = into_slot<u16>(raw);
+    let region = lifetime_domain();
+    let location = loan_read(region) { |stable| initialize(slot, first, stable) };
+    return Lease { region: region, allotment: allocation, location: location };
+}
+""" + UNIT
+
 A = "release_heap(a);"
 B = "release_heap(b);"
 # The owners made before, the use of {} beside them, and what ends them.
@@ -82,6 +93,7 @@ def programs():
     for (where, (names, use, _)), (way, operand) in product(OPERANDS.items(), STAYS.items()):
         yield f"{where}-{way}-stays", function(
             made(names) + f"    let v = {use.format(operand)};"), True
+    yield "lease", LEASE, True
     # The second allocation fails after the first is a member.
     second = "match try_heap_array<u8>(k) {{ None => {{ {} }}, Some(x) => {{ x }}, }}"
     yield "second-trial", function(
