@@ -16193,7 +16193,7 @@ static NLCheckedNodeId allocated_owner_choice(Check *branch,
     nl_h_custody_commit(branch->artifact, alternate, NL_CUSTODY_OWNER_ALTERNATE,
                         0);
     if (branch->result_world)
-        *branch->result_world = true;
+        retain_entry_world(branch, branch->result_world);
     return body;
 failure:
     nl_checked_destroy(alternate);
