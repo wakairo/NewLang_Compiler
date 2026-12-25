@@ -61,6 +61,13 @@ ACCEPTED = {
 """ + main_of(A, "match pick(false, a) {",
               "    None => { assert(usize(0) == usize(1)); unit },",
               "    Some(k) => { " + LONG.format("k", 3) + " release_heap(k) },", "};"),
+    "option-known": main_of(
+        A, f"let o = Option<{HEAP}>::Some(a);",
+        "let b = match o { None => { return unit; }, Some(k) => { k }, };",
+        LONG.format("b", 3), "release_heap(b);"),
+    "option-known-none": main_of(
+        f"let o = {NONE};",
+        "match o { None => { unit }, Some(a) => { release_heap(a); return unit; }, };"),
     "both-return": f"""fn one({PAIR}) -> {HEAP} {{
     if (c) {{ release_heap(b); return a; }} else {{ release_heap(a); return b; }}
 }}
@@ -94,6 +101,13 @@ ACCEPTED = {
         "let x = loan_read(t@data) { |r| let s = array_span(r);",
         "    if (usize(2) < len(s)) { read(element(s, usize(2))) } else { u8(4) } };",
         "assert(x == u8(4));", OPEN, "release_heap(data);"),
+    "field-known-index": TEXT + main_of(
+        A, PACK,
+        "loan_write(t@data) { |w| let s = array_span(w); store(element(s, usize(1)), u8(4)) };",
+        "let z = same(t);",
+        "let x = loan_read(z) { |r| read(element(array_span(r@data), usize(1))) };",
+        "let Text { data, used } = z;", "release_heap(data);").replace(
+            "fn main", "fn same(t: Text) -> Text { t }\nfn main"),
     "struct-result": TEXT + f"""fn make(a: {HEAP}, c: bool) -> Text {{
     if (c) {{ return Text {{ data: a, used: usize(1) }}; }} else {{ unit }};
     Text {{ data: a, used: usize(0) }}
@@ -160,11 +174,22 @@ fn last(s: span<read,Array<u16,3>>) -> u16 {
         A, "match try_allocate_one<S>() {", "    None => { unit },",
         "    Some(g) => { let OneBacking { allocation, raw } = g; deallocate(allocation, raw); },",
         "};", "release_heap(a);"),
+    "callee-condition": """fn f(s: span<read,u8>) -> u8 {
+    if (usize(5) < len(s)) {
+        read(element(subspan(s, usize(2), usize(3)), usize(0)))
+    } else { u8(0) }
+}
+""" + main_of(A, "let x = loan_read(a) { |r| f(array_span(r)) };", "release_heap(a);"),
 }
 
 EXCHANGE, SCOPE, USED, LENT, ELEMENT, SUBSPAN = (
     RUN[name] for name in ("EXCHANGE", "SCOPE", "USED", "LENT", "ELEMENT", "SUBSPAN"))
 KIND = "HEAP-ARRAY-ELEMENT"
+
+
+GRANT = ("    None => { unit },",
+         "    Some(g) => { let OneBacking { allocation, raw } = g; deallocate(allocation, raw); },",
+         "};")
 
 
 def through(body, more="", result="unit"):
@@ -207,6 +232,22 @@ REFUSED = {
                     "HEAP-ARRAY-LOOP-PARAMETER"),
     "array-of": (f"fn f(x: Array<{HEAP},1>) -> unit {{ unit }}\n" + UNIT,
                  "ARRAY-ELEMENT-LAYOUT"),
+    "generic": ("struct Octet<T> { marker: u8, value: T }\n"
+                f"fn f(b: Octet<{HEAP}>) -> unit {{ unit }}\n" + UNIT, "NOMINAL-ARGUMENT-PROFILE"),
+    "beside-owner": (f"struct X {{ a: Allocation, h: {HEAP} }}\n" + UNIT, "PRODUCT-MEMBER-TYPE"),
+    "allocated-heap": (main_of(f"match try_allocate_one<{HEAP}>() {{", *GRANT),
+                       "ALLOCATED-TARGET-PROFILE"),
+    "allocated-struct": (TEXT + main_of("match try_allocate_one<Text>() {", *GRANT),
+                         "ALLOCATED-TARGET-PROFILE"),
+    "pointer-type": (TEXT + "fn f(p: ptr<Text>) -> unit { unit }\n" + UNIT, "HEAP-ARRAY-TARGET"),
+    "pointer-struct": (TEXT + main_of(A, PACK, "let p = loan_read(t) { |r| ptr_from_ref(r) };",
+                                      OPEN, "release_heap(data);"), "HEAP-ARRAY-TARGET"),
+    "pointer-array": (main_of(A, "let p = loan_read(a) { |r| ptr_from_ref(r) };",
+                              "release_heap(a);"), "SPAN-POINTER-DEFERRED"),
+    "pointer-element": (main_of(
+        A, "let p = loan_read(a) { |r| ptr_from_ref(element(array_span(r), usize(0))) };",
+        "release_heap(a);"), "P7-SINGULAR-REF-PRECISION"),
+    "release-other": (main_of("release_heap(u8(1));"), "HEAP-ARRAY-REQUIRED"),
     "element-heap": (main_of(take("a", HEAP, "usize(3)"), "release_heap(a);"), KIND),
     "element-option": (main_of(take("a", "Option<u8>", "usize(3)"), "release_heap(a);"), KIND),
     "element-unit": (main_of(take("a", "unit", "usize(3)"), "release_heap(a);"), KIND),

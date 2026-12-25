@@ -450,8 +450,6 @@ NLCheckStatus nl_nominal_instantiate(NLSemanticContext *c, NLTypeId argument,
         const NLTypeId type = fixed ? fixed : argument;
         const NLSemanticTypeView field = c->types[type - 1].view;
         members[i] = type;
-        if (field.owns_heap)
-            return NL_CHECK_SEMANTIC_UNSUPPORTED;
         entry.view.is_copy &= field.is_copy;
         entry.view.is_discardable &= field.is_discardable;
     }
@@ -672,8 +670,6 @@ NLCheckStatus nl_sem_compound(NLSemanticContext *c, NLSemanticTypeKind kind,
          (exclusive || !nl_array_element_type(c, target)))) {
         return NL_CHECK_INTERNAL_ERROR;
     }
-    if (kind != NL_TYPE_REF && c->types[target - 1].view.owns_heap)
-        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     /* Only direct ptr<H> participates before H completion. */
     if (!nl_recursive_value_type(c, target) &&
         !(kind == NL_TYPE_PTR && c->types[target - 1].incomplete &&
@@ -870,13 +866,10 @@ NLCheckStatus nl_sem_bind(NLSemanticContext *c, const char *name,
 
 /* Copy owned members (including the bounded Option member) and payloads;
  * package ownership is never shared by two aggregate copies. */
-NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
-                                NLValueId *out)
+static NLCheckStatus duplicate_value(NLSemanticContext *c, NLValueId source,
+                                     NLValueId *out)
 {
     const NLSemanticValueView original = c->values[source - 1];
-    /* The whole package has one release, whoever asks for a second one. */
-    if (c->types[original.type - 1].view.owns_heap)
-        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     NLValueId id;
     NLCheckStatus status = nl_sem_new_value(c, original, &id);
     if (status != NL_CHECK_OK)
@@ -888,7 +881,7 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
         return NL_CHECK_OUT_OF_MEMORY;
     for (size_t f = 0; f < original.field_count; ++f) {
         NLValueId member;
-        status = nl_sem_copy_value(c, original.fields[f], &member);
+        status = duplicate_value(c, original.fields[f], &member);
         if (status != NL_CHECK_OK)
             return status;
         c->values[member - 1].carrier = NL_CARRIER_AGGREGATE;
@@ -902,7 +895,7 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
     }
     if (original.sum_payload != 0) {
         NLValueId payload;
-        status = nl_sem_copy_value(c, original.sum_payload, &payload);
+        status = duplicate_value(c, original.sum_payload, &payload);
         if (status != NL_CHECK_OK)
             return status;
         c->values[payload - 1].carrier = NL_CARRIER_SUM;
@@ -911,6 +904,24 @@ NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
     }
     *out = id;
     return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_sem_copy_value(NLSemanticContext *c, NLValueId source,
+                                NLValueId *out)
+{
+    /* The whole package has one release, whoever asks for a second one. */
+    return c->types[c->values[source - 1].type - 1].view.owns_heap
+               ? NL_CHECK_SEMANTIC_UNSUPPORTED
+               : duplicate_value(c, source, out);
+}
+
+NLCheckStatus nl_sem_transfer_value(NLSemanticContext *c, NLValueId source,
+                                    NLValueId *out)
+{
+    const NLCheckStatus status = duplicate_value(c, source, out);
+    if (status == NL_CHECK_OK)
+        nl_sem_end_value(c, source);
+    return status;
 }
 
 /* The same order as above. */

@@ -552,6 +552,12 @@ static NLTypeId compound(Check *check, NLSemanticTypeKind kind, NLTypeId target,
                          NLAccessSyntax access, bool exclusive,
                          NLSourceSpan span)
 {
+    if (kind != NL_TYPE_REF &&
+        check->context->types[target - 1].view.owns_heap) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span, "HEAP-ARRAY-TARGET",
+             "only a ref can lead to a place that holds a heap array");
+        return 0;
+    }
     NLTypeId id = 0;
     (void)host(
         check,
@@ -1784,6 +1790,9 @@ static bool write_ref(Check *check, NLValueId value, NLSourceSpan span)
 static void refresh_bindings(Check *check, NLPlaceId place)
 {
     NLSemanticContext *const c = check->context;
+    /* A change inside a place also changes every package around it. */
+    while (c->places[place - 1].parent_aggregate)
+        place = c->places[place - 1].parent_aggregate;
     for (size_t i = 0; i < c->binding_count; ++i) {
         if (c->bindings[i].view.place == place &&
             c->bindings[i].view.availability == NL_AVAILABLE) {
@@ -18081,12 +18090,12 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     chosen.has_arm_floor = true;
     NLValueId replay_input = input;
     if (result_match && value.variant == variants[chosen_index]) {
-        /* Replay consumes a Copy of the known package. Ending the input
-         * keeps its original constructor/payload evidence in this world. */
-        if (!host(&chosen, nl_sem_copy_value(c, input, &replay_input),
+        /* Replay consumes a package that takes over the known one. The ended
+         * input keeps its original constructor/payload evidence in this
+         * world. */
+        if (!host(&chosen, nl_sem_transfer_value(c, input, &replay_input),
                   chosen_arm->span))
             goto chosen_failure;
-        end_temporary(&chosen, input);
     }
     NLSymbolId binder = 0;
     if (!function_arm(&chosen, chosen_arm, replay_input, variants[chosen_index],

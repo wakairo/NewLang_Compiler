@@ -442,6 +442,9 @@ NLCheckStatus nl_sem_bind_in_scope(NLSemanticContext *, const char *, NLValueId,
 NLCheckStatus nl_sem_bind_consumed(NLSemanticContext *, const char *, NLTypeId,
                                    size_t binding_floor);
 NLCheckStatus nl_sem_copy_value(NLSemanticContext *, NLValueId, NLValueId *);
+/* A new package takes everything over, and the source ends. */
+NLCheckStatus nl_sem_transfer_value(NLSemanticContext *, NLValueId,
+                                    NLValueId *);
 /* The part of this package that a Copy of it issued this many IDs after the
  * package itself, or zero. */
 NLValueId nl_sem_copied_part(const NLSemanticContext *, NLValueId package,
