@@ -2886,28 +2886,6 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *l,
     return result;
 }
 
-/* Whether facts that agree prove the goal by themselves. Each fact is kept if
- * it agrees with the ones kept before it. CHECK and the C17 replay list the
- * same facts in different orders, so both ends of the list are a start. */
-static bool linear_agreed(NLIntegerLinear *l, const NLLinearFact *facts,
-                          const NLLinearForm *goal)
-{
-    for (int end = 0; end < 2; ++end) {
-        const NLLinearFact *kept = NULL, *reversed = NULL;
-        for (const NLLinearFact *f = facts; f; f = f->next) {
-            const NLLinearFact *const more =
-                linear_fact(l, f->form, f->unequal, kept);
-            reversed = linear_fact(l, f->form, f->unequal, reversed);
-            if (!linear_contradicts(l, more))
-                kept = more;
-        }
-        if (linear_proves(l, kept, goal))
-            return true;
-        facts = reversed;
-    }
-    return false;
-}
-
 /* Bounds that an evaluated value carries, or its value in this one call. An
  * actual can contradict an edge of its callee. It then says nothing here. */
 static const NLLinearFact *linear_carried(NLIntegerLinear *l, size_t index,
@@ -2978,7 +2956,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     if (linear_proves(l, facts, &goal)) {
         /* Contradictory facts prove nothing of this edge. */
         *contradictory =
-            linear_contradicts(l, facts) && !linear_agreed(l, facts, &goal);
+            linear_contradicts(l, facts) &&
+            !nl_linear_agreed(facts, &goal, linear_maximum, l->atoms);
         return !*contradictory;
     }
     const NLLinearFact *carried = facts;
