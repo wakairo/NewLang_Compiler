@@ -31,7 +31,8 @@ STOPS = {
     25: ("cfg_find", "out", 5), 26: ("set_pair", "pair", 5),
 }
 FUNCTIONS = {"cfg_value_kind", "cfg_find", "text_length", "first_or", "copy_first", "set_pair",
-             "mixed", "is_seven", "same_byte", "same_word", "nothing", "export"}
+             "mixed", "is_seven", "same_byte", "same_word", "choose",
+             "next_column", "nothing", "export"}
 
 
 def run(*command, **options):

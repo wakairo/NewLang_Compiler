@@ -56,6 +56,16 @@ export(c) fn same_byte(x: byte) -> byte { x }
 
 export(c) fn same_word(x: m32) -> m32 { x }
 
+export(c) fn choose(nonnull c: ref<read,bool>, nonnull a: ref<read,byte>, nonnull b: ref<write,byte>) -> byte {
+    if (read(c)) { read(a) } else { store(b, read(a)); read(b) }
+}
+
+export(c) fn next_column(nonnull last: ref<write,usize>, column: usize) -> usize {
+    if (column > usize(1000)) { return column; } else { unit };
+    store(last, column);
+    column + usize(8)
+}
+
 export(c) fn nothing() -> unit { hidden() }
 
 fn hidden() -> unit { unit }

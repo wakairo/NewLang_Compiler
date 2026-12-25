@@ -70,6 +70,12 @@ static void right_calls(void)
     EXPECT(!is_seven(7, 7, 7, 7, 7, 7, 8, 7, true));
     EXPECT(!is_seven(7, 7, 7, 7, 7, 7, 7, 7, false));
     EXPECT(same_byte(200) == 200 && same_word(UINT32_MAX) == UINT32_MAX);
+    bool first = true;
+    uint8_t from = 200, to = 1;
+    EXPECT(choose(&first, &from, &to) == 200 && to == 1);
+    first = false;
+    EXPECT(choose(&first, &from, &to) == 200 && to == 200);
+    EXPECT(next_column(&out, 40) == 48 && out == 40);
     nothing();
     EXPECT(export(3, 3) && !export(3, 4));
 }

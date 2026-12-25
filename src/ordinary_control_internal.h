@@ -31,6 +31,15 @@ static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
            nl_integer_representation(nl_integer_kind(view.kind));
 }
 
+/* What a ref from C can point to. A local bool or byte cannot be lent yet. */
+static inline bool nl_ordinary_scalar_loan_type(const NLSemanticContext *c,
+                                                NLTypeId type)
+{
+    return nl_ordinary_integer_loan_type(c, type) ||
+           type == nl_semantic_core_type(c, NL_TYPE_BOOL) ||
+           type == nl_semantic_core_type(c, NL_TYPE_BYTE);
+}
+
 static inline bool nl_ordinary_integer_pointer_type(const NLSemanticContext *c,
                                                     NLTypeId type,
                                                     NLSemanticTypeView *pointer)

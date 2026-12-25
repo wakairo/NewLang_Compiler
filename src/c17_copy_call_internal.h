@@ -375,7 +375,7 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
               (type.access == NL_ACCESS_READ &&
                nl_ordinary_sum_type(c, root.type)) ||
               nl_fixed_array_type(c, root.type) ||
-              nl_ordinary_integer_loan_type(c, root.type)) &&
+              nl_ordinary_scalar_loan_type(c, root.type)) &&
              copy_call_root_loan(frame, &ref)));
 }
 
@@ -1647,8 +1647,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                        !copy_call_scalar(plan, c, ref.target) ||
                        !copy_call_reference(plan, frame, actual, &capability) ||
                        (ref.access == NL_ACCESS_READ &&
-                        (!nl_ordinary_integer_loan_type(c, ref.target) ||
-                         !copy_call_root_loan(frame, &capability.reference))))
+                        !copy_call_root_loan(frame, &capability.reference)))
                 return false;
         } else if (!copy_call_expression(plan, frame, arg, depth + 1)) {
             return false;

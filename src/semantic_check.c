@@ -1335,9 +1335,7 @@ static bool ordinary_scalar_ref(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView ref;
     return nl_semantic_type_view(c, type, &ref) && ref.kind == NL_TYPE_REF &&
-           !ref.is_exclusive &&
-           (nl_ordinary_integer_loan_type(c, ref.target) ||
-            ref.target == nl_semantic_core_type(c, NL_TYPE_BOOL));
+           !ref.is_exclusive && nl_ordinary_scalar_loan_type(c, ref.target);
 }
 
 static bool ordinary_domain_read_ref(const NLSemanticContext *c, NLTypeId type)
@@ -1441,11 +1439,11 @@ static bool symbolic_domain_root(const Check *check, NLSemanticPlaceView place)
            !place.parent_aggregate && !place.placement.region;
 }
 
-static bool lexical_integer_root(const NLSemanticContext *c,
-                                 NLSemanticPlaceView place)
+static bool lexical_scalar_root(const NLSemanticContext *c,
+                                NLSemanticPlaceView place)
 {
     return place.implicit_local && unplaced_independent_root(place) &&
-           nl_ordinary_integer_loan_type(c, place.type);
+           nl_ordinary_scalar_loan_type(c, place.type);
 }
 
 static bool ordinary_product_ref_field(Check *check, const NLSyntaxView *field)
@@ -5502,7 +5500,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     }
     const bool sum_loan = ordinary_sum_loan_root(check, reference, type.access);
     if (!array_root && !sum_loan && !allocated_copy && !ordinary_product &&
-        !linked_read && !lexical_integer_root(c, place) &&
+        !linked_read && !lexical_scalar_root(c, place) &&
         !symbolic_domain_root(check, place) &&
         !(unplaced_independent_root(place) &&
           ordinary_scalar_ref(c, capability.type) &&
@@ -9324,7 +9322,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         }
         const bool fixed_child =
             place.parent_aggregate && ordinary_product_place(c, place);
-        if (!fixed_child && !lexical_integer_root(c, place) &&
+        if (!fixed_child && !lexical_scalar_root(c, place) &&
             !allocated_copy_root(caller, place) &&
             !symbolic_ref_formal(caller, actual->type, ref)) {
             fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
@@ -11063,7 +11061,7 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
             ? before.implicit_local ||
                   (check->definition && place <= check->function_place_floor &&
                    nl_ordinary_copy_product_type(entry, before.type))
-            : lexical_integer_root(entry, before) ||
+            : lexical_scalar_root(entry, before) ||
                   symbolic_scalar_writer(check, place);
     const bool *replayed = check->replayed_changes;
     if (replayed) {
