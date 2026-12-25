@@ -108,10 +108,12 @@ typedef struct {
             NLSourceSpan name;
             const NLSyntaxNode *parameters, *result, *body;
             size_t count;
+            bool exported; /* section 31.1: C can call it */
         } function;
         struct {
             NLSourceSpan name;
             const NLSyntaxNode *type;
+            bool nonnull, cstr; /* marks of an exported parameter */
         } parameter;
         NLSourceSpan u8_digits;  /* U8_LITERAL: unchecked decimal payload. */
         NLSourceSpan u16_digits; /* U16_LITERAL: unchecked decimal payload. */

@@ -717,3 +717,27 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **狭くした所：** `HeapArray` 自身とそれを内包する型の、参照越しの置換（ref の出所によらない。 [反例](https://github.com/wakairo/NewLang_Compiler/issues/2508#issuecomment-8057837915) ）、直接の ref の仮引数、`Option<HeapArray>` の field、`Option<HeapArray>` 以外の直和（`HeapArray` を持つ積の `Option` を含む）、borrowed match、loop parameter、要素への `ptr`。どれも、後で緩めても書けていたプログラムは変わらない。
 - **DEFER：** field の `replace`、伸長（`resize`）、埋めない確保（`HeapPrefix`）、確保器の選択、generic、heap root への配置。
 - **§25.8 の明記：** 型を書いた `Option<span<read,T>>::Some(…)` の中身に、`span<write,T>` を弱めて使える。 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2503#issuecomment-8056330309)
+
+<a id="di-051"></a>
+
+### DI-051 — C から Pank を呼ぶ入口 `export(c)`（Issue #2491）
+
+- **決定：** C 裁定、2026-12-25（第12回）。C との混在運用のため、C から呼べる最小の入口を足す。本格的な FFI は Deferred のまま。 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8066842965) · [依頼](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8066860488) · [調査](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8053152480)
+- **KEEP：** native の並びを C の ABI に合わせない（§31）。外部の領域を safe な `BackingRegion` に昇格しない（§3.1）。普通の関数は隠れた前提を持たない（§20.4）。範囲は持ち主ではない（DI-040、049）。
+- **INTENTIONALLY REPLACE：** §§31、34.6 の「公開の FFI は Deferred」を、この入口についてだけ開く。
+- **`NULL`：** 既定は `Option`。`nonnull` は作者が書く前提で、破れれば止まる。`Option` の範囲では、`NULL` なら長さを見ずに `None` とする。`NULL` の時に長さを無視する既存の契約（zlib の `adler32`）を保ち、確保に失敗した番地と元の長さが来ても、作者の書いた `None` の処理に入るため。
+- **確認を消さない：** 境目の値は Pank の外から来るので、`contracts=assume` の対象にしない。
+- **重なりと番地の並び：** 番地で決まるので、型が違っても確かめる。呼び元のある Pank の関数では呼出しごとの検査が断る形を、入口では実行時に止める。 [反例](https://github.com/wakairo/NewLang_Compiler/issues/2516#issuecomment-8066940544) 同じ要素型の `span` どうしだけは、§25.11 が重なりを許すので止めない。
+- **開けておくもの：** `export(c)` の括弧は、ほかの言語のために空けてある。内部の `Option` や `span` の並びは公開しない。
+- **DEFER：** 並びを約束した積、持ち主の受渡し、Pank から C、`NULL` のありうる `ref<write,…>`、`NULL`と0の組を長さ0とみなす印、C の名前の指定。
+
+<a id="di-052"></a>
+
+### DI-052 — 要素をまとめて写す `copy_elements`（Issue #2491）
+
+- **決定：** C 依頼、2026-12-25（第12回）。採否は入口（DI-051）と独立に決める。 [依頼](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8066860488)
+- **旧規則との関係：** 旧 Draft 17.49 には、生の `Storage` の `copy_raw_bytes`（§24.2）だけがあり、型のある範囲をまとめて写す操作は無かった。引数の順（先、元）と、重なりを許す意味をそろえる。
+- **長さは等しいことを求める：** 短い方に黙って合わせると、写し残しに気付けない。同じ `n` で切った二つの範囲なら、大小の比較より簡単に示せる。
+- **重なりは一つの操作で許す：** 重ならないことの証明を求める別の操作は、必要が測れるまで足さない。
+- **KEEP：** 直和と `ptr` を要素に持つ範囲、`HeapArray` の移転には使えない。`noalias` を導かない（§25.11）。
+- **DEFER：** 同じ値で埋める操作、`src` の事実の引継ぎ、直和の要素。

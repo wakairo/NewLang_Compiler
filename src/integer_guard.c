@@ -2355,6 +2355,33 @@ typedef struct LinearCell {
     struct LinearCell *previous;
 } LinearCell;
 
+/* A form that outlives the inquiry it came from. */
+typedef struct {
+    size_t count;
+    struct {
+        LinearAtom atom; /* without an owner, a parameter of the loop */
+        NLWide factor;
+    } terms[NL_LINEAR_TERMS];
+    NLWide constant;
+} LinearRelation;
+
+enum {
+    LOOP_RELATIONS = 8,
+    LOOP_REFUSALS = 8 /* the body is checked again after each one */
+};
+struct NLLoopRelations {
+    const NLCheckedFragment *body;
+    NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS];
+    size_t slots;
+    const NLLoopRelations *refused;
+    bool closed; /* the whole body was checked */
+    size_t count;
+    LinearRelation kept[LOOP_RELATIONS];
+    /* Every condition that was decided when the check of the loop began. */
+    size_t guard_count;
+    NLIntegerGuard guards[];
+};
+
 struct NLIntegerLinear {
     LinearAtom *atoms;
     size_t atom_count, atom_capacity;
@@ -2365,6 +2392,10 @@ struct NLIntegerLinear {
     const NLCheckedFragment *home; /* the function of the inquiry */
     const NLCheckedFragment *site; /* the edge where it asks */
     const LinearScope *scope;
+    /* The question and all that was known, when it failed. */
+    NLLinearForm goal;
+    const NLLinearFact *known;
+    bool asked;
     bool versions, failed;
 };
 
@@ -2806,6 +2837,58 @@ static GuardAnswer payload_answers(const LinearAtom *atom, GuardQuery *query)
                : no_fact;
 }
 
+/* The one-based slot of a loop that this atom is a parameter of. */
+static size_t loop_parameter(const NLCheckedFragment *body, LinearAtom atom)
+{
+    return (!atom.owner || atom.owner == body) &&
+                   atom.value > body->branch_value_prefix &&
+                   atom.value - body->branch_value_prefix <=
+                       body->loop_relations->slots
+               ? atom.value - body->branch_value_prefix
+               : 0;
+}
+
+static bool relation_form(NLIntegerLinear *l, const NLCheckedFragment *body,
+                          const NLSemanticContext *world,
+                          const LinearRelation *relation, NLLinearForm *out)
+{
+    *out = (NLLinearForm){.constant = relation->constant};
+    for (size_t i = 0; i < relation->count; ++i) {
+        LinearAtom atom = relation->terms[i].atom;
+        atom.owner = atom.owner ? atom.owner : body;
+        atom.world = world;
+        const size_t index = linear_atom(l, atom);
+        const NLLinearForm term = {.count = 1, .terms = {{index, 1}}};
+        if (index == SIZE_MAX ||
+            !nl_linear_add(out, &term, relation->terms[i].factor))
+            return false;
+    }
+    return true;
+}
+
+/* What the loop keeps of one of its parameters. */
+static const NLLinearFact *loop_facts(NLIntegerLinear *l, size_t index,
+                                      const NLLinearFact *facts)
+{
+    const LinearAtom atom = l->atoms[index];
+    const NLLoopRelations *const loop =
+        atom.owner ? atom.owner->loop_relations : NULL;
+    if (!loop || !loop_parameter(atom.owner, atom))
+        return facts;
+    for (size_t i = 0; i < loop->count; ++i) {
+        const LinearRelation *const relation = &loop->kept[i];
+        /* The first of its parameters brings it. */
+        size_t t = 0;
+        while (relation->terms[t].atom.owner)
+            ++t;
+        NLLinearForm form;
+        if (relation->terms[t].atom.value == atom.value &&
+            relation_form(l, atom.owner, atom.world, relation, &form))
+            facts = linear_fact(l, form, false, facts);
+    }
+    return facts;
+}
+
 /* What the operation that issued an atom says of its value. This holds only
  * where that operation was evaluated. */
 static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
@@ -2815,6 +2898,8 @@ static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
     const NLCheckedNodeView *const n =
         nl_checked_node_view(atom.owner, atom.producer);
     const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
+    if (!n)
+        facts = loop_facts(l, index, facts);
     if (!n || n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH ||
         n->kind == NL_CHECKED_LOOP) {
         PredicateMemo memo = {0};
@@ -2931,14 +3016,49 @@ typedef struct {
     const NLSemanticContext *world;
     NLCheckedNodeId added, subtracted; /* zero when absent */
     NLCheckedNodeId second;            /* also added */
+    NLCheckedNodeId extent;            /* the length of this span is added */
     NLCheckedNodeId length;            /* the length of this span is taken */
     NLWide constant;
+    /* Or a relation of a loop, where the parameters stand for the values that
+     * an edge gives them, and its result for the operand of a Break. */
+    const LinearRelation *relation;
+    const NLCheckedFragment *body;
+    const NLCheckedNodeId *arguments;
+    NLCheckedNodeId broken;
 } LinearGoal;
+
+static bool relation_goal(NLIntegerLinear *l, const LinearGoal *goal,
+                          NLLinearForm *out)
+{
+    const LinearRelation *const relation = goal->relation;
+    *out = (NLLinearForm){.constant = relation->constant};
+    for (size_t i = 0; i < relation->count; ++i) {
+        LinearRelation one = {.count = 1, .terms = {relation->terms[i]}};
+        const LinearAtom atom = one.terms[0].atom;
+        const size_t slot = loop_parameter(goal->body, atom);
+        const NLCheckedNodeId given =
+            slot ? goal->arguments ? goal->arguments[slot - 1] : 0
+            : atom.owner == goal->body->scalar_loop_owner &&
+                    atom.producer == goal->body->scalar_loop_site
+                ? goal->broken
+                : 0;
+        NLLinearForm term;
+        one.terms[0].factor = 1;
+        if (!(given ? linear_value(l, goal->fragment, goal->world, given, 0,
+                                   &term)
+                    : relation_form(l, goal->body, goal->world, &one, &term)) ||
+            !nl_linear_add(out, &term, relation->terms[i].factor))
+            return false;
+    }
+    return true;
+}
 
 static bool linear_goal(NLIntegerLinear *l, const LinearGoal *goal,
                         NLLinearForm *out)
 {
     NLLinearForm form;
+    if (goal->relation)
+        return relation_goal(l, goal, out);
     *out = (NLLinearForm){.constant = goal->constant};
     const NLCheckedNodeId ids[] = {goal->added, goal->second, goal->subtracted};
     for (size_t i = 0; i < 3; ++i)
@@ -2946,9 +3066,13 @@ static bool linear_goal(NLIntegerLinear *l, const LinearGoal *goal,
             (!linear_value(l, goal->fragment, goal->world, ids[i], 0, &form) ||
              !nl_linear_add(out, &form, i == 2 ? -1 : 1)))
             return false;
-    return !goal->length || (linear_length(l, goal->fragment, goal->world,
-                                           goal->length, 0, &form) &&
-                             nl_linear_add(out, &form, -1));
+    const NLCheckedNodeId spans[] = {goal->extent, goal->length};
+    for (size_t i = 0; i < 2; ++i)
+        if (spans[i] && (!linear_length(l, goal->fragment, goal->world,
+                                        spans[i], 0, &form) ||
+                         !nl_linear_add(out, &form, i ? -1 : 1)))
+            return false;
+    return true;
 }
 
 /* The one reader of comparisons between several values on the current path.
@@ -2958,8 +3082,6 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
 {
     NLLinearForm goal;
     *contradictory = false;
-    const LinearScope site = {.edge = l->site};
-    l->scope = &site;
     if (!linear_goal(l, wanted, &goal) || !path.facts(path.context, l))
         return false;
     l->scope = NULL;
@@ -2974,10 +3096,17 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
             !nl_linear_agreed(facts, &goal, linear_maximum, l->atoms);
         return !*contradictory;
     }
+    /* The value of the result can be asked for where the bounds of one call
+     * say nothing of the iteration that broke, so a Break needs the relation
+     * itself. */
+    const bool breaks = wanted->relation && !wanted->arguments;
     const NLLinearFact *carried = facts;
-    for (size_t i = 0; i < l->atom_count; ++i)
+    for (size_t i = 0; !breaks && i < l->atom_count; ++i)
         carried = linear_carried(l, i, carried);
     carried = linear_strict(l, carried);
+    l->goal = goal;
+    l->known = carried;
+    l->asked = true;
     if (l->failed || !linear_proves(l, carried, &goal))
         return false;
     if (linear_contradicts(l, carried)) {
@@ -2992,17 +3121,25 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     return linear_proves(l, carried, &goal) && !linear_contradicts(l, carried);
 }
 
+static bool find_relation(const NLIntegerLinear *, const LinearGoal *,
+                          NLIntegerPath, bool *found);
+
 /* False signals workspace OOM. */
 static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
                           bool *found)
 {
+    const LinearScope site = {.edge = goal->fragment};
     bool contradictory = true;
     *found = false;
     for (int copies_only = 0; copies_only < 2 && contradictory; ++copies_only) {
         NLIntegerLinear l = {.versions = !copies_only,
                              .home = function_fragment(goal->fragment),
-                             .site = goal->fragment};
+                             .site = goal->fragment,
+                             .scope = &site};
         *found = linear_inquiry(&l, goal, path, &contradictory);
+        if (!*found && !contradictory && path.finds && !l.failed && l.asked &&
+            !find_relation(&l, goal, path, found))
+            l.failed = true;
         while (l.cells) {
             LinearCell *const cell = l.cells;
             l.cells = cell->previous;
@@ -3103,6 +3240,19 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
     else
         span->span_open = true;
     return true;
+}
+
+bool nl_integer_same_length(const NLCheckedFragment *f,
+                            const NLSemanticContext *world,
+                            NLCheckedNodeId left, NLCheckedNodeId right,
+                            NLIntegerPath path, bool *same)
+{
+    const LinearGoal at_most = {
+        .fragment = f, .world = world, .extent = left, .length = right};
+    const LinearGoal at_least = {
+        .fragment = f, .world = world, .extent = right, .length = left};
+    return linear_proved(&at_most, path, same) &&
+           (!*same || linear_proved(&at_least, path, same));
 }
 
 static bool index_in_span(NLIntegerRange range, size_t length)
@@ -3498,8 +3648,363 @@ static bool expression_replay_facts(void *context, NLIntegerLinear *l)
 
 static NLIntegerPath replay_path(ExpressionReplay *path)
 {
-    return (NLIntegerPath){expression_replay_range, expression_replay_facts,
-                           path};
+    return (NLIntegerPath){.refine = expression_replay_range,
+                           .facts = expression_replay_facts,
+                           .context = path};
+}
+
+/* The conditions that held where the loop began, whoever asks and wherever.
+ * Later ones are not in the list, so they cannot take part. */
+static bool loop_entry_facts(void *context, NLIntegerLinear *l)
+{
+    const NLLoopRelations *const loop = context;
+    for (size_t i = 0; i < loop->guard_count; ++i)
+        if (!nl_integer_guard_linear(l, &loop->guards[i], loop->body->context))
+            return false;
+    return true;
+}
+
+static NLIntegerPath loop_entry(NLLoopRelations *loop, bool finds)
+{
+    return (NLIntegerPath){
+        .facts = loop_entry_facts, .context = loop, .finds = finds};
+}
+
+/* The path to one exit of a loop body, after the path to the loop. */
+typedef struct {
+    const NLCheckedFragment *body, *edge;
+    NLCheckedNodeId site;
+    NLIntegerPath entry;
+} LoopEdge;
+
+static bool loop_edge_facts(void *context, NLIntegerLinear *l)
+{
+    const LoopEdge *const path = context;
+    ExpressionReplay inside = {
+        .fragment = path->edge, .site = path->site, .body = path->body};
+    return expression_replay_facts(&inside, l) &&
+           path->entry.facts(path->entry.context, l);
+}
+
+/* Whether every exit of this kind proves the relation of what it gives. */
+static bool exits_keep(const NLCheckedFragment *body,
+                       const LinearRelation *relation, NLControlExitKind kind,
+                       NLIntegerPath entry, bool *kept)
+{
+    *kept = true;
+    for (size_t i = 0; *kept && i < nl_control_exits_count(body->exits); ++i) {
+        const NLControlExitView *const exit =
+            nl_control_exit_view(body->exits, i);
+        if (exit->kind != kind)
+            continue;
+        const NLCheckedFragment *const edge = exit->source_owner;
+        const NLCheckedNodeView *const node =
+            edge ? nl_checked_node_view(edge, exit->source_node) : NULL;
+        if (!node ||
+            node->kind != (kind == NL_EXIT_BREAK ? NL_CHECKED_BREAK
+                                                 : NL_CHECKED_CONTINUE)) {
+            *kept = false;
+            return true;
+        }
+        NLCheckedNodeId arguments[NL_CONTROL_MAX_SLOTS] = {0};
+        NLCheckedNodeId argument = node->initializer;
+        for (size_t slot = 0;
+             kind != NL_EXIT_BREAK && slot < body->loop_relations->slots;
+             ++slot) {
+            const NLCheckedNodeView *const given =
+                nl_checked_node_view(edge, argument);
+            arguments[slot] = argument;
+            argument = given ? given->next_argument : 0;
+            if (!given) {
+                *kept = false;
+                return true;
+            }
+        }
+        LoopEdge path = {body, edge, exit->source_node, entry};
+        const LinearGoal goal = {
+            .fragment = edge,
+            .world = edge->context,
+            .relation = relation,
+            .body = body,
+            .arguments = kind == NL_EXIT_BREAK ? NULL : arguments,
+            .broken = kind == NL_EXIT_BREAK ? node->initializer : 0};
+        /* The search for a relation of the parameters ends there. */
+        if (!linear_proved(
+                &goal,
+                (NLIntegerPath){.facts = loop_edge_facts,
+                                .context = &path,
+                                .finds = entry.finds && kind == NL_EXIT_BREAK},
+                kept))
+            return false;
+    }
+    return true;
+}
+
+static bool entry_keeps(const NLCheckedFragment *body,
+                        const LinearRelation *relation, NLIntegerPath entry,
+                        bool *kept)
+{
+    const LinearGoal goal = {.fragment = body->scalar_loop_owner,
+                             .world = body->context,
+                             .relation = relation,
+                             .body = body,
+                             .arguments = body->loop_relations->initials};
+    /* No condition or value from before the loop speaks of a parameter, so the
+     * relations of the loop itself cannot answer here. */
+    entry.finds = false;
+    return linear_proved(&goal, entry, kept);
+}
+
+static bool same_relation(const LinearRelation *a, const LinearRelation *b)
+{
+    if (a->count != b->count || a->constant != b->constant)
+        return false;
+    for (size_t i = 0; i < a->count; ++i) {
+        size_t j = 0;
+        while (j < b->count &&
+               (a->terms[i].atom.owner != b->terms[j].atom.owner ||
+                a->terms[i].atom.value != b->terms[j].atom.value ||
+                a->terms[i].factor != b->terms[j].factor))
+            ++j;
+        if (j == b->count)
+            return false;
+    }
+    return true;
+}
+
+static bool lists_relation(const NLLoopRelations *list,
+                           const LinearRelation *relation)
+{
+    for (size_t i = 0; list && i < list->count; ++i)
+        if (same_relation(&list->kept[i], relation))
+            return true;
+    return false;
+}
+
+/* The value was there before the loop, so no iteration changes it. */
+static bool before_loop(const NLCheckedFragment *body, LinearAtom atom)
+{
+    const NLCheckedFragment *f = body;
+    for (size_t i = 0; f && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
+        const NLCheckedFragment *const parent = range_parent(f);
+        if (parent == atom.owner)
+            return parent && atom.value <= f->branch_value_prefix;
+        f = parent;
+    }
+    return false;
+}
+
+/* The relation that this form states about one loop, if it does. */
+static bool loop_relation(const NLIntegerLinear *l,
+                          const NLCheckedFragment *body, bool result,
+                          const NLLinearForm *form, LinearRelation *out)
+{
+    bool about = false;
+    *out = (LinearRelation){.count = form->count, .constant = form->constant};
+    for (size_t i = 0; i < form->count; ++i) {
+        LinearAtom atom = l->atoms[form->terms[i].atom];
+        atom.world = NULL;
+        atom.field = NULL;
+        atom.field_owner = NULL;
+        const bool own = result ? atom.owner == body->scalar_loop_owner &&
+                                      atom.producer == body->scalar_loop_site
+                                : loop_parameter(body, atom) != 0;
+        about |= own;
+        if (!own && !before_loop(body, atom))
+            return false;
+        if (own && !result)
+            atom.owner = NULL;
+        out->terms[i].atom = atom;
+        out->terms[i].factor = form->terms[i].factor;
+    }
+    return about;
+}
+
+/* Take the relation as a fact of the loop if its edges prove it. While the
+ * body is being checked, its Continues are not known yet. */
+static bool keep_relation(const NLCheckedFragment *body,
+                          const LinearRelation *relation, bool *kept)
+{
+    NLLoopRelations *const loop = body->loop_relations;
+    const NLIntegerPath entry = loop_entry(loop, false);
+    *kept = false;
+    /* After too many wrong ones, the last check of the body uses none. */
+    if (loop->count == LOOP_RELATIONS ||
+        (loop->refused && loop->refused->count == LOOP_REFUSALS) ||
+        lists_relation(loop, relation) ||
+        lists_relation(loop->refused, relation))
+        return true;
+    if (!entry_keeps(body, relation, entry, kept))
+        return false;
+    if (!*kept)
+        return true;
+    loop->kept[loop->count++] = *relation;
+    if (!loop->closed)
+        return true;
+    const bool success =
+        exits_keep(body, relation, NL_EXIT_CONTINUE, entry, kept);
+    if (!success || !*kept)
+        --loop->count;
+    return success;
+}
+
+enum {
+    LOOP_QUESTIONS = 24
+};
+
+/* The question without what this fact answers of it. */
+static void ask_without(NLLinearForm questions[LOOP_QUESTIONS], size_t *count,
+                        size_t from, const NLLinearFact *fact, bool shares)
+{
+    NLLinearForm rest = questions[from];
+    bool shared = false;
+    for (size_t i = 0; i < rest.count; ++i)
+        for (size_t j = 0; j < fact->form.count; ++j)
+            shared |= rest.terms[i].atom == fact->form.terms[j].atom &&
+                      rest.terms[i].factor == fact->form.terms[j].factor;
+    if (fact->unequal || shared != shares ||
+        !nl_linear_add(&rest, &fact->form, -1) || !rest.count)
+        return;
+    for (size_t i = 0; i < *count; ++i)
+        if (nl_linear_same(&questions[i], &rest))
+            return;
+    if (*count < LOOP_QUESTIONS)
+        questions[(*count)++] = rest;
+}
+
+/* What would answer the question together with at most two known facts. The
+ * facts of its own values come first. */
+static size_t loop_questions(const NLIntegerLinear *l,
+                             NLLinearForm questions[LOOP_QUESTIONS])
+{
+    size_t count = 1;
+    questions[0] = l->goal;
+    for (const NLLinearFact *f = l->known; f; f = f->next)
+        ask_without(questions, &count, 0, f, true);
+    const size_t direct = count;
+    for (const NLLinearFact *f = l->known; f; f = f->next)
+        ask_without(questions, &count, 0, f, false);
+    for (size_t from = 1; from < direct; ++from)
+        for (const NLLinearFact *f = l->known; f; f = f->next)
+            ask_without(questions, &count, from, f, true);
+    return count;
+}
+
+/* The failed question can be about what a loop keeps. False signals workspace
+ * OOM. */
+static bool find_relation(const NLIntegerLinear *l, const LinearGoal *goal,
+                          NLIntegerPath path, bool *found)
+{
+    NLIntegerPath again = path;
+    again.finds = false;
+    NLLinearForm questions[LOOP_QUESTIONS];
+    size_t count = 0;
+    /* The loop around the question, or the one that issued a value in it. */
+    const NLCheckedFragment *around = goal->fragment;
+    for (size_t i = 0;
+         around && !around->loop_relations && i < NL_SEMANTIC_MAX_DEPTH; ++i)
+        around = range_parent(around);
+    /* A Break asks only for its own loop, so the search ends there. */
+    const size_t results = path.facts == loop_edge_facts ? 0 : l->atom_count;
+    for (size_t a = 0; a <= results && !*found; ++a) {
+        const bool result = a < results;
+        const NLCheckedFragment *const body =
+            !result ? around
+            : l->atoms[a].producer
+                ? nl_checked_loop_body(l->atoms[a].owner, l->atoms[a].producer)
+                : NULL;
+        if (!body || !body->loop_relations)
+            continue;
+        if (!count)
+            count = loop_questions(l, questions);
+        for (size_t q = 0; q < count && !*found; ++q) {
+            LinearRelation relation;
+            bool kept;
+            if (!loop_relation(l, body, result, &questions[q], &relation))
+                continue;
+            /* What the Breaks need of the parameters answers for a result. */
+            if (!(result ? exits_keep(body, &relation, NL_EXIT_BREAK,
+                                      loop_entry(body->loop_relations, true),
+                                      &kept)
+                         : keep_relation(body, &relation, &kept)) ||
+                (kept && !linear_proved(goal, again, found)))
+                return false;
+        }
+    }
+    return true;
+}
+
+NLLoopRelations *nl_loop_relations_create(const NLCheckedFragment *body,
+                                          size_t guards)
+{
+    NLLoopRelations *const loop =
+        calloc(1, sizeof(*loop) + guards * sizeof(loop->guards[0]));
+    if (loop)
+        loop->body = body;
+    return loop;
+}
+
+void nl_loop_relations_enter(NLLoopRelations *loop, const NLIntegerGuard *guard)
+{
+    loop->guards[loop->guard_count++] = *guard;
+}
+
+void nl_loop_relations_start(NLLoopRelations *loop,
+                             const NLCheckedNodeId *initials, size_t count,
+                             const NLLoopRelations *refused)
+{
+    memcpy(loop->initials, initials, count * sizeof(*initials));
+    loop->slots = count;
+    loop->refused = refused;
+}
+
+/* The first relation that an edge does not keep, or the count. */
+static bool relations_kept(const NLCheckedFragment *body, NLIntegerPath entry,
+                           size_t *first)
+{
+    const NLLoopRelations *const loop = body->loop_relations;
+    bool kept = true;
+    for (*first = 0; loop && *first < loop->count; ++*first) {
+        const LinearRelation *const relation = &loop->kept[*first];
+        if (!entry_keeps(body, relation, entry, &kept) ||
+            (kept &&
+             !exits_keep(body, relation, NL_EXIT_CONTINUE, entry, &kept)))
+            return false;
+        if (!kept)
+            break;
+    }
+    return true;
+}
+
+NLCheckStatus nl_loop_relations_close(const NLCheckedFragment *body,
+                                      NLLoopRelations *refused)
+{
+    NLLoopRelations *const loop = body->loop_relations;
+    size_t first;
+    if (!loop)
+        return NL_CHECK_OK;
+    if (!relations_kept(body, loop_entry(loop, false), &first))
+        return NL_CHECK_OUT_OF_MEMORY;
+    if (first < loop->count) {
+        refused->kept[refused->count++] = loop->kept[first];
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    }
+    loop->closed = true;
+    loop->refused = NULL;
+    return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_loop_relations_replay(const NLCheckedFragment *body)
+{
+    /* The finished tree tells the entry's conditions once more. */
+    ExpressionReplay path = {.fragment = body->scalar_loop_owner,
+                             .site = body->scalar_loop_site};
+    size_t first;
+    if (!relations_kept(body, replay_path(&path), &first))
+        return NL_CHECK_OUT_OF_MEMORY;
+    return !body->loop_relations || first == body->loop_relations->count
+               ? NL_CHECK_OK
+               : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
 }
 
 bool nl_integer_replay_linear(const NLCheckedFragment *f, NLCheckedNodeId site,
@@ -3521,6 +4026,17 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
     return nl_integer_subspan(f, f->context, base, replay_path(&path), span,
                               fits);
+}
+
+bool nl_integer_replay_same_length(const NLCheckedFragment *f,
+                                   NLCheckedNodeId site,
+                                   const NLCheckedFragment *body,
+                                   NLCheckedNodeId left, NLCheckedNodeId right,
+                                   bool *same)
+{
+    ExpressionReplay path = {.fragment = f, .body = body, .site = site};
+    return nl_integer_same_length(f, f->context, left, right,
+                                  replay_path(&path), same);
 }
 
 bool nl_integer_replay_expression_range(const NLCheckedFragment *f,

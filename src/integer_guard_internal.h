@@ -203,7 +203,23 @@ typedef struct {
     NLIntegerRangeRefine refine;
     NLIntegerPathFacts facts;
     void *context;
+    bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
 } NLIntegerPath;
+/* What every iteration of a loop keeps between its parameters and the values
+ * from before it. An inquiry that fails without one asks for it. The entry
+ * and every Continue have to prove it. */
+typedef struct NLLoopRelations NLLoopRelations;
+NLLoopRelations *nl_loop_relations_create(const NLCheckedFragment *body,
+                                          size_t guards);
+/* One of the conditions in force before the body is checked. */
+void nl_loop_relations_enter(NLLoopRelations *, const NLIntegerGuard *);
+void nl_loop_relations_start(NLLoopRelations *, const NLCheckedNodeId *initials,
+                             size_t count, const NLLoopRelations *refused);
+/* Prove all of them for a checked body. One that an edge does not keep moves
+ * to the refused ones, and the body has to be checked again without it. */
+NLCheckStatus nl_loop_relations_close(const NLCheckedFragment *body,
+                                      NLLoopRelations *refused);
+NLCheckStatus nl_loop_relations_replay(const NLCheckedFragment *body);
 /* Prove that a checked sum or difference fits. False signals workspace OOM. */
 bool nl_integer_linear_arithmetic(const NLCheckedFragment *,
                                   const NLSemanticContext *,
@@ -223,6 +239,15 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *, NLCheckedNodeId site,
                                const NLCheckedFragment *body,
                                NLCheckedNodeId base, NLSemanticValueView *span,
                                bool *fits);
+/* Prove that two spans have one length. False signals workspace OOM. */
+bool nl_integer_same_length(const NLCheckedFragment *,
+                            const NLSemanticContext *, NLCheckedNodeId left,
+                            NLCheckedNodeId right, NLIntegerPath, bool *same);
+bool nl_integer_replay_same_length(const NLCheckedFragment *,
+                                   NLCheckedNodeId site,
+                                   const NLCheckedFragment *body,
+                                   NLCheckedNodeId left, NLCheckedNodeId right,
+                                   bool *same);
 bool nl_integer_replay_expression_range(const NLCheckedFragment *,
                                         NLCheckedNodeId site,
                                         const NLCheckedFragment *body,

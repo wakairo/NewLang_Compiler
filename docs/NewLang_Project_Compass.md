@@ -28,6 +28,7 @@
 | 外部プログラマーに先に価値を返す長期指針、五つの製品価値証拠、相互協力／PoC公開の境界 | [Product Strategy §1.4](NewLang_Product_Value_Strategy.md#14-製品価値の長期実証と外部協力)（唯一の製品正本） |
 | CがRustでなく選ばれる可能性の文献証拠・13事例・限界（非規範、未独立検証） | [C/Rust target discovery 2026-10-17](research/C_Rust_Target_Discovery_2026-10-17.md) |
 | 今の North Star、topology、per-hop unchecked の例外、L/R/P/V/C、PASS/FAIL | [North Star Product Validation](NewLang_North_Star_Product_Validation.md) §§1,6–11 |
+| C と Pank を混ぜて使う時の約束、限界、移す手順 | [C から Pank への移行像](NewLang_C_Migration.md) |
 | 長期の C-class workload と現段階の coverage | [C Replacement Coverage Map](NewLang_C_Replacement_Coverage_Map.md) |
 | 現在の normative semantics | [v0仕様](reference/NewLang_v0_spec.md) · [版の確認](reference/CURRENT_SPEC.md) |
 | checked / `unchecked` / `requires fn` / safe wrapper、正しい Domain stability | [現行仕様](reference/NewLang_v0_spec.md) §§8,10,20 |
