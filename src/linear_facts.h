@@ -39,6 +39,10 @@ typedef NLWide (*NLLinearMaximum)(const void *atoms, size_t atom);
  * reaches its limit proves nothing. */
 bool nl_linear_proves(const NLLinearFact *facts, const NLLinearForm *goal,
                       NLLinearMaximum maximum, const void *atoms);
+/* The same from facts that do not contradict each other. The list may hold
+ * others that do, in any order. */
+bool nl_linear_agreed(const NLLinearFact *facts, const NLLinearForm *goal,
+                      NLLinearMaximum maximum, const void *atoms);
 bool nl_linear_contradicts(const NLLinearFact *facts, NLLinearMaximum maximum,
                            const void *atoms);
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b);

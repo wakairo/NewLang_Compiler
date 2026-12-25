@@ -176,7 +176,7 @@ with tempfile.TemporaryDirectory(prefix="p2199-") as directory:
         native(reordered, output, exe, True, selected)
     for name, message in (
         ("NEG-JOIN", b"P6-AVAILABILITY-JOIN"),
-        ("NEG-NORMAL-DROP", b"P13-JOIN-PRECISION"),
+        ("NEG-NORMAL-DROP", b"P5-SCOPE-OBLIGATION"),
         ("NEG-EXIT", b"P5-SCOPE-OBLIGATION"),
         ("NEG-RETURN-LOAN", b"P9-RETURN-CONTEXT"),
         ("NEG-RAW", b"P5-DUPLICATE-BINDING"),

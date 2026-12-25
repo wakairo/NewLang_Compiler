@@ -14,6 +14,8 @@ typedef struct {
     NLLinearMaximum maximum;
     const void *atoms;
     size_t combinations;
+    NLLinearFact *used; /* null, or the facts of the proof under way */
+    size_t used_count;
 } Search;
 
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b)
@@ -94,6 +96,34 @@ static void reduce(NLLinearForm *form)
 
 static bool at_most_zero(Search *, const NLLinearForm *goal, size_t depth);
 
+static bool contradicts(Search *search)
+{
+    for (size_t depth = 0; depth < MAX_COMBINED_FACTS; ++depth)
+        for (const NLLinearFact *f = search->facts; f; f = f->next) {
+            /* One is at most this form, because the fact is not positive. */
+            NLLinearForm rest = {.constant = 1};
+            if (!f->unequal && nl_linear_add(&rest, &f->form, -1) &&
+                at_most_zero(search, &rest, depth))
+                return true;
+        }
+    return false;
+}
+
+/* Both searches share one limit. */
+static bool used_facts_agree(Search *search)
+{
+    Search used = *search;
+    used.facts = NULL;
+    used.used = NULL;
+    for (size_t i = 0; i < search->used_count; ++i) {
+        search->used[i].next = used.facts;
+        used.facts = &search->used[i];
+    }
+    const bool agree = !contradicts(&used);
+    search->combinations = used.combinations;
+    return agree;
+}
+
 /* With fact <= 0, the goal is at most zero if the remaining sum is. */
 static bool combine(Search *search, const NLLinearForm *goal,
                     const NLLinearForm *fact, size_t atom, size_t depth)
@@ -110,7 +140,12 @@ static bool combine(Search *search, const NLLinearForm *goal,
         !nl_linear_add(&rest, fact, needed < 0 ? needed : -needed))
         return false;
     reduce(&rest);
-    return at_most_zero(search, &rest, depth - 1);
+    if (search->used)
+        search->used[search->used_count++].form = *fact;
+    const bool found = at_most_zero(search, &rest, depth - 1);
+    if (search->used)
+        --search->used_count;
+    return found;
 }
 
 static bool at_most_zero(Search *search, const NLLinearForm *goal, size_t depth)
@@ -119,7 +154,7 @@ static bool at_most_zero(Search *search, const NLLinearForm *goal, size_t depth)
     while (positive < goal->count && goal->terms[positive].factor < 0)
         ++positive;
     if (positive == goal->count && goal->constant <= 0)
-        return true;
+        return !search->used || used_facts_agree(search);
     if (!depth)
         return false;
     /* Each atom with a positive factor needs an upper bound. Without one, a
@@ -145,27 +180,33 @@ static bool at_most_zero(Search *search, const NLLinearForm *goal, size_t depth)
 }
 
 /* Short proofs first, so an unrelated fact does not use up the search. */
+static bool proves(Search *search, const NLLinearForm *goal)
+{
+    for (size_t depth = 0; depth <= MAX_COMBINED_FACTS; ++depth)
+        if (at_most_zero(search, goal, depth))
+            return true;
+    return false;
+}
+
 bool nl_linear_proves(const NLLinearFact *facts, const NLLinearForm *goal,
                       NLLinearMaximum maximum, const void *atoms)
 {
     Search search = {.facts = facts, .maximum = maximum, .atoms = atoms};
-    for (size_t depth = 0; depth <= MAX_COMBINED_FACTS; ++depth)
-        if (at_most_zero(&search, goal, depth))
-            return true;
-    return false;
+    return proves(&search, goal);
+}
+
+bool nl_linear_agreed(const NLLinearFact *facts, const NLLinearForm *goal,
+                      NLLinearMaximum maximum, const void *atoms)
+{
+    NLLinearFact used[MAX_COMBINED_FACTS] = {0};
+    Search search = {
+        .facts = facts, .maximum = maximum, .atoms = atoms, .used = used};
+    return proves(&search, goal);
 }
 
 bool nl_linear_contradicts(const NLLinearFact *facts, NLLinearMaximum maximum,
                            const void *atoms)
 {
     Search search = {.facts = facts, .maximum = maximum, .atoms = atoms};
-    for (size_t depth = 0; depth < MAX_COMBINED_FACTS; ++depth)
-        for (const NLLinearFact *f = facts; f; f = f->next) {
-            /* One is at most this form, because the fact is not positive. */
-            NLLinearForm rest = {.constant = 1};
-            if (!f->unequal && nl_linear_add(&rest, &f->form, -1) &&
-                at_most_zero(&search, &rest, depth))
-                return true;
-        }
-    return false;
+    return contradicts(&search);
 }

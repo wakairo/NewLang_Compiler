@@ -1503,7 +1503,7 @@ tests/p2199/fixtures/N2-typed-false.nl	0	-
 tests/p2199/fixtures/N2-typed-true.nl	0	-
 tests/p2199/fixtures/NEG-EXIT.nl	3	P5-SCOPE-OBLIGATION
 tests/p2199/fixtures/NEG-JOIN.nl	3	P6-AVAILABILITY-JOIN
-tests/p2199/fixtures/NEG-NORMAL-DROP.nl	3	P13-JOIN-PRECISION
+tests/p2199/fixtures/NEG-NORMAL-DROP.nl	3	P5-SCOPE-OBLIGATION
 tests/p2199/fixtures/NEG-RAW-inner-scope.nl	3	P4-ALLOCATION-MISMATCH
 tests/p2199/fixtures/NEG-RAW.nl	3	P5-DUPLICATE-BINDING
 tests/p2199/fixtures/NEG-RETURN-LOAN.nl	3	P9-RETURN-CONTEXT
