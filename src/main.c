@@ -6537,9 +6537,20 @@ static bool retained_scalar_comparison(const NLCheckedFragment *f,
 
 static int report_export_failure(const NLSource *source,
                                  const NLSyntaxView *function,
+                                 NLCheckStatus status,
                                  NLCheckDiagnostic diagnostic)
 {
     diagnostic.span = function->data.function.name;
+    if (!diagnostic.diagnostic.code)
+        return status == NL_CHECK_OUT_OF_MEMORY
+                   ? report_error("P3-OUT-OF-MEMORY",
+                                  "host allocation failed during semantic "
+                                  "checking",
+                                  nl_source_name(source), 3)
+                   : report_error("P3-RESOURCE-LIMIT",
+                                  "the arguments from C exceed the resource "
+                                  "budget",
+                                  nl_source_name(source), 3);
     return render_check_failure(source, &diagnostic, (NLSourceSpan){0});
 }
 
@@ -6577,7 +6588,8 @@ static int compile_exports(const char *path, const NLSource *source,
             export_call_check(call, context, &diagnostic);
         if (status != NL_CHECK_OK) {
             *failure = status;
-            result = report_export_failure(source, declaration, diagnostic);
+            result =
+                report_export_failure(source, declaration, status, diagnostic);
             goto done;
         }
         if (!library)
@@ -6630,7 +6642,7 @@ static int compile_exports(const char *path, const NLSource *source,
                      " * --emit-c-library --contracts=%s */\n",
                      slash ? slash + 1 : path,
                      assume_contracts ? "assume" : "check") >= 0;
-        ok = fclose(stream) == 0 && ok &&
+        ok = fclose(stream) == 0 && ok && origin &&
              export_emit_library(library, &plan, context, calls, count,
                                  origin) &&
              fflush(library->source) == 0 && fflush(library->header) == 0;
