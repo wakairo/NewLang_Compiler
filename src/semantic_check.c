@@ -5238,6 +5238,32 @@ static bool aggregate_formal_loan(const Check *check, NLTypeId target,
     return false;
 }
 
+/* A heap array in a product is lent with the product. */
+static bool heap_field_place(const NLSemanticContext *c,
+                             NLSemanticPlaceView place)
+{
+    if (!nl_heap_array_type(c, place.type) || !place.parent_aggregate)
+        return false;
+    const NLSemanticPlaceView whole = c->places[place.parent_aggregate - 1];
+    return whole.independent_root && !whole.parent_aggregate &&
+           !whole.parent_sum && nl_ordinary_copy_product_type(c, whole.type);
+}
+
+static bool array_formal_loan(const Check *check, NLTypeId backing,
+                              NLAccessSyntax access, NLReferenceFacts ref)
+{
+    const NLSemanticContext *c = check->context;
+    const NLSemanticPlaceView place = c->places[ref.place - 1];
+    if (aggregate_formal_loan(check, backing, access, ref))
+        return true;
+    if (!heap_field_place(c, place))
+        return false;
+    ref.place = place.parent_aggregate;
+    ref.incarnation = place.parent_incarnation;
+    return aggregate_formal_loan(check, c->places[ref.place - 1].type, access,
+                                 ref);
+}
+
 static int ref_order(NLReferenceFacts, NLReferenceFacts);
 
 /* The caller lent this very element. */
@@ -5387,8 +5413,8 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
         NLReferenceFacts root = reference;
         root.place = array_root;
         root.incarnation = place.parent_incarnation;
-        if (!aggregate_formal_loan(check, c->places[array_root - 1].type,
-                                   type.access, root) &&
+        if (!array_formal_loan(check, c->places[array_root - 1].type,
+                               type.access, root) &&
             !element_formal(check, reference))
             array_root = 0;
     }
@@ -6444,32 +6470,6 @@ static bool array_subscript(Check *check, NLCheckedNodeId operand)
         return false;
     }
     return true;
-}
-
-/* A heap array in a product is lent with the product. */
-static bool heap_field_place(const NLSemanticContext *c,
-                             NLSemanticPlaceView place)
-{
-    if (!nl_heap_array_type(c, place.type) || !place.parent_aggregate)
-        return false;
-    const NLSemanticPlaceView whole = c->places[place.parent_aggregate - 1];
-    return whole.independent_root && !whole.parent_aggregate &&
-           !whole.parent_sum && nl_ordinary_copy_product_type(c, whole.type);
-}
-
-static bool array_formal_loan(const Check *check, NLTypeId backing,
-                              NLAccessSyntax access, NLReferenceFacts ref)
-{
-    const NLSemanticContext *c = check->context;
-    const NLSemanticPlaceView place = c->places[ref.place - 1];
-    if (aggregate_formal_loan(check, backing, access, ref))
-        return true;
-    if (!heap_field_place(c, place))
-        return false;
-    ref.place = place.parent_aggregate;
-    ref.incarnation = place.parent_incarnation;
-    return aggregate_formal_loan(check, c->places[ref.place - 1].type, access,
-                                 ref);
 }
 
 static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
@@ -12400,8 +12400,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (ordinary) {
             if (counts[0] && !link_pointer &&
                 (results[i].type != types[0] ||
-                 !nl_ordinary_copy_package(post[i], types[0], results[i].value,
-                                           0, 0))) {
+                 !(nl_ordinary_sum_type(c, types[0])
+                       ? nl_ordinary_sum_package(post[i], types[0],
+                                                 results[i].value)
+                       : nl_ordinary_copy_package(post[i], types[0],
+                                                  results[i].value, 0, 0)))) {
                 if_precision(check, syntax->span);
                 return 0;
             }
@@ -13049,8 +13052,10 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                 (j >= b->binding_count ||
                  b->bindings[j].view.availability != NL_CONSUMED ||
                  c->bindings[j].view.value != b->bindings[j].view.value ||
-                 b->values[c->bindings[j].view.value - 1].carrier !=
-                     NL_CARRIER_ENDED))
+                 (b->values[c->bindings[j].view.value - 1].carrier !=
+                      NL_CARRIER_ENDED &&
+                  !(product && e->count == 1 &&
+                    e->values[0].value == c->bindings[j].view.value))))
                 goto precision;
     }
     for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
@@ -22240,9 +22245,17 @@ static bool complete_nominal_applications(Check *check,
         const NLSyntaxView *v = nl_syntax_node_view(n);
         if (v->kind == NL_SYNTAX_FIXED_ARRAY_TYPE && !check_type(check, n))
             return false;
-        if (v->kind == NL_SYNTAX_EXPR_CALL && v->data.call.type &&
-            !heap_array_type(check, v->data.call.type, v->span))
-            return false;
+        if (v->kind == NL_SYNTAX_EXPR_CALL && v->data.call.type) {
+            /* Two branches that make the same trial have to agree on it. */
+            NLTypeId option;
+            const NLTypeId type =
+                heap_array_type(check, v->data.call.type, v->span);
+            if (!type || !host(check,
+                               nl_ordinary_option_registry(check->context, type,
+                                                           &option),
+                               v->span))
+                return false;
+        }
         if ((v->kind == NL_SYNTAX_TYPE_APPLICATION ||
              v->kind == NL_SYNTAX_AGGREGATE ||
              v->kind == NL_SYNTAX_AGGREGATE_BINDING) &&

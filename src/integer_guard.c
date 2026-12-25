@@ -1964,7 +1964,7 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
     if ((source ? source->kind == NL_CHECKED_SPAN_ELEMENT
                 : !original || !span.span_open) ||
         (loan ? loan->loan.access != NL_ACCESS_WRITE || loan->loan.from_ptr ||
-                    loan->field.present
+                    (loan->field.present && !span.span_open)
               : !inductive_loop))
         return true;
     const NLIntegerSpanBounds bounds = {

@@ -623,6 +623,10 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
         if (status != NL_CHECK_OK)
             return status;
     }
+    NLValueFactId fact;
+    NLCheckStatus s = nl_sem_fresh_fact(c, &fact);
+    if (s != NL_CHECK_OK)
+        return s;
     /* The aggregate remains the sole owner of the Option package. Its fixed
      * child hosts a conditional occurrence, which whole-Option Change ends. */
     nl_sum_detach(c, child);
@@ -632,8 +636,7 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
          at = whole) {
         if (++depth > NL_SEMANTIC_MAX_DEPTH)
             return NL_CHECK_RESOURCE_LIMIT;
-        const NLCheckStatus s =
-            replace_member(c, whole, c->places[at - 1].parent_field_index,
+        s = replace_member(c, whole, c->places[at - 1].parent_field_index,
                            value, &value);
         if (s != NL_CHECK_OK)
             return s;
@@ -645,10 +648,7 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
     if (discard)
         nl_sem_end_value(c, p.current_value);
     c->places[child - 1].current_value = incoming;
-    const NLCheckStatus s =
-        nl_sem_fresh_fact(c, &c->places[child - 1].current_fact);
-    if (s != NL_CHECK_OK)
-        return s;
+    c->places[child - 1].current_fact = fact;
     return product ? nl_fixed_refresh_product(c, child)
                    : nl_sum_attach(c, child);
 }

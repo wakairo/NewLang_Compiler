@@ -2007,7 +2007,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                   &value)) {
         return false;
     } else {
-        owned_replay = !match->terminates && value.variant &&
+        owned_replay = !match->terminates && match->tail && value.variant &&
                        nl_ordinary_sum_type(f->context, type) &&
                        !f->context->types[type - 1].view.is_copy;
         if (match->terminates
@@ -2571,6 +2571,8 @@ static bool copy_call_array_loan(const CopyCallFrame *frame,
     if (!nl_semantic_place_view(c, actual->place, &root))
         return false;
     if (nl_heap_array_type(c, root.type)) {
+        if (copy_call_lexical_loan(frame, actual, true))
+            return true;
         /* The loan of a product also lends the heap array inside it. */
         NLReferenceFacts whole = *actual;
         whole.place = root.parent_aggregate;
