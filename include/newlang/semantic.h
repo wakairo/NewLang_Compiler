@@ -84,6 +84,10 @@ typedef struct {
     /* The Array behind a span parameter, whose extent no body knows. Each of
      * its two elements stands for any number of them. */
     bool unknown_extent;
+    /* This value is a heap array or a product or Option that holds one. Its
+     * elements belong to the value, so it moves as one package, and the
+     * package is released exactly once. */
+    bool owns_heap;
     size_t size, alignment; /* compiler/target facts, not aggregate ABI */
 } NLSemanticTypeView;
 
@@ -168,6 +172,9 @@ typedef struct {
     /* Relative to the scoped Array root. An open span has a start and length
      * that are only known when it runs, within these elements. */
     size_t span_start, span_length;
+    /* The evaluated usize that is the length of this heap array, or of a span
+     * of all its elements. It goes with the value, never with a place. */
+    NLValueId length_value;
     NLPlaceId slot_place; /* unique empty typed occupancy responsibility */
     NLBackingRegionId allocation_region; /* final-deallocation authority */
     NLBackingRange occupancy; /* Storage/slot responsibility, value-owned */

@@ -380,6 +380,84 @@ fn main() -> unit {
 
 任意の graph membership や別 root の所有権の推定、並行公開、再入時の中間状態の公開は Deferred。
 
+## 3.2c 実行時の長さの配列 `HeapArray<T>`
+
+`HeapArray<T>` は、実行時に決まる個数の `T` が連続する動的領域の、唯一の持ち主である。全要素は確保の時から解放まで live で、要素数は変わらない。non-Copy かつ non-Discardable とする。
+
+`T` は、数値型、`bool`、`byte` と、それらだけから成る積及び固定 Array のうち、target 上の大きさが1以上の、完結した型とする。
+
+| ソース | 条件と結果 |
+| --- | --- |
+| `try_heap_array<T>(n)` | `n: usize` を一度評価する。成功すれば、ちょうど `n` 個の `T` を覆う fresh な BackingRegion を標準の確保器から得て、全要素をゼロの値で初期化し、`Option<HeapArray<T>>` の `Some` で返す。 |
+| `array_span(r)` | 貸した持ち主から、全要素の span を得る（§25.9）。 |
+| `release_heap(b)` | `HeapArray<T>` の値を一度消費する。全要素の寿命を終え、領域を標準の確保器へ返し、`unit` を返す。 |
+
+- **失敗。** `n * sizeof(T)` の数学上の値が target の `PTRDIFF_MAX` を超える要求は、確保を試みる前に `None` とする。この判定は桁あふれで変わらない。確保に失敗した場合も `None` とする。どちらも trap ではない。`None` は新しい責務を渡さず、呼出側が既に持つ責務を変えない。
+- **長さ0。** `n` が0なら確保を行わず、BackingRegion を持たない `Some` を返す。その範囲の長さは0で、`release_heap` は同じように一度だけ行う。
+- **ゼロの値。** 数値は0、`bool` は `false`、`byte` は0とし、積と固定 Array は構成要素のゼロの値から成る。
+- **領域。** 領域は要素だけを覆い、管理情報を置かない。別の live な HeapArray、slot、local の範囲と重ならない。
+- **長さの事実。** 同じ持ち主から得る全体の範囲の長さは、いつも確保の時の `n` に等しい。持ち主を移しても変わらない。
+
+要素の寿命は、持ち主の値が隠して持つ governing identity に従う。この identity と、領域の Allocation 及び占有の責務は、source から個別に取り出せない。
+
+### 移転、分解、解放
+
+`HeapArray<T>` は普通の non-Copy 値として扱い、value-use（§4.7）、評価順（§7）、消費と移転（§18.6）、合流と退出（§§27.3–4、27.9）の規則をそのまま用いる。持ち主の移転は、領域、要素、長さ、governing identity を変えず、要素を写さない。貸出中の持ち主と、それを field に持つ積は、消費も移転もできない（§13.7）。
+
+次の位置に使える。
+
+- ordinary local、普通の非 generic 関数の by-value parameter と result
+- §16.3.7 の積の field。field が複数あってもよい
+- `Option<HeapArray<T>>`。位置は ordinary local、by-value parameter と result とし、by-value の `match` で取り出す
+
+`HeapArray` を field に持つ積は non-Copy かつ non-Discardable になる（§4.5）。取り出すには §16.1 の全体分解を使い、field だけを消費することはできない。分解は領域を解放しない。得た `HeapArray` の束縛が、それぞれの解放の責務を持つ。
+
+一つの関数の中で、取得済みの持ち主は、後の確保が `None` になった経路を含むすべての正常な出口で、解放するか、移すか、結果として返す。
+
+### この版で選ばないもの
+
+`HeapArray<T>` そのものと、それを内包する型の place に、参照越しの `replace`、`store`、`swap` は使えない。直接の貸出、`r@label`、仮引数、直和の payload など、どこから得た ref でも同じとする。内包は積、直和、固定 Array、generic の実体を通して再帰的に決める。中から借りた範囲が残っていないことを示す検査を、この版に置かないためである。
+
+ほかに、伸長と再確保、初期化しない確保、ほかの確保器、`HeapArray` の直接の ref の仮引数、`Option<HeapArray<T>>` の field、`Option<HeapArray<T>>` 以外の `HeapArray` を内包する直和、その borrowed match、loop parameter、固定 Array の要素、generic の実引数、heap root への配置は **Deferred** とする。要素の ref への `ptr_from_ref` も選ばない。
+
+### 例
+
+```newlang
+struct Text { data: HeapArray<u8>, used: usize }
+
+fn new_text(data: HeapArray<u8>) -> Text {
+    Text { data: data, used: usize(0) }
+}
+
+fn push(t: ref<write,Text>, x: u8) -> bool {
+    let out = array_span(t@data);
+    let at = read(t@used);
+    if (at < len(out)) {
+        store(element(out, at), x);
+        store(t@used, at + usize(1));
+        true
+    } else { false }
+}
+
+fn end_text(t: Text) -> unit {
+    let Text { data, used } = t;
+    release_heap(data)
+}
+
+fn main() -> unit {
+    match try_heap_array<u8>(usize(4096)) {
+        None => { unit },
+        Some(b) => {
+            let t = new_text(b);
+            let ok = loan_write(t) { |w| push(w, u8(65)) };
+            end_text(t)
+        },
+    }
+}
+```
+
+`release_heap(data)` を書かなければ、`data` が Available のまま正常な出口に達するので拒否される。`used` は利用者の値で、言語はこれを要素の初期化や範囲の証拠にしない。
+
 ## 3.3 Storage
 
 `Storage` は、liveな BackingRegion 内の
@@ -782,6 +860,7 @@ v0 の core types は少なくとも次の property を持つ。
 | `Storage` | no | no |
 | `slot<T>` | no | no |
 | `LifetimeDomain` | no | no |
+| `HeapArray<T>` | no | no |
 
 ordinary ref / span は scope-bound capability だが Copy である。
 copy された ref / span は同じ underlying authority と同じ scope dependency を共有する。
@@ -3524,6 +3603,8 @@ len、index、free-list 等の metadata は occupancy の状態を記述する�
 metadata の値や更新だけで raw / live claim を発行、複製、破棄したり、全範囲の `Storage` を復元したりしてはならない。
 同じ byte の occupancy responsibility を重複して扱ってはならない。型付き root に対する責務は §3.6 と §14 の lifetime transition で移る。
 
+`HeapArray<T>`（§3.2c）は、全要素が常に live な動的領域の持ち主である。その長さも状態の記述であり、権限を生まない。
+
 動的 subrange の claim 抽出・返却、混在領域の公開 owner・receipt、動的領域から全範囲の `Storage` を取り出す API は **Deferred** とする。
 将来これらを公開する境界でも、元の BackingRegion / root に対応する責務を一度だけ移す。
 claim が outstanding の間は、その責務の再発行と、責務を回収しない領域終了を禁止する。
@@ -3746,6 +3827,8 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 §16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` の発行は §3.2a に従う。
 
+この積の field に §3.2c の `HeapArray<T>` も使える。それを持つ完成した積 `S` は、普通の非 generic 関数の `ref<read,S>` と `ref<write,S>` の仮引数で借りられる。
+
 ### 16.3.8 自己 pointer 型と普通の Copy 積の混在
 
 同じ unit の recursive product・Copy product・ordinary function の混在は §16.3.6 に従う。それぞれの型・実フィールド・place を独立に解決する。
@@ -3802,7 +3885,7 @@ checked artifact の証拠では、単位、型、実フィールド、実 sourc
 | `r@label` | scoped ordinary ref の binding 又は formal `r` から、実際の fixed child に同じ mode の ordinary ref を導出する。parent loan、governing lifetime と actual field の依存を保持する。 |
 | §17.4 の ordinary ref 操作 | 実際に得た fixed child の ref に §17.4 を適用する。direct の `r@label` を実参照の引数に書ける。 |
 
-この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
+この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。§3.2c の `HeapArray<T>` の field には、`r@label` と、`loan_read(local@label)`／`loan_write(local@label)` だけを適用し、得た ref は `array_span` にだけ使える。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
 
 `replace` は actual 旧値を返し、固定フィールドと enclosing root の incarnation を保つ。Change の対象は選んだ child と必要な祖先の current fact。sum field の全体を置換した場合には §26.7 に従い旧 occurrence を終了して該当する新しい occurrence を開始する。既に別であると証明した sibling の値と occurrence は保つ。効果を受ける place への依存を持つ capability が live な場合は、通常の競合条件で拒否する。caller-visible ref を受け取る known direct helper でも actual projection・mode・caller scope と effect を各 call で照合する。
 
@@ -3867,6 +3950,8 @@ field subobject lifetime-startまたは`PartiallyLiveAggregate` stateを意味�
 | `replace(w, v)` | 実 `ref<write,T>` の write capability と実 access、旧値を返すための read access がある。`v` は厳密に `T` の適格な新値。 | 同じ place に新値を置き、実旧値を返す。 |
 | `store(w, v)` | 実 `ref<write,T>` の write capability と実 write access があり、`Discardable(T)` が成立する。`v` は厳密に `T` の適格な新値。 | 実旧値を返さず一つの更新として処理し、`unit` を返す。 |
 | `swap(a, b)` | 同じ厳密型 `T` の current live place に対する二つの実 `ref<write,T>`。異なる place では実値の受渡しに必要な read／write access がある。 | 異なる place では両値を一つの遷移で交換する。同じ place なら実引数の評価後、状態を変えない。`unit` を返す。 |
+
+`HeapArray<T>` そのものと、それを内包する型の place は、どこから得た ref でも、`replace`、`store`、`swap` の対象にしない（§3.2c）。
 
 各操作の競合・依存の保存と失効は §§13.5a、13.5b に従う。ref の入手経路ごとに read／write の mode や実 access を再確認する。この表から新しい ref の発行・scope の延長・EndRoot は生じない。raw backing の byte 操作は §24 の規則に従う。
 
@@ -6121,6 +6206,7 @@ reverse conversionは提供しない。
 
 §11.4と同様に、already-selected contextが`span<read,T>`を要求する場合、
 `span<write,T>`をbuilt-in contextual weakeningで使用してよい。
+型を書いた構成子 `Option<span<read,T>>::Some(…)` の中身も、この選択済みのcontextに当たる。`Option<span<write,T>>` の値を `Option<span<read,T>>` として使うことはできない。
 candidate lookup / overload rankingのgeneral implicit conversionにはしない。
 
 ## 25.9 Array -> span
@@ -6142,6 +6228,8 @@ array refが持つsemantic dependencyも継承する。
 
 `Array<T,0>` からはvalid zero-length spanを得る。
 
+`array_span` は `ref<mode, HeapArray<T>>` にも使え、全要素の `span<mode,T>` を返す。result length は持ち主の要素数。span は ref の scope と依存を継承し、write の span も持ち主を移転又は解放する権限を持たない。この ref は、`HeapArray` の local の貸出と、§17.1 の field から得る。以下の span の操作と §25.11 の受渡しは、固定 Array 由来の span と同じ規則による。
+
 Cのarray-to-pointer decayに相当するimplicit conversionは導入しない。
 Array から span への変換は、次に選ぶ明示的な typed operation とする。
 
@@ -6153,8 +6241,8 @@ Array から span への変換は、次に選ぶ明示的な typed operation と
 
 ## 25.10 dynamic container / custom backing bridge
 
-動的な claim や custom backing からの span materialization は **Deferred** とする。
-固定 Array 由来の span は §25.9 に従う。metadata だけから span の access や stability を得ることはできない（§15）。
+§3.2c の `HeapArray` を除き、動的な claim や custom backing からの span materialization は **Deferred** とする。
+固定 Array と `HeapArray` 由来の span は §25.9 に従う。metadata だけから span の access や stability を得ることはできない（§15）。
 
 ## 25.11 scope / function boundary
 
@@ -6192,6 +6280,8 @@ fn tail(s: span<read,T>) -> span<read,T>
 `ResultScopeDeps = InputScopeDeps(...)` のようなinterprocedural borrowed-result lifetime polymorphismは、
 spanだけのためには導入せずDeferredとする。
 
+これはspan固有の問題ではなく、ordinary refをfunctionから返せないv0の既存境界と同じである。
+
 ### 普通の関数の仮引数
 
 普通の非 generic 関数の仮引数の型に、`span<read,T>`、`span<write,T>`、`Option<span<read,T>>`、`Option<span<write,T>>` を使える。この位置の `T` は、§25.2b の要素型のうち、数値型、`bool`、`byte` と、それらだけから成る積及び固定 Array とする。
@@ -6225,8 +6315,6 @@ fn find_or(s: Option<span<read,u8>>, x: u8, missing: bool) -> bool {
 ```
 
 `find_or(Option<span<read,u8>>::None, u8(1), true)` は `true` を返す。長さ0の span を `Some` で渡した場合は `false` を返す。
-
-これはspan固有の問題ではなく、ordinary refをfunctionから返せないv0の既存境界と同じである。
 ## 25.12 effect summary / overlap precision
 
 v0はspan導入のためにgeneral integer/range theorem proverを追加しない。
@@ -6458,6 +6546,8 @@ Result<T,E>:
 §3.2a の typed allocation は §3.2a の core nominal type を payload に持つ concrete `Option<OneBacking>` を返す。その既知の instantiation は §26.9–13 で扱う。
 
 `Option<span<mode,T>>` は §25.11 の仮引数と、その実引数の位置に限って使える。payload の span は元の scope と依存を保ち、`Option` に入れても保存できる値にはならない。
+
+`Option<HeapArray<T>>` は、§3.2c の位置に限って使える。
 
 ## 26.3 construction
 
@@ -8211,7 +8301,7 @@ language semantics ではなく implementation requirement として、generic m
 次の機構の公開 surface は **Deferred** とする。
 
 - raw `Storage` の split / merge（§3.3）と opaque lifetime-root relocation（§24.4–5）
-- 動的な claim、owner / receipt、prefix / two-range、動的領域からの whole `Storage` recovery（§15）
+- 動的な claim、§3.2c 以外の owner / receipt、prefix / two-range、動的領域からの whole `Storage` recovery（§15）
 - custom backing からの span materialization（§25.10）
 - `storage_addr`（§24.1a）、`uintptr` の公開型・変換・座標保証（§9）
 
@@ -8291,8 +8381,9 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | 裁定 | 内容 |
 | --- | --- |
 | v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）、既に得た Array 値の `consume_array`（§25.2a）。 |
+| v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field（§3.2c）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
-| Deferred | address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | `HeapArray` の置換・伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 

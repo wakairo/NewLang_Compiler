@@ -18,7 +18,9 @@ nl_array4_update_change(const NLCheckedFragment *, const NLSemanticContext *,
 static bool array_element_layout(const NLSemanticContext *c, NLTypeId element,
                                  NLNominalLayout *layout)
 {
-    return (nl_ordinary_copy_member_type(c, element) ||
+    return element && element <= c->type_count &&
+           !c->types[element - 1].view.owns_heap &&
+           (nl_ordinary_copy_member_type(c, element) ||
             nl_ordinary_copy_sum_type(c, element) ||
             (element && element <= c->type_count &&
              c->types[element - 1].view.kind == NL_TYPE_ARRAY &&
@@ -32,6 +34,19 @@ bool nl_array_element_type(const NLSemanticContext *c, NLTypeId element)
     return array_element_layout(c, element, &layout);
 }
 
+/* What C17 stores in a heap array: its elements stay where they are. */
+typedef struct {
+    void *data;
+    size_t length;
+} HeapArrayCarrier;
+
+bool nl_heap_array_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return type && type <= c->type_count &&
+           c->types[type - 1].view.kind == NL_TYPE_ARRAY &&
+           c->types[type - 1].view.owns_heap;
+}
+
 bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!type || type > c->type_count)
@@ -39,15 +54,20 @@ bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
     const NLTypeEntry *entry = &c->types[type - 1];
     const NLSemanticTypeView t = entry->view;
     if (t.kind != NL_TYPE_ARRAY || entry->name || entry->incomplete ||
-        !t.target || t.target >= type || !t.is_copy || !t.is_discardable ||
+        !t.target || t.target >= type || !nl_package_type(&t) ||
         !t.layout_known || t.element_count != t.field_count ||
         !nl_list_holds(entry->field_types, t.element_count))
         return false;
     NLNominalLayout layout;
     if (!array_element_layout(c, t.target, &layout) ||
-        (t.element_count && layout.size > SIZE_MAX / t.element_count) ||
-        t.size != (t.element_count ? layout.size * t.element_count : 1) ||
-        t.alignment != (t.element_count ? layout.alignment : 1))
+        (t.owns_heap
+             ? !t.unknown_extent || t.is_copy || t.is_discardable ||
+                   t.size != sizeof(HeapArrayCarrier) ||
+                   t.alignment != _Alignof(HeapArrayCarrier)
+             : (t.element_count && layout.size > SIZE_MAX / t.element_count) ||
+                   t.size !=
+                       (t.element_count ? layout.size * t.element_count : 1) ||
+                   t.alignment != (t.element_count ? layout.alignment : 1)))
         return false;
     for (size_t i = 0; i < t.element_count; ++i)
         if (entry->field_types[i] != t.target)
@@ -56,7 +76,8 @@ bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
 }
 
 static NLCheckStatus array_registry(NLSemanticContext *c, NLTypeId target,
-                                    size_t extent, bool unknown, NLTypeId *out)
+                                    size_t extent, bool unknown, bool heap,
+                                    NLTypeId *out)
 {
     NLNominalLayout layout;
     if (!array_element_layout(c, target, &layout))
@@ -69,7 +90,8 @@ static NLCheckStatus array_registry(NLSemanticContext *c, NLTypeId target,
         if (c->types[i].view.kind == NL_TYPE_ARRAY &&
             c->types[i].view.target == target &&
             c->types[i].view.element_count == extent &&
-            c->types[i].view.unknown_extent == unknown) {
+            c->types[i].view.unknown_extent == unknown &&
+            c->types[i].view.owns_heap == heap) {
             if (!nl_fixed_array_type(c, i + 1))
                 return NL_CHECK_INTERNAL_ERROR;
             *out = i + 1;
@@ -78,12 +100,17 @@ static NLCheckStatus array_registry(NLSemanticContext *c, NLTypeId target,
     if (c->type_count >= NL_SEMANTIC_MAX_ENTRIES)
         return NL_CHECK_RESOURCE_LIMIT;
     NLTypeEntry t = {.view = {.kind = NL_TYPE_ARRAY,
-                              .is_copy = true,
-                              .is_discardable = true,
+                              .is_copy = !heap,
+                              .is_discardable = !heap,
                               .target = target,
                               .layout_known = true,
-                              .size = extent ? layout.size * extent : 1,
-                              .alignment = extent ? layout.alignment : 1,
+                              .size = heap     ? sizeof(HeapArrayCarrier)
+                                      : extent ? layout.size * extent
+                                               : 1,
+                              .alignment = heap     ? _Alignof(HeapArrayCarrier)
+                                           : extent ? layout.alignment
+                                                    : 1,
+                              .owns_heap = heap,
                               .field_count = extent,
                               .element_count = extent,
                               .unknown_extent = unknown}};
@@ -109,13 +136,19 @@ static NLCheckStatus array_registry(NLSemanticContext *c, NLTypeId target,
 NLCheckStatus nl_fixed_array_registry(NLSemanticContext *c, NLTypeId target,
                                       size_t extent, NLTypeId *out)
 {
-    return array_registry(c, target, extent, false, out);
+    return array_registry(c, target, extent, false, false, out);
 }
 
 NLCheckStatus nl_unknown_array_registry(NLSemanticContext *c, NLTypeId target,
                                         NLTypeId *out)
 {
-    return array_registry(c, target, 2, true, out);
+    return array_registry(c, target, 2, true, false, out);
+}
+
+NLCheckStatus nl_heap_array_registry(NLSemanticContext *c, NLTypeId target,
+                                     NLTypeId *out)
+{
+    return array_registry(c, target, 2, true, true, out);
 }
 
 /* An empty part of an Array selects no element at all. The whole Array then
@@ -127,6 +160,7 @@ void nl_formal_span(const NLSemanticContext *c, NLSemanticValueView *span)
         span->span_start = 0;
         span->span_length = c->types[array - 1].view.element_count;
     }
+    span->length_value = 0;
     span->span_open = true;
     span->span_formal = true;
 }

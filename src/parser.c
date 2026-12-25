@@ -1387,6 +1387,7 @@ ordinary_name:
         !ordinary_unchecked && word(parser, "loan_exclusive_read");
     const bool allocate =
         !ordinary_unchecked && word(parser, "try_allocate_one");
+    const bool heap = !ordinary_unchecked && word(parser, "try_heap_array");
     const bool into = !ordinary_unchecked && word(parser, "into_slot");
     const bool erase = !ordinary_unchecked && word(parser, "erase_slot");
     const bool reloan = !ordinary_unchecked && word(parser, "ref_from_ptr");
@@ -1451,6 +1452,19 @@ ordinary_name:
         if (result != NULL)
             result->view.data.loan.is_exclusive = ending_loan;
         goto done;
+    }
+    NLSyntaxNode *element = NULL;
+    if (!applied && heap && punct(parser, '<')) {
+        consume(parser);
+        element = type_in_context(parser, true);
+        if (element == NULL ||
+            !expect_punct(parser, '>', "HEAP-ARRAY-CALL-TYPE", "expected >"))
+            goto done;
+        if (!punct(parser, '(')) {
+            fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+                 "HEAP-ARRAY-CALL-ARITY", "expected (");
+            goto done;
+        }
     }
     NLSyntaxNode *type_arguments =
         applied ? nominal_type_list(parser, false) : NULL;
@@ -1652,6 +1666,7 @@ ordinary_name:
         if (result == NULL)
             goto done;
         result->view.data.call.callee = name;
+        result->view.data.call.type = element;
         NLSyntaxNode *head = NULL, *tail = NULL;
         if (!punct(parser, ')')) {
             for (;;) {
@@ -2336,7 +2351,8 @@ static NLSyntaxNode *function_unit(NLParser *parser)
             if (n->view.kind == NL_SYNTAX_TYPE_APPLICATION) {
                 const NLSourceSpan name = n->view.data.aggregate.type_name;
                 if (nl_array4_word(parser->source, name, "Result") ||
-                    nl_array4_word(parser->source, name, "Option"))
+                    nl_array4_word(parser->source, name, "Option") ||
+                    nl_array4_word(parser->source, name, "HeapArray"))
                     continue;
                 fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, n->view.span,
                      "P2-SYNTAX-UNSUPPORTED",

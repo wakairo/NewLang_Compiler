@@ -1994,7 +1994,7 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
     if ((source ? source->kind == NL_CHECKED_SPAN_ELEMENT
                 : !original || !span.span_open) ||
         (loan ? loan->loan.access != NL_ACCESS_WRITE || loan->loan.from_ptr ||
-                    loan->field.present
+                    (loan->field.present && !span.span_open)
               : !inductive_loop))
         return true;
     const NLIntegerSpanBounds bounds = {
@@ -2530,27 +2530,36 @@ static NLCheckedNodeId linear_producer(const NLCheckedFragment *f,
 static bool linear_length(NLIntegerLinear *, const NLCheckedFragment *,
                           const NLSemanticContext *, NLCheckedNodeId span,
                           size_t depth, NLLinearForm *);
+static bool linear_issued(NLIntegerLinear *, const NLCheckedFragment *,
+                          const NLSemanticContext *, NLValueId, NLTypeId,
+                          size_t depth, NLLinearForm *);
 
-/* An operation was admitted because its exact result fits. Its value then
- * equals the same sum over the integers. A modular one can wrap, so it stays
- * an atom of its own. */
 static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
                          const NLSemanticContext *world, NLCheckedNodeId id,
                          size_t depth, NLLinearForm *out)
 {
     const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
-    const NLIntegerType *const type =
-        node && node->result_count == 1 && node->results[0].type == node->type
-            ? linear_type(world, node->type)
-            : NULL;
+    return node && node->result_count == 1 &&
+           node->results[0].type == node->type &&
+           linear_issued(l, f, world, node->results[0].value, node->type, depth,
+                         out);
+}
+
+/* An operation was admitted because its exact result fits. Its value then
+ * equals the same sum over the integers. A modular one can wrap, so it stays
+ * an atom of its own. */
+static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
+                          const NLSemanticContext *world, NLValueId id,
+                          NLTypeId kind, size_t depth, NLLinearForm *out)
+{
+    const NLIntegerType *const type = linear_type(world, kind);
     if (!type || depth >= NL_SEMANTIC_MAX_DEPTH)
         return false;
     const NLCheckedFragment *owner = f;
-    const NLValueId value = copy_origin_from(
-        l->home, &owner, world, node->results[0].value, node->type);
+    const NLValueId value = copy_origin_from(l->home, &owner, world, id, kind);
     if (!value)
         return false;
-    const NLCheckedNodeId producer = linear_producer(owner, value, node->type);
+    const NLCheckedNodeId producer = linear_producer(owner, value, kind);
     const NLCheckedNodeView *const n = nl_checked_node_view(owner, producer);
     *out = (NLLinearForm){0};
     if (n && range_literal(n, type) && n->has_scalar_result &&
@@ -2595,7 +2604,8 @@ static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
     return true;
 }
 
-/* The length of an open span is the evaluated extent of its own subspan. The
+/* The length of a heap array is the count of its allocation. The length of
+ * another open span is the evaluated extent of its own subspan. The
  * length of a parameter, or of what a match takes out of one, is one unknown
  * integer, the same for every Copy. */
 static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
@@ -2611,6 +2621,10 @@ static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
     *out = (NLLinearForm){.constant = span.span_length};
     if (!span.span_open)
         return true;
+    if (span.length_value)
+        return linear_issued(l, f, world, span.length_value,
+                             nl_semantic_core_type(world, NL_TYPE_USIZE), depth,
+                             out);
     NLValueId original = node->results[0].value;
     const NLCheckedNodeView *const source =
         span_original(&f, world, id + 1, &original, span);

@@ -584,6 +584,12 @@ static NLTypeId compound(Check *check, NLSemanticTypeKind kind, NLTypeId target,
                          NLAccessSyntax access, bool exclusive,
                          NLSourceSpan span)
 {
+    if (kind != NL_TYPE_REF &&
+        check->context->types[target - 1].view.owns_heap) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span, "HEAP-ARRAY-TARGET",
+             "only a ref can lead to a place that holds a heap array");
+        return 0;
+    }
     NLTypeId id = 0;
     (void)host(
         check,
@@ -641,6 +647,42 @@ static bool predefined_result_application(Check *check, const NLSyntaxView *s)
             nl_syntax_next_argument(s->data.aggregate.type_arguments));
 }
 
+static bool heap_array_application(Check *check, const NLSyntaxView *s)
+{
+    const NLNominalFamily *family = check->context->nominal_family;
+    const NLSourceSpan name = s->data.aggregate.type_name;
+    return equal_name(check, name, "HeapArray") &&
+           (!family || !equal_name(check, name, family->name));
+}
+
+static bool span_parameter_element(const NLSemanticContext *, NLTypeId, size_t);
+static NLTypeId check_type(Check *, const NLSyntaxNode *);
+
+/* The type of section 3.2c, with its one element type. */
+static NLTypeId heap_array_type(Check *check, const NLSyntaxNode *element,
+                                NLSourceSpan span)
+{
+    if (!element || nl_syntax_next_argument(element)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "HEAP-ARRAY-TYPE-ARITY",
+             "HeapArray requires exactly one element type");
+        return 0;
+    }
+    const NLTypeId target = check_type(check, element);
+    if (!target)
+        return 0;
+    if (!span_parameter_element(check->context, target, 0)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "HEAP-ARRAY-ELEMENT",
+             "a heap array holds numbers, bool, byte, or products and fixed "
+             "Arrays of them");
+        return 0;
+    }
+    NLTypeId type = 0;
+    return host(check, nl_heap_array_registry(check->context, target, &type),
+                span)
+               ? type
+               : 0;
+}
+
 static NLTypeId scalar_option_application(Check *, const NLSyntaxView *);
 
 static NLTypeId check_type_application(Check *check, const NLSyntaxView *node,
@@ -657,6 +699,9 @@ static NLTypeId check_type_application(Check *check, const NLSyntaxView *node,
     }
     if (predefined_result_application(check, node))
         return result_application(check, node);
+    if (heap_array_application(check, node))
+        return heap_array_type(check, node->data.aggregate.type_arguments,
+                               node->span);
     return nominal_application(check, node, completing);
 }
 
@@ -683,6 +728,8 @@ static bool span_parameter_element(const NLSemanticContext *c, NLTypeId type,
         t->view.kind == NL_TYPE_BYTE)
         return true;
     if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return false;
+    if (t->view.owns_heap)
         return false;
     if (nl_fixed_array_type(c, type))
         return span_parameter_element(c, t->view.target, depth + 1);
@@ -1603,6 +1650,19 @@ static NLValueId new_value(Check *check, NLSemanticValueView value,
                            NLSourceSpan span)
 {
     NLValueId id = 0;
+    /* A heap array of unknown origin has one unknown length for as long as it
+     * exists. */
+    if (nl_heap_array_type(check->context, value.type) && !value.length_value) {
+        const NLTypeId usize =
+            nl_semantic_core_type(check->context, NL_TYPE_USIZE);
+        if (!host(check,
+                  nl_sem_new_value(check->context,
+                                   (NLSemanticValueView){.type = usize},
+                                   &value.length_value),
+                  span))
+            return 0;
+        nl_sem_end_value(check->context, value.length_value);
+    }
     (void)host(check, nl_sem_new_value(check->context, value, &id), span);
     return id;
 }
@@ -1762,6 +1822,9 @@ static bool write_ref(Check *check, NLValueId value, NLSourceSpan span)
 static void refresh_bindings(Check *check, NLPlaceId place)
 {
     NLSemanticContext *const c = check->context;
+    /* A change inside a place also changes every package around it. */
+    while (c->places[place - 1].parent_aggregate)
+        place = c->places[place - 1].parent_aggregate;
     for (size_t i = 0; i < c->binding_count; ++i) {
         if (c->bindings[i].view.place == place &&
             c->bindings[i].view.availability == NL_AVAILABLE) {
@@ -1891,7 +1954,9 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
     const NLSemanticTypeView type = c->types[capability.type - 1].view;
     const NLPlaceId root = array_child_root(c, capability.references[0].place);
     if (!root || type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
-        type.is_exclusive || !nl_ordinary_copy_member_type(c, type.target) ||
+        type.is_exclusive ||
+        !(nl_ordinary_copy_member_type(c, type.target) ||
+          nl_fixed_array_type(c, type.target)) ||
         !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
         return write_ref(check, ref, span);
     NLIntegerSpanPoint point;
@@ -1946,6 +2011,8 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
     check->retained_array_skip |= point.skipped;
     return true;
 }
+
+static bool shared_payload(Check *, NLValueId, NLSourceSpan);
 
 static bool primitive(Check *check, NLCheckedNodeId call,
                       const NLCheckedNodeId *args)
@@ -2285,6 +2352,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
     } else if (kind == NL_CHECKED_REPLACE || kind == NL_CHECKED_STORE ||
                kind == NL_CHECKED_SWAP) {
         const NLValueId first = one_result(check, args[0]);
+        if (first && !shared_payload(check, first, view(check, args[0])->span))
+            return false;
         if (first != 0 && kind != NL_CHECKED_SWAP &&
             c->types[c->values[first - 1].type - 1].view.kind == NL_TYPE_REF &&
             c->values[first - 1].reference_count == 0) {
@@ -4396,6 +4465,79 @@ static bool other_ref_operand(Check *check, const NLSyntaxNode *syntax)
              nl_ordinary_copy_sum_type(c, type.target));
 }
 
+static bool array_subscript(Check *, NLCheckedNodeId);
+
+static NLCheckedNodeId try_heap_array(Check *check, const NLSyntaxView *s)
+{
+    const NLTypeId type = heap_array_type(check, s->data.call.type, s->span);
+    if (!type)
+        return 0;
+    if (s->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P3-ARITY",
+             "try_heap_array requires one length");
+        return 0;
+    }
+    NLSemanticContext *const c = check->context;
+    const NLCheckedNodeId length = expression(check, s->data.call.arguments);
+    if (!length || check->terminated)
+        return length;
+    const NLValueId count = one_result(check, length);
+    if (!count || !array_subscript(check, length))
+        return 0;
+    NLTypeId option = 0;
+    if (!host(check, nl_ordinary_option_registry(c, type, &option), s->span))
+        return 0;
+    /* Nothing is known of the elements beside their type. The length goes
+     * with the array to whoever receives it. */
+    const NLValueId array = unknown_product_member(check, type, s->span, 0);
+    if (!array)
+        return 0;
+    c->values[array - 1].length_value = count;
+    nl_sem_end_value(c, array);
+    NLSemanticValueView trial = {.type = option};
+    trial.payload_bounds[1] = array;
+    const NLValueId value = new_value(check, trial, s->span);
+    if (!value)
+        return 0;
+    end_temporary(check, count);
+    return add(check, (NLCheckedNodeView){.kind = NL_CHECKED_TRY_HEAP_ARRAY,
+                                          .name = s->data.call.callee,
+                                          .span = s->span,
+                                          .type = option,
+                                          .first_argument = length,
+                                          .argument_count = 1,
+                                          .result_count = 1,
+                                          .results = {{option, value}}});
+}
+
+static NLCheckedNodeId release_heap(Check *check, const NLSyntaxView *s)
+{
+    if (s->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P3-ARITY",
+             "release_heap requires one heap array");
+        return 0;
+    }
+    const NLCheckedNodeId array = expression(check, s->data.call.arguments);
+    if (!array || check->terminated)
+        return array;
+    const NLValueId value = one_result(check, array);
+    if (!value)
+        return 0;
+    if (!nl_heap_array_type(check->context, view(check, array)->type)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, array)->span,
+             "HEAP-ARRAY-REQUIRED", "release_heap consumes one HeapArray");
+        return 0;
+    }
+    end_temporary(check, value);
+    return add(check, (NLCheckedNodeView){
+                          .kind = NL_CHECKED_RELEASE_HEAP,
+                          .name = s->data.call.callee,
+                          .span = s->span,
+                          .type = nl_semantic_unit_type(check->context),
+                          .first_argument = array,
+                          .argument_count = 1});
+}
+
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                             NLTypeId expected_parameter)
 {
@@ -4428,6 +4570,8 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
     NLSemanticContext *const c = check->context;
     if (equal_name(check, syntax->data.call.callee, "deallocate"))
         return allocated_raw(check, syntax, NL_RAW_DEALLOCATE);
+    if (syntax->data.call.type)
+        return try_heap_array(check, syntax);
     if (equal_name(check, syntax->data.call.callee, "lifetime_domain")) {
         if (syntax->data.call.argument_count != 0) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
@@ -4477,6 +4621,11 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                     return 0;
                 return array_intrinsic(check, syntax, spans[i].kind);
             }
+        if (equal_name(check, syntax->data.call.callee, "release_heap")) {
+            if (!unshadowed_call_name(check, syntax->data.call.callee))
+                return 0;
+            return release_heap(check, syntax);
+        }
         const bool to_byte =
             equal_name(check, syntax->data.call.callee, "byte");
         const bool to_address =
@@ -5133,6 +5282,32 @@ static bool aggregate_formal_loan(const Check *check, NLTypeId target,
     return false;
 }
 
+/* A heap array in a product is lent with the product. */
+static bool heap_field_place(const NLSemanticContext *c,
+                             NLSemanticPlaceView place)
+{
+    if (!nl_heap_array_type(c, place.type) || !place.parent_aggregate)
+        return false;
+    const NLSemanticPlaceView whole = c->places[place.parent_aggregate - 1];
+    return whole.independent_root && !whole.parent_aggregate &&
+           !whole.parent_sum && nl_ordinary_copy_product_type(c, whole.type);
+}
+
+static bool array_formal_loan(const Check *check, NLTypeId backing,
+                              NLAccessSyntax access, NLReferenceFacts ref)
+{
+    const NLSemanticContext *c = check->context;
+    const NLSemanticPlaceView place = c->places[ref.place - 1];
+    if (aggregate_formal_loan(check, backing, access, ref))
+        return true;
+    if (!heap_field_place(c, place))
+        return false;
+    ref.place = place.parent_aggregate;
+    ref.incarnation = place.parent_incarnation;
+    return aggregate_formal_loan(check, c->places[ref.place - 1].type, access,
+                                 ref);
+}
+
 static int ref_order(NLReferenceFacts, NLReferenceFacts);
 
 /* The caller lent this very element. */
@@ -5226,6 +5401,24 @@ static bool symbolic_scalar_writer(const Check *check, NLPlaceId place)
 static NLValueId join_read_candidates(Check *, const NLSemanticValueView *,
                                       NLSourceSpan);
 
+/* Nobody can take a heap array out of its place or exchange it there. */
+static bool heap_array_stays(Check *check, NLTypeId place, NLSourceSpan span)
+{
+    if (!check->context->types[place - 1].view.owns_heap)
+        return true;
+    fail(check, NL_CHECK_SEMANTIC_ERROR, span, "HEAP-ARRAY-EXCHANGE",
+         "a heap array cannot be read, replaced, stored or swapped in place");
+    return false;
+}
+
+static bool shared_payload(Check *check, NLValueId ref, NLSourceSpan span)
+{
+    const NLSemanticContext *c = check->context;
+    const NLSemanticTypeView type = c->types[c->values[ref - 1].type - 1].view;
+    return type.kind != NL_TYPE_REF ||
+           heap_array_stays(check, type.target, span);
+}
+
 static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
 {
     if (s->data.call.argument_count != 1) {
@@ -5256,7 +5449,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
              "read requires an ordinary ref with read access");
         return 0;
     }
-    if (!reference_live(check, ref, span))
+    if (!reference_live(check, ref, span) || !shared_payload(check, ref, span))
         return 0;
     const NLSemanticValueView capability = c->values[ref - 1];
     const NLReferenceFacts reference = nl_sem_ref_fact(capability, 0);
@@ -5269,8 +5462,8 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
         NLReferenceFacts root = reference;
         root.place = array_root;
         root.incarnation = place.parent_incarnation;
-        if (!aggregate_formal_loan(check, c->places[array_root - 1].type,
-                                   type.access, root) &&
+        if (!array_formal_loan(check, c->places[array_root - 1].type,
+                               type.access, root) &&
             !element_formal(check, reference))
             array_root = 0;
     }
@@ -5366,7 +5559,8 @@ static NLCheckedNodeId field_read(Check *check, const NLSyntaxView *s)
     NLCheckedField evidence;
     if (!fixed_selection(check, s, NL_ACCESS_READ, &evidence))
         return 0;
-    if (conflicts(check, evidence.child, PLACE_ACCESS, 0, s->span))
+    if (conflicts(check, evidence.child, PLACE_ACCESS, 0, s->span) ||
+        !heap_array_stays(check, evidence.type, s->span))
         return 0;
     NLValueId copy;
     if (!host(check, nl_sem_copy_value(c, evidence.old_value, &copy), s->span))
@@ -6364,7 +6558,7 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                                  : 0;
     const bool formal =
         backing && (!check->in_source_loan || check->definition) &&
-        aggregate_formal_loan(check, backing, type.access, base.reference);
+        array_formal_loan(check, backing, type.access, base.reference);
     if (!backing || (!check->in_source_loan && !formal) ||
         !nl_fixed_array_type(c, full ? type.target : backing) ||
         !base.reference.scope || base.reference.occurrence_dependency) {
@@ -6377,12 +6571,16 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
         !reference_live(check, values[0], s->span))
         return 0;
     const NLSemanticPlaceView root = c->places[base.reference.place - 1];
-    if (!root.independent_root || root.parent_aggregate || root.parent_sum ||
-        (!root.implicit_local && !root.placement.region &&
+    const bool field = heap_field_place(c, root);
+    if ((!field && (!root.independent_root || root.parent_aggregate)) ||
+        root.parent_sum ||
+        (!field && !root.implicit_local && !root.placement.region &&
          !(check->definition && formal)))
         return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0] : 0;
     const NLSemanticTypeView array = c->types[root.type - 1].view;
-    const size_t length = full ? array.element_count : base.span_length;
+    const size_t length = !full             ? base.span_length
+                          : array.owns_heap ? SIZE_MAX
+                                            : array.element_count;
     const size_t start = full ? 0 : base.span_start;
     const bool unknown = array.unknown_extent;
     if ((!unknown && (start > array.element_count ||
@@ -6393,7 +6591,11 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     NLSemanticValueView result = base;
     result.span_start = start;
     result.span_length = length;
-    result.span_open = !full && base.span_open;
+    result.span_open = full ? array.owns_heap : base.span_open;
+    if (full && array.owns_heap)
+        result.length_value = c->values[root.current_value - 1].length_value;
+    if (!full)
+        result.length_value = 0;
     if (full) {
         result.type = compound(check, NL_TYPE_SPAN, array.target, type.access,
                                false, s->span);
@@ -6494,6 +6696,8 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                           .type = result.type,
                           .first_argument = args[0],
                           .argument_count = count,
+                          .copied_from =
+                              full && array.owns_heap ? root.current_value : 0,
                           .has_scalar_result = kind == NL_CHECKED_SPAN_LENGTH,
                           .scalar_result = {result.type, result.scalar_known,
                                             result.scalar_value},
@@ -7799,7 +8003,8 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
             destructure &&
             (nl_ordinary_copy_product_type(check->context, type) ||
              nl_owner_product_type(check->context, type)) &&
-            nl_ordinary_copy_product_type(check->context, received);
+            (nl_ordinary_copy_product_type(check->context, received) ||
+             nl_heap_array_type(check->context, received));
         if (product_receiver ||
             (!destructure &&
              (nl_ordinary_integer_loan_type(check->context, received) ||
@@ -7975,6 +8180,54 @@ static bool end_bindings(Check *check, size_t floor, NLSourceSpan span)
 
 /* The one common return boundary; unit has no package, not a synthetic result.
  */
+/* A binding from the floor on holds this value, or once held it. */
+static bool binding_of(const NLSemanticContext *c, size_t floor, NLValueId id,
+                       bool available)
+{
+    for (size_t i = floor; i < c->binding_count; ++i)
+        if (c->bindings[i].view.value == id &&
+            (!available || c->bindings[i].view.availability == NL_AVAILABLE))
+            return true;
+    return false;
+}
+
+/* An edge that leaves early drops the operands evaluated before it. An owner
+ * among them has no binding any more, so the end of the scopes does not see
+ * it. What the target itself waits for stays with the target. */
+static bool end_operands(Check *check, const LoopControl *loop,
+                         const NLCheckedResult *results, size_t count,
+                         NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticContext *const entry =
+        loop ? nl_control_state_context(loop->entry) : NULL;
+    for (size_t i = 0; i < c->value_count; ++i) {
+        const NLSemanticValueView *const v = &c->values[i];
+        if (v->carrier != NL_CARRIER_LOOSE || v->owner_place ||
+            v->aggregate_owner || v->sum_owner ||
+            c->types[v->type - 1].view.is_discardable)
+            continue;
+        bool kept = binding_of(c, 0, i + 1, true);
+        for (size_t j = 0; j < count; ++j)
+            kept |= results[j].value == i + 1;
+        /* This one stands beside the formal Allocation, which is seen itself.
+         */
+        for (size_t j = 0; j < c->region_count; ++j)
+            kept |= c->regions[j].definition_allocation == i + 1;
+        if (kept || (loop ? i < entry->value_count &&
+                                entry->values[i].carrier == NL_CARRIER_LOOSE &&
+                                !binding_of(entry, 0, i + 1, true)
+                          : i < check->function_value_prefix &&
+                                !binding_of(c, check->function_binding_floor,
+                                            i + 1, false)))
+            continue;
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P5-OPERAND-OBLIGATION",
+             "an operand evaluated before this exit still has to be ended");
+        return false;
+    }
+    return true;
+}
+
 static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
 {
     if (!check->in_function_body || check->in_source_loan) {
@@ -8014,7 +8267,9 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
                                   check->function_scope_floor),
               syntax->span))
         return 0;
-    if (!end_bindings(check, check->function_binding_floor, syntax->span))
+    if (!end_bindings(check, check->function_binding_floor, syntax->span) ||
+        !end_operands(check, NULL, value.results, value.result_count,
+                      syntax->span))
         return 0;
     leave_borrowed_arms(check, NULL);
     forget_assumed(check->context, check->function_place_floor);
@@ -9045,6 +9300,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             if (nl_fixed_array_type(c, place.type) && ref.scope &&
                 !ref.occurrence_dependency &&
                 allocated_copy_root(caller, place))
+                continue;
+            if (span_type(c, expected) && heap_field_place(c, place) &&
+                ref.scope && !ref.occurrence_dependency)
                 continue;
             if (nl_link_type(c, type.target) && place.parent_aggregate &&
                 ordinary_product_place(c, place))
@@ -10520,6 +10778,9 @@ static NLValueId alternative_payload(Check *check, NLValueId sum,
     const NLValueId payload = unknown_product_member(check, type, span, 0);
     if (!payload)
         return 0;
+    if (bounds && nl_heap_array_type(c, type))
+        c->values[payload - 1].length_value =
+            c->values[bounds - 1].length_value;
     const CopyIncoming incoming = {c, bounds};
     return !bounds || join_bounds(check, payload, &incoming, 1, span) ? payload
                                                                       : 0;
@@ -10889,9 +11150,29 @@ static bool fresh_symbolic_domain_place(const Check *check,
  * lexical Copy roots to have changed. Fixed validation relates all installed
  * packages to the actual places in this arm, including untouched siblings.
  * No equal IDs allocated after a fork are treated as shared evidence. */
+/* A place from before the edge holds this package now, or its whole, or the
+ * edge gives it away as its result. */
+static bool edge_keeps(const NLSemanticContext *edge, size_t places,
+                       NLValueId result, NLValueId id)
+{
+    for (size_t depth = 0; depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        const NLSemanticValueView *const v = &edge->values[id - 1];
+        if (v->owner_place)
+            return v->owner_place <= places &&
+                   edge->places[v->owner_place - 1].current_value == id;
+        const NLValueId whole =
+            v->aggregate_owner ? v->aggregate_owner : v->sum_owner;
+        if (!whole)
+            return id == result && v->carrier == NL_CARRIER_LOOSE;
+        id = whole;
+    }
+    return false;
+}
+
 static bool ordinary_copy_arm_post(const Check *check,
                                    const NLSemanticContext *edge,
-                                   NLValueId input, bool *updates)
+                                   NLValueId input, NLValueId result,
+                                   bool *updates)
 {
     const NLSemanticContext *entry = check->context;
     if (edge->domain_count < entry->domain_count ||
@@ -11014,6 +11295,12 @@ static bool ordinary_copy_arm_post(const Check *check,
             (entry->values[i].carrier == NL_CARRIER_ENDED &&
              entry->types[entry->values[i].type - 1].view.is_discardable))
             continue;
+        /* The entry has ended an original that every edge takes. This edge
+         * takes it into its result. */
+        if (entry->values[i].carrier == NL_CARRIER_ENDED &&
+            edge->types[edge->values[i].type - 1].view.owns_heap &&
+            edge_keeps(edge, 0, result, i + 1))
+            continue;
         NLSemanticValueView expected = entry->values[i],
                             actual = edge->values[i];
         if (values[i] != IF_STABLE)
@@ -11027,7 +11314,9 @@ static bool ordinary_copy_arm_post(const Check *check,
     }
     for (size_t i = entry->value_count; i < edge->value_count; ++i)
         if (edge->values[i].carrier != NL_CARRIER_ENDED &&
-            !edge->types[edge->values[i].type - 1].view.is_discardable)
+            !edge->types[edge->values[i].type - 1].view.is_discardable &&
+            !(edge->types[edge->values[i].type - 1].view.owns_heap &&
+              edge_keeps(edge, entry->place_count, result, i + 1)))
             return false;
     return true;
 }
@@ -11038,7 +11327,7 @@ bool nl_copy_edge_changes(const NLSemanticContext *entry,
 {
     const Check frame = {.context = (NLSemanticContext *)entry,
                          .replayed_changes = allowed};
-    return ordinary_copy_arm_post(&frame, edge, 0, updates);
+    return ordinary_copy_arm_post(&frame, edge, 0, 0, updates);
 }
 
 static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
@@ -11096,6 +11385,25 @@ static bool join_copy_sum(Check *check, NLPlaceId place,
     return true;
 }
 
+/* No operation exchanges the heap array that a place holds, so the arrays of
+ * the joined package are those from before the choice. */
+static void keep_heap_lengths(NLSemanticContext *c, NLValueId before,
+                              NLValueId joined)
+{
+    if (!before || !joined ||
+        !c->types[c->values[joined - 1].type - 1].view.owns_heap)
+        return;
+    const NLSemanticValueView *const old = &c->values[before - 1];
+    NLSemanticValueView *const value = &c->values[joined - 1];
+    if (nl_heap_array_type(c, value->type)) {
+        value->length_value = old->length_value;
+        return;
+    }
+    keep_heap_lengths(c, old->sum_payload, value->sum_payload);
+    for (size_t i = 0; i < value->field_count; ++i)
+        keep_heap_lengths(c, old->fields[i], value->fields[i]);
+}
+
 static bool join_copy_place(Check *check, NLPlaceId place,
                             const CopyIncoming *incoming, size_t count,
                             NLSourceSpan span)
@@ -11107,9 +11415,11 @@ static bool join_copy_place(Check *check, NLPlaceId place,
     const NLPlaceId parent = c->places[place - 1].parent_aggregate;
     if (parent && !host(check, nl_fixed_change_dependencies(c, place, 0), span))
         return false;
+    const NLValueId before = c->places[place - 1].current_value;
     NLValueId member = join_copy_packages(check, incoming, count, span);
     if (!member)
         return false;
+    keep_heap_lengths(c, before, member);
     if (!parent)
         return install_joined_scalar(check, place - 1, member, span);
     if (!host(check, nl_fixed_change(c, place, member, true), span))
@@ -11248,15 +11558,17 @@ static bool end_common_originals(Check *check,
  * not fit, or their count. */
 static size_t normal_edge_frames(const Check *check,
                                  const NLSemanticContext *const *post,
-                                 size_t count, NLValueId input, bool *updates,
+                                 const NLCheckedResult *results, size_t count,
+                                 NLValueId input, bool *updates,
                                  NLPlaceId *first)
 {
     const NLSemanticContext *c = check->context;
     size_t edge = 0;
-    while (edge < count &&
-           (closed_copy_arm_frame(c, post[edge], input, NULL) ||
-            (check->in_function_body &&
-             ordinary_copy_arm_post(check, post[edge], input, updates))))
+    while (edge < count && (closed_copy_arm_frame(c, post[edge], input, NULL) ||
+                            (check->in_function_body &&
+                             ordinary_copy_arm_post(
+                                 check, post[edge], input,
+                                 results ? results[edge].value : 0, updates))))
         ++edge;
     for (size_t i = c->place_count; i-- > 0;)
         if (updates[i])
@@ -11977,7 +12289,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         nl_control_exits_only_return(evidence[1]->exits,
                                      check->function_target);
     const bool product_exit =
-        nl_ordinary_copy_product_type(c, check->function_result);
+        nl_ordinary_copy_product_type(c, check->function_result) ||
+        (check->function_result &&
+         c->types[check->function_result - 1].view.owns_heap);
     const bool caller_copy_change =
         returning && check->in_function_body && !check->allocated_slice &&
         nl_ordinary_copy_member_type(c, check->function_result) &&
@@ -12128,15 +12442,18 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     bool changed[NL_SEMANTIC_MAX_ENTRIES] = {false};
     NLSemanticValueView joined_ref = {.type = types[0]};
     const bool reference = c->types[types[0] - 1].view.kind == NL_TYPE_REF;
-    const bool copying =
-        flat_copy(c, types[0]) || nl_ordinary_copy_sum_type(c, types[0]);
+    /* The result of each edge owns its heap arrays. The joined value takes
+     * over all of them. */
+    const bool owning = !returning && c->types[types[0] - 1].view.owns_heap;
+    const bool copying = flat_copy(c, types[0]) || owning ||
+                         nl_ordinary_copy_sum_type(c, types[0]);
     const bool pointer = c->types[types[0] - 1].view.kind == NL_TYPE_PTR;
     NLValueId pointer_prefix = 0;
     NLValueId opaque_prefix[2] = {0};
     bool opaque = false, link_pointer = false;
     const bool root_pointer = pointer && ordinary_root_pointer(c, types[0]);
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    bool ordinary = product;
+    bool ordinary = product || owning;
     if (counts[0] != 0 && pointer) {
         pointer_prefix = same_prefix_ptr(c, post, results);
         /* Without one common package the result keeps the candidates. */
@@ -12191,12 +12508,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         return 0;
     NLPlaceId updated = 0;
     if (!returning && !field_join_root &&
-        (product || link_pointer ||
+        (product || owning || link_pointer ||
          nl_ordinary_copy_member_type(c, types[0]))) {
         const size_t frames =
-            normal_edge_frames(check, post, 2, 0, updates, &updated);
+            normal_edge_frames(check, post, results, 2, 0, updates, &updated);
         ordinary |= frames == 2 && (updated || link_pointer);
-        if (product && frames != 2) {
+        if ((product || owning) && frames != 2) {
             if_precision(check, syntax->span);
             return 0;
         }
@@ -12205,8 +12522,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (ordinary) {
             if (counts[0] && !link_pointer &&
                 (results[i].type != types[0] ||
-                 !nl_ordinary_copy_package(post[i], types[0], results[i].value,
-                                           0, 0))) {
+                 !(nl_ordinary_sum_type(c, types[0])
+                       ? nl_ordinary_sum_package(post[i], types[0],
+                                                 results[i].value)
+                       : nl_ordinary_copy_package(post[i], types[0],
+                                                  results[i].value, 0, 0)))) {
                 if_precision(check, syntax->span);
                 return 0;
             }
@@ -12420,6 +12740,13 @@ static bool joins_exit_pointer(const Check *check, NLTypeId type)
            !nl_control_exits_count(check->artifact->loop_returns);
 }
 
+/* A result that is joined member by member. */
+static bool member_package_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_product_type(c, type) ||
+           nl_heap_array_type(c, type);
+}
+
 static bool check_function_return_effect(const Check *check,
                                          const NLSemanticContext *post,
                                          NLCheckedResult final,
@@ -12440,7 +12767,7 @@ static bool check_function_return_effect(const Check *check,
         post->scope_count < check->function_scope_floor ||
         post->place_count < check->function_place_floor)
         return false;
-    const bool product = nl_ordinary_copy_product_type(c, final.type);
+    const bool product = member_package_type(c, final.type);
     if (!product && !flat_copy(c, final.type) &&
         !nl_ordinary_copy_sum_type(c, final.type) &&
         !joins_exit_pointer(check, final.type) &&
@@ -12448,7 +12775,7 @@ static bool check_function_return_effect(const Check *check,
          final.value > prefix))
         return false;
     if (product
-            ? !nl_ordinary_copy_loose_product(post, final.type, returned.value)
+            ? !nl_ordinary_copy_package(post, final.type, returned.value, 0, 0)
             : (returned.value &&
                post->values[returned.value - 1].dependencies !=
                    NL_DEPENDENCY_FREE))
@@ -12738,7 +13065,7 @@ static bool join_if_function_exits(Check *check)
         if (!join_copy_changes(check, post, 2, NULL, fields, root.span))
             return false;
     }
-    if (nl_ordinary_copy_product_type(check->context, final.type)) {
+    if (member_package_type(check->context, final.type)) {
         NLSemanticContext *c = check->context;
         for (size_t i = 0; i < nl_control_exits_count(check->artifact->exits);
              ++i) {
@@ -12746,9 +13073,9 @@ static bool join_if_function_exits(Check *check)
                 nl_control_exit_view(check->artifact->exits, i);
             const NLSemanticContext *edge =
                 nl_control_state_context((NLControlState *)exit->state);
-            if (!nl_ordinary_copy_loose_product(c, final.type, final.value) ||
-                !nl_ordinary_copy_loose_product(edge, final.type,
-                                                exit->values[0].value)) {
+            if (!nl_ordinary_copy_package(c, final.type, final.value, 0, 0) ||
+                !nl_ordinary_copy_package(edge, final.type,
+                                          exit->values[0].value, 0, 0)) {
                 if_precision(check, root.span);
                 return false;
             }
@@ -12809,7 +13136,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
-    const bool product = nl_ordinary_copy_product_type(c, declared);
+    const bool product = member_package_type(c, declared);
     const bool pointer = joins_exit_pointer(check, declared);
     if (!product && !flat_copy(c, declared) &&
         !nl_ordinary_copy_sum_type(c, declared) && !pointer)
@@ -12868,9 +13195,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                 !c->types[c->bindings[j].view.type - 1].view.is_copy &&
                 (j >= b->binding_count ||
                  b->bindings[j].view.availability != NL_CONSUMED ||
-                 c->bindings[j].view.value != b->bindings[j].view.value ||
-                 b->values[c->bindings[j].view.value - 1].carrier !=
-                     NL_CARRIER_ENDED))
+                 c->bindings[j].view.value != b->bindings[j].view.value))
                 goto precision;
     }
     for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
@@ -13024,7 +13349,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
                      "entry");
                 return 0;
             }
-    if (!end_bindings(check, loop->bindings, syntax->span))
+    if (!end_bindings(check, loop->bindings, syntax->span) ||
+        !end_operands(check, loop, results, count, syntax->span))
         return 0;
     leave_borrowed_arms(check, loop->source_entry
                                    ? loop->source_entry->borrowed_arm
@@ -14648,7 +14974,7 @@ static bool continue_changes(const Check *check, const NLCheckedFragment *body,
         if (edge->kind == NL_EXIT_CONTINUE &&
             !ordinary_copy_arm_post(
                 check, nl_control_state_context((NLControlState *)edge->state),
-                0, changes))
+                0, 0, changes))
             return false;
     }
     return true;
@@ -14723,6 +15049,12 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         NLCheckedResult value = loop_operand(check, init, param->span, true);
         if (check->status != NL_CHECK_OK)
             goto cleanup;
+        if (check->context->types[value.type - 1].view.owns_heap) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, param->span,
+                 "HEAP-ARRAY-LOOP-PARAMETER",
+                 "a heap array stays outside the loop parameters");
+            goto cleanup;
+        }
         initials[i] = init;
         loop.types[i] = value.type;
         slots[i] = value.value;
@@ -14997,6 +15329,7 @@ check_body:
         bool changed[NL_SEMANTIC_MAX_ENTRIES] = {false};
         /* The outer contents after the loop are what every Break leaves. */
         const NLSemanticContext *posts[NL_CONTROL_MAX_EXITS];
+        NLValueId break_values[NL_CONTROL_MAX_EXITS];
         size_t post_count = 0;
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
@@ -15009,6 +15342,7 @@ check_body:
                      "all normal break results must have the same static type");
                 goto cleanup;
             }
+            break_values[post_count] = edge->values[0].value;
             posts[post_count++] =
                 nl_control_state_context((NLControlState *)edge->state);
         }
@@ -15030,7 +15364,8 @@ check_body:
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         size_t ordinary = 0;
         while (ordinary < post_count &&
-               ordinary_copy_arm_post(check, posts[ordinary], 0, updates))
+               ordinary_copy_arm_post(check, posts[ordinary], 0,
+                                      break_values[ordinary], updates))
             ++ordinary;
         const bool copy_frame = ordinary == post_count;
         NLSemanticValueView ref_join = {.type = type};
@@ -15039,9 +15374,10 @@ check_body:
             goto cleanup;
         }
         const bool ref = join_ref_type(c, type);
-        package = ordinary_loop_control(&loop) &&
-                  (nl_ordinary_copy_product_type(c, type) ||
-                   nl_ordinary_copy_sum_type(c, type));
+        package =
+            ordinary_loop_control(&loop) &&
+            (nl_ordinary_copy_product_type(c, type) ||
+             nl_heap_array_type(c, type) || nl_ordinary_copy_sum_type(c, type));
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
                 nl_control_exit_view(body.artifact->exits, i);
@@ -15072,7 +15408,9 @@ check_body:
                     !nl_semantic_value_view(post, input, &v) ||
                     v.carrier != NL_CARRIER_LOOSE || v.owner_place ||
                     v.sum_owner || v.aggregate_owner ||
-                    !(nl_ordinary_copy_loose_product(post, type, input) ||
+                    !((nl_heap_array_type(post, type) &&
+                       nl_ordinary_copy_package(post, type, input, 0, 0)) ||
+                      nl_ordinary_copy_loose_product(post, type, input) ||
                       nl_ordinary_sum_package(post, type, input))) {
                     loop_precision(check, syntax->span);
                     goto cleanup;
@@ -15112,7 +15450,8 @@ check_body:
          */
         for (size_t j = 0; j < c->value_count; ++j) {
             if (c->types[c->values[j].type - 1].view.is_copy ||
-                c->values[j].carrier != NL_CARRIER_LOOSE || j + 1 == value)
+                c->values[j].carrier != NL_CARRIER_LOOSE ||
+                (!package && j + 1 == value))
                 continue;
             bool ended = true;
             for (size_t k = 0; k < nl_control_exits_count(body.artifact->exits);
@@ -15124,7 +15463,8 @@ check_body:
                 const NLSemanticContext *b =
                     nl_control_state_context((NLControlState *)e->state);
                 if (j >= b->value_count ||
-                    b->values[j].carrier != NL_CARRIER_ENDED)
+                    (b->values[j].carrier != NL_CARRIER_ENDED &&
+                     !(package && edge_keeps(b, 0, e->values[0].value, j + 1))))
                     ended = false;
             }
             if (ended)
@@ -15266,7 +15606,8 @@ static bool function_arm(Check *check, const NLSyntaxView *arm, NLValueId input,
             if (!host(check, status, arm->span))
                 return false;
             if (nl_ordinary_copy_product_type(c, payload_type) ||
-                nl_ordinary_copy_sum_type(c, payload_type))
+                nl_ordinary_copy_sum_type(c, payload_type) ||
+                nl_heap_array_type(c, payload_type))
                 c->places[c->bindings[symbol - 1].view.place - 1]
                     .implicit_local = true;
             if (binder != NULL)
@@ -15294,8 +15635,8 @@ static bool node_unit_value_same(NLSemanticValueView a, NLSemanticValueView b)
         a.domain != b.domain || ref_order(a.reference, b.reference) != 0 ||
         a.reference_count != b.reference_count ||
         a.span_start != b.span_start || a.span_length != b.span_length ||
-        a.span_open != b.span_open || a.span_formal != b.span_formal ||
-        a.slot_place != b.slot_place ||
+        a.length_value != b.length_value || a.span_open != b.span_open ||
+        a.span_formal != b.span_formal || a.slot_place != b.slot_place ||
         a.allocation_region != b.allocation_region ||
         a.occupancy.region != b.occupancy.region ||
         a.occupancy.start != b.occupancy.start ||
@@ -15521,10 +15862,10 @@ static bool normal_match_value(const NLSemanticContext *c,
     const NLTypeId type = result->type;
     if (type == nl_semantic_unit_type(c))
         return true;
-    if (nl_ordinary_copy_product_type(c, type))
+    if (nl_ordinary_copy_product_type(c, type) || nl_heap_array_type(c, type))
         return result->result_count == 1 &&
-               nl_ordinary_copy_loose_product(c, type,
-                                              result->results[0].value);
+               nl_ordinary_copy_package(c, type, result->results[0].value, 0,
+                                        0);
     const bool pointer = nl_root_pointer_type(c, type);
     if (!pointer && !nl_ordinary_copy_sum_type(c, type))
         return nl_ordinary_copy_member_type(c, type) &&
@@ -16333,7 +16674,7 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
     const NLValueId input = match->borrowed ? 0 : match->input;
     NLPlaceId target = 0;
     const size_t frames =
-        normal_edge_frames(check, post, edges, input, updates, &target);
+        normal_edge_frames(check, post, result, edges, input, updates, &target);
     if (frames != edges) {
         const NLCheckedFragment *body =
             nl_checked_match_arm(check->artifact, id, arm[frames]);
@@ -17878,12 +18219,12 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     chosen.has_arm_floor = true;
     NLValueId replay_input = input;
     if (result_match && value.variant == variants[chosen_index]) {
-        /* Replay consumes a Copy of the known package. Ending the input
-         * keeps its original constructor/payload evidence in this world. */
-        if (!host(&chosen, nl_sem_copy_value(c, input, &replay_input),
+        /* Replay consumes a package that takes over the known one. The ended
+         * input keeps its original constructor/payload evidence in this
+         * world. */
+        if (!host(&chosen, nl_sem_transfer_value(c, input, &replay_input),
                   chosen_arm->span))
             goto chosen_failure;
-        end_temporary(&chosen, input);
     }
     NLSymbolId binder = 0;
     if (!function_arm(&chosen, chosen_arm, replay_input, variants[chosen_index],
@@ -22053,6 +22394,17 @@ static bool complete_nominal_applications(Check *check,
         const NLSyntaxView *v = nl_syntax_node_view(n);
         if (v->kind == NL_SYNTAX_FIXED_ARRAY_TYPE && !check_type(check, n))
             return false;
+        if (v->kind == NL_SYNTAX_EXPR_CALL && v->data.call.type) {
+            /* Two branches that make the same trial have to agree on it. */
+            NLTypeId option;
+            const NLTypeId type =
+                heap_array_type(check, v->data.call.type, v->span);
+            if (!type || !host(check,
+                               nl_ordinary_option_registry(check->context, type,
+                                                           &option),
+                               v->span))
+                return false;
+        }
         if ((v->kind == NL_SYNTAX_TYPE_APPLICATION ||
              v->kind == NL_SYNTAX_AGGREGATE ||
              v->kind == NL_SYNTAX_AGGREGATE_BINDING) &&

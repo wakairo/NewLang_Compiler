@@ -2975,6 +2975,18 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2492_span_relations.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2492/span_relations.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2507_heap_arrays.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2507_allocation_choices.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/choices.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2507_operand_exits.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/exits.py"
+        "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2507_heap_array_forms.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/forms.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2506_field_reads.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2506/fields.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3474,6 +3486,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2492_carried_ranges.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2492_span_parameters.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2492_span_relations.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2507_heap_arrays.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2507_heap_array_forms.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)

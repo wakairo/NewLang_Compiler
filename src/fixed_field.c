@@ -123,8 +123,8 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
     if (t->incomplete || t->recursive_header || t->allocated_target ||
         t->one_backing_target || t->live_tail_target ||
         t->view.kind != NL_TYPE_NOMINAL || !t->view.field_count ||
-        t->view.field_count > NL_SEMANTIC_MAX_FIELDS || !t->view.is_copy ||
-        !t->view.is_discardable)
+        t->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
+        !nl_package_type(&t->view))
         return false;
     if (t->nominal_family && !nl_nominal_instance(c, type))
         return false;
@@ -143,7 +143,9 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
         if (nl_link_type(c, member))
             continue;
         const NLTypeEntry *m = &c->types[member - 1];
-        if (!m->view.is_copy || !m->view.is_discardable ||
+        if (nl_heap_array_type(c, member))
+            continue;
+        if (!nl_package_type(&m->view) ||
             !(ordinary_copy_scalar(m->view.kind) ||
               (m->view.kind == NL_TYPE_NOMINAL && m->view.layout_known &&
                m->view.field_count && !m->incomplete && !m->recursive_header)))
@@ -155,9 +157,9 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
 bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView t;
-    return nl_semantic_type_view(c, type, &t) && t.is_copy &&
-           t.is_discardable &&
-           (ordinary_copy_scalar(t.kind) || nl_link_type(c, type) ||
+    return nl_semantic_type_view(c, type, &t) && nl_package_type(&t) &&
+           (nl_heap_array_type(c, type) || ordinary_copy_scalar(t.kind) ||
+            nl_link_type(c, type) ||
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
@@ -181,7 +183,8 @@ bool nl_product_member_type(const NLSemanticContext *c, NLTypeId type,
         return nl_ordinary_copy_member_type(c, type);
     return nl_product_owner_member(c, type) ||
            c->types[type - 1].view.kind == NL_TYPE_PTR ||
-           (nl_ordinary_copy_member_type(c, type) && !nl_link_type(c, type));
+           (!c->types[type - 1].view.owns_heap &&
+            nl_ordinary_copy_member_type(c, type) && !nl_link_type(c, type));
 }
 
 bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
@@ -242,6 +245,8 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
                                         aggregate ? t->view.field_count : 0,
                                     .scalar_known = value.scalar_known,
                                     .scalar_value = value.scalar_value};
+    if (nl_heap_array_type(c, type))
+        expected.length_value = value.length_value;
     expected.fields = value.fields;
     if (!nl_node_value_same(value, expected))
         return false;
@@ -558,6 +563,44 @@ NLCheckStatus nl_fixed_refresh_product(NLSemanticContext *c, NLPlaceId place)
     return status == NL_CHECK_OK ? nl_fixed_validate(c) : status;
 }
 
+/* The place holds a new package with one other member. The old package has
+ * given away its members and ends. */
+static NLCheckStatus replace_member(NLSemanticContext *c, NLPlaceId place,
+                                    size_t index, NLValueId incoming,
+                                    NLValueId *package)
+{
+    const NLValueId old = c->places[place - 1].current_value;
+    NLSemanticValueView next = c->values[old - 1];
+    NLValueId *const members = nl_list_draft_ids(c, next.field_count);
+    if (!members)
+        return NL_CHECK_OUT_OF_MEMORY;
+    memcpy(members, next.fields, next.field_count * sizeof(*members));
+    members[index] = incoming;
+    next.fields = members;
+    NLValueId id;
+    NLCheckStatus s = nl_sem_new_value(c, next, &id);
+    if (s != NL_CHECK_OK ||
+        (s = nl_sem_fresh_fact(c, &c->places[place - 1].current_fact)) !=
+            NL_CHECK_OK)
+        return s;
+    c->values[id - 1].carrier = NL_CARRIER_PLACE;
+    c->values[id - 1].aggregate_owner = 0;
+    c->values[id - 1].owner_place = place;
+    for (size_t i = 0; i < next.field_count; ++i) {
+        const NLValueId member = c->values[id - 1].fields[i];
+        c->values[member - 1].carrier = NL_CARRIER_AGGREGATE;
+        c->values[member - 1].aggregate_owner = id;
+        c->values[member - 1].owner_place = 0;
+    }
+    c->values[old - 1].carrier =
+        NL_CARRIER_ENDED; /* transfer, not recursive end */
+    c->values[old - 1].aggregate_owner = 0;
+    c->values[old - 1].owner_place = 0;
+    c->places[place - 1].current_value = id;
+    *package = id;
+    return NL_CHECK_OK;
+}
+
 NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
                               NLValueId incoming, bool discard)
 {
@@ -570,41 +613,34 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
         c->values[incoming - 1].type != p.type)
         return NL_CHECK_INTERNAL_ERROR;
     /* Only a direct child of the source root can be a Change target in this
-     * route. A deeper write would also need to rebuild ancestor packages. */
-    if (c->places[root - 1].parent_aggregate)
+     * route, or an element of a heap array wherever that array lies. */
+    if (c->places[root - 1].parent_aggregate &&
+        !nl_heap_array_type(c, c->places[root - 1].type))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
-    const bool product = nl_ordinary_copy_product_type(c, p.type);
+    const bool product = nl_ordinary_copy_product_type(c, p.type) ||
+                         nl_fixed_array_type(c, p.type);
     if (product) {
         const NLCheckStatus status = nl_fixed_validate(c);
         if (status != NL_CHECK_OK)
             return status;
     }
-    const NLValueId old = c->places[root - 1].current_value;
-    NLSemanticValueView next = c->values[old - 1];
-    NLValueId *const members = nl_list_draft_ids(c, next.field_count);
-    if (!members)
-        return NL_CHECK_OUT_OF_MEMORY;
-    memcpy(members, next.fields, next.field_count * sizeof(*members));
-    members[p.parent_field_index] = incoming;
-    next.fields = members;
-    NLValueId id;
-    NLCheckStatus s = nl_sem_new_value(c, next, &id);
+    NLValueFactId fact;
+    NLCheckStatus s = nl_sem_fresh_fact(c, &fact);
     if (s != NL_CHECK_OK)
-        return s;
-    NLValueFactId cf, rf;
-    if ((s = nl_sem_fresh_fact(c, &cf)) != NL_CHECK_OK ||
-        (s = nl_sem_fresh_fact(c, &rf)) != NL_CHECK_OK)
         return s;
     /* The aggregate remains the sole owner of the Option package. Its fixed
      * child hosts a conditional occurrence, which whole-Option Change ends. */
     nl_sum_detach(c, child);
-    c->values[id - 1].carrier = NL_CARRIER_PLACE;
-    c->values[id - 1].owner_place = root;
-    for (size_t i = 0; i < next.field_count; ++i) {
-        const NLValueId member = next.fields[i];
-        c->values[member - 1].carrier = NL_CARRIER_AGGREGATE;
-        c->values[member - 1].aggregate_owner = id;
-        c->values[member - 1].owner_place = 0;
+    NLValueId value = incoming;
+    size_t depth = 0;
+    for (NLPlaceId at = child, whole;
+         (whole = c->places[at - 1].parent_aggregate); at = whole) {
+        if (++depth > NL_SEMANTIC_MAX_DEPTH)
+            return NL_CHECK_RESOURCE_LIMIT;
+        s = replace_member(c, whole, c->places[at - 1].parent_field_index,
+                           value, &value);
+        if (s != NL_CHECK_OK)
+            return s;
     }
     c->values[p.current_value - 1].carrier =
         discard ? NL_CARRIER_ENDED : NL_CARRIER_LOOSE;
@@ -612,13 +648,8 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
     c->values[p.current_value - 1].owner_place = 0;
     if (discard)
         nl_sem_end_value(c, p.current_value);
-    c->values[old - 1].carrier =
-        NL_CARRIER_ENDED; /* transfer, not recursive end */
-    c->values[old - 1].owner_place = 0;
-    c->places[root - 1].current_value = id;
-    c->places[root - 1].current_fact = rf;
     c->places[child - 1].current_value = incoming;
-    c->places[child - 1].current_fact = cf;
+    c->places[child - 1].current_fact = fact;
     return product ? nl_fixed_refresh_product(c, child)
                    : nl_sum_attach(c, child);
 }

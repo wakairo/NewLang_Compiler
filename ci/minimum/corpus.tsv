@@ -1874,6 +1874,8 @@ tests/p2479/shared.nl	0	-
 tests/p2479/transfer.nl	0	-
 tests/p2489/leases.nl	0	-
 tests/p2492/adler32.nl	0	-
+tests/p2507/bi_flush.nl	0	-
+tests/p2507/inflate_dictionary.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-

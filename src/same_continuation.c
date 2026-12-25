@@ -18,7 +18,7 @@ typedef struct {
 } Pairing;
 
 /* A member that is added to these views has to be compared below. */
-_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 432 &&
+_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 440 &&
                                        sizeof(NLSemanticPlaceView) == 128 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
@@ -121,6 +121,7 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
         !same_reference(p, a->reference, b->reference) ||
         a->reference_count != b->reference_count ||
         a->span_start != b->span_start || a->span_length != b->span_length ||
+        !same_id(p->entry->value_count, a->length_value, b->length_value) ||
         a->span_open != b->span_open || a->span_formal != b->span_formal ||
         !same_id(p->entry->place_count, a->slot_place, b->slot_place) ||
         !same_id(p->entry->region_count, a->allocation_region,

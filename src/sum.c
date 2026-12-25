@@ -89,7 +89,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         .sum_owner = value.sum_owner,
         .aggregate_owner = value.aggregate_owner,
         .domain = domain ? value.domain : 0,
-        .field_count = nl_ordinary_copy_product_type(c, type)
+        .field_count = nl_ordinary_copy_product_type(c, type) ||
+                               nl_heap_array_type(c, type)
                            ? entry->view.field_count
                            : 0,
         .variant = sum ? value.variant : 0,
@@ -97,6 +98,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         .scalar_known = !sum && !entry->view.field_count && value.scalar_known,
         .scalar_value =
             !sum && !entry->view.field_count ? value.scalar_value : 0};
+    if (nl_heap_array_type(c, type))
+        expected.length_value = value.length_value;
     expected.fields = value.fields;
     if ((domain && (!value.domain || value.domain > c->domain_count)) ||
         !nl_node_value_same(value, expected))

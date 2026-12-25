@@ -24,6 +24,7 @@ typedef struct {
     NLTypeId unit, u8, u16, byte, usize, boolean;
     const NLCheckedFragment *entry;
     bool uses_usize, uses_product, uses_sum, uses_array, uses_bool_layout;
+    bool uses_heap, tries_heap, releases_heap;
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
@@ -499,6 +500,14 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     NLSemanticValueView plain = *value;
     plain.aggregate_owner = 0;
     plain.field_count = 0;
+    plain.length_value = 0;
+    NLSemanticValueView length;
+    if (nl_heap_array_type(c, type)
+            ? !nl_semantic_value_view(c, value->length_value, &length) ||
+                  length.type != nl_semantic_core_type(c, NL_TYPE_USIZE)
+            : c->types[type - 1].view.kind != NL_TYPE_SPAN &&
+                  value->length_value)
+        return false;
     if (nl_ordinary_sum_type(c, type))
         return nl_ordinary_sum_package(c, type, id);
     if (value->aggregate_owner &&
@@ -1998,7 +2007,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                   &value)) {
         return false;
     } else {
-        owned_replay = !match->terminates && value.variant &&
+        owned_replay = !match->terminates && match->tail && value.variant &&
                        nl_ordinary_sum_type(f->context, type) &&
                        !f->context->types[type - 1].view.is_copy;
         if (match->terminates
@@ -2559,8 +2568,20 @@ static bool copy_call_array_loan(const CopyCallFrame *frame,
     NLSemanticPlaceView root;
     if (copy_call_root_loan(frame, actual))
         return true;
-    if (!nl_semantic_place_view(c, actual->place, &root) ||
-        !root.independent_root || !nl_fixed_array_type(c, root.type))
+    if (!nl_semantic_place_view(c, actual->place, &root))
+        return false;
+    if (nl_heap_array_type(c, root.type)) {
+        if (copy_call_lexical_loan(frame, actual, true))
+            return true;
+        /* The loan of a product also lends the heap array inside it. */
+        NLReferenceFacts whole = *actual;
+        whole.place = root.parent_aggregate;
+        whole.incarnation = root.parent_incarnation;
+        return root.parent_aggregate &&
+               root.incarnation == actual->incarnation &&
+               copy_call_root_loan(frame, &whole);
+    }
+    if (!root.independent_root || !nl_fixed_array_type(c, root.type))
         return false;
     /* No call selects the arm that uses the span of a None. */
     return c->types[root.type - 1].view.unknown_extent
@@ -2649,15 +2670,19 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_semantic_type_view(c, node->type, &result_type))
         return false;
     const bool allocated = full && copy_grant_ref_domain(frame, base);
-    if (full && !allocated ? !copy_call_reference(plan, frame, base, &input)
-                           : !copy_call_expression(
-                                 plan, frame, node->first_argument, depth + 1))
+    const bool field = base->kind == NL_CHECKED_FIELD_REF;
+    if (full && !allocated && !field
+            ? !copy_call_reference(plan, frame, base, &input)
+            : !copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1))
         return false;
     const NLSemanticTypeView array = c->types[backing.type - 1].view;
     if (base_type.target != (full ? backing.type : array.target))
         return false;
     const size_t start = full ? 0 : input.span_start;
-    const size_t count = full ? array.element_count : input.span_length;
+    const size_t count = !full             ? input.span_length
+                         : array.owns_heap ? SIZE_MAX
+                                           : array.element_count;
     const bool unknown = array.unknown_extent;
     if (!unknown &&
         (start > array.element_count || count > array.element_count - start))
@@ -2688,7 +2713,15 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
         bool fits = true;
         input.span_start = start;
         input.span_length = count;
-        input.span_open = subspan && input.span_open;
+        input.span_open = full ? array.owns_heap : input.span_open;
+        input.length_value = 0;
+        if (full && array.owns_heap) {
+            NLSemanticValueView held;
+            if (!nl_semantic_value_view(c, node->copied_from, &held) ||
+                held.type != backing.type)
+                return false;
+            input.length_value = held.length_value;
+        }
         if (subspan &&
             !nl_integer_replay_subspan(f, id, frame->function->body,
                                        node->first_argument, &input, &fits)) {
@@ -2839,7 +2872,8 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     NLSemanticPlaceView child, root;
     NLSemanticValueView package;
     if (!frame->function ||
-        !nl_ordinary_copy_member_type(f->context, incoming->type) ||
+        !(nl_ordinary_copy_member_type(f->context, incoming->type) ||
+          nl_fixed_array_type(f->context, incoming->type)) ||
         !nl_semantic_place_view(f->context, first.place, &child) ||
         !nl_semantic_place_view(f->context, child.parent_aggregate, &root) ||
         !nl_fixed_array_type(f->context, root.type) ||
@@ -3076,7 +3110,8 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
                             copy_call_link_read_domain(frame, node, &joined));
     const bool authority_sum = nl_ordinary_sum_type(c, node->type) &&
                                !nl_ordinary_copy_sum_type(c, node->type);
-    const bool owning = copy_call_owner_product(c, node->type);
+    const bool heap = c->types[node->type - 1].view.owns_heap;
+    const bool owning = heap || copy_call_owner_product(c, node->type);
     if (!(copy_grant_handle(c, node->type) ||
           copy_grant_pointer(frame->fragment, node) ||
           copy_grant_bundle(c, node->type) ||
@@ -3089,14 +3124,17 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
     if (!owner || !nl_semantic_binding_view(c, node->symbol, &actual) ||
         !nl_semantic_binding_view(owner->context, node->symbol, &declared) ||
         actual.type != node->type || declared.type != actual.type ||
-        declared.place != actual.place || actual.value != declared.value)
+        declared.place != actual.place ||
+        (actual.value != declared.value &&
+         !(heap && copy_call_written(owner, node->symbol))))
         return false;
     if (owning) {
+        /* The move ends the binding with the package that it holds then. */
         NLSemanticValueView package;
         return plan->world_sealed && node->value_use == NL_VALUE_CONSUMED &&
                node->result_count == 1 &&
                node->results[0].value == actual.value &&
-               copy_call_product(c, node->type, actual.value, &package);
+               copy_call_package(c, node->type, actual.value, 0, &package);
     }
     if (authority_sum)
         return plan->world_sealed && node->value_use == NL_VALUE_CONSUMED &&
@@ -3289,6 +3327,40 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     }
 }
 
+/* An allocation gives an Option whose variant nobody knows. Its array has the
+ * evaluated length. A release takes the whole array. */
+static bool copy_call_heap(CopyCallPlan *plan, CopyCallFrame *frame,
+                           NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *arg =
+        nl_checked_node_view(f, node->first_argument);
+    const bool release = node->kind == NL_CHECKED_RELEASE_HEAP;
+    NLSemanticValueView option, array;
+    if (!plan->world_sealed || node->argument_count != 1 || !arg ||
+        arg->next_argument || arg->result_count != 1 ||
+        node->first_argument >= id ||
+        !predicate_name(f, node->name,
+                        release ? "release_heap" : "try_heap_array") ||
+        !copy_call_expression(plan, frame, node->first_argument, depth + 1))
+        return false;
+    plan->uses_heap = plan->uses_usize = plan->uses_array = true;
+    *(release ? &plan->releases_heap : &plan->tries_heap) = true;
+    if (release)
+        return node->type == plan->unit && !node->result_count &&
+               nl_heap_array_type(c, arg->type);
+    return arg->type == plan->usize && nl_ordinary_sum_type(c, node->type) &&
+           copy_call_package(c, node->type, node->results[0].value, 0,
+                             &option) &&
+           !option.variant && !option.absent_variants &&
+           nl_semantic_value_view(c, option.payload_bounds[1], &array) &&
+           nl_heap_array_type(c, array.type) &&
+           c->types[node->type - 1].variant_types[1] == array.type &&
+           array.length_value == arg->results[0].value;
+}
+
 static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                                  NLCheckedNodeId id, size_t depth)
 {
@@ -3370,6 +3442,9 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_SPAN_LENGTH:
     case NL_CHECKED_SPAN_ELEMENT:
         return copy_call_span_operation(plan, frame, id, depth);
+    case NL_CHECKED_TRY_HEAP_ARRAY:
+    case NL_CHECKED_RELEASE_HEAP:
+        return copy_call_heap(plan, frame, id, depth);
     case NL_CHECKED_FIELD_READ:
         plan->uses_product = true;
         return copy_call_field(plan, frame, node);
@@ -3501,7 +3576,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "nl_match_value_%zu_%zu", depth, id) >= 0;
     if (node->kind == NL_CHECKED_LOOP)
         return fprintf(stream, "nl_loop_value_%zu", id) >= 0;
-    if (node->kind == NL_CHECKED_SUM_CONSTRUCTOR)
+    if (node->kind == NL_CHECKED_SUM_CONSTRUCTOR ||
+        node->kind == NL_CHECKED_TRY_HEAP_ARRAY)
         return fprintf(stream, "nl_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_AGGREGATE)
         return fprintf(stream, "nl_product_%zu", id) >= 0;
@@ -3565,6 +3641,8 @@ static bool copy_call_emit_span_type(FILE *stream, NLTypeId element,
 static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
                                 NLTypeId type)
 {
+    if (nl_heap_array_type(c, type))
+        return fputs("nl_heap_array", stream) >= 0;
     if (copy_call_value_product(c, type) || nl_ordinary_sum_type(c, type) ||
         nl_fixed_array_type(c, type))
         return fprintf(stream, "nl_type_%zu", type) >= 0;
@@ -4402,12 +4480,15 @@ static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
                        id, id) >= 0;
 
     size_t array_length = 0;
+    NLTypeId heap_element = 0;
     if (node->kind == NL_CHECKED_ARRAY_SPAN) {
         const NLTypeId array =
             f->context
                 ->types[nl_checked_node_view(f, node->first_argument)->type - 1]
                 .view.target;
-        array_length = f->context->types[array - 1].view.element_count;
+        const NLSemanticTypeView backing = f->context->types[array - 1].view;
+        array_length = backing.element_count;
+        heap_element = backing.owns_heap ? backing.target : 0;
         if (!array_length &&
             (!v0_indent(stream, depth) ||
              fprintf(stream, "(void)nl_actual_%zu_0;\n", id) < 0))
@@ -4419,6 +4500,15 @@ static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
         return false;
     switch (node->kind) {
     case NL_CHECKED_ARRAY_SPAN:
+        if (heap_element) {
+            if (fputs("{ (", stream) < 0 ||
+                !copy_call_emit_type(stream, f->context, heap_element) ||
+                fprintf(stream,
+                        " *)nl_actual_%zu_0->data, nl_actual_%zu_0->length }",
+                        id, id) < 0)
+                return false;
+            break;
+        }
         if (array_length ? fprintf(stream, "{ nl_actual_%zu_0->elements, %zu }",
                                    id, array_length) < 0
                          : fputs("{ NULL, 0 }", stream) < 0)
@@ -4443,6 +4533,35 @@ static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
     }
     return fputs(";\n", stream) >= 0 && v0_indent(stream, depth) &&
            fprintf(stream, "(void)nl_span_%zu;\n", id) >= 0;
+}
+
+static bool copy_call_emit_heap(FILE *stream, const NLCheckedFragment *f,
+                                NLCheckedNodeId id, size_t depth,
+                                const CopyCallPlan *plan)
+{
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeId arg = node->first_argument;
+    if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
+        !v0_indent(stream, depth))
+        return false;
+    if (node->kind == NL_CHECKED_RELEASE_HEAP)
+        return fputs("nl_release_heap(", stream) >= 0 &&
+               copy_call_emit_value(stream, f, arg, depth) &&
+               fputs(");\n", stream) >= 0;
+    const NLTypeEntry *sum = &f->context->types[node->type - 1];
+    const NLTypeId element =
+        f->context->types[sum->variant_types[1] - 1].view.target;
+    return copy_call_emit_type(stream, f->context, node->type) &&
+           fprintf(stream, " nl_result_%zu = {.tag = 1};\n", id) >= 0 &&
+           v0_indent(stream, depth) &&
+           fprintf(stream, "if (nl_try_heap_array(&nl_result_%zu.", id) >= 0 &&
+           copy_call_emit_variant_field(stream, sum, 1) &&
+           fputs(", ", stream) >= 0 &&
+           copy_call_emit_value(stream, f, arg, depth) &&
+           fputs(", sizeof(", stream) >= 0 &&
+           copy_call_emit_type(stream, f->context, element) &&
+           fputs(")))\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
+           fprintf(stream, "nl_result_%zu.tag = 2;\n", id) >= 0;
 }
 
 static bool copy_call_emit_trial(FILE *stream, const NLSemanticContext *c,
@@ -4647,6 +4766,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     if (kind == NL_CHECKED_ARRAY_SPAN || kind == NL_CHECKED_SUBSPAN ||
         kind == NL_CHECKED_SPAN_ELEMENT || kind == NL_CHECKED_SPAN_LENGTH)
         return copy_call_emit_span(stream, f, id, depth, plan);
+    if (kind == NL_CHECKED_TRY_HEAP_ARRAY || kind == NL_CHECKED_RELEASE_HEAP)
+        return copy_call_emit_heap(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_LOAN_HEADER)
         return copy_call_emit_loan(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_FIELD_REF)
@@ -4860,12 +4981,12 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
               stream) < 0 ||
         (runtime_assert && fputs("#include <stdio.h>\n", stream) < 0) ||
         ((runtime_assert || plan->uses_division_trap || plan->uses_sum ||
-          plan->uses_grants) &&
+          plan->uses_grants || plan->uses_heap) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native,
                             plan->uses_product || plan->uses_sum ||
-                                plan->uses_array)) ||
+                                plan->uses_array || plan->uses_heap)) ||
         (plan->u16 &&
          fprintf(stream,
                  "_Static_assert(UINT16_MAX == 65535 && "
@@ -4874,7 +4995,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                  sizeof(uint16_t), _Alignof(uint16_t)) < 0))
         return false;
     if ((plan->uses_product || plan->uses_array || plan->uses_grants ||
-         (plan->uses_sum && !plan->uses_usize)) &&
+         plan->uses_heap || (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
         return false;
     /* OneBacking is private to the checked success arm. Handles, pointers and
@@ -4886,6 +5007,37 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
               "optimization. */\n"
               "static void *(*volatile nl_allocate_one)(size_t) = malloc;\n"
               "static void (*volatile nl_release_one)(void *) = free;\n",
+              stream) < 0)
+        return false;
+    /* Every heap array has this carrier. An empty one holds no allocation, so
+     * its address says nothing about a failure. One comparison refuses both an
+     * empty and a too large request; with two, GCC 14 loses the relation of an
+     * index to the length in a later loop. */
+    if (plan->uses_heap &&
+        fputs("typedef struct { void *data; size_t length; } nl_heap_array;\n",
+              stream) < 0)
+        return false;
+    if (plan->tries_heap &&
+        fputs("static void *(*volatile nl_allocate_zeroed)(size_t, size_t) = "
+              "calloc;\n"
+              "static inline _Bool nl_try_heap_array(nl_heap_array *array, "
+              "size_t length, size_t size)\n"
+              "{\n"
+              "    array->data = NULL;\n"
+              "    array->length = length;\n"
+              "    if (length - 1 < PTRDIFF_MAX / size)\n"
+              "        array->data = nl_allocate_zeroed(length, size);\n"
+              "    return !length || array->data;\n"
+              "}\n",
+              stream) < 0)
+        return false;
+    if (plan->releases_heap &&
+        fputs("static void (*volatile nl_release_zeroed)(void *) = free;\n"
+              "static inline void nl_release_heap(nl_heap_array array)\n"
+              "{\n"
+              "    if (array.length)\n"
+              "        nl_release_zeroed(array.data);\n"
+              "}\n",
               stream) < 0)
         return false;
     if (plan->uses_product) {

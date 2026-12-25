@@ -705,3 +705,15 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **INTENTIONALLY REPLACE：** §§25.2b、25.9、34.6 と DI-047 の「span の仮引数は Deferred」。`Option<span<mode,T>>` は、範囲が無いことと長さ0の範囲を区別する C の契約のため、仮引数に限って選ぶ。
 - **狭くした所：** 要素から直和と `ptr` を除く。直和の payload が書換えで終わる反例を、型で避けるため。payload の中の固定 Array 由来の範囲も渡せない。どちらも、後で緩めても書けていたプログラムは変わらない。
 - **DEFER：** 範囲を返す、保存する、`if`／`match`／`loop` で選び又は運ぶ形、generic の span 仮引数、直和と `ptr` を要素に持つ範囲、動的な持ち主からの範囲。
+
+<a id="di-050"></a>
+
+### DI-050 — 実行時の長さの配列 `HeapArray`（Issue #2491）
+
+- **決定：** オーナー、2026-12-24。実行時に長さが決まるバッファを足す。既定はゼロ埋め。詳細は現時点の知見で決め、旧 v0 から外したものを戻す時に問題にならないことを条件とする。 [決定](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8048683371) · [最小形の文案](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8053104261) · [第11回の範囲](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8057747451)
+- **旧規則との関係：** 旧 Draft 17.49 §15 の動的領域の持ち主のうち、全要素が常に live な場合に、初めて source の形を与える。旧 §25.10 が `unchecked` の利用者に求めた条件は、型と貸出の規則で満たす。 [旧規則との照合](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8048459406)
+- **KEEP：** 長さの記録は権限を生まない（DI-035）。範囲は持ち主ではない（DI-040、049）。長さ0の `Storage` は作らない。黙った解放は無い。
+- **INTENTIONALLY REPLACE：** DI-035 と §§15、25.10、34.6 の「動的な持ち主とそこからの範囲は Deferred」を、`HeapArray` についてだけ開く。一般の claim、receipt、custom backing は Deferred のまま。
+- **狭くした所：** `HeapArray` 自身とそれを内包する型の、参照越しの置換（ref の出所によらない。 [反例](https://github.com/wakairo/NewLang_Compiler/issues/2508#issuecomment-8057837915) ）、直接の ref の仮引数、`Option<HeapArray>` の field、`Option<HeapArray>` 以外の直和（`HeapArray` を持つ積の `Option` を含む）、borrowed match、loop parameter、要素への `ptr`。どれも、後で緩めても書けていたプログラムは変わらない。
+- **DEFER：** field の `replace`、伸長（`resize`）、埋めない確保（`HeapPrefix`）、確保器の選択、generic、heap root への配置。
+- **§25.8 の明記：** 型を書いた `Option<span<read,T>>::Some(…)` の中身に、`span<write,T>` を弱めて使える。 [裁定](https://github.com/wakairo/NewLang_Compiler/issues/2503#issuecomment-8056330309)
