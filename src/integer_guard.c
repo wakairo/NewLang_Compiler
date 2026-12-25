@@ -2513,8 +2513,8 @@ static bool linear_length(NLIntegerLinear *, const NLCheckedFragment *,
                           const NLSemanticContext *, NLCheckedNodeId span,
                           size_t depth, NLLinearForm *);
 static bool linear_issued(NLIntegerLinear *, const NLCheckedFragment *,
-                             const NLSemanticContext *, NLValueId, NLTypeId,
-                             size_t depth, NLLinearForm *);
+                          const NLSemanticContext *, NLValueId, NLTypeId,
+                          size_t depth, NLLinearForm *);
 
 static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
                          const NLSemanticContext *world, NLCheckedNodeId id,
@@ -2523,16 +2523,16 @@ static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
     const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
     return node && node->result_count == 1 &&
            node->results[0].type == node->type &&
-           linear_issued(l, f, world, node->results[0].value, node->type,
-                            depth, out);
+           linear_issued(l, f, world, node->results[0].value, node->type, depth,
+                         out);
 }
 
 /* An operation was admitted because its exact result fits. Its value then
  * equals the same sum over the integers. A modular one can wrap, so it stays
  * an atom of its own. */
 static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
-                             const NLSemanticContext *world, NLValueId id,
-                             NLTypeId kind, size_t depth, NLLinearForm *out)
+                          const NLSemanticContext *world, NLValueId id,
+                          NLTypeId kind, size_t depth, NLLinearForm *out)
 {
     const NLIntegerType *const type = linear_type(world, kind);
     if (!type || depth >= NL_SEMANTIC_MAX_DEPTH)
@@ -2605,8 +2605,8 @@ static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
         return true;
     if (span.length_value)
         return linear_issued(l, f, world, span.length_value,
-                                nl_semantic_core_type(world, NL_TYPE_USIZE),
-                                depth, out);
+                             nl_semantic_core_type(world, NL_TYPE_USIZE), depth,
+                             out);
     NLValueId original = node->results[0].value;
     const NLCheckedNodeView *const source =
         span_original(&f, world, id + 1, &original, span);

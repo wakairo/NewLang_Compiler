@@ -142,6 +142,31 @@ KINDS = {
 }
 
 
+# The largest request that reaches the allocator, and larger ones that do not.
+LIMIT = 2**63 - 1
+REQUESTS = {
+    ("u8", LIMIT): f"N1:{LIMIT}x1",
+    ("u8", LIMIT + 1): "",
+    ("u32", LIMIT // 4): f"N1:{LIMIT // 4}x4",
+    ("u32", LIMIT // 4 + 1): "",
+    ("u32", 2**62 + 1): "",
+    ("Array<u16,3>", LIMIT // 6): f"N1:{LIMIT // 6}x6",
+    ("Array<u16,3>", LIMIT // 6 + 1): "",
+    ("u64", 2**64 - 1): "",
+}
+
+
+def request(element, length):
+    """A length that the compiler does not know where the request is made."""
+    return f"""fn ask(n: usize) -> bool {{
+    match try_heap_array<{element}>(n) {{
+        None => {{ true }},
+        Some(a) => {{ release_heap(a); false }},
+    }}
+}}
+""" + main_of(f"let none = ask(usize({length}));", "assert(none);")
+
+
 def kind(name, value):
     check = "assert(v);" if name == "bool" else f"assert(v == {value});"
     return main_of(
@@ -160,12 +185,17 @@ def observed(work, compiler, host, sanitizer, source, traces):
     for opt in ("-O0", "-O2"):
         binary = work / f"{source.stem}{opt}"
         success(host, *SUPPORT["STRICT"], *flags, opt, output, TRACE,
-                "-Wl,--wrap=calloc,--wrap=free", "-o", binary)
+                "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
         for refused, expected in traces.items():
             result = subprocess.run([binary], capture_output=True, text=True, timeout=30,
                                     env=dict(os.environ, P2507_FAIL=str(refused)))
             assert result.returncode == 0 and not result.stderr, (source.stem, opt, refused, result)
-            assert result.stdout.strip() == expected, (source.stem, opt, refused, result.stdout)
+            trace = result.stdout.split()
+            names = [[word[1:].split(":")[0] for word in trace if word[0] == kind]
+                     for kind in "AF"]
+            assert sorted(names[0]) == sorted(names[1]), (source.stem, opt, refused, trace)
+            assert expected is None or trace == expected.split(), (
+                source.stem, opt, refused, trace)
 
 
 def main(compiler, host, sanitizer):
@@ -192,6 +222,8 @@ def main(compiler, host, sanitizer):
                 refused(f"{name}-{label}", text.replace(old, new), code)
         for name, (value, size) in KINDS.items():
             runs(f"kind-{name}", kind(name, value), {0: f"A1:3x{size} F1"})
+        for index, ((element, length), trace) in enumerate(REQUESTS.items()):
+            runs(f"request-{index}", request(element, length), {0: trace})
 
 
 if __name__ == "__main__":

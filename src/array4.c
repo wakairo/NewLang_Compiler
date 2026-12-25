@@ -64,10 +64,10 @@ bool nl_fixed_array_type(const NLSemanticContext *c, NLTypeId type)
              ? !t.unknown_extent || t.is_copy || t.is_discardable ||
                    t.size != sizeof(HeapArrayCarrier) ||
                    t.alignment != _Alignof(HeapArrayCarrier)
-             :
-        (t.element_count && layout.size > SIZE_MAX / t.element_count) ||
-        t.size != (t.element_count ? layout.size * t.element_count : 1) ||
-        t.alignment != (t.element_count ? layout.alignment : 1)))
+             : (t.element_count && layout.size > SIZE_MAX / t.element_count) ||
+                   t.size !=
+                       (t.element_count ? layout.size * t.element_count : 1) ||
+                   t.alignment != (t.element_count ? layout.alignment : 1)))
         return false;
     for (size_t i = 0; i < t.element_count; ++i)
         if (entry->field_types[i] != t.target)
@@ -107,7 +107,7 @@ static NLCheckStatus array_registry(NLSemanticContext *c, NLTypeId target,
                               .size = heap     ? sizeof(HeapArrayCarrier)
                                       : extent ? layout.size * extent
                                                : 1,
-                              .alignment = heap ? _Alignof(HeapArrayCarrier)
+                              .alignment = heap     ? _Alignof(HeapArrayCarrier)
                                            : extent ? layout.alignment
                                                     : 1,
                               .owns_heap = heap,

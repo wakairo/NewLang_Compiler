@@ -2975,6 +2975,12 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2492_span_relations.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2492/span_relations.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2507_heap_arrays.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2507_heap_array_forms.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2507/forms.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_executable(p2476_release_region tests/p2476/release_region.c)
     target_link_libraries(p2476_release_region PRIVATE newlang_checked_c_node newlang_semantic)
     target_link_options(p2476_release_region PRIVATE -Wl,--wrap=nl_raw_apply)
@@ -3468,6 +3474,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2492_carried_ranges.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2492_span_parameters.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2492_span_relations.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2507_heap_arrays.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2507_heap_array_forms.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2493_ended_choices.integration PROPERTIES TIMEOUT 300)

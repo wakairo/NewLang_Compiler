@@ -4993,8 +4993,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                  sizeof(uint16_t), _Alignof(uint16_t)) < 0))
         return false;
     if ((plan->uses_product || plan->uses_array || plan->uses_grants ||
-         plan->uses_heap ||
-         (plan->uses_sum && !plan->uses_usize)) &&
+         plan->uses_heap || (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
         return false;
     /* OneBacking is private to the checked success arm. Handles, pointers and

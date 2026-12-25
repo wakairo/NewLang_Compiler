@@ -158,7 +158,8 @@ bool nl_ordinary_copy_member_type(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView t;
     return nl_semantic_type_view(c, type, &t) && nl_package_type(&t) &&
-           (nl_heap_array_type(c, type) || ordinary_copy_scalar(t.kind) || nl_link_type(c, type) ||
+           (nl_heap_array_type(c, type) || ordinary_copy_scalar(t.kind) ||
+            nl_link_type(c, type) ||
             (t.layout_known && nl_ordinary_copy_product_type(c, type)));
 }
 
@@ -632,8 +633,8 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
     nl_sum_detach(c, child);
     NLValueId value = incoming;
     size_t depth = 0;
-    for (NLPlaceId at = child, whole; (whole = c->places[at - 1].parent_aggregate);
-         at = whole) {
+    for (NLPlaceId at = child, whole;
+         (whole = c->places[at - 1].parent_aggregate); at = whole) {
         if (++depth > NL_SEMANTIC_MAX_DEPTH)
             return NL_CHECK_RESOURCE_LIMIT;
         s = replace_member(c, whole, c->places[at - 1].parent_field_index,

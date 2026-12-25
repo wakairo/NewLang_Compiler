@@ -4484,14 +4484,13 @@ static NLCheckedNodeId release_heap(Check *check, const NLSyntaxView *s)
         return 0;
     }
     end_temporary(check, value);
-    return add(check,
-               (NLCheckedNodeView){
-                   .kind = NL_CHECKED_RELEASE_HEAP,
-                   .name = s->data.call.callee,
-                   .span = s->span,
-                   .type = nl_semantic_unit_type(check->context),
-                   .first_argument = array,
-                   .argument_count = 1});
+    return add(check, (NLCheckedNodeView){
+                          .kind = NL_CHECKED_RELEASE_HEAP,
+                          .name = s->data.call.callee,
+                          .span = s->span,
+                          .type = nl_semantic_unit_type(check->context),
+                          .first_argument = array,
+                          .argument_count = 1});
 }
 
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
@@ -5358,16 +5357,21 @@ static NLValueId join_read_candidates(Check *, const NLSemanticValueView *,
                                       NLSourceSpan);
 
 /* Nobody can take a heap array out of its place or exchange it there. */
+static bool heap_array_stays(Check *check, NLTypeId place, NLSourceSpan span)
+{
+    if (!check->context->types[place - 1].view.owns_heap)
+        return true;
+    fail(check, NL_CHECK_SEMANTIC_ERROR, span, "HEAP-ARRAY-EXCHANGE",
+         "a heap array cannot be read, replaced, stored or swapped in place");
+    return false;
+}
+
 static bool shared_payload(Check *check, NLValueId ref, NLSourceSpan span)
 {
     const NLSemanticContext *c = check->context;
     const NLSemanticTypeView type = c->types[c->values[ref - 1].type - 1].view;
-    if (type.kind != NL_TYPE_REF || !c->types[type.target - 1].view.owns_heap)
-        return true;
-    fail(check, NL_CHECK_SEMANTIC_ERROR, span, "HEAP-ARRAY-EXCHANGE",
-         "a heap array cannot be read, replaced, stored or swapped through a "
-         "ref");
-    return false;
+    return type.kind != NL_TYPE_REF ||
+           heap_array_stays(check, type.target, span);
 }
 
 static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
@@ -5510,7 +5514,8 @@ static NLCheckedNodeId field_read(Check *check, const NLSyntaxView *s)
     NLCheckedField evidence;
     if (!fixed_selection(check, s, NL_ACCESS_READ, &evidence))
         return 0;
-    if (conflicts(check, evidence.child, PLACE_ACCESS, 0, s->span))
+    if (conflicts(check, evidence.child, PLACE_ACCESS, 0, s->span) ||
+        !heap_array_stays(check, evidence.type, s->span))
         return 0;
     NLValueId copy;
     if (!host(check, nl_sem_copy_value(c, evidence.old_value, &copy), s->span))
@@ -6528,7 +6533,7 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
          !(check->definition && formal)))
         return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0] : 0;
     const NLSemanticTypeView array = c->types[root.type - 1].view;
-    const size_t length = !full              ? base.span_length
+    const size_t length = !full             ? base.span_length
                           : array.owns_heap ? SIZE_MAX
                                             : array.element_count;
     const size_t start = full ? 0 : base.span_start;
@@ -6646,9 +6651,8 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                           .type = result.type,
                           .first_argument = args[0],
                           .argument_count = count,
-                          .copied_from = full && array.owns_heap
-                                             ? root.current_value
-                                             : 0,
+                          .copied_from =
+                              full && array.owns_heap ? root.current_value : 0,
                           .has_scalar_result = kind == NL_CHECKED_SPAN_LENGTH,
                           .scalar_result = {result.type, result.scalar_known,
                                             result.scalar_value},
@@ -11448,12 +11452,11 @@ static size_t normal_edge_frames(const Check *check,
 {
     const NLSemanticContext *c = check->context;
     size_t edge = 0;
-    while (edge < count &&
-           (closed_copy_arm_frame(c, post[edge], input, NULL) ||
-            (check->in_function_body &&
-             ordinary_copy_arm_post(check, post[edge], input,
-                                     results ? results[edge].value : 0,
-                                     updates))))
+    while (edge < count && (closed_copy_arm_frame(c, post[edge], input, NULL) ||
+                            (check->in_function_body &&
+                             ordinary_copy_arm_post(
+                                 check, post[edge], input,
+                                 results ? results[edge].value : 0, updates))))
         ++edge;
     for (size_t i = c->place_count; i-- > 0;)
         if (updates[i])
@@ -14908,6 +14911,12 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         NLCheckedResult value = loop_operand(check, init, param->span, true);
         if (check->status != NL_CHECK_OK)
             goto cleanup;
+        if (check->context->types[value.type - 1].view.owns_heap) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, param->span,
+                 "HEAP-ARRAY-LOOP-PARAMETER",
+                 "a heap array stays outside the loop parameters");
+            goto cleanup;
+        }
         initials[i] = init;
         loop.types[i] = value.type;
         slots[i] = value.value;
@@ -15227,10 +15236,10 @@ check_body:
             goto cleanup;
         }
         const bool ref = join_ref_type(c, type);
-        package = ordinary_loop_control(&loop) &&
-                  (nl_ordinary_copy_product_type(c, type) ||
-                   nl_heap_array_type(c, type) ||
-                   nl_ordinary_copy_sum_type(c, type));
+        package =
+            ordinary_loop_control(&loop) &&
+            (nl_ordinary_copy_product_type(c, type) ||
+             nl_heap_array_type(c, type) || nl_ordinary_copy_sum_type(c, type));
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
                 nl_control_exit_view(body.artifact->exits, i);
@@ -15486,8 +15495,8 @@ static bool node_unit_value_same(NLSemanticValueView a, NLSemanticValueView b)
         a.domain != b.domain || ref_order(a.reference, b.reference) != 0 ||
         a.reference_count != b.reference_count ||
         a.span_start != b.span_start || a.span_length != b.span_length ||
-        a.length_value != b.length_value || a.span_open != b.span_open || a.span_formal != b.span_formal ||
-        a.slot_place != b.slot_place ||
+        a.length_value != b.length_value || a.span_open != b.span_open ||
+        a.span_formal != b.span_formal || a.slot_place != b.slot_place ||
         a.allocation_region != b.allocation_region ||
         a.occupancy.region != b.occupancy.region ||
         a.occupancy.start != b.occupancy.start ||

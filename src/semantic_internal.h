@@ -203,8 +203,7 @@ NLCheckStatus nl_fixed_array_registry(NLSemanticContext *, NLTypeId, size_t,
                                       NLTypeId *);
 NLCheckStatus nl_unknown_array_registry(NLSemanticContext *, NLTypeId,
                                         NLTypeId *);
-NLCheckStatus nl_heap_array_registry(NLSemanticContext *, NLTypeId,
-                                     NLTypeId *);
+NLCheckStatus nl_heap_array_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
 bool nl_fixed_array_type(const NLSemanticContext *, NLTypeId);
 /* The owner of elements whose number is only known when it runs. */
 bool nl_heap_array_type(const NLSemanticContext *, NLTypeId);
