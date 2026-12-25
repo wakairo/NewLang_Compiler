@@ -360,6 +360,50 @@ fn use(c: bool, n: usize, m: usize, i: usize) -> unit {{
 """ + UNIT
 
 
+def looped():
+    """One length before, inside and after a loop: a right use and its wrong twin."""
+    def program(body):
+        calls = " ".join(f"f(usize({n}), usize({k}));" for n, k in ((0, 0), (3, 1), (2, 5), (4, 4)))
+        return (f"fn see(x: u8) -> unit {{ unit }}\nfn f(n: usize, k: usize) -> unit {{\n"
+                + take("a", "u8", "n") + f"\n{body}\n}}\n" + main_of(calls))
+
+    def walk(limit, body):
+        return (f"loop (i = usize(0)) {{ if (i < {limit}) {{ {body} continue(i + usize(1)); }} "
+                "else { break unit; } };")
+    first = walk("n", "store(element(s, i), u8(1));")
+    after = "if (k < {}) {{ see(read(element(s, k))) }} else {{ unit }}"
+    write = "loan_write(a) {{ |w| let s = array_span(w); {} }}; release_heap(a);"
+    yield "before-inside", *(program(write.format(
+        "let e = len(s); " + walk(limit, "store(element(s, i), u8(1));") + " unit"))
+        for limit in ("e", "k"))
+    yield "inside-after", *(program(write.format(first + after.format(limit)))
+                            for limit in ("n", "usize(9)"))
+    yield "after-loan", *(program(
+        write.format(first + " unit").replace("release_heap(a);", "")
+        + f" loan_read(a) {{ |r| let s = array_span(r); {after.format(limit)} }}; release_heap(a);")
+        for limit in ("n", "usize(9)"))
+    found = ("let at = loan_read(a) {{ |r| let s = array_span(r); loop (i = usize(0)) {{ "
+             "if (i < len(s)) {{ if (read(element(s, i)) == u8(1)) {{ break i; }} else {{ unit }}; "
+             "continue(i + usize(1)); }} else {{ break i; }} }} }}; "
+             "loan_read(a) {{ |r| let s = array_span(r); {} }}; release_heap(a);")
+    yield "found", program(found.format(
+        "if (at < len(s)) { see(read(element(s, at))) } else { unit }")), program(
+            found.format("see(read(element(s, at)))"))
+    # A loop in the arm of a failure; the other buffer is still held there.
+    failed = ("let b = match try_heap_array<u8>(k) {{ None => {{ "
+              "loan_write(a) {{ |w| let s = array_span(w); {} unit }}; release_heap(a); return unit; }}, "
+              "Some(x) => {{ x }}, }}; release_heap(a); release_heap(b);")
+    yield "failure-arm", *(program(failed.format(walk(limit, "store(element(s, i), u8(1));")))
+                           for limit in "nk")
+    # The two lengths after a loop over the other one.
+    two = ("let b = match try_heap_array<u8>(k) {{ None => {{ release_heap(a); return unit; }}, "
+           "Some(x) => {{ x }}, }}; loan_write(a) {{ |w| let s = array_span(w); " + first.replace(
+               "{", "{{").replace("}", "}}") + " unit }}; loan_write(b) {{ |w| let s = array_span(w); "
+           "{} unit }}; release_heap(a); release_heap(b);")
+    yield "other-buffer", *(program(two.format(walk(limit, "store(element(s, i), u8(2));")))
+                            for limit in "kn")
+
+
 def main(compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2507-forms-") as temporary:
         work = Path(temporary)
@@ -373,11 +417,15 @@ def main(compiler, host, sanitizer):
         for name, text in ACCEPTED.items():
             observed(work, compiler, host, sanitizer, path(name, text),
                      dict.fromkeys(range(5)))
+        for name, right, _ in looped():
+            observed(work, compiler, host, sanitizer, path(f"loop-{name}", right),
+                     dict.fromkeys(range(6)))
         for name in ("inflate_dictionary", "bi_flush"):
             observed(work, compiler, host, sanitizer, HERE / f"{name}.nl",
                      dict.fromkeys((0, 1, 5)))
         refused = [(name, *value) for name, value in REFUSED.items()]
         refused += [(name, text, ELEMENT) for name, text in joined()]
+        refused += [(f"loop-{name}", wrong, ELEMENT) for name, _, wrong in looped()]
         for name, text, code in refused:
             result = SUPPORT["run"](compiler, "--check", path(name, text))
             assert result.returncode, (name, "accepted")
