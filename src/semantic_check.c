@@ -13068,8 +13068,8 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                  c->bindings[j].view.value != b->bindings[j].view.value ||
                  (b->values[c->bindings[j].view.value - 1].carrier !=
                       NL_CARRIER_ENDED &&
-                  !(product && e->count == 1 &&
-                    e->values[0].value == c->bindings[j].view.value))))
+                  !(e->count == 1 && edge_keeps(b, 0, e->values[0].value,
+                                                c->bindings[j].view.value)))))
                 goto precision;
     }
     for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)

@@ -88,6 +88,16 @@ ACCEPTED = {
     if (c) {{ release_heap(b); return a; }} else {{ release_heap(a); return b; }}
 }}
 """ + main_of(A, B, "let k = one(true, a, b);", LONG.format("k", 3), "release_heap(k);"),
+    "both-return-some": END + f"""fn one(c: bool, a: {HEAP}) -> Option<{HEAP}> {{
+    if (c) {{ return Option<{HEAP}>::Some(a); }} else {{ release_heap(a); return {NONE}; }}
+}}
+""" + main_of(A, "end(one(true, a));", B.replace("release_heap(a); ", ""), "end(one(false, b));"),
+    "both-return-struct": TEXT + f"""fn one({PAIR}) -> Text {{
+    if (c) {{ release_heap(b); return Text {{ data: a, used: usize(1) }}; }}
+    else {{ release_heap(a); return Text {{ data: b, used: usize(2) }}; }}
+}}
+""" + main_of(A, B, "let t = one(false, a, b);", OPEN, LONG.format("data", 5),
+              "release_heap(data);"),
     "both-arms": f"""fn one({PAIR}) -> {HEAP} {{
     if (c) {{ release_heap(b); a }} else {{ release_heap(a); b }}
 }}
@@ -276,6 +286,10 @@ REFUSED = {
                  "P6-PAYLOAD-DISCARD"),
     "one-arm": (f"fn f(a: {HEAP}, c: bool) -> unit {{ if (c) {{ release_heap(a) }} else {{ unit }} }}\n"
                 + UNIT, RUN["ARMS"]),
+    "both-return-none": (f"""fn f(c: bool, a: {HEAP}) -> Option<{HEAP}> {{
+    if (c) {{ return Option<{HEAP}>::Some(a); }} else {{ return {NONE}; }}
+}}
+""" + UNIT, "P5-SCOPE-OBLIGATION"),
     "early-return": (f"""fn f(a: {HEAP}, c: bool) -> unit {{
     if (c) {{ return unit; }} else {{ unit }};
     release_heap(a)
