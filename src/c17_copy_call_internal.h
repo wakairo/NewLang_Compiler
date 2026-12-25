@@ -30,6 +30,7 @@ typedef struct {
     const NLCheckedFragment *entry;
     bool uses_usize, uses_product, uses_sum, uses_array, uses_bool_layout;
     bool uses_heap, tries_heap, releases_heap;
+    bool copies_elements;
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
@@ -2800,6 +2801,48 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     return true;
 }
 
+/* Both spans lie in active loans, and their lengths are proved equal again. */
+static bool copy_call_copy_elements(CopyCallPlan *plan, CopyCallFrame *frame,
+                                    NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    NLCheckedNodeId ids[2] = {node->first_argument, 0};
+    NLTypeId element = 0;
+    if (!plan->world_sealed || !frame->function || node->argument_count != 2 ||
+        node->type != plan->unit || node->result_count ||
+        !predicate_name(f, node->name, "copy_elements"))
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedNodeView *arg = nl_checked_node_view(f, ids[i]);
+        NLSemanticTypeView type;
+        NLSemanticValueView span;
+        if (!arg || ids[i] >= id || arg->result_count != 1 ||
+            !nl_semantic_type_view(c, arg->type, &type) ||
+            type.kind != NL_TYPE_SPAN || type.is_exclusive ||
+            (i ? type.target != element : type.access != NL_ACCESS_WRITE) ||
+            !nl_semantic_value_view(c, arg->results[0].value, &span) ||
+            span.type != arg->type || span.reference_count ||
+            !copy_call_array_loan(frame, &span.reference) ||
+            !copy_call_expression(plan, frame, ids[i], depth + 1))
+            return false;
+        element = type.target;
+        if (i ? arg->next_argument != 0 : !arg->next_argument)
+            return false;
+        if (!i)
+            ids[1] = arg->next_argument;
+    }
+    bool same;
+    if (!nl_integer_replay_same_length(f, id, frame->function->body, ids[0],
+                                       ids[1], &same)) {
+        plan->range_oom = true;
+        return false;
+    }
+    plan->uses_array = plan->uses_usize = plan->copies_elements = true;
+    return same;
+}
+
 static bool copy_call_read(CopyCallPlan *plan, CopyCallFrame *frame,
                            const NLCheckedNodeView *node, size_t depth)
 {
@@ -3470,6 +3513,8 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_SPAN_LENGTH:
     case NL_CHECKED_SPAN_ELEMENT:
         return copy_call_span_operation(plan, frame, id, depth);
+    case NL_CHECKED_COPY_ELEMENTS:
+        return copy_call_copy_elements(plan, frame, id, depth);
     case NL_CHECKED_TRY_HEAP_ARRAY:
     case NL_CHECKED_RELEASE_HEAP:
         return copy_call_heap(plan, frame, id, depth);
@@ -4563,6 +4608,22 @@ static bool copy_call_emit_span(FILE *stream, const NLCheckedFragment *f,
            fprintf(stream, "(void)nl_span_%zu;\n", id) >= 0;
 }
 
+/* An empty span can have no data pointer, which memmove does not take. */
+static bool copy_call_emit_copy_elements(FILE *stream,
+                                         const NLCheckedFragment *f,
+                                         NLCheckedNodeId id, size_t depth,
+                                         const CopyCallPlan *plan)
+{
+    return copy_call_emit_actuals(stream, f, id, depth, plan) &&
+           v0_indent(stream, depth) &&
+           fprintf(stream, "if (nl_actual_%zu_0.length)\n", id) >= 0 &&
+           v0_indent(stream, depth + 1) &&
+           fprintf(stream,
+                   "memmove(nl_actual_%zu_0.data, nl_actual_%zu_1.data, "
+                   "nl_actual_%zu_0.length * sizeof(*nl_actual_%zu_0.data));\n",
+                   id, id, id, id) >= 0;
+}
+
 static bool copy_call_emit_heap(FILE *stream, const NLCheckedFragment *f,
                                 NLCheckedNodeId id, size_t depth,
                                 const CopyCallPlan *plan)
@@ -4794,6 +4855,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     if (kind == NL_CHECKED_ARRAY_SPAN || kind == NL_CHECKED_SUBSPAN ||
         kind == NL_CHECKED_SPAN_ELEMENT || kind == NL_CHECKED_SPAN_LENGTH)
         return copy_call_emit_span(stream, f, id, depth, plan);
+    if (kind == NL_CHECKED_COPY_ELEMENTS)
+        return copy_call_emit_copy_elements(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_TRY_HEAP_ARRAY || kind == NL_CHECKED_RELEASE_HEAP)
         return copy_call_emit_heap(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_LOAN_HEADER)
@@ -5011,6 +5074,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
         ((runtime_assert || plan->uses_division_trap || plan->uses_sum ||
           plan->uses_grants || plan->uses_heap) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
+        (plan->copies_elements && fputs("#include <string.h>\n", stream) < 0) ||
         (plan->uses_usize &&
          !emit_usize_target(stream, &native,
                             plan->uses_product || plan->uses_sum ||

@@ -1946,6 +1946,31 @@ static NLIntegerPath checked_path(Check *check)
                            check};
 }
 
+/* A Change of one element whose new value nobody knows. The caller first asks
+ * about every element that the operation can write. */
+static bool element_change_allowed(Check *check, NLPlaceId child, NLValueId ref,
+                                   NLSourceSpan span)
+{
+    if (conflicts(check, child, PLACE_CHANGE, ref, span))
+        return false;
+    const NLCheckStatus status =
+        nl_fixed_change_dependencies(check->context, child, 0);
+    if (status == NL_CHECK_OK)
+        return true;
+    fail(check, status, span, "FIELD-VALUE-DEPENDENCY",
+         "Change conflicts with a surviving current-value dependency");
+    return false;
+}
+
+static bool forget_element(Check *check, NLPlaceId child, NLTypeId type,
+                           NLSourceSpan span)
+{
+    const NLValueId unknown = unknown_product_member(check, type, span, 0);
+    return unknown &&
+           host(check, nl_fixed_change(check->context, child, unknown, true),
+                span);
+}
+
 /* The index can select one of several children. Check every possible child of
  * that point selection, observing all conflict and dependency rules. Its
  * abstract result and state describe a choice of one Change, so no child
@@ -1985,25 +2010,13 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
                                       c->places[target.place - 1].current_value,
                                       0, original))
             return write_ref(check, ref, span);
-        if (conflicts(check, target.place, PLACE_CHANGE, ref, span))
-            return false;
-        const NLCheckStatus status =
-            nl_fixed_change_dependencies(c, target.place, 0);
-        if (status != NL_CHECK_OK) {
-            fail(check, status, span, "FIELD-VALUE-DEPENDENCY",
-                 "Change conflicts with a surviving current-value dependency");
-            return false;
-        }
-    }
-    for (size_t i = 0; i < capability.reference_count; ++i) {
-        const NLValueId unknown =
-            unknown_product_member(check, type.target, span, 0);
-        if (!unknown || !host(check,
-                              nl_fixed_change(c, capability.references[i].place,
-                                              unknown, true),
-                              span))
+        if (!element_change_allowed(check, target.place, ref, span))
             return false;
     }
+    for (size_t i = 0; i < capability.reference_count; ++i)
+        if (!forget_element(check, capability.references[i].place, type.target,
+                            span))
+            return false;
     refresh_bindings(check, root);
     if (operation.kind == NL_CHECKED_REPLACE) {
         const NLValueId old =
@@ -2686,6 +2699,7 @@ static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
                                      NLRawOperationKind);
 static NLCheckedNodeId allocated_ref(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId ordinary_copy_read(Check *, const NLSyntaxView *);
+static NLCheckedNodeId copy_elements(Check *, const NLSyntaxView *);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
 
@@ -4628,6 +4642,11 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                     return 0;
                 return array_intrinsic(check, syntax, spans[i].kind);
             }
+        if (equal_name(check, syntax->data.call.callee, "copy_elements")) {
+            if (!unshadowed_call_name(check, syntax->data.call.callee))
+                return 0;
+            return copy_elements(check, syntax);
+        }
         if (equal_name(check, syntax->data.call.callee, "release_heap")) {
             if (!unshadowed_call_name(check, syntax->data.call.callee))
                 return 0;
@@ -6529,6 +6548,125 @@ static bool array_subscript(Check *check, NLCheckedNodeId operand)
     return true;
 }
 
+/* The value is a current loan of one Array: the whole one, or a span of it. */
+static bool scoped_array(Check *check, NLValueId value, bool full,
+                         NLSourceSpan operand, NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticValueView base = c->values[value - 1];
+    const NLSemanticTypeView type = c->types[base.type - 1].view;
+    const bool capability =
+        type.kind == (full ? NL_TYPE_REF : NL_TYPE_SPAN) && !type.is_exclusive;
+    const NLTypeId backing = capability && base.reference.place
+                                 ? c->places[base.reference.place - 1].type
+                                 : 0;
+    const bool formal =
+        backing && (!check->in_source_loan || check->definition) &&
+        array_formal_loan(check, backing, type.access, base.reference);
+    if (!backing || (!check->in_source_loan && !formal) ||
+        !nl_fixed_array_type(c, full ? type.target : backing) ||
+        !base.reference.scope || base.reference.occurrence_dependency) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, operand, "SPAN-LOAN-REQUIRED",
+             "span requires a current lexical Array loan");
+        return false;
+    }
+    if (!concrete_ref(check, value, span) ||
+        !reference_live(check, value, span))
+        return false;
+    const NLSemanticPlaceView root = c->places[base.reference.place - 1];
+    const bool field = heap_field_place(c, root);
+    if ((!field && (!root.independent_root || root.parent_aggregate)) ||
+        root.parent_sum ||
+        (!field && !root.implicit_local && !root.placement.region &&
+         !(check->definition && formal)))
+        return host(check, NL_CHECK_INTERNAL_ERROR, span);
+    return true;
+}
+
+/* Section 25.6a. The new values are those of the source before the copy, and
+ * nothing is kept of them. */
+static NLCheckedNodeId copy_elements(Check *check, const NLSyntaxView *s)
+{
+    if (s->data.call.argument_count != 2) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P3-ARITY",
+             "copy_elements requires a destination and a source span");
+        return 0;
+    }
+    NLSemanticContext *const c = check->context;
+    NLCheckedNodeId args[2] = {0};
+    NLValueId values[2] = {0};
+    const NLSyntaxNode *arg = s->data.call.arguments;
+    for (size_t i = 0; i < 2; ++i, arg = nl_syntax_next_argument(arg)) {
+        args[i] = expression(check, arg);
+        if (!args[i] || check->terminated)
+            return args[i];
+        values[i] = one_result(check, args[i]);
+        if (!values[i])
+            return 0;
+    }
+    view(check, args[0])->next_argument = args[1];
+    for (size_t i = 0; i < 2; ++i)
+        if (!scoped_array(check, values[i], false, view(check, args[i])->span,
+                          s->span))
+            return 0;
+    const NLSemanticValueView to = c->values[values[0] - 1];
+    const NLSemanticTypeView target = c->types[to.type - 1].view;
+    if (target.access != NL_ACCESS_WRITE) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
+             "SPAN-COPY-WRITE",
+             "copy_elements requires a span<write,T> destination");
+        return 0;
+    }
+    if (c->types[c->values[values[1] - 1].type - 1].view.target !=
+        target.target) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[1])->span,
+             "P3-TYPE-MISMATCH",
+             "copy_elements requires one element type for both spans");
+        return 0;
+    }
+    if (!span_parameter_element(c, target.target, 0)) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, s->span, "SPAN-COPY-ELEMENT",
+             "copy_elements requires elements without a sum or an address");
+        return 0;
+    }
+    bool same;
+    if (!nl_integer_same_length(check->artifact, c, args[0], args[1],
+                                checked_path(check), &same)) {
+        (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
+        return 0;
+    }
+    if (!same) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
+             "SPAN-COPY-LENGTH", "copy_elements needs proved equal lengths");
+        return 0;
+    }
+    /* No position tells the elements of an unknown Array apart. */
+    const NLPlaceId backing = to.reference.place;
+    const bool unknown =
+        c->types[c->places[backing - 1].type - 1].view.unknown_extent;
+    const size_t count =
+        unknown ? c->places[backing - 1].fixed_field_count : to.span_length;
+    const NLPlaceId *const children =
+        c->places[backing - 1].fixed_fields + (unknown ? 0 : to.span_start);
+    for (size_t i = 0; i < count; ++i)
+        if (!element_change_allowed(check, children[i], values[0],
+                                    view(check, args[0])->span))
+            return 0;
+    for (size_t i = 0; i < count; ++i)
+        if (!forget_element(check, children[i], target.target, s->span))
+            return 0;
+    if (count)
+        refresh_bindings(check, backing);
+    end_temporary(check, values[0]);
+    end_temporary(check, values[1]);
+    return add(check, (NLCheckedNodeView){.kind = NL_CHECKED_COPY_ELEMENTS,
+                                          .name = s->data.call.callee,
+                                          .span = s->span,
+                                          .type = nl_semantic_unit_type(c),
+                                          .first_argument = args[0],
+                                          .argument_count = 2});
+}
+
 static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
                                        NLCheckedKind kind)
 {
@@ -6558,32 +6696,10 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
     const NLSemanticTypeView type = c->types[base.type - 1].view;
     const bool full = kind == NL_CHECKED_ARRAY_SPAN;
     const NLIntegerType *const usize = nl_integer_kind(NL_TYPE_USIZE);
-    const bool capability =
-        type.kind == (full ? NL_TYPE_REF : NL_TYPE_SPAN) && !type.is_exclusive;
-    const NLTypeId backing = capability && base.reference.place
-                                 ? c->places[base.reference.place - 1].type
-                                 : 0;
-    const bool formal =
-        backing && (!check->in_source_loan || check->definition) &&
-        array_formal_loan(check, backing, type.access, base.reference);
-    if (!backing || (!check->in_source_loan && !formal) ||
-        !nl_fixed_array_type(c, full ? type.target : backing) ||
-        !base.reference.scope || base.reference.occurrence_dependency) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
-             "SPAN-LOAN-REQUIRED",
-             "span requires a current lexical Array loan");
-        return 0;
-    }
-    if (!concrete_ref(check, values[0], s->span) ||
-        !reference_live(check, values[0], s->span))
+    if (!scoped_array(check, values[0], full, view(check, args[0])->span,
+                      s->span))
         return 0;
     const NLSemanticPlaceView root = c->places[base.reference.place - 1];
-    const bool field = heap_field_place(c, root);
-    if ((!field && (!root.independent_root || root.parent_aggregate)) ||
-        root.parent_sum ||
-        (!field && !root.implicit_local && !root.placement.region &&
-         !(check->definition && formal)))
-        return host(check, NL_CHECK_INTERNAL_ERROR, s->span) ? args[0] : 0;
     const NLSemanticTypeView array = c->types[root.type - 1].view;
     const size_t length = !full             ? base.span_length
                           : array.owns_heap ? SIZE_MAX

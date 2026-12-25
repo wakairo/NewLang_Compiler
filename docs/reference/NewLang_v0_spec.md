@@ -6153,6 +6153,44 @@ spanより長生きしてはならない。
 `element` はrange capabilityからpoint capabilityへのtyped projectionであり、
 pointer arithmeticをsource semanticsとして導入しない。
 
+## 25.6a 要素をまとめて写す `copy_elements`
+
+```text
+copy_elements(
+    dst: span<write,T>,
+    src: span<read,T>
+) -> unit
+```
+
+precondition は `len(dst) == len(src)` とする。成立を示せない呼出しは拒否する。長い方の一部だけを写す時は、先に `subspan` で長さをそろえる。
+
+`T` は §25.11 の仮引数に使える要素型とし、`dst` と `src` で厳密に一致させる。`span<write,T>` の `src` は §25.8 の弱化で渡せる。`dst` に `span<read,T>` は渡せない。
+
+- **意味。** 引数を順に一度ずつ評価した後、`src` の全要素の値を読み、その後で、同じ index の `dst` の要素へ書く。二つの範囲が重なっていても、書かれる値は、どの書込みよりも前の `src` の値である。
+- **長さ0。** 何も読み書きしない。番地も使わない。
+- **寿命。** 要素の寿命は変わらない。`dst` の要素は、写す前から live で初期化済みである。書込みは各要素への `store` と同じく扱い、§17.4 の条件を適用する。要素への既存の ref は、有効なまま新しい値を読む。
+- **事実。** 写した後は、`dst` と重なりうる要素の現在値の事実を残さない。先に読んで束縛した値、範囲、長さの事実は変わらない。`src` の値の事実を `dst` へ移すことは要求しない。
+- **効果。** `dst` の範囲全体への Change と、`src` の範囲全体の読取りとする。二つが重ならないことは導かない。
+
+積の要素では、値として写す。写した後の `dst` の padding の内容は定めない。
+
+名前は字句優先で解決する。
+
+```newlang
+fn append_at(to: span<write,u8>, at: usize, from: span<read,u8>) -> bool {
+    let n = len(from);
+    if (at <= len(to)) {
+        let room = len(to) - at;
+        if (n <= room) {
+            copy_elements(subspan(to, at, n), from);
+            true
+        } else { false }
+    } else { false }
+}
+```
+
+`from` が `to` の一部と重なる呼出しでも、写される値は、写す前の `from` の値である。
+
 ## 25.7 subspan
 
 conceptual operation:
@@ -8524,6 +8562,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | --- | --- |
 | v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）、既に得た Array 値の `consume_array`（§25.2a）。 |
 | v0 で選ぶ | C から Pank の関数を呼ぶ入口 `export(c)`。数、`bool`、`byte`、それらの範囲と固定 Array、C の文字列（§31.1）。 |
+| v0 で選ぶ | 長さの等しい二つの span の間で要素をまとめて写す `copy_elements`（§25.6a）。 |
 | v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field（§3.2c）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
 | Deferred | `HeapArray` の置換・伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
