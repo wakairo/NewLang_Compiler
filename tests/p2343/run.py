@@ -112,7 +112,7 @@ def main(compiler, host, sanitizer):
             native(compiler, host, sanitizer, HERE / f"{name}.nl", case(name))
 
         for name, text, diagnostic in (
-            ("wrong-index", scan.replace("element(view, i)", "element(view, start)"), "SPAN-ELEMENT-BOUNDS"),
+            ("wrong-index", scan.replace("element(view, i)", "element(view, i + usize(1))"), "SPAN-ELEMENT-BOUNDS"),
             ("inclusive-edge", scan.replace("i < len(view)", "i <= len(view)"), "SPAN-ELEMENT-BOUNDS"),
             ("fallthrough", scan.replace("else { break i; }", "else { unit }"), "P14-BODY-FALLTHROUGH"),
             ("break-across-loan", cross_loan_exit("break i;"), "P14-CONTROL-CONTEXT"),

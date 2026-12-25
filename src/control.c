@@ -1802,6 +1802,9 @@ NLCheckStatus nl_control_scalar_loop_lower(NLScalarLoopView *loop)
     if (!preserved_copies(header, loop->body, &header->copies))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     loop->copies = header->copies;
+    const NLCheckStatus relations = nl_loop_relations_replay(loop->body);
+    if (relations != NL_CHECK_OK)
+        return relations;
     if (!header->lower.minimum)
         return NL_CHECK_OK;
     const NLCheckedNodeView *node =

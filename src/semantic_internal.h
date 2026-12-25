@@ -315,6 +315,7 @@ struct NLCheckedFragment {
     const struct NLCheckedFragment *scalar_loop_owner;
     NLCheckedNodeId scalar_loop_site;
     NLSymbolId scalar_loop_parameter;
+    struct NLLoopRelations *loop_relations; /* owned, for an ordinary loop */
     NLQuantityReturnReceipt
         *quantity_return_receipt; /* owned private CHECK issuance record */
     const NLSource *source;
