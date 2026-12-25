@@ -65,6 +65,14 @@ ACCEPTED = {
         A, f"let o = Option<{HEAP}>::Some(a);",
         "let b = match o { None => { return unit; }, Some(k) => { k }, };",
         LONG.format("b", 3), "release_heap(b);"),
+    # The arm that these lengths never take is a right part of the function.
+    "one-array-twice": """fn first(s: span<read,u8>, t: span<read,u8>) -> u8 {
+    if (len(s) <= len(t)) {
+        if (usize(0) < len(s)) { read(element(t, usize(0))) } else { u8(2) }
+    } else { read(element(s, len(t))) }
+}
+""" + main_of(A, "let x = loan_read(a) { |r| first(array_span(r), array_span(r)) };",
+              "release_heap(a);"),
     "option-known-none": main_of(
         f"let o = {NONE};",
         "match o { None => { unit }, Some(a) => { release_heap(a); return unit; }, };"),

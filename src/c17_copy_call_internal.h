@@ -5009,7 +5009,9 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
               stream) < 0)
         return false;
     /* Every heap array has this carrier. An empty one holds no allocation, so
-     * its address says nothing about a failure. */
+     * its address says nothing about a failure. One comparison refuses both an
+     * empty and a too large request; with two, GCC 14 loses the relation of an
+     * index to the length in a later loop. */
     if (plan->uses_heap &&
         fputs("typedef struct { void *data; size_t length; } nl_heap_array;\n"
               "static void *(*volatile nl_allocate_zeroed)(size_t, size_t) = "
@@ -5018,11 +5020,10 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
               "static inline _Bool nl_try_heap_array(nl_heap_array *array, "
               "size_t length, size_t size)\n"
               "{\n"
-              "    if (length > PTRDIFF_MAX / size)\n"
-              "        return 0;\n"
-              "    array->data = length ? nl_allocate_zeroed(length, size) : "
-              "NULL;\n"
+              "    array->data = NULL;\n"
               "    array->length = length;\n"
+              "    if (length - 1 < PTRDIFF_MAX / size)\n"
+              "        array->data = nl_allocate_zeroed(length, size);\n"
               "    return !length || array->data;\n"
               "}\n"
               "static inline void nl_release_heap(nl_heap_array array)\n"
