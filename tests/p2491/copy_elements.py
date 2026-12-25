@@ -108,6 +108,47 @@ fn main() -> unit { let a = Array<P,2>{P { x: i32(1), y: true }, P { x: i32(5), 
                              " let w = read(element(s, k)); assert(w == u8(5));"),
 }
 
+# A loop that copies three elements at a time keeps its start at most n. The other one ends with the count to copy.
+IN_LOOPS = """fn by_three(to: span<write,u8>, from: span<read,u8>, n: usize) -> usize {
+    if (n > len(to)) { return usize(0); } else { unit };
+    if (n > len(from)) { return usize(0); } else { unit };
+    loop (p = usize(0)) {
+        let left = n - p;
+        if (left == usize(0)) { break p; } else { unit };
+        let k = if (left < usize(3)) { left } else { usize(3) };
+        copy_elements(subspan(to, p, k), subspan(from, p, k));
+        continue(p + k);
+    }
+}
+fn trimmed(to: span<write,u8>, from: span<read,u8>, n: usize) -> usize {
+    if (n > len(to)) { return usize(0); } else { unit };
+    if (n > len(from)) { return usize(0); } else { unit };
+    let k = loop (m = n) {
+        if (m > usize(0)) {
+            if (read(element(from, m - usize(1))) == u8(0)) { continue(m - usize(1)); } else { break m; }
+        } else { break m; }
+    };
+    copy_elements(subspan(to, usize(0), k), subspan(from, usize(0), k));
+    k
+}
+"""
+ACCEPTED["in loops"] = IN_LOOPS + """fn main() -> unit {
+    let a = Array<u8,5>{u8(1), u8(2), u8(3), u8(4), u8(5)}; let b = Array<u8,5>{u8(9), u8(8), u8(7), u8(0), u8(0)};
+    loan_write(a) { |r| loan_read(b) { |q| let s = array_span(r); let t = array_span(q);
+        let n = trimmed(s, t, usize(5)); assert(n == usize(3));
+""" + holds(9, 8, 7, 4, 5) + """
+        let m = by_three(s, t, usize(5)); assert(m == usize(5));
+        let last = read(element(s, usize(4))); assert(last == u8(0));
+        let z = by_three(s, t, usize(6)); assert(z == usize(0));
+    }; }; }
+"""
+
+
+def in_loops(old, new):
+    assert old in IN_LOOPS, old
+    return IN_LOOPS.replace(old, new, 1) + "fn main() -> unit { unit }\n"
+
+
 FORMALS = "fn f(a: span<write,u8>, b: span<read,u8>) -> unit { "
 REST = " }\nfn main() -> unit { unit }\n"
 AFTER = {
@@ -144,6 +185,10 @@ REFUSED = {
     "in a loop": (program(zero(0) + f"loop (i = usize(0)) {{ if (i < usize(2)) {{ {use(0)} "
                           f"copy_elements({part(0, 1)}, {part(4, 1)}); continue(i + usize(1)); }} else {{ break unit; }} }};"),
                   "SPAN-ELEMENT-BOUNDS"),
+    "loop, other count": (in_loops("subspan(from, p, k)", "subspan(from, p, left)"), "SPAN-COPY-LENGTH"),
+    "loop, too far": (in_loops("continue(p + k)", "continue(p + usize(3))"), "USIZE-SUBTRACTION-PRECISION"),
+    "loop, no guard": (in_loops("if (n > len(from)) { return usize(0); } else { unit };", ""), "SPAN-SUBSPAN-BOUNDS"),
+    "loop, result": (in_loops("subspan(from, usize(0), k)", "subspan(from, usize(0), n)"), "SPAN-COPY-LENGTH"),
 }
 
 
