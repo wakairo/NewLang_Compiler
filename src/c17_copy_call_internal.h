@@ -3149,26 +3149,6 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
              copy_call_same_result(result->results[0], node->results[0])));
 }
 
-static bool copy_call_byte_producer(CopyCallPlan *plan, CopyCallFrame *frame,
-                                    NLCheckedNodeId id, size_t depth)
-{
-    const NLCheckedFragment *f = frame->fragment;
-    const NLSemanticContext *c = f->context;
-    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    const NLCheckedNodeView *arg =
-        nl_checked_node_view(f, node->first_argument);
-    if (!nl_ordinary_byte_producer(c, node) || frame->outer || frame->loan ||
-        plan->entry_function > c->function_count ||
-        f->body_owner != c->functions[plan->entry_function - 1].body || !arg ||
-        arg->type != plan->u8 ||
-        !copy_call_expression(plan, frame, node->first_argument, depth + 1))
-        return false;
-    V0Program check = {.entry_function = plan->entry_function,
-                       .u8 = plan->u8,
-                       .unit = plan->unit};
-    return gate_numeric_conversion(f, id, &check);
-}
-
 static bool copy_grant_identifier(const CopyCallPlan *plan,
                                   const CopyCallFrame *frame,
                                   const NLCheckedNodeView *node)
@@ -3591,7 +3571,10 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
             plan->range_oom |= status == NL_CHECK_OUT_OF_MEMORY;
             return status == NL_CHECK_OK;
         }
-        return copy_call_byte_producer(plan, frame, id, depth);
+        return nl_ordinary_octet_conversion(f, f->context, node) &&
+               node->first_argument < id && node->argument_count == 1 &&
+               copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
     case NL_CHECKED_USIZE_COMPARISON:
@@ -3668,8 +3651,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "(%s)", target->c_type) >= 0 &&
                copy_call_emit_value(stream, f, node->first_argument, depth);
     }
-    if (node->kind == NL_CHECKED_NUMERIC_CONVERSION)
-        return emit_numeric_conversion(stream, f, node, "uint8_t");
+    if (nl_ordinary_octet_conversion(f, f->context, node))
+        return copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_LOAN_HEADER)
         return fprintf(stream, "nl_loan_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_BLOCK)
@@ -4827,7 +4810,7 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedKind kind = node->kind;
     if (kind == NL_CHECKED_TRY_ALLOCATE_ONE && node->symbol)
         return copy_call_emit_trial(stream, f->context, node, id, depth);
-    if (nl_ordinary_integer_conversion(f, f->context, node))
+    if (kind == NL_CHECKED_NUMERIC_CONVERSION)
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
                                          plan);
     if (kind == NL_CHECKED_ASSERT)

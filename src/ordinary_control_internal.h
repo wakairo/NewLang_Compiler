@@ -91,18 +91,6 @@ static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
     return false;
 }
 
-/* Describe the producer's operation. Its source owner, activation and
- * operand still need the existing conversion gate. */
-static inline bool nl_ordinary_byte_producer(const NLSemanticContext *c,
-                                             const NLCheckedNodeView *node)
-{
-    const NLSyntaxView *source =
-        c->nominal_family ? c->nominal_family->producer : NULL;
-    return source && node->type == nl_semantic_core_type(c, NL_TYPE_BYTE) &&
-           source->span.start_byte == node->span.start_byte &&
-           source->span.end_byte == node->span.end_byte;
-}
-
 /* CHECK inventories the actual BODY for retention. C17 uses the same
  * inventory after authenticating the published entry. */
 static inline NLCheckStatus nl_control_profile_tree(
@@ -148,7 +136,8 @@ static inline NLCheckStatus nl_control_profile_tree(
                        !matched_type.is_exclusive &&
                        nl_ordinary_copy_sum_type(world, matched_type.target));
         const bool integer_conversion =
-            nl_ordinary_integer_conversion(f, world, node);
+            nl_ordinary_integer_conversion(f, world, node) ||
+            nl_ordinary_octet_conversion(f, world, node);
         profile->selection |= node->kind == NL_CHECKED_IF;
         profile->retained_scalar_loop |=
             scalar_loop && nl_linear_break_scalar_cycle(f, i + 1);
@@ -217,7 +206,7 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->kind == NL_CHECKED_ADDR_FROM_PTR ||
             node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
             (node->kind == NL_CHECKED_NUMERIC_CONVERSION &&
-             !nl_ordinary_byte_producer(world, node) && !integer_conversion);
+             !integer_conversion);
     }
     for (size_t i = 0; i < f->arm_count; ++i) {
         const NLCheckStatus status =

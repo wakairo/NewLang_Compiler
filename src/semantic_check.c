@@ -211,7 +211,6 @@ typedef struct Check {
     bool iterating; /* a loop repeats this code, here or in a caller */
     const bool *replayed_changes; /* places that CHECK found a loop to change */
     bool assertion_condition; /* §8.4 reads and already selected operators */
-    bool lexical_octet_calls; /* call lookup in a selected discard unit */
     bool span_position; /* the next type is that of an ordinary parameter */
     bool span_option;   /* the next expression is an argument or scrutinee */
     const Array4ReadCheck *array4_read; /* borrowed while checking one loan */
@@ -1261,6 +1260,7 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
             .copied_from =
                 type.is_copy &&
                         (type.kind == NL_TYPE_BOOL ||
+                         type.kind == NL_TYPE_BYTE ||
                          type.kind == NL_TYPE_ARRAY ||
                          type.kind == NL_TYPE_SPAN || array_point_copy ||
                          joined_link_copy || nl_integer_kind(type.kind) ||
@@ -3171,367 +3171,6 @@ static bool local_octet_same_name(const NLSource *source, NLSourceSpan a,
            !memcmp(left.bytes, right.bytes, left.length);
 }
 
-/* Classify the existing one-replace writer forms. CHECK and Copy-body
- * replay still establish the actual borrowed child, Change, and old result. */
-static bool local_octet_writer(const NLSemanticContext *c,
-                               const NLFunctionEntry *fn, NLTypeId u8)
-{
-    if (!fn->body || !fn->body->syntax || fn->body->count != 2 ||
-        fn->kind != NL_CHECKED_REGISTERED_CALL || fn->count != 2 ||
-        fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
-        fn->owner_producer || fn->custody_recipient || fn->result != u8 ||
-        !fn->parameters || fn->parameters[1] != u8 ||
-        !nl_c17_scalar_ref(c, fn->parameters[0], u8, NL_ACCESS_WRITE))
-        return false;
-    const NLSource *source = fn->body->source;
-    const NLSyntaxView *block =
-        nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
-    if (!block || block->kind != NL_SYNTAX_BLOCK)
-        return false;
-    const NLSyntaxNode *item = block->data.block.items;
-    const NLSyntaxView *binding = nl_syntax_node_view(item);
-    if (binding && binding->kind == NL_SYNTAX_BINDING)
-        item = nl_syntax_next_argument(item);
-    else
-        binding = NULL;
-
-    const NLSyntaxNode *result = block->data.block.tail;
-    if (item) {
-        const NLSyntaxView *returned = nl_syntax_node_view(item);
-        if (!returned || returned->kind != NL_SYNTAX_RETURN || result ||
-            nl_syntax_next_argument(item))
-            return false;
-        result = returned->data.statement.expression;
-    }
-    const NLSyntaxView *replace = nl_syntax_node_view(result);
-    if (binding) {
-        if (!replace || replace->kind != NL_SYNTAX_EXPR_NAME ||
-            !local_octet_same_name(source, binding->data.binding.name,
-                                   replace->data.name))
-            return false;
-        replace = nl_syntax_node_view(binding->data.binding.initializer);
-    }
-    if (!local_octet_named_call(source, replace, "replace") ||
-        replace->data.call.argument_count != 2)
-        return false;
-    const NLSyntaxNode *argument = replace->data.call.arguments;
-    const NLSyntaxView *slot = nl_syntax_node_view(argument);
-    const NLSyntaxView *value =
-        nl_syntax_node_view(nl_syntax_next_argument(argument));
-    return slot && slot->kind == NL_SYNTAX_EXPR_NAME &&
-           local_octet_name(source, slot->data.name,
-                            fn->body->parameter_names[0]) &&
-           value && value->kind == NL_SYNTAX_EXPR_NAME &&
-           local_octet_name(source, value->data.name,
-                            fn->body->parameter_names[1]);
-}
-
-static const NLFunctionEntry *
-local_octet_scoped_writer(const NLSemanticContext *c, const NLSource *source,
-                          const NLSyntaxView *loan, const NLSyntaxView *call,
-                          NLTypeId u8)
-{
-    if (!call)
-        return NULL;
-    /* local_field_write_tail already permits a name or u8 literal for the
-     * value actual. The registered call still has to use this loan binder. */
-    const NLSyntaxNode *argument = call->data.call.arguments;
-    const NLSyntaxView *ref = nl_syntax_node_view(argument);
-    if (!ref || ref->kind != NL_SYNTAX_EXPR_NAME ||
-        !local_octet_same_name(source, ref->data.name, loan->data.loan.binding))
-        return NULL;
-    for (size_t i = 0; i < c->function_count; ++i)
-        if (local_octet_named_call(source, call, c->functions[i].name))
-            return local_octet_writer(c, &c->functions[i], u8)
-                       ? &c->functions[i]
-                       : NULL;
-    return NULL;
-}
-
-static bool local_octet_atom(const NLSyntaxNode *node)
-{
-    const NLSyntaxView *v = nl_syntax_node_view(node);
-    return v &&
-           (v->kind == NL_SYNTAX_EXPR_NAME || v->kind == NL_SYNTAX_U8_LITERAL ||
-            v->kind == NL_SYNTAX_USIZE_LITERAL ||
-            v->kind == NL_SYNTAX_FIELD_DESIGNATOR);
-}
-
-static bool local_octet_field_decode(const NLSource *source,
-                                     const NLSyntaxNode *node)
-{
-    const NLSyntaxView *v = nl_syntax_node_view(node);
-    NLSourceView callee;
-    if (!source || !v || v->kind != NL_SYNTAX_EXPR_CALL ||
-        v->data.call.argument_count != 1 ||
-        !nl_source_view(source, v->data.call.callee, &callee) ||
-        callee.length != 2 || memcmp(callee.bytes, "u8", 2))
-        return false;
-    const NLSyntaxView *operand = nl_syntax_node_view(v->data.call.arguments);
-    return operand && operand->kind == NL_SYNTAX_EXPR_NAME;
-}
-
-static bool local_octet_reader_operand(const NLSource *source,
-                                       const NLSyntaxView *conversion)
-{
-    if (!source || conversion->data.call.argument_count != 1)
-        return false;
-    const NLSyntaxView *operand =
-        nl_syntax_node_view(conversion->data.call.arguments);
-    NLSourceView name;
-    return operand && operand->kind == NL_SYNTAX_EXPR_CALL &&
-           !operand->data.call.argument_count &&
-           nl_source_view(source, conversion->data.call.callee, &name) &&
-           name.length == 4 && memcmp(name.bytes, "byte", 4) == 0;
-}
-
-static bool local_octet_initializer(const NLSyntaxNode *node,
-                                    const NLSource *decode_source,
-                                    const NLSource *entry_source)
-{
-    const NLSyntaxView *v = nl_syntax_node_view(node);
-    if (!v)
-        return false;
-    if (v->kind == NL_SYNTAX_EXPR_CALL)
-        return v->data.call.argument_count == 0 ||
-               (v->data.call.argument_count == 1 &&
-                local_octet_atom(v->data.call.arguments)) ||
-               local_octet_reader_operand(entry_source, v);
-    if (v->kind != NL_SYNTAX_AGGREGATE)
-        return local_octet_atom(node);
-    for (const NLSyntaxNode *field = v->data.aggregate.fields; field;
-         field = nl_syntax_next_argument(field)) {
-        const NLSyntaxNode *value =
-            nl_syntax_node_view(field)->data.binding.initializer;
-        if (!local_octet_atom(value) &&
-            !local_octet_field_decode(decode_source, value))
-            return false;
-    }
-    return true;
-}
-
-/* The entry can discard a named u8 call result after the closed write. This
- * only selects the octet context. Ordinary CHECK still resolves the binding,
- * checks the call and copies and discards the actual result. */
-static bool local_octet_result_discard(const NLSemanticContext *c,
-                                       const NLSource *source,
-                                       const NLSyntaxNode *first,
-                                       const NLSyntaxNode *item, NLTypeId u8)
-{
-    const NLSyntaxView *statement = nl_syntax_node_view(item);
-    const NLSyntaxView *operand =
-        nl_syntax_node_view(statement->data.statement.expression);
-    if (!operand || operand->kind != NL_SYNTAX_EXPR_NAME)
-        return false;
-    const NLSyntaxView *call = NULL;
-    for (const NLSyntaxNode *n = first; n != item;
-         n = nl_syntax_next_argument(n)) {
-        const NLSyntaxView *binding = nl_syntax_node_view(n);
-        if (binding->kind == NL_SYNTAX_BINDING &&
-            local_octet_same_name(source, binding->data.binding.name,
-                                  operand->data.name))
-            call = nl_syntax_node_view(binding->data.binding.initializer);
-    }
-    if (!call || call->kind != NL_SYNTAX_EXPR_CALL ||
-        call->data.call.argument_count != 1)
-        return false;
-    for (size_t i = 0; i < c->function_count; ++i) {
-        const NLFunctionEntry *callee = &c->functions[i];
-        if (callee->body && callee->count == 1 && callee->result == u8 &&
-            local_octet_named_call(source, call, callee->name))
-            return true;
-    }
-    return false;
-}
-
-/* Keep the existing straight-line record profile. The actual unit entry
- * may bind one closed write before its byte conversions. */
-static bool local_octet_body(const NLSemanticContext *c,
-                             const NLFunctionEntry *fn, NLTypeId unit,
-                             NLTypeId u8, NLTypeId byte,
-                             const NLFunctionEntry **writer, bool *discards)
-{
-    if (!fn->body->syntax || fn->kind != NL_CHECKED_REGISTERED_CALL ||
-        fn->count > 1 || fn->caller_effects || fn->hidden_dependencies ||
-        fn->owner_receiver || fn->owner_producer || fn->custody_recipient ||
-        (fn->result != unit && fn->result != u8) ||
-        (fn->count && (!fn->parameters ||
-                       (fn->parameters[0] != u8 && fn->parameters[0] != byte))))
-        return false;
-    const NLSyntaxView *body =
-        nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
-    if (!body || body->kind != NL_SYNTAX_BLOCK)
-        return false;
-    const NLSource *decode_source =
-        !fn->count && fn->result == u8 ? fn->body->source : NULL;
-    const NLSource *entry_source =
-        !fn->count && fn->result == unit && strcmp(fn->name, "main") == 0
-            ? fn->body->source
-            : NULL;
-    const NLSource *write_source = writer ? entry_source : NULL;
-    bool wrote = false, encodes = false;
-    for (const NLSyntaxNode *item = body->data.block.items; item;
-         item = nl_syntax_next_argument(item)) {
-        const NLSyntaxView *v = nl_syntax_node_view(item);
-        if (v->kind == NL_SYNTAX_RETURN)
-            return !nl_syntax_next_argument(item) && !body->data.block.tail &&
-                   (!wrote || encodes) &&
-                   local_octet_atom(v->data.statement.expression);
-        if (v->kind == NL_SYNTAX_STATEMENT && wrote && encodes &&
-            local_octet_result_discard(c, write_source, body->data.block.items,
-                                       item, u8)) {
-            if (discards)
-                *discards = true;
-            continue;
-        }
-        if (v->kind != NL_SYNTAX_BINDING)
-            return false;
-        const NLSyntaxNode *init = v->data.binding.initializer;
-        const NLSyntaxView *value = nl_syntax_node_view(init);
-        if (write_source && local_octet_named_call(write_source, value, "byte"))
-            encodes = true;
-        if (local_octet_initializer(init, decode_source,
-                                    wrote ? NULL : entry_source))
-            continue;
-        if (!write_source || wrote || encodes)
-            return false;
-        const NLSyntaxView *call = local_field_write_tail(value);
-        if (!local_octet_named_call(write_source, call, "replace")) {
-            *writer =
-                local_octet_scoped_writer(c, write_source, value, call, u8);
-            if (!*writer)
-                return false;
-        }
-        wrote = true;
-    }
-    return (!wrote || encodes) &&
-           (!body->data.block.tail || local_octet_atom(body->data.block.tail));
-}
-
-/* The definition uses the ordinary entry's retained source. Actual replay
- * must come from that entry body. The Copy replay still proves the result. */
-static bool local_octet_record_callee(const Check *check,
-                                      const NLFunctionEntry *fn, NLTypeId unit)
-{
-    const NLSyntaxView *body =
-        nl_syntax_node_view(nl_syntax_tree_root(fn->body->syntax));
-    if (!body || body->kind != NL_SYNTAX_BLOCK)
-        return false;
-    bool constructs = false;
-    for (const NLSyntaxNode *item = body->data.block.items; item;
-         item = nl_syntax_next_argument(item)) {
-        const NLSyntaxView *binding = nl_syntax_node_view(item);
-        const NLSyntaxView *value =
-            binding->kind == NL_SYNTAX_BINDING
-                ? nl_syntax_node_view(binding->data.binding.initializer)
-                : NULL;
-        constructs |= value && value->kind == NL_SYNTAX_AGGREGATE;
-    }
-    if (!constructs || (!check->caller && !check->definition))
-        return false;
-
-    const NLSemanticContext *c = check->context;
-    for (size_t i = 0; i < c->function_count; ++i) {
-        const NLFunctionEntry *entry = &c->functions[i];
-        if (entry->count || entry->result != unit ||
-            strcmp(entry->name, "main") || !entry->body ||
-            (check->caller && local_body_function(check->caller) != entry))
-            continue;
-        const NLSyntaxView *root =
-            nl_syntax_node_view(nl_syntax_tree_root(entry->body->syntax));
-        if (!root || root->kind != NL_SYNTAX_BLOCK)
-            return false;
-        const size_t length = strlen(fn->name);
-        for (const NLSyntaxNode *item = root->data.block.items; item;
-             item = nl_syntax_next_argument(item)) {
-            const NLSyntaxView *binding = nl_syntax_node_view(item);
-            const NLSyntaxView *call =
-                binding->kind == NL_SYNTAX_BINDING
-                    ? nl_syntax_node_view(binding->data.binding.initializer)
-                    : NULL;
-            NLSourceView name;
-            if (call && call->kind == NL_SYNTAX_EXPR_CALL &&
-                !call->data.call.argument_count &&
-                nl_source_view(entry->body->source, call->data.call.callee,
-                               &name) &&
-                name.length == length && !memcmp(name.bytes, fn->name, length))
-                return true;
-        }
-        return false;
-    }
-    return false;
-}
-
-static bool local_octet_unit(const NLSemanticContext *c,
-                             const NLFunctionEntry *entry, bool *discards)
-{
-    const NLTypeId unit = nl_semantic_unit_type(c);
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
-    bool record = false;
-    for (size_t i = 0; i < c->type_count; ++i) {
-        if (c->types[i].recursive_header)
-            return false;
-        if (!c->types[i].view.field_count)
-            continue;
-        if (record || !nl_c17_pair_type(c, i + 1, u8))
-            return false;
-        record = true;
-    }
-    if (!record)
-        return false;
-    const NLFunctionEntry *writer = NULL;
-    if (entry && !local_octet_body(c, entry, unit, u8, byte, &writer, discards))
-        return false;
-    for (size_t i = 0; i < c->function_count; ++i)
-        if (c->functions[i].body && &c->functions[i] != entry &&
-            &c->functions[i] != writer &&
-            !local_octet_body(c, &c->functions[i], unit, u8, byte, NULL, NULL))
-            return false;
-    return true;
-}
-
-static const NLFunctionEntry *local_octet_entry(const NLSemanticContext *c,
-                                                NLTypeId unit)
-{
-    for (size_t i = 0; i < c->function_count; ++i) {
-        const NLFunctionEntry *fn = &c->functions[i];
-        if (fn->body && !fn->count && fn->result == unit &&
-            strcmp(fn->name, "main") == 0)
-            return fn;
-    }
-    return NULL;
-}
-
-static bool local_octet_context(const Check *check)
-{
-    const NLFunctionEntry *fn = local_body_function(check);
-    const NLSemanticContext *c = check->context;
-    const NLTypeId unit = nl_semantic_unit_type(c);
-    const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
-    const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
-    if (!fn || !fn->body || fn->body->source != check->source ||
-        !((fn->count == 0 && fn->result == unit &&
-           strcmp(fn->name, "main") == 0) ||
-          (fn->count == 1 && fn->parameters && fn->parameters[0] == byte &&
-           fn->result == u8) ||
-          (!fn->count && fn->result == u8 &&
-           local_octet_record_callee(check, fn, unit))))
-        return false;
-    const NLFunctionEntry *entry = fn->result == unit || fn->count == 1
-                                       ? local_octet_entry(c, unit)
-                                       : NULL;
-    return local_octet_unit(c, entry, NULL);
-}
-
-static bool local_octet_discard_unit(const NLSemanticContext *c)
-{
-    const NLFunctionEntry *entry =
-        local_octet_entry(c, nl_semantic_unit_type(c));
-    bool discards = false;
-    return entry && local_octet_unit(c, entry, &discards) && discards;
-}
-
 /* A computed-byte writer is a selected calling contract for one descriptor
  * and one original field. Qualify the invocation without selecting a different
  * scalar conversion rule. */
@@ -3795,25 +3434,14 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
      * Their operands have already been evaluated in this world. */
     const NLSyntaxView *operand =
         nl_syntax_node_view(call->data.call.arguments);
-    if (check->copy_grant &&
-        nl_byte_u8_conversion_pair(source_kind, target->kind))
+    if (nl_byte_u8_conversion_pair(source_kind, target->kind))
         return local_conversion_result(check, call->span, arg, target->kind,
                                        true);
     if (!source && operand->kind == NL_SYNTAX_EXPR_NAME &&
-        nl_scalar_conversion_pair(source_kind, target->kind)) {
-        const bool octet =
-            source_kind == NL_TYPE_BYTE && local_octet_context(check);
-        if (octet || local_address_context(check))
-            return local_conversion_result(check, call->span, arg, target->kind,
-                                           octet);
-    }
-    if (!source &&
-        (target->kind == NL_TYPE_U8 || target->kind == NL_TYPE_USIZE) &&
-        !local_address_context(check) && !local_octet_context(check)) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, name, "P3-UNKNOWN-CALLEE",
-             "unknown semantic callee");
-        return 0;
-    }
+        nl_scalar_conversion_pair(source_kind, target->kind) &&
+        local_address_context(check))
+        return local_conversion_result(check, call->span, arg, target->kind,
+                                       false);
     const bool narrow_quantity =
         source_kind == NL_TYPE_USIZE && target->kind == NL_TYPE_U8;
     /* An octet conversion is an ordinary value operation. Its range still has
@@ -3900,33 +3528,6 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
     if (id)
         view(check, id)->name = name;
     return id;
-}
-
-static NLCheckedNodeId
-local_byte_conversion(Check *check, const NLSyntaxView *syntax, bool octet)
-{
-    const NLSyntaxView *operand =
-        nl_syntax_node_view(syntax->data.call.arguments);
-    const NLFunctionEntry *octet_entry =
-        octet ? local_body_function(check) : NULL;
-    const bool direct_octet =
-        octet_entry && octet_entry->count == 0 &&
-        octet_entry->result == nl_semantic_unit_type(check->context) &&
-        strcmp(octet_entry->name, "main") == 0 && operand &&
-        (operand->kind == NL_SYNTAX_FIELD_DESIGNATOR ||
-         local_octet_reader_operand(check->source, syntax));
-    if (syntax->data.call.argument_count != 1 || operand == NULL ||
-        (operand->kind != NL_SYNTAX_EXPR_NAME && !direct_octet)) {
-        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
-             "NUMERIC-CONVERSION-PROFILE",
-             "explicit numeric conversion requires one named operand");
-        return 0;
-    }
-    const NLCheckedNodeId arg =
-        direct_octet ? expression(check, syntax->data.call.arguments)
-                     : identifier(check, operand);
-    return local_conversion_result(check, syntax->span, arg, NL_TYPE_BYTE,
-                                   octet);
 }
 
 static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
@@ -4128,7 +3729,6 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
      * A local binding can hide either callee. */
     if ((function.kind == NL_CHECKED_REGISTERED_CALL ||
          function.kind == NL_CHECKED_REPLACE) &&
-        !check->lexical_octet_calls &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     if (function.body != NULL) {
@@ -4586,7 +4186,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         check->array4_read &&
         syntax == nl_syntax_node_view(check->array4_read->syntax.read);
     const bool copy_read = reading && (check->allocated_slice || !array_read);
-    if ((check->lexical_octet_calls || assertion || copy_read) &&
+    if ((assertion || copy_read) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
     if (qualified_active(check) && !reading) {
@@ -4618,18 +4218,6 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             function_id = i + 1;
             break;
         }
-    }
-    /* A retained explicit producer is selected by the unit before CHECK.
-     * Ordinary function lookup still takes precedence. */
-    const NLFunctionEntry *producer = local_body_function(check);
-    if (!function_id && c->nominal_family &&
-        c->nominal_family->producer == syntax && producer && producer->body &&
-        producer->body->source == check->source && !producer->count &&
-        producer->result == nl_semantic_unit_type(c) &&
-        strcmp(producer->name, "main") == 0) {
-        if (!unshadowed_call_name(check, syntax->data.call.callee))
-            return 0;
-        return local_byte_conversion(check, syntax, true);
     }
     if (function_id == 0) {
         if (assertion)
@@ -4670,7 +4258,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         if ((integer || to_byte || to_address || to_coordinate) &&
             !unshadowed_call_name(check, syntax->data.call.callee))
             return 0;
-        if (to_byte && check->copy_grant) {
+        if (to_byte) {
             if (syntax->data.call.argument_count != 1) {
                 fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
                      "P3-ARITY", "byte conversion requires one operand");
@@ -4683,10 +4271,6 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             return local_conversion_result(check, syntax->span, arg,
                                            NL_TYPE_BYTE, true);
         }
-        if (to_byte && local_address_context(check))
-            return local_byte_conversion(check, syntax, false);
-        if (to_byte && local_octet_context(check))
-            return local_byte_conversion(check, syntax, true);
         if ((to_address || to_coordinate) && local_address_context(check))
             return local_address(check, syntax, to_address);
         if (nl_integer_conversion_type(integer))
@@ -4696,8 +4280,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         return 0;
     }
     const NLCheckedKind operation = c->functions[function_id - 1].kind;
-    if (!check->lexical_octet_calls &&
-        (operation == NL_CHECKED_STORE || operation == NL_CHECKED_REPLACE ||
+    if ((operation == NL_CHECKED_STORE || operation == NL_CHECKED_REPLACE ||
          operation == NL_CHECKED_SWAP ||
          (check->in_function_body &&
           (operation == NL_CHECKED_INITIALIZE || operation == NL_CHECKED_TAKE ||
@@ -9502,9 +9085,6 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                   .arm_floor = binding_floor,
                   .has_arm_floor = true,
                   .in_function_body = true,
-                  .lexical_octet_calls =
-                      caller->lexical_octet_calls ||
-                      (!caller->body_function && local_octet_discard_unit(c)),
                   .function_result = function->result,
                   .function_binding_floor = binding_floor,
                   .function_scope_floor = scope_floor,
@@ -21714,7 +21294,6 @@ static bool check_definition_path(Check *registration, size_t function_id,
             registration->context->functions[function_id - 1].body->source,
         .in_function_body = true,
         .definition = true,
-        .lexical_octet_calls = registration->lexical_octet_calls,
         .closure_probe = registration->closure_probe,
         .body_function = function_id,
         .has_arm_floor = true};
@@ -22110,7 +21689,6 @@ NLCheckStatus nl_semantic_register_function_body(
     if (!host(&check, registered, root->span))
         goto failure;
     const size_t function_id = check.context->function_count;
-    check.lexical_octet_calls = local_octet_discard_unit(check.context);
     if (!check_definition(&check, function_id))
         goto failure;
     if (!host(&check, nl_sem_validate(check.context), root->span) ||
@@ -23354,7 +22932,6 @@ register_function_unit(NLSemanticContext *context,
     /* Symbolic obligations are checked before any ordinary definition walks a
      * known call, independent of declaration/name order or favorable callers.
      */
-    check.lexical_octet_calls = local_octet_discard_unit(check.context);
     for (size_t pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < total; ++i) {
             const FunctionDeclaration *d = &declarations[i];

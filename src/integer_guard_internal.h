@@ -289,6 +289,10 @@ bool nl_integer_replay_span_point(const NLCheckedFragment *,
                                   NLCheckedNodeId reference,
                                   bool inductive_loop, const NLScalarLoopView *,
                                   NLIntegerSpanPoint *);
+/* Between byte and u8. It is total and keeps the bits. */
+bool nl_ordinary_octet_conversion(const NLCheckedFragment *,
+                                  const NLSemanticContext *,
+                                  const NLCheckedNodeView *);
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *,
                                     const NLSemanticContext *,
                                     const NLCheckedNodeView *);

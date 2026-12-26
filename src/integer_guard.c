@@ -2,6 +2,7 @@
 #include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
+#include "numeric_conversion_internal.h"
 #include "linear_facts.h"
 #include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
@@ -2531,10 +2532,13 @@ static size_t linear_atom(NLIntegerLinear *l, LinearAtom atom)
 static const NLIntegerType *linear_type(const NLSemanticContext *world,
                                         NLTypeId id)
 {
+    /* A byte is no integer, but both of its conversions keep one number. */
     NLSemanticTypeView type;
-    const NLIntegerType *const integer = nl_semantic_type_view(world, id, &type)
-                                             ? nl_integer_kind(type.kind)
-                                             : NULL;
+    const NLIntegerType *const integer =
+        nl_semantic_type_view(world, id, &type)
+            ? nl_integer_kind(type.kind == NL_TYPE_BYTE ? NL_TYPE_U8
+                                                        : type.kind)
+            : NULL;
     return nl_integer_representation(integer) &&
                    integer->family == NL_INTEGER_UNSIGNED
                ? integer
@@ -2605,7 +2609,9 @@ static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
         n && n->first_argument < producer
             ? nl_checked_node_view(owner, n->first_argument)
             : NULL;
-    if (left && nl_ordinary_integer_conversion(owner, world, n) &&
+    if (left &&
+        (nl_ordinary_integer_conversion(owner, world, n) ||
+         nl_ordinary_octet_conversion(owner, world, n)) &&
         linear_value(l, owner, world, n->first_argument, depth + 1, out))
         return true;
     const NLIntegerOp op =
@@ -3625,6 +3631,20 @@ bool nl_ordinary_integer_conversion(const NLCheckedFragment *f,
            target &&
            (node->name.start_byte == node->name.end_byte ||
             nl_integer_type_name(f->source, node->name) == target);
+}
+
+bool nl_ordinary_octet_conversion(const NLCheckedFragment *f,
+                                  const NLSemanticContext *c,
+                                  const NLCheckedNodeView *node)
+{
+    if (node->kind != NL_CHECKED_NUMERIC_CONVERSION)
+        return false;
+    const NLCheckedNodeView *const arg =
+        nl_checked_node_view(f, node->first_argument);
+    NLSemanticTypeView source, target;
+    return arg && nl_semantic_type_view(c, arg->type, &source) &&
+           nl_semantic_type_view(c, node->type, &target) &&
+           nl_byte_u8_conversion_pair(source.kind, target.kind);
 }
 
 typedef struct {
