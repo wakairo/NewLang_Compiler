@@ -1877,7 +1877,7 @@ tests/p2492/adler32.nl	0	-
 tests/p2507/bi_flush.nl	0	-
 tests/p2507/inflate_dictionary.nl	0	-
 tests/p2514/library.nl	0	-
-tests/p2531/library.nl	0	-
+tests/p2531/library.nl	4	EXTERN-HEADER
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-
