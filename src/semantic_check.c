@@ -315,6 +315,36 @@ static void unproved(Check *check, NLSourceSpan span, const char *code,
                  : message);
 }
 
+#define NUMBER_TEXT(number) #number
+#define LIMIT_TEXT(number) NUMBER_TEXT(number)
+
+/* Every table of the context has the same limit. */
+static const char *full_table(const NLSemanticContext *c)
+{
+    if (c->value_count == NL_SEMANTIC_MAX_ENTRIES)
+        return "one entry and all of its calls have more than " LIMIT_TEXT(
+            NL_SEMANTIC_MAX_ENTRIES) " values, and each call checks the body "
+                                     "of its function again; make the calls "
+                                     "in a loop, or make fewer of them";
+    if (c->binding_count == NL_SEMANTIC_MAX_ENTRIES ||
+        c->place_count == NL_SEMANTIC_MAX_ENTRIES)
+        return "one entry and all of its calls have more than " LIMIT_TEXT(
+            NL_SEMANTIC_MAX_ENTRIES) " names and places, and each call checks "
+                                     "the body of its function again; make "
+                                     "the calls in a loop, or make fewer of "
+                                     "them";
+    return "P3 implementation resource budget exceeded";
+}
+
+static const char many_fields[] = "a struct has more than " LIMIT_TEXT(
+    NL_SEMANTIC_MAX_FIELDS) " fields; put some of them into another struct";
+
+/* The program is not wrong. It is larger than this compiler accepts. */
+static void too_many(Check *check, NLSourceSpan span, const char *message)
+{
+    fail(check, NL_CHECK_RESOURCE_LIMIT, span, "P3-RESOURCE-LIMIT", message);
+}
+
 static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
 {
     if (status == NL_CHECK_OK) {
@@ -326,9 +356,8 @@ static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
                                              : "P3-INTERNAL",
          status == NL_CHECK_OUT_OF_MEMORY
              ? "host allocation failed during semantic checking"
-         : status == NL_CHECK_RESOURCE_LIMIT
-             ? "P3 implementation resource budget exceeded"
-             : "invalid semantic module state");
+         : status == NL_CHECK_RESOURCE_LIMIT ? full_table(check->context)
+                                             : "invalid semantic module state");
     return false;
 }
 
@@ -9902,7 +9931,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     /* Save owned checked body evidence; no source expansion into caller nodes.
      */
     if (caller->artifact->body_count == NL_CHECKED_MAX_BODY_CALLS) {
-        (void)host(&body, NL_CHECK_RESOURCE_LIMIT, (NLSourceSpan){0});
+        too_many(caller, view(caller, call_id)->span,
+                 "one body has more than 128 calls; move some of them to "
+                 "another function, or make them in a loop");
         goto failure;
     }
     const size_t count = caller->artifact->body_count;
@@ -10490,7 +10521,9 @@ static bool save_arm(Check *check, NLCheckedNodeId match,
                      NLCheckedFragment *arm, NLSourceSpan span)
 {
     if (check->artifact->arm_count == 64) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, span);
+        too_many(check, span,
+                 "one body has more than 64 arms of if and match; move some "
+                 "of them to another function");
         return false;
     }
     const size_t slot = check->artifact->arm_count;
@@ -15184,7 +15217,10 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     }
     const size_t count = syntax->data.loop.count;
     if (count > NL_CONTROL_MAX_SLOTS) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, syntax->span);
+        too_many(check, syntax->span,
+                 "a loop has more than " LIMIT_TEXT(
+                     NL_CONTROL_MAX_SLOTS) " parameters; put some of them "
+                                           "into a struct");
         return 0;
     }
     NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS] = {0};
@@ -22242,8 +22278,10 @@ static bool register_nominal_family(Check *check, const NLSyntaxView *decl)
     }
     if (c->nominal_family || nl_syntax_next_argument(formals) != NULL)
         goto profile;
-    if (decl->data.avs_struct.count > NL_SEMANTIC_MAX_FIELDS)
-        return host(check, NL_CHECK_RESOURCE_LIMIT, decl->span);
+    if (decl->data.avs_struct.count > NL_SEMANTIC_MAX_FIELDS) {
+        too_many(check, decl->span, many_fields);
+        return false;
+    }
     const NLSourceSpan name = decl->data.avs_struct.name;
     if (!lexical_source_name(check, name))
         return false;
@@ -22603,7 +22641,7 @@ static NLTypeId complete_copy_product(Check *check, UnitTypeDeclaration *d)
     const size_t members = s->data.avs_struct.count;
     NLAggregateField fields[NL_SEMANTIC_MAX_FIELDS] = {0};
     if (!members || members > NL_SEMANTIC_MAX_FIELDS) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, s->span);
+        too_many(check, s->span, many_fields);
         return 0;
     }
     bool owning = false;
@@ -22668,7 +22706,9 @@ static NLTypeId complete_copy_sum(Check *check, const UnitTypeDeclaration *d)
     const char *const code = "SUM-PAYLOAD-PROFILE";
     const size_t count = s->data.sum_declaration.count;
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, s->span);
+        too_many(check, s->span,
+                 "a sum has more than " LIMIT_TEXT(
+                     NL_SEMANTIC_MAX_VARIANTS) " variants");
         return 0;
     }
     NLSumVariant variants[NL_SEMANTIC_MAX_VARIANTS] = {0};
@@ -23022,7 +23062,10 @@ register_function_unit(NLSemanticContext *context,
                 continue;
             }
             if (total == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS) {
-                (void)host(&check, NL_CHECK_RESOURCE_LIMIT, s->span);
+                too_many(&check, s->span,
+                         "a unit has more than " LIMIT_TEXT(
+                             NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS) " functio"
+                                                                    "ns");
                 goto failure;
             }
             if (!lexical_source_name(&check, s->data.function.name))
@@ -23229,7 +23272,10 @@ register_function_unit(NLSemanticContext *context,
                 goto duplicate;
         }
         if (s->data.function.count > NL_SEMANTIC_MAX_PARAMETERS) {
-            (void)host(&check, NL_CHECK_RESOURCE_LIMIT, s->span);
+            too_many(&check, s->span,
+                     "a function has more than " LIMIT_TEXT(
+                         NL_SEMANTIC_MAX_PARAMETERS) " parameters; put some "
+                                                     "of them into a struct");
             goto failure;
         }
         NLTypeId types[NL_SEMANTIC_MAX_PARAMETERS] = {0};

@@ -160,7 +160,7 @@ static NLSyntaxNode *node(NLParser *parser, NLSyntaxKind kind,
 {
     if (parser->tree->node_count >= NL_PARSER_MAX_NODES) {
         fail(parser, NL_PARSE_RESOURCE_LIMIT, span, "P2-NODE-LIMIT",
-             "P2 implementation syntax node budget exceeded");
+             "the source has more than 4096 syntax nodes");
         return NULL;
     }
     NLSyntaxNode *const result =
