@@ -4,8 +4,10 @@ import json,subprocess,sys,tempfile
 here=Path(__file__).resolve().parent
 compiler=Path(sys.argv[1])
 oracle=json.loads((here/'oracle-v2.json').read_text())
+# Taken since: tests/p2437 makes and runs their C.
+admitted=json.loads((here.parent/'p2437/admitted.json').read_text())['p1208']
 for name,meta in oracle['profiles'].items():
-    if meta['candidate_check']==0:continue
+    if meta['candidate_check']==0 or 'sources/'+name in admitted:continue
     source=here/'sources'/f'{name}.nl'
     with tempfile.TemporaryDirectory(prefix='p1208-refusal-') as directory:
         target=Path(directory)/'out.c'

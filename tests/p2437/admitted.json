@@ -1,6 +1,8 @@
 {
   "p1092": [
     "sources/01_scalar_control",
+    "sources/04_named_new_value",
+    "sources/05_other_original",
     "sources/07_unsupported_constant_break",
     "sources/08_unsupported_two_changes",
     "sources/09_reachable_continue",
@@ -8,7 +10,12 @@
     "sources/15_return_control"
   ],
   "p1098": [
+    "sources/07-unsupported-incoming-binding",
     "sources/08-unsupported-literal-break"
+  ],
+  "p1107": [
+    "sources/08-equal-bits-wrong-return",
+    "sources/10-multiple-changes"
   ],
   "p1123": [
     "sources/06-equal-bits-continue",
@@ -19,6 +26,7 @@
     "sources/98-unguarded-result"
   ],
   "p1169": [
+    "sources/100-zero-step",
     "sources/94-phase-shadow",
     "sources/95-wrong-arm",
     "sources/97-second-writer",
@@ -26,19 +34,39 @@
     "sources/99-literal-carry"
   ],
   "p1176": [
+    "sources/100-zero-step",
     "sources/91-phase-shadow",
     "sources/92-inner-effect",
     "sources/94-other-phase",
+    "sources/95-unrelated-literal",
     "sources/97-break-store",
-    "sources/98-second-if"
+    "sources/98-second-if",
+    "sources/99-unrelated-copy"
   ],
   "p1184": [
-    "sources/94-wrong-phase"
+    "sources/100-extra-helper",
+    "sources/101-zero-step",
+    "sources/93-helper-effect",
+    "sources/94-wrong-phase",
+    "sources/95-unrelated-incoming",
+    "sources/98-second-selection",
+    "sources/99-literal-helper"
   ],
   "p1188": [
+    "c254/sources/90-third-prefix-copy",
+    "c254/sources/91-call-root",
+    "c254/sources/92-outer-quantity",
     "c254/sources/95-shadow-quantity",
+    "sources/101-rhs-alias",
     "sources/90-foreign-actual-literal",
-    "sources/93-actual-arithmetic"
+    "sources/91-foreign-actual-outer",
+    "sources/92-foreign-formal-literal",
+    "sources/93-actual-arithmetic",
+    "sources/94-formal-arithmetic",
+    "sources/95-init-arithmetic",
+    "sources/96-init-chain-three",
+    "sources/97-actual-chain-three",
+    "sources/98-formal-chain-three"
   ],
   "p1193": [
     "signature-auth/inline"
@@ -47,10 +75,33 @@
     "sources/90-wrong-result-type",
     "sources/92-insufficient-guard"
   ],
+  "p1208": [
+    "c268/sources/00-F1211-statement-left",
+    "c268/sources/90-statement-right-tail",
+    "c268/sources/91-wrong-normal-type",
+    "sources/93-both-return-continuation",
+    "sources/94-nonliteral-normal-arm"
+  ],
+  "p1323": [
+    "N-duplicate-child",
+    "N-second-original"
+  ],
+  "p1326": [
+    "B-precision-boundary",
+    "N-paired-helper"
+  ],
   "p1329": [
     "N-two-originals"
   ],
+  "p1332": [
+    "N-current-tail",
+    "N-explicit-return"
+  ],
+  "p1343": [
+    "N-extra-caller"
+  ],
   "p1347": [
+    "N-extra-original",
     "N-third-call"
   ],
   "p1351": [
@@ -65,7 +116,55 @@
     "N-third-call"
   ],
   "p1364": [
+    "N-extra-main",
     "N-second-wrapper"
+  ],
+  "p1375": [
+    "N-return-formal"
+  ],
+  "p1567": [
+    "source/equal-literal",
+    "source/return-prefix"
+  ],
+  "p1572": [
+    "source/equal-helper"
+  ],
+  "p1579": [
+    "source/equal-unrelated"
+  ],
+  "p1598": [
+    "source/constant-only",
+    "source/independent-result"
+  ],
+  "p1605_copy": [
+    "source/discard-call",
+    "source/non-usize"
+  ],
+  "p1682": [
+    "source/formal",
+    "source/nested-actual",
+    "source/relay"
+  ],
+  "p1687": [
+    "source/explicit-return",
+    "source/same-value-decoy",
+    "source/two-products"
+  ],
+  "p1694": [
+    "source/same-value-decoy",
+    "source/three-operations",
+    "source/unused-step",
+    "source/wrong-result"
+  ],
+  "p1907": [
+    "source/inline-actual",
+    "source/inline-operand"
+  ],
+  "p1923": [
+    "source/two-arm-bindings"
+  ],
+  "p878": [
+    "sources/unit_literal_profile"
   ],
   "p965": [
     "sources/loop"

@@ -227,6 +227,10 @@ def positive():
         assert pristine.read_bytes() == raw
 
 
+# Taken since: tests/p2437 makes and runs their C.
+ADMITTED = json.loads((ROOT.parent / "p2437/admitted.json").read_bytes())["p1579"]
+
+
 def negative():
     # P2260 observes the original named-divisor input with its known divisor.
     # The frozen unknown-plus precision stop is now a native positive in p2399.
@@ -243,6 +247,8 @@ def negative():
             assert b"seal=0 plan=0" in observed.stdout
         else:
             assert diagnostic.encode() in checked.stderr
+        if f"source/{name}" in ADMITTED:
+            continue
         target = WORK / f"{name}.c"
         sentinel = b"P1579 pre-existing C17 target\x00\n"
         target.write_bytes(sentinel)

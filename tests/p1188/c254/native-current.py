@@ -141,9 +141,10 @@ static void read_original(uint8_t *p,uint8_t value){{
 '''
 
 
+admitted = json.loads((here.parent.parent / 'p2437/admitted.json').read_text())['p1188']
 # Finish every negative and every structural gate before the first native build.
 for name, meta in oracle['cases'].items():
-    if name == '95-shadow-quantity':
+    if 'c254/sources/' + name in admitted:
         # An ordinary safe loop since #2437. tests/p2437 runs it natively.
         continue
     source = here / 'sources' / (name + '.nl')

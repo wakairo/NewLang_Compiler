@@ -673,6 +673,22 @@ static bool copy_call_formal_span(const NLSemanticContext *c,
     return copy_call_reference_copy(given, bound);
 }
 
+/* The C of a function names the type of each parameter and value, and what it
+ * points to, also where the function does nothing with it. */
+static void copy_call_name_type(CopyCallPlan *plan, const NLSemanticContext *c,
+                                NLTypeId type)
+{
+    for (; type; type = c->types[type - 1].view.target) {
+        plan->uses_usize |= type == plan->usize;
+        plan->uses_heap |= nl_heap_array_type(c, type);
+        plan->uses_product |= copy_call_value_product(c, type);
+        plan->uses_array |= nl_fixed_array_type(c, type) ||
+                            c->types[type - 1].view.kind == NL_TYPE_SPAN;
+        plan->uses_sum |=
+            nl_ordinary_sum_type(c, type) || nl_span_option_type(c, type);
+    }
+}
+
 /* A valid pointer package may outlive its pointee as an opaque source value.
  * C17 cannot evaluate that pointer after the storage duration ends. Require
  * its exact integer root to have an already emitted declaration in the
@@ -2857,12 +2873,6 @@ static bool copy_call_foreign(CopyCallPlan *plan, const CopyCallFrame *frame,
             actual->symbol != frame->function->first_formal + i ||
             actual->type != decl->parameters[i])
             return false;
-        const NLSemanticTypeView type = c->types[actual->type - 1].view;
-        plan->uses_sum |= type.kind == NL_TYPE_SUM;
-        plan->uses_array |= type.kind != NL_TYPE_REF
-                                ? type.target != 0
-                                : nl_fixed_array_type(c, type.target);
-        plan->uses_product |= nl_ordinary_copy_product_type(c, type.target);
         arg = actual->next_argument;
     }
     NLSemanticValueView result;
@@ -3454,11 +3464,7 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                 node->kind != NL_CHECKED_MATCH && node->kind != NL_CHECKED_LOOP)
              : !copy_call_value(plan, frame, node)))
         return false;
-    plan->uses_usize |= node->type == plan->usize;
-    const bool product = copy_call_value_product(f->context, node->type);
-    plan->uses_product |= product;
-    plan->uses_array |= nl_fixed_array_type(f->context, node->type);
-    plan->uses_sum |= nl_ordinary_sum_type(f->context, node->type);
+    copy_call_name_type(plan, f->context, node->type);
     switch (node->kind) {
     case NL_CHECKED_BLOCK:
         return copy_call_nested_block(plan, frame, node, depth);
@@ -5311,10 +5317,6 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     if (external) {
         for (NLCheckedNodeId arg = root->first_argument; arg;) {
             const NLCheckedNodeView *node = nl_checked_node_view(entry, arg);
-            const NLTypeId type = node->parameter_type;
-            plan->uses_array |= c->types[type - 1].view.kind == NL_TYPE_SPAN ||
-                                c->types[type - 1].view.kind == NL_TYPE_REF;
-            plan->uses_sum |= nl_span_option_type(c, type);
             copy_call_remember(plan, node->symbol);
             arg = node->next_argument;
         }
@@ -5335,6 +5337,13 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
 static CopyCallAdmission copy_call_complete(CopyCallPlan *plan,
                                             const NLSemanticContext *c)
 {
+    for (size_t i = 0; i < plan->count; ++i) {
+        const NLFunctionEntry *const declaration =
+            copy_call_declaration(&plan->functions[i]);
+        for (size_t j = 0; j < declaration->count; ++j)
+            copy_call_name_type(plan, c, declaration->parameters[j]);
+        copy_call_name_type(plan, c, declaration->result);
+    }
     if (plan->uses_sum)
         for (NLTypeId i = 1; i <= c->type_count; ++i)
             plan->uses_array |= nl_span_option_type(c, i);

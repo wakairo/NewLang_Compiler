@@ -127,7 +127,7 @@ def main():
         for name, source, case in cases():
             path = root / f"{name}.nl"
             path.write_text(source)
-            if case["after"] == 0:
+            if case["after"] == 0 and case["form"] != "residual":
                 row = positive(compiler, probe, cc, sanitizer, path, case, support)
                 print(json.dumps(row, sort_keys=True))
             elif case["after"] == 4:
@@ -148,6 +148,15 @@ def main():
                        unchanged, early=True, branch=1, store=("tag.f0", stores))
                 print(f"{name} strict C17/native old={after['old']} current=149 "
                       f"sibling=212 stores={len(stores)}; short stores=0")
+            elif case["form"] == "residual":
+                # The guard that ends the scan bounds the cursor for the subtraction.
+                cursor, short = case["trace"][-1], int(case["short"])
+                values = {"exit_cursor": cursor, "remaining": 30 - cursor, "short": short}
+                values.update({"tag.f0": 61, "tag.f1": 212} if short else
+                              dict(displaced=61, old=61, current=149, sibling=212))
+                native(root / name, compiler, cc, sanitizer, source, 1 - short, short, values,
+                       early=bool(short), branch=2 - short, store=("tag.f0", [(61, 149)]))
+                print(f"{name} strict C17/native cursor={cursor} short={short}")
             else:
                 support["negative"](compiler, path, case["check"],
                                     f"[{case['diagnostic']}]".encode())

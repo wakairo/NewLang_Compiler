@@ -31,7 +31,11 @@ def run(command, label):
     return result
 
 
+# Taken since: tests/p2437 makes and runs their C.
+admitted = json.loads((here.parents[1] / 'p2437/admitted.json').read_bytes())['p1208']
 for name, meta in oracle['cases'].items():
+    if 'c268/sources/' + name in admitted:
+        continue
     source = here / 'sources' / (name + '.nl')
     check = run([compiler, '--check', source], name + '-check')
     emitted = run([compiler, source], name + '-c17')

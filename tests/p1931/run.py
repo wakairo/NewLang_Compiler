@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 from cases import cases, mixed_producers, refusals
 
+ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
+
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p1875" / "run.py"))
 run, state = SUPPORT["run"], SUPPORT["state"]
@@ -159,7 +161,10 @@ def suite(root, compiler, cc, sanitizer):
         directory.mkdir()
         nl = directory / (name + ".nl")
         nl.write_text(source)
-        refusal(directory, compiler, nl, *expected)
+        if expected is None:
+            ordinary(compiler, cc, sanitizer, nl)
+        else:
+            refusal(directory, compiler, nl, *expected)
 
 
 if __name__ == "__main__":

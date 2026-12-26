@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
-from checked_c_v0_test import negative, positive, run
+from checked_c_v0_test import negative, positive
 
 DECL = "struct Pair { left: u8, right: u8, }\n"
 
@@ -46,11 +46,7 @@ def main() -> None:
         ]
         for name, body, code in cases:
             negative(root, compiler, name, DECL + f"fn main()->unit{{{body}}}\n", code)
-        path = root / "unsupported.nl"
-        path.write_text(DECL + "fn value()->u8{u8(7)}fn main()->unit{let p=Pair{left:value(),right:u8(9)};unit}", encoding="utf-8")
-        result = run([compiler, str(path)])
-        if result.returncode != 4 or result.stdout or "V1-BACKEND-UNSUPPORTED" not in result.stderr:
-            raise SystemExit(f"unsupported accepted initializer not fenced: {result}")
+        positive(root, compiler, cc, "call_initializer", DECL + "fn value()->u8{u8(7)}fn main()->unit{let p=Pair{left:value(),right:u8(9)};unit}")
     print("AVS E4/E5 execute; N1/N2/N3/N5 reject before emission; E1-E3 in avs_evidence.unit")
 
 

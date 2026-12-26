@@ -114,11 +114,10 @@ def main(compiler, host, sanitizer):
         for index, text in enumerate(callers):
             folder = root / f"outside-profile-{index}"
             folder.mkdir()
-            if index:
-                emit(compiler, folder, text, False)
-                continue
             code = emit(compiler, folder, text, True)
             native(folder, host, sanitizer, code, b"")
+            if index:
+                continue
             native(folder, host, sanitizer, observe(code),
                    b"actual 1\nreturn 0\nactual 0\nreturn 0\n"
                    b"caller 1 0 0 0 0 0 0 0 1\n")

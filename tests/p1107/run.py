@@ -33,7 +33,11 @@ def run(args, label):
         (raw / 'observations.json').write_text(json.dumps(rows,indent=2)+'\n')
     return p
 
+# Taken since: tests/p2437 makes and runs their C.
+admitted = json.loads((data.parent / 'p2437/admitted.json').read_text())['p1107']
 for name, case in oracle['cases'].items():
+    if 'sources/' + name in admitted:
+        continue
     source = data / 'sources' / (name+'.nl')
     expected = case[mode]
     check = run([compiler,'--check',source],name+'-check')

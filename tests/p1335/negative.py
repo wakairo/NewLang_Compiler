@@ -25,17 +25,12 @@ def snapshot(path):
 
 
 for name, code in [("N-type", b"P3-TYPE-MISMATCH"),
-                   ("N-ended-ref", b"P8-EXIT-DEPENDENCY"),
-                   ("N-current-tail", b"V1-BACKEND-UNSUPPORTED"),
-                   ("N-explicit-return", None)]:
+                   ("N-ended-ref", b"P8-EXIT-DEPENDENCY")]:
     target = work / (name + ".c")
     target.write_bytes(b"P1332 original named output\n")
     before = snapshot(target)
     result = run(name, [compiler, "--emit-c17-to", target, (root.parent / "p1332" / (name + ".nl"))])
-    assert not result.stdout and result.returncode in (3, 4), result
-    if code:
-        assert code in result.stderr, result
-        assert result.returncode == (4 if name == "N-current-tail" else 3), result
+    assert not result.stdout and result.returncode == 3 and code in result.stderr, result
     assert snapshot(target) == before and not list(work.glob(target.name + ".tmp.*"))
     print(name, "status", result.returncode, "no-clobber PASS", flush=True)
 
@@ -72,5 +67,5 @@ for name in ["A-two-calls", "B-two-calls-index1"]:
         print(name, "fault", ordinal, "census", total, "status", status,
               "no-clobber retry PASS", flush=True)
 (work / "summary.json").write_text(json.dumps({"CLI_OOM": 8, "write": 2, "flush": 2,
-    "source_negatives": 4, "original_inode_bytes_mtime": True, "retry_byte_identical": True}, indent=2) + "\n")
+    "source_negatives": 2, "original_inode_bytes_mtime": True, "retry_byte_identical": True}, indent=2) + "\n")
 print(work, flush=True)

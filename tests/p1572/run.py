@@ -211,6 +211,10 @@ def positive():
         assert original.read_bytes() == raw
 
 
+# Taken since: tests/p2437 makes and runs their C.
+ADMITTED = json.loads((ROOT.parent / "p2437/admitted.json").read_bytes())["p1572"]
+
+
 def negative():
     for name in ("equal-helper", "divisor-zero", "operand-type", "invalid-return"):
         case = ORACLE[name]
@@ -225,6 +229,8 @@ def negative():
             assert marker.encode() in excluded.stdout and not excluded.stderr
         else:
             assert diagnostic.encode() in checked.stderr
+        if f"source/{name}" in ADMITTED:
+            continue
         target = WORK / f"{name}.c"
         sentinel = b"P1572 existing named target\x00\n"
         target.write_bytes(sentinel)

@@ -27,6 +27,9 @@ CASES = {
     "two_arguments": (("echo", "main"), (
         "call main", "call echo 7 9", "return echo 7",
     )),
+    "richer_body": (("echo", "main"), (
+        "call main", "call echo 7", "return echo 7",
+    )),
 }
 
 
@@ -138,7 +141,7 @@ def main():
         )
     else:
         promoted = (("second_level", "two_formals", "nested_actual", "ref")
-                    if suite == "nested_u8" else ("two_arguments", "ref_argument"))
+                    if suite == "nested_u8" else ("two_arguments", "richer_body", "ref_argument"))
         before = '            result = run([compiler, str(path)])'
         after = (
             f'            if name in {promoted!r}:\n'

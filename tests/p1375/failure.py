@@ -16,7 +16,6 @@ root = Path(__file__).resolve().parent.parent / family
 cases = {
     "p1375": ({
         "N-wrong-actual": b"P3-TYPE-MISMATCH",
-        "N-return-formal": b"P14-LOOP-PRECISION",
         "N-loan-escape": b"P8-EXIT-DEPENDENCY",
     }, ["D-nonidentity-old-copy", "E-index-zero"]),
 }

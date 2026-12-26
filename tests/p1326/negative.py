@@ -25,9 +25,7 @@ def snapshot(path):
 
 
 for name, status, diagnostic in [("N-ended-ref.nl", 3, b"P8-EXIT-DEPENDENCY"),
-                                 ("N-typed-store.nl", 3, b"P3-TYPE-MISMATCH"),
-                                 ("N-paired-helper.nl", 4, b"V1-BACKEND-UNSUPPORTED"),
-                                 ("B-precision-boundary.nl", 3, b"P14-LOOP-PRECISION")]:
+                                 ("N-typed-store.nl", 3, b"P3-TYPE-MISMATCH")]:
     target = work / (name + ".c")
     target.write_bytes(b"existing named output\n")
     before = snapshot(target)
@@ -68,6 +66,6 @@ for source in [root / "A-helper.nl"]:
         assert target.read_bytes() == original
         print(name, "OOM", ordinal, "of", total, "status", status,
               "no-clobber retry PASS", flush=True)
-(work / "summary.json").write_text(json.dumps({"CLI_oom": 4, "flush_failure": 1, "semantic_negative": 2, "safe_family_refusal": 2,
+(work / "summary.json").write_text(json.dumps({"CLI_oom": 4, "flush_failure": 1, "semantic_negative": 2, "safe_family_refusal": 0,
     "named_bytes_inode_mtime": True, "temp_residue": False, "retries_byte_identical": True}, indent=2))
 print(work, flush=True)

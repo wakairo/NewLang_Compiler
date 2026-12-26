@@ -25,9 +25,7 @@ def snapshot(path):
 
 
 for name, diagnostic in [("N-ended-ref.nl", b"P8-EXIT-DEPENDENCY"),
-                         ("N-wrong-second-type.nl", b"P3-TYPE-MISMATCH"),
-                         ("N-duplicate-child.nl", b"P14-LOOP-PRECISION"),
-                         ("N-second-original.nl", b"P14-LOOP-PRECISION")]:
+                         ("N-wrong-second-type.nl", b"P3-TYPE-MISMATCH")]:
     target = work / (name + ".c")
     target.write_bytes(b"existing named output\n")
     before = snapshot(target)
@@ -68,6 +66,6 @@ for source in [root.parent / "p1318/N-two-field-boundary.nl", root / "B-reversed
         assert target.read_bytes() == original
         print(name, "OOM", ordinal, "of", total, "status", status,
               "no-clobber retry PASS", flush=True)
-(work / "summary.json").write_text(json.dumps({"CLI_oom": 8, "flush_failure": 2, "source_negative": 4,
+(work / "summary.json").write_text(json.dumps({"CLI_oom": 8, "flush_failure": 2, "source_negative": 2,
     "named_bytes_inode_mtime": True, "temp_residue": False, "retries_byte_identical": True}, indent=2))
 print(work, flush=True)

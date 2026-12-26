@@ -701,10 +701,15 @@ def main(compiler, host, sanitizer):
         composed_scalar_branches(compiler, host, sanitizer, root, valid, quantity)
         for name, text in (
             ("runtime-extended", UNKNOWN),
+            ("quantity-runtime-extended", quantity_join(UNKNOWN)),
+        ):
+            folder = root / name
+            folder.mkdir()
+            native(folder, host, sanitizer, emit(compiler, folder, text, True), b"")
+        for name, text in (
             ("u8-returning-entry-with-trivia", valid.replace("fn main() -> unit", "fn main() -> u8")
                                                    .replace("u8(173)", "u8( // first\n 173)")
                                                    .replace("    unit\n", "    delivered\n")),
-            ("quantity-runtime-extended", quantity_join(UNKNOWN)),
         ):
             folder = root / name
             folder.mkdir()

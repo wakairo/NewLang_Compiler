@@ -74,7 +74,7 @@ def mixed_producers():
 
 def refusals():
     _, local, _ = program("local", "direct", "==", False, False)
-    backend = (0, 4, "V1-BACKEND-UNSUPPORTED")
+    taken = None  # by the ordinary emitter
     return {
         "wrong-nominal": (
             local.replace("let bound = usize(39);", "let bound = u8(39);")
@@ -83,15 +83,15 @@ def refusals():
             local.replace("if (reading == bound)", "if (reading)"), (3, 3, "P13-IF-CONDITION")),
         "inline-conversion": (
             local.replace("if (reading == bound)", "if (usize(octet) == bound)"),
-            backend),
+            taken),
         "extra-prefix-call": (
             local.replace("let octet = sample_octet(load);",
-                          "let extra = sample_octet(load);\n    let octet = sample_octet(load);"), backend),
+                          "let extra = sample_octet(load);\n    let octet = sample_octet(load);"), taken),
         "second-local-widening": (
-            local.replace("let reading = quantity;", "let spare = usize(octet);\n    let reading = quantity;"), backend),
+            local.replace("let reading = quantity;", "let spare = usize(octet);\n    let reading = quantity;"), taken),
         "arm-call": (
-            local.replace("{ u8(71) } else", "{ sample_octet(load) } else"), backend),
+            local.replace("{ u8(71) } else", "{ sample_octet(load) } else"), taken),
         "extra-arm-bindings": (
             local.replace("{ u8(71) } else",
-                          "{ let first = u8(71); let second = first; u8(71) } else"), backend),
+                          "{ let first = u8(71); let second = first; u8(71) } else"), taken),
     }

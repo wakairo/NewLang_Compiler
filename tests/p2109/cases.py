@@ -53,8 +53,7 @@ def cases():
     for name, stop in (("fit", 11), ("equal", 14), ("short", 17)):
         cases += [case("literal-" + name, stop, "literal", before=0),
                   case("layout-" + name, stop, "layout"),
-                  case("residual-" + name, stop, "residual", before=3, check=3, after=3,
-                       diagnostic="USIZE-SUBTRACTION-PRECISION")]
+                  case("residual-" + name, stop, "residual", before=3)]
     cases += [
         case("layout-endpoint-only", 14, "layout", field_end=24),
         case("layout-zero-second", 2, "layout", field_index=1),

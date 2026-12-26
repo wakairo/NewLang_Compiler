@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 from cases import cases, refusals
 
+ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
+
 
 SUPPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1923" / "run.py"))
 run, state = (SUPPORT[name] for name in ("run", "state"))
@@ -158,17 +160,18 @@ def negative(directory, source, status, compiler):
 
 
 def suite(args, output):
-    accepted = rejected = 0
+    accepted = taken = rejected = 0
     for name, text, oracle in cases():
         directory = output / name
         directory.mkdir()
         source = directory / (name + ".nl")
         source.write_bytes(text.encode())
         # CHECK's readonly receipt covers a normal chain of Copies. The same
-        # caller with a literal-return helper has no such finished receipt.
+        # caller with a literal-return helper has no such finished receipt: the
+        # ordinary emitter takes it.
         if oracle["kind"] == "scalar" and oracle["distinct"]:
-            negative(directory, source, (0, 4), args.compiler)
-            rejected += 1
+            ordinary(args.compiler, args.cc, args.sanitizer, source)
+            taken += 1
         else:
             positive(directory, source, oracle, args.compiler, args.cc, args.sanitizer)
             accepted += 1
@@ -177,11 +180,15 @@ def suite(args, output):
         directory.mkdir()
         source = directory / (name + ".nl")
         source.write_bytes(text.encode())
-        negative(directory, source, status, args.compiler)
-        rejected += 1
-    assert accepted == 60 and rejected == 27
+        if status is None:
+            ordinary(args.compiler, args.cc, args.sanitizer, source)
+            taken += 1
+        else:
+            negative(directory, source, status, args.compiler)
+            rejected += 1
+    assert accepted == 60 and taken + rejected == 27, (accepted, taken, rejected)
     print(f"{accepted} positive sources, untouched and observed native O0/O2; "
-          f"{rejected} refusals with output preserved")
+          f"{taken} taken by the ordinary emitter; {rejected} refusals with output preserved")
 
 
 if __name__ == "__main__":

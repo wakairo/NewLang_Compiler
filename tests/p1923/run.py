@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "p2143"))
 from scalar_native import positive as trace_native
+
+ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
 SUPPORT = runpy.run_path(str(HERE.parent / "p1875" / "run.py"))
 run, state = SUPPORT["run"], SUPPORT["state"]
 NATIVE = runpy.run_path(str(HERE.parent / "support" / "c17_native_observation.py"))
@@ -188,9 +190,11 @@ def suite(root, compiler, cc):
     source_dir = HERE / "source"
     for name, case in OBSERVATIONS["cases"].items():
         exercise(root / name, compiler, cc, source_dir / (name + ".nl"), case)
-    for name in ("wrong-condition", "two-arm-bindings"):
-        refusal(root / name, compiler, source_dir / (name + ".nl"),
-                *OBSERVATIONS["refusals"][name])
+    refusal(root / "wrong-condition", compiler, source_dir / "wrong-condition.nl",
+            *OBSERVATIONS["refusals"]["wrong-condition"])
+    source = root / "two-arm-bindings.nl"
+    source.write_bytes((source_dir / source.name).read_bytes())
+    ordinary(compiler, cc, "none", source)
     standalone = source_dir / "no-call.nl"
     trace_native(compiler, cc, [], root, standalone, ("main",),
                  ["call main", "local 91", "local 17", "local 17"])

@@ -173,6 +173,7 @@ typedef struct {
     NLIntegerPathFacts facts;
     void *context;
     bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
+    struct NLLinearMemory *memory; /* of the question around this one */
 } NLIntegerPath;
 /* What every iteration of a loop keeps between its parameters and the values
  * from before it. An inquiry that fails without one asks for it. The entry

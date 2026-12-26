@@ -418,11 +418,13 @@ def unavailable(compiler, path, directory, diagnostic, category):
     print(f"{category} {path.stem} {diagnostic}", flush=True)
 
 
-# Older sources that were refused for the shape of their loop. The last ones
-# repeat for ever by their own text, so only their C is made.
+# Older sources that were refused for the shape of their loop or of their usize
+# operations. The last ones repeat for ever by their own text, so only their C
+# is made.
 ADMITTED = [HERE.parent / family / f"{name}.nl"
             for family, names in json.loads((HERE / "admitted.json").read_text()).items() for name in names]
-UNBOUNDED = {("p1169", "94-phase-shadow"), ("p1169", "99-literal-carry"), ("p1176", "91-phase-shadow")}
+UNBOUNDED = {("p1169", "94-phase-shadow"), ("p1169", "99-literal-carry"), ("p1176", "91-phase-shadow"),
+             ("p1169", "100-zero-step"), ("p1176", "100-zero-step"), ("p1184", "101-zero-step")}
 
 
 def turned(text):
