@@ -1714,7 +1714,8 @@ static const NLCheckedNodeView *span_original(const NLCheckedFragment **owner,
                 copy = node;
             if (node->kind == NL_CHECKED_ARRAY_SPAN ||
                 node->kind == NL_CHECKED_SUBSPAN ||
-                node->kind == NL_CHECKED_SPAN_ELEMENT)
+                node->kind == NL_CHECKED_SPAN_ELEMENT ||
+                node->kind == NL_CHECKED_FIELD_REF)
                 source = node;
         }
         if (copy) {
@@ -1899,8 +1900,24 @@ bool nl_integer_span_point(const NLCheckedFragment *f,
         !capability.reference_count || capability.type != ref->type)
         return true;
     const NLCheckedFragment *owner = f;
-    const NLCheckedNodeView *element = span_reference_source(
-        &owner, world, reference + 1, ref->results[0].value, capability);
+    NLValueId issued = ref->results[0].value;
+    const NLCheckedNodeView *element =
+        span_original(&owner, world, reference + 1, &issued, capability);
+    /* A field lies in the element that its base names. */
+    for (size_t depth = 0; element && element->kind == NL_CHECKED_FIELD_REF &&
+                           depth < NL_SEMANTIC_MAX_DEPTH;
+         ++depth) {
+        const NLCheckedNodeView *const base =
+            nl_checked_node_view(owner, element->first_argument);
+        if (!base || base->result_count != 1 ||
+            !nl_semantic_value_view(world, base->results[0].value, &capability))
+            return true;
+        issued = base->results[0].value;
+        element = span_original(&owner, world, element->first_argument + 1,
+                                &issued, capability);
+    }
+    if (!element)
+        point->given = issued;
     if (!element || element->kind != NL_CHECKED_SPAN_ELEMENT ||
         element->argument_count != 2)
         return true;

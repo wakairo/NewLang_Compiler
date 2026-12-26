@@ -212,7 +212,9 @@ typedef struct {
                           * when that arm ends; it stands for any Domain */
     bool implicit_local; /* source-created bounded local root; place/incarnation
                            is its nominal implicit governing identity */
-    uint32_t reserved;
+    bool stand_in;       /* what a ref parameter names while its body cannot
+                          * tell which element the caller lent */
+    uint8_t reserved[3];
     NLDomainId governing_domain; /* zero: implicit compiler-managed local */
     NLIncarnationId incarnation;
     NLValueFactId current_fact;

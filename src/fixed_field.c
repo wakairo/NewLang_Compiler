@@ -612,11 +612,6 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
         c->values[incoming - 1].carrier != NL_CARRIER_LOOSE ||
         c->values[incoming - 1].type != p.type)
         return NL_CHECK_INTERNAL_ERROR;
-    /* Only a direct child of the source root can be a Change target in this
-     * route, or an element of a heap array wherever that array lies. */
-    if (c->places[root - 1].parent_aggregate &&
-        !nl_heap_array_type(c, c->places[root - 1].type))
-        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     const bool product = nl_ordinary_copy_product_type(c, p.type) ||
                          nl_fixed_array_type(c, p.type);
     if (product) {
