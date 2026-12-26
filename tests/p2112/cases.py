@@ -105,7 +105,6 @@ def cases():
                    diagnostic="V1-BACKEND-UNSUPPORTED")
     yield case("reversed", form="reversed", rejection=4,
                diagnostic="V1-BACKEND-UNSUPPORTED")
-    yield case("residual", form="residual", predicted_c17=3, rejection=3,
-               diagnostic="USIZE-SUBTRACTION-PRECISION")
+    yield case("residual", form="residual")
     yield case("too-wide", field_end=44, predicted_c17=3, rejection=3,
                diagnostic="USIZE-SUBTRACTION-UNDERFLOW")

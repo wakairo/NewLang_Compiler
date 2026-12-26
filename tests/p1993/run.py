@@ -192,18 +192,20 @@ def main(compiler, cc, sanitizer):
             observed, expected = instrument(code, shape, oracle)
             native(case, cc, sanitizer, code, b'')
             native(case, cc, sanitizer, observed, expected)
-        refused = (
-            (normal.replace('keep_byte(incoming)', 'keep_byte(u8(53))'), 0, b'V1-BACKEND-UNSUPPORTED'),
-            (normal.replace('report_byte(selected)', 'report_byte(u8(53))'), 0, b'V1-BACKEND-UNSUPPORTED'),
-            (normal.replace('return report;', 'return incoming;'), 0, b'V1-BACKEND-UNSUPPORTED'),
+        others = (
+            (normal.replace('keep_byte(incoming)', 'keep_byte(u8(53))'), 0, None),
+            (normal.replace('report_byte(selected)', 'report_byte(u8(53))'), 0, None),
+            (normal.replace('return report;', 'return incoming;'), 0, None),
             (normal.replace('return report;', 'let another = keep_byte(report);\n    return another;'),
-             0, b'V1-BACKEND-UNSUPPORTED'),
+             0, None),
             (normal.replace('keep_byte(incoming)', 'unregistered(incoming)'), 3, b'P3-UNKNOWN-CALLEE'),
         )
-        for number, (source, status, error) in enumerate(refused):
-            case = root / f'refuse-{number}'
+        for number, (source, status, error) in enumerate(others):
+            case = root / f'other-{number}'
             case.mkdir()
-            emit(compiler, case, source, error, status)
+            code = emit(compiler, case, source, error, status)
+            if not error:
+                native(case, cc, sanitizer, code, b'')
 
 
 if __name__ == '__main__':

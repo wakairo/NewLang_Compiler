@@ -169,6 +169,10 @@ struct NLSemanticContext {
      * checked path enters. */
     bool unreached_return;
     bool external_arguments; /* C passes them: the bodies need the world */
+    /* Every loop is an ordinary one, and every entry keeps its world for the
+     * ordinary emitter. No specialized route takes a part of the unit. */
+    bool ordinary_only;
+    bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
 };
 /* Binds one name for each parameter of the function, to a value of which only
  * the type is known. A call with these names stands for every call from C. */
