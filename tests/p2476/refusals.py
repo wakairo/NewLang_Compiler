@@ -19,11 +19,8 @@ fn links() -> unit {
 BODIES = ("head@payload;", "loan_write(head) { |w| unit };", "head@next;")
 ACCEPTED = "fn main() -> unit { links(); unit }"
 UNSUPPORTED = {
-    "ended pointer": ("fn main() -> unit { links(); let x = u8(7);"
-                      " let p = loan_read(x) { |r| let y = u8(9); loan_read(y) { |s| ptr_from_ref(s) } }; unit }",
-                      "V1-BACKEND-UNSUPPORTED"),
-    "ended block": ("fn main() -> unit { links(); let p = { let x = usize(7); loan_read(x) { |r| ptr_from_ref(r) } };"
-                    " unit }", "V1-BACKEND-UNSUPPORTED"),
+    "result": ("fn main() -> u8 { links(); u8(0) }", "V1-BACKEND-UNSUPPORTED"),
+    "wide result": ("fn main() -> usize { links(); usize(0) }", "V1-BACKEND-UNSUPPORTED"),
 }
 REFUSED = {
     "type": ("fn main() -> unit { links(); let x: u8 = true; unit }", None),

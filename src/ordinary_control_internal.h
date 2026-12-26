@@ -15,8 +15,7 @@
 typedef struct {
     bool selection, predicate_call, scalar_operation, value_expression,
         product_value, result_value, scoped_loan, root_loan, retained_loan,
-        integer_pointer, integer_read, assertion, dedicated,
-        retained_scalar_loop;
+        assertion, dedicated, retained_scalar_loop;
     /* A guarded usize formal has its own consumers. When it is the only such
      * operation, the ordinary emitter takes the shapes that they decline. */
     bool guarded_formal;
@@ -38,16 +37,6 @@ static inline bool nl_ordinary_scalar_loan_type(const NLSemanticContext *c,
     return nl_ordinary_integer_loan_type(c, type) ||
            type == nl_semantic_core_type(c, NL_TYPE_BOOL) ||
            type == nl_semantic_core_type(c, NL_TYPE_BYTE);
-}
-
-static inline bool nl_ordinary_integer_pointer_type(const NLSemanticContext *c,
-                                                    NLTypeId type,
-                                                    NLSemanticTypeView *pointer)
-{
-    return nl_semantic_type_view(c, type, pointer) &&
-           pointer->kind == NL_TYPE_PTR && !pointer->is_exclusive &&
-           pointer->access == NL_ACCESS_READ &&
-           nl_ordinary_integer_loan_type(c, pointer->target);
 }
 
 static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
@@ -142,9 +131,6 @@ static inline NLCheckStatus nl_control_profile_tree(
         profile->retained_scalar_loop |=
             scalar_loop && nl_linear_break_scalar_cycle(f, i + 1);
         profile->assertion |= node->kind == NL_CHECKED_ASSERT;
-        profile->integer_read |=
-            node->kind == NL_CHECKED_LINK_READ && !node->field.present &&
-            nl_ordinary_integer_loan_type(world, node->type);
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->value_expression |=
             scalar_loop || integer_conversion ||
@@ -183,21 +169,13 @@ static inline NLCheckStatus nl_control_profile_tree(
                 profile->retained_loan |=
                     (!integer && !sum && !array && !product) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);
-                profile->integer_pointer |= integer && loan->from_ptr;
             } else if (loan->access != NL_ACCESS_WRITE && !product_field) {
                 profile->retained_loan = true;
             }
         }
-        if (node->kind == NL_CHECKED_PTR_FROM_REF) {
-            NLSemanticTypeView type;
-            if (node->has_reference_result &&
-                !node->reference_result.writable &&
-                nl_ordinary_integer_pointer_type(world, node->type, &type))
-                profile->integer_pointer = true;
-            else if (!node->has_reference_result ||
-                     !nl_link_pointer_type(world, node->type))
-                profile->retained_loan = true;
-        }
+        profile->retained_loan |= node->kind == NL_CHECKED_PTR_FROM_REF &&
+                                  (!node->has_reference_result ||
+                                   !nl_root_pointer_type(world, node->type));
         profile->retained_loan |= node->kind == NL_CHECKED_SWAP;
         profile->dedicated |=
             (node->kind == NL_CHECKED_LOOP && !scalar_loop) ||
@@ -251,11 +229,6 @@ nl_control_profile(const NLCheckedFragment *f, const NLSemanticContext *c,
         return NL_CHECK_OK;
     const NLCheckStatus status =
         nl_control_profile_tree(f, f->context, c, profile, false, 0);
-    /* Ordinary integer reads can use a pointer-backed loan in the same
-     * owned-world consumer. Keep the existing plans for pointer observation
-     * without an integer read, swap, and other retained loans. */
-    profile->retained_loan |=
-        profile->integer_pointer && !profile->integer_read;
     profile->scoped_loan |= profile->root_loan && !profile->retained_loan;
     profile->dedicated |= profile->root_loan && !profile->scoped_loan;
     profile->guarded_formal &= !profile->dedicated;

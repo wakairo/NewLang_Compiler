@@ -180,8 +180,8 @@ typedef struct Check {
     LoopRoutes *loop_routes; /* borrowed through one checked unit */
     NLCheckedFragment *origin_root, *origin_invocation;
     NLCheckedNodeId origin_call;
-    NLCheckedNodeId body_call;  /* exact immediate call, not the root call */
-    const struct Check *caller; /* borrowed synchronous active call chain */
+    NLCheckedNodeId body_call; /* exact immediate call, not the root call */
+    struct Check *caller;      /* borrowed synchronous active call chain */
     NLSemanticContext *context;
     NLCheckedFragment *artifact;
     const NLCheckedFragment *replay_exit_owner; /* temporary exit set owner */
@@ -1613,11 +1613,30 @@ static NLCheckedNodeId argument(Check *check, const NLSyntaxNode *syntax,
 
 static bool ref_field_selection(Check *, const NLSyntaxView *, bool,
                                 NLCheckedField *, NLValueId *);
+static bool product_label(Check *, const NLSyntaxView *, NLTypeId, size_t *);
+static bool one_of_elements(const NLSemanticContext *, NLValueId);
 static NLTypeId write_parameter(Check *check, const NLSyntaxNode *syntax)
 {
     const NLSyntaxView *const node = nl_syntax_node_view(syntax);
     if (node->kind == NL_SYNTAX_FIELD_DESIGNATOR &&
         (check->allocated_slice || ordinary_product_ref_field(check, node))) {
+        const NLSymbolId base =
+            available(check, node->data.field_designator.base);
+        if (!base)
+            return 0;
+        const NLSemanticBindingView named =
+            check->context->bindings[base - 1].view;
+        if (one_of_elements(check->context, named.value)) {
+            const NLTypeId product =
+                check->context->types[named.type - 1].view.target;
+            size_t index;
+            return product_label(check, node, product, &index)
+                       ? compound(check, NL_TYPE_REF,
+                                  check->context->types[product - 1]
+                                      .field_types[index],
+                                  NL_ACCESS_WRITE, false, node->span)
+                       : 0;
+        }
         NLCheckedField field;
         NLValueId parent;
         if (!ref_field_selection(check, node, false, &field, &parent))
@@ -1839,12 +1858,18 @@ static bool write_ref(Check *check, NLValueId value, NLSourceSpan span)
 
 /* Bindings designate places. Change(place) updates their current package;
  * historical package IDs must not be reused by a later identifier move. */
+static NLPlaceId outermost_place(const NLSemanticContext *c, NLPlaceId place)
+{
+    while (c->places[place - 1].parent_aggregate)
+        place = c->places[place - 1].parent_aggregate;
+    return place;
+}
+
 static void refresh_bindings(Check *check, NLPlaceId place)
 {
     NLSemanticContext *const c = check->context;
     /* A change inside a place also changes every package around it. */
-    while (c->places[place - 1].parent_aggregate)
-        place = c->places[place - 1].parent_aggregate;
+    place = outermost_place(c, place);
     for (size_t i = 0; i < c->binding_count; ++i) {
         if (c->bindings[i].view.place == place &&
             c->bindings[i].view.availability == NL_AVAILABLE) {
@@ -1934,15 +1959,18 @@ static void leave_borrowed_arms(Check *check, const BorrowedArm *target)
     }
 }
 
+/* The Array around an element, or around a field at any depth inside one. */
 static NLPlaceId array_child_root(const NLSemanticContext *c, NLPlaceId child)
 {
-    if (!child || child > c->place_count)
-        return 0;
-    const NLPlaceId root = c->places[child - 1].parent_aggregate;
-    return root && root <= c->place_count &&
-                   nl_fixed_array_type(c, c->places[root - 1].type)
-               ? root
-               : 0;
+    for (size_t depth = 0;
+         child && child <= c->place_count && depth <= NL_SEMANTIC_MAX_DEPTH;
+         ++depth) {
+        child = c->places[child - 1].parent_aggregate;
+        if (child && child <= c->place_count &&
+            nl_fixed_array_type(c, c->places[child - 1].type))
+            return child;
+    }
+    return 0;
 }
 
 static NLValueId unknown_product_member(Check *, NLTypeId, NLSourceSpan,
@@ -1984,6 +2012,27 @@ static bool forget_element(Check *check, NLPlaceId child, NLTypeId type,
                 span);
 }
 
+/* The range proof of the element that a ref names. What a parameter names was
+ * proved where the caller issued the ref. */
+static bool selected_point(Check *check, NLCheckedNodeId reference,
+                           NLIntegerSpanPoint *point)
+{
+    const NLSemanticContext *const c = check->context;
+    if (!nl_integer_span_point(check->artifact, c, reference, true,
+                               checked_path(check), point))
+        return false;
+    if (!point->given || !check->caller || !check->body_function)
+        return true;
+    NLCheckedNodeId actual =
+        view(check->caller, check->body_call)->first_argument;
+    for (size_t i = 0; actual;
+         ++i, actual = view(check->caller, actual)->next_argument)
+        if (c->bindings[check->function_binding_floor + i].view.value ==
+            point->given)
+            return selected_point(check->caller, actual, point);
+    return true;
+}
+
 /* The index can select one of several children. Check every possible child of
  * that point selection, observing all conflict and dependency rules. Its
  * abstract result and state describe a choice of one Change, so no child
@@ -2005,23 +2054,22 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
         !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
         return write_ref(check, ref, span);
     NLIntegerSpanPoint point;
-    if (!nl_integer_span_point(check->artifact, c, args[0], true,
-                               checked_path(check), &point))
+    if (!selected_point(check, args[0], &point))
         return host(check, NL_CHECK_OUT_OF_MEMORY, span);
     if (!point.bounded)
         return write_ref(check, ref, span);
     if (!reference_live(check, ref, span))
         return false;
     const NLReferenceFacts selected = capability.references[0];
-    const NLValueId original = c->places[root - 1].current_value;
     for (size_t i = 0; i < capability.reference_count; ++i) {
         const NLReferenceFacts target = capability.references[i];
         if (array_child_root(c, target.place) != root ||
             target.scope != selected.scope || !target.writable ||
             target.occurrence_dependency ||
-            !nl_ordinary_copy_package(c, type.target,
-                                      c->places[target.place - 1].current_value,
-                                      0, original))
+            !nl_ordinary_copy_package(
+                c, type.target, c->places[target.place - 1].current_value, 0,
+                c->places[c->places[target.place - 1].parent_aggregate - 1]
+                    .current_value))
             return write_ref(check, ref, span);
         if (!element_change_allowed(check, target.place, ref, span))
             return false;
@@ -2127,7 +2175,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
         if (!concrete_ref(check, value, view(check, args[0])->span))
             return false;
         if (nl_fixed_array_type(c, t.target) ||
-            array_child_root(c, ref.reference.place)) {
+            array_child_root(c, ref.reference.place) ||
+            c->places[outermost_place(c, ref.reference.place) - 1].stand_in) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
                  "SPAN-POINTER-DEFERRED",
                  "Array loan cannot produce a pointer");
@@ -2423,7 +2472,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
              ordinary_copy_child_replace(
                  check, args[0], c->values[first - 1].reference, old)) ||
             (kind != NL_CHECKED_SWAP && array_child_root(c, place) &&
-             nl_ordinary_copy_product_type(c, old.type));
+             (nl_ordinary_copy_product_type(c, old.type) ||
+              nl_fixed_array_type(c, old.type)));
         const bool ordinary_payload =
             kind != NL_CHECKED_SWAP && old.parent_sum &&
             nl_ordinary_copy_product_type(c, old.type) &&
@@ -4423,6 +4473,36 @@ static bool scalar_h_source(const NLSemanticContext *c, NLTypeId h)
     return count == 1;
 }
 
+/* The declaration index of the label that a projection of a product names. */
+static bool product_label(Check *check, const NLSyntaxView *s, NLTypeId product,
+                          size_t *index)
+{
+    const NLTypeEntry *const entry = &check->context->types[product - 1];
+    for (*index = 0; *index < entry->view.field_count; ++*index)
+        if (equal_name(check, s->data.field_designator.field,
+                       entry->field_names[*index]))
+            return true;
+    fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "FIELD-UNKNOWN",
+         "projection must select a declared field of the referent");
+    return false;
+}
+
+/* An index that is not a constant leaves several elements that a ref can name.
+ * All of them lie in one Array. */
+static bool one_of_elements(const NLSemanticContext *c, NLValueId ref)
+{
+    const NLSemanticValueView v = c->values[ref - 1];
+    if (!v.reference_count || c->types[v.type - 1].view.kind != NL_TYPE_REF)
+        return false;
+    const NLPlaceId root = array_child_root(c, v.references[0].place);
+    for (size_t i = 0; i < v.reference_count; ++i)
+        if (!root || array_child_root(c, v.references[i].place) != root ||
+            v.references[i].scope != v.references[0].scope ||
+            v.references[i].occurrence_dependency)
+            return false;
+    return true;
+}
+
 static bool ref_field_selection(Check *check, const NLSyntaxView *s,
                                 bool scalar_read, NLCheckedField *out,
                                 NLValueId *parent)
@@ -4448,7 +4528,9 @@ static bool ref_field_selection(Check *check, const NLSyntaxView *s,
     if (!host(check, nl_fixed_dependencies(c), s->span))
         return false;
     const NLSemanticPlaceView p = c->places[v.reference.place - 1];
-    if (!p.independent_root || p.parent_aggregate != 0 || p.parent_sum != 0 ||
+    /* A product keeps its fields wherever another aggregate holds it. */
+    if ((!product && (!p.independent_root || p.parent_aggregate != 0)) ||
+        p.parent_sum != 0 ||
         (!product && (!p.placement.region || !p.governing_domain ||
                       !c->regions[p.placement.region - 1].view.live ||
                       !c->domains[p.governing_domain - 1].live)) ||
@@ -4519,9 +4601,11 @@ static bool ref_field_selection(Check *check, const NLSyntaxView *s,
     return true;
 }
 
-static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
-                                         NLSemanticBindingView binding,
-                                         NLSymbolId symbol)
+/* Project a ref that can name one of several products: roots under one Domain
+ * that a link reaches, or elements of one Array. */
+static NLCheckedNodeId joined_field(Check *check, const NLSyntaxView *s,
+                                    NLSemanticBindingView binding,
+                                    NLSymbolId symbol)
 {
     NLSemanticContext *c = check->context;
     const NLSemanticTypeView parent = c->types[binding.type - 1].view;
@@ -4529,18 +4613,12 @@ static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
     if (!reference_live(check, binding.value, s->span) ||
         !host(check, nl_fixed_dependencies(c), s->span))
         return 0;
-    const NLTypeEntry *entry = &c->types[parent.target - 1];
-    size_t index = 0;
-    while (index < entry->view.field_count &&
-           !equal_name(check, s->data.field_designator.field,
-                       entry->field_names[index]))
-        ++index;
-    if (index == entry->view.field_count) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "FIELD-UNKNOWN",
-             "projection must select a declared field of the referent");
+    size_t index;
+    if (!product_label(check, s, parent.target, &index))
         return 0;
-    }
-    const NLTypeId element = entry->field_types[index];
+    const bool elements = one_of_elements(c, binding.value);
+    const NLAccessSyntax access = elements ? parent.access : NL_ACCESS_READ;
+    const NLTypeId element = c->types[parent.target - 1].field_types[index];
     NLSemanticValueView projected = {.reference_count = base.reference_count};
     NLReferenceFacts *const alternatives =
         nl_list_draft_references(c, base.reference_count);
@@ -4553,8 +4631,8 @@ static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
     for (size_t i = 0; i < base.reference_count; ++i) {
         NLReferenceFacts ref = base.references[i];
         const NLSemanticPlaceView root = c->places[ref.place - 1];
-        const NLDomainId common = link_read_origin(c, ref);
-        if (!common || (domain && common != domain) ||
+        const NLDomainId common = elements ? 0 : link_read_origin(c, ref);
+        if ((!elements && !common) || (domain && common != domain) ||
             ref.scope != base.references[0].scope ||
             index >= root.fixed_field_count) {
             (void)concrete_ref(check, binding.value, s->span);
@@ -4574,7 +4652,7 @@ static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
         alternatives[i] = ref;
     }
     projected.type =
-        compound(check, NL_TYPE_REF, element, NL_ACCESS_READ, false, s->span);
+        compound(check, NL_TYPE_REF, element, access, false, s->span);
     if (!projected.type)
         return 0;
     const NLCheckedNodeId arg =
@@ -4599,7 +4677,7 @@ static NLCheckedNodeId joined_link_field(Check *check, const NLSyntaxView *s,
                                              .nominal = parent.target,
                                              .type = element,
                                              .index = index,
-                                             .access = NL_ACCESS_READ},
+                                             .access = access},
                                    .has_reference_result = true,
                                    .lifetime_domain = domain,
                                    .result_count = 1,
@@ -4614,6 +4692,10 @@ static NLCheckedNodeId field_ref(Check *check, const NLSyntaxView *s,
         lexical_binding(check, s->data.field_designator.base);
     if (symbol) {
         const NLSemanticBindingView binding = c->bindings[symbol - 1].view;
+        if (binding.availability == NL_AVAILABLE &&
+            ordinary_product_ref(c, binding.type) &&
+            one_of_elements(c, binding.value))
+            return joined_field(check, s, binding, symbol);
         if (binding.availability == NL_AVAILABLE && !check->loop &&
             ordinary_product_ref(c, binding.type) &&
             c->types[binding.type - 1].view.access == NL_ACCESS_READ) {
@@ -4621,7 +4703,7 @@ static NLCheckedNodeId field_ref(Check *check, const NLSyntaxView *s,
             const NLPlaceId first = nl_sem_ref_fact(value, 0).place;
             if (value.reference_count && first && first <= c->place_count &&
                 allocated_copy_root(check, c->places[first - 1]))
-                return joined_link_field(check, s, binding, symbol);
+                return joined_field(check, s, binding, symbol);
         }
     }
     NLCheckedField field;
@@ -4836,12 +4918,13 @@ static bool caller_formal(const Check *check, size_t index,
 {
     const NLSemanticContext *c = check->context;
     NLSemanticBindingView binding;
-    return nl_semantic_binding_view(
-               c, check->function_binding_floor + index + 1, &binding) &&
-           nl_semantic_value_view(c, binding.value, formal) &&
-           formal->reference.place != 0 &&
-           formal->reference.place <= check->function_place_floor &&
-           formal->reference.scope <= check->function_scope_floor;
+    if (!nl_semantic_binding_view(c, check->function_binding_floor + index + 1,
+                                  &binding) ||
+        !nl_semantic_value_view(c, binding.value, formal))
+        return false;
+    const NLReferenceFacts first = nl_sem_ref_fact(*formal, 0);
+    return first.place != 0 && first.place <= check->function_place_floor &&
+           first.scope <= check->function_scope_floor;
 }
 
 static bool scoped_formal(const Check *check, size_t index,
@@ -4938,21 +5021,31 @@ static bool array_formal_loan(const Check *check, NLTypeId backing,
 
 static int ref_order(NLReferenceFacts, NLReferenceFacts);
 
-/* The caller lent this very element. */
+/* The caller lent this very element, or the one around this field. It is one
+ * of several where the caller could not tell which. */
 static bool element_formal(const Check *check, NLReferenceFacts ref)
 {
     const NLSemanticContext *c = check->context;
     if (!check->body_function || check->body_function > c->function_count)
         return false;
     const NLFunctionEntry *function = &c->functions[check->body_function - 1];
-    for (size_t i = 0; i < function->count; ++i) {
-        NLSemanticValueView formal;
-        if (c->types[function->parameters[i] - 1].view.kind == NL_TYPE_REF &&
-            scoped_formal(check, i, &formal) && !formal.reference_count &&
-            ref_order(formal.reference, ref) == 0)
-            return true;
+    for (NLSemanticPlaceView place = c->places[ref.place - 1];;
+         place = c->places[ref.place - 1]) {
+        for (size_t i = 0; i < function->count; ++i) {
+            NLSemanticValueView formal;
+            if (c->types[function->parameters[i] - 1].view.kind !=
+                    NL_TYPE_REF ||
+                !scoped_formal(check, i, &formal))
+                continue;
+            for (size_t k = 0; k < nl_sem_ref_count(formal); ++k)
+                if (ref_order(nl_sem_ref_fact(formal, k), ref) == 0)
+                    return true;
+        }
+        if (!place.parent_aggregate)
+            return false;
+        ref.place = place.parent_aggregate;
+        ref.incarnation = place.parent_incarnation;
     }
-    return false;
 }
 
 /* A payload ref can enter a function as a formal. Follow the already
@@ -5089,7 +5182,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (array_root && !check->in_source_loan) {
         NLReferenceFacts root = reference;
         root.place = array_root;
-        root.incarnation = place.parent_incarnation;
+        root.incarnation = c->places[array_root - 1].incarnation;
         if (!array_formal_loan(check, c->places[array_root - 1].type,
                                type.access, root) &&
             !element_formal(check, reference))
@@ -6082,6 +6175,14 @@ static bool scoped_array(Check *check, NLValueId value, bool full,
     const NLSemanticTypeView type = c->types[base.type - 1].view;
     const bool capability =
         type.kind == (full ? NL_TYPE_REF : NL_TYPE_SPAN) && !type.is_exclusive;
+    if (full && capability && nl_fixed_array_type(c, type.target) &&
+        array_child_root(c, nl_sem_ref_fact(base, 0).place)) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
+             "SPAN-ELEMENT-ARRAY",
+             "a span of an Array inside an element is not supported here; "
+             "pass the ref to a function that takes the span");
+        return false;
+    }
     const NLTypeId backing = capability && base.reference.place
                                  ? c->places[base.reference.place - 1].type
                                  : 0;
@@ -9075,6 +9176,121 @@ static void end_unknown_span(NLSemanticContext *c, NLValueId formal)
             c->places[i - 1].live = false;
 }
 
+/* Whether a package holds a ref, a span or a pointer to one of the places. */
+static bool value_reaches(const NLSemanticContext *c, NLValueId id,
+                          const NLSemanticValueView *places, bool writes,
+                          size_t depth)
+{
+    if (!id)
+        return false;
+    if (depth > NL_SEMANTIC_MAX_DEPTH)
+        return true;
+    const NLSemanticValueView v = c->values[id - 1];
+    const NLSemanticTypeView type = c->types[v.type - 1].view;
+    if (writes || type.kind == NL_TYPE_PTR || type.access == NL_ACCESS_WRITE)
+        for (size_t i = 0; i < nl_sem_ref_count(v); ++i)
+            for (size_t j = 0; j < nl_sem_ref_count(*places); ++j) {
+                const NLPlaceId held = nl_sem_ref_fact(v, i).place;
+                if (held && nl_fixed_overlap(c, held,
+                                             nl_sem_ref_fact(*places, j).place))
+                    return true;
+            }
+    if (value_reaches(c, v.sum_payload, places, writes, depth + 1))
+        return true;
+    for (size_t i = 0; i < v.field_count; ++i)
+        if (value_reaches(c, v.fields[i], places, writes, depth + 1))
+            return true;
+    return false;
+}
+
+/* The body reads and writes one element, but nobody knows which. A fresh local
+ * with unknown contents stands for it, as it does for the definition. Where
+ * another argument can reach the same element, the ref keeps all its possible
+ * referents instead, and a write through either is seen by both. */
+static bool element_stand_in(Check *check, const NLFunctionEntry *function,
+                             const NLCheckedNodeId *arguments, size_t index,
+                             NLValueId *formal)
+{
+    NLSemanticContext *const c = check->context;
+    const NLCheckedNodeView actual = *view(check, arguments[index]);
+    const NLSemanticTypeView type =
+        c->types[function->parameters[index] - 1].view;
+    if (type.kind != NL_TYPE_REF || type.is_exclusive ||
+        actual.result_count != 1)
+        return true;
+    const NLValueId given = actual.results[0].value;
+    const NLSemanticValueView ref = c->values[given - 1];
+    const NLReferenceFacts first = nl_sem_ref_fact(ref, 0);
+    const bool array = nl_fixed_array_type(c, type.target) &&
+                       !nl_heap_array_type(c, type.target);
+    if (!first.place || !first.scope || first.occurrence_dependency ||
+        c->places[first.place - 1].type != type.target ||
+        !(array || nl_ordinary_copy_member_type(c, type.target)) ||
+        !(ref.reference_count
+              ? one_of_elements(c, given)
+              : array && c->places[first.place - 1].parent_aggregate) ||
+        !unplaced_independent_root(
+            c->places[outermost_place(c, first.place) - 1]))
+        return true;
+    const bool writes = type.access == NL_ACCESS_WRITE;
+    for (size_t i = 0; i < function->count; ++i) {
+        const NLCheckedNodeView *const other = view(check, arguments[i]);
+        if (i != index && other->result_count == 1 &&
+            value_reaches(c, other->results[0].value, &ref, writes, 0))
+            return true;
+    }
+    NLIntegerSpanPoint point = {.bounded = true};
+    if (writes && ref.reference_count &&
+        !selected_point(check, arguments[index], &point))
+        return host(check, NL_CHECK_OUT_OF_MEMORY, actual.span);
+    if (!point.bounded)
+        return true;
+    check->retained_array_skip |= point.skipped;
+    if (!reference_live(check, given, actual.span))
+        return false;
+    for (size_t i = 0; i < nl_sem_ref_count(ref); ++i)
+        if (conflicts(check, nl_sem_ref_fact(ref, i).place, PLACE_ACCESS, given,
+                      actual.span))
+            return false;
+    NLSemanticValueView value = {.type = function->parameters[index]};
+    const NLValueId package =
+        unknown_product_member(check, type.target, actual.span, 0);
+    if (!package ||
+        !host(check, nl_sem_new_scope(c, 0, true, &value.reference.scope),
+              actual.span) ||
+        !host(check,
+              nl_sem_new_place(c, type.target, 0, true, package,
+                               &value.reference.place),
+              actual.span))
+        return false;
+    NLSemanticPlaceView *const place = &c->places[value.reference.place - 1];
+    place->implicit_local = true;
+    place->stand_in = true;
+    value.reference.incarnation = place->incarnation;
+    value.reference.provenance = NL_PROVENANCE_VALID;
+    value.reference.readable = true;
+    value.reference.writable = writes;
+    *formal = new_value(check, value, actual.span);
+    return *formal != 0;
+}
+
+/* What the body wrote to its stand-in is now in one of the elements. */
+static bool element_written(Check *check, NLValueId given, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticValueView ref = c->values[given - 1];
+    for (size_t pass = 0; pass < 2; ++pass)
+        for (size_t i = 0; i < nl_sem_ref_count(ref); ++i) {
+            const NLPlaceId place = nl_sem_ref_fact(ref, i).place;
+            if (!(pass ? forget_element(check, place, c->places[place - 1].type,
+                                        span)
+                       : element_change_allowed(check, place, given, span)))
+                return false;
+        }
+    refresh_bindings(check, nl_sem_ref_fact(ref, 0).place);
+    return true;
+}
+
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -9094,6 +9310,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     const NLFunctionBody *const source = function->body;
     NLValueId spans[NL_SEMANTIC_MAX_PARAMETERS] = {0};
     bool fresh[NL_SEMANTIC_MAX_PARAMETERS] = {false};
+    NLValueFactId entry_facts[NL_SEMANTIC_MAX_PARAMETERS] = {0};
     const size_t first_place = c->place_count;
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView *const actual = view(caller, arguments[i]);
@@ -9116,6 +9333,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                              &fresh[i]) ||
                 !(spans[i] = new_value(caller, span, actual->span)))
                 return false;
+        } else if (!element_stand_in(caller, function, arguments, i,
+                                     &spans[i])) {
+            return false;
+        } else if (spans[i]) {
+            fresh[i] = true;
+            entry_facts[i] =
+                c->places[c->values[spans[i] - 1].reference.place - 1]
+                    .current_fact;
         }
     }
     const size_t binding_floor = c->binding_count, scope_floor = c->scope_count,
@@ -9151,6 +9376,22 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             continue;
         const NLCheckedNodeView *actual = view(caller, arguments[i]);
         const NLValueId id = option ? option : actual->results[0].value;
+        if (!span_type(c, expected) && !option && spans[i])
+            continue;
+        if (!lexical && one_of_elements(c, id)) {
+            if (!reference_live(caller, id, actual->span))
+                return false;
+            continue;
+        }
+        if (one_of_elements(c, id) &&
+            nl_fixed_array_type(c, c->types[expected - 1].view.target)) {
+            fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
+                 "CALL-ELEMENT-ALIAS",
+                 "another argument can name the same element, and one of them "
+                 "is written; read the source element into a local first and "
+                 "pass a loan of that local");
+            return false;
+        }
         if (!concrete_ref(caller, id, actual->span) ||
             !reference_live(caller, id, actual->span))
             return false;
@@ -9462,9 +9703,18 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         (owner_selector &&
          !owner_function_result(&body, owner_before, call_span)))
         goto failure;
-    for (size_t i = 0; i < function->count; ++i)
-        if (fresh[i])
-            end_unknown_span(c, spans[i]);
+    for (size_t i = 0; i < function->count; ++i) {
+        if (!fresh[i])
+            continue;
+        if (entry_facts[i] &&
+            entry_facts[i] !=
+                c->places[c->values[spans[i] - 1].reference.place - 1]
+                    .current_fact &&
+            !element_written(&body, one_result(caller, arguments[i]),
+                             call_span))
+            goto failure;
+        end_unknown_span(c, spans[i]);
+    }
     nl_semantic_destroy(owner_before);
     owner_before = NULL;
     if (relay) {
@@ -10892,8 +11142,9 @@ enum IfPrefixValue {
     IF_REPARENTED
 };
 
-/* A changed direct child keeps its place and every descendant place. All
- * packages and current facts under it must be fresh in this very arm. */
+/* A changed direct child keeps its place and every descendant place. What
+ * changed under it has a fresh package and fact in this very arm. A field that
+ * did not change only moved into the new package around it. */
 static bool changed_copy_tree(const NLSemanticContext *entry,
                               const NLSemanticContext *edge, NLPlaceId place,
                               enum IfPrefixValue *values)
@@ -10905,9 +11156,14 @@ static bool changed_copy_tree(const NLSemanticContext *entry,
         after.current_fact <= entry->last_value_fact)
         return false;
     values[before.current_value - 1] = IF_DISPLACED;
-    for (size_t i = 0; i < before.fixed_field_count; ++i)
-        if (!changed_copy_tree(entry, edge, before.fixed_fields[i], values))
+    for (size_t i = 0; i < before.fixed_field_count; ++i) {
+        const NLPlaceId child = before.fixed_fields[i];
+        if (same_current_place(entry->places[child - 1],
+                               edge->places[child - 1]))
+            values[entry->places[child - 1].current_value - 1] = IF_REPARENTED;
+        else if (!changed_copy_tree(entry, edge, child, values))
             return false;
+    }
     return true;
 }
 

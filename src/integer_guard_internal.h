@@ -252,6 +252,7 @@ bool nl_integer_replay_span_element_range(const NLCheckedFragment *,
 typedef struct {
     bool bounded;
     bool skipped;
+    NLValueId given; /* no operation of the function issued this ref */
 } NLIntegerSpanPoint;
 bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
                            NLCheckedNodeId reference, bool inductive_loop,

@@ -119,7 +119,7 @@ def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
                     require(observed.returncode == 0 and not observed.stdout and
                             not observed.stderr, observed)
                 report['field_store_native'] = digest(ordinary.stdout)
-                source = root/'tests/fixtures/local_ended_pointer.nl'
+                source = root/'tests/p688/main_u8.nl'
                 checked = run([compiler, '--check', source])
                 require(checked.returncode == 0 and not checked.stdout and
                         not checked.stderr, checked)

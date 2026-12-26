@@ -32,7 +32,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="newlang-check-") as temp:
         node = fixtures / "node_join_same_locator.nl"
         sources = {"node": (node, 0, ""),
-                   "backend": (fixtures / "local_ended_pointer.nl", 0, "")}
+                   "backend": (fixtures.parent / "p688/main_u8.nl", 0, "")}
         for name, (text, status, diagnostic) in samples.items():
             path = Path(temp) / f"{name}.nl"
             path.write_text(text, encoding="utf-8")

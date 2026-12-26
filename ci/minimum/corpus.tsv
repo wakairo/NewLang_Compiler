@@ -26,7 +26,7 @@ tests/fixtures/live_tail_handoff.nl	0	-
 tests/fixtures/live_tail_packet_fork.nl	0	-
 tests/fixtures/live_tail_packet_retained.nl	0	-
 tests/fixtures/live_tail_return.nl	0	-
-tests/fixtures/local_ended_pointer.nl	4	V1-BACKEND-UNSUPPORTED
+tests/fixtures/local_ended_pointer.nl	0	-
 tests/fixtures/nested_allocation_join.nl	0	-
 tests/fixtures/node_initial_none.nl	0	-
 tests/fixtures/node_initial_some.nl	0	-
@@ -1965,12 +1965,12 @@ tests/p2316/named-write-usize.nl	0	-
 tests/p2316/other-zero.nl	3	USIZE-DIVISION-ZERO
 tests/p2316/pointer-helper-u8.nl	0	-
 tests/p2316/pointer-inline-u8.nl	0	-
-tests/p2316/pointer-lifetime/block-ended-usize.nl	4	V1-BACKEND-UNSUPPORTED
-tests/p2316/pointer-lifetime/block-ended.nl	4	V1-BACKEND-UNSUPPORTED
+tests/p2316/pointer-lifetime/block-ended-usize.nl	0	-
+tests/p2316/pointer-lifetime/block-ended.nl	0	-
 tests/p2316/pointer-lifetime/block-live-usize.nl	0	-
 tests/p2316/pointer-lifetime/block-live.nl	0	-
-tests/p2316/pointer-lifetime/loan-ended-usize.nl	4	V1-BACKEND-UNSUPPORTED
-tests/p2316/pointer-lifetime/loan-ended.nl	4	V1-BACKEND-UNSUPPORTED
+tests/p2316/pointer-lifetime/loan-ended-usize.nl	0	-
+tests/p2316/pointer-lifetime/loan-ended.nl	0	-
 tests/p2316/shadowed-helper.nl	3	P3-NOT-CALLABLE
 tests/p2316/stale-pointer.nl	3	P3-STALE-POINTER
 tests/p2316/updated-zero.nl	3	USIZE-DIVISION-ZERO
