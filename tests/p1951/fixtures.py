@@ -135,23 +135,23 @@ def negatives():
     scalar_call = "    let returned = report_byte(chosen);"
     choice = "    let chosen = "
     with_other = "    let unrelated = u8(61);\n" + choice
-    backend = (0, 4, "V1-BACKEND-UNSUPPORTED")
+    taken = None  # by the ordinary emitter
     cases = {
-        "unit-copy-before-call": (unit.replace(unit_call + "\n" + original, original + "\n" + unit_call), backend),
-        "unit-unrelated-equal-actual": (unit.replace(choice, with_other).replace(unit_call, "    lodge_byte(unrelated);"), backend),
-        "scalar-unrelated-equal-actual": (scalar.replace(choice, with_other).replace("report_byte(chosen)", "report_byte(unrelated)"), backend),
-        "scalar-original-copy-before": (scalar.replace(original+"\n","").replace(scalar_call,original+"\n"+scalar_call), backend),
-        "scalar-copy-result-from-original": (scalar.replace(ret, "    let returned_copy = chosen;"), backend),
-        "scalar-copy-original-from-result": (scalar.replace(original, "    let original_copy = returned;"), backend),
-        "scalar-unrelated-after": (scalar.replace(original,original+"\n    let unrelated = left_byte;"), backend),
-        "scalar-literal-result": (scalar.replace("    kept\n}", "    let answer = u8(73);\n    answer\n}"), backend),
-        "scalar-explicit-return": (scalar.replace("    kept\n}", "    return kept;\n}"), backend),
-        "scalar-discard": (scalar.replace(scalar_call+"\n"+ret, "    report_byte(chosen);"), backend),
-        "two-unit-suffixes": (unit.replace(unit_call,unit_call+"\n"+unit_call), backend),
-        "two-scalar-suffixes": (scalar.replace(scalar_call,scalar_call+"\n    let another = report_byte(chosen);"), backend),
-        "mixed-suffixes": (UNIT+"\n"+scalar.replace(scalar_call,unit_call+"\n"+scalar_call), backend),
-        "arm-call": (scalar.replace("{ u8(61) } else", "{ report_byte(left_byte) } else"), backend),
-        "unused-third-producer": (unit.replace(choice,"    let unused = usize(left_byte);\n"+choice), backend),
+        "unit-copy-before-call": (unit.replace(unit_call + "\n" + original, original + "\n" + unit_call), taken),
+        "unit-unrelated-equal-actual": (unit.replace(choice, with_other).replace(unit_call, "    lodge_byte(unrelated);"), taken),
+        "scalar-unrelated-equal-actual": (scalar.replace(choice, with_other).replace("report_byte(chosen)", "report_byte(unrelated)"), taken),
+        "scalar-original-copy-before": (scalar.replace(original+"\n","").replace(scalar_call,original+"\n"+scalar_call), taken),
+        "scalar-copy-result-from-original": (scalar.replace(ret, "    let returned_copy = chosen;"), taken),
+        "scalar-copy-original-from-result": (scalar.replace(original, "    let original_copy = returned;"), taken),
+        "scalar-unrelated-after": (scalar.replace(original,original+"\n    let unrelated = left_byte;"), taken),
+        "scalar-literal-result": (scalar.replace("    kept\n}", "    let answer = u8(73);\n    answer\n}"), taken),
+        "scalar-explicit-return": (scalar.replace("    kept\n}", "    return kept;\n}"), taken),
+        "scalar-discard": (scalar.replace(scalar_call+"\n"+ret, "    report_byte(chosen);"), taken),
+        "two-unit-suffixes": (unit.replace(unit_call,unit_call+"\n"+unit_call), taken),
+        "two-scalar-suffixes": (scalar.replace(scalar_call,scalar_call+"\n    let another = report_byte(chosen);"), taken),
+        "mixed-suffixes": (UNIT+"\n"+scalar.replace(scalar_call,unit_call+"\n"+scalar_call), taken),
+        "arm-call": (scalar.replace("{ u8(61) } else", "{ report_byte(left_byte) } else"), taken),
+        "unused-third-producer": (unit.replace(choice,"    let unused = usize(left_byte);\n"+choice), taken),
         "wrong-nominal-actual": (scalar.replace("report_byte(chosen)","report_byte(left_wide)"), (3,3,"P3-TYPE-MISMATCH")),
         "wrong-arm-type": (unit.replace("else { u8(197) }","else { usize(197) }"), (3,3,"P13-IF-RESULT")),
     }

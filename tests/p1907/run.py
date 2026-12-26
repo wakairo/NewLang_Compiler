@@ -7,6 +7,8 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
+
 
 HERE = Path(__file__).resolve().parent
 support = runpy.run_path(str(HERE.parent / "p1875" / "run.py"))
@@ -173,7 +175,10 @@ def suite(root, compiler, cc):
     for name in ("wrong-nominal", "local-wrong-nominal"):
         refusal(root / name, compiler, name, 3, 3, b"[USIZE-EQUALITY-TYPE]")
     for name in ("inline-operand", "inline-actual"):
-        refusal(root / name, compiler, name, 0, 4, b"[V1-BACKEND-UNSUPPORTED]")
+        (root / name).mkdir()
+        source = root / name / (name + ".nl")
+        source.write_bytes((HERE / "source" / (name + ".nl")).read_bytes())
+        ordinary(compiler, cc, "none", source)
     # The frozen caller-if source now reaches strict native in P1931.
     caller = root / "caller-if"
     caller.mkdir()

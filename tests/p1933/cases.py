@@ -129,11 +129,11 @@ def refusals():
                 "    let extra = sample_slots(load);\n    let octet = sample_slots(load);"),
         }
         for name, text in changes.items():
-            yield producer + "-" + name, text, (0, 4)
+            yield producer + "-" + name, text, None  # taken by the ordinary emitter
     _, source, _ = program("registered", "named", "==", True, False)
     yield "wrong-unit-actual-type", source.replace("retain_selected(selected);", "retain_selected(quantity);"), (3, 3)
     _, widened, oracle = program("local", "copied", "<", True, True)
     choice = f'    let same_bits = u8({oracle["value"]});\n'
     yield "widened-equal-unrelated-actual", widened.replace(
         "    retain_selected(argument);", choice + "    retain_selected(same_bits);"
-    ), (0, 4)
+    ), None  # taken by the ordinary emitter

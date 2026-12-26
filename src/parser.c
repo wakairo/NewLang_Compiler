@@ -19,6 +19,7 @@ struct NLParser {
     bool have_token;
     size_t depth;
     bool match_scrutinee;
+    bool assertion;     /* in the arguments of assert, which take no block */
     NLSyntaxTree *tree; /* Owned only while a fragment call is active. */
     NLParseStatus status;
     NLParseDiagnostic failure;
@@ -723,6 +724,14 @@ static NLSyntaxNode *loan(NLParser *parser)
 /* P5 uses a separate closed entry so P2's unsupported classifications remain
  * stable. Lists use the existing intrusive, tree-owned source-order link. */
 static NLSyntaxNode *source_expression(NLParser *parser);
+static NLSyntaxNode *source_primary(NLParser *parser);
+
+/* The block that an arm, a loop or a function ends with. An operator after it
+ * takes the whole construct, not the block. */
+static NLSyntaxNode *source_lexical_block(NLParser *parser)
+{
+    return source_primary(parser);
+}
 static NLSyntaxNode *source_binding(NLParser *parser);
 
 static void link_node(NLSyntaxNode **head, NLSyntaxNode **tail,
@@ -871,7 +880,7 @@ static NLSyntaxNode *source_loop(NLParser *parser)
              "P14-LOOP-BLOCK", "loop requires lexical block");
         goto failed;
     }
-    result->view.data.loop.body = source_expression(parser);
+    result->view.data.loop.body = source_lexical_block(parser);
     if (result->view.data.loop.body == NULL)
         goto failed;
     result->view.span.end_byte =
@@ -1104,7 +1113,7 @@ static NLSyntaxNode *source_match(NLParser *parser)
                  "P6-ARM-BLOCK", "match arm requires lexical block");
             return NULL;
         }
-        NLSyntaxNode *body = source_expression(parser);
+        NLSyntaxNode *body = source_lexical_block(parser);
         if (body == NULL)
             return NULL;
         pattern->view.data.arm.body = body;
@@ -1143,7 +1152,7 @@ static NLSyntaxNode *source_if(NLParser *parser)
         return NULL;
     }
     parser->match_scrutinee = false;
-    NLSyntaxNode *then_block = source_expression(parser);
+    NLSyntaxNode *then_block = source_lexical_block(parser);
     parser->match_scrutinee = previous;
     if (then_block == NULL)
         return NULL;
@@ -1159,7 +1168,7 @@ static NLSyntaxNode *source_if(NLParser *parser)
         return NULL;
     }
     parser->match_scrutinee = false;
-    NLSyntaxNode *else_block = source_expression(parser);
+    NLSyntaxNode *else_block = source_lexical_block(parser);
     parser->match_scrutinee = previous;
     if (else_block == NULL)
         return NULL;
@@ -1370,7 +1379,11 @@ ordinary_name:
              expression_extension(parser) ? NL_PARSE_SYNTAX_UNSUPPORTED
                                           : NL_PARSE_SYNTAX_ERROR,
              parser->token.span, "P5-EXPECTED-EXPRESSION",
-             "expected name, call, registered aggregate or lexical block");
+             !punct(parser, '(')
+                 ? "expected name, call, registered aggregate or lexical block"
+             : parser->assertion
+                 ? "parentheses do not group; bind the inner result with let"
+                 : "parentheses do not group; write { a + b }");
         goto done;
     }
     const bool exact_array = !ordinary_unchecked && word(parser, "Array");
@@ -1393,6 +1406,7 @@ ordinary_name:
     const bool reloan = !ordinary_unchecked && word(parser, "ref_from_ptr");
     const bool ptr_loan = !ordinary_unchecked && word(parser, "loan_read_ptr");
     const bool write_loan = !ordinary_unchecked && word(parser, "loan_write");
+    const bool asserts = !ordinary_unchecked && word(parser, "assert");
     const NLSourceSpan name =
         ordinary_unchecked ? unchecked_name : parser->token.span;
     if (!ordinary_unchecked)
@@ -1671,9 +1685,12 @@ ordinary_name:
         if (!punct(parser, ')')) {
             for (;;) {
                 const bool previous = parser->match_scrutinee;
+                const bool assertion = parser->assertion;
                 parser->match_scrutinee = false;
+                parser->assertion |= asserts;
                 NLSyntaxNode *arg = source_expression(parser);
                 parser->match_scrutinee = previous;
+                parser->assertion = assertion;
                 if (arg == NULL)
                     goto done;
                 link_node(&head, &tail, arg);
@@ -1772,7 +1789,12 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
              : less           ? "USIZE-LESS-THAN-SOURCE-PRECISION"
              : inequality     ? "ADDR-INEQUALITY-SOURCE-PRECISION"
                               : "USIZE-EQUALITY-SOURCE-PRECISION",
-             "only one infix operator is selected at this expression level");
+             parser->assertion
+                 ? "only one infix operator is selected at this expression "
+                   "level; bind the inner result with let"
+                 : "only one infix operator is selected at this expression "
+                   "level; write { a + b } + c, or bind the inner result with "
+                   "let");
         return NULL;
     }
     NLSyntaxNode *result = node(
@@ -2216,7 +2238,7 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
                  "fn requires lexical block body");
         return NULL;
     }
-    name->view.data.function.body = source_expression(parser);
+    name->view.data.function.body = source_lexical_block(parser);
     if (name->view.data.function.body == NULL)
         return NULL;
     name->view.span = (NLSourceSpan){

@@ -253,14 +253,22 @@ def lines(compiler, work):
     refused(run(compiler, "--check", source), source, "P4-SLOT-SIZE", 7)
 
 
-def called(compiler, _):
+def called(compiler, work):
     """What only one call breaks names the line, and then each call in turn."""
-    source = HERE.parent / "p1364" / "N-extra-main.nl"
+    source = work / "called.nl"
+    source.write_text("""sum Signal { Idle, Reading(u8) }
+fn revise(output: ref<write,Signal>, value: Signal) -> Signal { replace(output, value) }
+fn relay(output: ref<write,Signal>) -> Signal {
+    revise(output, Signal::Idle) }
+""" + unit("""let input = Signal::Reading(u8(23));
+loan_write(input) { |w|
+match w { Idle => { unit },
+Reading(held) => { let previous = relay(w); read(held); unit }, } };"""))
     result = run(compiler, "--check", source)
-    refused(result, source, "P14-LOOP-PRECISION", 4)
+    refused(result, source, "P6-OCCURRENCE-CONFLICT", 2)
     notes = result.stderr.splitlines()[1:]
     assert all(note.endswith(": note: while checking this call") for note in notes), result
-    assert [int(note.split(":")[1]) for note in notes] == [27, 44], result
+    assert [int(note.split(":")[1]) for note in notes] == [4, 8], result
 
 
 def main(compiler, host, sanitizer):
