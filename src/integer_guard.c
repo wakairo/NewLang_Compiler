@@ -2349,7 +2349,9 @@ struct NLIntegerLinear {
     NLLinearMemory *memory;
     bool asked;
     bool versions, failed;
-    bool incomplete; /* a limit kept some fact out */
+    /* Facts that a limit left open. They stay out of every proof. */
+    const NLLinearFact *doubts;
+    bool incomplete; /* a limit kept out a fact that has no form here */
     bool undecided;  /* the inquiry failed only because of a limit */
 };
 
@@ -2395,24 +2397,6 @@ static bool linear_limited(NLIntegerLinear *l, const NLLinearFact *facts,
                NL_LINEAR_YES;
 }
 
-/* A fact that follows from the others. Without an answer it stays out. */
-static bool linear_follows(NLIntegerLinear *l, const NLLinearFact *facts,
-                           const NLLinearForm *form)
-{
-    const NLLinearAnswer answer = linear_proves(l, facts, form);
-    l->incomplete |= linear_limited(l, facts, answer);
-    return answer == NL_LINEAR_YES;
-}
-
-/* A fact that a limit kept out could have been the contradiction. */
-static NLLinearAnswer linear_contradicts(NLIntegerLinear *l,
-                                         const NLLinearFact *facts)
-{
-    const NLLinearAnswer answer =
-        nl_linear_contradicts(facts, linear_maximum, l->atoms, l->memory);
-    return answer == NL_LINEAR_NO && l->incomplete ? NL_LINEAR_LIMIT : answer;
-}
-
 static const NLLinearFact *linear_fact(NLIntegerLinear *l, NLLinearForm form,
                                        bool unequal, const NLLinearFact *next)
 {
@@ -2432,6 +2416,46 @@ linear_meet(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
     for (; a; a = a->next)
         b = linear_fact(l, a->form, a->unequal, b);
     return b;
+}
+
+/* Whether the form follows from the others, so that this fact holds. Without
+ * an answer it stays out. */
+static bool linear_follows(NLIntegerLinear *l, const NLLinearFact *facts,
+                           const NLLinearForm *form, const NLLinearFact *fact)
+{
+    NLLinearAnswer answer = linear_proves(l, facts, form);
+    if (answer == NL_LINEAR_NO && l->doubts)
+        answer = linear_proves(l, linear_meet(l, l->doubts, facts), form) ==
+                         NL_LINEAR_NO
+                     ? NL_LINEAR_NO
+                     : NL_LINEAR_LIMIT;
+    if (!linear_limited(l, facts, answer))
+        return answer == NL_LINEAR_YES;
+    if (fact->unequal) {
+        l->incomplete = true;
+        return false;
+    }
+    for (const NLLinearFact *f = l->doubts; f; f = f->next)
+        if (nl_linear_same(&f->form, &fact->form))
+            return false;
+    l->doubts = linear_fact(l, fact->form, false, l->doubts);
+    return false;
+}
+
+/* A fact that a limit kept out could have been the contradiction. There is none
+ * if even all of these facts together do not contradict the others. */
+static NLLinearAnswer linear_contradicts(NLIntegerLinear *l,
+                                         const NLLinearFact *facts)
+{
+    NLLinearAnswer answer =
+        nl_linear_contradicts(facts, linear_maximum, l->atoms, l->memory);
+    if (answer == NL_LINEAR_NO && l->doubts)
+        answer = nl_linear_contradicts(linear_meet(l, l->doubts, facts),
+                                       linear_maximum, l->atoms, l->memory);
+    else if (answer == NL_LINEAR_YES)
+        return answer;
+    return answer == NL_LINEAR_NO && !l->incomplete ? NL_LINEAR_NO
+                                                    : NL_LINEAR_LIMIT;
 }
 
 /* a <= b, with a distance that can be part of the comparison. */
@@ -2458,14 +2482,14 @@ static bool linear_entails(NLIntegerLinear *l, const NLLinearFact *facts,
                            const NLLinearFact *wanted)
 {
     if (!wanted->unequal)
-        return linear_follows(l, facts, &wanted->form);
+        return linear_follows(l, facts, &wanted->form, wanted);
     for (const NLLinearFact *f = facts; f; f = f->next)
         if (f->unequal && nl_linear_same(&f->form, &wanted->form))
             return true;
     for (int sign = -1; sign <= 1; sign += 2) {
         NLLinearForm strict = {.constant = 1};
         if (linear_add(l, &strict, &wanted->form, sign) &&
-            linear_follows(l, facts, &strict))
+            linear_follows(l, facts, &strict, wanted))
             return true;
     }
     return false;
@@ -2489,7 +2513,8 @@ linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
                 both = linear_fact(l, f->form, f->unequal, both);
     bool proves[2];
     for (size_t i = 0; i < 2; ++i)
-        proves[i] = linear_follows(l, known[i], &l->goal);
+        proves[i] = linear_follows(l, known[i], &l->goal,
+                                   &(NLLinearFact){.form = l->goal});
     if (proves[0] && proves[1])
         return linear_fact(l, l->goal, false, both);
     if (proves[0] || proves[1])
@@ -2992,10 +3017,12 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *l,
         for (int sign = -1; f->unequal && sign <= 1; sign += 2) {
             const NLLinearForm one = {.constant = 1};
             NLLinearForm form = {0};
+            NLLinearFact strict = {0};
             if (linear_add(l, &form, &f->form, sign) &&
-                linear_follows(l, facts, &form) &&
-                linear_add(l, &form, &one, 1))
-                result = linear_fact(l, form, false, result);
+                linear_add(l, &strict.form, &form, 1) &&
+                linear_add(l, &strict.form, &one, 1) &&
+                linear_follows(l, facts, &form, &strict))
+                result = linear_fact(l, strict.form, false, result);
         }
     return result;
 }
@@ -3157,7 +3184,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     if (l->failed)
         return false;
     proves = linear_proves(l, carried, &goal);
-    l->undecided = l->incomplete || linear_limited(l, carried, proves);
+    l->undecided =
+        l->incomplete || l->doubts || linear_limited(l, carried, proves);
     if (proves != NL_LINEAR_YES)
         return false;
     if (linear_contradicts(l, carried) != NL_LINEAR_NO) {

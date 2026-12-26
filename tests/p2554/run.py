@@ -89,5 +89,27 @@ for others in range(0, len(ORDERS) + 1, 6):
     names = ", ".join(f"{name}: usize" for name in ["i", *OTHERS])
     expect(f"right, {others} others",
            f"fn f(s: span<read,u8>, {names}) -> unit {{ {body} }}\nfn main() -> unit {{ unit }}\n", "accepted")
+
+# The search does not find out how some divided numbers compare with another arm. That says nothing against the
+# facts that are known, so a proof from these is enough.
+def index(known, lines, last, *results):
+    expect(f"{lines}, {known} < len(s)",
+           f"fn f(s: span<read,u8>, n: usize, c: bool) -> usize {{ if (usize({known}) < len(s)) {{ unit }} else "
+           f"{{ return usize(0); }}; {lines} let e = read(element(s, {last})); {last} }}\n"
+           "fn main() -> unit { unit }\n", *(results or ["accepted"]))
+
+
+HALF = "let w = if (c) { usize(0) } else { usize(1) / usize(2) };"
+REST = "let v = n % usize(4);"
+index(0, HALF, "w")
+index(0, "let w = if (c) { usize(1) / usize(2) } else { usize(0) };", "w")
+for first, second in ((4, 2), (2, 4), (2, 2), (4, 4)):
+    index(1, f"{REST} let w = if (c) {{ v / usize({first}) }} else {{ v / usize({second}) }};", "w")
+index(3, f"{REST} let w = if (c) {{ v }} else {{ v / usize(2) }};", "w")
+# One less is not enough.
+index(0, f"{REST} let w = if (c) {{ v / usize(4) }} else {{ v / usize(2) }};", "w", "SPAN-ELEMENT-BOUNDS",
+      "PROOF-SEARCH-LIMIT")
+index(2, f"{REST} let w = if (c) {{ v }} else {{ v / usize(2) }};", "w", "SPAN-ELEMENT-BOUNDS",
+      "PROOF-SEARCH-LIMIT")
 print("FAIL" if failed else "PASS")
 sys.exit(failed != 0)
