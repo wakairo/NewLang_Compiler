@@ -129,6 +129,10 @@ int main(int argc, char **argv)
     int p[2];
     assert(pipe(p) == 0 && write(p[1], "A", 1) == 1);
     assert(first_byte(p[0]) == 'A' && first_byte(-1) == -1);
+    assert(write(p[1], "\1\2\3\4", 4) == 4);
+    assert(receive_twice(p[0], -1) == 3 && receive_twice(-1, p[0]) == 7);
+    assert(receive_twice(-1, -1) == 1001);
+    assert(refill(0) == 18 && refill(6) == 7 && refill(-1) == -2);
     close(p[0]);
     close(p[1]);
     assert(sum_of(2, 3) == 5);

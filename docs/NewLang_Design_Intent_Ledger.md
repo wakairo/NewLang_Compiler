@@ -755,3 +755,14 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **番地を覚えない、寿命を終えない：** C の型でも緩めない。緩めると、後で C の持ち主を足した時に、覚えた先が解放される。
 - **C の側の綴り：** C では名前を選べないので、`read` のような名前が組込みを隠さないように、別に書けるようにする。
 - **DEFER：** C に初めて埋めさせる範囲（[案](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8082194531)）、C が返す借り物、C の持ち主、`NULL` のありうる C の型、`cstr`、呼び返し、`struct` の欄。
+
+<a id="di-058"></a>
+
+### DI-058 — 失敗した後の持ち主を、直和で運ぶ（Issue #2533）
+
+- **決定：** C 依頼、2026-12-26（第14回）。関数が失敗した後に、だれが持ち主で、だれが片付けるかを、型だけで読めるようにする。 [依頼](https://github.com/wakairo/NewLang_Compiler/issues/2533)
+- **KEEP：** 直和に特別な所有権の規則を置かない（§26.2）。Copy と Discardable は型だけで決まる（§26.4）。合流のための特別な状態を作らない（§26.25）。黙った解放は無い。
+- **INTENTIONALLY REPLACE：** DI-050 の「`Option<HeapArray>` 以外の直和（`HeapArray` を持つ積の `Option` を含む）は Deferred」を、値として流す位置についてだけ開く。
+- **新しい条件を足さない：** 「現在の variant の責務を、そのまま運ぶ」の一文と、既存の消費、合流、退出の規則だけで決める。持ち主の種類は、§26.26a の「持ち主の値」の一か所で数える。後で種類を足す時は、そこに加える。
+- **`Allocation` などの権限：** §26.1 が前から payload に挙げている。元の領域との対応を腕ごとに保つ別の検査（§§18.1d–e）が要るので、この決定では広げない。
+- **DEFER：** 貸出しと borrowed match、参照越しの置換、field、loop parameter、固定 Array の要素、generic、直和の入れ子、`Result`。

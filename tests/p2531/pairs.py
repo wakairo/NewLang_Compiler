@@ -64,6 +64,20 @@ FLAG = f("let x = flag(m); unit")
 G = d("unchecked extern(c) fn g() -> unit;")
 SPAN = "SPAN-ELEMENT-BOUNDS"
 
+OWNER = """struct Unsent { data: HeapArray<u8>, code: i32 }
+sum Sent { Done(u32), Refused(Unsent), }
+"""
+
+
+def owner(text):
+    """Text is what follows when C has the elements of an owner that a sum carried."""
+    return (f"{DECLARED}{OWNER}fn f(s: Sent) -> Sent {{ match s {{ Done(n) => {{ Sent::Done(n) }}, "
+            f"Refused(u) => {{ let Unsent {{ data, code }} = u; {text} }}, }} }}\n")
+
+
+LEND = "loan_write(data) { |r| wspan(array_span(r)); };"
+BACK = "Sent::Refused(Unsent { data: data, code: code })"
+
 # The name, the accepted program, the refused one, and the code of the refusal.
 PAIRS = [
     # What a source can do with a type of C.
@@ -205,6 +219,18 @@ PAIRS = [
      m(f"if (yes(u8(1))) {{ fill(r); unit }} else {{ unit }}; {use(0)}"), SPAN),
     ("the length stays", m("wspan(s); let n = len(s); let v = read(element(s, n - usize(1)));"),
      m("wspan(s); let n = len(s); let v = read(element(s, n));"), SPAN),
+    # An owner that a sum carries (section 26.26a), lent to C.
+    ("released during the loan", owner(f"{LEND} release_heap(data); Sent::Done(u32(1))"),
+     owner("loan_write(data) { |r| wspan(array_span(r)); release_heap(data); }; Sent::Done(u32(1))"), None),
+    ("carried during the loan", owner(f"{LEND} {BACK}"),
+     owner(f"loan_write(data) {{ |r| let t = {BACK}; wspan(array_span(r)); t }}"), None),
+    ("not released", owner(f"{LEND} release_heap(data); Sent::Done(u32(1))"),
+     owner(f"{LEND} Sent::Done(u32(1))"), None),
+    ("used after it is carried", owner(f"{LEND} {BACK}"), owner(f"let t = {BACK}; {LEND} t"), None),
+    ("released and carried", owner(f"{LEND} {BACK}"), owner(f"{LEND} release_heap(data); {BACK}"), None),
+    ("the owner to C", owner(f"{LEND} {BACK}"), owner(f"wspan(data); {BACK}"), "P3-TYPE-MISMATCH"),
+    ("the sum to C", d(OWNER + "unchecked extern(c) fn g(a: Option<span<read,u8>>) -> unit;"),
+     d(OWNER + "unchecked extern(c) fn g(a: Sent) -> unit;"), "EXTERN-PARAMETER"),
     # An overlap that every run has.
     ("spans", m(f"mv({part(0, 2)}, {part(2, 2)});"), m(f"mv({part(0, 2)}, {part(1, 2)});"), OVERLAP),
     ("read spans", m(f"rr({part(0, 2)}, {part(1, 2)});"), m(f"mv({part(0, 2)}, {part(1, 2)});"), OVERLAP),
@@ -236,6 +262,8 @@ def main(compiler):
         source = Path(temporary) / "pair.nl"
         for name, accepted, refused, code in PAIRS:
             good, bad = check(compiler, source, accepted), check(compiler, source, refused)
+            if "-v" in sys.argv:
+                print(name, bad[1], end="")
             if good != (0, "") or bad[0] != 3 or f"[{code or ''}" not in bad[1] or "INTERNAL" in bad[1]:
                 wrong.append((name, good, bad))
     for line in wrong:

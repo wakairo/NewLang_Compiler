@@ -59,3 +59,59 @@ export(c) fn first_byte(from: i32) -> i32 {
     loan_read(v) { |r| i32(read(element(array_span(r), usize(0)))) }
 }
 export(c) fn sum_of(a: i32, b: i32) -> i32 { plus(a, b) }
+
+// An owner that a sum carries is lent to C, and a sum carries it back (section 26.26a).
+struct Unsent { data: HeapArray<u8>, code: i64 }
+sum Sent { Done(u32), Refused(Unsent), }
+fn receive(old: Unsent, from: i32) -> Sent {
+    let Unsent { data, code } = old;
+    let n = loan_write(data) { |r| c_read(from, array_span(r)) };
+    if (n <= i64(0)) {
+        let next = if (code < i64(9000)) { code + i64(1) } else { code };
+        return Sent::Refused(Unsent { data: data, code: next });
+    } else { unit };
+    let s = loan_read(data) { |r| sum(array_span(r)) };
+    release_heap(data);
+    Sent::Done(s)
+}
+// A sum comes in and goes out with the same owner, which C has written.
+fn fill(s: Sent) -> Sent {
+    match s {
+        Done(n) => { Sent::Done(n) },
+        Refused(u) => {
+            let Unsent { data, code } = u;
+            let nine = Array<u8,2>{u8(9), u8(9)};
+            loan_write(data) { |r| loan_read(nine) { |q| move(array_span(r), array_span(q)); }; };
+            if (code == i64(7)) { release_heap(data); return Sent::Done(u32(7)); } else { unit };
+            Sent::Refused(Unsent { data: data, code: code })
+        },
+    }
+}
+export(c) fn receive_twice(first: i32, second: i32) -> i64 {
+    match try_heap_array<u8>(usize(2)) { None => { i64(-1) }, Some(h) => {
+        match receive(Unsent { data: h, code: i64(0) }, first) {
+            Done(n) => { i64(n) },
+            Refused(u) => {
+                let Unsent { data, code } = u;
+                match receive(Unsent { data: data, code: i64(1000) }, second) {
+                    Done(n) => { i64(n) },
+                    Refused(v) => { let Unsent { data: d, code: c } = v; release_heap(d); c },
+                }
+            },
+        }
+    }, }
+}
+export(c) fn refill(code: i64) -> i64 {
+    match try_heap_array<u8>(usize(3)) { None => { i64(-1) }, Some(h) => {
+        if (code < i64(0)) { release_heap(h); return i64(-2); } else { unit };
+        match fill(fill(receive(Unsent { data: h, code: code }, i32(-1)))) {
+            Done(n) => { i64(n) },
+            Refused(u) => {
+                let Unsent { data, code: c } = u;
+                let s = loan_read(data) { |r| sum(array_span(r)) };
+                release_heap(data);
+                i64(s)
+            },
+        }
+    }, }
+}
