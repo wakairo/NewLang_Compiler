@@ -19,6 +19,7 @@ SUBSPAN = "SPAN-SUBSPAN-BOUNDS"
 ARITHMETIC = "INTEGER-ARITHMETIC-PRECISION"
 DIFFERENCE = "USIZE-SUBTRACTION-PRECISION"
 SUM = "USIZE-ADDITION-PRECISION"
+LIMIT = "PROOF-SEARCH-LIMIT"
 RANGE = "INTEGER-ARITHMETIC-RANGE"
 SHIFT = "INTEGER-SHIFT-PRECISION"
 QUIET = {(0, False): ""}
@@ -405,11 +406,11 @@ def crossed(width, layers):
 # the program, and a bound that is wrong stays refused on both sides.
 LIMITS = (
     ("combined-facts", (ordered(7), ordered(8)), (ordered(9), ordered(20)),
-     ("<= usize(8)", "<= usize(9)"), DIFFERENCE),
+     ("<= usize(8)", "<= usize(9)"), LIMIT),
     ("terms", (filled(7), filled(8)), (filled(9), filled(12)),
-     ("let r0 = usize(8)", "let r0 = usize(9)"), SUM),
+     ("let r0 = usize(8)", "let r0 = usize(9)"), LIMIT),
     ("combinations", (crossed(5, 4), crossed(5, 5)), (crossed(5, 6), crossed(6, 6)),
-     ("<= usize(8)", "<= usize(9)"), DIFFERENCE),
+     ("<= usize(8)", "<= usize(9)"), LIMIT),
     ("extent", tuple(f"fn f(a: ref<read,Array<u8,{n}>>) -> usize {{ usize(0) }}\n"
                      for n in (4000, 4093)),
      tuple(f"fn f(a: ref<read,Array<u8,{n}>>) -> usize {{ usize(0) }}\n"
