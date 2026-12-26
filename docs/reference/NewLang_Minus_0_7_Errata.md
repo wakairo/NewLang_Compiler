@@ -1,0 +1,46 @@
+# Pank Minus 0.7 の errata と、その後の追加
+
+適合を測る時の分母は、版の本文と、下の「errata」だけとする。「追加」は別の列で測る。
+
+- **版：** tag `spec-minus-0.7`（commit `06551992b3b22aa69e22d0e0a208da1550b597a3`）の [本文](https://github.com/wakairo/NewLang_Compiler/blob/spec-minus-0.7/docs/reference/NewLang_v0_spec.md)
+- **照合した main：** `3ec29202994b3732206a35dd55a0ecbad39bdb26`
+- **errata に入れる物：** 版の文の誤り、矛盾、書き漏れ。新しい機能は入れない。版の文からは決まらなかったことや、版の文を狭めたことは、そう書く。
+
+## errata
+
+| 番号 | 節 | 版の文の問題 | 直した文 | 受理への影響 |
+| --- | --- | --- | --- | --- |
+| E1 | §§16.1、27.1 | 同じ scope にある名前をもう一度束縛できるかを、§27.1a（2つの結果の受取り）にしか書いていない。普通の `let` と全体分解の文は黙っている | 束縛名は、その字句 scope でまだ導入されていない名前とする。消費済みの束縛の名前も、もう使えない。内側の scope では、外側と同じ名前を導入してよい | **版は書いていなかった。後で拒否と決めた。** 実装が先に拒否していた。§16.1 には本文に反映済み（`7644e67a`） |
+| E2 | §§5.2、7.4 | `a + b + c` を書けるかを直接書いた文が無い。§7.4 が「一般のグループ化括弧、比較の連鎖、算術との一般的な優先順位は選ばない」と書くだけである | 算術、shift、比較の二項演算は、一つの式に一つだけ書ける。項の中でさらに計算する時は、`let` で受けるか、字句 block `{ … }` を項に置く。`&&` と `\|\|` の列は §7.4 に従う | 変わらない |
+| E3 | §5.6 | 「この節で定義する型の組」と書きながら、固定幅の整数どうしの組を挙げていない。`usize` と `mN` の変換は認めるが、保つべき `mN` の値を決めていない | 値変換の組は、`iN`、`uN`、`usize` のうち異なる二つの型、`usize` と `mN` の両方向、`byte` と `u8` の両方向とする。変換での `mN` の値は、0以上 2^N 未満の代表とする。同じ型どうし、固定幅の `iN`／`uN` と `mN`、`mN` どうし、`byte` と `u8` 以外、`bool` との変換は、この版では定義しない | `usize` と `mN` の変換は**版の中で、未実装**。`mN` の代表は、**版は書いていなかった。後で決めた。** ほかは変わらない。[裁定](https://github.com/wakairo/NewLang_Compiler/issues/2546#issuecomment-8091949941) |
+| E4 | §§18.1、18.1a、18.1c、34.6 | §18.1 の例と §18.1a は `ref` の仮引数を使うのに、§34.6 は「一般の ref formal」を Deferred とする。どこまでが「一般」かが無い | 普通の非 generic 関数は、数値型、`bool`、`byte`、完成した積への `ref` を仮引数にできる。具体的な直和への `ref` は §18.1c に従う。§34.6 の「一般の ref formal」は、このほかの `ref` を指す | **版の中。** §34.6 の「一般の」は、版の例が使う `ref` を除いた残りと読む。積への `ref` は、版の時の実装は断り、今は受理する |
+| E5 | §§5.1a、5.2、6.2 | `bool` どうし、`byte` どうしの `==` があるかを書いていない | `bool` と `byte` に比較の演算は定義しない。`byte` は `u8` へ変換して比べる | 変わらない |
+
+E1 の理由で断られる正しそうな例は、適合の失敗に数えず、別の列に数えて残す。今は独立の測定の原本4件である（[記録](https://github.com/wakairo/NewLang_Compiler/issues/2477#issuecomment-8033570825)）。
+
+E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の間」と、`mN` を数値型に含める §5.1 による。断られる正しい例は、適合の失敗に数える。[第13回の裁定](https://github.com/wakairo/NewLang_Compiler/issues/2523#issuecomment-8080462840)のうち、この変換を「定義していない」とした部分は、版の文を狭めた誤りなので取り消した。`u32` と `m32` のような固定幅との直接の変換は版に無く、追加の候補とする。
+
+## 追加
+
+| 番号 | 規則 | 節（波及した節） | 決定 |
+| --- | --- | --- | --- |
+| A1 | 全体分解で、受け取る名前を変える `field: name` | §16.1（§3.2a） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2489) |
+| A2 | `span` と `Option<span>` の仮引数 | §25.11（§§18.1、25.2b、25.9、26.2、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8048546212) |
+| A3 | 型を書いた `Option<span<read,T>>::Some(…)` の中身の弱化 | §25.8 | [C](https://github.com/wakairo/NewLang_Compiler/issues/2503#issuecomment-8056330309) |
+| A4 | 実行時の長さの配列 `HeapArray<T>` と、それを持つ積 | §3.2c（§§4.4、15、16.3.7、17.1、17.4、25.9、25.10、34、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8048683371) |
+| A5 | C から Pank を呼ぶ入口 `export(c)` | §31.1（§§18.1、25.11、28.1、29、31、34.6） | [C](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8066842965) |
+| A6 | 固定 Array への `ref` の、普通の関数の仮引数 | §31.1 の表の後の一文 | A5 と同じ |
+| A7 | 要素をまとめて写す `copy_elements` | §25.6a（§34.6） | [C](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8066860488) |
+| A8 | Pank から C を呼ぶ宣言 `extern(c)` と、中を見ない C の型 | §31.2（§§13.5c、18.1、29、31、31.1、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8080748100) |
+| A9 | 持ち主を運ぶ直和と `Option` | §26.26a（§§3.2c、16.3.7、18.1e、26.1、26.2、34.6） | [C](https://github.com/wakairo/NewLang_Compiler/issues/2533#issuecomment-8087225587) |
+
+A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。
+
+### 追加の中の直し（本文に未反映）
+
+- **A8、§31.2 の重なり：** [決まった文](https://github.com/wakairo/NewLang_Compiler/issues/2535#issuecomment-8088585167) に替える。
+- **A6：** §§25.2b と 34.6 は、まだ「一般の ref parameter は Deferred」とだけ書く。E4 を入れる時に、固定 Array への `ref` を除く。
+
+## 言い換えだけの変更
+
+無い。上のほかに本文で変わったのは、追加した節への参照だけである。
