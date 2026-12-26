@@ -70,7 +70,8 @@ typedef enum {
     NL_SYNTAX_FIXED_ARRAY_TYPE,
     NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR,
     NL_SYNTAX_BOOL_LITERAL, /* §6.2, exact spelling in span */
-    NL_SYNTAX_SHIFT         /* §5.5 flat >>; data.equality atoms */
+    NL_SYNTAX_SHIFT,        /* §5.5 flat >>; data.equality atoms */
+    NL_SYNTAX_FOREIGN_CALL  /* call union; no source spells this body */
 } NLSyntaxKind;
 
 /* Requested source spelling only: not checked access permission/authority. */
@@ -93,6 +94,7 @@ typedef struct {
                 *fields; /* PARAMETER nodes; labels, not bindings */
             size_t count;
             const NLSyntaxNode *formals; /* scoped type names */
+            bool foreign; /* section 31.2: C defines it, with no fields */
         } avs_struct;
         struct {
             NLSourceSpan name;
@@ -109,6 +111,7 @@ typedef struct {
             const NLSyntaxNode *parameters, *result, *body;
             size_t count;
             bool exported; /* section 31.1: C can call it */
+            bool foreign;  /* section 31.2: C defines it, with no body */
         } function;
         struct {
             NLSourceSpan name;

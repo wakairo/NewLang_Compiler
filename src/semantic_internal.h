@@ -88,6 +88,9 @@ typedef struct {
     bool incomplete, recursive_header, ordinary_result;
     /* An ordinary product that a link names before its members complete. */
     bool linked;
+    /* A type of C. Its one member only gives refs to it the form of refs to an
+     * ordinary product. No value of it exists (section 31.2). */
+    bool foreign;
     size_t ordinary_sum_depth; /* zero for types outside the value carrier */
     NLTypeId allocated_target, one_backing_target,
         live_tail_target; /* closed allocation/result registry */
@@ -120,6 +123,7 @@ typedef struct NLFunctionBody {
     NLSyntaxTree *syntax;
     char *parameter_names[NL_SEMANTIC_MAX_PARAMETERS];
     size_t count;
+    bool foreign; /* C defines the function (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
     NLCustodyDefinition custody_definition;
 } NLFunctionBody; /* immutable plan; only ownership count is mutable */
@@ -396,6 +400,9 @@ static inline NLReferenceFacts nl_sem_ref_fact(NLSemanticValueView v, size_t i)
 
 NLCheckStatus nl_body_create(const NLSyntaxTree *, const NLFunctionParameter *,
                              size_t, NLFunctionBody **);
+/* The body of a function that C defines: one call with its parameters. */
+NLCheckStatus nl_body_create_foreign(const NLFunctionParameter *, size_t,
+                                     NLFunctionBody **);
 NLCheckStatus nl_body_create_span(const NLSource *, NLSourceSpan,
                                   const NLFunctionParameter *, size_t,
                                   NLFunctionBody **);

@@ -3,6 +3,7 @@
 #include "syntax_internal.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -76,6 +77,37 @@ NLCheckStatus nl_body_create_span(const NLSource *source, NLSourceSpan span,
     return NL_CHECK_OK;
 failure:
     nl_body_release(body);
+    return status;
+}
+
+NLCheckStatus nl_body_create_foreign(const NLFunctionParameter *parameters,
+                                     size_t count, NLFunctionBody **out)
+{
+    char *text = NULL;
+    size_t length = 0;
+    FILE *const stream = open_memstream(&text, &length);
+    if (!stream)
+        return NL_CHECK_OUT_OF_MEMORY;
+    fputs("{c(", stream);
+    for (size_t i = 0; i < count; ++i)
+        fprintf(stream, "%s%s", i ? "," : "", parameters[i].name);
+    fputs(")}", stream);
+    const bool written = !ferror(stream);
+    const bool closed = fclose(stream) == 0;
+    NLSource *source = NULL;
+    NLCheckStatus status = NL_CHECK_OUT_OF_MEMORY;
+    if (written && closed && text &&
+        nl_source_create(text, length, "<extern-c>", &source) == NL_SOURCE_OK)
+        status = nl_body_create_span(source, (NLSourceSpan){0, length},
+                                     parameters, count, out);
+    if (status == NL_CHECK_OK) {
+        (*out)->foreign = true;
+        for (NLSyntaxNode *n = (*out)->syntax->nodes; n; n = n->owned_next)
+            if (n->view.kind == NL_SYNTAX_EXPR_CALL)
+                n->view.kind = NL_SYNTAX_FOREIGN_CALL;
+    }
+    nl_source_destroy(source);
+    free(text);
     return status;
 }
 

@@ -34,6 +34,8 @@ typedef struct {
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
+    bool calls_foreign;  /* section 31.2 */
+    const char *library; /* the leaf name of the C library, or NULL */
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -822,7 +824,8 @@ static bool copy_call_written(const NLCheckedFragment *f, NLSymbolId symbol)
     for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
         const NLCheckedNodeView *n = nl_checked_node_view(f, i);
         if (n->kind == NL_CHECKED_LOAN_HEADER && n->loan.implicit_local &&
-            !n->loan.from_ptr && n->loan.access == NL_ACCESS_WRITE &&
+            !n->loan.from_ptr &&
+            (n->loan.access == NL_ACCESS_WRITE || n->loan.forgotten) &&
             n->loan.source == symbol)
             return true;
     }
@@ -2843,6 +2846,44 @@ static bool copy_call_copy_elements(CopyCallPlan *plan, CopyCallFrame *frame,
     return same;
 }
 
+/* The arguments are the parameters of the function whose whole body this is,
+ * so its C definition uses them as they are. */
+static bool copy_call_foreign(CopyCallPlan *plan, const CopyCallFrame *frame,
+                              NLCheckedNodeId id)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLFunctionEntry *decl =
+        frame->function ? &c->functions[frame->function->id - 1] : NULL;
+    if (!plan->world_sealed || !decl || !decl->body || !decl->body->foreign ||
+        node->function != frame->function->id || node->type != decl->result ||
+        node->argument_count != decl->count)
+        return false;
+    NLCheckedNodeId arg = node->first_argument;
+    for (size_t i = 0; i < decl->count; ++i) {
+        const NLCheckedNodeView *actual = nl_checked_node_view(f, arg);
+        if (!actual || arg >= id || actual->kind != NL_CHECKED_IDENTIFIER ||
+            actual->symbol != frame->function->first_formal + i ||
+            actual->type != decl->parameters[i])
+            return false;
+        const NLSemanticTypeView type = c->types[actual->type - 1].view;
+        plan->uses_sum |= type.kind == NL_TYPE_SUM;
+        plan->uses_array |= type.kind != NL_TYPE_REF ? type.target != 0
+                            : nl_fixed_array_type(c, type.target);
+        plan->uses_product |= nl_ordinary_copy_product_type(c, type.target);
+        arg = actual->next_argument;
+    }
+    NLSemanticValueView result;
+    if (arg || (node->type == plan->unit
+                    ? node->result_count != 0
+                    : !copy_call_scalar_value(f, node, &result) ||
+                          result.scalar_known))
+        return false;
+    plan->uses_usize = plan->calls_foreign = true;
+    return true;
+}
+
 static bool copy_call_read(CopyCallPlan *plan, CopyCallFrame *frame,
                            const NLCheckedNodeView *node, size_t depth)
 {
@@ -3515,6 +3556,8 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
         return copy_call_span_operation(plan, frame, id, depth);
     case NL_CHECKED_COPY_ELEMENTS:
         return copy_call_copy_elements(plan, frame, id, depth);
+    case NL_CHECKED_FOREIGN_CALL:
+        return copy_call_foreign(plan, frame, id);
     case NL_CHECKED_TRY_HEAP_ARRAY:
     case NL_CHECKED_RELEASE_HEAP:
         return copy_call_heap(plan, frame, id, depth);
@@ -4909,6 +4952,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     return true;
 }
 
+#include "c17_foreign_internal.h"
+
 static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
                                     const CopyCallPlan *plan, bool definition)
 {
@@ -4937,6 +4982,8 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
         if (fprintf(stream, "    (void)nl_local_%zu;\n", fn->first_formal + i) <
             0)
             return false;
+    if (decl->body->foreign)
+        return copy_call_emit_foreign(stream, f->context, fn, decl, plan);
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
     if (!copy_call_emit_block(stream, f, root, 1, plan))
         return false;
@@ -5052,6 +5099,9 @@ static bool copy_call_emit_product_carrier(FILE *stream,
         return true;
     emitted[id - 1] = true;
     const NLTypeEntry *t = &c->types[id - 1];
+    if (t->foreign)
+        return fprintf(stream, "typedef struct nl_type_%zu nl_type_%zu;\n", id,
+                       id) >= 0;
     for (size_t i = 0; i < t->view.field_count; ++i)
         if (!copy_call_emit_product_carrier(stream, c, t->field_types[i],
                                             emitted))
@@ -5070,8 +5120,9 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     if (fputs(NL_C17_GCC_VERSION_GUARD
               "#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD,
               stream) < 0 ||
-        (runtime_assert && fputs("#include <stdio.h>\n", stream) < 0) ||
-        ((runtime_assert || plan->uses_division_trap || plan->uses_sum ||
+        ((runtime_assert || plan->calls_foreign) &&
+         fputs("#include <stdio.h>\n", stream) < 0) ||
+        ((runtime_assert || plan->calls_foreign || plan->uses_division_trap || plan->uses_sum ||
           plan->uses_grants || plan->uses_heap) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->copies_elements && fputs("#include <string.h>\n", stream) < 0) ||
@@ -5087,7 +5138,8 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                  sizeof(uint16_t), _Alignof(uint16_t)) < 0))
         return false;
     if ((plan->uses_product || plan->uses_array || plan->uses_grants ||
-         plan->uses_heap || (plan->uses_sum && !plan->uses_usize)) &&
+         plan->uses_heap || plan->calls_foreign ||
+         (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
         return false;
     /* OneBacking is private to the checked success arm. Handles, pointers and
@@ -5174,6 +5226,17 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
             if (nl_span_option_type(c, plan->sum_types[i]) &&
                 !copy_call_emit_sum_carrier(stream, c, plan->sum_types[i]))
                 return false;
+    }
+    if (plan->calls_foreign && !foreign_emit_checks(stream))
+        return false;
+    for (size_t i = 0; i < plan->count; ++i) {
+        const CopyCallFunction *const fn = &plan->functions[i];
+        if (copy_call_declaration(fn)->body->foreign &&
+            (!plan->library ||
+             !foreign_emit_wrapper(stream, fn->body->context,
+                                   copy_call_declaration(fn), plan->library) ||
+             fputs(";\n", stream) < 0))
+            return false;
     }
     for (size_t i = 0; i < plan->count; ++i)
         if (!copy_call_emit_function(stream, &plan->functions[i], plan, false))

@@ -93,6 +93,8 @@ typedef enum {
     NL_CHECKED_SUBSPAN,
     NL_CHECKED_SPAN_ELEMENT,
     NL_CHECKED_COPY_ELEMENTS, /* section 25.6a */
+    /* Section 31.2. The whole body of a function that C defines. */
+    NL_CHECKED_FOREIGN_CALL,
     /* Section 3.2c. The result of the trial is an Option of the array. */
     NL_CHECKED_TRY_HEAP_ARRAY,
     NL_CHECKED_RELEASE_HEAP,
@@ -137,6 +139,8 @@ typedef struct {
     bool prevent_conflicting_access;
     bool body_nonescape_proved; /* false for header-only P3 */
     bool implicit_local, from_ptr, normal_result_forwarded;
+    /* A read loan whose referent went to C and kept no fact (section 31.2). */
+    bool forgotten;
     NLSymbolId ref_symbol; /* resolved body-local binder, not source text */
 } NLCheckedLoanPlan;
 typedef struct {
