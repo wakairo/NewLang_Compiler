@@ -11431,6 +11431,14 @@ static bool end_common_originals(Check *check,
 /* Compare each normal edge with this world and collect the outer Copy places
  * that any of them changed. Returns the index of the first edge that does
  * not fit, or their count. */
+/* The function boundary joins results of these types together with what the
+ * Returns leave in the places of the caller. */
+static bool joined_return_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_member_type(c, type) ||
+           nl_ordinary_copy_sum_type(c, type);
+}
+
 static size_t normal_edge_frames(const Check *check,
                                  const NLSemanticContext *const *post,
                                  const NLCheckedResult *results, size_t count,
@@ -12168,7 +12176,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
          c->types[check->function_result - 1].view.owns_heap);
     const bool caller_copy_change =
         returning && check->in_function_body && !check->allocated_slice &&
-        nl_ordinary_copy_member_type(c, check->function_result) &&
+        joined_return_type(c, check->function_result) &&
         (return_updates_caller_field(check, evidence[0]->exits) ||
          return_updates_caller_field(check, evidence[1]->exits));
     NLPlaceId field_join_root = 0;
@@ -12381,7 +12389,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     NLPlaceId updated = 0;
     if (!returning && !field_join_root &&
         (product || owning || link_pointer ||
-         nl_ordinary_copy_member_type(c, types[0]))) {
+         joined_return_type(c, types[0]))) {
         const size_t frames =
             normal_edge_frames(check, post, results, 2, 0, updates, &updated);
         ordinary |= frames == 2 && (updated || link_pointer);
@@ -13003,12 +13011,22 @@ static bool join_if_function_exits(Check *check)
     return true;
 }
 
-/* The function boundary joins results of these types together with what the
- * Returns leave in the places of the caller. */
-static bool joined_return_type(const NLSemanticContext *c, NLTypeId type)
+/* Every way out was a Return. Each has settled every local of its own world,
+ * and some of them leave before a later local exists. Only this frame, which
+ * no path reaches, is left to close. */
+static bool close_returned_frame(Check *check, NLSourceSpan span)
 {
-    return nl_ordinary_copy_member_type(c, type) ||
-           nl_ordinary_copy_sum_type(c, type);
+    const NLSemanticContext *c = check->context;
+    for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
+        if (!c->bindings[j].hidden &&
+            c->bindings[j].view.availability == NL_AVAILABLE &&
+            !c->types[c->bindings[j].view.type - 1].view.is_copy) {
+            const NLCheckedNodeId use = binding_use(check, j + 1, span, span);
+            if (use == 0)
+                return false;
+            end_temporary(check, view(check, use)->results[0].value);
+        }
+    return end_bindings(check, check->function_binding_floor, span);
 }
 
 static bool zero_normal_returns(Check *check, NLTypeId declared,
@@ -13068,18 +13086,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
                 (j < b->region_count && b->regions[j].view.live))
                 goto precision;
     }
-    /* Each Return has settled every local of its own world, and some of them
-     * leave before a later local exists. Only this frame is left to close. */
-    for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
-        if (!c->bindings[j].hidden &&
-            c->bindings[j].view.availability == NL_AVAILABLE &&
-            !c->types[c->bindings[j].view.type - 1].view.is_copy) {
-            NLCheckedNodeId use = binding_use(check, j + 1, span, span);
-            if (use == 0)
-                return false;
-            end_temporary(check, view(check, use)->results[0].value);
-        }
-    if (!end_bindings(check, check->function_binding_floor, span))
+    if (!close_returned_frame(check, span))
         return false;
     for (size_t j = 0; j < c->value_count; ++j) {
         if (c->types[c->values[j].type - 1].view.is_copy ||
@@ -15172,37 +15179,7 @@ check_body:
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
         if (returns != 0) {
-            /* Publish only the common function-exit ownership effect. There
-             * is no normal loop state: Continue remains solely in its H. */
-            for (size_t j = check->function_binding_floor; j < loop.bindings;
-                 ++j) {
-                if (c->bindings[j].hidden ||
-                    c->bindings[j].view.availability != NL_AVAILABLE ||
-                    c->types[c->bindings[j].view.type - 1].view.is_copy)
-                    continue;
-                for (size_t k = 0;
-                     k < nl_control_exits_count(body.artifact->exits); ++k) {
-                    const NLControlExitView *e =
-                        nl_control_exit_view(body.artifact->exits, k);
-                    if (e->kind != NL_EXIT_RETURN)
-                        continue;
-                    const NLSemanticContext *b =
-                        nl_control_state_context((NLControlState *)e->state);
-                    if (b->bindings[j].view.availability != NL_CONSUMED ||
-                        b->bindings[j].view.value !=
-                            c->bindings[j].view.value) {
-                        loop_precision(check, syntax->span);
-                        goto cleanup;
-                    }
-                }
-                NLCheckedNodeId used =
-                    binding_use(check, j + 1, syntax->span, syntax->span);
-                if (used == 0)
-                    goto cleanup;
-                end_temporary(check, view(check, used)->results[0].value);
-            }
-            if (!end_bindings(check, check->function_binding_floor,
-                              syntax->span))
+            if (!close_returned_frame(check, syntax->span))
                 goto cleanup;
             /* The function boundary joins the results of ordinary Returns. */
             NLTypeId type = check->function_result;
