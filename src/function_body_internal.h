@@ -8,13 +8,20 @@ NLCheckStatus nl_sem_register_source_function(NLSemanticContext *, const char *,
                                               const NLTypeId *, size_t,
                                               NLTypeId, NLFunctionBody *);
 
-/* The optional cause is a span in the same input as the call diagnostic.
- * An empty span leaves the original diagnostic location intact. */
-NLCheckStatus nl_semantic_register_function_unit_with_cause(
+/* The refused line of an input, and then the calls that led to it. The last
+ * one is the span of the diagnostic. It is empty when no call took part. */
+enum {
+    NL_DIAGNOSTIC_PATH = 8
+};
+typedef struct {
+    NLSourceSpan spans[NL_DIAGNOSTIC_PATH + 1];
+    size_t count;
+} NLDiagnosticPath;
+NLCheckStatus nl_semantic_register_function_unit_with_path(
     NLSemanticContext *, const NLSyntaxTree *const *, size_t,
-    NLFunctionUnitDiagnostic *, NLSourceSpan *cause);
-bool nl_check_diagnostic_render_with_cause(FILE *, const NLSource *,
-                                           const NLCheckDiagnostic *,
-                                           NLSourceSpan cause);
+    NLFunctionUnitDiagnostic *, NLDiagnosticPath *);
+bool nl_check_diagnostic_render_with_path(FILE *, const NLSource *,
+                                          const NLCheckDiagnostic *,
+                                          const NLDiagnosticPath *);
 
 #endif

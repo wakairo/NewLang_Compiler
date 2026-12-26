@@ -885,8 +885,7 @@ static NLCheckedNodeId source_stutter_loop(Check *check,
         }
     goto cleanup;
 body_failure:
-    check->status = body.status;
-    check->diagnostic = body.diagnostic;
+    inherit_check_diagnostic(check, &body);
     if (check->status == NL_CHECK_OK)
         loop_precision(check, syntax->span);
 cleanup:

@@ -59,7 +59,7 @@ def refusals(source):
     nonzero = b"USIZE-DIVISION-NONZERO"
     yield "initial-zero", source.replace("cursor = usize(8)", "cursor = usize(0)"), nonzero, 3
     yield "continue-zero", source.replace("continue(usize(3))", "continue(usize(0))"), (
-        b"P14-CONTINUE-RANGE"), 3
+        b"USIZE-DIVISION-NONZERO"), 3
     separate = source.replace("cursor = usize(8)", "cursor = usize(8), other = usize(0)").replace(
         "/ cursor;", "/ other;"
     ).replace("continue(usize(3))", "continue(usize(3), usize(0))")
@@ -72,7 +72,7 @@ def refusals(source):
     )
     yield "mixed-unit", mixed, nonzero, 3
     yield "loan-continue-zero", within_loan(source).replace("continue(usize(3))", "continue(usize(0))"), (
-        b"P14-CONTINUE-RANGE"), 3
+        b"USIZE-DIVISION-NONZERO"), 3
     sequential = source.replace(
         "    assert(observed == usize(8));",
         "    let next = loop (cursor = usize(0)) {\n"

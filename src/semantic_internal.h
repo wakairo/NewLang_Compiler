@@ -233,16 +233,7 @@ typedef struct NLArray4Capture {
 NLCheckStatus nl_usize_arithmetic_capture(NLCheckedFragment *, NLCheckedNodeId,
                                           const NLSyntaxNode *,
                                           const NLSemanticContext *);
-/* A later use can demand a stronger floor from the same header. Keep
- * the floor available at the issuing element, local to its own fragment. */
-typedef struct NLSpanFloor {
-    NLCheckedNodeId operand;
-    size_t minimum;
-    struct NLSpanFloor *next;
-} NLSpanFloor;
-
 struct NLCheckedFragment {
-    NLSpanFloor *span_floors;
     struct NLHOriginOwner *h_origin;
     struct NLProducerLocalProof *producer_local;
     void (*destroy_producer_local)(NLCheckedFragment *);

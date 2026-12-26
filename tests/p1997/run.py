@@ -112,22 +112,43 @@ def annotated(code):
     return b"#include <stdio.h>\n" + code
 
 
+def accept_values(folder, compiler, host, sanitizer, text, values):
+    """Accept text and run it with an assertion of each named u8 of main."""
+    *_, end = re.finditer(r"^    return unit;$", text, re.M)
+    checks = "".join(f"    assert({name} == u8({value}));\n" for name, value in values.items())
+    text = text[:end.start()] + checks + text[end.start():]
+    native(folder, host, sanitizer, emit(compiler, folder, text, True), b"")
+
+
+# A loan body may give a plain value (13.8), and a write loan of another field returns
+# the displaced value (17.4). Only the conversions in the same main were refused (5.6).
+LOANS = {
+    "loan_read(selected) { |r| u8(31) }": {"neighbor": 31, "observed": 47},
+    "loan_write(frame@status) { |w| replace(w, selected) }": {"neighbor": 203, "observed": 47},
+}
+
+
+def loans():
+    field = source('field', 'roundtrip', False, 47, 203)
+    for expression, values in LOANS.items():
+        text = field.replace("frame@status;\n", expression + ";\n")
+        if expression.startswith("loan_write"):
+            text = text.replace("    return unit;\n", "    let stored = frame@status;\n    return unit;\n")
+            values = {**values, "stored": 47}
+        yield expression.split("(")[0], text, values
+
+
 def refusals():
     field = source('field', 'roundtrip', False, 47, 203)
     decoder = source('callee', 'typed-byte', False, 47, 203)
     yield 'byte-as-u8', field.replace("deliver(decoded)", "deliver(forwarded)"), "P3-TYPE-MISMATCH"
     yield 'u8-as-byte', decoder.replace("decode(forwarded)", "decode(selected)"), "P3-TYPE-MISMATCH"
-    yield 'inline-conversion', field.replace("byte(selected)", "byte(usize(47))"), "NUMERIC-CONVERSION-PROFILE"
+    yield 'inline-conversion', field.replace("byte(selected)", "byte(usize(47))"), "NUMERIC-CONVERSION-TYPE"
     yield 'usize-as-byte', field.replace(
         "let encoded = byte(selected);",
         "let count = usize(47);\n    let encoded = byte(count);",
     ), "NUMERIC-CONVERSION-TYPE"
     yield 'unregistered-consumer', field.replace("deliver(decoded)", "missing(decoded)"), "P3-UNKNOWN-CALLEE"
-    for expression in (
-        "loan_read(selected) { |r| u8(31) }",
-        "loan_write(frame@status) { |w| replace(w, selected) }",
-    ):
-        yield expression.split("(")[0], field.replace("frame@status;\n", expression + ";\n"), "P3-UNKNOWN-CALLEE"
 
 
 def check_refusal(folder, compiler, text, diagnostic):
@@ -162,13 +183,18 @@ def main(compiler, host, sanitizer):
             folder = root / name
             folder.mkdir()
             check_refusal(folder, compiler, text, diagnostic)
-        unsupported = source('field', 'typed-byte', False, 47, 203).replace(
+        for name, text, values in loans():
+            folder = root / name
+            folder.mkdir()
+            accept_values(folder, compiler, host, sanitizer, text, values)
+        # The result need not come from the operand.
+        unrelated = source('field', 'typed-byte', False, 47, 203).replace(
             "    decoded\n", "    u8(91)\n",
         )
         folder = root / "unrelated-result"
         folder.mkdir()
-        emit(compiler, folder, unsupported, False)
-    print("20 accepted scalar compositions; 7 CHECK refusals and 1 C17 refusal")
+        accept_values(folder, compiler, host, sanitizer, unrelated, {"observed": 91, "retained": 47})
+    print("23 accepted scalar compositions and 5 CHECK refusals")
 
 
 if __name__ == "__main__":

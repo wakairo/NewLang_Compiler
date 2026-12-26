@@ -1,4 +1,5 @@
 #include "../../src/control.h"
+#include "../../src/integer_guard_internal.h"
 #include "../support/semantic_check.h"
 
 #include <stdio.h>
@@ -38,7 +39,7 @@ static bool check_fragment(const char *path, bool succeeds, bool second)
               node->break_edges == (second ? 2 : 1) && !node->return_edges);
         NLScalarLoopView loop;
         CHECK(nl_control_scalar_loop(artifact, root, &loop) &&
-              nl_control_scalar_loop_lower(&loop) == NL_CHECK_OK &&
+              nl_loop_relations_replay(loop.body) == NL_CHECK_OK &&
               loop.count == (second ? 2 : 1));
         /* The parameter carries what it needs since #2437. */
         const NLSemanticContext *start = nl_checked_context(loop.body);

@@ -47,6 +47,8 @@ def range_case(root, compiler, cc, values, template):
         observations.append(b'\n    printf("%u,%u,%u,%u\\n", ' + observed + b");")
 
     point = data.rindex(b"\n}\n\nint main")
+    if data[:point].endswith(b"\n    return;"):
+        point -= len(b"\n    return;")
     observed_c = root / "observed.c"
     observed_c.write_bytes(
         b"#include <stdio.h>\n" + data[:point] + b"".join(observations) + data[point:]

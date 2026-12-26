@@ -110,7 +110,7 @@ def main(compiler, observer, host, sanitizer, *raw_path):
                     diagnostic, compiler)
         source = (HERE / 'copy.pank').read_text()
         different_value = source.replace('lanes == usize(0)', 'amount == usize(0)')
-        refusal(root / 'different-value', different_value, 'USIZE-DIVISION-ZERO', compiler)
+        refusal(root / 'different-value', different_value, 'USIZE-DIVISION-NONZERO', compiler)
         refusal(root / 'different-value-favorable-calls', different_value.replace(
             'quotient(usize(29), usize(0))', 'quotient(usize(29), usize(9))'),
             'USIZE-DIVISION-NONZERO', compiler)
@@ -118,7 +118,7 @@ def main(compiler, observer, host, sanitizer, *raw_path):
             'if (lanes == usize(0)) {\n        usize(0)\n    } else {\n'
             '        if (amount == usize(0)) { usize(0) } else { pass(amount) / divisor }\n'
             '    }', 'if (lanes == usize(0)) { unit } else { unit }; pass(amount) / divisor'),
-                'USIZE-DIVISION-ZERO', compiler)
+                'USIZE-DIVISION-NONZERO', compiler)
         refusal(root / 'unproved-overflow',
                 'fn bad(x: u8, y: u8) -> u8 { x + y }\n'
                 'fn main() -> unit { bad(u8(2), u8(3)); unit }\n',

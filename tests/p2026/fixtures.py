@@ -85,7 +85,7 @@ def inputs():
         ("reject-unconverted-actual", named, "from_wire(wire)",
          "from_wire(sampled)", "P3-TYPE-MISMATCH"),
         ("reject-inline-usize", named, "byte(sampled)",
-         "byte(usize(173))", "NUMERIC-CONVERSION-PROFILE"),
+         "byte(usize(173))", "NUMERIC-CONVERSION-TYPE"),
         ("reject-invented-field", direct, "byte(original@mode)",
          "byte(original@fiction)", "NUMERIC-CONVERSION-PROFILE"),
         ("reject-nested-record", named, "    let original = Panel{idle: u8(62), mode: u8(173)};",

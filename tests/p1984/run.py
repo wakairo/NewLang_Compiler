@@ -23,6 +23,17 @@ def one(pattern, text):
     return matches[0]
 
 
+def constructed(body):
+    """The construction of the one record: its match, and the local that holds it."""
+    record = one(rb"^    const (nl_type_\d+) (nl_(?:local|product)_\d+) = \{ ([^}]+)\};$", body)
+    if record[2].startswith(b"nl_local_"):
+        return record, record[2]
+    # The ordinary body constructs a temporary, and then binds it.
+    held = one(rb"^    const " + record[1] + rb" " + LOCAL + rb" = " + record[2] + rb";$", body)
+    assert record.end() + 1 == held.start()
+    return record, held[1]
+
+
 def observe(code, target_index, target_value, sibling_value, initializers, aliases):
     call = one(rb"^    const uint8_t (nl_call_\d+) = (nl_fn_\d+)\(\);$", code)
     capture = one(rb"^    const uint8_t " + LOCAL + rb" = " + call[1] + rb";$", code)
@@ -32,11 +43,11 @@ def observe(code, target_index, target_value, sibling_value, initializers, alias
 
     callee = one(rb"^static uint8_t " + call[2] + rb"\(void\)\n\{\n((?s:.*?))^}\n", code)
     body = callee[1]
-    record = one(rb"^    const nl_type_\d+ " + LOCAL + rb" = \{ ([^}]+)\};$", body)
+    record, holder = constructed(body)
     expected = b"".join(f".f{i} = {value}, ".encode() for i, value in initializers)
-    assert record[2] == expected
+    assert record[3] == expected
     def field(index):
-        return record[1] + f".f{index}".encode()
+        return holder + f".f{index}".encode()
 
     sibling = one(rb"^    const uint8_t " + LOCAL + rb" = " + re.escape(field(1 - target_index)) + rb";$", body)
     returned = one(rb"^    return ([^;]+);$", body)

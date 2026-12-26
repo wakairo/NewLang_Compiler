@@ -219,8 +219,8 @@ def main(compiler, observer, receipt, cc, sanitizer, *raw_path):
             if source.stem in positives:
                 accept(folder, source, compiler, observer, receipt, cc, sanitizer)
             else:
-                diagnostic = (b"USIZE-DIVISION-NONZERO" if source.stem == "all-actuals-nonzero"
-                              else b"USIZE-DIVISION-ZERO")
+                diagnostic = (b"USIZE-DIVISION-ZERO" if source.stem == "shadowed-divisor"
+                              else b"USIZE-DIVISION-NONZERO")
                 check_refusal(folder, compiler, source, diagnostic)
             print(source.stem, "PASS", flush=True)
 

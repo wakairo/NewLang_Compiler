@@ -50,9 +50,9 @@
     }
   },
   "negative": {
-    "insufficient-bound": "NUMERIC-CONVERSION-RANGE",
+    "insufficient-bound": "NUMERIC-CONVERSION-PRECISION",
     "missing-guard": "NUMERIC-CONVERSION-PRECISION",
-    "wrong-edge": "NUMERIC-CONVERSION-RANGE",
+    "wrong-edge": "NUMERIC-CONVERSION-PRECISION",
     "shadowed-current": "NUMERIC-CONVERSION-RANGE",
     "wrong-nominal": "P3-TYPE-MISMATCH"
   },

@@ -27,7 +27,7 @@ def main() -> None:
                    "let bad=loan_write(x){|w|w};unit}\n", 3,
                    "P8-EXIT-DEPENDENCY"),
         "plus": ("fn main()->unit{let x=u8(7)+u8(2);unit}\n", 0, ""),
-        "missing_main": ("fn other()->unit{unit}\n", 3, "P3-UNKNOWN-CALLEE"),
+        "missing_main": ("fn other()->unit{unit}\n", 0, ""),
     }
     with tempfile.TemporaryDirectory(prefix="newlang-check-") as temp:
         node = fixtures / "node_join_same_locator.nl"
@@ -54,6 +54,9 @@ def main() -> None:
             if name == "backend":
                 assert ordinary.returncode == 4 and not ordinary.stdout
                 assert b"[V1-BACKEND-UNSUPPORTED]" in ordinary.stderr
+            elif name == "missing_main":  # A unit without an entry is checked, but is no program.
+                assert ordinary.returncode == 3 and not ordinary.stdout
+                assert b"[P3-UNKNOWN-CALLEE]" in ordinary.stderr
             elif name in ("u8", "node", "plus", "scalar_read"):
                 assert ordinary.returncode == 0 and not ordinary.stderr
                 assert b"int main(void)" in ordinary.stdout

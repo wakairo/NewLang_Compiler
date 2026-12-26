@@ -15,9 +15,9 @@ emit, native, check_refusal = (support[name] for name in ("emit", "native", "che
 DIAGNOSTICS = {
     "reject-non-octet": "NUMERIC-CONVERSION-TYPE",
     "reject-implicit": "P3-TYPE-MISMATCH",
-    "reject-second-write": "P3-UNKNOWN-CALLEE",
-    "reject-open-write-read": "P3-UNKNOWN-CALLEE",
 }
+# Only the conversions of the byte were refused (#2524). The value is the one consume reports.
+CONVERTED = {"reject-second-write": 173, "reject-open-write-read": 17, "reject-unrelated-result": 173}
 
 
 def main(compiler, host, sanitizer):
@@ -28,11 +28,15 @@ def main(compiler, host, sanitizer):
                 continue  # The direct operand has a separately pinned dependency.
             folder = Path(directory) / name
             folder.mkdir()
+            if name in CONVERTED:
+                shown = "    let shown_current = report_current;\n"
+                assert source.count(shown) == 1
+                source = source.replace(shown, f"{shown}    assert(shown_current == u8({CONVERTED[name]}));\n")
+                native(folder, host, sanitizer, emit(compiler, folder, source, True), b"")
+                accepted += 1
+                continue
             if trace is None:
-                if name == "reject-unrelated-result":
-                    emit(compiler, folder, source, False)
-                else:
-                    check_refusal(folder, compiler, source, DIAGNOSTICS[name])
+                check_refusal(folder, compiler, source, DIAGNOSTICS[name])
                 refused += 1
                 continue
             generated = emit(compiler, folder, source, True)
@@ -40,7 +44,7 @@ def main(compiler, host, sanitizer):
             output = "".join(",".join(map(str, row)) + "\n" for row in trace)
             native(folder, host, sanitizer, annotated(generated), output.encode())
             accepted += 1
-    assert (accepted, refused) == (12, 5)
+    assert (accepted, refused) == (15, 2)
     print(f"{accepted} typed flows and {refused} refusals with output preservation")
 
 
