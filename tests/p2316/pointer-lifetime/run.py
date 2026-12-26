@@ -1,4 +1,4 @@
-"""A C pointer may cross a scope only while its actual target storage lives."""
+"""A pointer may outlive its target: C carries the address value, and only a loan reads through it."""
 
 from hashlib import sha256
 from pathlib import Path
@@ -12,7 +12,6 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent.parent / "p2311" / "run.py"))
 emitted, native, success = (SUPPORT[name] for name in ("emitted", "native", "success"))
-REFUSAL = runpy.run_path(str(HERE.parent.parent / "p2234" / "run.py"))["check_refusal"]
 FROZEN = {
     "block-ended.nl": "5cc6da38840f1be304a955b6c815bf647f250cf6c63bf58a5e209d39a793592e",
     "block-ended-usize.nl": "15e83cb9bc4027e739b2312034d7d54b33d4f40dbcb27e60664a37fb789494c3",
@@ -41,11 +40,13 @@ def main(compiler, observer, host, sanitizer):
                      "loan-ended-usize.nl", "block-ended-usize.nl"):
             raw = root / name
             raw.mkdir()
-            # The source permits an opaque ended pointer. C17 cannot even
-            # evaluate its value once the target's storage has ended.
-            REFUSAL(raw, compiler, HERE / name, b"V1-BACKEND-UNSUPPORTED",
-                    check_status=0)
-            print(name, "CHECK accepts; C17 refuses without output", flush=True)
+            # C17 cannot evaluate a C pointer once the target's storage has
+            # ended, so no variable has the type of one.
+            source = HERE / name
+            code = emitted(raw, compiler, source, ())
+            assert b"const uintptr_t nl_local_" in code
+            native(raw, source, host, sanitizer, "ended-target", code, b"")
+            print(name, "CHECK, C17 and native PASS", flush=True)
 
         for name in ("block-live.nl", "block-live-usize.nl"):
             source = HERE / name

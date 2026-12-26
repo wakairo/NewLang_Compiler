@@ -1,8 +1,9 @@
 """Check refs to one element, and to one of its fields.
 
 The numbered parts run the programs of forms.py and pairs.py and compare every
-value they leave, and `nested` those of nested.py.  `errors` refuses each wrong program of errors.py, accepts the
-right one beside it, and runs elements that C passes.
+value they leave, and `nested` those of nested.py and pointers.py.  `errors`
+refuses each wrong program of errors.py, accepts the right one beside it, and
+runs elements that C passes.
 """
 
 from pathlib import Path
@@ -17,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 FORMS = runpy.run_path(str(HERE / "forms.py"))
 PAIRS = runpy.run_path(str(HERE / "pairs.py"))
 NESTED = runpy.run_path(str(HERE / "nested.py"))
+POINTERS = runpy.run_path(str(HERE / "pointers.py"))
 ERRORS = runpy.run_path(str(HERE / "errors.py"))
 HEAPS = runpy.run_path(str(HERE.parent / "p2507" / "run.py"))
 SUPPORT, observed = HEAPS["SUPPORT"], HEAPS["observed"]
@@ -37,6 +39,7 @@ def programs():
 def nested():
     for cell in NESTED["CELLS"]:
         yield "-".join(cell), NESTED["program"](*cell)
+    yield from POINTERS["right"]()
 
 
 def writes_one_field(compiler, work):
@@ -80,6 +83,10 @@ def main(compiler, host, sanitizer, part):
             result = SUPPORT["run"](compiler, "--check", path)
             assert result.returncode, (name, "accepted")
             assert f"[{code}]".encode() in result.stderr, (name, code, result.stderr)
+        for name, (text, code) in POINTERS["REFUSED"].items():
+            path.write_text(text)
+            result = SUPPORT["run"](compiler, "--check", path)
+            assert result.returncode and f"[{code}]".encode() in result.stderr, (name, code, result.stderr)
         writes_one_field(compiler, work)
         entry(compiler, host, sanitizer, work)
 
