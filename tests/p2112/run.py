@@ -221,8 +221,21 @@ def main():
         for name, source, case in cases():
             path = root / (name + ".nl")
             path.write_text(source)
-            if case["c17"] == 0:
+            if case["c17"] == 0 and case["form"] != "residual":
                 positive(compiler, probe, cc, sanitizer, path, case)
+            elif case["form"] == "residual":
+                # The guard that ends the scan bounds the cursor for the subtraction.
+                staged = case["staged"]
+                for cursor in (15, 21):
+                    _, text, _ = scan_case(name, cursor, form="residual")
+                    short = int(cursor == 21)
+                    values = {"exit_cursor": cursor, "remaining": 36 - cursor, "short": short}
+                    values.update({"destination.f0": 67, "destination.f1": staged} if short else
+                                  dict(displaced=67, old=67, active=staged, staged=staged))
+                    native(root / f"{name}-{cursor}", compiler, cc, sanitizer, text, 1 - short, short,
+                           values, early=bool(short), branch=2 - short,
+                           store=("destination.f0", [(67, staged)]))
+                    print(f"{name} strict C17/native cursor={cursor} short={short}")
             elif case["c17"] == 4:
                 ordinary_scan_pair(native, root, compiler, cc, sanitizer, path, source, case)
             else:

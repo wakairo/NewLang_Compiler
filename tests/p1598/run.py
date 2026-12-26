@@ -37,7 +37,11 @@ def main():
     Path(output).mkdir(parents=True, exist_ok=True)
     raw = Path(tempfile.mkdtemp(dir=output))
     print(f"evidence={raw}", flush=True)
+    # Taken since: tests/p2437 makes and runs their C.
+    admitted = json.loads((FIXTURES.parent / "p2437/admitted.json").read_bytes())["p1598"]
     for name, expected in json.loads((FIXTURES / "oracle.json").read_bytes()).items():
+        if f"source/{name}" in admitted:
+            continue
         case = raw / name
         case.mkdir()
         source = FIXTURES / "source" / f"{name}.nl"

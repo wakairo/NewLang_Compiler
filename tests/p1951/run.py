@@ -10,6 +10,8 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 from fixtures import compositions, controls, negatives
 
+ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
+
 
 support = Path(__file__).resolve().parents[1] / "p1940"
 sys.path.insert(0, str(support))
@@ -140,7 +142,7 @@ def negative(directory, source, status, compiler):
 
 
 def suite(args, root):
-    accepted = rejected = 0
+    accepted = taken = rejected = 0
     for items in (compositions(), controls()):
         for name, text, oracle in items:
             directory = root / name
@@ -154,10 +156,14 @@ def suite(args, root):
         directory.mkdir()
         source = directory / (name + ".nl")
         source.write_bytes(text.encode())
-        negative(directory, source, status, args.compiler)
-        rejected += 1
-    assert accepted == 106 and rejected == 17
-    print(f"{accepted} positive sources and {rejected} output-preserving refusals")
+        if status is None:
+            ordinary(args.compiler, args.cc, args.sanitizer, source)
+            taken += 1
+        else:
+            negative(directory, source, status, args.compiler)
+            rejected += 1
+    assert accepted == 106 and taken + rejected == 17
+    print(f"{accepted} positive sources, {taken} taken by the ordinary emitter and {rejected} output-preserving refusals")
 
 
 if __name__ == "__main__":

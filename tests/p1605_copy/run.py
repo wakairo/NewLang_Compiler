@@ -120,7 +120,11 @@ def main():
     raw = Path(tempfile.mkdtemp(dir=evidence))
     print(f"evidence={raw}", flush=True)
 
+    # Taken since: tests/p2437 makes and runs their C.
+    admitted = json.loads((FIXTURES.parent / "p2437/admitted.json").read_bytes())["p1605_copy"]
     for name, expected in oracle.items():
+        if f"source/{name}" in admitted:
+            continue
         case = raw / name
         case.mkdir()
         source = FIXTURES / "source" / f"{name}.nl"

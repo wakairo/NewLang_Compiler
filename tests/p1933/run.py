@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 
 from cases import cases, ordinary_unrelated, refusals, without_widening
 
+ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
+
 
 SUPPORT = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p1923" / "run.py"))
 caller_locals, run, state = (SUPPORT[name] for name in ("caller_locals", "run", "state"))
@@ -150,7 +152,10 @@ def suite(args, output):
             directory.mkdir()
             source = directory / (name + ".nl")
             source.write_text(text, encoding="utf-8")
-            negative(directory, source, expected, args.compiler)
+            if expected is None:
+                ordinary(args.compiler, args.cc, args.sanitizer, source)
+            else:
+                negative(directory, source, expected, args.compiler)
     print(cases_run, "positive sources, each with untouched and observed native O0/O2")
 
 

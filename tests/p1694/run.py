@@ -23,10 +23,6 @@ refused = {
     "zero-divisor": (3, b"USIZE-DIVISION-ZERO"),
     "zero-remainder": (3, b"USIZE-REMAINDER-ZERO"),
     "overflow": (3, b"USIZE-MULTIPLICATION-OVERFLOW"),
-    "same-value-decoy": (4, b"V1-BACKEND-UNSUPPORTED"),
-    "wrong-result": (4, b"V1-BACKEND-UNSUPPORTED"),
-    "unused-step": (4, b"V1-BACKEND-UNSUPPORTED"),
-    "three-operations": (4, b"V1-BACKEND-UNSUPPORTED"),
 }
 
 

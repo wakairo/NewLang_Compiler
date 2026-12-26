@@ -3013,8 +3013,14 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2543_unused_types.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/unused.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2543_old_value.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/old_value.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2543_operands.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/operands.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2543_quantity.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/quantity.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2524_checked_calls.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2524/run.py"
@@ -3542,7 +3548,9 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2514_c_library.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2531_call_c.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2543_unused_types.integration PROPERTIES TIMEOUT 120)
+    set_tests_properties(p2543_old_value.integration PROPERTIES TIMEOUT 240)
     set_tests_properties(p2543_operands.integration PROPERTIES TIMEOUT 120)
+    set_tests_properties(p2543_quantity.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
     foreach(part RANGE 5)

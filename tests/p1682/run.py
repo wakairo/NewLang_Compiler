@@ -22,9 +22,6 @@ refused = {
     "overflow": (3, b"USIZE-MULTIPLICATION-OVERFLOW"),
     "wrong-type": (3, b"USIZE-MULTIPLICATION-TYPE"),
     "unknown": (3, b"USIZE-MULTIPLICATION-PRECISION"),
-    "formal": (4, b"V1-BACKEND-UNSUPPORTED"),
-    "relay": (4, b"V1-BACKEND-UNSUPPORTED"),
-    "nested-actual": (4, b"V1-BACKEND-UNSUPPORTED"),
 }
 
 
