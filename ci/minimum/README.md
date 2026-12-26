@@ -72,6 +72,14 @@ python3 ci/minimum/corpus.py build-gcc/newlangc --record > /tmp/observed.tsv
 diff -u ci/minimum/corpus.tsv /tmp/observed.tsv
 ```
 
+[tests/generated](../../tests/generated) の405本は、PR で流れない試験（GCC で0.2秒以上）が実行中に作る入力の代表である（#2535）。
+試験番号と、断る終了コード・先頭診断の組ごとに、一番短い1本を選んだ。置き場所の `pNNNN` は作る試験の番号（複数なら最初の1つ）。
+405本は main `fb4fdf46` の答えと、当時の試験の入力で固定した。[generated.py](generated.py) は同じ規則の選び直し用で、`fb4fdf46` の答えと
+main `cafbdc70` の試験の入力では、405本のうち394本が同じになる。違いの多くは、その間に書き換えた試験から来る。
+期待が変わったら、ほかの行と同じく仕様と照合して直す。選び直しは必須ではない。入力の集め方と経過は
+[Evidence](https://github.com/wakairo/NewLang_Evidence/tree/479989ff50591b59fcac1d04b0e4135480a80f4f/archive/cycle14-required-ci) にある。
+**全件の代わりにはならない。** 広く触る変更を統合した版では、これまでどおり全件を1回流す。
+
 仕様上の根拠と差分を照合して該当行だけを直す。CI では自動更新しない。PR 本文に変更行数と理由を書く。
 出力が成功のまま値だけが変わる場合は native 実行、公開 API や失敗時の後始末は個別試験が担う。
 

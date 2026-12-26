@@ -1,0 +1,4 @@
+struct Node { p: u8, q: usize }
+sum Way { A, B(u8) }
+fn f(n: usize, x: u8, w: Way) -> u8 { match try_allocate_one<u8>() { None => {  unit }, Some(t0) => { let OneBacking { allocation, raw } = t0; let a5 = allocation; let r5 = raw; deallocate(a5, r5); deallocate(a5, r5); unit }, }; u8(1) }
+fn main() -> unit { let o0 = f(usize(0), u8(0), Way::A); let o1 = f(usize(0), u8(0), Way::B(u8(1))); let o2 = f(usize(0), u8(5), Way::A); let o3 = f(usize(0), u8(5), Way::B(u8(1))); let o4 = f(usize(1), u8(0), Way::A); let o5 = f(usize(1), u8(0), Way::B(u8(1))); let o6 = f(usize(1), u8(5), Way::A); let o7 = f(usize(1), u8(5), Way::B(u8(1))); let o8 = f(usize(3), u8(0), Way::A); let o9 = f(usize(3), u8(0), Way::B(u8(1))); let o10 = f(usize(3), u8(5), Way::A); let o11 = f(usize(3), u8(5), Way::B(u8(1))); unit }

@@ -68,6 +68,12 @@ class Shards(unittest.TestCase):
                         actual, prefixes = scope.choose()
                         self.assertEqual(actual, expected)
                         self.assertEqual(prefixes, ["new"] if b"tests/new/" in diff else [])
+                rows = (b"--- a/ci/minimum/corpus.tsv\n+++ b/ci/minimum/corpus.tsv\n@@ -1 +1 @@\n"
+                        b"-tests/p1890/source/false-arm.nl\t3\tA-RANGE\n+tests/p1890/source/false-arm.nl\t3\tA-PRECISION\n"
+                        b"+tests/generated/p1997/0a.nl\t0\t-\n+evidence/p399/a.nl\t0\t-\n")
+                with patch.object(subprocess, "check_output", side_effect=[
+                        b"base head", b"ci/minimum/corpus.tsv\0src/a.c\0tests/new/a.c\0", rows]):
+                    self.assertEqual(scope.choose(), ("PR", ["new", "p1890", "p1997"]))
                 with patch.object(subprocess, "check_output", side_effect=OSError("missing")):
                     self.assertEqual(scope.choose(), ("Full", []))
                 event["pull_request"]["labels"].append({"name": "ci-full"})
