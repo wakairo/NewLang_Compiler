@@ -76,9 +76,11 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
     size_t length = 0, plain_length = 0;
     FILE *const call = open_memstream(&text, &length);
     FILE *const other = open_memstream(&plain, &plain_length);
-    /* Clang names a pointer that differs in the sign and in const after the
-     * sign alone. So the pointers to bytes are compared again without it. */
-    bool bytes = false;
+    /* Section 31.2 lets only an element of one byte differ in the sign, but a
+     * diagnostic is on or off for a whole call. So the call is compared again
+     * with the sign, where the pointers to bytes are pointers to void. That
+     * also finds a missing const, which Clang does not name beside the sign. */
+    bool again = false;
     if (!call || !other) {
         if (call)
             (void)fclose(call);
@@ -101,14 +103,16 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
                          p.writable ? "" : "const ",
                          nl_foreign_type_name(&c->types[p.value - 1]), i,
                          i) >= 0;
-        const bool byte = p.form != NL_EXPORT_VALUE &&
-                          p.form != NL_EXPORT_FOREIGN && !p.writable &&
-                          c->types[p.value - 1].view.size == 1;
-        bytes |= byte;
+        const bool range =
+            p.form != NL_EXPORT_VALUE && p.form != NL_EXPORT_FOREIGN;
+        const bool byte = range && c->types[p.value - 1].view.size == 1;
+        again |= range && !(byte && p.writable);
         FILE *const calls[] = {call, other};
         for (size_t k = 0; k < 2; ++k) {
             fprintf(calls[k], "%s%snl_%c%zu", i ? ", " : "",
-                    k && byte ? "(const void *)" : "",
+                    !k || !byte  ? ""
+                    : p.writable ? "(void *)"
+                                 : "(const void *)",
                     p.form == NL_EXPORT_FOREIGN ? 'c' : 'a', i);
             if (nl_export_counted(&p))
                 fprintf(calls[k], ", nl_n%zu", i);
@@ -130,11 +134,14 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
                  "                   \"the C declaration of %s does not name "
                  "its parameters\");\n",
                  name, name, text, name, text, name) >= 0 &&
-         (!bytes ||
-          fprintf(stream,
-                  "    _Static_assert(sizeof(__typeof__(%s) *) != 0, \"\");\n",
-                  plain) >= 0) &&
          fputs("#endif\n", stream) >= 0 &&
+         (!again ||
+          fprintf(stream,
+                  "#pragma GCC diagnostic push\n"
+                  "#pragma GCC diagnostic error \"-Wpointer-sign\"\n"
+                  "    _Static_assert(sizeof(__typeof__(%s) *) != 0, \"\");\n"
+                  "#pragma GCC diagnostic pop\n",
+                  plain) >= 0) &&
          (!unit ||
           fprintf(stream,
                   "    _Static_assert(__builtin_types_compatible_p(__typeof__("

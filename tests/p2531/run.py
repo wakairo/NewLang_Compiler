@@ -58,10 +58,23 @@ DECLARATIONS = [
     ("u64 to double", "int f(double v);", "(v: u64) -> i32", False),
     ("i8 span to char", "int f(const char *s, size_t n);", "(s: span<read,i8>) -> i32", True),
     ("u8 span to void", "int f(const void *s, size_t n);", "(s: span<read,u8>) -> i32", True),
-    ("u32 span to int", "int f(const int *s, size_t n);", "(s: span<read,u32>) -> i32", True),
+    ("u32 span to int", "int f(const int *s, size_t n);", "(s: span<read,u32>) -> i32", False),
     ("u64 span to int", "int f(const int *s, size_t n);", "(s: span<read,u64>) -> i32", False),
     ("u16 span to char", "int f(const char *s, size_t n);", "(s: span<read,u16>) -> i32", False),
     ("span to pointers", "int f(const char **s, size_t n);", "(s: span<read,u8>) -> i32", False),
+    # In one call, only the elements of one byte can differ in the sign.
+    ("bytes and u32", "int f(const char *s, size_t n, const unsigned *v);",
+     "(s: span<read,u8>, v: ref<read,u32>) -> i32", True),
+    ("bytes and u32 as int", "int f(const char *s, size_t n, const int *v);",
+     "(s: span<read,u8>, v: ref<read,u32>) -> i32", False),
+    ("written bytes and i32", "int f(void *s, size_t n, int *v);",
+     "(s: span<write,u8>, v: ref<write,i32>) -> i32", True),
+    ("written bytes and i32 as unsigned", "int f(void *s, size_t n, unsigned *v);",
+     "(s: span<write,u8>, v: ref<write,i32>) -> i32", False),
+    ("wide bytes", "int f(unsigned short *s, size_t n, int *v);",
+     "(s: span<write,u8>, v: ref<write,i32>) -> i32", False),
+    ("macro of u32", "int g(const unsigned *v);\n#define f(v) g(v)", "(v: ref<read,u32>) -> i32", True),
+    ("macro of u32 as int", "int g(const int *v);\n#define f(v) g(v)", "(v: ref<read,u32>) -> i32", False),
     ("bool Array", "int f(const _Bool *p);", "(p: ref<read,Array<bool,3>>) -> i32", True),
     ("long result", "long f(void);", "() -> i32", False),
     ("int result as i64", "int f(void);", "() -> i64", True),
@@ -74,6 +87,23 @@ DECLARATIONS = [
     ("no parameter names", "int f();", "(a: i32) -> i32", False),
     ("not declared", "int g(void);", "() -> i32", False),
     ("macro", "int g(int);\n#define f(x) (g(x) + 1)", "(a: i32) -> i32", True),
+]
+
+# A range of integers fits the C type of the same width and sign. For one byte
+# the sign is free, and void fits.
+TYPES = {"i8": "int8_t", "u8": "uint8_t", "i16": "int16_t", "u16": "uint16_t", "i32": "int32_t",
+         "u32": "uint32_t", "i64": "int64_t", "u64": "uint64_t", "usize": "size_t"}
+BYTES = ("char", "signed char", "unsigned char", "void")
+SIGNS = [
+    (f"{form} {access} {pank} to {in_c}",
+     f"int f({'const ' if access == 'read' else ''}{in_c} *p{', size_t n' if form == 'span' else ''});",
+     f"(p: {form}<{access},{pank}>) -> i32",
+     in_c in BYTES if pank in ("i8", "u8") else TYPES[pank] == in_c or {pank, in_c} == {"u64", "size_t"}
+     or (pank, in_c) == ("usize", "uint64_t"))
+    for form in ("ref", "span") for access in ("read", "write") for pank in TYPES
+    for in_c in (BYTES + ("int16_t",) if pank in ("i8", "u8") else
+                 [t for t in (*TYPES.values(), "char") if t[-4:] == TYPES[pank][-4:] or t in ("size_t", "char")
+                  or pank == "usize" and "64" in t])
 ]
 
 
@@ -121,7 +151,7 @@ def calls(compiler, host, sanitizer, work, *options):
 def declarations(compiler, host, work):
     """The C compiler compares the two declarations, in NAME_extern.c only."""
     source, name = work / "d.nl", work / "d"
-    for what, in_c, pank, accepted in DECLARATIONS:
+    for what, in_c, pank, accepted in DECLARATIONS + SIGNS:
         (work / "p.h").write_text("#include <stddef.h>\n#include <stdint.h>\n"
                                   "typedef struct List List;\ntypedef struct Other Other;\n" + in_c + "\n")
         parameters, result = pank[1:].split(") -> ")
