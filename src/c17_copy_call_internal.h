@@ -643,6 +643,24 @@ static bool copy_call_pointer(const NLSemanticContext *c, NLTypeId type,
            root.incarnation == ref.incarnation;
 }
 
+/* A pointer that a loan can go through: to a local integer, or to a local
+ * product that a link can name. */
+static bool copy_call_loan_pointer(const NLSemanticContext *c, NLTypeId type,
+                                   NLValueId id, NLSemanticValueView *value)
+{
+    if (!nl_link_pointer_type(c, type))
+        return copy_call_pointer(c, type, id, value);
+    NLSemanticPlaceView root;
+    return nl_semantic_value_view(c, id, value) && value->type == type &&
+           nl_link_pointer_package(c, type, *value) &&
+           nl_semantic_place_view(c, value->reference.place, &root) &&
+           root.type == c->types[type - 1].view.target && root.implicit_local &&
+           root.independent_root && !root.parent_sum &&
+           !root.parent_aggregate && !root.governing_domain &&
+           !root.placement.region &&
+           root.incarnation == value->reference.incarnation;
+}
+
 static bool copy_call_reference_copy(NLSemanticValueView original,
                                      NLSemanticValueView copy)
 {
@@ -3141,10 +3159,10 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
             NLSemanticValueView pointer, original;
             if (binding.value != declared.value ||
                 (owner != f && binding.value > f->branch_value_prefix) ||
-                !copy_call_pointer(f->context, binding.type, binding.value,
-                                   &pointer) ||
-                !copy_call_pointer(owner->context, declared.type,
-                                   declared.value, &original) ||
+                !copy_call_loan_pointer(f->context, binding.type, binding.value,
+                                        &pointer) ||
+                !copy_call_loan_pointer(owner->context, declared.type,
+                                        declared.value, &original) ||
                 !copy_call_reference_copy(original, pointer) ||
                 pointer.reference.place != loan->place ||
                 pointer.reference.incarnation != loan->incarnation)
@@ -3305,6 +3323,54 @@ static bool copy_grant_witness(const CopyCallFrame *frame,
     return false;
 }
 
+/* `unchecked ref_from_ptr`: the ref keeps the candidates of the pointer that
+ * are roots of the Domain. That it leads to one of them is the condition that
+ * the author has taken on. */
+static bool copy_call_author_ref(const CopyCallPlan *plan,
+                                 const CopyCallFrame *frame, NLCheckedNodeId id,
+                                 const NLCheckedNodeView *pointer_node,
+                                 const NLCheckedNodeView *witness_node)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    NLCheckedLocalAssumptionView premise;
+    NLSemanticValueView pointer, witness, ref;
+    if (!plan->world_sealed ||
+        !nl_checked_local_assumption_view(f, id, &premise) ||
+        premise.assumed_conditions != NL_AUTHOR_PTR_TARGET_DOMAIN ||
+        node->argument_count != 2 || !witness_node ||
+        witness_node->next_argument ||
+        node->first_argument >= pointer_node->next_argument ||
+        pointer_node->next_argument >= id || !node->has_reference_result ||
+        !copy_grant_witness(frame, witness_node, false, false) ||
+        !copy_grant_package(c, pointer_node, &pointer) ||
+        !copy_grant_package(c, witness_node, &witness) ||
+        !copy_grant_package(c, node, &ref) ||
+        !nl_link_pointer_package(c, pointer_node->type, pointer) ||
+        c->types[node->type - 1].view.target !=
+            c->types[pointer_node->type - 1].view.target)
+        return false;
+    NLDomainId domain = copy_call_link_read_domain(frame, node, &ref);
+    if (!domain)
+        domain = copy_grant_ref_domain(frame, node);
+    if (!domain || node->lifetime_domain != domain ||
+        premise.domain != domain ||
+        copy_call_domain_witness(frame, witness_node) != domain)
+        return false;
+    for (size_t i = 0; i < nl_sem_ref_count(ref); ++i) {
+        const NLReferenceFacts kept = nl_sem_ref_fact(ref, i);
+        bool candidate = false;
+        for (size_t j = 0; j < pointer.reference_count; ++j)
+            candidate |= pointer.references[j].place == kept.place &&
+                         pointer.references[j].incarnation == kept.incarnation;
+        if (!candidate || kept.writable ||
+            kept.scope != witness.reference.scope)
+            return false;
+    }
+    return true;
+}
+
 static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
                                       NLCheckedNodeId id, size_t depth)
 {
@@ -3338,6 +3404,8 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_REF_FROM_PTR: {
         const bool ending = node->kind == NL_CHECKED_DESTROY;
+        if (!ending && copy_call_author_ref(plan, frame, id, a, b))
+            return true;
         NLSemanticValueView joined;
         const NLDomainId joined_domain =
             !ending && plan->world_sealed
@@ -4773,7 +4841,13 @@ static bool copy_call_emit_grant_operation(FILE *stream,
         return true;
     case NL_CHECKED_REF_FROM_PTR: {
         const NLSemanticTypeView ref = f->context->types[node->type - 1].view;
-        return v0_indent(stream, depth) &&
+        NLCheckedLocalAssumptionView premise;
+        return (!nl_checked_local_assumption_view(f, id, &premise) ||
+                !premise.assumed_conditions ||
+                (v0_indent(stream, depth) &&
+                 fputs("/* unchecked: the author vouches for the target. */\n",
+                       stream) >= 0)) &&
+               v0_indent(stream, depth) &&
                copy_call_emit_declaration(stream, f->context, node->type,
                                           false) &&
                fprintf(stream, " nl_grant_ref_%zu = (%s", id,
@@ -4813,6 +4887,11 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedLoanPlan *loan = &node->loan;
     const bool domain = copy_grant_domain_loan(f, node);
     const NLTypeId target = f->context->places[loan->place - 1].type;
+    /* A pointer that a link can hold is an address in the generated C. */
+    const bool address =
+        loan->from_ptr &&
+        nl_link_pointer_type(f->context,
+                             f->context->bindings[loan->source - 1].view.type);
     const bool result = node->result_count && node->type != plan->unit;
     if (result && (!v0_indent(stream, depth) ||
                    !copy_call_emit_checked_type(stream, f, node) ||
@@ -4824,8 +4903,11 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
         (!v0_indent(stream, depth + 1) ||
          (loan->access == NL_ACCESS_READ && fputs("const ", stream) < 0) ||
          !copy_call_emit_type(stream, f->context, target) ||
-         fprintf(stream, " *const nl_local_%zu = %snl_local_%zu",
-                 loan->ref_symbol, loan->from_ptr ? "" : "&",
+         fprintf(stream, " *const nl_local_%zu = ", loan->ref_symbol) < 0 ||
+         (address && (fputs("(const ", stream) < 0 ||
+                      !copy_call_emit_type(stream, f->context, target) ||
+                      fputs(" *)", stream) < 0)) ||
+         fprintf(stream, "%snl_local_%zu", loan->from_ptr ? "" : "&",
                  loan->source) < 0 ||
          (node->field.present &&
           fprintf(stream, ".f%zu", node->field.index) < 0) ||
@@ -5291,7 +5373,7 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     if (evidence == NL_ENTRY_EVIDENCE_INVALID ||
         (ordinary_control && evidence != NL_ENTRY_EVIDENCE_WORLD))
         return COPY_CALL_INVALID;
-    if (!copy_call_context(c) || nl_h_unchecked_present(entry) ||
+    if (!copy_call_context(c) ||
         (nl_h_origin_has_sites(entry) && !nl_h_origin_copy_sites(entry)))
         return COPY_CALL_UNSUPPORTED;
     plan->entry = entry;

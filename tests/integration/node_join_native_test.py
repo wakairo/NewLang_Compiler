@@ -117,12 +117,13 @@ def main():
                 post_extract = source.read_text().replace(
                     "let joined=tail@next;",
                     "let joined=tail@next;match joined{None=>{unit},Some(extracted)=>{extracted;unit}};")
-                negative = root / "unknown_extract.nl"
-                negative.write_text(post_extract)
-                refused = execute([compiler, str(negative)])
-                assert refused.returncode == 3 and not refused.stdout and "NODE-JOIN-POST-PRECISION" in refused.stderr
-                unsupported.append({"case": "unknown_to_Some", "class": "source semantic precision refusal, not backend", "source_sha256": hashlib.sha256(post_extract.encode()).hexdigest(),
-                                    "exit": refused.returncode, "C_bytes": len(refused.stdout), "diagnostic": refused.stderr})
+                extracting = root / "unknown_extract.nl"
+                extracting.write_text(post_extract)
+                taken = execute([compiler, str(extracting)])
+                # The ordinary emitter takes it; tests/p2476/specialized/loans.py runs such a match.
+                assert taken.returncode == 0 and "NL_NODE_FINISH" not in taken.stdout and not taken.stderr
+                unsupported.append({"case": "unknown_to_Some", "class": "outside this backend, ordinary emitter", "source_sha256": hashlib.sha256(post_extract.encode()).hexdigest(),
+                                    "exit": taken.returncode, "C_bytes": len(taken.stdout), "diagnostic": taken.stderr})
             records.append({"source": source.name, "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                             "CLI_exit": emitted.returncode, "C_bytes": len(emitted.stdout.encode()),
                             "C_sha256": hashlib.sha256(emitted.stdout.encode()).hexdigest(),

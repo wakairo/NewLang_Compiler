@@ -3025,6 +3025,23 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2543_quantity.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/quantity.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_specialized_programs.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_pointer_loans.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/loans.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_unchecked.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/unchecked.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(kind owner unchecked)
+        set(p2476_source "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/${kind}.nl")
+        add_test(NAME p2476_${kind}_rollback.unit COMMAND p2119_owned rollback "${p2476_source}")
+        add_test(NAME p2476_${kind}_named_output.unit COMMAND p694_fault_test
+            "${p2476_source}" "${CMAKE_CURRENT_BINARY_DIR}/p2476-${kind}-output.c")
+        set_tests_properties(p2476_${kind}_rollback.unit p2476_${kind}_named_output.unit
+            PROPERTIES TIMEOUT 180)
+    endforeach()
     add_test(NAME p2524_checked_calls.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2524/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3560,6 +3577,10 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2543_old_value.integration PROPERTIES TIMEOUT 240)
     set_tests_properties(p2543_operands.integration PROPERTIES TIMEOUT 120)
     set_tests_properties(p2543_quantity.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2476_specialized_programs.integration PROPERTIES
+        TIMEOUT 240 PROCESSORS 2)
+    set_tests_properties(p2476_pointer_loans.integration p2476_unchecked.integration
+        PROPERTIES TIMEOUT 180)
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
     foreach(part RANGE 5)
