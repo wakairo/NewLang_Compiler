@@ -11151,8 +11151,8 @@ static bool changed_copy_tree(const NLSemanticContext *entry,
 {
     const NLSemanticPlaceView before = entry->places[place - 1],
                               after = edge->places[place - 1];
+    /* A new fact is a change even where it puts the same value back. */
     if (!same_place_frame(before, after) ||
-        before.current_value == after.current_value ||
         after.current_fact <= entry->last_value_fact)
         return false;
     values[before.current_value - 1] = IF_DISPLACED;
