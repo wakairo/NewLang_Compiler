@@ -3867,9 +3867,16 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
             (void)host(check, NL_CHECK_OUT_OF_MEMORY, call->span);
             return 0;
         }
-        if (!nl_integer_conversion_fits(source, target, range) &&
-            !nl_integer_unentered(input) &&
-            !logical_right_not_evaluated(check)) {
+        bool fits = nl_integer_conversion_fits(source, target, range) ||
+                    nl_integer_unentered(input) ||
+                    logical_right_not_evaluated(check);
+        if (!fits && !nl_integer_linear_conversion(check->artifact, c, source,
+                                                   target, arg,
+                                                   checked_path(check), &fits)) {
+            (void)host(check, NL_CHECK_OUT_OF_MEMORY, call->span);
+            return 0;
+        }
+        if (!fits) {
             integer_conversion_failure(check, call->span, input.scalar_known,
                                        descriptor
                                            ? descriptor_precision

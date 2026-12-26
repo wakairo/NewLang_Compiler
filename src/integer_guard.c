@@ -3177,6 +3177,26 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
     return linear_proved(&goal, path, fits);
 }
 
+bool nl_integer_linear_conversion(const NLCheckedFragment *f,
+                                  const NLSemanticContext *world,
+                                  const NLIntegerType *source,
+                                  const NLIntegerType *target,
+                                  NLCheckedNodeId operand, NLIntegerPath path,
+                                  bool *fits)
+{
+    *fits = false;
+    if (source->family != NL_INTEGER_UNSIGNED)
+        return true;
+    const uint64_t largest = nl_integer_mask(target);
+    const LinearGoal goal = {
+        .fragment = f,
+        .world = world,
+        .added = operand,
+        .constant = -(NLWide)(target->family == NL_INTEGER_SIGNED ? largest >> 1
+                                                                  : largest)};
+    return linear_proved(&goal, path, fits);
+}
+
 /* A constant start and extent keep the exact elements. Otherwise the span is
  * open: its facts name every element that it can contain, and its length is
  * the evaluated extent. */
@@ -4120,8 +4140,14 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
     if (!nl_integer_replay_expression_range(f, id, body, node->first_argument,
                                             source, &range))
         return NL_CHECK_OUT_OF_MEMORY;
-    return nl_integer_conversion_fits(source, target, range) ||
-                   nl_integer_replay_unentered(f, id, body)
-               ? NL_CHECK_OK
-               : invalid;
+    if (nl_integer_conversion_fits(source, target, range) ||
+        nl_integer_replay_unentered(f, id, body))
+        return NL_CHECK_OK;
+    ExpressionReplay path = {.fragment = f, .body = body, .site = id};
+    bool fits;
+    if (!nl_integer_linear_conversion(f, f->context, source, target,
+                                      node->first_argument, replay_path(&path),
+                                      &fits))
+        return NL_CHECK_OUT_OF_MEMORY;
+    return fits ? NL_CHECK_OK : invalid;
 }

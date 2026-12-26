@@ -231,6 +231,13 @@ bool nl_integer_replay_linear(const NLCheckedFragment *, NLCheckedNodeId site,
                               const NLIntegerType *, NLIntegerOp,
                               NLCheckedNodeId left, NLCheckedNodeId right,
                               bool *fits);
+/* Prove that an unsigned operand fits the type it is converted to. */
+bool nl_integer_linear_conversion(const NLCheckedFragment *,
+                                  const NLSemanticContext *,
+                                  const NLIntegerType *source,
+                                  const NLIntegerType *target,
+                                  NLCheckedNodeId operand, NLIntegerPath,
+                                  bool *fits);
 /* Narrow the facts of the base span to those of its checked subspan. */
 bool nl_integer_subspan(const NLCheckedFragment *, const NLSemanticContext *,
                         NLCheckedNodeId base, NLIntegerPath,
