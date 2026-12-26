@@ -49,12 +49,12 @@ def main() -> None:
                     "let a=loan_write(head@next){|w|replace(w,Option<ptr<Node>>::Some(p))};"
                     "let b=loan_write(head@next){|w|replace(w,Option<ptr<Node>>::Some(p))};"
                     "let c=loan_write(head@next){|w|replace(w,Option<ptr<Node>>::None)};unit}")
-        unsupported(root, compiler, "metadata_names",
-                    "struct Cell{link:Option<ptr<Cell>>,data:u8}fn main()->unit{"
-                    "let c=Cell{link:Option<ptr<Cell>>::None,data:u8(1)};"
-                    "let p=loan_read(c){|r|ptr_from_ref(r)};"
-                    "loan_write(c@link){|w|replace(w,Option<ptr<Cell>>::Some(p))};"
-                    "c@link;loan_read_ptr(p){|r|unit};unit}")
+        accepted(root, compiler, "metadata_names",
+                 "struct Cell{link:Option<ptr<Cell>>,data:u8}fn main()->unit{"
+                 "let c=Cell{link:Option<ptr<Cell>>::None,data:u8(1)};"
+                 "let p=loan_read(c){|r|ptr_from_ref(r)};"
+                 "loan_write(c@link){|w|replace(w,Option<ptr<Cell>>::Some(p))};"
+                 "c@link;loan_read_ptr(p){|r|unit};unit}")
         native("three_roots", declaration +
                "fn main()->unit{" + prefix +
                "let third=Node{next:Option<ptr<Node>>::None,payload:u8(3)};unit}",

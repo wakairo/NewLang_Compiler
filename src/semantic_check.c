@@ -1186,8 +1186,8 @@ static bool opaque_value(const NLUncheckedProof *p, NLValueId value)
 static bool qualified_active(const Check *check)
 {
     const NLUncheckedProof *p = nl_h_unchecked_data(check->artifact);
-    return p && p->has_read && p->read.assumed_conditions && p->read.scope &&
-           scope_active(check->context, p->read.scope) &&
+    return p && p->has_pointer && p->has_read && p->read.assumed_conditions &&
+           p->read.scope && scope_active(check->context, p->read.scope) &&
            p->read.reference_value &&
            p->read.reference_value <= check->context->value_count &&
            check->context->values[p->read.reference_value - 1].carrier !=
@@ -1214,8 +1214,8 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
     const NLSemanticBindingView binding = c->bindings[symbol - 1].view;
     const NLSemanticTypeView type = c->types[binding.type - 1].view;
     const NLUncheckedProof *qualified = nl_h_unchecked_data(check->artifact);
-    if (type.kind == NL_TYPE_REF && qualified && qualified->has_read &&
-        qualified->read.assumed_conditions &&
+    if (type.kind == NL_TYPE_REF && qualified && qualified->has_pointer &&
+        qualified->has_read && qualified->read.assumed_conditions &&
         qualified->read.reference_value == binding.value) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, span, "UNCHECKED-REF-USE",
              "qualified read-ref is confined to its selected scoped read");
@@ -2187,6 +2187,14 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "P3-DEPENDENCIES-UNSUPPORTED",
                  "ptr conversion does not preserve this value dependency "
                  "evidence");
+            return false;
+        }
+        /* With such a pointer, an operation without `unchecked` could read or
+         * end the root on the promise alone. */
+        if (ref.reference.assumed) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                 "UNCHECKED-REF-USE",
+                 "the promise behind this ref does not prove a pointer");
             return false;
         }
         const NLTypeId type =
@@ -4753,7 +4761,7 @@ static NLCheckedNodeId unchecked_link_read(Check *check, const NLSyntaxView *s,
                                            const NLSyntaxView *operand)
 {
     NLUncheckedProof *p = nl_h_unchecked_build(check->artifact);
-    if (!p || !p->has_read || !p->read.assumed_conditions)
+    if (!p || !p->has_pointer || !p->has_read || !p->read.assumed_conditions)
         return 0;
     const NLSymbolId symbol =
         available(check, operand->data.field_designator.base);
@@ -4889,7 +4897,12 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s,
               s->span))
         return 0;
     NLValueId copy = 0;
-    if (!host(check, nl_sem_copy_value(c, ref.field.old_value, &copy), s->span))
+    if (ref.reference_result.assumed)
+        copy = unknown_product_member(check, ref.field.type, s->span, 0);
+    else if (!host(check, nl_sem_copy_value(c, ref.field.old_value, &copy),
+                   s->span))
+        return 0;
+    if (!copy)
         return 0;
     end_temporary(check, ref.results[0].value);
     const NLCheckedNodeId id =
@@ -5233,9 +5246,9 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (conflicts(check, referent, PLACE_ACCESS, ref, span))
         return 0;
     NLValueId copy = 0;
-    if (linked_read)
+    if (linked_read && !reference.assumed)
         copy = join_read_candidates(check, &capability, s->span);
-    else if (capability.reference_count)
+    else if (capability.reference_count || reference.assumed)
         copy = unknown_product_member(check, place.type, s->span, 0);
     else if (!host(check, nl_sem_copy_value(c, place.current_value, &copy),
                    s->span))
@@ -5243,7 +5256,9 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (!copy)
         return 0;
     bool found = false;
-    for (size_t i = 0; !linked_read && i < capability.reference_count; ++i)
+    for (size_t i = 0;
+         !linked_read && !reference.assumed && i < capability.reference_count;
+         ++i)
         if (!fold_bounds(
                 check, copy, &found, c,
                 c->places[capability.references[i].place - 1].current_value,
@@ -8061,8 +8076,8 @@ static bool end_bindings(Check *check, size_t floor, NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
     const NLUncheckedProof *qualified = nl_h_unchecked_data(check->artifact);
-    if (check->in_source_loan && qualified && qualified->has_read &&
-        qualified->read.assumed_conditions) {
+    if (check->in_source_loan && qualified && qualified->has_pointer &&
+        qualified->has_read && qualified->read.assumed_conditions) {
         /* Release the confined borrow package before its stability carrier.
          * This ends only a local ref value, NEVER its conditional H target.
          * No surviving unknown ref may escape this lexical teardown. */
@@ -10478,11 +10493,11 @@ static bool save_arm(Check *check, NLCheckedNodeId match,
 static int ref_order(NLReferenceFacts a, NLReferenceFacts b)
 {
     const size_t left[] = {
-        a.place,    a.incarnation,          a.scope, a.provenance, a.readable,
-        a.writable, a.occurrence_dependency};
+        a.place,    a.incarnation,           a.scope,  a.provenance, a.readable,
+        a.writable, a.occurrence_dependency, a.assumed};
     const size_t right[] = {
-        b.place,    b.incarnation,          b.scope, b.provenance, b.readable,
-        b.writable, b.occurrence_dependency};
+        b.place,    b.incarnation,           b.scope,  b.provenance, b.readable,
+        b.writable, b.occurrence_dependency, b.assumed};
     for (size_t i = 0; i < sizeof(left) / sizeof(left[0]); ++i)
         if (left[i] != right[i])
             return left[i] < right[i] ? -1 : 1;
@@ -19924,8 +19939,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
         !s->data.loan.from_ptr && nl_fixed_array_type(c, root.type);
     const bool supported_type =
         field || nl_ordinary_integer_loan_type(c, root.type) || fixed_array ||
-        (!s->data.loan.from_ptr &&
-         nl_ordinary_copy_product_type(c, root.type)) ||
+        nl_ordinary_copy_product_type(c, root.type) ||
         (!s->data.loan.from_ptr &&
          (nl_ordinary_copy_sum_type(c, root.type) ||
           (!write && nl_ordinary_sum_type(c, root.type)))) ||
@@ -20195,8 +20209,11 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
     return id;
 }
 
-static NLCheckedNodeId checked_allocated_ref(Check *check,
-                                             const NLSyntaxView *syntax)
+/* An author who writes `unchecked` vouches that a joined pointer leads to a
+ * live root of the Domain. The candidates that do not are then left out, and
+ * `assumed` says so. */
+static NLCheckedNodeId
+checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
 {
     NLSemanticContext *c = check->context;
     const bool ordinary =
@@ -20238,7 +20255,8 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
                              nl_root_pointer_type(c, pointer.type);
     if (!abstract &&
         ((!joined_link && !concrete_ref(check, pv, syntax->span)) ||
-         !reference_live(check, pv, syntax->span)))
+         (!(joined_link && assumed) &&
+          !reference_live(check, pv, syntax->span))))
         return 0;
     if (c->values[pv - 1].dependencies != NL_DEPENDENCY_FREE ||
         c->values[sv - 1].dependencies != NL_DEPENDENCY_FREE) {
@@ -20332,6 +20350,10 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
             NLReferenceFacts origin = pointer.references[i];
             NLBackingRange range;
             if (live_link_origin(c, pt.target, origin, &range) != domain) {
+                if (assumed) {
+                    *assumed = true;
+                    continue;
+                }
                 fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
                      "ALLOCATED-DOMAIN-MISMATCH",
                      "every link target requires the matching live domain");
@@ -20343,6 +20365,21 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
             origin.scope = scope;
             origin.writable = false;
             origins[result.reference_count++] = origin;
+        }
+        if (!result.reference_count) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
+                 "ALLOCATED-DOMAIN-MISMATCH",
+                 "no target of the pointer is live in this domain");
+            return 0;
+        }
+        /* The promise permits the operation. It proves no value, so a read
+         * through the ref yields one that nobody knows (spec 8.2). */
+        for (size_t i = 0; i < result.reference_count; ++i)
+            origins[i].assumed = assumed && *assumed;
+        if (result.reference_count == 1) {
+            facts = result.reference = origins[0];
+            result.references = NULL;
+            result.reference_count = 0;
         }
     } else {
         if (conflicts(check, facts.place, PLACE_ACCESS, 0, syntax->span))
@@ -20400,15 +20437,15 @@ static NLCheckedNodeId checked_allocated_ref(Check *check,
                    .lifetime_incarnation = facts.incarnation,
                    .lifetime_domain = domain,
                    .lifetime_range =
-                       joined_link ? (NLBackingRange){0}
-                                   : c->places[facts.place - 1].placement});
+                       !facts.place ? (NLBackingRange){0}
+                                    : c->places[facts.place - 1].placement});
 }
 
 static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
 {
     const NLSyntaxView *syntax = nl_syntax_node_view(node);
     if (!node->unchecked_read)
-        return checked_allocated_ref(check, syntax);
+        return checked_allocated_ref(check, syntax, NULL);
     NLSourceView spelling;
     if (!check->allocated_slice || !check->in_source_loan ||
         syntax->data.call.access != NL_ACCESS_READ ||
@@ -20433,7 +20470,9 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
                               stable = c->values[sv - 1];
     const NLSemanticTypeView pt = c->types[pointer.type - 1].view,
                              st = c->types[stable.type - 1].view;
-    if (pt.kind != NL_TYPE_PTR || !nl_recursive_local_type(c, pt.target) ||
+    if (pt.kind != NL_TYPE_PTR ||
+        (!nl_recursive_local_type(c, pt.target) &&
+         !nl_root_pointer_type(c, pointer.type)) ||
         st.kind != NL_TYPE_REF || st.target != nl_semantic_domain_type(c) ||
         st.access != NL_ACCESS_READ || st.is_exclusive ||
         pointer.dependencies != NL_DEPENDENCY_FREE ||
@@ -20454,7 +20493,8 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
         pointer.reference.place || pointer.reference_count) {
         /* Known-false is never converted to assumed. Ordinary checked
          * acquisition keeps all of its existing checks and diagnostics. */
-        id = checked_allocated_ref(check, syntax);
+        bool selected = false;
+        id = checked_allocated_ref(check, syntax, &selected);
         if (!id) {
             /* The author vouches for the joined pointer. A path that names
              * another target contradicts that, so it proves no violation. */
@@ -20464,6 +20504,7 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
             return 0;
         }
         target = view(check, id)->lifetime_place;
+        assumed = selected ? NL_AUTHOR_PTR_TARGET_DOMAIN : 0;
     } else {
         const NLUncheckedProof *recipe = nl_h_unchecked_data(check->artifact);
         if (!opaque_value(recipe, pv) || recipe->pointer_type != pointer.type ||
@@ -20542,7 +20583,8 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
     }
     const NLCheckedNodeView op = *view(check, id);
     const NLCheckedNodeView pa = *view(check, op.first_argument);
-    const NLSemanticPlaceView anchor = c->places[target - 1];
+    const NLSemanticPlaceView anchor =
+        target ? c->places[target - 1] : (NLSemanticPlaceView){0};
     p->has_read = true;
     p->read = (NLCheckedLocalAssumptionView){
         .source = check->source,
@@ -20564,7 +20606,7 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
         .stable_at_operation = true,
         .original_live_at_operation = true};
     if (check->result_world)
-        *check->result_world = true;
+        retain_entry_world(check, check->result_world);
     return id;
 }
 

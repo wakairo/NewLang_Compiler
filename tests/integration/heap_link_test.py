@@ -9,8 +9,8 @@ source = pathlib.Path(fixture).read_text()
 cases = [
     ("canonical", source, 0, ""),
     ("renamed", source.replace("Node", "Cell").replace("next", "link").replace("payload", "datum"), 0, ""),
-    ("write-read-weakening", source.replace("let root_r = ref_from_ptr(read,", "let root_r = ref_from_ptr(write,"), 4, "V1-BACKEND-UNSUPPORTED"),
-    ("scoped-alias", source.replace("replace(root_w@next,", "let link_ref=root_w@next; replace(link_ref,"), 4, "V1-BACKEND-UNSUPPORTED"),
+    ("write-read-weakening", source.replace("let root_r = ref_from_ptr(read,", "let root_r = ref_from_ptr(write,"), 0, "ordinary emitter"),
+    ("scoped-alias", source.replace("replace(root_w@next,", "let link_ref=root_w@next; replace(link_ref,"), 0, "ordinary emitter"),
     ("ordinary-write-alias", source.replace("replace(root_w@next,", "let alias=root_w; replace(alias@next,"), 0, ""),
     ("read-no-write", source.replace("let root_w = ref_from_ptr(write,", "let root_w = ref_from_ptr(read,"), 3, "P3-TYPE-MISMATCH"),
     ("ptr-base", source.replace("replace(root_w@next,", "replace(heap_head@next,"), 3, "HEAP-LINK-REF-PROFILE"),
@@ -49,7 +49,8 @@ with tempfile.TemporaryDirectory(prefix="heap-link-source-") as directory:
         if status == 0:
             # Explicit input-based native admission; no outcome-based fallback.
             # Only the separate native oracle claims actual execution.
-            assert result.stdout.startswith("/* Bounded Checked-C") and not result.stderr
+            # tests/p2476/specialized/loans.py runs what the ordinary emitter takes.
+            assert result.stdout.startswith("/* Bounded Checked-C") == (not diagnostic) and not result.stderr
             continue
         assert diagnostic in result.stderr, (name, result.stderr)
         assert not result.stdout, (name, "partial C output")
