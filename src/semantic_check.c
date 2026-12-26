@@ -265,6 +265,7 @@ typedef struct Check {
     NLSymbolId custody_binding;
     bool custody_continuation, custody_extracted, custody_final_none;
     NLValueId custody_recovered, custody_saved;
+    bool proof_limited; /* the last question reached a limit unanswered */
     NLCheckStatus status;
     NLCheckDiagnostic diagnostic;
     BodyDiagnosticPath diagnostic_path;
@@ -299,6 +300,19 @@ static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
     check->diagnostic = (NLCheckDiagnostic){
         {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0}, span};
     check->diagnostic_path = (BodyDiagnosticPath){0};
+}
+
+/* A condition without a proof. The user can do something else about a search
+ * that stopped early than about comparisons that do not say enough. */
+static void unproved(Check *check, NLSourceSpan span, const char *code,
+                     const char *message)
+{
+    const bool limited = check->proof_limited;
+    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+         limited ? "PROOF-SEARCH-LIMIT" : code,
+         limited ? "the search for a proof reached its limit; assert the "
+                   "needed comparison just before, or compare fewer values"
+                 : message);
 }
 
 static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
@@ -1955,8 +1969,12 @@ static bool checked_expression_range(void *, const NLCheckedFragment *,
 static bool checked_linear_facts(void *, NLIntegerLinear *);
 static NLIntegerPath checked_path(Check *check)
 {
-    return (NLIntegerPath){checked_expression_range, checked_linear_facts,
-                           check, true, NULL};
+    check->proof_limited = false;
+    return (NLIntegerPath){.refine = checked_expression_range,
+                           .facts = checked_linear_facts,
+                           .context = check,
+                           .finds = true,
+                           .limited = &check->proof_limited};
 }
 
 /* A Change of one element whose new value nobody knows. The caller first asks
@@ -3389,13 +3407,11 @@ static bool checked_expression_range(void *context,
 static void integer_conversion_failure(Check *check, NLSourceSpan span,
                                        bool out_of_range, const char *message)
 {
-    fail(check,
-         out_of_range ? NL_CHECK_SEMANTIC_ERROR
-                      : NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-         span,
-         out_of_range ? "NUMERIC-CONVERSION-RANGE"
-                      : "NUMERIC-CONVERSION-PRECISION",
-         message);
+    if (out_of_range)
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "NUMERIC-CONVERSION-RANGE",
+             message);
+    else
+        unproved(check, span, "NUMERIC-CONVERSION-PRECISION", message);
 }
 
 static bool ordinary_loop_control(const LoopControl *loop)
@@ -3472,6 +3488,7 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
              "expected an independent integer value");
         return 0;
     }
+    check->proof_limited = false;
     const char *const descriptor_precision =
         "narrowing needs the same current formal on its proven true edge";
     if (descriptor &&
@@ -5412,14 +5429,13 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
 static NLCheckedNodeId usize_division_failure(Check *check, NLSourceSpan span,
                                               bool remainder, bool zero)
 {
-    fail(check,
-         zero ? NL_CHECK_SEMANTIC_ERROR : NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-         span,
-         !zero       ? "USIZE-DIVISION-NONZERO"
-         : remainder ? "USIZE-REMAINDER-ZERO"
-                     : "USIZE-DIVISION-ZERO",
-         zero ? "usize divisor must be nonzero"
-              : "the evaluated divisor needs a nonzero proof");
+    if (zero)
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span,
+             remainder ? "USIZE-REMAINDER-ZERO" : "USIZE-DIVISION-ZERO",
+             "usize divisor must be nonzero");
+    else
+        unproved(check, span, "USIZE-DIVISION-NONZERO",
+                 "the evaluated divisor needs a nonzero proof");
     return 0;
 }
 
@@ -5480,6 +5496,7 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     const NLIntegerOp op = nl_integer_read_op(check->source, operator);
     bool known;
     size_t bits;
+    check->proof_limited = false;
     NLIntegerEvaluation result =
         nl_integer_eval(integer, op, a, b, &known, &bits);
     if (integer_precondition_on_path(check, integer, op, result, left, right, a,
@@ -5496,18 +5513,17 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
              result == NL_INTEGER_ZERO_DIVISOR))
             return usize_division_failure(check, operator, op == NL_INTEGER_REM,
                                           result == NL_INTEGER_ZERO_DIVISOR);
-        fail(check,
-             result == NL_INTEGER_UNPROVEN ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
-                                           : NL_CHECK_SEMANTIC_ERROR,
-             operator,
-             result == NL_INTEGER_FORBIDDEN  ? "INTEGER-OPERATOR-TYPE"
-             : result == NL_INTEGER_UNPROVEN ? "INTEGER-ARITHMETIC-PRECISION"
+        if (result == NL_INTEGER_UNPROVEN) {
+            unproved(check, operator, "INTEGER-ARITHMETIC-PRECISION",
+                     "the integer arithmetic precondition cannot be proved");
+            return 0;
+        }
+        fail(check, NL_CHECK_SEMANTIC_ERROR, operator,
+             result == NL_INTEGER_FORBIDDEN      ? "INTEGER-OPERATOR-TYPE"
              : result == NL_INTEGER_ZERO_DIVISOR ? "INTEGER-DIVISOR-ZERO"
                                                  : "INTEGER-ARITHMETIC-RANGE",
              result == NL_INTEGER_FORBIDDEN
                  ? "operation is not selected for this integer type"
-             : result == NL_INTEGER_UNPROVEN
-                 ? "the integer arithmetic precondition cannot be proved"
              : result == NL_INTEGER_ZERO_DIVISOR
                  ? "the divisor must be nonzero"
                  : "the mathematical result is outside the integer type's "
@@ -5554,6 +5570,7 @@ static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
     }
     bool known = false;
     size_t bits = 0;
+    check->proof_limited = false;
     const NLIntegerEvaluation result =
         nl_integer_shift_eval(type, a, b, &known, &bits);
     if (result != NL_INTEGER_PROVEN) {
@@ -5566,14 +5583,13 @@ static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
             return 0;
         }
         if (!fits) {
-            fail(check,
-                 result == NL_INTEGER_UNPROVEN
-                     ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
-                     : NL_CHECK_SEMANTIC_ERROR,
-                 operator,
-                 result == NL_INTEGER_UNPROVEN ? "INTEGER-SHIFT-PRECISION"
-                                               : "INTEGER-SHIFT-RANGE",
-                 "the count must be proved less than the operand's width");
+            const char *const message =
+                "the count must be proved less than the operand's width";
+            if (result == NL_INTEGER_UNPROVEN)
+                unproved(check, operator, "INTEGER-SHIFT-PRECISION", message);
+            else
+                fail(check, NL_CHECK_SEMANTIC_ERROR, operator,
+                     "INTEGER-SHIFT-RANGE", message);
             return 0;
         }
     }
@@ -5937,6 +5953,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                            a.value_dependency_count || b.value_dependency_count;
     const bool known = !guarded && a.scalar_known && b.scalar_known;
     const bool legacy_operands = quantity_atom(&lhs) && quantity_atom(&rhs);
+    check->proof_limited = false;
     if (!guarded && !legacy_operands)
         return integer_binary(check, syntax, left, right);
     const bool loop_proof = !dependent && !known && !guarded &&
@@ -5961,17 +5978,17 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
             return 0;
     }
     if (dependent || (!known && !guarded && !loop_proof)) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
-             syntax->data.equality.operator_span,
-             multiplication ? "USIZE-MULTIPLICATION-PRECISION"
-             : subtraction  ? "USIZE-SUBTRACTION-PRECISION"
-                            : "USIZE-ADDITION-PRECISION",
-             multiplication ? "multiplication needs known dependency-free "
-                              "quantity operands in this profile"
-             : subtraction  ? "subtraction needs known dependency-free "
-                              "quantity operands in this profile"
-                            : "addition needs known dependency-free quantity "
-                              "operands in this profile");
+        unproved(check, syntax->data.equality.operator_span,
+                 multiplication ? "USIZE-MULTIPLICATION-PRECISION"
+                 : subtraction  ? "USIZE-SUBTRACTION-PRECISION"
+                                : "USIZE-ADDITION-PRECISION",
+                 multiplication ? "multiplication needs known dependency-free "
+                                  "quantity operands in this profile"
+                 : subtraction
+                     ? "subtraction needs known dependency-free "
+                       "quantity operands in this profile"
+                     : "addition needs known dependency-free quantity "
+                       "operands in this profile");
         return 0;
     }
     if (multiplication &&
@@ -6161,8 +6178,8 @@ static NLCheckedNodeId copy_elements(Check *check, const NLSyntaxView *s)
         return 0;
     }
     if (!same) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
-             "SPAN-COPY-LENGTH", "copy_elements needs proved equal lengths");
+        unproved(check, s->span, "SPAN-COPY-LENGTH",
+                 "copy_elements needs proved equal lengths");
         return 0;
     }
     /* No position tells the elements of an unknown Array apart. */
@@ -6473,9 +6490,8 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
             return 0;
         }
         if (!fits) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
-                 "SPAN-SUBSPAN-BOUNDS",
-                 "subspan needs proved start and extent");
+            unproved(check, s->span, "SPAN-SUBSPAN-BOUNDS",
+                     "subspan needs proved start and extent");
             return 0;
         }
         if (unknown)
@@ -6490,9 +6506,8 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
             return 0;
         }
         if (nl_integer_range_empty(index) || index.upper >= length) {
-            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, s->span,
-                 "SPAN-ELEMENT-BOUNDS",
-                 "element needs an index below the span length");
+            unproved(check, s->span, "SPAN-ELEMENT-BOUNDS",
+                     "element needs an index below the span length");
             return 0;
         }
         /* No position tells the elements of an unknown Array apart. */

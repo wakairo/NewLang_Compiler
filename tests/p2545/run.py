@@ -1,9 +1,10 @@
-"""The memory of the linear searches never changes an answer (#2545).
+"""The memory and the limit of the linear searches never change an answer (#2545, #2554).
 
 usage: run.py CC SANITIZER
 
 memory_test.c compares the answers with and without the memory. It is also built from sources in which the
-memory leaves out one part of the input. The test has to find each of these."""
+memory leaves out one part of the input, or the limit is taken for an answer. The test has to find each of
+these."""
 import subprocess
 import sys
 import tempfile
@@ -56,8 +57,21 @@ WRONG = {
     "the upper half of the numbers": (HIGH, "    (void)(value >> 64);\n"),
     "the bounds of the types": ("        write_wide(input, words, search->maximum(search->atoms, atom));\n", ""),
     "all but the place": ("        !memcmp(known->input, input, words * sizeof(*input))) {", "        true) {"),
-    "that a short search stopped": ("    if (search->combinations < SHORT_COMBINATIONS)\n",
-                                    "    if (early || search->combinations < SHORT_COMBINATIONS)\n"),
+    "that a search reached its limit": ("    return search->cut ? NL_LINEAR_LIMIT : NL_LINEAR_NO;\n",
+                                        "    return NL_LINEAR_NO;\n"),
+    "that the facts of a proof were not all compared": ("!contradicts(&used) && !used.cut", "!contradicts(&used)"),
+    "one combination of the limit": ("search->combinations == search->limit", "search->combinations + 1 >= search->limit"),
+    "that a proof would need more facts": ("        search->cut |= goal->count > 0;\n", ""),
+    "that a sum has too many terms": ("""needed < 0 ? needed : -needed)) {
+        search->cut = true;
+""", """needed < 0 ? needed : -needed)) {
+"""),
+    "one of the facts": ("depth <= MAX_COMBINED_FACTS", "depth < MAX_COMBINED_FACTS"),
+    "the bounds of the types in an example": ("example->values[i].value < 0 ||", "search->facts == NULL ||"),
+    "the goal in an example": ("return !wrong || (example_sum(example, wrong, &sum) && sum <= 0)", "return true"),
+    "the values that an example lacks": ("if (v == example->count ||", "if (v == example->count) continue; if ("),
+    "a last look at an example": ("return example_holds(&example, search, goal ? &wrong : NULL)", "return true"),
+    "the unequal facts in an example": ("(f->unequal ? !sum : sum > 0)", "(!f->unequal && sum > 0)"),
 }
 SAME = {
     "nothing": ("", ""),

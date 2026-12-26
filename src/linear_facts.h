@@ -41,23 +41,35 @@ typedef NLWide (*NLLinearMaximum)(const void *atoms, size_t atom);
  * is bounded. Without it, or when it has no room, a search only takes longer.
  */
 typedef struct NLLinearMemory {
-    struct NLLinearAnswer *answers;
+    struct NLLinearKnown *answers;
     size_t words; /* of all the inputs in it */
 } NLLinearMemory;
 void nl_linear_forget(NLLinearMemory *);
 
-/* Facts and goal are combined without a general solver. A search that
- * reaches its limit proves nothing. The memory can be null. */
-bool nl_linear_proves(const NLLinearFact *facts, const NLLinearForm *goal,
-                      NLLinearMaximum maximum, const void *atoms,
-                      NLLinearMemory *);
+/* A search ends with a proof, or after it tried everything that it can combine,
+ * or at the limit of its work. The limit says nothing about the question. So a
+ * caller that needs to know that there is no proof has to compare with NO. */
+typedef enum {
+    NL_LINEAR_NO,
+    NL_LINEAR_YES,
+    NL_LINEAR_LIMIT
+} NLLinearAnswer;
+
+/* Facts and goal are combined without a general solver. The memory can be
+ * null. */
+NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
+                                const NLLinearForm *goal,
+                                NLLinearMaximum maximum, const void *atoms,
+                                NLLinearMemory *);
 /* The same from facts that do not contradict each other. The list may hold
  * others that do, in any order. */
-bool nl_linear_agreed(const NLLinearFact *facts, const NLLinearForm *goal,
-                      NLLinearMaximum maximum, const void *atoms,
-                      NLLinearMemory *);
-bool nl_linear_contradicts(const NLLinearFact *facts, NLLinearMaximum maximum,
-                           const void *atoms, NLLinearMemory *);
+NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
+                                const NLLinearForm *goal,
+                                NLLinearMaximum maximum, const void *atoms,
+                                NLLinearMemory *);
+NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
+                                     NLLinearMaximum maximum, const void *atoms,
+                                     NLLinearMemory *);
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b);
 
 #endif

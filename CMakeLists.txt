@@ -3010,6 +3010,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2531_call_c.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2531/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2554_proof_limit.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2554/run.py"
+        "$<TARGET_FILE:newlangc>")
     add_test(NAME p2545_linear_memory.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2545/run.py"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3555,7 +3558,8 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2491_copy_elements.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2514_c_library.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2531_call_c.integration PROPERTIES TIMEOUT 180)
-    set_tests_properties(p2545_linear_memory.unit PROPERTIES TIMEOUT 180 PROCESSORS 2)
+    set_tests_properties(p2554_proof_limit.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2545_linear_memory.unit PROPERTIES TIMEOUT 300 PROCESSORS 2)
     set_tests_properties(p2543_unused_types.integration PROPERTIES TIMEOUT 120)
     set_tests_properties(p2543_old_value.integration PROPERTIES TIMEOUT 240)
     set_tests_properties(p2543_operands.integration PROPERTIES TIMEOUT 120)
