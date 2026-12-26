@@ -174,6 +174,7 @@ typedef struct {
     void *context;
     bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
     struct NLLinearMemory *memory; /* of the question around this one */
+    bool *limited; /* set when a question without a proof reached a limit */
 } NLIntegerPath;
 /* What every iteration of a loop keeps between its parameters and the values
  * from before it. An inquiry that fails without one asks for it. The entry
@@ -252,6 +253,7 @@ bool nl_integer_replay_span_element_range(const NLCheckedFragment *,
 typedef struct {
     bool bounded;
     bool skipped;
+    NLValueId given; /* no operation of the function issued this ref */
 } NLIntegerSpanPoint;
 bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
                            NLCheckedNodeId reference, bool inductive_loop,

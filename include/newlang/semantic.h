@@ -137,7 +137,7 @@ typedef struct {
     NLProvenance provenance;
     bool readable;
     bool writable;
-    uint16_t reserved;
+    uint16_t assumed; /* 1: an unproved promise chose this referent */
     NLOccurrenceId
         occurrence_dependency; /* refs only, separate from provenance */
 } NLReferenceFacts;
@@ -212,7 +212,9 @@ typedef struct {
                           * when that arm ends; it stands for any Domain */
     bool implicit_local; /* source-created bounded local root; place/incarnation
                            is its nominal implicit governing identity */
-    uint32_t reserved;
+    bool stand_in;       /* what a ref parameter names while its body cannot
+                          * tell which element the caller lent */
+    uint8_t reserved[3];
     NLDomainId governing_domain; /* zero: implicit compiler-managed local */
     NLIncarnationId incarnation;
     NLValueFactId current_fact;

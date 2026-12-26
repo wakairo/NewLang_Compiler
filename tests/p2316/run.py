@@ -49,8 +49,8 @@ def check_pointer(owned, code):
         for name in (b"address", b"alias")
     )
     reborrow = reloan[0][3]
-    assert b"const uint8_t *const nl_local_" + alias + b" = nl_local_" + address + b";" in code
-    assert b"const uint8_t *const nl_local_" + reborrow + b" = nl_local_" + alias + b";" in code
+    assert b"const uintptr_t nl_local_" + alias + b" = nl_local_" + address + b";" in code
+    assert b"const uint8_t *const nl_local_" + reborrow + b" = (const uint8_t *)nl_local_" + alias + b";" in code
 
 
 def main(compiler, observer, host, sanitizer):

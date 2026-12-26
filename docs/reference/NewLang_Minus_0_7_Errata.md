@@ -36,9 +36,12 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 
 A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。
 
+### 追加の中の直し（本文に反映済み）
+
+- **A8、§31.2 の重なり：** [決まった文](https://github.com/wakairo/NewLang_Compiler/issues/2535#issuecomment-8088585167) に替えた（`a592c123`）。
+
 ### 追加の中の直し（本文に未反映）
 
-- **A8、§31.2 の重なり：** [決まった文](https://github.com/wakairo/NewLang_Compiler/issues/2535#issuecomment-8088585167) に替える。
 - **A6：** §§25.2b と 34.6 は、まだ「一般の ref parameter は Deferred」とだけ書く。E4 を入れる時に、固定 Array への `ref` を除く。
 
 ## 言い換えだけの変更

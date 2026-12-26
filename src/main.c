@@ -6711,6 +6711,8 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
     parse = nl_parser_parse_function_unit(parser, &unit, &parse_diagnostic);
     if (parse != NL_PARSE_OK) {
+        if (parse == NL_PARSE_OUT_OF_MEMORY)
+            reading->status = NL_CHECK_OUT_OF_MEMORY;
         result = render_parse_failure(source, &parse_diagnostic);
         goto cleanup;
     }
