@@ -135,6 +135,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 .incomplete = source->types[i].incomplete,
                 .recursive_header = source->types[i].recursive_header,
                 .linked = source->types[i].linked,
+                .foreign = source->types[i].foreign,
                 .ordinary_result = source->types[i].ordinary_result,
                 .ordinary_sum_depth = source->types[i].ordinary_sum_depth,
                 .option_target = source->types[i].option_target,
@@ -1672,23 +1673,28 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS)
         return NL_CHECK_RESOURCE_LIMIT;
     NLTypeEntry completed = *entry;
-    bool copy = true, discardable = true, heap = false;
+    bool copy = true, discardable = true, heap = false, packages = true;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId payload = variants[i].payload;
         if (payload) {
             if (payload > c->type_count ||
                 (!entry->name && payload == nl_semantic_domain_type(c)))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
-            if (c->types[payload - 1].view.owns_heap &&
-                (payload != entry->option_target ||
-                 !nl_heap_array_type(c, payload)))
+            const NLSemanticTypeView view = c->types[payload - 1].view;
+            /* Section 26.26a: a sum carries an owner as its own payload. */
+            if (view.owns_heap &&
+                (view.kind == NL_TYPE_SUM || entry->ordinary_result))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
-            heap |= c->types[payload - 1].view.owns_heap;
-            copy &= c->types[payload - 1].view.is_copy;
-            discardable &= c->types[payload - 1].view.is_discardable;
+            packages &= nl_package_type(&view);
+            heap |= view.owns_heap;
+            copy &= view.is_copy;
+            discardable &= view.is_discardable;
         }
         completed.variant_types[i] = payload;
     }
+    /* No arm may hold an authority whose pair a join would have to keep. */
+    if (heap && !packages)
+        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     NLSumLayout layout;
     if (!nl_ordinary_sum_layout(c, completed.variant_types, count, &layout))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;

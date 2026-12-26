@@ -19,6 +19,7 @@ void nl_body_release(NLFunctionBody *body)
         return;
     for (size_t i = 0; i < body->count; ++i)
         free(body->parameter_names[i]);
+    free(body->foreign);
     nl_syntax_tree_destroy(body->syntax);
     nl_source_destroy(body->source);
     free(body);
@@ -77,6 +78,50 @@ NLCheckStatus nl_body_create_span(const NLSource *source, NLSourceSpan span,
 failure:
     nl_body_release(body);
     return status;
+}
+
+NLCheckStatus nl_body_create_foreign(const char *name,
+                                     const NLFunctionParameter *parameters,
+                                     size_t count, NLFunctionBody **out)
+{
+    size_t size = sizeof("{c()}");
+    for (size_t i = 0; i < count; ++i)
+        size += strlen(parameters[i].name) + 1;
+    char *const text = malloc(size);
+    if (!text)
+        return NL_CHECK_OUT_OF_MEMORY;
+    strcpy(text, "{c(");
+    for (size_t i = 0; i < count; ++i) {
+        strcat(text, i ? "," : "");
+        strcat(text, parameters[i].name);
+    }
+    strcat(text, ")}");
+    const size_t length = strlen(text);
+    NLSource *source = NULL;
+    const NLSourceStatus created =
+        nl_source_create(text, length, "<extern-c>", &source);
+    free(text);
+    NLFunctionBody *body = NULL;
+    NLCheckStatus status =
+        created == NL_SOURCE_OK
+            ? nl_body_create_span(source, (NLSourceSpan){0, length}, parameters,
+                                  count, &body)
+        : created == NL_SOURCE_OUT_OF_MEMORY ? NL_CHECK_OUT_OF_MEMORY
+                                             : NL_CHECK_RESOURCE_LIMIT;
+    nl_source_destroy(source);
+    if (status != NL_CHECK_OK)
+        return status;
+    body->foreign = malloc(strlen(name) + 1);
+    if (!body->foreign) {
+        nl_body_release(body);
+        return NL_CHECK_OUT_OF_MEMORY;
+    }
+    strcpy(body->foreign, name);
+    for (NLSyntaxNode *n = body->syntax->nodes; n; n = n->owned_next)
+        if (n->view.kind == NL_SYNTAX_EXPR_CALL)
+            n->view.kind = NL_SYNTAX_FOREIGN_CALL;
+    *out = body;
+    return NL_CHECK_OK;
 }
 
 NLCheckStatus nl_body_create(const NLSyntaxTree *syntax,

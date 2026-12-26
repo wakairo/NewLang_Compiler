@@ -47,7 +47,7 @@ static const char help[] =
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
-    "       newlangc --emit-c-library OUTPUT SOURCE\n"
+    "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
     "       newlangc --experimental-c17-u8-export FUNCTION SOURCE\n"
     "NewLang production compiler P0 bootstrap.\n"
     "  --version  Print the deterministic compiler version.\n"
@@ -62,6 +62,9 @@ static const char help[] =
     "  --emit-c-library OUTPUT SOURCE\n"
     "             Write OUTPUT.c and OUTPUT.h, with which C calls the\n"
     "             export(c) functions. main is not needed.\n"
+    "  --c-header HEADER\n"
+    "             Include HEADER, which declares the extern(c) functions and\n"
+    "             types, in OUTPUT_extern.c. Repeat it for more, in order.\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
     "             Experimental Copy-only u8 export with a fixed C17 header;\n"
     "             not general FFI.\n"
@@ -6565,7 +6568,8 @@ static int compile_exports(const char *path, const NLSource *source,
         nl_syntax_node_view(nl_syntax_tree_root(unit));
     ExportCall *const calls =
         calloc(root->data.function_unit.count, sizeof(*calls));
-    CopyCallPlan plan = {.assume_contracts = assume_contracts};
+    CopyCallPlan plan = {.assume_contracts = assume_contracts,
+                         .library = library ? library->name : NULL};
     size_t count = 0;
     int result = 1;
     if (!calls)
@@ -6656,7 +6660,8 @@ static int compile_exports(const char *path, const NLSource *source,
         ok = fclose(stream) == 0 && ok && origin &&
              export_emit_library(library, &plan, context, calls, count,
                                  origin) &&
-             fflush(library->source) == 0 && fflush(library->header) == 0;
+             fflush(library->source) == 0 && fflush(library->header) == 0 &&
+             (!library->foreign || fflush(library->foreign) == 0);
         free(origin);
     }
     if (!ok)
@@ -6735,6 +6740,20 @@ static int compile_v0_reading(const char *path, bool check_only,
         goto cleanup;
     }
 
+    if (!check_only && (!library || !library->header_count))
+        for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
+            if ((n->view.kind == NL_SYNTAX_FUNCTION &&
+                 n->view.data.function.foreign) ||
+                (n->view.kind == NL_SYNTAX_AVS_STRUCT &&
+                 n->view.data.avs_struct.foreign)) {
+                result = report_error(
+                    "EXTERN-HEADER",
+                    library ? "extern(c) needs --c-header with the header "
+                              "that declares it"
+                            : "extern(c) needs --emit-c-library",
+                    path, 4);
+                goto cleanup;
+            }
     if (library || check_only) {
         bool exports = library != NULL;
         for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
@@ -7467,37 +7486,47 @@ static bool library_name_safe(const char *name)
     return *name && *name != '.' && name[strspn(name, allowed)] == '\0';
 }
 
-/* Writes OUTPUT.c and OUTPUT.h. */
+/* Writes OUTPUT.c and OUTPUT.h, and OUTPUT_extern.c for calls of C. */
 static int emit_c_library(const char *output, const char *source,
+                          const char *const *headers, size_t header_count,
                           bool assume_contracts)
 {
-    StagedOutput staged[2] = {{0}};
+    static const char *const suffixes[] = {".c", ".h", "_extern.c"};
+    StagedOutput staged[3] = {{0}};
+    const size_t files = header_count ? 3 : 2;
     const char *const slash = strrchr(output, '/');
     const size_t length = strlen(output);
-    char *const path = malloc(length + 3);
+    char *const path = malloc(length + sizeof("_extern.c"));
     int result = 1;
     bool ok = path != NULL && library_name_safe(slash ? slash + 1 : output);
-    for (size_t i = 0; ok && i < 2; ++i) {
+    for (size_t i = 0; ok && i < files; ++i) {
         memcpy(path, output, length);
-        memcpy(path + length, i ? ".h" : ".c", 3);
+        strcpy(path + length, suffixes[i]);
         ok = staged_open(&staged[i], path, source);
     }
     if (ok) {
-        const ExportLibrary library = {staged[0].stream, staged[1].stream,
-                                       slash ? slash + 1 : output};
+        const ExportLibrary library = {.source = staged[0].stream,
+                                       .header = staged[1].stream,
+                                       .foreign = staged[2].stream,
+                                       .name = slash ? slash + 1 : output,
+                                       .headers = headers,
+                                       .header_count = header_count};
         result = compile_v0_to_with_contracts(source, false, NULL, NULL,
                                               &library, assume_contracts);
-        const bool code = staged_close(&staged[0]);
-        const bool header = staged_close(&staged[1]);
-        ok = (code && header) || result != 0;
-        for (size_t i = 0; ok && result == 0 && i < 2; ++i)
+        bool closed = true;
+        for (size_t i = 0; i < files; ++i)
+            closed = staged_close(&staged[i]) && closed;
+        ok = closed || result != 0;
+        for (size_t i = 0; ok && result == 0 && i < files; ++i)
             ok = staged_publish(&staged[i], source);
     }
     if (!ok)
         result = report_error("V0-C-FILE", "cannot safely write the C library",
                               output, 1);
     free(path);
-    return staged_destroy(&staged[1], staged_destroy(&staged[0], result));
+    for (size_t i = 0; i < files; ++i)
+        result = staged_destroy(&staged[i], result);
+    return result;
 }
 
 static int emit_c17_to(const char *output, const char *source)
@@ -7511,9 +7540,23 @@ int main(int argc, char **argv)
     /* Embedded callers may supply exactly argc slots. Keep that vector intact.
      */
     const char *arguments[4] = {NULL};
+    enum {
+        MAX_C_HEADERS = 32
+    };
+    const char *headers[MAX_C_HEADERS];
+    size_t header_count = 0;
     int positional = 1;
     for (int i = 1; i < argc; ++i) {
         static const char option[] = "--contracts=";
+        if (strcmp(argv[i], "--c-header") == 0) {
+            if (++i == argc || header_count == MAX_C_HEADERS || !*argv[i] ||
+                strpbrk(argv[i], "\"\\\n\r"))
+                return report_error("P0-CLI-C-HEADER",
+                                    "expected the name of a C header",
+                                    i < argc ? argv[i] : "--c-header", 2);
+            headers[header_count++] = argv[i];
+            continue;
+        }
         if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {
             if (positional < 4)
                 arguments[positional] = argv[i];
@@ -7533,6 +7576,10 @@ int main(int argc, char **argv)
         assume_contracts = assume;
     }
     argc = positional;
+    if (header_count &&
+        (argc != 4 || strcmp(arguments[1], "--emit-c-library") != 0))
+        return report_error("P0-CLI-C-HEADER",
+                            "--c-header needs --emit-c-library", headers[0], 2);
     if (explicit_contracts && argc == 1)
         return report_error("P0-CLI-ARGUMENT", "contracts mode needs a source",
                             "use --help", 2);
@@ -7552,7 +7599,8 @@ int main(int argc, char **argv)
     if (argc == 4 && strcmp(arguments[1], "--emit-c-library") == 0 &&
         arguments[2][0] != '-' && arguments[2][0] != '\0' &&
         arguments[3][0] != '-')
-        return emit_c_library(arguments[2], arguments[3], assume_contracts);
+        return emit_c_library(arguments[2], arguments[3], headers, header_count,
+                              assume_contracts);
     if (argc == 4 &&
         strcmp(arguments[1], "--experimental-c17-u8-export") == 0 &&
         arguments[3][0] != '-') {

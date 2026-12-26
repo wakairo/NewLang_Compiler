@@ -9,7 +9,10 @@
 /* The files of a C library (section 31.1). `name` is their common leaf name. */
 typedef struct {
     FILE *source, *header;
+    FILE *foreign; /* NAME_extern.c, empty without a call of C */
     const char *name;
+    const char *const *headers; /* those that declare what C defines */
+    size_t header_count;
 } ExportLibrary;
 
 /* The checked call that stands for every call of one function from C. The
@@ -94,14 +97,33 @@ static bool export_span_argument(const NLExportParameter *p)
 
 /* The header shows the names of the source. The definition numbers its
  * parameters, so that no name of the source can hide what it uses. */
+typedef enum {
+    EXPORT_HEADER, /* what C includes */
+    EXPORT_ENTRY,  /* the definition of the same function */
+    EXPORT_INNER   /* the entry of the unit, behind one that names C's types */
+} ExportSignature;
+
+static bool export_names_foreign(const NLExportParameter *forms, size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (forms[i].form == NL_EXPORT_FOREIGN)
+            return true;
+    return false;
+}
+
 static bool export_emit_signature(FILE *stream, const NLSemanticContext *c,
                                   const ExportCall *call,
-                                  const NLExportParameter *forms, bool header)
+                                  const NLExportParameter *forms,
+                                  ExportSignature kind, const char *library)
 {
+    const bool header = kind == EXPORT_HEADER;
     const NLFunctionEntry *const function = &c->functions[call->function - 1];
     if (!export_emit_value_type(stream, c, function->result) ||
-        fprintf(stream, " %s(%s", function->name,
-                function->count ? "" : "void") < 0)
+        fputc(' ', stream) == EOF ||
+        !(kind == EXPORT_INNER
+              ? foreign_emit_symbol(stream, "entry", library, function->name)
+              : fputs(function->name, stream) >= 0) ||
+        fputs(function->count ? "(" : "(void", stream) < 0)
         return false;
     for (size_t i = 0; i < function->count; ++i) {
         const NLExportParameter *const p = &forms[i];
@@ -109,8 +131,12 @@ static bool export_emit_signature(FILE *stream, const NLSemanticContext *c,
         const char *const name = function->body->parameter_names[i];
         if (fputs(i ? ", " : "", stream) < 0 ||
             (pointer && !p->writable && fputs("const ", stream) < 0) ||
-            !(p->form == NL_EXPORT_TEXT
-                  ? fputs("char", stream) >= 0
+            !(p->form == NL_EXPORT_TEXT ? fputs("char", stream) >= 0
+              : p->form == NL_EXPORT_FOREIGN
+                  ? fputs(kind == EXPORT_INNER
+                              ? "void"
+                              : nl_foreign_type_name(&c->types[p->value - 1]),
+                          stream) >= 0
                   : export_emit_value_type(stream, c, p->value)) ||
             fputs(pointer ? " *" : " ", stream) < 0 ||
             (header ? fputs(name, stream) < 0
@@ -128,8 +154,10 @@ static bool export_must_differ(const NLExportParameter *a,
                                const NLExportParameter *b)
 {
     const bool ranges =
-        (export_span_argument(a) || a->form == NL_EXPORT_REFERENCE) &&
-        (export_span_argument(b) || b->form == NL_EXPORT_REFERENCE);
+        (export_span_argument(a) || a->form == NL_EXPORT_REFERENCE ||
+         a->form == NL_EXPORT_FOREIGN) &&
+        (export_span_argument(b) || b->form == NL_EXPORT_REFERENCE ||
+         b->form == NL_EXPORT_FOREIGN);
     return ranges && (a->writable || b->writable) &&
            !(export_span_argument(a) && export_span_argument(b) &&
              a->value == b->value);
@@ -150,13 +178,98 @@ static bool export_emit_parameter(FILE *stream, const NLSemanticContext *c,
         return fputs(value, stream) >= 0;
     if (p->form == NL_EXPORT_OPTIONAL_VALUE)
         return fprintf(stream, "Option<%s>", value) >= 0;
-    if (p->form == NL_EXPORT_REFERENCE)
+    if (p->form == NL_EXPORT_REFERENCE || p->form == NL_EXPORT_FOREIGN)
         return (nl_fixed_array_type(c, t.target)
                     ? fprintf(stream, "ref<%s,Array<%s,%zu>>", access, value,
                               p->count)
                     : fprintf(stream, "ref<%s,%s>", access, value)) >= 0;
     return fprintf(stream, p->nonnull ? "span<%s,%s>" : "Option<span<%s,%s>>",
                    access, value) >= 0;
+}
+
+/* Marks each function that the bodies of a marked one name in a call. */
+static void export_mark_reached(const NLSemanticContext *c, bool *reached)
+{
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < c->function_count; ++i) {
+            const NLFunctionBody *const body = c->functions[i].body;
+            if (!reached[i] || !body || body->foreign)
+                continue;
+            for (const NLSyntaxNode *n = body->syntax->nodes; n;
+                 n = n->owned_next)
+                for (size_t j = 0; j < c->function_count; ++j)
+                    if (n->view.kind == NL_SYNTAX_EXPR_CALL && !reached[j] &&
+                        nl_array4_word(body->source, n->view.data.call.callee,
+                                       c->functions[j].name))
+                        more = reached[j] = true;
+        }
+    }
+}
+
+/* Two declarations can give one function of C. */
+static bool export_reached_before(const NLSemanticContext *c,
+                                  const bool *reached, size_t function)
+{
+    for (size_t i = 0; i < function; ++i)
+        if (reached[i] && c->functions[i].body &&
+            c->functions[i].body->foreign &&
+            !strcmp(c->functions[i].body->foreign,
+                    c->functions[function].body->foreign))
+            return true;
+    return false;
+}
+
+/* Whether a declaration of the function of C has a range or an object of C. */
+static bool export_receives_address(const NLSemanticContext *c,
+                                    const bool *reached, const char *name)
+{
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *const f = &c->functions[i];
+        if (!reached[i] || !f->body || !f->body->foreign ||
+            strcmp(f->body->foreign, name))
+            continue;
+        for (size_t j = 0; j < f->count; ++j)
+            switch (c->types[f->parameters[j] - 1].view.kind) {
+            case NL_TYPE_REF:
+            case NL_TYPE_SPAN:
+            case NL_TYPE_SUM: /* Option<span> */
+                return true;
+            default:
+                break;
+            }
+    }
+    return false;
+}
+
+static bool export_emit_reached(FILE *stream, const NLSemanticContext *c,
+                                size_t function)
+{
+    bool *const reached = calloc(c->function_count, sizeof(*reached));
+    if (!reached)
+        return false;
+    reached[function - 1] = true;
+    export_mark_reached(c, reached);
+    bool ok = true;
+    for (int values = 0; values < 2; ++values) {
+        bool any = false;
+        for (size_t i = 0; i < c->function_count; ++i) {
+            const NLFunctionBody *const body = c->functions[i].body;
+            if (!reached[i] || !body || !body->foreign ||
+                export_reached_before(c, reached, i) ||
+                export_receives_address(c, reached, body->foreign) == values)
+                continue;
+            ok = ok && fprintf(stream, "%s%s",
+                               any      ? ", "
+                               : values ? " *   can call, with values only, "
+                                        : " *   can call ",
+                               body->foreign) >= 0;
+            any = true;
+        }
+        ok = ok && (!any || fputc('\n', stream) != EOF);
+    }
+    free(reached);
+    return ok;
 }
 
 /* What the caller has to know, beside the declaration. */
@@ -184,9 +297,11 @@ static bool export_emit_contract(FILE *stream, const NLSemanticContext *c,
                  ? fprintf(stream, "%s_len elements", names[i])
              : p->form == NL_EXPORT_OPTIONAL_VALUE
                  ? fputs("one value, read before the function begins", stream)
+             : p->form == NL_EXPORT_FOREIGN
+                 ? fputs("one object of C, whose size is not known", stream)
                  : fprintf(stream, "%zu element%s", p->count,
                            p->count == 1 ? "" : "s")) < 0 ||
-            (p->writable &&
+            (p->writable && p->form != NL_EXPORT_FOREIGN &&
              fputs(", written, and initialized before the call", stream) < 0) ||
             fprintf(stream, "; %s\n",
                     p->nonnull ? "NULL stops the program"
@@ -202,14 +317,44 @@ static bool export_emit_contract(FILE *stream, const NLSemanticContext *c,
                         " *   an overlap of %s and %s stops the program\n",
                         names[i], names[j]) < 0)
                 return false;
-    return fputs(" */\n", stream) >= 0;
+    return export_emit_reached(stream, c, call->function) &&
+           fputs(" */\n", stream) >= 0;
+}
+
+static bool export_emit_includes(FILE *stream, const ExportLibrary *library)
+{
+    for (size_t i = 0; i < library->header_count; ++i)
+        if (fprintf(stream, "#include \"%s\"\n", library->headers[i]) < 0)
+            return false;
+    return true;
+}
+
+/* The types of C that the declarations name. struct and union names need no
+ * header of the product, which not every file can include twice. */
+static bool export_emit_foreign_types(FILE *stream, const NLSemanticContext *c,
+                                      const ExportLibrary *library)
+{
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].foreign &&
+            !strchr(nl_foreign_type_name(&c->types[i]), ' '))
+            return export_emit_includes(stream, library);
+    for (size_t i = 0; i < c->type_count; ++i)
+        if (c->types[i].foreign &&
+            fprintf(stream, "%s;\n", nl_foreign_type_name(&c->types[i])) < 0)
+            return false;
+    return true;
 }
 
 static bool export_emit_header(FILE *stream, const NLSemanticContext *c,
                                const ExportCall *calls, size_t count,
                                const NLExportParameter *const *forms,
-                               const char *name)
+                               const ExportLibrary *library, bool foreign)
 {
+    const char *const name = library->name;
+    bool typed = false;
+    for (size_t i = 0; i < count; ++i)
+        typed |= export_names_foreign(
+            forms[i], c->functions[calls[i].function - 1].count);
     char guard[NAME_MAX + 1] = {0};
     for (size_t i = 0; name[i] && i < NAME_MAX; ++i)
         guard[i] = name[i] == '-' || name[i] == '.' ? '_' : name[i];
@@ -217,8 +362,10 @@ static bool export_emit_header(FILE *stream, const NLSemanticContext *c,
                 "#ifndef NEWLANG_EXPORT_%s\n#define NEWLANG_EXPORT_%s\n\n"
                 "#include <stdbool.h>\n"
                 "#include <stddef.h>\n"
-                "#include <stdint.h>\n\n",
+                "#include <stdint.h>\n",
                 guard, guard) < 0 ||
+        (typed && !export_emit_foreign_types(stream, c, library)) ||
+        fputc('\n', stream) == EOF ||
         fputs(
             "/* A length counts elements, not bytes.\n"
             " *\n"
@@ -260,20 +407,40 @@ static bool export_emit_header(FILE *stream, const NLSemanticContext *c,
             " * No other function of the program, its libraries or its target "
             "environment\n"
             " * may have the name of one of these. */\n",
-            stream) < 0)
+            stream) < 0 ||
+        (foreign &&
+         fputs(
+             "/* Some of these call C again. For each, the caller also "
+             "promises:\n"
+             " *   - the functions of C that it names do not touch a range "
+             "of this call,\n"
+             " *     also through a function that they call, unless the "
+             "range is passed to\n"
+             " *     them. For those that it names with values only, the "
+             "author of the\n"
+             " *     declaration promises this, and the caller has nothing to "
+             "read;\n"
+             " *   - an object of a type of C is alive during the call, and "
+             "what those\n"
+             " *     functions can free or write through it does not overlap "
+             "a range or\n"
+             " *     another object of this call. */\n",
+             stream) < 0))
         return false;
     for (size_t i = 0; i < count; ++i)
         if (!export_emit_contract(stream, c, &calls[i], forms[i]) ||
-            !export_emit_signature(stream, c, &calls[i], forms[i], true) ||
+            !export_emit_signature(stream, c, &calls[i], forms[i],
+                                   EXPORT_HEADER, name) ||
             fputs(";\n", stream) < 0)
             return false;
     return fputs("\n#endif\n", stream) >= 0;
 }
 
 /* Every comparison is of integers. No sum or product can wrap. */
-static bool export_emit_checks(FILE *stream, bool range, bool apart, bool text)
+static bool export_emit_checks(FILE *stream, bool pointer, bool range,
+                               bool apart, bool text)
 {
-    return (!range ||
+    return (!pointer ||
             fputs("#include <stdio.h>\n"
                   "#include <stdlib.h>\n\n"
                   "static _Noreturn void nl_refuse(const char *function, "
@@ -283,8 +450,10 @@ static bool export_emit_checks(FILE *stream, bool range, bool apart, bool text)
                   "    fprintf(stderr, \"NewLang: %s: %s: %s\\n\", function, "
                   "argument, reason);\n"
                   "    abort();\n"
-                  "}\n"
-                  "static inline uintptr_t nl_range_end(const char *function, "
+                  "}\n",
+                  stream) >= 0) &&
+           (!range ||
+            fputs("static inline uintptr_t nl_range_end(const char *function, "
                   "const char *argument,\n"
                   "                                     const void *start, "
                   "size_t count, size_t size,\n"
@@ -342,12 +511,17 @@ static bool export_emit_span(FILE *stream, const NLExportParameter *p, size_t i)
 
 static bool export_emit_definition(FILE *stream, const NLSemanticContext *c,
                                    const ExportCall *call,
-                                   const NLExportParameter *forms)
+                                   const NLExportParameter *forms,
+                                   const char *library)
 {
     const NLFunctionEntry *const function = &c->functions[call->function - 1];
     char *const *const names = function->body->parameter_names;
     if (fputc('\n', stream) == EOF ||
-        !export_emit_signature(stream, c, call, forms, false) ||
+        !export_emit_signature(stream, c, call, forms,
+                               export_names_foreign(forms, function->count)
+                                   ? EXPORT_INNER
+                                   : EXPORT_ENTRY,
+                               library) ||
         fputs("\n{\n", stream) < 0)
         return false;
     for (size_t i = 0; i < function->count; ++i)
@@ -373,6 +547,16 @@ static bool export_emit_definition(FILE *stream, const NLSemanticContext *c,
         bool compared = false;
         for (size_t j = 0; j < function->count; ++j)
             compared |= j != i && export_must_differ(p, &forms[j]);
+        if (p->form == NL_EXPORT_FOREIGN) {
+            /* Its size is not known, but it has a first byte. */
+            if (compared &&
+                fprintf(stream,
+                        "    const uintptr_t nl_e%zu = (uintptr_t)nl_a%zu + "
+                        "1;\n",
+                        i, i) < 0)
+                return false;
+            continue;
+        }
         if (fputs("    ", stream) < 0 ||
             (compared ? fprintf(stream, "const uintptr_t nl_e%zu = ", i)
                       : fputs("(void)", stream)) < 0 ||
@@ -443,6 +627,76 @@ static bool export_emit_definition(FILE *stream, const NLSemanticContext *c,
     return fputs(");\n}\n", stream) >= 0;
 }
 
+/* NAME_extern.c. Only this file sees the headers of the product, whose macros
+ * could change any other generated line. */
+static bool export_emit_foreign(const ExportLibrary *library,
+                                const CopyCallPlan *plan,
+                                const NLSemanticContext *c,
+                                const ExportCall *calls, size_t count,
+                                const NLExportParameter *const *forms,
+                                const char *origin)
+{
+    FILE *const stream = library->foreign;
+    if (fputs(origin, stream) < 0 || !export_emit_includes(stream, library) ||
+        fputs("#include <stdbool.h>\n"
+              "#include <stddef.h>\n"
+              "#include <stdint.h>\n\n"
+              "/* The C compiler compares each call with the declaration of "
+              "C. */\n"
+              "#pragma GCC diagnostic error \"-Wconversion\"\n"
+              "#pragma GCC diagnostic error \"-Wsign-conversion\"\n"
+              "#pragma GCC diagnostic error \"-Wint-conversion\"\n"
+              "#pragma GCC diagnostic error \"-Wincompatible-pointer-types\"\n"
+              "#pragma GCC diagnostic error "
+              "\"-Wimplicit-function-declaration\"\n"
+              "#ifdef __clang__\n"
+              "#pragma GCC diagnostic error "
+              "\"-Wincompatible-pointer-types-discards-qualifiers\"\n"
+              "#else\n"
+              "#pragma GCC diagnostic error \"-Wdiscarded-qualifiers\"\n"
+              "#endif\n"
+              "#pragma GCC diagnostic ignored \"-Wpointer-sign\"\n"
+              "struct nl_none;\n",
+              stream) < 0)
+        return false;
+    for (size_t i = 0; i < plan->count; ++i) {
+        const NLFunctionEntry *const f =
+            copy_call_declaration(&plan->functions[i]);
+        if (f->body->foreign &&
+            (!foreign_emit_wrapper(stream, c, f, library->name) ||
+             fputs(";\n", stream) < 0 ||
+             !foreign_emit_call(stream, c, f, library->name)))
+            return false;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        const NLFunctionEntry *const f = &c->functions[calls[i].function - 1];
+        if (!export_names_foreign(forms[i], f->count))
+            continue;
+        if (!export_emit_signature(stream, c, &calls[i], forms[i], EXPORT_INNER,
+                                   library->name) ||
+            fputs(";\n", stream) < 0 ||
+            !export_emit_signature(stream, c, &calls[i], forms[i], EXPORT_ENTRY,
+                                   library->name) ||
+            fputs(";\n", stream) < 0 ||
+            !export_emit_signature(stream, c, &calls[i], forms[i], EXPORT_ENTRY,
+                                   library->name) ||
+            fputs(f->result == nl_semantic_unit_type(c) ? "\n{\n    "
+                                                        : "\n{\n    return ",
+                  stream) < 0 ||
+            !foreign_emit_symbol(stream, "entry", library->name, f->name) ||
+            fputc('(', stream) == EOF)
+            return false;
+        for (size_t j = 0; j < f->count; ++j)
+            if (fprintf(stream, "%snl_a%zu", j ? ", " : "", j) < 0 ||
+                (nl_export_counted(&forms[i][j]) &&
+                 fprintf(stream, ", nl_n%zu", j) < 0))
+                return false;
+        if (fputs(");\n}\n", stream) < 0)
+            return false;
+    }
+    return true;
+}
+
 static bool export_emit_library(const ExportLibrary *library,
                                 const CopyCallPlan *plan,
                                 const NLSemanticContext *c,
@@ -450,7 +704,9 @@ static bool export_emit_library(const ExportLibrary *library,
                                 const char *origin)
 {
     NLExportParameter **const forms = calloc(count, sizeof(*forms));
-    bool ok = forms != NULL, range = false, apart = false, text = false;
+    bool ok = forms != NULL, pointer = false, range = false, apart = false,
+         text = false;
+    bool typed = false;
     for (size_t i = 0; ok && i < count; ++i) {
         const NLFunctionEntry *const f = &c->functions[calls[i].function - 1];
         forms[i] = calloc(f->count + 1, sizeof(**forms));
@@ -462,23 +718,41 @@ static bool export_emit_library(const ExportLibrary *library,
                                       p->data.parameter.nonnull,
                                       p->data.parameter.cstr, &forms[i][j]);
             n = nl_syntax_next_argument(n);
-            range |= forms[i][j].form != NL_EXPORT_VALUE;
+            pointer |= forms[i][j].form != NL_EXPORT_VALUE;
+            range |= forms[i][j].form != NL_EXPORT_VALUE &&
+                     forms[i][j].form != NL_EXPORT_FOREIGN;
+            typed |= forms[i][j].form == NL_EXPORT_FOREIGN;
             text |= forms[i][j].form == NL_EXPORT_TEXT;
             for (size_t k = 0; k < j; ++k)
                 apart |= export_must_differ(&forms[i][j], &forms[i][k]);
         }
     }
-    ok =
-        ok && fputs(origin, library->header) >= 0 &&
-        export_emit_header(library->header, c, calls, count,
-                           (const NLExportParameter *const *)forms,
-                           library->name) &&
-        fputs(origin, library->source) >= 0 &&
-        fprintf(library->source, "#include \"%s.h\"\n\n", library->name) >= 0 &&
-        copy_call_emit(library->source, plan, 0) &&
-        export_emit_checks(library->source, range, apart, text);
+    ok = ok && fputs(origin, library->header) >= 0 &&
+         export_emit_header(library->header, c, calls, count,
+                            (const NLExportParameter *const *)forms, library,
+                            plan->calls_foreign) &&
+         fputs(origin, library->source) >= 0 &&
+         (typed ? fputs("#include <stdbool.h>\n\n", library->source)
+                : fprintf(library->source, "#include \"%s.h\"\n\n",
+                          library->name)) >= 0 &&
+         (!(typed || plan->calls_foreign) ||
+          export_emit_foreign(library, plan, c, calls, count,
+                              (const NLExportParameter *const *)forms,
+                              origin)) &&
+         copy_call_emit(library->source, plan, 0) &&
+         export_emit_checks(library->source, pointer, range, apart, text);
     for (size_t i = 0; ok && i < count; ++i)
-        ok = export_emit_definition(library->source, c, &calls[i], forms[i]);
+        ok = (!typed ||
+              (export_emit_signature(
+                   library->source, c, &calls[i], forms[i],
+                   export_names_foreign(
+                       forms[i], c->functions[calls[i].function - 1].count)
+                       ? EXPORT_INNER
+                       : EXPORT_ENTRY,
+                   library->name) &&
+               fputs(";\n", library->source) >= 0)) &&
+             export_emit_definition(library->source, c, &calls[i], forms[i],
+                                    library->name);
     for (size_t i = 0; forms && i < count; ++i)
         free(forms[i]);
     free(forms);

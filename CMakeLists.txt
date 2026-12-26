@@ -3007,6 +3007,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2514_c_library.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2514/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2531_call_c.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2531/run.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2524_checked_calls.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2524/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3024,6 +3027,11 @@ include(tests/p1455/CMakeLists.txt)
     foreach(part RANGE 2)
         add_test(NAME p2525_relations_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2525/relations.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
+    endforeach()
+    foreach(part 0 1 places)
+        add_test(NAME p2533_owner_sums_${part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2533/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
     add_executable(p2476_release_region tests/p2476/release_region.c)
@@ -3526,6 +3534,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2507_heap_array_forms.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2491_copy_elements.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2514_c_library.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2531_call_c.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
     foreach(part RANGE 5)
@@ -3534,6 +3543,9 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2506_loop_choices.integration PROPERTIES TIMEOUT 180)
     foreach(part RANGE 2)
         set_tests_properties(p2525_relations_${part}.integration PROPERTIES TIMEOUT 180)
+    endforeach()
+    foreach(part 0 1 places)
+        set_tests_properties(p2533_owner_sums_${part}.integration PROPERTIES TIMEOUT 180)
     endforeach()
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)

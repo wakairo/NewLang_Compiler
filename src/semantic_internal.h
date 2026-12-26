@@ -88,6 +88,10 @@ typedef struct {
     bool incomplete, recursive_header, ordinary_result;
     /* An ordinary product that a link names before its members complete. */
     bool linked;
+    /* A type of C. Its one member only gives refs to it the form of refs to an
+     * ordinary product, and is called NL_FOREIGN_MEMBER and the name in C. No
+     * value of it exists (section 31.2). */
+    bool foreign;
     size_t ordinary_sum_depth; /* zero for types outside the value carrier */
     NLTypeId allocated_target, one_backing_target,
         live_tail_target; /* closed allocation/result registry */
@@ -120,6 +124,7 @@ typedef struct NLFunctionBody {
     NLSyntaxTree *syntax;
     char *parameter_names[NL_SEMANTIC_MAX_PARAMETERS];
     size_t count;
+    char *foreign; /* its name in C, or NULL (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
     NLCustodyDefinition custody_definition;
 } NLFunctionBody; /* immutable plan; only ownership count is mutable */
@@ -385,8 +390,21 @@ static inline NLReferenceFacts nl_sem_ref_fact(NLSemanticValueView v, size_t i)
     return v.reference_count == 0 ? v.reference : v.references[i];
 }
 
+/* No name of a source has this form. */
+#define NL_FOREIGN_MEMBER "extern(c) "
+/* The name in C of a type that C defines, after struct or union if needed. */
+static inline const char *nl_foreign_type_name(const NLTypeEntry *type)
+{
+    return type->field_names[0] + sizeof(NL_FOREIGN_MEMBER) - 1;
+}
+
 NLCheckStatus nl_body_create(const NLSyntaxTree *, const NLFunctionParameter *,
                              size_t, NLFunctionBody **);
+/* The body of a function that C defines under `name`: one call with its
+ * parameters. */
+NLCheckStatus nl_body_create_foreign(const char *name,
+                                     const NLFunctionParameter *, size_t,
+                                     NLFunctionBody **);
 NLCheckStatus nl_body_create_span(const NLSource *, NLSourceSpan,
                                   const NLFunctionParameter *, size_t,
                                   NLFunctionBody **);

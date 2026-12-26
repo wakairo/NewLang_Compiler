@@ -12,7 +12,8 @@ typedef enum {
     NL_EXPORT_OPTIONAL_VALUE, /* const V *, read once at the entry */
     NL_EXPORT_REFERENCE,      /* V *, `count` elements */
     NL_EXPORT_SPAN,           /* V *, size_t */
-    NL_EXPORT_TEXT            /* const char *, up to its first zero */
+    NL_EXPORT_TEXT,           /* const char *, up to its first zero */
+    NL_EXPORT_FOREIGN         /* T *, a type of C (section 31.2) */
 } NLExportForm;
 
 typedef struct {
@@ -57,6 +58,8 @@ static inline const char *nl_export_parameter(const NLSemanticContext *c,
         out->form = NL_EXPORT_REFERENCE;
         out->value = t->view.target;
         out->writable = t->view.access == NL_ACCESS_WRITE;
+        if (c->types[out->value - 1].foreign)
+            out->form = NL_EXPORT_FOREIGN;
         if (nl_fixed_array_type(c, out->value)) {
             const NLSemanticTypeView array = c->types[out->value - 1].view;
             if (array.unknown_extent || !array.element_count)
@@ -65,7 +68,7 @@ static inline const char *nl_export_parameter(const NLSemanticContext *c,
             out->count = array.element_count;
         }
     }
-    if (!nl_export_scalar(c, out->value))
+    if (out->form != NL_EXPORT_FOREIGN && !nl_export_scalar(c, out->value))
         return "C passes numbers, bool, byte, and spans, refs and fixed Arrays "
                "of them";
     const bool pointer = out->form != NL_EXPORT_VALUE;

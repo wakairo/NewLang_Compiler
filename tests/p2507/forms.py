@@ -168,6 +168,9 @@ fn put(t: ref<write,Two>) -> unit {
               "let t = Two { a: a, b: b };", "loan_write(t) { |w| put(w) };",
               LONG.format("t@a", 3), "let Two { a: x, b: y } = t;",
               "release_heap(y);", "release_heap(x);"),
+    "option-struct": TEXT + main_of(
+        A, "let o = Option<Text>::Some(Text { data: a, used: usize(0) });",
+        "match o { None => { unit }, Some(t) => { " + OPEN + " release_heap(data) }, };"),
     "element-struct": "struct Pt { x: u8, y: u32 }\n" + main_of(
         take("a", "Pt", "usize(3)"),
         "let x = loan_write(a) { |w| let s = array_span(w);",
@@ -243,14 +246,10 @@ REFUSED = {
     "ref-formal": (f"fn f(r: ref<read,{HEAP}>) -> usize {{ len(array_span(r)) }}\n"
                    + main_of(A, "release_heap(a);"), "P2-SYNTAX-UNSUPPORTED"),
     "option-field": (f"struct O {{ a: Option<{HEAP}> }}\n" + UNIT, "PRODUCT-MEMBER-TYPE"),
-    "option-struct": (TEXT + main_of(
-        A, "let o = Option<Text>::Some(Text { data: a, used: usize(0) });",
-        "match o { None => { unit }, Some(t) => { " + OPEN + " release_heap(data) }, };"),
-                      "OPTION-TYPE-PROFILE"),
     "borrowed-match": (END + main_of(
         "let o = try_heap_array<u8>(usize(3));",
         "loan_read(o) { |r| match r { None => { unit }, Some(a) => { unit }, } };",
-        "end(o);"), "SUM-BORROWED-MATCH-PROFILE"),
+        "end(o);"), "HEAP-ARRAY-TARGET"),
     "loop-parameter": (main_of(A, "let b = loop (x = a) { break x; };", "release_heap(b);"),
                        "HEAP-ARRAY-LOOP-PARAMETER"),
     "loop-struct": (TEXT + main_of(A, PACK, "let z = loop (x = t) { break x; };",
