@@ -579,10 +579,13 @@ static NLTypeId compound(Check *check, NLSemanticTypeKind kind, NLTypeId target,
                          NLAccessSyntax access, bool exclusive,
                          NLSourceSpan span)
 {
-    if (kind != NL_TYPE_REF &&
-        check->context->types[target - 1].view.owns_heap) {
+    const NLSemanticTypeView holder = check->context->types[target - 1].view;
+    if (holder.owns_heap &&
+        (kind != NL_TYPE_REF || holder.kind == NL_TYPE_SUM)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span, "HEAP-ARRAY-TARGET",
-             "only a ref can lead to a place that holds a heap array");
+             holder.kind == NL_TYPE_SUM
+                 ? "a sum that carries a heap array moves and cannot be lent"
+                 : "only a ref can lead to a place that holds a heap array");
         return 0;
     }
     NLTypeId id = 0;
@@ -9594,7 +9597,8 @@ static NLTypeId scalar_option_application(Check *check, const NLSyntaxView *s)
         nl_ordinary_option_registry(check->context, payload, &type);
     if (status == NL_CHECK_SEMANTIC_UNSUPPORTED)
         fail(check, status, s->span, code,
-             "ordinary Option needs a completed Copy payload carrier");
+             "ordinary Option needs a completed Copy payload or one owner "
+             "of heap arrays");
     else if (host(check, status, s->span))
         return type;
     return 0;
@@ -12797,16 +12801,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
             if ((j < c->region_count && c->regions[j].view.live) !=
                 (j < b->region_count && b->regions[j].view.live))
                 goto precision;
-        for (size_t j = check->function_binding_floor; j < c->binding_count;
-             ++j)
-            if (!c->bindings[j].hidden &&
-                c->bindings[j].view.availability == NL_AVAILABLE &&
-                !c->types[c->bindings[j].view.type - 1].view.is_copy &&
-                (j >= b->binding_count ||
-                 b->bindings[j].view.availability != NL_CONSUMED ||
-                 c->bindings[j].view.value != b->bindings[j].view.value))
-                goto precision;
     }
+    /* Each Return has settled every local of its own world, and some of them
+     * leave before a later local exists. Only this frame is left to close. */
     for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
         if (!c->bindings[j].hidden &&
             c->bindings[j].view.availability == NL_AVAILABLE &&
@@ -22086,8 +22083,8 @@ static NLTypeId complete_copy_sum(Check *check, const UnitTypeDeclaration *d)
         nl_complete_source_sum(check->context, d->type, variants, count);
     if (status == NL_CHECK_SEMANTIC_UNSUPPORTED)
         fail(check, status, s->span, code,
-             "sum payload needs a completed ordinary Copy carrier and "
-             "coherent target layout");
+             "sum payload needs a completed ordinary Copy carrier or one "
+             "owner of heap arrays, and coherent target layout");
     else if (host(check, status, s->span))
         result = d->type;
 done:

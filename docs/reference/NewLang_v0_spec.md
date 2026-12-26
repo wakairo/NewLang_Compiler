@@ -408,7 +408,7 @@ fn main() -> unit {
 
 - ordinary local、普通の非 generic 関数の by-value parameter と result
 - §16.3.7 の積の field。field が複数あってもよい
-- `Option<HeapArray<T>>`。位置は ordinary local、by-value parameter と result とし、by-value の `match` で取り出す
+- §26.26a の、持ち主を運ぶ `Option` と利用者の直和の payload
 
 `HeapArray` を field に持つ積は non-Copy かつ non-Discardable になる（§4.5）。取り出すには §16.1 の全体分解を使い、field だけを消費することはできない。分解は領域を解放しない。得た `HeapArray` の束縛が、それぞれの解放の責務を持つ。
 
@@ -418,7 +418,7 @@ fn main() -> unit {
 
 `HeapArray<T>` そのものと、それを内包する型の place に、参照越しの `replace`、`store`、`swap` は使えない。直接の貸出、`r@label`、仮引数、直和の payload など、どこから得た ref でも同じとする。内包は積、直和、固定 Array、generic の実体を通して再帰的に決める。中から借りた範囲が残っていないことを示す検査を、この版に置かないためである。
 
-ほかに、伸長と再確保、初期化しない確保、ほかの確保器、`HeapArray` の直接の ref の仮引数、`Option<HeapArray<T>>` の field、`Option<HeapArray<T>>` 以外の `HeapArray` を内包する直和、その borrowed match、loop parameter、固定 Array の要素、generic の実引数、heap root への配置は **Deferred** とする。要素の ref への `ptr_from_ref` も選ばない。
+ほかに、伸長と再確保、初期化しない確保、ほかの確保器、`HeapArray` の直接の ref の仮引数、`HeapArray` を運ぶ `Option` と直和についての §26.26a の選ばない位置、loop parameter、固定 Array の要素、generic の実引数、heap root への配置は **Deferred** とする。要素の ref への `ptr_from_ref` も選ばない。
 
 ### 例
 
@@ -3825,7 +3825,7 @@ unit の nominal header は一意の宣言 identity を登録する。登録と�
 
 既に正当に得た concrete `Allocation`、`Storage`、`LifetimeDomain` と、§16.4 で field として適格な完成済み storable Copy 型を持つ nonrecursive named product を宣言できる。加えて、実 root の locator を運ぶ carrier では、§18.1c の `Owner.original` のように、既に source に適格な型の実 `ptr<T>` を field として保持できる。この locator は Copy 積の型の選択とは別で、元の権限との対応を新たに発行しない。実際の初期化子を一回ずつ通常の value-use で用い、全ラベルを一回ずつ指定して §16.2 の完成した全体を作る。constructor で元の Allocation と ptr が同じ root の責務であると推定せず、その関係が必要な操作で、実現した世界の事実を §18.1a に従って証明する。
 
-§16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` の発行は §3.2a に従う。
+§16.1 の whole named-field destructuring、普通の fresh binding、ordinary non-generic direct function の by-value 引数・結果、§26.1 の既に選択した concrete sum と、§26.26a の `Option` の payload として用いる。実際の field の権限・依存・provenance を保存する。§16.4 の Copy product とはその型条件で区別し、非 Copy field の部分移動や implicit cleanup は行わない。§3.2a は Discardable を要するため、この経路で非 Discardable な carrier の heap lifetime を新たに開始できることは意味しない。core `OneBacking` の発行は §3.2a に従う。
 
 この積の field に §3.2c の `HeapArray<T>` も使える。それを持つ完成した積 `S` は、普通の非 generic 関数の `ref<read,S>` と `ref<write,S>` の仮引数で借りられる。
 
@@ -4523,7 +4523,7 @@ raw grant の選択は lexical IF 内、又は同じ具体型の実 grant を値
 
 各正常辺で外側の non-Copy 束縛の可用性を一致させる。result と package の由来、依存関係、lifecycle と caller-visible memory は同じ incoming edge に対応づけ、実 call の結果と post-state に対しても同じ対応を保つ。後続操作は到達可能な全 world で、それぞれの実際の元の権限を用いて成立させる。§13.5a の合流を近似する場合、別辺の事実・同じ型・数値アドレス又は相関を失った `Unknown` から、現在の権限の証明を得ることはできない。
 
-元の raw grant を選ぶ場合、各該当出口で実際に選んだ元の全体が続き、他の実 grant は正しい元の Allocation と全範囲の Storage を用いて明示的に解放する。pre-slot 解放は §3.2 の live BackingRegion、全範囲の一致、有効な slot・typed root・競合する claim や依存関係の不在を要する。最初の失敗で grant は生じず、後続 allocation の失敗では、それまでに成功した grant の責務が残る。二回の試行なら、実際に成功した 0／1／2 個に対応する責務をそれぞれ一度処理する。選んだ全体を受け取った側は、既存の exact slot から初期化して終端まで責務を果たすか、上記の pre-slot 解放を行う。異なる live typed root の選択、別 origin を相関させる汎用 MATCH／loop の ownership result、新しい core grant の発行、consume 後の refund は Deferred。§16.3.7 の通常の carrier 構築と §27 の同じ affine package の移転は各節に従う。
+元の raw grant を選ぶ場合、各該当出口で実際に選んだ元の全体が続き、他の実 grant は正しい元の Allocation と全範囲の Storage を用いて明示的に解放する。pre-slot 解放は §3.2 の live BackingRegion、全範囲の一致、有効な slot・typed root・競合する claim や依存関係の不在を要する。最初の失敗で grant は生じず、後続 allocation の失敗では、それまでに成功した grant の責務が残る。二回の試行なら、実際に成功した 0／1／2 個に対応する責務をそれぞれ一度処理する。選んだ全体を受け取った側は、既存の exact slot から初期化して終端まで責務を果たすか、上記の pre-slot 解放を行う。異なる live typed root の選択、別 origin を相関させる汎用 MATCH／loop の ownership result、新しい core grant の発行、consume 後の refund は Deferred。この制限は、本節の live root と raw grant の package についてのものである。§26.26a の持ち主を運ぶ値の IF・MATCH・Return には §§26.24–26、27.3–4、27.9 を適用する。失敗の腕で持ち主を返すことは refund ではない。呼ばれた側が、消費していない値を、結果として移し返すだけである。§16.3.7 の通常の carrier 構築と §27 の同じ affine package の移転は各節に従う。
 
 ## 18.2 argument passing
 
@@ -6476,7 +6476,7 @@ variant_decl :=
 
 `sum` はこの declaration の導入部で認識する。他の位置での ordinary identifier は §21.8 に従う。closing brace の後に declaration の semicolon は置かない。空の variant 集合、重複した variant label、不適格な名義宣言名、重複する型宣言は拒否する。`_` は新しい sum の variant label に使わない。他の label は ordinary binding とは別の namespace で判定する。payload を受け取る match binding は ordinary binding の名前規則に従う。
 
-payload 型には、値として既に選択された concrete scalar、完成した referent を指す既に適格な `ptr<T>`、完成した積、既知の concrete sum、または `Allocation`、`Storage`、`LifetimeDomain` の既存の concrete authority を使える。本節で宣言する別の具体 sum も、同じ unit で完結できる payload 型として参照できる。payload は target 上で整合する layout を持つ complete storable type とする。複数の値を一つの variant に直接宣言する形式は設けず、既存の積を一つの payload として使う。型が source で表せることは構成時に実値や権限を得た証明にはならない。将来の visibility の余地は §28.6 を保ち、§16.4 の積の member 適格性や既存の専用キャリアの発行・利用制限には各節を適用する。
+payload 型には、値として既に選択された concrete scalar、完成した referent を指す既に適格な `ptr<T>`、完成した積、既知の concrete sum、または `Allocation`、`Storage`、`LifetimeDomain` の既存の concrete authority を使える。§3.2c の `HeapArray<T>` も使え、それを運ぶ直和の位置は §26.26a による。本節で宣言する別の具体 sum も、同じ unit で完結できる payload 型として参照できる。payload は target 上で整合する layout を持つ complete storable type とする。複数の値を一つの variant に直接宣言する形式は設けず、既存の積を一つの payload として使う。型が source で表せることは構成時に実値や権限を得た証明にはならない。将来の visibility の余地は §28.6 を保ち、§16.4 の積の member 適格性や既存の専用キャリアの発行・利用制限には各節を適用する。
 
 名前の登録と衝突は shared lexical unit の規則に従う。型の宣言 identity を集めて payload 型を解決し、値として内包する依存が有限かつ非循環であることを確認する。既に別の規則で許された ptr を通じた参照は値の内包とは区別する。payload 宣言そのものを理由に、不完全型又はこの宣言から循環参照する新しい型への ptr を適格化することはできない。§16.3 などが既に選んだ再帰の例外は、それぞれの範囲内で適用する。型が未解決、不完全又は by-value cycle に入る場合は、未使用の宣言でも拒否する。型と layout を完結させた後、署名と本体を検査する。登録・完結に失敗した unit は不完全な nominal identity、署名又は source-issued value を公開しない。異なる名義型は variant 名、payload 型、layout が同じでも別の型である。
 
@@ -6587,7 +6587,7 @@ Result<T,E>:
 
 `Option<span<mode,T>>` は §25.11 の仮引数と、その実引数の位置に限って使える。payload の span は元の scope と依存を保ち、`Option` に入れても保存できる値にはならない。
 
-`Option<HeapArray<T>>` は、§3.2c の位置に限って使える。
+payload が §26.26a の持ち主の値である `Option` は、同節の位置に限って使える。
 
 ## 26.3 construction
 
@@ -7104,6 +7104,68 @@ sum type専用のownership join stateは導入しない。
 consuming `Variant(binding)` はactive payload valueをfresh bindingへtransferするため、non-Discardable payloadでも成立する。
 
 以後、そのarm bindingに通常のnon-Discardable ruleを適用する。
+
+## 26.26a 持ち主を運ぶ直和
+
+**直和の値は、現在の variant の payload が持つ責務を、そのまま運ぶ。** 直和に入れても、移しても、取り出しても、責務は増えず、減らず、別の持ち主の責務に変わらない。payload の無い variant と、持ち主を含まない payload の variant は、責務を運ばない。
+
+この節の「持ち主の値」は、`HeapArray<T>` と、`HeapArray<T>` を field に持ち、ほかに責務を持つ field の無い完成した積（§16.3.7）である。この節の規則は、持ち主の値を payload に持つ `Option` と、§26.1 の利用者の直和に適用する。
+
+使える位置は、ordinary local、普通の非 generic 関数の by-value parameter と result、by-value の `match` の対象、`if` と `match` の結果、`return` の値とする。
+
+次は、上の一文と既存の規則から導かれる。
+
+- **構築。** payload の式の持ち主を消費し、直和の値が、その責務を持つ唯一の値になる（§§4.7、26.3）。
+- **捨てられない。** Copy と Discardable は、型だけで決まる（§26.4）。持ち主を運ばない variant だと分かっていても、直和の値は、消費するか、移すか、返す。
+- **取出し。** by-value の `match` は直和の値を消費し、選んだ腕の束縛だけが責務を持つ（§§26.12、26.26）。ほかの腕に責務は生じない。持ち主の payload を `Variant(_)` で捨てることはできない（§26.13）。
+- **合流。** `if` と `match` の結果は、実際に通った辺の値とその責務を一つ運ぶ（§§26.24、27.3–4）。辺ごとに別の持ち主を返してよい。外側の持ち主の可用性は、すべての正常な辺で一致させる（§26.25）。
+- **早い `return`。** 直和の値は関数の結果へ移る。残るほかの持ち主は、その出口までに処理する（§27.9）。
+- **事実。** 移転は payload の値を変えないので、`HeapArray` の長さと要素の事実は、現在の variant が分かる範囲で保たれる。合流の後に使えるのは、すべての辺で成り立つ事実だけである。
+
+したがって、関数が失敗した後の持ち主は、署名の型から読める。
+
+| 契約 | 成功した時の持ち主 | 失敗した時の持ち主 | 形 |
+| --- | --- | --- | --- |
+| いつも消費する | 呼ばれた側 | 呼ばれた側 | 値の仮引数。結果に持ち主が無い |
+| 成功した時だけ消費する | 呼ばれた側 | 呼んだ側 | 値の仮引数。失敗の variant の payload に持ち主がある |
+| 新しい持ち主を返す | 呼んだ側 | 無い | `Option<持ち主の値>`、又は失敗の variant に持ち主が無い直和 |
+| 借りるだけ | 呼んだ側 | 呼んだ側 | `ref` 又は `span` の仮引数 |
+
+型が示すのは、呼出しの後に、だれが責務を持つかである。返された持ち主が、渡したものと同じ領域であることは、型からは分からない。
+
+### この版で選ばないもの
+
+この節の直和の、貸出しと borrowed match、参照越しの `replace`・`store`・`swap`、field への保存、loop parameter、固定 Array の要素、generic の実引数、ほかの直和の payload にすること、`Result` に持ち主を入れること、`HeapArray` と `Allocation`・`Storage`・`LifetimeDomain` を一緒に持つ積を payload にすること、持ち主の値を運ぶ直和の別の variant にそれらの権限を持たせることは **Deferred** とする。
+
+### 例
+
+```newlang
+struct Unsent { data: HeapArray<u8>, code: i32 }
+sum Sent { Done(usize), Refused(Unsent), }
+
+fn send(d: HeapArray<u8>, ready: bool) -> Sent {
+    if (ready) {
+        let n = loan_read(d) { |r| len(array_span(r)) };
+        release_heap(d);
+        Sent::Done(n)
+    } else {
+        Sent::Refused(Unsent { data: d, code: i32(11) })
+    }
+}
+
+fn send_or_drop(d: HeapArray<u8>, ready: bool) -> bool {
+    match send(d, ready) {
+        Done(n) => { true },
+        Refused(u) => {
+            let Unsent { data, code } = u;
+            release_heap(data);
+            false
+        },
+    }
+}
+```
+
+`release_heap(data)` を書かなければ、`Refused` の腕の出口に `data` が Available のまま残るので拒否される。`Done` の腕で `d` を解放することも、`d` が Consumed なので拒否される。
 
 ## 26.27 nested sum
 
@@ -8563,7 +8625,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）、既に得た Array 値の `consume_array`（§25.2a）。 |
 | v0 で選ぶ | C から Pank の関数を呼ぶ入口 `export(c)`。数、`bool`、`byte`、それらの範囲と固定 Array、C の文字列（§31.1）。 |
 | v0 で選ぶ | 長さの等しい二つの span の間で要素をまとめて写す `copy_elements`（§25.6a）。 |
-| v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field（§3.2c）。 |
+| v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field（§3.2c）。それと、それを持つ積を運ぶ `Option` と利用者の直和（§26.26a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
 | Deferred | `HeapArray` の置換・伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と、§31.1 の入口を除く public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは §31.1 のほかに、公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
