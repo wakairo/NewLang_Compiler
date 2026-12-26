@@ -419,6 +419,14 @@ static bool lexical_source_name(Check *check, NLSourceSpan span)
     return lexical_name(check, bytes.bytes, bytes.length, span);
 }
 
+/* The number types are established names. So a declaration of one conflicts
+ * with it, and the registration says so. */
+static bool type_source_name(Check *check, NLSourceSpan span)
+{
+    return nl_integer_type_name(check->source, span) ||
+           equal_name(check, span, "byte") || lexical_source_name(check, span);
+}
+
 static NLSymbolId lexical_binding(Check *check, NLSourceSpan span)
 {
     for (size_t i = check->context->binding_count; i > check->namespace_floor;
@@ -22562,7 +22570,7 @@ profile:
 /* Bounded source plumbing into the existing transactional registry. */
 static bool register_avs(Check *check, const NLSyntaxView *s)
 {
-    if (!lexical_source_name(check, s->data.avs_struct.name))
+    if (!type_source_name(check, s->data.avs_struct.name))
         return false;
     char *name = source_name_copy(check, s->data.avs_struct.name);
     char *labels[2] = {NULL, NULL};
@@ -22855,7 +22863,7 @@ static bool complete_nominal_applications(Check *check,
 static bool register_recursive(Check *check, const NLSyntaxView *s,
                                NLTypeId *registered)
 {
-    if (!lexical_source_name(check, s->data.avs_struct.name))
+    if (!type_source_name(check, s->data.avs_struct.name))
         return false;
     char *name = source_name_copy(check, s->data.avs_struct.name);
     char *labels[4] = {0};
@@ -23184,7 +23192,7 @@ register_function_unit(NLSemanticContext *context,
             const NLSourceSpan name = sum ? d->syntax->data.sum_declaration.name
                                           : d->syntax->data.avs_struct.name;
             check.type_failure_source = d->source;
-            if (!lexical_source_name(&check, name))
+            if (!type_source_name(&check, name))
                 goto failure;
             d->name = source_name_copy(&check, name);
             if (!d->name)

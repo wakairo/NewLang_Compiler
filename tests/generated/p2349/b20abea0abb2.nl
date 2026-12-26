@@ -7,16 +7,16 @@ fn decode(cells: Array<Cell,4>, start: usize, seed: u8) -> u8 {
             else { Cell::End }
         };
         let copied = token;
-        let byte = match copied {
+        let picked = match copied {
             Skip => {
-                if (offset < usize(4)) { continue(offset + usize(1)); }
+                if (offset < usize(4)) { continue(usize(1), usize(42)); }
                 else { break u8(241); }
             },
             Stop(value) => { break value; },
             Octet(value) => { value },
             End => { break u8(229); },
         };
-        if (carry == u8(42)) { break byte; }
+        if (carry == u8(42)) { break picked; }
         else { break u8(167); }
     }
 }

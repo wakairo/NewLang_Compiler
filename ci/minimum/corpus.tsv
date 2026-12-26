@@ -156,7 +156,7 @@ tests/generated/p2119/8dab7d042c54.nl	3	P3-UNKNOWN-TYPE
 tests/generated/p2119/95461dfabce6.nl	3	P5-FIELD-TYPE
 tests/generated/p2119/9a1e549b75c5.nl	0	-
 tests/generated/p2119/b76dc4856efb.nl	3	P11-DUPLICATE-FUNCTION
-tests/generated/p2119/baeded6d2b15.nl	3	P3-NOT-CALLABLE
+tests/generated/p2119/baeded6d2b15.nl	3	P10-RESERVED-NAME
 tests/generated/p2119/bce6a7a2b635.nl	3	NOMINAL-ARITY
 tests/generated/p2119/db2b02960d1c.nl	3	P3-UNKNOWN-BINDING
 tests/generated/p2119/ebb0de372aa1.nl	3	P5-AGGREGATE-FIELD-COUNT
@@ -188,7 +188,7 @@ tests/generated/p2146/6b4c4595a8e4.nl	3	P8-EXIT-DEPENDENCY
 tests/generated/p2146/bfca43dfcb9e.nl	3	P3-TYPE-MISMATCH
 tests/generated/p2155/931b9db95d4d.nl	3	P3-TYPE-MISMATCH
 tests/generated/p2155/b87fa0ac2319.nl	3	NUMERIC-CONVERSION-TYPE
-tests/generated/p2155/c92dc45d259d.nl	3	P3-NOT-CALLABLE
+tests/generated/p2155/c92dc45d259d.nl	3	P10-RESERVED-NAME
 tests/generated/p2177/1504d888eaa2.nl	3	ADDR-COMPARISON-TYPE
 tests/generated/p2177/45ad0a2dc850.nl	3	USIZE-DIVISION-NONZERO
 tests/generated/p2177/58de7e580eb5.nl	3	USIZE-REMAINDER-ZERO
@@ -239,7 +239,7 @@ tests/generated/p2287/1541602ab211.nl	3	USIZE-DIVISION-NONZERO
 tests/generated/p2287/2d108a65d779.nl	3	USIZE-SUBTRACTION-PRECISION
 tests/generated/p2287/3a2923543e50.nl	3	NUMERIC-CONVERSION-RANGE
 tests/generated/p2287/6542de141d78.nl	3	P14-CONTINUE-TYPE
-tests/generated/p2287/6a52276ded64.nl	3	P3-NOT-CALLABLE
+tests/generated/p2287/6a52276ded64.nl	3	P10-RESERVED-NAME
 tests/generated/p2287/6aa6d791548c.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/generated/p2287/9984e6bbe3d2.nl	3	USIZE-DIVISION-ZERO
 tests/generated/p2287/a2dbe94c7fab.nl	3	USIZE-ADDITION-PRECISION
@@ -285,14 +285,14 @@ tests/generated/p2344/e69e75ed1f87.nl	3	PRODUCT-MEMBER-TYPE
 tests/generated/p2349/016bc097fa66.nl	3	SPAN-ELEMENT-BOUNDS
 tests/generated/p2349/02285425cc7d.nl	3	P3-WRITE-REF-REQUIRED
 tests/generated/p2349/1c27a37cc187.nl	3	RESULT-MATCH-CONTINUATION
-tests/generated/p2349/48e09d91b95b.nl	3	P14-CONTINUE-TYPE
 tests/generated/p2349/59da8183be79.nl	3	P6-PATTERN-SHAPE
+tests/generated/p2349/72dbb74e0fb0.nl	3	P14-BREAK-TYPE
 tests/generated/p2349/776eb4225fbc.nl	3	P6-EXHAUSTIVENESS
+tests/generated/p2349/7d6435d7d561.nl	3	P9-RETURN-CONTEXT
 tests/generated/p2349/7e623b7002cd.nl	3	P3-TYPE-MISMATCH
-tests/generated/p2349/a9a03be1d1d2.nl	3	P14-BREAK-TYPE
+tests/generated/p2349/b20abea0abb2.nl	3	P14-CONTINUE-TYPE
+tests/generated/p2349/c48738a58403.nl	3	P14-CONTINUE-ARITY
 tests/generated/p2349/ccfeef5e8130.nl	3	P14-CONTROL-CONTEXT
-tests/generated/p2349/daf6d0aaf904.nl	3	P14-CONTINUE-ARITY
-tests/generated/p2349/e6d0c6ee4626.nl	3	P9-RETURN-CONTEXT
 tests/generated/p2352/189973477a88.nl	3	ARRAY-INITIALIZER-ARITY
 tests/generated/p2352/5f7496493d20.nl	3	P8-EXIT-DEPENDENCY
 tests/generated/p2352/6fc3dc348d5e.nl	3	SPAN-ELEMENT-BOUNDS
