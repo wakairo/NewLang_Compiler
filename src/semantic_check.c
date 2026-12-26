@@ -11468,6 +11468,7 @@ static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
             nl_fixed_array_type(c, c->places[parent - 1].type));
 }
 
+/* A write into a Copy sum always changes the place of the sum too. */
 static bool has_copy_field_update(const NLSemanticContext *entry,
                                   const NLSemanticContext *post,
                                   size_t place_count)
@@ -11476,8 +11477,9 @@ static bool has_copy_field_update(const NLSemanticContext *entry,
         return false;
     for (size_t i = 0; i < place_count; ++i) {
         const NLSemanticPlaceView place = entry->places[i];
-        if (place.live && place.parent_aggregate &&
-            ordinary_copy_parent(entry, place.parent_aggregate) &&
+        if (place.live &&
+            (nl_ordinary_copy_sum_type(entry, place.type) ||
+             ordinary_copy_parent(entry, place.parent_aggregate)) &&
             !same_current_place(place, post->places[i]))
             return true;
     }

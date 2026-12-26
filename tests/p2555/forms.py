@@ -47,12 +47,16 @@ RESULTS = {
                     end("Some(k)", "None", "release_heap(k); usize(1)")),
 }
 OWNERS = ("heap", "ans", "option-heap")
+HELD = "match c { Some(k) => { k }, None => { usize(0) }, }"
 # formal, a write, the argument inside a loan of the place c
 TARGETS = {
     "scalar": ("w: ref<write,usize>, ", "store(w, usize({}));", "w, "),
     "field": ("w: ref<write,Point>, ", "store(w@a, usize({}));", "w, "),
     "ring": ("w: ref<write,Ring>, ", "store(w@head, usize({}));", "w, "),
     "span": ("w: span<write,u8>, ", "put(w, usize(0), u8({}));", "array_span(w), "),
+    "sum": ("w: ref<write,Option<usize>>, ", "store(w, Option<usize>::Some(usize({})));", "w, "),
+    "payload": ("w: ref<write,Option<usize>>, ",
+                "match w {{ Some(k) => {{ store(k, usize({})) }}, None => {{ unit }}, }};", "w, "),
     "own": ("", "loan_write(h) {{ |x| put(array_span(x), usize(0), u8({})) }};", ""),
 }
 LOOPS = ("all-return", "end-break", "break", "flag", "extracted")
@@ -129,6 +133,8 @@ def call(cell, first):
         "field": f"let c = Point {{ a: usize({first}), b: usize(9) }};\n    ",
         "ring": new("d", "", 9) + f"let c = Ring {{ data: d, head: usize({first}) }};\n    ",
         "span": new("c", "", first),
+        "sum": f"let c = Option<usize>::Some(usize({first}));\n    ",
+        "payload": f"let c = Option<usize>::Some(usize({first}));\n    ",
         "own": "",
     }[target]
     owner = owns(result, target)
@@ -153,6 +159,7 @@ def program(cell):
         "ring": "let Ring { data, head } = c; release_heap(data); let seen = head;",
         "span": "let v = loan_read(c) { |x| get(array_span(x), usize(0)) }; "
                 "release_heap(c); let seen = usize(v);",
+        "sum": f"let seen = {HELD};", "payload": f"let seen = {HELD};",
         "own": "let seen = want;",
     }[target]
     runs = "".join(
@@ -180,7 +187,8 @@ fn main() -> unit {{
 
 def believed(cell, values):
     """The caller uses the place, which held 2, as an index below 5."""
-    seen = {"scalar": "c", "field": "c@a", "ring": "c@head"}[cell[1]]
+    seen = {"scalar": "c", "field": "c@a", "ring": "c@head",
+            "sum": HELD, "payload": HELD}[cell[1]]
     close = "let Ring { data, head } = c; release_heap(data);" if cell[1] == "ring" else ""
     return DECLARATIONS + function(cell, values) + f"""fn go(s: span<read,u8>, n: usize) -> unit {{
     if (len(s) < usize(5)) {{ return unit; }} else {{ unit }};
@@ -198,6 +206,18 @@ def left(cell, values):
     before = [values[2] if step else 2] if shape in LOOPS else [2]
     return ([values[0]] if hit else before) + (
         [values[1]] if last else before + [2])
+
+
+def nested(target, outer, returned):
+    """Three ways out, an IF inside an arm of another one, with a write in each."""
+    formal, write, _ = TARGETS[target]
+    ways = [f"{write.format(value)} {f'return usize({value});' if returned else f'usize({value})'}"
+            for value in (1, 2, 5)]
+    inner = f"if (n > usize({1 if outer else 3})) {{ {ways[0]} }} else {{ {ways[1]} }}"
+    arms = (f"{{ {ways[2]} }} else {{ {inner} }}" if outer else
+            f"{{ {inner} }} else {{ {ways[2]} }}")
+    return (f"fn find({formal}n: usize) -> usize {{\n"
+            f"    if (n > usize({3 if outer else 1})) {arms}\n}}\n")
 
 
 def damaged(cell):

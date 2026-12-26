@@ -17,7 +17,7 @@ FORMS = runpy.run_path(str(HERE / "forms.py"))
 HEAPS = runpy.run_path(str(HERE.parent / "p2507" / "run.py"))
 SUPPORT, observed = HEAPS["SUPPORT"], HEAPS["observed"]
 CELLS, EMPTY = list(FORMS["cells"]()), FORMS["EMPTY"]
-SUMS, PLACES = ("flag", "num", "option"), ("scalar", "field", "ring")
+SUMS, PLACES = ("flag", "num", "option"), ("scalar", "field", "ring", "sum", "payload")
 DUTIES = ("P3-USE-AFTER-CONSUME", "P5-SCOPE-OBLIGATION", "P6-AVAILABILITY-JOIN",
           "P14-CONTINUE-AVAILABILITY", "P14-BREAK-AVAILABILITY")
 
@@ -26,6 +26,8 @@ def split(cell):
     result, target, shape, _ = cell
     if target == "own":
         return shape in ("all-return", "extracted")
+    if target in ("sum", "payload") and shape == "if-return" and result in ("unit", "int"):
+        return True
     return result in SUMS and target != "scalar" and shape in ("if", "if-return", "flag")
 
 
@@ -67,6 +69,9 @@ def main(compiler, host, sanitizer, part):
                 for name, text in FORMS["damaged"](cell):
                     refused(FORMS["DECLARATIONS"] + text + EMPTY, (cell, name), DUTIES)
         else:
+            for cell in itertools.product(FORMS["TARGETS"], (False, True), (False, True)):
+                if cell[0] != "own":
+                    accepted(FORMS["DECLARATIONS"] + FORMS["nested"](*cell) + EMPTY, cell)
             chosen = [cell for cell in CELLS if split(cell)]
             others = [cell for cell in CELLS if not split(cell)][::11]
             for number, cell in enumerate((chosen + others)[int(part)::3]):
