@@ -19771,6 +19771,7 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
         args[i] = argument(check, operand, expected);
         if (args[i] == 0 || (inputs[i] = one_result(check, args[i])) == 0)
             return 0;
+        operation.operands[i].span = view(check, args[i])->span;
         if (i == 0)
             view(check, id)->first_argument = args[i];
         else

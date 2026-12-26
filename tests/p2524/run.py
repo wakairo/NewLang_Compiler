@@ -245,6 +245,12 @@ def lines(compiler, work):
                       "        None => { unit },\n        Some(w) => {\n            unit\n        },\n    }\n}\n"
                       + unit("left();"))
     refused(run(compiler, "--check", source), source, "P5-SCOPE-OBLIGATION", 6)
+    # The operand of a lifecycle operation.
+    source.write_text("struct Two { a: u8, b: u8 }\nfn main() -> unit {\n    match try_allocate_one<u8>() {\n"
+                      "        None => { unit },\n        Some(one) => {\n"
+                      "            let OneBacking { allocation, raw } = one;\n"
+                      "            let slot = into_slot<Two>(raw);\n            unit\n        },\n    }\n}\n")
+    refused(run(compiler, "--check", source), source, "P4-SLOT-SIZE", 7)
 
 
 def called(compiler, _):
