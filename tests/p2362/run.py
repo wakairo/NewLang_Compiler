@@ -49,7 +49,7 @@ def main(compiler, host, sanitizer):
             ("accumulate", original, (f"5:61-5:62: {ARITHMETIC}",)),
             ("nested", nested, (f"5:61-5:62: {ARITHMETIC}",)),
             ("nested-arity", nested.replace("{ sum(input) }", "{ sum() }"),
-             (f"10:75-10:86: {ARITY}",)),
+             (f"9:42-9:45: {ARITY}",)),
         ):
             directory = root / name
             directory.mkdir()
