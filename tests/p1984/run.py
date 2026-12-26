@@ -166,14 +166,14 @@ def main(compiler, host, sanitizer):
             observed, values = observe(code, *oracle)
             native(folder, host, sanitizer, observed, values)
         source, _, original = sample(False, "level", "direct-return")
-        negatives = (
+        others = (
             source.replace("return original@level;", "return u8(58);"),
             source.replace(original, original + "\n    " + original.replace("original", "another")),
         )
-        for index, negative in enumerate(negatives):
-            folder = root / f"negative-{index}"
+        for index, other in enumerate(others):
+            folder = root / f"ordinary-{index}"
             folder.mkdir()
-            emit(compiler, folder, negative, False)
+            native(folder, host, sanitizer, emit(compiler, folder, other, True), b"")
 
 
 if __name__ == "__main__":

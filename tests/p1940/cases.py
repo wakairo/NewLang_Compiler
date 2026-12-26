@@ -147,6 +147,6 @@ fn report_byte(input: u8) -> u8 {
             "nested-body-call": src.replace(COPY_RESULT, nested),
         }
         for label, text in variants.items():
-            yield f"{producer}-{label}", text, (0, 4)
+            yield f"{producer}-{label}", text, None  # taken by the ordinary emitter
     _, src, _ = composed("registered", "named", "==", True, True)
     yield "wrong-scalar-actual-type", src.replace("report_byte(argument);", "report_byte(quantity);"), (3, 3)

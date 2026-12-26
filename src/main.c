@@ -6672,21 +6672,24 @@ done:
     return result;
 }
 
-/* One reading of the unit's link declarations. The retained route reads a
- * bounded recursive declaration. The ordinary route reads the same
- * declaration as a product whose members include links. */
+/* One reading of the unit. The first one offers each part to the specialized
+ * routes, which take programs of selected shapes. The ordinary one offers
+ * nothing to them: a bounded recursive declaration is a product whose members
+ * include links, a loop is an ordinary loop, and the ordinary emitter writes
+ * the C. */
 typedef struct {
     const NLSource *source; /* input: loaded once, for both readings */
-    bool ordinary_links;    /* input: the reading to use */
+    bool ordinary;          /* input: the reading to use */
     bool retained;          /* output: the unit has a bounded declaration */
+    bool specialized;       /* output: a specialized route took a loop */
     bool undeclared;        /* output: it refused that declaration itself */
     NLCheckStatus status;   /* output: why CHECK or C17 refused the unit */
-} LinkReading;
+} UnitReading;
 
 static int compile_v0_reading(const char *path, bool check_only,
                               const char *export_name, FILE *output,
                               const ExportLibrary *library,
-                              bool assume_contracts, LinkReading *reading)
+                              bool assume_contracts, UnitReading *reading)
 {
     reading->status = NL_CHECK_SEMANTIC_UNSUPPORTED;
     static const char entry_text[] = "main()";
@@ -6711,7 +6714,7 @@ static int compile_v0_reading(const char *path, bool check_only,
         result = render_parse_failure(source, &parse_diagnostic);
         goto cleanup;
     }
-    if (reading->ordinary_links)
+    if (reading->ordinary)
         nl_syntax_ordinary_links(unit);
     for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
         reading->retained |= n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT;
@@ -6721,6 +6724,8 @@ static int compile_v0_reading(const char *path, bool check_only,
                               path, 1);
         goto cleanup;
     }
+    context->ordinary_only = reading->ordinary;
+    context->specialized = &reading->specialized;
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
@@ -6825,6 +6830,8 @@ static int compile_v0_reading(const char *path, bool check_only,
     parse = nl_parser_parse_expression_fragment(entry_parser, &entry_tree,
                                                 &parse_diagnostic);
     if (parse != NL_PARSE_OK) {
+        if (parse == NL_PARSE_OUT_OF_MEMORY)
+            reading->status = NL_CHECK_OUT_OF_MEMORY;
         result = render_parse_failure(entry_source, &parse_diagnostic);
         goto cleanup;
     }
@@ -6855,6 +6862,21 @@ static int compile_v0_reading(const char *path, bool check_only,
     const NLCheckedNodeId root = nl_checked_root(entry);
     const NLCheckedNodeView *root_view = nl_checked_node_view(entry, root);
     const NLCheckedFragment *entry_body = nl_checked_call_body(entry, root);
+    CopyCallPlan copy_calls = {0};
+    CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
+    bool guarded_formal = false;
+    if (reading->ordinary && !export_name) {
+        if (assume_contracts &&
+            (nl_h_origin_has_sites(entry) || context->domain_count))
+            goto unsupported_contracts;
+        /* The entry of a process returns unit. */
+        if (root_view && root_view->type == nl_semantic_unit_type(context))
+            admission = copy_call_prepare(&copy_calls, entry, evidence, true);
+        if (admission == COPY_CALL_INVALID)
+            goto invalid_evidence;
+        goto copy_call;
+    }
+
     const bool needs_copy_emitter =
         entry_body && nl_control_requires_copy_emitter(entry_body, 0);
     if (needs_copy_emitter &&
@@ -6987,9 +7009,6 @@ static int compile_v0_reading(const char *path, bool check_only,
                          .u8 = nl_semantic_core_type(context, NL_TYPE_U8),
                          .entry_function = root_view ? root_view->function : 0,
                          .u8_export = export_name != NULL};
-    CopyCallPlan copy_calls = {0};
-    CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
-    bool guarded_formal = false;
     const NLCheckedFragment *body =
         !program.u8_export && root_view && root_view->type == program.unit
             ? entry_body
@@ -7257,11 +7276,14 @@ static bool close_stage(DiagnosticStage *stage, bool selected)
     return ok;
 }
 
-/* The retained route keeps every program that it already compiles. Where it
- * refuses one, the ordinary route decides the same source. A definite error of
- * either route is the answer. Otherwise a program that either route's CHECK
+/* The specialized routes keep every program that they already compile. Where
+ * they refuse one, the ordinary route decides the same source: what CHECK
+ * accepts does not depend on a route that happens to recognize the shape. The
+ * second reading is left out where it could only repeat the first. A definite
+ * error of either reading is the answer. Otherwise a program that either CHECK
  * accepts was refused by code generation alone, which --check would confirm;
- * that refusal is reported before one by CHECK, and else the first. A host
+ * that refusal is reported before one by CHECK. Of two refusals by CHECK, the
+ * ordinary one tells about a loop, and the first about a declaration. A host
  * failure is no refusal: it is reported as it is. */
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
@@ -7271,8 +7293,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     NLSource *source = NULL;
     if (nl_source_load(path, &source) != NL_SOURCE_OK)
         return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
-    LinkReading readings[2] = {{.source = source},
-                               {.source = source, .ordinary_links = true}};
+    UnitReading readings[2] = {{.source = source},
+                               {.source = source, .ordinary = true}};
     DiagnosticStage stages[2] = {{0}};
     int results[2] = {1, 1};
     size_t selected = 0;
@@ -7296,9 +7318,12 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
                              status == NL_CHECK_SEMANTIC_ERROR ||
                              status == NL_CHECK_OUT_OF_MEMORY;
         if (decided || readings[0].undeclared ||
-            (results[0] == CHECK_REFUSED && results[i] == GENERATION_REFUSED))
+            (results[0] == CHECK_REFUSED &&
+             (results[i] == GENERATION_REFUSED || !readings[0].retained)))
             selected = i;
-        if (decided || !readings[0].retained)
+        if (decided || (!readings[0].retained &&
+                        (results[0] == CHECK_REFUSED ? !readings[0].specialized
+                                                     : export_name != NULL)))
             break;
     }
     for (size_t i = 0; i < 2; ++i)

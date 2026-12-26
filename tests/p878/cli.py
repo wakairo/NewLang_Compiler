@@ -155,7 +155,11 @@ with tempfile.TemporaryDirectory(prefix='p878-') as temporary:
             print(name, optimization, 'strict unchanged/passive native0', 'field', o['runtime_field'], 'sibling', o['sibling'])
 
     if mode != 'public':
+        # Taken since: tests/p2437 makes and runs their C.
+        admitted = json.loads((root.parent / 'p2437/admitted.json').read_bytes())['p878']
         for name, expected in {**frozen['negative'], **frozen['profile']}.items():
+            if 'sources/' + name.removesuffix('.nl') in admitted:
+                continue
             source = root / 'sources' / name
             assert hashlib.sha256(source.read_bytes()).hexdigest() == frozen['source_sha256'][name]
             for args in [['--check'], []]:

@@ -1956,7 +1956,7 @@ static bool checked_linear_facts(void *, NLIntegerLinear *);
 static NLIntegerPath checked_path(Check *check)
 {
     return (NLIntegerPath){checked_expression_range, checked_linear_facts,
-                           check, true};
+                           check, true, NULL};
 }
 
 /* A Change of one element whose new value nobody knows. The caller first asks
@@ -9689,8 +9689,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         if (!host(&body, nl_control_profile(body.artifact, c, &profile),
                   call_span))
             goto failure;
-        ordinary_control =
-            profile.guarded_formal || nl_control_profile_needs_world(profile);
+        ordinary_control = c->ordinary_only || profile.guarded_formal ||
+                           nl_control_profile_needs_world(profile);
     }
     const bool quantity_result =
         !ordinary_control && !body.definition &&
@@ -13003,6 +13003,14 @@ static bool join_if_function_exits(Check *check)
     return true;
 }
 
+/* The function boundary joins results of these types together with what the
+ * Returns leave in the places of the caller. */
+static bool joined_return_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_member_type(c, type) ||
+           nl_ordinary_copy_sum_type(c, type);
+}
+
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span)
 {
@@ -13032,7 +13040,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
             bool fields[NL_SEMANTIC_MAX_ENTRIES] = {false};
             /* The function boundary folds the actual Return snapshots even
              * when there is no lexical normal successor to supply a frame. */
-            if ((!nl_ordinary_copy_member_type(c, declared) && !pointer) ||
+            if ((!joined_return_type(c, declared) && !pointer) ||
                 e->count != 1 ||
                 !check_function_return_effect(
                     check, b, (NLCheckedResult){.type = declared}, e->values[0],
@@ -13297,7 +13305,7 @@ static bool loop_return_frame(Check *check, const LoopControl *loop,
     /* The function boundary joins what the Returns of an ordinary body leave
      * in the places of the caller, the same as for a Return below an IF. */
     if (ordinary_loop_control(loop) &&
-        nl_ordinary_copy_member_type(a, edge->values[0].type))
+        joined_return_type(a, edge->values[0].type))
         return true;
     if (!flat_copy(a, edge->values[0].type))
         goto precision;
@@ -14861,7 +14869,7 @@ static bool enter_loop(const Check *check, NLCheckedFragment *body)
 static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
 {
     LoopRoutes *const routes = check->loop_routes;
-    if (!routes || !routes->ordinary_only) {
+    if (!check->context->ordinary_only && (!routes || !routes->ordinary_only)) {
         CurrentSource current = {0};
         const bool stuttering = stutter_source_shape(check, syntax);
         const bool changing =
@@ -14870,6 +14878,8 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
             !stuttering && !changing && linear_break_source(check, syntax);
         if (routes)
             routes->shaped |= stuttering || changing || leaving;
+        if (check->context->specialized)
+            *check->context->specialized |= stuttering || changing || leaving;
         if (stuttering)
             return source_stutter_loop(check, syntax);
         if (changing)
@@ -21287,7 +21297,9 @@ static void clear_definition_state(NLSemanticContext *c)
                              .lists = c->lists,
                              .functions = functions,
                              .function_count = function_count,
-                             .nominal_family = c->nominal_family};
+                             .nominal_family = c->nominal_family,
+                             .ordinary_only = c->ordinary_only,
+                             .specialized = c->specialized};
 }
 
 /* Type-check the sole formal projection and replacement without inventing a

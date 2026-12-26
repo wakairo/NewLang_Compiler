@@ -32,6 +32,8 @@ def run(args, label, status=0):
     return result.stdout
 
 
+# Taken since: tests/p2437 makes and runs their C.
+admitted = json.loads((ROOT / 'tests/p2437/admitted.json').read_bytes())
 receipt = json.loads((HERE / 'c266/C17-baseline-v1.json').read_bytes())
 archive = ROOT / receipt['archive']
 assert sha(archive.read_bytes()) == receipt['sha256']
@@ -44,6 +46,8 @@ with zipfile.ZipFile(archive) as z:
         ('p1203', literal_probe, json.loads((ROOT / 'tests/p1203/oracle-v1.json').read_bytes())['cases'])
     ]:
         for name, meta in cases.items():
+            if 'sources/' + name in admitted[suite]:
+                continue
             source = ROOT / 'tests' / suite / 'sources' / (name + '.nl')
             status = 0 if meta.get('candidate_check', 0) == 0 else 3
             run([compiler, '--check', source], suite + '-' + name + '-check', status)

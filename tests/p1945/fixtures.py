@@ -105,18 +105,18 @@ def negatives():
     marker = "    let left_seen = left_wide;"
     selected = "    let saved = chosen;"
     wrong = "left_seen < right_seen"
-    backend = (0, 4, "V1-BACKEND-UNSUPPORTED")
+    taken = None  # by the ordinary emitter
     variants = {
-        "unused-third-local": (src.replace(marker, "    let spare = usize(left_byte);\n" + marker), backend),
-        "unused-third-registered": (src.replace(marker, "    let spare = quantity_from_octet(right_byte);\n" + marker), backend),
-        "comparison-ignores-second": (src.replace(wrong, "left_seen < usize(101)"), backend),
-        "comparison-reuses-first": (src.replace(wrong, "left_seen < left_seen"), backend),
-        "duplicate-selector": (src.replace("    let left_byte = ", "    let spare = sample_octet(load);\n    let left_byte = "), backend),
-        "late-extra-conversion": (src.replace(selected, selected + "\n    let extra = usize(left_byte);"), backend),
-        "arm-call": (src.replace("{ u8(47) } else", "{ sample_octet(load) } else"), backend),
-        "extra-arm-bindings": (src.replace("{ u8(47) } else", "{ let branch = u8(47); branch } else"), backend),
-        "unit-suffix": (UNIT + "\n" + src.replace(selected, selected + "\n    lodge_byte(chosen);"), backend),
-        "scalar-suffix": (SCALAR + "\n" + src.replace(selected, selected + "\n    let result = report_byte(chosen);\n    let kept = result;"), backend),
+        "unused-third-local": (src.replace(marker, "    let spare = usize(left_byte);\n" + marker), taken),
+        "unused-third-registered": (src.replace(marker, "    let spare = quantity_from_octet(right_byte);\n" + marker), taken),
+        "comparison-ignores-second": (src.replace(wrong, "left_seen < usize(101)"), taken),
+        "comparison-reuses-first": (src.replace(wrong, "left_seen < left_seen"), taken),
+        "duplicate-selector": (src.replace("    let left_byte = ", "    let spare = sample_octet(load);\n    let left_byte = "), taken),
+        "late-extra-conversion": (src.replace(selected, selected + "\n    let extra = usize(left_byte);"), taken),
+        "arm-call": (src.replace("{ u8(47) } else", "{ sample_octet(load) } else"), taken),
+        "extra-arm-bindings": (src.replace("{ u8(47) } else", "{ let branch = u8(47); branch } else"), taken),
+        "unit-suffix": (UNIT + "\n" + src.replace(selected, selected + "\n    lodge_byte(chosen);"), taken),
+        "scalar-suffix": (SCALAR + "\n" + src.replace(selected, selected + "\n    let result = report_byte(chosen);\n    let kept = result;"), taken),
         "wrong-nominal": (src.replace(wrong, "left_seen < right_byte"), (3, 3, "USIZE-LESS-THAN-TYPE")),
         "wrong-arm-type": (src.replace("else { u8(191) }", "else { usize(191) }"), (3, 3, "P13-IF-RESULT")),
     }
