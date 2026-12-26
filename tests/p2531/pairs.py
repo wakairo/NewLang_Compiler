@@ -183,6 +183,9 @@ PAIRS = [
     ("write an Option", m(f"wopt(Option<span<write,u8>>::None); {use(0)}"),
      m(f"wopt(Option<span<write,u8>>::Some(s)); {use(0)}"), SPAN),
     ("write a ref", m(f"w1(element(s, usize(1))); {use(0)}"), m(f"w1(element(s, usize(0))); {use(0)}"), SPAN),
+    ("write an element that a run selects",
+     m(f"let i = num(); if (i < usize(2)) {{ w1(element(s, i)); {use(2)} }} else {{ }};"),
+     m(f"let i = num(); if (i < usize(2)) {{ w1(element(s, i)); {use(1)} }} else {{ }};"), SPAN),
     ("write or read a local", local("r1"), local("w1"), SPAN),
     ("a read loan", m(f"look(r); {use(0)}", loan="loan_read"), m(f"fill(r); {use(0)}", loan="loan_read"), None),
     ("another binding", m(f"let t = {part(0, 2)}; let u = {part(0, 3)}; rspan(u); "

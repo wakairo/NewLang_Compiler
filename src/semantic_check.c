@@ -6320,29 +6320,33 @@ static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
     if ((t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN) ||
         c->types[t.target - 1].foreign)
         return true;
-    if (!concrete_ref(check, argument, span) ||
+    if ((t.kind == NL_TYPE_SPAN && !concrete_ref(check, argument, span)) ||
         !reference_live(check, argument, span))
         return false;
-    const NLPlaceId root = v.reference.place;
-    const NLSemanticPlaceView place = c->places[root - 1];
-    const bool array = nl_fixed_array_type(c, place.type);
-    const bool part =
-        t.kind == NL_TYPE_SPAN && !c->types[place.type - 1].view.unknown_extent;
-    const size_t count = part    ? v.span_length
-                         : array ? place.fixed_field_count
-                                 : 1;
+    /* C can write one of the places that the ref can have. */
     for (size_t pass = 0; pass < 2; ++pass)
-        for (size_t i = 0; i < count; ++i) {
-            const NLPlaceId target =
-                array ? c->places[root - 1]
-                            .fixed_fields[i + (part ? v.span_start : 0)]
-                      : root;
-            if (!(pass ? forget_place(check, target, span)
-                       : element_change_allowed(check, target, argument, span)))
-                return false;
+        for (size_t k = 0; k < nl_sem_ref_count(v); ++k) {
+            const NLPlaceId root = nl_sem_ref_fact(v, k).place;
+            const NLSemanticPlaceView place = c->places[root - 1];
+            const bool array = nl_fixed_array_type(c, place.type);
+            const bool part = t.kind == NL_TYPE_SPAN &&
+                              !c->types[place.type - 1].view.unknown_extent;
+            const size_t count = part    ? v.span_length
+                                 : array ? place.fixed_field_count
+                                         : 1;
+            for (size_t i = 0; i < count; ++i) {
+                const NLPlaceId target =
+                    array ? c->places[root - 1]
+                                .fixed_fields[i + (part ? v.span_start : 0)]
+                          : root;
+                if (!(pass ? forget_place(check, target, span)
+                           : element_change_allowed(check, target, argument,
+                                                    span)))
+                    return false;
+            }
+            if (pass && count)
+                refresh_sum_bindings(check, root);
         }
-    if (count)
-        refresh_sum_bindings(check, root);
     return true;
 }
 
@@ -21878,11 +21882,16 @@ static void unit_diagnostic_path(Check *check,
                                  NLDiagnosticPath *out)
 {
     const BodyDiagnosticPath *const path = &check->diagnostic_path;
-    const size_t start =
-        nl_syntax_node_view(refused->syntax->data.function.body)
-            ->span.start_byte;
-    check->diagnostic.span.start_byte += start;
-    check->diagnostic.span.end_byte += start;
+    const NLSyntaxNode *const refused_body =
+        refused->syntax->data.function.body;
+    if (!refused_body) {
+        /* extern(c): no line of the input has the body. */
+        check->diagnostic.span = refused->syntax->span;
+    } else {
+        const size_t start = nl_syntax_node_view(refused_body)->span.start_byte;
+        check->diagnostic.span.start_byte += start;
+        check->diagnostic.span.end_byte += start;
+    }
     if (!out)
         return;
     *out = (NLDiagnosticPath){0};
@@ -21891,7 +21900,7 @@ static void unit_diagnostic_path(Check *check,
             declaration_of(check, declarations, total, path->steps[i].body);
         NLSourceSpan span = path->steps[i].span;
         if (!d || d->input != refused->input ||
-            span.start_byte == span.end_byte)
+            !d->syntax->data.function.body || span.start_byte == span.end_byte)
             continue;
         const size_t body =
             nl_syntax_node_view(d->syntax->data.function.body)->span.start_byte;
