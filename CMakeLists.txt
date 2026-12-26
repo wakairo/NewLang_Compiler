@@ -145,7 +145,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             NL_TEST_REGISTRATION_FAULT_REACHED=${hit_flag})
         target_link_options(${target} PRIVATE
             -Wl,--wrap=nl_semantic_register_function_unit
-            -Wl,--wrap=nl_semantic_register_function_unit_with_cause)
+            -Wl,--wrap=nl_semantic_register_function_unit_with_path)
     endfunction()
     include(tests/p1507/CMakeLists.txt)
     include(tests/p1517/CMakeLists.txt)

@@ -6409,11 +6409,11 @@ static int render_parse_failure(const NLSource *source,
 
 static int render_check_failure(const NLSource *source,
                                 const NLCheckDiagnostic *diagnostic,
-                                NLSourceSpan cause)
+                                const NLDiagnosticPath *path)
 {
     if (diagnostic->diagnostic.code != NULL &&
-        nl_check_diagnostic_render_with_cause(
-            diagnostics ? diagnostics : stderr, source, diagnostic, cause))
+        nl_check_diagnostic_render_with_path(diagnostics ? diagnostics : stderr,
+                                             source, diagnostic, path))
         return 3;
     return report_error("V0-CHECK", "semantic validation failed",
                         nl_source_name(source), 3);
@@ -6551,7 +6551,7 @@ static int report_export_failure(const NLSource *source,
                                   "the arguments from C exceed the resource "
                                   "budget",
                                   nl_source_name(source), 3);
-    return render_check_failure(source, &diagnostic, (NLSourceSpan){0});
+    return render_check_failure(source, &diagnostic, &(NLDiagnosticPath){0});
 }
 
 /* Checks every exported function as C calls it (section 31.1). With a library,
@@ -6590,8 +6590,8 @@ static int compile_exports(const char *path, const NLSource *source,
         NLCheckStatus status =
             library ? NL_CHECK_OK : nl_sem_clone(context, &alone);
         if (status == NL_CHECK_OK)
-            status = export_call_check(call, library ? context : alone,
-                                       &diagnostic);
+            status =
+                export_call_check(call, library ? context : alone, &diagnostic);
         if (alone) {
             nl_checked_destroy(call->entry);
             call->entry = NULL;
@@ -6719,10 +6719,10 @@ static int compile_v0_reading(const char *path, bool check_only,
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
-    NLSourceSpan cause;
+    NLDiagnosticPath diagnostic_path;
     const NLCheckStatus registered =
-        nl_semantic_register_function_unit_with_cause(context, inputs, 1,
-                                                      &unit_diagnostic, &cause);
+        nl_semantic_register_function_unit_with_path(
+            context, inputs, 1, &unit_diagnostic, &diagnostic_path);
     if (registered != NL_CHECK_OK) {
         reading->status = registered;
         const NLSourceSpan at = unit_diagnostic.diagnostic.span;
@@ -6730,8 +6730,8 @@ static int compile_v0_reading(const char *path, bool check_only,
             reading->undeclared |= n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT &&
                                    n->view.span.start_byte == at.start_byte &&
                                    n->view.span.end_byte == at.end_byte;
-        result =
-            render_check_failure(source, &unit_diagnostic.diagnostic, cause);
+        result = render_check_failure(source, &unit_diagnostic.diagnostic,
+                                      &diagnostic_path);
         goto cleanup;
     }
 
@@ -6766,9 +6766,9 @@ static int compile_v0_reading(const char *path, bool check_only,
             goto cleanup;
         }
         if (sum && !entry_point) {
-            result = report_error("C17-ENTRY-SIGNATURE",
-                                  "executable requires fn main() -> unit", path,
-                                  4);
+            result =
+                report_error("C17-ENTRY-SIGNATURE",
+                             "executable requires fn main() -> unit", path, 4);
             goto cleanup;
         }
     }
@@ -6816,7 +6816,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     if (checked != NL_CHECK_OK) {
         reading->status = checked;
         result = render_check_failure(entry_source, &check_diagnostic,
-                                      (NLSourceSpan){0});
+                                      &(NLDiagnosticPath){0});
         goto cleanup;
     }
 

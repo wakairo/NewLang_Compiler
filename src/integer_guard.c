@@ -2,8 +2,8 @@
 #include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
-#include "numeric_conversion_internal.h"
 #include "linear_facts.h"
+#include "numeric_conversion_internal.h"
 #include "ordinary_integer_internal.h"
 #include "scalar_comparison_internal.h"
 

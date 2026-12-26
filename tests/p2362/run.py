@@ -45,10 +45,9 @@ def main(compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2362-") as temp:
         root = Path(temp)
         for name, text, diagnostics in (
-            ("accumulate", original, (f"5:57-5:90: {ARITHMETIC}",
-                                      "9:75-9:81: note: while checking this call")),
-            ("nested", nested, (f"5:57-5:90: {ARITHMETIC}",
-                                "10:75-10:86: note: while checking this call")),
+            # The definition of sum is refused itself, whoever calls it.
+            ("accumulate", original, (f"5:61-5:62: {ARITHMETIC}",)),
+            ("nested", nested, (f"5:61-5:62: {ARITHMETIC}",)),
             ("nested-arity", nested.replace("{ sum(input) }", "{ sum() }"),
              (f"10:75-10:86: {ARITY}",)),
         ):

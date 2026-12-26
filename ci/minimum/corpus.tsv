@@ -1298,8 +1298,8 @@ tests/p1885/literal-reject.nl	3	P5-EXPECTED-EXPRESSION
 tests/p1885/round-trip.nl	0	-
 tests/p1885/wrong-source-reject.nl	3	NUMERIC-CONVERSION-TYPE
 tests/p1890/source/different-current.nl	3	NUMERIC-CONVERSION-RANGE
-tests/p1890/source/false-arm.nl	3	NUMERIC-CONVERSION-RANGE
-tests/p1890/source/insufficient-bound.nl	3	NUMERIC-CONVERSION-RANGE
+tests/p1890/source/false-arm.nl	3	NUMERIC-CONVERSION-PRECISION
+tests/p1890/source/insufficient-bound.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/p1890/source/narrow-false.nl	0	-
 tests/p1890/source/narrow-last.nl	0	-
 tests/p1890/source/nominal-conversion-reject.nl	3	NUMERIC-CONVERSION-TYPE
@@ -1351,13 +1351,13 @@ tests/p1914/source/codec.nl	0	-
 tests/p1914/source/copied-result.nl	0	-
 tests/p1914/source/different-current.nl	0	-
 tests/p1914/source/direct-tail.nl	0	-
-tests/p1914/source/insufficient-bound.nl	3	NUMERIC-CONVERSION-RANGE
+tests/p1914/source/insufficient-bound.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/p1914/source/missing-guard.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/p1914/source/mixed.nl	0	-
 tests/p1914/source/narrower-copy-chain.nl	0	-
 tests/p1914/source/shadowed-current.nl	3	NUMERIC-CONVERSION-RANGE
 tests/p1914/source/unrelated-tail.nl	0	-
-tests/p1914/source/wrong-edge.nl	3	NUMERIC-CONVERSION-RANGE
+tests/p1914/source/wrong-edge.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/p1914/source/wrong-nominal.nl	3	P3-TYPE-MISMATCH
 tests/p1923/source/direct-equality.nl	0	-
 tests/p1923/source/direct-order-normal.nl	0	-
