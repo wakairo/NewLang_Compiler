@@ -2406,11 +2406,11 @@ static bool primitive(Check *check, NLCheckedNodeId call,
          * lexical field loan. It remains a child Change, never a root or an
          * authority-bearing aggregate operation. */
         const bool copy_child =
-            kind == NL_CHECKED_REPLACE &&
-            (ordinary_copy_child_replace(check, args[0],
-                                         c->values[first - 1].reference, old) ||
-             (check->in_source_loan && array_child_root(c, place) &&
-              nl_ordinary_copy_product_type(c, old.type)));
+            (kind == NL_CHECKED_REPLACE &&
+             ordinary_copy_child_replace(
+                 check, args[0], c->values[first - 1].reference, old)) ||
+            (kind != NL_CHECKED_SWAP && array_child_root(c, place) &&
+             nl_ordinary_copy_product_type(c, old.type));
         const bool ordinary_payload =
             kind != NL_CHECKED_SWAP && old.parent_sum &&
             nl_ordinary_copy_product_type(c, old.type) &&
