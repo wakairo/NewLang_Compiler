@@ -6736,47 +6736,39 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
 
     if (library || check_only) {
-        bool exports = library != NULL, entry_point = false;
+        bool exports = library != NULL;
         for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
-            if (n->view.kind == NL_SYNTAX_FUNCTION) {
-                exports |= n->view.data.function.exported;
-                entry_point |=
-                    nl_array4_word(source, n->view.data.function.name, "main");
-            }
+            exports |= n->view.kind == NL_SYNTAX_FUNCTION &&
+                       n->view.data.function.exported;
         if (exports) {
             result = compile_exports(path, source, unit, context, library,
                                      assume_contracts, &reading->status);
-            if (result || library || !entry_point)
+            if (result || library)
                 goto cleanup;
         }
     }
 
     if (export_name == NULL) {
-        bool product = context->nominal_family != NULL, sum = false;
-        for (NLTypeId i = 1; i <= context->type_count; ++i) {
-            product |= nl_ordinary_copy_product_type(context, i);
+        bool sum = false, entry_point = false;
+        for (NLTypeId i = 1; i <= context->type_count; ++i)
             sum |= context->types[i - 1].name &&
                    nl_ordinary_copy_sum_type(context, i);
-        }
-        const NLFunctionEntry *main_definition = NULL;
         for (size_t i = 0; i < context->function_count; ++i)
-            if (context->functions[i].body &&
-                strcmp(context->functions[i].name, "main") == 0)
-                main_definition = &context->functions[i];
+            entry_point |=
+                context->functions[i].body &&
+                strcmp(context->functions[i].name, "main") == 0 &&
+                !context->functions[i].count &&
+                context->functions[i].result == nl_semantic_unit_type(context);
         /* Registration already completed every definition using symbolic
-         * formals. A library unit needs no entry activation to replay. */
-        if (sum &&
-            (!main_definition || main_definition->count ||
-             main_definition->result != nl_semantic_unit_type(context))) {
-            result = check_only
-                         ? 0
-                         : report_error("C17-ENTRY-SIGNATURE",
-                                        "executable requires fn main() -> unit",
-                                        path, 4);
+         * formals. A unit without an entry has nothing else to check. */
+        if (check_only && !entry_point) {
+            result = 0;
             goto cleanup;
         }
-        if (check_only && product && !main_definition) {
-            result = 0;
+        if (sum && !entry_point) {
+            result = report_error("C17-ENTRY-SIGNATURE",
+                                  "executable requires fn main() -> unit", path,
+                                  4);
             goto cleanup;
         }
     }
