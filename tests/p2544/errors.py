@@ -150,3 +150,41 @@ fn run(n: usize, want: usize) -> unit {{
 
 
 ERRORS["written-in-the-caller"] = caller(4), caller(9), ELEMENT
+
+
+def everywhere(kind, looping, stop="store(c, usize(2)); ", end="store(c, usize(3)); ",
+               twice="", left="release_heap(h); "):
+    """Every way out is a Return that writes the place of the caller first."""
+    own = kind == "Ans"
+    given, found, missed = (f"h: {HEAP}, ", "Ans::With(h)", "Ans::Bare") if own else (
+        "", "Num::At(n)", "Num::Missing")
+    stop = f"{stop}{twice if own else ''}return {found};"
+    end = f"{end}{left if own else ''}return {missed};"
+    body = (f"loop (i = usize(0)) {{ if (i < n) {{ {at(stop)} continue(i + usize(1)); }} "
+            f"else {{ {end} }} }}" if looping else
+            f"if (usize(2) < n) {{ {stop} }} else {{ {end} }}")
+    make, argument, use = (H, "h, ", "drop(r);") if own else (
+        "", "", "match r { At(k) => { unit }, Missing => { unit }, };")
+    return DECLARATIONS + f"""fn find(c: ref<write,usize>, {given}n: usize) -> {kind} {{ {body} }}
+fn go(s: span<read,u8>, n: usize) -> unit {{
+{make}    let c = usize(9);
+    let r = loan_write(c) {{ |w| find(w, {argument}n) }};
+    {use}
+    if (len(s) < usize(5)) {{ unit }} else {{ let v = read(element(s, c)); unit }}
+}}
+fn run(n: usize, want: usize) -> unit {{
+{make}    let c = usize(9);
+    let r = loan_write(c) {{ |w| find(w, {argument}n) }};
+    {use}
+    assert(c == want)
+}}
+""", "fn main() -> unit { run(usize(0), usize(3)); run(usize(2), usize(3)); run(usize(4), usize(2)) }\n"
+
+
+for kind, looping in (("Num", True), ("Ans", True), ("Ans", False)):
+    name, good = f"everywhere-{kind}-{'loop' if looping else 'if'}", everywhere(kind, looping)
+    ERRORS[f"{name}-no-write"] = good, everywhere(kind, looping, stop=""), ELEMENT
+    ERRORS[f"{name}-no-write-at-the-end"] = good, everywhere(kind, looping, end=""), ELEMENT
+    if kind == "Ans":
+        ERRORS[f"{name}-released"] = good, everywhere(kind, looping, twice="release_heap(h); "), USED
+        ERRORS[f"{name}-left"] = good, everywhere(kind, looping, left=""), LEAK

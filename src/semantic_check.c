@@ -13003,6 +13003,14 @@ static bool join_if_function_exits(Check *check)
     return true;
 }
 
+/* The function boundary joins results of these types together with what the
+ * Returns leave in the places of the caller. */
+static bool joined_return_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_member_type(c, type) ||
+           nl_ordinary_copy_sum_type(c, type);
+}
+
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span)
 {
@@ -13032,7 +13040,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
             bool fields[NL_SEMANTIC_MAX_ENTRIES] = {false};
             /* The function boundary folds the actual Return snapshots even
              * when there is no lexical normal successor to supply a frame. */
-            if ((!nl_ordinary_copy_member_type(c, declared) && !pointer) ||
+            if ((!joined_return_type(c, declared) && !pointer) ||
                 e->count != 1 ||
                 !check_function_return_effect(
                     check, b, (NLCheckedResult){.type = declared}, e->values[0],
@@ -13297,8 +13305,7 @@ static bool loop_return_frame(Check *check, const LoopControl *loop,
     /* The function boundary joins what the Returns of an ordinary body leave
      * in the places of the caller, the same as for a Return below an IF. */
     if (ordinary_loop_control(loop) &&
-        (nl_ordinary_copy_member_type(a, edge->values[0].type) ||
-         nl_ordinary_copy_sum_type(a, edge->values[0].type)))
+        joined_return_type(a, edge->values[0].type))
         return true;
     if (!flat_copy(a, edge->values[0].type))
         goto precision;
