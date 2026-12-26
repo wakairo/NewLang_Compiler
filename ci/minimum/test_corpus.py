@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import blind
 import corpus
+import generated
 
 
 class Corpus(TestCase):
@@ -40,6 +41,13 @@ class Corpus(TestCase):
             (Path(tmp) / "new.nl").touch()
             with self.assertRaises(ValueError):
                 corpus.compare("cc")
+
+    def test_generated(self):
+        a, b, c = b"aa", b"bbbb", b"c"
+        kept = generated.choose([("p1", b, (3, "X")), ("p1", a, (3, "X")), ("p1", b, (3, "Y")),
+                                 ("p1", c, (0, "-")), ("p2", a, (3, "X"))])
+        self.assertEqual({(name.split("/")[0], text) for name, text in kept.items()},
+                         {("p1", a), ("p1", b)})
 
     def test_blind_order(self):
         changes = [(i, {"x": "output"}) for i in range(101, 150)]

@@ -1,0 +1,26 @@
+struct QueueSetting { mode: u8, reserve: u8 }
+
+fn main() -> unit {
+    let cells = Array<Option<u8>,4>{
+        Option<u8>::None, Option<u8>::Some(u8(43)),
+        Option<u8>::None, Option<u8>::None
+    };
+    let queue = QueueSetting { mode: u8(17), reserve: u8(109) };
+    loan_read(cells) { |window|
+        let display = match read(array_element(window, usize(4))) {
+            None => { u8(43) },
+            Some(incoming) => {
+                loan_write(queue@mode) { |writer|
+                    replace(writer, incoming);
+                    unit
+                };
+                incoming
+            },
+        };
+        display;
+        unit
+    };
+    queue@mode;
+    queue@reserve;
+    unit
+}

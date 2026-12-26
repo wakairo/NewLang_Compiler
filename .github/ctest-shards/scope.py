@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+CORPUS = "ci/minimum/corpus.tsv"
+
 
 def classify(paths):
     if not paths or any(not path or path.startswith(".github/") for path in paths):
@@ -14,6 +16,14 @@ def classify(paths):
 def prefixes(paths):
     return sorted({parts[1] for path in paths if path.startswith("tests/")
                    and len(parts := path.split("/", 2)) == 3 and parts[1]})
+
+
+def changed_rows(diff):
+    """The test directories of the corpus rows a PR adds, removes or changes."""
+    rows = [line[1:].split("\t") for line in diff.splitlines()
+            if line[:1] in ("+", "-") and line.count("\t") == 2]
+    # tests/generated/p1234/x.nl stands for an input that p1234 writes itself.
+    return prefixes([name.replace("tests/generated/", "tests/", 1) for name, _, _ in rows])
 
 
 def choose():
@@ -30,7 +40,11 @@ def choose():
         if not diff.endswith(b"\0"):
             return "Full", []
         paths = diff[:-1].decode().split("\0")
-        return classify(paths), prefixes(paths)
+        changed = prefixes(paths)
+        if CORPUS in paths:
+            diff = subprocess.check_output(["git", "diff", "--no-renames", "-U0", "HEAD^1", "HEAD", "--", CORPUS])
+            changed = sorted({*changed, *changed_rows(diff.decode())})
+        return classify(paths), changed
     except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
         print(f"Cannot determine changes ({error}), running Full")
         return "Full", []

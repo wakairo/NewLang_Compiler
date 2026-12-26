@@ -24,12 +24,13 @@ GCC Debug・UBSan・ASan は**各構成別に**次の和集合を追加する。
 1. [個別秒](../ci/minimum/seconds.tsv) が **0.2秒未満**の全登録。0.20秒ちょうどはこの条件に含めない。
 2. 登録名が表にない、またはその構成に記録がない（`-`）全登録。追加した PR から実行する。
 3. 変更した `tests/<名前>/` ごとに、登録名がその文字列で始まる全登録。時間にかかわらず選ぶ。
+4. `corpus.tsv` で追加・削除・更新した行の `tests/<名前>/` も、3と同じに扱う。`tests/generated/<名前>/` は、その入力を作る試験の名前とする。
 
 個別秒の出典は [#2454 の times.json](https://github.com/wakairo/NewLang_Evidence/tree/496ca3ac40c365d66821a099dd58fa3de2dbe6e5/archive/cycle6-ci-tiers)。短い登録は GCC 1,005件、UBSan 967件、ASan 759件。未収録の各12件だけ [#2461 の Full](https://github.com/wakairo/NewLang_Compiler/actions/runs/51347749226) で補った。新規登録は追加する PR では未計測のままにし、main の Full の実測を確認してから表を更新する。新規の検出対象・構成を明記し、長い試験のうち PR で継続するものは [matrix.py](../ci/minimum/matrix.py) に理由とともに残す。C の再判定で見逃した5件も GCC で固定した。
 
 ## CTest 以外の確認と受理変更
 
-通常 PR と Full の両方で GCC Debug は短い仕様例と native の観測も実行する。追跡中の全 `.nl` は GCC Debug と ASan（a1）で各1回、終了コードと先頭診断を [corpus.tsv](../ci/minimum/corpus.tsv) と照合する。生成 C の値は別途 native で検査する。ASan の全入力は単独で計時する。採用時の3分の目安に対し手元では約62秒だった。
+通常 PR と Full の両方で GCC Debug は短い仕様例と native の観測も実行する。追跡中の全 `.nl` は GCC Debug と ASan（a1）で各1回、終了コードと先頭診断を [corpus.tsv](../ci/minimum/corpus.tsv) と照合する。生成 C の値は別途 native で検査する。ASan の全入力は単独で計時する。採用時の3分の目安に対し手元では約62秒だった。照合には、長い試験が実行中に作る入力の代表 [tests/generated](../tests/generated) の405本を含む。
 
 - **受理を広げる PR は公開前に手元で全件を実行する。** 各対象構成でビルドし、`ctest --test-dir <build> --output-on-failure` で選択をかけず、上記の追加検査も行う。新しい受理で従来の拒否試験が落ちても通常 PR では見えない場合がある（#2458 では27件）。
 - `corpus.tsv` の更新時は[手順](../ci/minimum/README.md#全入力の確認と手入れ)に従い、変更した行の数（追加・削除・既存行の更新）と理由を PR 本文に書く。受理や診断の変化を仕様と照合して審査する。既知の未実装は仕様上の期待を記述し、保留と成功を区別する。
