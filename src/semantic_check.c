@@ -205,8 +205,8 @@ typedef struct Check {
     bool retained_array_skip; /* this fork checked a source-only write */
     bool iterating; /* a loop repeats this code, here or in a caller */
     const bool *replayed_changes; /* places that CHECK found a loop to change */
-    bool foreign_position; /* the next type is that of a parameter */
-    bool foreign_referent; /* the next type is what its ref refers to */
+    bool foreign_position;        /* the next type is that of a parameter */
+    bool foreign_referent;        /* the next type is what its ref refers to */
     bool assertion_condition; /* §8.4 reads and already selected operators */
     bool span_position; /* the next type is that of an ordinary parameter */
     bool span_option;   /* the next expression is an argument or scrutinee */
@@ -892,8 +892,8 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
     } else if (node->kind == NL_SYNTAX_TYPE_PTR ||
                node->kind == NL_SYNTAX_TYPE_REF) {
         const bool is_ref = node->kind == NL_SYNTAX_TYPE_REF;
-        check->foreign_referent = foreign_position && is_ref &&
-                                  !node->data.ref_type.is_exclusive;
+        check->foreign_referent =
+            foreign_position && is_ref && !node->data.ref_type.is_exclusive;
         const NLTypeId target =
             check_type(check, is_ref ? node->data.ref_type.target
                                      : node->data.ptr_type.target);
@@ -6191,7 +6191,7 @@ static NLCheckedNodeId copy_elements(Check *check, const NLSyntaxView *s)
 /* The range that an argument passes to C: elements of one Array, or a whole
  * place. An argument whose range is not known at every call has none here. */
 typedef struct {
-    NLPlaceId place;
+    NLPlaceId place;           /* for an object of C, that of its first byte */
     const NLPlaceId *children; /* NULL for the whole place */
     size_t count;
     bool writable;
@@ -6204,16 +6204,15 @@ static ForeignRange foreign_range(const NLSemanticContext *c, NLValueId id)
     if (t.kind == NL_TYPE_SUM && v.variant == 2 && v.sum_payload)
         return foreign_range(c, v.sum_payload);
     if ((t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN) ||
-        v.reference_count || !v.reference.place ||
-        (t.kind == NL_TYPE_REF && c->types[t.target - 1].foreign))
+        v.reference_count || !v.reference.place)
         return (ForeignRange){0};
     const NLSemanticPlaceView place = c->places[v.reference.place - 1];
     ForeignRange range = {.place = v.reference.place};
     /* One place stands for every element of an Array of unknown length. */
-    const NLTypeId owner =
-        t.kind == NL_TYPE_SPAN   ? place.type
-        : place.parent_aggregate ? c->places[place.parent_aggregate - 1].type
-                                 : 0;
+    const NLTypeId owner = t.kind == NL_TYPE_SPAN ? place.type
+                           : place.parent_aggregate
+                               ? c->places[place.parent_aggregate - 1].type
+                               : 0;
     if (owner && c->types[owner - 1].view.unknown_extent)
         return (ForeignRange){0};
     if (t.kind == NL_TYPE_SPAN) {
@@ -6225,6 +6224,14 @@ static ForeignRange foreign_range(const NLSemanticContext *c, NLValueId id)
         range.count = v.span_length;
     }
     return range;
+}
+
+/* The span of an Option of one, or the type itself. */
+static NLTypeId foreign_carrier(const NLSemanticContext *c, NLTypeId parameter)
+{
+    return c->types[parameter - 1].view.kind == NL_TYPE_SUM
+               ? c->types[parameter - 1].option_target
+               : parameter;
 }
 
 static bool foreign_ranges_meet(const NLSemanticContext *c, ForeignRange a,
@@ -6255,13 +6262,9 @@ static bool foreign_arguments_apart(Check *check, NLCheckedNodeId call,
         if (a->result_count == 1)
             ranges[i] = foreign_range(c, a->results[0].value);
         /* A ref or span to write can be passed where C only reads. */
-        NLSemanticTypeView given = c->types[function->parameters[i] - 1].view;
-        if (given.kind == NL_TYPE_SUM)
-            given = c->types[c->types[function->parameters[i] - 1]
-                                 .option_target -
-                             1]
-                        .view;
-        ranges[i].writable = given.access == NL_ACCESS_WRITE;
+        ranges[i].writable =
+            c->types[foreign_carrier(c, function->parameters[i]) - 1]
+                .view.access == NL_ACCESS_WRITE;
         for (size_t j = 0; j < i; ++j)
             if (foreign_ranges_meet(c, ranges[i], ranges[j])) {
                 fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, call)->span,
@@ -6297,11 +6300,15 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
            host(check, nl_sum_payload_changed(c, place), span);
 }
 
-/* The effect of C on one argument. A range that C only reads also keeps no
- * fact: what C can reach through its own data is not checked. */
-static bool foreign_effect(Check *check, NLValueId argument, NLSourceSpan span)
+/* The effect of C on one argument. What C receives to read keeps its facts: the
+ * author of the declaration promises that C does not write it. */
+static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
+                           NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
+    if (c->types[foreign_carrier(c, parameter) - 1].view.access !=
+        NL_ACCESS_WRITE)
+        return true;
     NLSemanticValueView v = c->values[argument - 1];
     if (nl_span_option_type(c, v.type)) {
         argument = nl_span_option_payload(v);
@@ -6319,8 +6326,8 @@ static bool foreign_effect(Check *check, NLValueId argument, NLSourceSpan span)
     const NLPlaceId root = v.reference.place;
     const NLSemanticPlaceView place = c->places[root - 1];
     const bool array = nl_fixed_array_type(c, place.type);
-    const bool part = t.kind == NL_TYPE_SPAN &&
-                      !c->types[place.type - 1].view.unknown_extent;
+    const bool part =
+        t.kind == NL_TYPE_SPAN && !c->types[place.type - 1].view.unknown_extent;
     const size_t count = part    ? v.span_length
                          : array ? place.fixed_field_count
                                  : 1;
@@ -6362,7 +6369,8 @@ static NLCheckedNodeId foreign_call(Check *check, const NLSyntaxView *s)
         last = id;
     }
     for (size_t i = 0; i < count; ++i)
-        if (!foreign_effect(check, values[i], s->span))
+        if (!foreign_effect(check, values[i],
+                            c->functions[function - 1].parameters[i], s->span))
             return 0;
     for (size_t i = 0; i < count; ++i)
         end_temporary(check, values[i]);
@@ -19785,8 +19793,6 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     }
     for (size_t i = scopes; i < c->scope_count; ++i)
         c->scopes[i].active = false;
-    view(check, id)->loan.forgotten =
-        !write && c->places[place - 1].current_value != root.current_value;
     const NLCheckedNodeView result = *view(check, body);
     if (array_loan && (!check->definition || array_read.destination)) {
         const NLSemanticContext *read_world =
@@ -21821,6 +21827,7 @@ typedef struct {
     const NLSyntaxView *syntax;
     size_t input, function;
     char *name;
+    char *c_name; /* of a function that C defines */
     /* Names owned by this collection until copied into a durable body. */
     NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
 } FunctionDeclaration;
@@ -22233,20 +22240,45 @@ static bool type_declaration_name(Check *check, const char *name)
     return true;
 }
 
+/* The name in C of a declaration, which is `name` without one of its own. */
+static char *foreign_name(Check *check, NLSourceSpan name, NLSourceSpan c_name)
+{
+    const NLSourceSpan span = c_name.end_byte ? c_name : name;
+    char *const text = source_name_copy(check, span);
+    if (text && (NL_C_NAME_IN(nl_c_keywords, text) ||
+                 !strncmp(text, "nl_", 3) || !strcmp(text, "main"))) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "EXTERN-NAME",
+             "Pank cannot use a declaration of C with this name");
+        free(text);
+        return NULL;
+    }
+    return text;
+}
+
 /* A type of C: refs to it have the form of refs to an ordinary product. */
 static NLTypeId complete_foreign_type(Check *check, UnitTypeDeclaration *d)
 {
-    const NLAggregateField hidden = {
-        "extern(c)", nl_semantic_core_type(check->context, NL_TYPE_U8)};
-    if (NL_C_NAME_IN(nl_c_keywords, d->name) || !strncmp(d->name, "nl_", 3)) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, d->syntax->data.avs_struct.name,
-             "EXTERN-NAME", "C cannot declare this name");
+    char *const c_name = foreign_name(check, d->syntax->data.avs_struct.name,
+                                      d->syntax->data.avs_struct.c_name);
+    if (!c_name)
         return 0;
-    }
-    if (!host(check,
-              nl_sem_register_copy_product(check->context, d->name, &hidden, 1,
-                                           &d->type),
-              d->syntax->span))
+    const char *const tag = d->syntax->data.avs_struct.c_tag;
+    const size_t size =
+        sizeof(NL_FOREIGN_MEMBER) + strlen(tag) + strlen(c_name);
+    char *const member = malloc(size);
+    if (member)
+        (void)snprintf(member, size, NL_FOREIGN_MEMBER "%s%s", tag, c_name);
+    free(c_name);
+    const NLAggregateField hidden = {
+        member, nl_semantic_core_type(check->context, NL_TYPE_U8)};
+    const bool registered =
+        host(check,
+             member ? nl_sem_register_copy_product(check->context, d->name,
+                                                   &hidden, 1, &d->type)
+                    : NL_CHECK_OUT_OF_MEMORY,
+             d->syntax->span);
+    free(member);
+    if (!registered)
         return 0;
     check->context->types[d->type - 1].foreign = true;
     return d->type;
@@ -22490,17 +22522,10 @@ cleanup:
 
 /* The C form of a function that C defines (section 31.2). */
 static bool foreign_declaration(Check *check, const NLSyntaxView *function,
-                                const char *name,
                                 const NLFunctionParameter *parameters,
                                 NLTypeId result)
 {
     const NLSemanticContext *const c = check->context;
-    if (NL_C_NAME_IN(nl_c_keywords, name) || !strncmp(name, "nl_", 3) ||
-        !strcmp(name, "main")) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, function->data.function.name,
-             "EXTERN-NAME", "Pank cannot call a function of C with this name");
-        return false;
-    }
     if (!nl_export_result(c, result)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED,
              nl_syntax_node_view(function->data.function.result)->span,
@@ -22928,9 +22953,22 @@ register_function_unit(NLSemanticContext *context,
         if (s->data.function.exported &&
             !exported_declaration(&check, s, d->name, d->parameters, result))
             goto failure;
-        if (s->data.function.foreign &&
-            !foreign_declaration(&check, s, d->name, d->parameters, result))
-            goto failure;
+        if (s->data.function.foreign) {
+            if (!foreign_declaration(&check, s, d->parameters, result) ||
+                !(d->c_name = foreign_name(&check, s->data.function.name,
+                                           s->data.function.c_name)))
+                goto failure;
+            /* The library would define the function that it takes from C. */
+            for (size_t j = 0; j < total; ++j)
+                if (declarations[j].syntax->data.function.exported &&
+                    strcmp(d->c_name, declarations[j].name) == 0) {
+                    fail(&check, NL_CHECK_SEMANTIC_ERROR, s->span,
+                         "EXTERN-NAME",
+                         "an export(c) function of this unit has this name "
+                         "in C");
+                    goto failure;
+                }
+        }
         const bool owner =
             nl_owner_signature(check.context, types, parameter, result);
         const bool producer =
@@ -23106,8 +23144,8 @@ register_function_unit(NLSemanticContext *context,
         }
         const NLCheckStatus created =
             f->body   ? NL_CHECK_OK
-            : foreign ? nl_body_create_foreign(d->parameters, f->count,
-                                               &f->body)
+            : foreign ? nl_body_create_foreign(d->c_name, d->parameters,
+                                               f->count, &f->body)
                       : nl_body_create_span(check.source, span, d->parameters,
                                             f->count, &f->body);
         if (!host(&check, created, span))
@@ -23183,6 +23221,7 @@ register_function_unit(NLSemanticContext *context,
 failure:
     for (size_t i = 0; i < total; ++i) {
         free(declarations[i].name);
+        free(declarations[i].c_name);
         for (size_t j = 0; j < NL_SEMANTIC_MAX_PARAMETERS; ++j)
             free((void *)declarations[i].parameters[j].name);
     }

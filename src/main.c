@@ -7505,13 +7505,12 @@ static int emit_c_library(const char *output, const char *source,
         ok = staged_open(&staged[i], path, source);
     }
     if (ok) {
-        const ExportLibrary library = {
-            .source = staged[0].stream,
-            .header = staged[1].stream,
-            .foreign = staged[2].stream,
-            .name = slash ? slash + 1 : output,
-            .headers = headers,
-            .header_count = header_count};
+        const ExportLibrary library = {.source = staged[0].stream,
+                                       .header = staged[1].stream,
+                                       .foreign = staged[2].stream,
+                                       .name = slash ? slash + 1 : output,
+                                       .headers = headers,
+                                       .header_count = header_count};
         result = compile_v0_to_with_contracts(source, false, NULL, NULL,
                                               &library, assume_contracts);
         bool closed = true;
@@ -7541,15 +7540,17 @@ int main(int argc, char **argv)
     /* Embedded callers may supply exactly argc slots. Keep that vector intact.
      */
     const char *arguments[4] = {NULL};
-    enum { MAX_C_HEADERS = 32 };
+    enum {
+        MAX_C_HEADERS = 32
+    };
     const char *headers[MAX_C_HEADERS];
     size_t header_count = 0;
     int positional = 1;
     for (int i = 1; i < argc; ++i) {
         static const char option[] = "--contracts=";
         if (strcmp(argv[i], "--c-header") == 0) {
-            if (++i == argc || header_count == MAX_C_HEADERS ||
-                !*argv[i] || strpbrk(argv[i], "\"\\\n\r"))
+            if (++i == argc || header_count == MAX_C_HEADERS || !*argv[i] ||
+                strpbrk(argv[i], "\"\\\n\r"))
                 return report_error("P0-CLI-C-HEADER",
                                     "expected the name of a C header",
                                     i < argc ? argv[i] : "--c-header", 2);

@@ -35,9 +35,8 @@ static bool foreign_emit_value_type(FILE *stream, const NLSemanticContext *c,
 static const char *foreign_form(const NLSemanticContext *c, NLTypeId type,
                                 NLExportParameter *form)
 {
-    const bool nonnull =
-        c->types[type - 1].view.kind != NL_TYPE_SUM &&
-        !nl_export_scalar(c, type);
+    const bool nonnull = c->types[type - 1].view.kind != NL_TYPE_SUM &&
+                         !nl_export_scalar(c, type);
     return nl_export_parameter(c, type, nonnull, false, form);
 }
 
@@ -60,7 +59,8 @@ static bool foreign_emit_wrapper(FILE *stream, const NLSemanticContext *c,
                   ? fputs("void", stream) >= 0
                   : foreign_emit_value_type(stream, c, p.value)) ||
             fprintf(stream, pointer ? " *nl_a%zu" : " nl_a%zu", i) < 0 ||
-            (nl_export_counted(&p) && fprintf(stream, ", size_t nl_n%zu", i) < 0))
+            (nl_export_counted(&p) &&
+             fprintf(stream, ", size_t nl_n%zu", i) < 0))
             return false;
     }
     return fputc(')', stream) != EOF;
@@ -71,6 +71,7 @@ static bool foreign_emit_wrapper(FILE *stream, const NLSemanticContext *c,
 static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
                               const NLFunctionEntry *f, const char *library)
 {
+    const char *const name = f->body->foreign;
     char *text = NULL, *plain = NULL;
     size_t length = 0, plain_length = 0;
     FILE *const call = open_memstream(&text, &length);
@@ -87,8 +88,8 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
         free(plain);
         return false;
     }
-    fprintf(call, "%s(", f->name);
-    fprintf(other, "%s(", f->name);
+    fprintf(call, "%s(", name);
+    fprintf(other, "%s(", name);
     bool ok = fputc('\n', stream) != EOF &&
               foreign_emit_wrapper(stream, c, f, library) &&
               fputs("\n{\n", stream) >= 0;
@@ -98,7 +99,8 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
         if (ok && p.form == NL_EXPORT_FOREIGN)
             ok = fprintf(stream, "    %s%s *const nl_c%zu = nl_a%zu;\n",
                          p.writable ? "" : "const ",
-                         c->types[p.value - 1].name, i, i) >= 0;
+                         nl_foreign_type_name(&c->types[p.value - 1]), i,
+                         i) >= 0;
         const bool byte = p.form != NL_EXPORT_VALUE &&
                           p.form != NL_EXPORT_FOREIGN && !p.writable &&
                           c->types[p.value - 1].view.size == 1;
@@ -127,7 +129,7 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
                  "%s), __typeof__(%s)(struct nl_none *))),\n"
                  "                   \"the C declaration of %s does not name "
                  "its parameters\");\n",
-                 f->name, f->name, text, f->name, text, f->name) >= 0 &&
+                 name, name, text, name, text, name) >= 0 &&
          (!bytes ||
           fprintf(stream,
                   "    _Static_assert(sizeof(__typeof__(%s) *) != 0, \"\");\n",
@@ -139,7 +141,7 @@ static bool foreign_emit_call(FILE *stream, const NLSemanticContext *c,
                   "%s), void),\n"
                   "                   \"%s returns a value in C, not unit\");"
                   "\n",
-                  text, f->name) >= 0) &&
+                  text, name) >= 0) &&
          fprintf(stream, "    %s%s;\n}\n", unit ? "" : "return ", text) >= 0;
     free(text);
     free(plain);
@@ -150,11 +152,11 @@ static bool foreign_emit_checks(FILE *stream)
 {
     return fputs("\n/* A call of C can write a range only if no other argument "
                  "passes a part of it. */\n"
-                 "static inline __attribute__((unused)) void nl_extern_apart(const char *function, "
-                 "const char *arguments,\n"
-                 "                                   const void *a, size_t "
-                 "a_size, const void *b,\n"
-                 "                                   size_t b_size)\n"
+                 "static inline __attribute__((unused)) void\n"
+                 "nl_extern_apart(const char *function, const char "
+                 "*arguments,\n"
+                 "                const void *a, size_t a_size, const void *b, "
+                 "size_t b_size)\n"
                  "{\n"
                  "    const uintptr_t a_start = (uintptr_t)a, b_start = "
                  "(uintptr_t)b;\n"
@@ -167,8 +169,8 @@ static bool foreign_emit_checks(FILE *stream)
                  "    }\n"
                  "}\n"
                  "/* The address of an empty range. */\n"
-                 "static __attribute__((unused)) _Alignas(max_align_t) unsigned char "
-                 "nl_extern_empty[1];\n",
+                 "static __attribute__((unused)) _Alignas(max_align_t) "
+                 "unsigned char nl_extern_empty[1];\n",
                  stream) >= 0;
 }
 
@@ -235,21 +237,28 @@ static bool copy_call_emit_foreign(FILE *stream, const NLSemanticContext *c,
             const size_t at[] = {i, j};
             bool ranges = pair[0]->writable || pair[1]->writable;
             for (size_t k = 0; k < 2; ++k)
-                ranges = ranges && (pair[k]->form == NL_EXPORT_SPAN ||
-                                    pair[k]->form == NL_EXPORT_REFERENCE);
+                ranges = ranges && pair[k]->form != NL_EXPORT_VALUE;
             if (!ranges)
                 continue;
             if (fprintf(stream, "    nl_extern_apart(\"%s\", \"%s and %s\"",
                         f->name, names[i], names[j]) < 0)
                 return false;
+            /* The size of an object of C is not known, but it has a first
+             * byte. */
             for (size_t k = 0; k < 2; ++k)
-                if ((pair[k]->form == NL_EXPORT_SPAN
-                         ? fprintf(stream, ", nl_p%zu, nl_n%zu * sizeof(",
-                                   at[k], at[k])
-                         : fprintf(stream, ", nl_p%zu, %zu * sizeof(", at[k],
-                                   pair[k]->count)) < 0 ||
-                    !foreign_emit_value_type(stream, c, pair[k]->value) ||
-                    fputc(')', stream) == EOF)
+                if (pair[k]->form == NL_EXPORT_FOREIGN) {
+                    if (fprintf(stream, ", nl_local_%zu, 1",
+                                fn->first_formal + at[k]) < 0)
+                        return false;
+                } else if ((pair[k]->form == NL_EXPORT_SPAN
+                                ? fprintf(stream,
+                                          ", nl_p%zu, nl_n%zu * sizeof(", at[k],
+                                          at[k])
+                                : fprintf(stream, ", nl_p%zu, %zu * sizeof(",
+                                          at[k], pair[k]->count)) < 0 ||
+                           !foreign_emit_value_type(stream, c,
+                                                    pair[k]->value) ||
+                           fputc(')', stream) == EOF)
                     return false;
             if (fputs(");\n", stream) < 0)
                 return false;

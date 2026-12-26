@@ -741,3 +741,17 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **重なりは一つの操作で許す：** 重ならないことの証明を求める別の操作は、必要が測れるまで足さない。
 - **KEEP：** 直和と `ptr` を要素に持つ範囲、`HeapArray` の移転には使えない。`noalias` を導かない（§25.11）。
 - **DEFER：** 同じ値で埋める操作、`src` の事実の引継ぎ、直和の要素。
+
+<a id="di-057"></a>
+
+### DI-057 — Pank から C の関数を呼ぶ宣言 `extern(c)`（Issue #2531）
+
+- **決定：** オーナー、2026-12-26。本格的な FFI より先に、呼出しと、中を見ない C の型だけを足す。 [決定](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8080748100) · [第14回の範囲](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8087137607) · [反例](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8080791717)
+- **KEEP：** native の並びを C の ABI に合わせない（§31）。署名は意味の要約ではない（§13.5c）。保持、非同期の呼び返し、`longjmp`、持ち主の暗黙の移転は許さない。
+- **INTENTIONALLY REPLACE：** DI-051 と §§31、34.6 の「Pank から C は Deferred」を、この宣言についてだけ開く。
+- **`unchecked` は宣言に1つ：** 約束を引き受けた所を、宣言だけで数えられるようにする。呼ぶ所は普通の関数と同じ形なので、C の関数を後で Pank に移しても、呼ぶ所は変わらない。
+- **`read` の事実を残す：** 渡していない所と `read` で渡した所の事実は、作者の約束に頼って残す。`write` だけを捨てる。
+- **重なり：** 呼ぶ直前に確かめて止める。`restrict` のある C の関数へ渡せるように、同じ要素型の範囲どうしも除かない。大きさの分からない C の型は、先頭の1バイトとみなす。途中を指す引数は見つけられないので、人の約束に残す。
+- **番地を覚えない、寿命を終えない：** C の型でも緩めない。緩めると、後で C の持ち主を足した時に、覚えた先が解放される。
+- **C の側の綴り：** C では名前を選べないので、`read` のような名前が組込みを隠さないように、別に書けるようにする。
+- **DEFER：** C に初めて埋めさせる範囲（[案](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8082194531)）、C が返す借り物、C の持ち主、`NULL` のありうる C の型、`cstr`、呼び返し、`struct` の欄。

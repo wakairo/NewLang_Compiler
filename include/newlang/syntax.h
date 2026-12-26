@@ -95,6 +95,8 @@ typedef struct {
             size_t count;
             const NLSyntaxNode *formals; /* scoped type names */
             bool foreign; /* section 31.2: C defines it, with no fields */
+            NLSourceSpan c_name; /* its name in C; empty when it is `name` */
+            const char *c_tag;   /* "struct ", "union " or "" */
         } avs_struct;
         struct {
             NLSourceSpan name;
@@ -110,8 +112,9 @@ typedef struct {
             NLSourceSpan name;
             const NLSyntaxNode *parameters, *result, *body;
             size_t count;
-            bool exported; /* section 31.1: C can call it */
-            bool foreign;  /* section 31.2: C defines it, with no body */
+            bool exported;       /* section 31.1: C can call it */
+            bool foreign;        /* section 31.2: C defines it, with no body */
+            NLSourceSpan c_name; /* its name in C; empty when it is `name` */
         } function;
         struct {
             NLSourceSpan name;

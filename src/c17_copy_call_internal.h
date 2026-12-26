@@ -824,8 +824,7 @@ static bool copy_call_written(const NLCheckedFragment *f, NLSymbolId symbol)
     for (NLCheckedNodeId i = 1; i <= nl_checked_node_count(f); ++i) {
         const NLCheckedNodeView *n = nl_checked_node_view(f, i);
         if (n->kind == NL_CHECKED_LOAN_HEADER && n->loan.implicit_local &&
-            !n->loan.from_ptr &&
-            (n->loan.access == NL_ACCESS_WRITE || n->loan.forgotten) &&
+            !n->loan.from_ptr && n->loan.access == NL_ACCESS_WRITE &&
             n->loan.source == symbol)
             return true;
     }
@@ -2860,16 +2859,17 @@ static bool copy_call_foreign(CopyCallPlan *plan, const CopyCallFrame *frame,
             return false;
         const NLSemanticTypeView type = c->types[actual->type - 1].view;
         plan->uses_sum |= type.kind == NL_TYPE_SUM;
-        plan->uses_array |= type.kind != NL_TYPE_REF ? type.target != 0
-                            : nl_fixed_array_type(c, type.target);
+        plan->uses_array |= type.kind != NL_TYPE_REF
+                                ? type.target != 0
+                                : nl_fixed_array_type(c, type.target);
         plan->uses_product |= nl_ordinary_copy_product_type(c, type.target);
         arg = actual->next_argument;
     }
     NLSemanticValueView result;
-    if (arg || (node->type == plan->unit
-                    ? node->result_count != 0
-                    : !copy_call_scalar_value(f, node, &result) ||
-                          result.scalar_known))
+    if (arg ||
+        (node->type == plan->unit ? node->result_count != 0
+                                  : !copy_call_scalar_value(f, node, &result) ||
+                                        result.scalar_known))
         return false;
     plan->uses_usize = plan->calls_foreign = true;
     return true;
@@ -5096,8 +5096,8 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
               stream) < 0 ||
         ((runtime_assert || plan->calls_foreign) &&
          fputs("#include <stdio.h>\n", stream) < 0) ||
-        ((runtime_assert || plan->calls_foreign || plan->uses_division_trap || plan->uses_sum ||
-          plan->uses_grants || plan->uses_heap) &&
+        ((runtime_assert || plan->calls_foreign || plan->uses_division_trap ||
+          plan->uses_sum || plan->uses_grants || plan->uses_heap) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         (plan->copies_elements && fputs("#include <string.h>\n", stream) < 0) ||
         (plan->uses_usize &&

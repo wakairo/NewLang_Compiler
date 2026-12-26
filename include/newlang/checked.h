@@ -139,8 +139,6 @@ typedef struct {
     bool prevent_conflicting_access;
     bool body_nonescape_proved; /* false for header-only P3 */
     bool implicit_local, from_ptr, normal_result_forwarded;
-    /* A read loan whose referent went to C and kept no fact (section 31.2). */
-    bool forgotten;
     NLSymbolId ref_symbol; /* resolved body-local binder, not source text */
 } NLCheckedLoanPlan;
 typedef struct {

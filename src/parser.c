@@ -2026,8 +2026,11 @@ static bool parameter_mark(NLParser *parser, const char *spelling,
     return true;
 }
 
-/* The word export or extern, and the language after it. */
-static bool c_language(NLParser *parser, bool exported)
+/* The word export or extern, the language after it, and after extern(c, the
+ * name in C, which can differ from that in the source. `tag` is NULL where C
+ * has no struct or union name. */
+static bool c_language(NLParser *parser, bool exported, NLSourceSpan *name,
+                       const char **tag)
 {
     const char *const code =
         exported ? "EXPORT-DECLARATION" : "EXTERN-DECLARATION";
@@ -2047,11 +2050,30 @@ static bool c_language(NLParser *parser, bool exported)
         return false;
     }
     consume(parser);
+    if (!exported && punct(parser, ',')) {
+        consume(parser);
+        if (tag && (word(parser, "struct") || word(parser, "union"))) {
+            *tag = word(parser, "struct") ? "struct " : "union ";
+            consume(parser);
+        }
+        if (!peek(parser))
+            return false;
+        if (parser->token.kind != NL_TOKEN_WORD) {
+            fail(parser, NL_PARSE_SYNTAX_ERROR, parser->token.span,
+                 "EXTERN-NAME",
+                 "extern(c, name) has one name, after struct or union only for "
+                 "a type");
+            return false;
+        }
+        *name = parser->token.span;
+        consume(parser);
+    }
     return expect_punct(parser, ')', code, message);
 }
 
 /* extern(c) type T; (section 31.2) */
-static NLSyntaxNode *foreign_type(NLParser *parser, NLSourceSpan start)
+static NLSyntaxNode *foreign_type(NLParser *parser, NLSourceSpan start,
+                                  NLSourceSpan c_name, const char *c_tag)
 {
     consume(parser);
     const NLSyntaxNode *const name =
@@ -2062,12 +2084,13 @@ static NLSyntaxNode *foreign_type(NLParser *parser, NLSourceSpan start)
     if (!expect_punct(parser, ';', "EXTERN-TYPE",
                       "a type of C has only a name, and ends with ;"))
         return NULL;
-    NLSyntaxNode *const declaration =
-        node(parser, NL_SYNTAX_AVS_STRUCT, start);
+    NLSyntaxNode *const declaration = node(parser, NL_SYNTAX_AVS_STRUCT, start);
     if (!declaration)
         return NULL;
     declaration->view.data.avs_struct.name = name->view.data.name;
     declaration->view.data.avs_struct.foreign = true;
+    declaration->view.data.avs_struct.c_name = c_name;
+    declaration->view.data.avs_struct.c_tag = c_tag;
     declaration->view.span.end_byte = end;
     return declaration;
 }
@@ -2086,11 +2109,14 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
                  "expected top-level fn");
         return NULL;
     }
-    if ((exported || foreign) && !c_language(parser, exported))
+    NLSourceSpan c_name = {0};
+    const char *c_tag = "";
+    if ((exported || foreign) &&
+        !c_language(parser, exported, &c_name, unchecked ? NULL : &c_tag))
         return NULL;
     if (foreign && !unchecked) {
         if (word(parser, "type"))
-            return foreign_type(parser, start);
+            return foreign_type(parser, start, c_name, c_tag);
         if (peek(parser))
             fail(parser, NL_PARSE_SYNTAX_ERROR, start, "EXTERN-UNCHECKED",
                  "a function of C needs the word unchecked, which accepts "
@@ -2105,6 +2131,7 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
     name->view.data.function.name = name->view.data.name;
     name->view.data.function.exported = exported;
     name->view.data.function.foreign = foreign;
+    name->view.data.function.c_name = c_name;
     if (punct(parser, '<')) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
              "P11-GENERIC-DECLARATION",
@@ -2176,8 +2203,8 @@ static NLSyntaxNode *function_declaration(NLParser *parser)
     if (foreign) {
         if (!peek(parser))
             return NULL;
-        name->view.span = (NLSourceSpan){start.start_byte,
-                                         parser->token.span.end_byte};
+        name->view.span =
+            (NLSourceSpan){start.start_byte, parser->token.span.end_byte};
         return expect_punct(parser, ';', "EXTERN-BODY",
                             "a function of C has no body, and ends with ;")
                    ? name
