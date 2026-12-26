@@ -150,7 +150,7 @@ static bool foreign_emit_checks(FILE *stream)
 {
     return fputs("\n/* A call of C can write a range only if no other argument "
                  "passes a part of it. */\n"
-                 "static inline void nl_extern_apart(const char *function, "
+                 "static inline __attribute__((unused)) void nl_extern_apart(const char *function, "
                  "const char *arguments,\n"
                  "                                   const void *a, size_t "
                  "a_size, const void *b,\n"
@@ -167,7 +167,7 @@ static bool foreign_emit_checks(FILE *stream)
                  "    }\n"
                  "}\n"
                  "/* The address of an empty range. */\n"
-                 "static _Alignas(max_align_t) unsigned char "
+                 "static __attribute__((unused)) _Alignas(max_align_t) unsigned char "
                  "nl_extern_empty[1];\n",
                  stream) >= 0;
 }
