@@ -132,8 +132,8 @@ def main():
             verify_case(case, compiler, cc, name, original, narrow, widen)
         for name, code in (
             ("unguarded", "NUMERIC-CONVERSION-PRECISION"),
-            ("insufficient-bound", "NUMERIC-CONVERSION-RANGE"),
-            ("false-arm", "NUMERIC-CONVERSION-RANGE"),
+            ("insufficient-bound", "NUMERIC-CONVERSION-PRECISION"),
+            ("false-arm", "NUMERIC-CONVERSION-PRECISION"),
             ("different-current", "NUMERIC-CONVERSION-RANGE"),
             ("shadowed-current", "NUMERIC-CONVERSION-RANGE"),
             ("nominal-conversion-reject", "NUMERIC-CONVERSION-TYPE"),

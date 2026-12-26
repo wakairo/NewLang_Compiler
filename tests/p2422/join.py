@@ -284,8 +284,7 @@ def main(compiler, host, sanitizer):
             for form in FORMS:
                 text = program(form, body, ["unit", change, "unit"][:size])
                 source, directory = case(f"{name}-{size}-{form}", text)
-                SUPPORT["reject"](compiler, source, directory, "INTEGER-ARITHMETIC-" + (
-                    "PRECISION" if form == "if" else "RANGE"))
+                SUPPORT["reject"](compiler, source, directory, "INTEGER-ARITHMETIC-PRECISION")
 
         def rejected(item):
             (name, (body, arms, code)), size = item

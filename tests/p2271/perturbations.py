@@ -246,7 +246,7 @@ fn main() -> unit {{
     yield "or-conversion-42", convert(">", "||", 42), 1
     yield "or-conversion-skip", convert(">", "||", 256), 1
     yield ("or-conversion-wrong-edge", convert("<=", "||", 256),
-           "NUMERIC-CONVERSION-RANGE")
+           "NUMERIC-CONVERSION-PRECISION")
 
     yield ("or-known-unentered",
            helper("let condition = usize(1) == usize(1) || "

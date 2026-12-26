@@ -3652,7 +3652,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
                copy_call_emit_value(stream, f, node->first_argument, depth);
     }
     if (nl_ordinary_octet_conversion(f, f->context, node))
-        return copy_call_emit_value(stream, f, node->first_argument, depth);
+        return fputs("(uint8_t)", stream) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_LOAN_HEADER)
         return fprintf(stream, "nl_loan_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_BLOCK)

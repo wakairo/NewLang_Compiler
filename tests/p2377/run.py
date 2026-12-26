@@ -155,6 +155,9 @@ def main(compiler, host, sanitizer):
             ("same-direct", change(carried, "continue(keep,", "continue(i,")),
             ("same-original", change(carried, "continue(keep,", "continue(cursor,")),
             ("retained-conversion", narrow),
+            # The loop variable is 0 or 1 here: it continues only from below 1.
+            ("loop-variable-conversion", change(
+                change(narrow, "u8(used)", "u8(i)"), "value == u8(231)", "value == u8(1)")),
         ):
             case(name, source, native)
 
@@ -201,7 +204,9 @@ def main(compiler, host, sanitizer):
             ("unproved-lower", change(subtract, "i = usize(1)",
                                       "i = usize(0)"),
              "USIZE-SUBTRACTION-PRECISION"),
-            ("changed-conversion", change(narrow, "u8(used)", "u8(i)"),
+            # The loop variable reaches 256.
+            ("changed-conversion", change(
+                change(narrow, "u8(used)", "u8(i)"), "i < usize(1)", "i < usize(256)"),
              "NUMERIC-CONVERSION-PRECISION"),
             ("bool-equal", change(guard, f"if ({GUARD})",
                                   "let bounded = used < len(view); "
