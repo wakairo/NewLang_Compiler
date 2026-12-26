@@ -6584,8 +6584,19 @@ static int compile_exports(const char *path, const NLSource *source,
                                context->functions[i].name))
                 call->function = i + 1;
         NLCheckDiagnostic diagnostic = {0};
-        const NLCheckStatus status =
-            export_call_check(call, context, &diagnostic);
+        /* A C library keeps every checked entry in one context. Otherwise
+         * nothing that is checked for one entry is visible to another one. */
+        NLSemanticContext *alone = NULL;
+        NLCheckStatus status =
+            library ? NL_CHECK_OK : nl_sem_clone(context, &alone);
+        if (status == NL_CHECK_OK)
+            status = export_call_check(call, library ? context : alone,
+                                       &diagnostic);
+        if (alone) {
+            nl_checked_destroy(call->entry);
+            call->entry = NULL;
+            nl_semantic_destroy(alone);
+        }
         if (status != NL_CHECK_OK) {
             *failure = status;
             result =
