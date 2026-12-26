@@ -207,6 +207,41 @@ static void export_mark_reached(const NLSemanticContext *c, bool *reached)
     }
 }
 
+/* Two declarations can give one function of C. */
+static bool export_reached_before(const NLSemanticContext *c,
+                                  const bool *reached, size_t function)
+{
+    for (size_t i = 0; i < function; ++i)
+        if (reached[i] && c->functions[i].body &&
+            c->functions[i].body->foreign &&
+            !strcmp(c->functions[i].body->foreign,
+                    c->functions[function].body->foreign))
+            return true;
+    return false;
+}
+
+/* Whether a declaration of the function of C has a range or an object of C. */
+static bool export_receives_address(const NLSemanticContext *c,
+                                    const bool *reached, const char *name)
+{
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionEntry *const f = &c->functions[i];
+        if (!reached[i] || !f->body || !f->body->foreign ||
+            strcmp(f->body->foreign, name))
+            continue;
+        for (size_t j = 0; j < f->count; ++j)
+            switch (c->types[f->parameters[j] - 1].view.kind) {
+            case NL_TYPE_REF:
+            case NL_TYPE_SPAN:
+            case NL_TYPE_SUM: /* Option<span> */
+                return true;
+            default:
+                break;
+            }
+    }
+    return false;
+}
+
 static bool export_emit_reached(FILE *stream, const NLSemanticContext *c,
                                 size_t function)
 {
@@ -215,16 +250,26 @@ static bool export_emit_reached(FILE *stream, const NLSemanticContext *c,
         return false;
     reached[function - 1] = true;
     export_mark_reached(c, reached);
-    bool ok = true, any = false;
-    for (size_t i = 0; i < c->function_count; ++i)
-        if (reached[i] && c->functions[i].body &&
-            c->functions[i].body->foreign) {
-            ok = ok && fprintf(stream, "%s%s", any ? ", " : " *   can call ",
-                               c->functions[i].body->foreign) >= 0;
+    bool ok = true;
+    for (int values = 0; values < 2; ++values) {
+        bool any = false;
+        for (size_t i = 0; i < c->function_count; ++i) {
+            const NLFunctionBody *const body = c->functions[i].body;
+            if (!reached[i] || !body || !body->foreign ||
+                export_reached_before(c, reached, i) ||
+                export_receives_address(c, reached, body->foreign) == values)
+                continue;
+            ok = ok && fprintf(stream, "%s%s",
+                               any      ? ", "
+                               : values ? " *   can call, with values only, "
+                                        : " *   can call ",
+                               body->foreign) >= 0;
             any = true;
         }
+        ok = ok && (!any || fputc('\n', stream) != EOF);
+    }
     free(reached);
-    return ok && (!any || fputc('\n', stream) != EOF);
+    return ok;
 }
 
 /* What the caller has to know, beside the declaration. */
@@ -364,19 +409,23 @@ static bool export_emit_header(FILE *stream, const NLSemanticContext *c,
             " * may have the name of one of these. */\n",
             stream) < 0 ||
         (foreign &&
-         fputs("/* Some of these call C again. For each, the caller also "
-               "promises:\n"
-               " *   - the functions of C that it names do not touch a range "
-               "of this call,\n"
-               " *     also through a function that they call, unless the "
-               "range is passed to\n"
-               " *     them;\n"
-               " *   - an object of a type of C is alive during the call, and "
-               "what those\n"
-               " *     functions can free or write through it does not overlap "
-               "a range or\n"
-               " *     another object of this call. */\n",
-               stream) < 0))
+         fputs(
+             "/* Some of these call C again. For each, the caller also "
+             "promises:\n"
+             " *   - the functions of C that it names do not touch a range "
+             "of this call,\n"
+             " *     also through a function that they call, unless the "
+             "range is passed to\n"
+             " *     them. For those that it names with values only, the "
+             "author of the\n"
+             " *     declaration promises this, and the caller has nothing to "
+             "read;\n"
+             " *   - an object of a type of C is alive during the call, and "
+             "what those\n"
+             " *     functions can free or write through it does not overlap "
+             "a range or\n"
+             " *     another object of this call. */\n",
+             stream) < 0))
         return false;
     for (size_t i = 0; i < count; ++i)
         if (!export_emit_contract(stream, c, &calls[i], forms[i]) ||

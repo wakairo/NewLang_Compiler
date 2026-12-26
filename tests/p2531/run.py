@@ -152,6 +152,35 @@ def names(compiler, host, work):
     succeed(work / "n")
 
 
+def reached(compiler, work):
+    """The header names the functions of C, apart those that receive only values."""
+    source = work / "r.nl"
+    source.write_text(LIST + """unchecked extern(c) fn plain(v: i32) -> bool;
+unchecked extern(c) fn none() -> unit;
+unchecked extern(c) fn object(l: ref<read,List>) -> unit;
+unchecked extern(c) fn range(d: Option<span<read,u8>>) -> unit;
+unchecked extern(c, twice) fn twice_value(v: u8) -> unit;
+unchecked extern(c, twice) fn twice_range(v: ref<read,u8>) -> unit;
+fn inner(l: ref<read,List>) -> unit { object(l); none(); }
+export(c) fn both(nonnull l: ref<read,List>) -> unit { let b = plain(i32(1)); inner(l) }
+export(c) fn values() -> unit { let b = plain(i32(1)); }
+export(c) fn ranges() -> unit { range(Option<span<read,u8>>::None) }
+export(c) fn same(nonnull v: ref<read,u8>) -> unit { twice_value(u8(1)); twice_range(v) }
+export(c) fn nothing() -> unit { unit }
+""")
+    succeed(compiler, "--emit-c-library", work / "r", source, "--c-header", "p.h")
+    header = (work / "r.h").read_text()
+    found = {}
+    for function, text in re.findall(r"^/\* (\w+)\n(.*?)\*/", header, re.DOTALL | re.MULTILINE):
+        found[function] = tuple(
+            set(line[1].split(", ")) if (line := re.search(rf"can call{kind} ((?!with)[\w, ]+)$", text, re.MULTILINE))
+            else set() for kind in ("", ", with values only,"))
+    assert found == {"both": ({"object"}, {"plain", "none"}), "values": (set(), {"plain"}),
+                     "ranges": ({"range"}, set()), "same": ({"twice"}, set()),
+                     "nothing": (set(), set())}, (found, header)
+    assert header.count("twice") == 1
+
+
 def command_line(compiler, work):
     source, plain = work / "c.nl", work / "plain.nl"
     source.write_text(f"{LIST}export(c) fn e() -> u8 {{ u8(1) }}\nfn main() -> unit {{ unit }}\n")
@@ -179,6 +208,7 @@ def main(compiler, host, sanitizer):
             calls(compiler, host, sanitizer, work / "assume", "--contracts=assume")
         declarations(compiler, host, work)
         names(compiler, host, work)
+        reached(compiler, work)
         command_line(compiler, work)
 
 
