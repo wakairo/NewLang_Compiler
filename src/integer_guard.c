@@ -350,6 +350,13 @@ static const NLCheckedFragment *field_version_owner(const NLCheckedFragment *f,
     return NULL;
 }
 
+/* A span keeps its length, so every len of it is the same integer. */
+static bool same_length(const NLCheckedFragment *f,
+                        const NLSemanticContext *use_world, NLValueId a,
+                        const NLCheckedFragment *owner,
+                        const NLSemanticContext *guard_world, NLValueId b,
+                        NLTypeId type);
+
 static bool same_observation(const NLCheckedFragment *f,
                              const NLSemanticContext *use_world,
                              const NLCheckedNodeView *operand,
@@ -372,6 +379,8 @@ static bool same_observation(const NLCheckedFragment *f,
         return true;
     if (!versions)
         return false;
+    if (same_length(f, use_world, a, owner, guard_world, b, type))
+        return true;
     const NLCheckedField *x = field_version(f, a);
     const NLCheckedField *y = field_version(owner, b);
     const NLCheckedFragment *version_owner =
@@ -647,6 +656,19 @@ static NLIntegerRange comparison_range(NLScalarComparison relation,
     default:
         return (NLIntegerRange){0, mask};
     }
+}
+
+/* The values that have this relation to at least one value of a range. */
+static NLIntegerRange comparison_bounds(NLScalarComparison relation,
+                                        NLIntegerRange other, uint64_t mask)
+{
+    if (nl_integer_range_empty(other) || relation == NL_COMPARE_EQUAL)
+        return other;
+    if (relation == NL_COMPARE_UNEQUAL && other.lower != other.upper)
+        return (NLIntegerRange){0, mask};
+    const bool below =
+        relation == NL_COMPARE_LESS || relation == NL_COMPARE_LESS_EQUAL;
+    return comparison_range(relation, below ? other.upper : other.lower, mask);
 }
 
 static bool too_deep(const GuardQuery *, size_t depth);
@@ -1005,16 +1027,14 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             bound.scalar_known &&
             (!query->lexical_bounds || lexical_constant[1 - i]);
         const NLScalarComparison relation = i ? swapped[edge_op] : edge_op;
-        /* A strict edge rules out one type endpoint even when the other
-         * actual has no known value. Its exact type supplies that endpoint. */
-        const bool type_bound =
-            query->question == INTEGER_RANGE &&
-            (relation == NL_COMPARE_LESS || relation == NL_COMPARE_GREATER);
+        /* An operand without a known value still has the bounds that its
+         * expression and its type give it. */
+        const bool ranged = query->question == INTEGER_RANGE;
         const bool span_bound =
             !bound_known && query->span_bounds && !query->span_bounds->nested &&
             query->span_bounds->refine && integer->kind == NL_TYPE_USIZE &&
             (relation == NL_COMPARE_LESS || relation == NL_COMPARE_LESS_EQUAL);
-        if ((!bound_known && !type_bound && !span_bound) ||
+        if ((!bound_known && !ranged && !span_bound) ||
             (query->operand &&
              !same_observation(query->fragment, query->world, query->operand,
                                owner, world, nodes[i], versions)))
@@ -1037,30 +1057,26 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
                                                  relation, upper.upper, mask)});
                 continue;
             }
-            if (!type_bound)
+            if (!ranged)
                 continue;
         }
-        if (query->question == INTEGER_RANGE) {
-            const uint64_t endpoint = relation == NL_COMPARE_LESS ? mask : 0;
-            GuardAnswer found = {
-                .proved = true,
-                .range = comparison_range(
-                    relation, bound_known ? bound.scalar_value : endpoint,
-                    mask)};
-            if (type_bound && bound_known && !query->lexical_bounds &&
-                nl_integer_range_empty(found.range)) {
-                /* A particular caller can skip this edge, e.g. count(0).
-                 * Use the type bound if the known limit only comes from
-                 * specialization. Keep contradictions from source literals. */
+        if (ranged) {
+            GuardAnswer found = {.proved = true};
+            if (bound_known)
+                found.range =
+                    comparison_range(relation, bound.scalar_value, mask);
+            /* A particular caller can skip this edge, e.g. count(0). Use the
+             * bounds of the expression if the known limit only comes from
+             * specialization. Keep contradictions from source literals. */
+            if (!bound_known || (!query->lexical_bounds &&
+                                 nl_integer_range_empty(found.range))) {
                 NLIntegerRange lexical = nl_integer_type_range(integer);
                 if (!lexical_expression_range(owner, world, ids[1 - i], integer,
                                               NULL, &lexical)) {
                     query->memo->failed = true;
                     return no_fact;
                 }
-                if (lexical.lower != bound.scalar_value ||
-                    lexical.upper != bound.scalar_value)
-                    found.range = comparison_range(relation, endpoint, mask);
+                found.range = comparison_bounds(relation, lexical, mask);
             }
             answer = meet_facts(query, answer, found);
             continue;
@@ -2728,6 +2744,30 @@ static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
     const NLCheckedNodeView *const start =
         base ? nl_checked_node_view(f, base->next_argument) : NULL;
     return start && linear_value(l, f, world, start->next_argument, depth, out);
+}
+
+static bool same_length(const NLCheckedFragment *f,
+                        const NLSemanticContext *use_world, NLValueId a,
+                        const NLCheckedFragment *owner,
+                        const NLSemanticContext *guard_world, NLValueId b,
+                        NLTypeId type)
+{
+    const NLCheckedNodeView *const x =
+        nl_checked_node_view(f, linear_producer(f, a, type));
+    const NLCheckedNodeView *const y =
+        x && x->kind == NL_CHECKED_SPAN_LENGTH
+            ? nl_checked_node_view(owner, linear_producer(owner, b, type))
+            : NULL;
+    if (!y || y->kind != NL_CHECKED_SPAN_LENGTH)
+        return false;
+    NLIntegerLinear l = {.home = function_fragment(f)};
+    NLLinearForm one, other;
+    const bool same =
+        linear_length(&l, f, use_world, x->first_argument, 0, &one) &&
+        linear_length(&l, owner, guard_world, y->first_argument, 0, &other) &&
+        nl_linear_add(&one, &other, -1) && !one.count && !one.constant;
+    free(l.atoms);
+    return same;
 }
 
 static const NLLinearFact *linear_comparison(NLIntegerLinear *l,
