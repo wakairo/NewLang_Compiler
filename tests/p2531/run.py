@@ -62,6 +62,8 @@ DECLARATIONS = [
     ("u64 span to int", "int f(const int *s, size_t n);", "(s: span<read,u64>) -> i32", False),
     ("u16 span to char", "int f(const char *s, size_t n);", "(s: span<read,u16>) -> i32", False),
     ("span to pointers", "int f(const char **s, size_t n);", "(s: span<read,u8>) -> i32", False),
+    # C converts every pointer to one to void. The author keeps the unit of the length.
+    ("u32 span to void", "int f(const void *s, size_t n);", "(s: span<read,u32>) -> i32", True),
     # In one call, only the elements of one byte can differ in the sign.
     ("bytes and u32", "int f(const char *s, size_t n, const unsigned *v);",
      "(s: span<read,u8>, v: ref<read,u32>) -> i32", True),
