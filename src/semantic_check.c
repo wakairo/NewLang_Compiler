@@ -11428,17 +11428,17 @@ static bool end_common_originals(Check *check,
     return true;
 }
 
-/* Compare each normal edge with this world and collect the outer Copy places
- * that any of them changed. Returns the index of the first edge that does
- * not fit, or their count. */
-/* The function boundary joins results of these types together with what the
- * Returns leave in the places of the caller. */
+/* Joins of an IF, of a loop and of a function take results of these types
+ * together with what each edge wrote in the places around it. */
 static bool joined_return_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_member_type(c, type) ||
            nl_ordinary_copy_sum_type(c, type);
 }
 
+/* Compare each normal edge with this world and collect the outer Copy places
+ * that any of them changed. Returns the index of the first edge that does
+ * not fit, or their count. */
 static size_t normal_edge_frames(const Check *check,
                                  const NLSemanticContext *const *post,
                                  const NLCheckedResult *results, size_t count,
