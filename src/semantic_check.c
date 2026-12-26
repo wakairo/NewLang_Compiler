@@ -1956,7 +1956,7 @@ static bool checked_linear_facts(void *, NLIntegerLinear *);
 static NLIntegerPath checked_path(Check *check)
 {
     return (NLIntegerPath){checked_expression_range, checked_linear_facts,
-                           check, true};
+                           check, true, NULL};
 }
 
 /* A Change of one element whose new value nobody knows. The caller first asks
