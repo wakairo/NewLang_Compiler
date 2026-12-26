@@ -4164,8 +4164,9 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
         arg->results[0].type != arg->type ||
         !nl_guard_scalar_value(f->context, arg->results[0].value, arg->type,
                                &input) ||
-        !nl_guard_scalar_value(f->context, node->results[0].value, node->type,
-                               &result) ||
+        /* The number can be part of a package by now. */
+        !carried_part(f->context, node->results[0].value, node->type,
+                      &result) ||
         node->scalar_result.known != result.scalar_known ||
         node->scalar_result.value != result.scalar_value)
         return invalid;
