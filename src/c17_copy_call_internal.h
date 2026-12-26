@@ -1819,7 +1819,7 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
-    NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
+    NLCheckStatus status = nl_loop_relations_replay(loop.body);
     if (status == NL_CHECK_OK && nl_linear_break_scalar_cycle(f, id)) {
         NLLinearBreakView receipt;
         status = nl_linear_break_validate(f, id, &receipt);
@@ -2208,17 +2208,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     plan->range_oom = true;
                     return false;
                 }
-                const NLLoopLowerBound *lower =
-                    frame->loop ? &frame->loop->lower : NULL;
-                const NLCheckedFragment *iteration = lower ? lower->body : NULL;
-                NLIntegerOperandRange left_range = nl_integer_range_operand(
-                    iteration, f, f->context, left,
-                    nl_integer_value_range(integer, a, lhs));
-                NLIntegerOperandRange right_range = nl_integer_range_operand(
-                    iteration, f, f->context, operands.right,
-                    nl_integer_value_range(integer, b, rhs));
                 range_proven = nl_integer_arithmetic_range_fits(
-                    integer, op, left_range, right_range, lower);
+                    integer, op, nl_integer_value_range(integer, a, lhs),
+                    nl_integer_value_range(integer, b, rhs));
                 if (!range_proven && op == NL_INTEGER_SUB &&
                     integer->family == NL_INTEGER_UNSIGNED &&
                     !nl_integer_replay_order(f, id, body, operands.right, left,
@@ -2234,10 +2226,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                         plan->range_oom = true;
                         return false;
                     }
-                    left_range.local = nl_integer_value_range(integer, a, lhs);
-                    right_range.local = nl_integer_value_range(integer, b, rhs);
                     range_proven = nl_integer_arithmetic_range_fits(
-                        integer, op, left_range, right_range, lower);
+                        integer, op, nl_integer_value_range(integer, a, lhs),
+                        nl_integer_value_range(integer, b, rhs));
                 }
                 if (!range_proven &&
                     !nl_integer_replay_linear(
@@ -2768,9 +2759,9 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     NLIntegerRange bound =
         nl_integer_type_range(nl_integer_kind(NL_TYPE_USIZE));
-    if (!nl_integer_replay_span_element_range(
-            f, id, frame->function->body, node->first_argument,
-            base->next_argument, frame->loop, &bound)) {
+    if (!nl_integer_replay_span_element_range(f, id, frame->function->body,
+                                              node->first_argument,
+                                              base->next_argument, &bound)) {
         plan->range_oom = true;
         return false;
     }
@@ -2963,8 +2954,7 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     }
     NLIntegerSpanPoint point;
     if (!nl_integer_replay_span_point(f, id, frame->function->body,
-                                      node->first_argument, true, frame->loop,
-                                      &point)) {
+                                      node->first_argument, true, &point)) {
         plan->range_oom = true;
         return false;
     }

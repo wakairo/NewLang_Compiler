@@ -34,17 +34,13 @@ typedef struct LoopControl {
     struct LoopControl *parent;             /* borrowed lexical target stack */
     const NLCheckedFragment *source_parent; /* actual owning CHECK graph */
     const struct Check *source_entry; /* lexical entry of a generic loop */
-    const NLCheckedNodeId *initials;  /* actual initializer order */
     NLControlTarget *target;
     NLControlState *entry;
     NLLoopHeader *header;
     bool unrepeated; /* no header: a second iteration has no rule yet */
     const NLCheckedFragment
-        *replay_body;       /* ordered control and generic C17 nodes */
-    NLLoopLowerBound lower; /* greatest lower bound required by the body */
-    NLLoopCopies copies;
-    size_t initial_minimum;
-    bool stuttering; /* private whole-source relation, not generic closure */
+        *replay_body; /* ordered control and generic C17 nodes */
+    bool stuttering;  /* private whole-source relation, not generic closure */
     struct NLStutterProof *stutter; /* borrowed during this whole-source walk */
     struct NLCurrentLoopProof *current; /* distinct changing-current relation */
     /* Non-recurrent source execution only. This is the actual working world,
@@ -3363,15 +3359,8 @@ static bool checked_expression_range(void *context,
                                      NLIntegerRange *range)
 {
     Check *check = context;
-    if (!range_on_path_in_world(check, operand_owner, operand_world, operand,
-                                span_bounds, range))
-        return false;
-    LoopControl *loop = check->loop;
-    return !span_bounds || !loop || !loop->replay_body || !loop->header ||
-           nl_integer_span_entry_range(loop->replay_body, loop->initials,
-                                       loop->count, &loop->copies, &loop->lower,
-                                       operand_owner, operand_world, operand,
-                                       span_bounds, range);
+    return range_on_path_in_world(check, operand_owner, operand_world, operand,
+                                  span_bounds, range);
 }
 
 static void integer_conversion_failure(Check *check, NLSourceSpan span,
@@ -5307,64 +5296,6 @@ static bool ordinary_usize_arithmetic_entry(const Check *check)
     return !loop || (ordinary_loop_entry(loop) && !check->recursive_grant);
 }
 
-static bool loop_range_obligation(Check *check, const NLIntegerType *type,
-                                  NLIntegerOp op, NLIntegerOperandRange lhs,
-                                  NLIntegerOperandRange rhs, NLSourceSpan span)
-{
-    LoopControl *loop = check->loop;
-    const NLCheckedFragment *body = loop ? loop->lower.body : NULL;
-    if (!body)
-        return false;
-    if (nl_integer_arithmetic_range_fits(type, op, lhs, rhs, &loop->lower))
-        return true;
-
-    const size_t prefix = body->branch_value_prefix;
-    const NLValueId origins[] = {lhs.origin, rhs.origin};
-    for (size_t i = 0; i < 2; ++i) {
-        const NLValueId carry = origins[i];
-        if (carry <= prefix || carry - prefix > loop->count ||
-            (i && carry == origins[0]) ||
-            (loop->lower.minimum && loop->lower.carry != carry))
-            continue;
-
-        NLLoopLowerBound candidate = loop->lower;
-        size_t initial_minimum = loop->initial_minimum;
-        if (!candidate.minimum) {
-            candidate.carry = carry;
-            candidate.slot = carry - prefix - 1;
-            candidate.initializer = loop->initials[candidate.slot];
-            if (!nl_integer_loop_initializer_minimum(
-                    loop->source_parent, nl_control_state_context(loop->entry),
-                    candidate.initializer, &initial_minimum))
-                return host(check, NL_CHECK_OUT_OF_MEMORY, span);
-        }
-        candidate.minimum = initial_minimum;
-        if (!initial_minimum ||
-            !nl_integer_arithmetic_range_fits(type, op, lhs, rhs, &candidate))
-            continue;
-
-        /* With the lexical upper bounds fixed, raising the single lower
-         * bound only narrows intervals. Find the least sufficient demand
-         * without enumerating values of the carry. */
-        size_t first = 1, last = initial_minimum;
-        while (first < last) {
-            const size_t mid = first + (last - first) / 2;
-            candidate.minimum = mid;
-            if (nl_integer_arithmetic_range_fits(type, op, lhs, rhs,
-                                                 &candidate))
-                last = mid;
-            else
-                first = mid + 1;
-        }
-        candidate.minimum =
-            first > loop->lower.minimum ? first : loop->lower.minimum;
-        loop->lower = candidate;
-        loop->initial_minimum = initial_minimum;
-        return true;
-    }
-    return false;
-}
-
 static bool integer_interval_precondition(Check *check,
                                           const NLIntegerType *type,
                                           NLIntegerOp op, NLCheckedNodeId left,
@@ -5381,14 +5312,9 @@ static bool integer_interval_precondition(Check *check,
         !integer_range_on_path(check, owner, rhs_node, NULL, &rhs))
         return false;
 
-    const NLCheckedFragment *body =
-        check->loop ? check->loop->lower.body : NULL;
-    NLIntegerOperandRange left_range = nl_integer_range_operand(
-        body, owner, world, lhs_node, nl_integer_value_range(type, a, lhs));
-    NLIntegerOperandRange right_range = nl_integer_range_operand(
-        body, owner, world, rhs_node, nl_integer_value_range(type, b, rhs));
-    if (nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
-                                         NULL))
+    if (nl_integer_arithmetic_range_fits(type, op,
+                                         nl_integer_value_range(type, a, lhs),
+                                         nl_integer_value_range(type, b, rhs)))
         return true;
     if (op == NL_INTEGER_SUB && type->family == NL_INTEGER_UNSIGNED &&
         integer_order_on_path(check, rhs_node, lhs_node, false))
@@ -5401,12 +5327,9 @@ static bool integer_interval_precondition(Check *check,
                                      checked_expression_range, check, &rhs)) {
         return host(check, NL_CHECK_OUT_OF_MEMORY, lhs_node->span);
     }
-    left_range.local = nl_integer_value_range(type, a, lhs);
-    right_range.local = nl_integer_value_range(type, b, rhs);
-    if (nl_integer_arithmetic_range_fits(type, op, left_range, right_range,
-                                         NULL) ||
-        loop_range_obligation(check, type, op, left_range, right_range,
-                              lhs_node->span))
+    if (nl_integer_arithmetic_range_fits(type, op,
+                                         nl_integer_value_range(type, a, lhs),
+                                         nl_integer_value_range(type, b, rhs)))
         return true;
     bool fits;
     if (check->status != NL_CHECK_OK)
@@ -5883,13 +5806,8 @@ static NLCheckedNodeId usize_divisor(Check *check, const NLSyntaxNode *source)
                                       : NULL;
     const NLSemanticValueView numerator = c->values[a.results[0].value - 1];
     const NLSemanticValueView divisor = c->values[b.results[0].value - 1];
-    if (!guard && (!divisor.scalar_known || !divisor.scalar_value) &&
-        nl_integer_carried_exclusion(nl_integer_kind(NL_TYPE_USIZE), divisor,
-                                     0))
-        return integer_binary(check, s, left, right);
     if (!guard && (!divisor.scalar_known || !divisor.scalar_value))
-        return usize_division_failure(check, s->data.equality.operator_span,
-                                      remainder, divisor.scalar_known);
+        return integer_binary(check, s, left, right);
     /* A concrete zero caller can still have a hypothetical normal edge. Its
      * quotient has no concrete value in that world. */
     const bool known = numerator.scalar_known && divisor.scalar_known &&
@@ -6322,16 +6240,6 @@ static NLCheckedNodeId array_intrinsic(Check *check, const NLSyntaxView *s,
             result.span_start = 0;
     } else {
         NLIntegerRange index = nl_integer_type_range(usize);
-        if (check->loop && check->loop->lower.minimum) {
-            NLSpanFloor *floor = malloc(sizeof(*floor));
-            if (!floor) {
-                (void)host(check, NL_CHECK_OUT_OF_MEMORY, s->span);
-                return 0;
-            }
-            *floor = (NLSpanFloor){args[1], check->loop->lower.minimum,
-                                   check->artifact->span_floors};
-            check->artifact->span_floors = floor;
-        }
         if (!array_subscript(check, args[1]))
             return 0;
         if (!nl_integer_span_element_range(check->artifact, c, args[0], args[1],
@@ -12062,9 +11970,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                   syntax->span))
             return 0;
         if (guarded && check->normal_integer_guard &&
-            check->integer_guard_item == syntax &&
-            nl_control_exits_only_return(evidence[1 - sole]->exits,
-                                         check->function_target))
+            check->integer_guard_item == syntax)
             *check->normal_integer_guard = edge->guard;
         if (check->result_world &&
             (product_exit || nl_ordinary_copy_product_type(c, result.type) ||
@@ -14725,7 +14631,6 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     LoopControl loop = {.parent = check->loop,
                         .source_parent = check->artifact,
                         .source_entry = check,
-                        .initials = initials,
                         .count = count};
     char *names[NL_CONTROL_MAX_SLOTS] = {NULL};
     NLValueId slots[NL_CONTROL_MAX_SLOTS] = {0};
@@ -14813,9 +14718,6 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         check->allocation_budget ? *check->allocation_budget : 0;
 check_body:
     loop.replay_body = NULL;
-    loop.lower = (NLLoopLowerBound){0};
-    loop.initial_minimum = 0;
-    loop.copies = (NLLoopCopies){0};
     const bool retain_scalar_control = ordinary_loop_entry(&loop);
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
         goto cleanup;
@@ -14840,7 +14742,6 @@ check_body:
     body.normal_integer_guard = NULL; /* a body never completes normally */
     if (retain_scalar_control) {
         loop.replay_body = body_artifact;
-        loop.lower.body = body_artifact;
         body_artifact->scalar_loop_owner = check->artifact;
         body_artifact->branch_value_prefix = c->value_count;
         if (!enter_loop(check, body_artifact)) {
@@ -14956,31 +14857,6 @@ check_body:
     }
     if (!host(&body, status, syntax->span))
         goto body_failure;
-    /* A type-wide proof needs no induction. When an operation uses
-     * the hypothesis, the complete same-target transfer must close before
-     * any caller-visible exit or checked header is published. */
-    if (loop.replay_body && loop.header &&
-        nl_control_loop_close_copies(loop.header, body_artifact,
-                                     &loop.copies) != NL_CHECK_OK) {
-        fail(&body, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
-             "P14-CONTINUE-COPY",
-             "continue does not preserve the guarded entry value");
-        goto body_failure;
-    }
-    if (loop.lower.minimum) {
-        status = nl_control_loop_close_lower(loop.header, &loop.lower,
-                                             loop.initial_minimum);
-        if (status != NL_CHECK_OK) {
-            if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
-                fail(&body, status, syntax->span, "P14-CONTINUE-RANGE",
-                     "a reachable continue does not preserve the loop's "
-                     "required lower bound");
-            } else {
-                (void)host(&body, status, syntax->span);
-            }
-            goto body_failure;
-        }
-    }
     size_t breaks = 0, continues = 0, returns = 0;
     const NLControlExitView *first_break = NULL;
     for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {

@@ -267,7 +267,7 @@ tests/p1133/sources/93-wrong-type.nl	3	USIZE-ADDITION-TYPE
 tests/p1133/sources/94-arity-zero.nl	3	P14-CONTINUE-ARITY
 tests/p1133/sources/95-arity-two.nl	3	P14-CONTINUE-ARITY
 tests/p1133/sources/96-foreign-operand.nl	0	-
-tests/p1133/sources/97-equality-insufficient.nl	3	P14-CONTINUE-RANGE
+tests/p1133/sources/97-equality-insufficient.nl	3	USIZE-SUBTRACTION-PRECISION
 tests/p1133/sources/98-unguarded-result.nl	0	-
 tests/p1133/sources/99-iteration-reference.nl	3	P3-UNKNOWN-CALLEE
 tests/p1139/sources/01-add-many.nl	0	-

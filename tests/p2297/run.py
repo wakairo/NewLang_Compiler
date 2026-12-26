@@ -33,7 +33,7 @@ def cases():
     yield "two-continues", two, 3, 4
     yield "one-bad-continue", two.replace(
         "cursor < usize(4)) { continue(cursor + usize(1));",
-        "cursor < usize(4)) { continue(usize(0));"), "P14-CONTINUE-RANGE", None
+        "cursor < usize(4)) { continue(usize(0));"), "USIZE-SUBTRACTION-PRECISION", None
     dead = """if (cursor < usize(1)) { continue(usize(0)); }
         else { if (cursor < usize(3)) { continue(cursor + usize(1)); }
                else { break difference; } }"""
@@ -80,7 +80,7 @@ def slot_cases():
     yield "locally-guarded", second.replace("let read",
         "assert(needle >= usize(2));\n        let read"), 2, 3
     yield "broken-second-slot", second.replace("usize(57), needle + usize(1)",
-        "usize(57), usize(1)"), "P14-CONTINUE-RANGE", None
+        "usize(57), usize(1)"), "USIZE-SUBTRACTION-PRECISION", None
     yield "wrong-slot", second.replace(
         "read - usize(2);", "read - usize(2);\n        let independent = phase - usize(22);"
         "\n        independent;"), "USIZE-SUBTRACTION-PRECISION", None
@@ -95,7 +95,7 @@ def required_lowers():
     ).replace("continue(usize(3), usize(1))", "continue(usize(1), usize(3))")
     yield "weaker-second-slot-copy", named, 1, 2, 1
     yield "continue-too-low", source.replace("continue(usize(3),", "continue(usize(1),"), (
-        "P14-CONTINUE-RANGE"), None, 1
+        "USIZE-SUBTRACTION-PRECISION"), None, 1
     yield "initial-too-low", source.replace("cursor = usize(8)", "cursor = usize(1)"), (
         "USIZE-SUBTRACTION-PRECISION"), None, 1
 
@@ -110,7 +110,7 @@ def required_lowers():
         "observed == usize(1)", "observed == usize(3)")
     yield "two-demands-reversed", reversed_, 3, 4, 2
     yield "missed-second-demand", larger.replace("continue(usize(5),", "continue(usize(3),"), (
-        "P14-CONTINUE-RANGE"), None, 2
+        "USIZE-SUBTRACTION-PRECISION"), None, 2
     local = larger.replace("        let early = cursor - usize(2);\n        early;", """\
         if (cursor < usize(4)) {
             let early = cursor - usize(2);
@@ -142,7 +142,7 @@ else { if (step == usize(1) && cursor < usize(8)) { continue(usize(3), usize(2))
                else { break distance; } }""")
     yield "weaken-again-after-reachability", reach, 1, 3, 1
     yield "newly-reachable-bad-edge", reach.replace("continue(usize(3),", "continue(usize(1),"), (
-        "P14-CONTINUE-RANGE"), None, 1
+        "USIZE-SUBTRACTION-PRECISION"), None, 1
 
 
 def candidate_lowers():
@@ -158,9 +158,9 @@ def candidate_lowers():
     yield "candidate-block-actual", source.replace(
         "continue(usize(3));", "let next = usize(3);\n                    continue({ next });"), 1, 3, 1
     yield "candidate-reachable-low", source.replace("continue(usize(3));", "continue(usize(1));"), (
-        "P14-CONTINUE-RANGE"), None, 1
+        "USIZE-SUBTRACTION-PRECISION"), None, 1
     yield "candidate-boundary-now-reachable", source.replace("cursor < usize(3)", "cursor < usize(4)"), (
-        "P14-CONTINUE-RANGE"), None, 1
+        "USIZE-SUBTRACTION-PRECISION"), None, 1
 
     floors = (26, 22, 19, 15, 11, 8, 5, 3)
     decision = "break distance;"
@@ -184,7 +184,7 @@ def candidate_lowers():
 """
     yield "longer-constant-chain", longer, 1, len(floors) + 1, 1
     yield "longer-chain-reachable-low", longer.replace("continue(usize(3));", "continue(usize(1));"), (
-        "P14-CONTINUE-RANGE"), None, 1
+        "USIZE-SUBTRACTION-PRECISION"), None, 1
 
     decrement = """fn main() -> unit {
     let observed = loop (cursor = usize(11)) {
@@ -228,9 +228,9 @@ def entry_controls():
     yield "unit-check-only", source.replace(original, check_only), "V1-BACKEND-UNSUPPORTED", 0
     boolean, chain_bool = bool_sources()
     yield "invalid-bool-break", boolean.replace(
-        "continue(usize(3),", "continue(usize(1),"), "P14-CONTINUE-RANGE", 3
+        "continue(usize(3),", "continue(usize(1),"), "USIZE-SUBTRACTION-PRECISION", 3
     yield "candidate-bool-reachable-low", chain_bool.replace(
-        "continue(usize(3));", "continue(usize(1));"), "P14-CONTINUE-RANGE", 3
+        "continue(usize(3));", "continue(usize(1));"), "USIZE-SUBTRACTION-PRECISION", 3
 
 
 def bool_sources():
