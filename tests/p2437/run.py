@@ -400,7 +400,10 @@ DEFERRED = {"nested": "[P14-LOOP-NESTED]: a loop inside a loop cannot continue y
 
 
 def unavailable(compiler, path, directory, diagnostic, category):
-    span = "5:21-5:42" if path.stem.endswith("-turned") else "2:21-2:41"
+    text = path.read_text()  # The first continue is the one that cannot be made.
+    first = text.index("continue(")
+    line, column = text.count("\n", 0, first) + 1, first - text.rfind("\n", 0, first)
+    span = f"{line}:{column}-{line}:{column + text.index(';', first) + 1 - first}"
     expected = f"{path}:{span}: error(unsupported){diagnostic}\n".encode()
     old, absent = directory / "old.c", directory / "absent.c"
     old.write_bytes(SUPPORT["PRIOR"])
