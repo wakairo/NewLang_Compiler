@@ -92,6 +92,14 @@ STOPS = {
     "a write": ("UNCHECKED-READ-MODE", two(PICK + "let x = " + lend("a", "replace(r@payload, u8(1))", access="write") + "; ")),
     "a write through the ref": ("P3-TYPE-MISMATCH", two(PICK + "let x = " + lend("a", "replace(r@payload, u8(1))") + "; ")),
     "the ref leaves the loan": ("P8-EXIT-DEPENDENCY", two(PICK + "let r = " + lend("a", "r") + "; ")),
+    "the ref becomes a pointer": ("UNCHECKED-REF-USE", two(
+        PICK + "let q = " + lend("a", "ptr_from_ref(r)") + "; let a = q; ")),
+    "the ref becomes a pointer in a call": ("UNCHECKED-REF-USE", two(PICK + "let q = " + lend("a", "pointer(r)") + "; ")
+        + "fn pointer(n: ref<read, Node>) -> ptr<Node> { ptr_from_ref(n) }\n"),
+    "a link that the ref reads": ("P3-UNKNOWN-PROVENANCE", two(
+        "let old = " + lend("b", "replace(r@next, Option<ptr<Node>>::Some(a))", "b", "write", "")
+        + "; let p = if (n < usize(2)) { b } else { a }; let l = " + lend("b", "read(r@next)")
+        + "; match l { None => { unit }, Some(q) => { let x = " + lend("a", "read(r@payload)", "q", word="") + "; unit }, }; ")),
     "the root ends during the loan": ("P3-REF-CONFLICT", two(
         PICK + "let x = " + lend("a", "let gone = loan_exclusive_read(a_life) { |e| destroy(a, e) }; read(r@payload)")
         + "; ")),
@@ -100,6 +108,29 @@ STOPS = {
         "let x = " + lend("a", "read(r@payload)", "q") + "; ").replace("n: usize", "n: usize, q: ptr<Node>")
         .replace("fn main() -> unit { work(usize(1)); unit }", "fn main() -> unit { unit }")),
 }
+# The promise permits the operation. What the ref reads stays unknown to every
+# proof outside `unchecked` (spec 8.2), so the program checks it by itself.
+KNOWS = "let k = match l { None => { u8(1) }, Some(q) => { u8(0) }, }; "
+READS = {
+    "a field": (READ.split("assert")[0], "x"),
+    "the whole node": (RUNS["the whole node"].split(PICK)[1].split("assert")[0], "x"),
+    "a copy of the ref": ("let x = " + lend("a", "let q = r; read(q@payload)") + "; ", "x"),
+    "a ref to the field": ("let x = " + lend("a", "let q = r@payload; read(q)") + "; ", "x"),
+    "a call": ("let x = " + lend("a", "payload(r)") + "; ", "x"),
+    "a call with the field": ("let x = " + lend("a", "value(r@payload)") + "; ", "x"),
+    "a loop": ("let x = loop (i = usize(0)) { if (i < usize(3)) { let v = " + lend("a", "read(r@payload)")
+               + "; break v; } else { break u8(1); } }; ", "x"),
+    "a link": ("let l = " + lend("a", "read(r@next)") + "; " + KNOWS, "k"),
+}
+HELPERS = ("fn payload(n: ref<read, Node>) -> u8 { read(n@payload) }\n"
+           "fn value(n: ref<read, u8>) -> u8 { read(n) }\n")
+for name, (text, x) in READS.items():
+    divide = f"let d = u8(14) / {x}; "
+    STOPS["divides by " + name] = ("INTEGER-ARITHMETIC-PRECISION", two(PICK + text + divide) + HELPERS)
+    RUNS["checks " + name] = two(PICK + text + f"assert({x} != u8(0)); {divide}assert({x} == u8({7 if x == 'x' else 1})); ") + HELPERS
+    # The compiler proves this pointer itself, so it knows the value.
+    RUNS["divides by " + name + ", proved"] = two(
+        text.replace(", p, s", ", a, s") + divide + f"assert({x} == u8({7 if x == 'x' else 1})); ") + HELPERS
 ORIGINALS = [ROOT / "tests/p1420/U.nl", ROOT / "tests/p1420/Alias.nl", ROOT / "tests/p1426/False.nl"]
 
 
@@ -127,8 +158,9 @@ with TemporaryDirectory(prefix="newlang-p2476-unchecked-") as directory:
         run(source, "")
         # The generated C marks what the compiler has not proved itself.
         marks = source.with_suffix(".c").read_text().count("/* unchecked:")
-        assert marks == (0 if "proves" in name else program.count("unchecked")), (name, marks)
-        source.write_text(program.replace("== u8(7)", "== u8(6)"))
+        assert marks == (0 if "prove" in name else program.count("unchecked")), (name, marks)
+        wrong = program.replace("== u8(7)", "== u8(6)") if "== u8(7)" in program else program.replace("== u8(1)", "== u8(2)")
+        source.write_text(wrong)
         run(source, "assertion failed")
     for original in ORIGINALS:
         source.write_text(TYPES.splitlines()[0] + "\n" + original.read_text())

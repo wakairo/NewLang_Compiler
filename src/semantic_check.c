@@ -2140,6 +2140,14 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "evidence");
             return false;
         }
+        /* With such a pointer, an operation without `unchecked` could read or
+         * end the root on the promise alone. */
+        if (ref.reference.assumed) {
+            fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                 "UNCHECKED-REF-USE",
+                 "the promise behind this ref does not prove a pointer");
+            return false;
+        }
         const NLTypeId type =
             compound(check, NL_TYPE_PTR, t.target, NL_ACCESS_READ, false, span);
         if (type == 0) {
@@ -4807,7 +4815,12 @@ static NLCheckedNodeId link_read(Check *check, const NLSyntaxView *s,
               s->span))
         return 0;
     NLValueId copy = 0;
-    if (!host(check, nl_sem_copy_value(c, ref.field.old_value, &copy), s->span))
+    if (ref.reference_result.assumed)
+        copy = unknown_product_member(check, ref.field.type, s->span, 0);
+    else if (!host(check, nl_sem_copy_value(c, ref.field.old_value, &copy),
+                   s->span))
+        return 0;
+    if (!copy)
         return 0;
     end_temporary(check, ref.results[0].value);
     const NLCheckedNodeId id =
@@ -5140,9 +5153,9 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (conflicts(check, referent, PLACE_ACCESS, ref, span))
         return 0;
     NLValueId copy = 0;
-    if (linked_read)
+    if (linked_read && !reference.assumed)
         copy = join_read_candidates(check, &capability, s->span);
-    else if (capability.reference_count)
+    else if (capability.reference_count || reference.assumed)
         copy = unknown_product_member(check, place.type, s->span, 0);
     else if (!host(check, nl_sem_copy_value(c, place.current_value, &copy),
                    s->span))
@@ -5150,7 +5163,9 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     if (!copy)
         return 0;
     bool found = false;
-    for (size_t i = 0; !linked_read && i < capability.reference_count; ++i)
+    for (size_t i = 0;
+         !linked_read && !reference.assumed && i < capability.reference_count;
+         ++i)
         if (!fold_bounds(
                 check, copy, &found, c,
                 c->places[capability.references[i].place - 1].current_value,
@@ -10228,11 +10243,11 @@ static bool save_arm(Check *check, NLCheckedNodeId match,
 static int ref_order(NLReferenceFacts a, NLReferenceFacts b)
 {
     const size_t left[] = {
-        a.place,    a.incarnation,          a.scope, a.provenance, a.readable,
-        a.writable, a.occurrence_dependency};
+        a.place,    a.incarnation,           a.scope,  a.provenance, a.readable,
+        a.writable, a.occurrence_dependency, a.assumed};
     const size_t right[] = {
-        b.place,    b.incarnation,          b.scope, b.provenance, b.readable,
-        b.writable, b.occurrence_dependency};
+        b.place,    b.incarnation,           b.scope,  b.provenance, b.readable,
+        b.writable, b.occurrence_dependency, b.assumed};
     for (size_t i = 0; i < sizeof(left) / sizeof(left[0]); ++i)
         if (left[i] != right[i])
             return left[i] < right[i] ? -1 : 1;
@@ -20122,6 +20137,10 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
                  "no target of the pointer is live in this domain");
             return 0;
         }
+        /* The promise permits the operation. It proves no value, so a read
+         * through the ref yields one that nobody knows (spec 8.2). */
+        for (size_t i = 0; i < result.reference_count; ++i)
+            origins[i].assumed = assumed && *assumed;
         if (result.reference_count == 1) {
             facts = result.reference = origins[0];
             result.references = NULL;

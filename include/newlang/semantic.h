@@ -137,7 +137,7 @@ typedef struct {
     NLProvenance provenance;
     bool readable;
     bool writable;
-    uint16_t reserved;
+    uint16_t assumed; /* 1: an unproved promise chose this referent */
     NLOccurrenceId
         occurrence_dependency; /* refs only, separate from provenance */
 } NLReferenceFacts;
