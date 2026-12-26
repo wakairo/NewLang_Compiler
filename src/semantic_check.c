@@ -13297,7 +13297,8 @@ static bool loop_return_frame(Check *check, const LoopControl *loop,
     /* The function boundary joins what the Returns of an ordinary body leave
      * in the places of the caller, the same as for a Return below an IF. */
     if (ordinary_loop_control(loop) &&
-        nl_ordinary_copy_member_type(a, edge->values[0].type))
+        (nl_ordinary_copy_member_type(a, edge->values[0].type) ||
+         nl_ordinary_copy_sum_type(a, edge->values[0].type)))
         return true;
     if (!flat_copy(a, edge->values[0].type))
         goto precision;
