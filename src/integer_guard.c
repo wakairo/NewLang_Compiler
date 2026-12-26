@@ -380,7 +380,8 @@ static bool same_observation(const NLCheckedFragment *f,
         return true;
     if (!versions)
         return false;
-    if (same_length(f, use_world, a, owner, guard_world, b, type))
+    if (type == nl_semantic_core_type(use_world, NL_TYPE_USIZE) &&
+        same_length(f, use_world, a, owner, guard_world, b, type))
         return true;
     const NLCheckedField *x = field_version(f, a);
     const NLCheckedField *y = field_version(owner, b);
