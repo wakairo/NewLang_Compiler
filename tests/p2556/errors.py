@@ -78,6 +78,14 @@ THERE = {
             ("let v = read(b@kind)", "let v = read(b@kind) % u32(4)")),
     "pointer": ("fn f(a: ref<write,Tok>) -> unit { let p = ptr_from_ref(a@kind); unit }",
                 "f(element(t, i))", ("let p = ptr_from_ref(a@kind);", "let p = read(a@kind);"), POINTER),
+    # The callee needs one Array to make a span of it. A copy of the source does.
+    "rows": ("fn f(a: ref<write,Array<u8,2>>, b: ref<read,Array<u8,2>>) -> unit { let s = array_span(b); "
+             "let d = array_span(a); store(element(d, usize(0)), read(element(s, usize(1)))) }",
+             "let rows = Array<Array<u8,2>,2>{Array<u8,2>{u8(1), u8(2)}, Array<u8,2>{u8(3), u8(4)}}; "
+             "loan_write(rows) { |r| let u = array_span(r); if (i < len(u)) { if (j < len(u)) { "
+             "f(element(u, i), element(u, j)) } else { unit } } else { unit } }",
+             ("f(element(u, i), element(u, j))",
+              "let b = read(element(u, j)); loan_read(b) { |s| f(element(u, i), s) }"), "CALL-ELEMENT-ALIAS"),
     "bound": ("fn f(a: ref<write,Tok>) -> unit { unit }", "f(element(t, k))",
               ("element(t, k)", "element(t, i)")),
 }

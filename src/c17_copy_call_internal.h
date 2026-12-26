@@ -355,36 +355,51 @@ static NLPlaceId copy_call_enclosing_array(const NLSemanticContext *c,
     return 0;
 }
 
-/* Every referent is an element of a lent Array, or a field inside one. An
- * index that is not a constant leaves several of them. */
-static bool copy_call_element_referents(const CopyCallFrame *frame,
-                                        NLTypeId ref_type,
-                                        NLSemanticValueView capability)
+/* A loan of a place lends everything inside it. Climb from the referent to the
+ * place that a loan, a formal or a grant names. */
+static bool copy_call_lent_place(const CopyCallFrame *frame,
+                                 NLReferenceFacts ref)
+{
+    const NLSemanticContext *c = frame->fragment->context;
+    NLSemanticPlaceView place;
+    for (size_t depth = 0; depth <= NL_SEMANTIC_MAX_DEPTH; ++depth) {
+        if (!nl_semantic_place_view(c, ref.place, &place) || place.parent_sum)
+            return false;
+        if (!ref.occurrence_dependency &&
+            (nl_fixed_array_type(c, place.type)
+                 ? copy_call_array_loan(frame, &ref)
+                 : copy_call_lexical_loan(frame, &ref, true)))
+            return true;
+        if (!place.parent_aggregate)
+            return place.independent_root &&
+                   copy_call_grant_scope(frame, ref, place) != 0;
+        if (place.incarnation != ref.incarnation)
+            return false;
+        ref.place = place.parent_aggregate;
+        ref.incarnation = place.parent_incarnation;
+    }
+    return false;
+}
+
+/* Every referent of the ref is lent. An index that is not a constant leaves
+ * several of them. */
+static bool copy_call_lent_referents(const CopyCallFrame *frame,
+                                     NLTypeId ref_type,
+                                     NLSemanticValueView capability)
 {
     const NLSemanticContext *c = frame->fragment->context;
     NLSemanticTypeView type;
     if (!copy_call_ref_type(c, ref_type, &type))
         return false;
     for (size_t i = 0; i < nl_sem_ref_count(capability); ++i) {
-        NLReferenceFacts ref = nl_sem_ref_fact(capability, i);
-        NLSemanticPlaceView child, array;
-        if (!nl_semantic_place_view(c, ref.place, &child) ||
-            child.type != type.target || child.incarnation != ref.incarnation ||
-            ref.provenance != NL_PROVENANCE_VALID || !ref.readable ||
+        const NLReferenceFacts ref = nl_sem_ref_fact(capability, i);
+        NLSemanticPlaceView place;
+        if (!nl_semantic_place_view(c, ref.place, &place) ||
+            place.type != type.target || place.incarnation != ref.incarnation ||
+            !place.parent_aggregate || ref.provenance != NL_PROVENANCE_VALID ||
+            !ref.readable ||
             (type.access == NL_ACCESS_WRITE && !ref.writable) ||
-            ref.occurrence_dependency)
-            return false;
-        /* The loan can be that of an Array further out. */
-        bool lent = false;
-        for (size_t depth = 0; !lent && depth <= NL_SEMANTIC_MAX_DEPTH;
-             ++depth) {
-            ref.place = copy_call_enclosing_array(c, ref.place);
-            if (!ref.place || !nl_semantic_place_view(c, ref.place, &array))
-                return false;
-            ref.incarnation = array.incarnation;
-            lent = copy_call_array_loan(frame, &ref);
-        }
-        if (!lent)
+            !copy_call_lent_place(frame, ref))
             return false;
     }
     return true;
@@ -409,37 +424,26 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
         !nl_semantic_place_view(c, ref.place, &place) ||
         place.type != type.target || place.parent_sum)
         return false;
-    if (copy_call_enclosing_array(c, ref.place) &&
-        (nl_ordinary_copy_member_type(c, place.type) ||
-         nl_fixed_array_type(c, place.type)))
-        return copy_call_element_referents(frame, node->type, *value);
+    if (place.parent_aggregate)
+        return (nl_ordinary_copy_member_type(c, place.type) ||
+                nl_fixed_array_type(c, place.type)) &&
+               copy_call_lent_referents(frame, node->type, *value);
     root = place;
-    const NLReferenceFacts actual = ref;
-    if (place.parent_aggregate) {
-        if (place.incarnation != ref.incarnation ||
-            !nl_semantic_place_view(c, place.parent_aggregate, &root) ||
-            !nl_ordinary_copy_member_type(c, place.type))
-            return false;
-        ref.place = place.parent_aggregate;
-        ref.incarnation = place.parent_incarnation;
-    }
     if (!root.independent_root)
         return false;
     if (ref.occurrence_dependency)
         return copy_call_grant_scope(frame, ref, root) != 0;
     if (nl_ordinary_copy_product_type(c, root.type))
-        return copy_call_lexical_loan(frame, &actual, true) ||
-               copy_call_root_loan(frame, &ref) ||
+        return copy_call_lexical_loan(frame, &ref, true) ||
                copy_call_grant_scope(frame, ref, root);
-    return !place.parent_aggregate &&
-           (copy_call_grant_scope(frame, ref, root) ||
-            (root.implicit_local &&
-             (nl_ordinary_copy_sum_type(c, root.type) ||
-              (type.access == NL_ACCESS_READ &&
-               nl_ordinary_sum_type(c, root.type)) ||
-              nl_fixed_array_type(c, root.type) ||
-              nl_ordinary_scalar_loan_type(c, root.type)) &&
-             copy_call_root_loan(frame, &ref)));
+    return copy_call_grant_scope(frame, ref, root) ||
+           (root.implicit_local &&
+            (nl_ordinary_copy_sum_type(c, root.type) ||
+             (type.access == NL_ACCESS_READ &&
+              nl_ordinary_sum_type(c, root.type)) ||
+             nl_fixed_array_type(c, root.type) ||
+             nl_ordinary_scalar_loan_type(c, root.type)) &&
+            copy_call_root_loan(frame, &ref));
 }
 
 static bool copy_call_scoped_value(const CopyCallFrame *frame,
@@ -2517,8 +2521,7 @@ static bool copy_call_checked_field(const NLSemanticContext *c,
                c->types[field->nominal - 1].field_types[field->index] &&
            nl_semantic_place_view(c, field->parent, &parent) &&
            parent.type == field->nominal &&
-           (parent.independent_root ||
-            copy_call_enclosing_array(c, field->parent)) &&
+           (parent.independent_root || parent.parent_aggregate) &&
            nl_semantic_place_view(c, field->child, &child) &&
            /* A later root of the same place has fields of its own. */
            (parent.incarnation == field->parent_incarnation
@@ -2753,7 +2756,7 @@ static bool copy_call_named_element(const CopyCallPlan *plan,
         !nl_semantic_value_view(c, node->results[0].value, capability) ||
         !copy_call_reference_copy(original, *capability))
         return false;
-    return copy_call_element_referents(frame, node->type, *capability);
+    return copy_call_lent_referents(frame, node->type, *capability);
 }
 
 /* The same field of every element that the base can name. */
@@ -2787,7 +2790,7 @@ static bool copy_call_element_field(const CopyCallPlan *plan,
         !nl_semantic_value_view(c, node->results[0].value, child) ||
         child->type != node->type ||
         child->reference_count != base.reference_count ||
-        !copy_call_element_referents(frame, node->type, *child))
+        !copy_call_lent_referents(frame, node->type, *child))
         return false;
     for (size_t i = 0; i < base.reference_count; ++i) {
         NLSemanticPlaceView projected;

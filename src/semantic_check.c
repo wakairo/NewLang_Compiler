@@ -9383,6 +9383,15 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                 return false;
             continue;
         }
+        if (one_of_elements(c, id) &&
+            nl_fixed_array_type(c, c->types[expected - 1].view.target)) {
+            fail(caller, NL_CHECK_ANALYSIS_PRECISION_LIMIT, actual->span,
+                 "CALL-ELEMENT-ALIAS",
+                 "another argument can name the same element, and one of them "
+                 "is written; read the source element into a local first and "
+                 "pass a loan of that local");
+            return false;
+        }
         if (!concrete_ref(caller, id, actual->span) ||
             !reference_live(caller, id, actual->span))
             return false;

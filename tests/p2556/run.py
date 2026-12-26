@@ -1,7 +1,7 @@
 """Check refs to one element, and to one of its fields.
 
 The numbered parts run the programs of forms.py and pairs.py and compare every
-value they leave.  `errors` refuses each wrong program of errors.py, accepts the
+value they leave, and `nested` those of nested.py.  `errors` refuses each wrong program of errors.py, accepts the
 right one beside it, and runs elements that C passes.
 """
 
@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 FORMS = runpy.run_path(str(HERE / "forms.py"))
 PAIRS = runpy.run_path(str(HERE / "pairs.py"))
+NESTED = runpy.run_path(str(HERE / "nested.py"))
 ERRORS = runpy.run_path(str(HERE / "errors.py"))
 HEAPS = runpy.run_path(str(HERE.parent / "p2507" / "run.py"))
 SUPPORT, observed = HEAPS["SUPPORT"], HEAPS["observed"]
@@ -31,6 +32,11 @@ def programs():
         for name in PAIRS["ROWS"]:
             for index in FORMS["INDICES"]:
                 yield f"row-{name}-{place}-{index}", PAIRS["row"](name, place, index)
+
+
+def nested():
+    for cell in NESTED["CELLS"]:
+        yield "-".join(cell), NESTED["program"](*cell)
 
 
 def writes_one_field(compiler, work):
@@ -60,14 +66,14 @@ def main(compiler, host, sanitizer, part):
     with TemporaryDirectory(prefix="p2556-") as temporary:
         work = Path(temporary)
         if part != "errors":
-            for name, text in list(programs())[int(part)::PARTS]:
+            some = nested() if part == "nested" else list(programs())[int(part)::PARTS]
+            for name, text in some:
                 path = work / f"{name}.nl"
                 path.write_text(text)
                 observed(work, compiler, host, sanitizer, path, {0: None})
             return
         path = work / "case.nl"
-        for case in ERRORS["CASES"]:
-            name, wrong, right, code = ERRORS["programs"](case)
+        for name, wrong, right, code in [*map(ERRORS["programs"], ERRORS["CASES"]), *NESTED["stale"]()]:
             path.write_text(right)
             SUPPORT["success"](compiler, "--check", path)
             path.write_text(wrong)

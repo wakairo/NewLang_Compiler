@@ -3054,7 +3054,7 @@ include(tests/p1455/CMakeLists.txt)
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2544/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
-    foreach(part 0 1 2 3 errors)
+    foreach(part 0 1 2 3 nested errors)
         add_test(NAME p2556_element_refs_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2556/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
@@ -3580,7 +3580,7 @@ include(tests/p1455/CMakeLists.txt)
     foreach(part 0 1 2 errors)
         set_tests_properties(p2544_loop_returns_${part}.integration PROPERTIES TIMEOUT 180)
     endforeach()
-    foreach(part 0 1 2 3 errors)
+    foreach(part 0 1 2 3 nested errors)
         set_tests_properties(p2556_element_refs_${part}.integration PROPERTIES TIMEOUT 180)
     endforeach()
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
