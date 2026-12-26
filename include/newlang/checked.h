@@ -82,6 +82,7 @@ typedef enum {
     NL_CHECKED_U16_LITERAL, /* exact fixed-width §6 scalar */
     NL_CHECKED_INTEGER_LITERAL,
     NL_CHECKED_INTEGER_BINARY,
+    NL_CHECKED_INTEGER_NEGATION, /* §5.3, modular */
     /* §8.4 check mode. The initializer is the evaluated Bool; normal
      * completion yields unit. This is neither Return nor an authority grant. */
     NL_CHECKED_ASSERT,

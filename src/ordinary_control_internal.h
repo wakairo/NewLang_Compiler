@@ -137,7 +137,8 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->kind == NL_CHECKED_FIXED_ARRAY_CONSTRUCTOR ||
             node->kind == NL_CHECKED_BOOL_LITERAL ||
             node->kind == NL_CHECKED_INTEGER_LITERAL ||
-            node->kind == NL_CHECKED_INTEGER_BINARY;
+            node->kind == NL_CHECKED_INTEGER_BINARY ||
+            node->kind == NL_CHECKED_INTEGER_NEGATION;
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
         profile->result_value |=

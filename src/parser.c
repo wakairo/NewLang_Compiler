@@ -1307,6 +1307,15 @@ static NLSyntaxNode *nominal_type_list(NLParser *parser, bool formals)
     return head;
 }
 
+/* Whether the sign at the token negates an expression, not a literal. */
+static bool negated_operand(NLParser *parser)
+{
+    NLParser ahead = *parser;
+    consume(&ahead);
+    return peek(&ahead) && (ahead.token.kind == NL_TOKEN_WORD ||
+                            punct(&ahead, '{') || punct(&ahead, '-'));
+}
+
 static NLSyntaxNode *source_primary(NLParser *parser)
 {
     if (!enter(parser))
@@ -1631,7 +1640,8 @@ ordinary_name:
         /* A typed decimal is one literal, including a signed payload.
          * Ordinary argument expressions still use the call/conversion path. */
         if (integer && peek(parser) &&
-            (parser->token.kind == NL_TOKEN_DIGITS || punct(parser, '-'))) {
+            (parser->token.kind == NL_TOKEN_DIGITS ||
+             (punct(parser, '-') && !negated_operand(parser)))) {
             const bool negative = punct(parser, '-');
             if (negative)
                 consume(parser);
@@ -1737,12 +1747,35 @@ done:
     return parser->status == NL_PARSE_OK ? result : NULL;
 }
 
+/* A minus sign before a primary. Its operand can be another one. */
+static NLSyntaxNode *source_term(NLParser *parser)
+{
+    if (!punct(parser, '-'))
+        return source_primary(parser);
+    const NLSourceSpan sign = parser->token.span;
+    consume(parser);
+    if (!enter(parser))
+        return NULL;
+    NLSyntaxNode *const operand = source_term(parser);
+    --parser->depth;
+    NLSyntaxNode *const result =
+        operand
+            ? node(parser, NL_SYNTAX_NEGATION,
+                   (NLSourceSpan){sign.start_byte, operand->view.span.end_byte})
+            : NULL;
+    if (result != NULL) {
+        result->view.data.equality.right = operand;
+        result->view.data.equality.operator_span = sign;
+    }
+    return result;
+}
+
 /* Operands are ordinary expressions in their respective source positions.
  * The selected infix spelling still has one operator at each syntactic level.
  */
 static NLSyntaxNode *source_single_operator(NLParser *parser)
 {
-    NLSyntaxNode *left = source_primary(parser);
+    NLSyntaxNode *left = source_term(parser);
     if (left == NULL || !flat_operator(parser))
         return left;
     const bool equality = punct(parser, '=');
@@ -1759,7 +1792,8 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
     const bool suffix = (equality || inequality || less || greater) &&
                         punct(parser, '=') &&
                         parser->token.span.start_byte == first.end_byte;
-    const bool shift = greater && !suffix && punct(parser, '>') &&
+    const bool shift = (greater || less) && !suffix &&
+                       punct(parser, greater ? '>' : '<') &&
                        parser->token.span.start_byte == first.end_byte;
     if ((equality || inequality) && !suffix) {
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, first,
@@ -1774,7 +1808,7 @@ static NLSyntaxNode *source_single_operator(NLParser *parser)
     if (suffix || shift)
         consume(parser);
     const bool ordering = (greater && !shift) || (less && suffix);
-    NLSyntaxNode *right = source_primary(parser);
+    NLSyntaxNode *right = source_term(parser);
     if (right == NULL)
         return NULL;
     if (flat_operator(parser)) {
@@ -1827,6 +1861,7 @@ static bool logical_term(NLParser *parser, const NLSyntaxNode *term)
     case NL_SYNTAX_USIZE_DIVISION:
     case NL_SYNTAX_USIZE_REMAINDER:
     case NL_SYNTAX_SHIFT:
+    case NL_SYNTAX_NEGATION:
         fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, term->view.span,
              "LOGICAL-OPERAND-SYNTAX",
              "a logical item must be a single comparison or a Bool primary");

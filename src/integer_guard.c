@@ -194,6 +194,7 @@ static bool integer_operation(NLCheckedKind kind)
     case NL_CHECKED_U8_LITERAL:
     case NL_CHECKED_U16_LITERAL:
     case NL_CHECKED_INTEGER_BINARY:
+    case NL_CHECKED_INTEGER_NEGATION:
     case NL_CHECKED_USIZE_ADDITION:
     case NL_CHECKED_USIZE_SUBTRACTION:
     case NL_CHECKED_USIZE_MULTIPLICATION:
@@ -1641,7 +1642,7 @@ static NLIntegerOp range_operation(const NLCheckedFragment *f,
                                    const NLIntegerType *type)
 {
     const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
-    if (!nl_integer_arithmetic(op) && op != NL_INTEGER_SHR)
+    if (!nl_integer_arithmetic(op) && !nl_integer_shift(op))
         return NL_INTEGER_INVALID;
     if (node->kind == NL_CHECKED_INTEGER_BINARY)
         return op;
@@ -2185,10 +2186,10 @@ static bool expression_range(ExpressionRangeWalk *walk,
     NLCheckedUsizeOperands operands;
     if (op != NL_INTEGER_INVALID && depth < NL_SEMANTIC_MAX_DEPTH &&
         !nl_integer_range_empty(*range) && left &&
-        (op == NL_INTEGER_SHR ||
+        (nl_integer_shift(op) ||
          nl_checked_usize_operands(f, id, node, node->type, &operands))) {
         const NLIntegerType *const right_type =
-            op == NL_INTEGER_SHR ? nl_integer_kind(NL_TYPE_USIZE) : type;
+            nl_integer_shift(op) ? nl_integer_kind(NL_TYPE_USIZE) : type;
         NLIntegerRange lhs = nl_integer_type_range(type), derived;
         NLIntegerRange rhs = nl_integer_type_range(right_type);
         if (!expression_range(walk, f, node->first_argument, type, depth + 1,
@@ -2196,8 +2197,8 @@ static bool expression_range(ExpressionRangeWalk *walk,
             !expression_range(walk, f, left->next_argument, right_type,
                               depth + 1, specialize, &rhs))
             return false;
-        if (op == NL_INTEGER_SHR
-                ? nl_integer_shift_range(type, lhs, rhs, &derived)
+        if (nl_integer_shift(op)
+                ? nl_integer_shift_range(type, op, lhs, rhs, &derived)
                 : nl_integer_range_result(type, op, lhs, rhs, &derived))
             *range = nl_integer_range_intersect(*range, derived);
     }
@@ -3312,14 +3313,14 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
     const bool divides = nl_integer_divrem(op) && type->kind == NL_TYPE_USIZE;
     *fits = false;
     if (type->family != NL_INTEGER_UNSIGNED ||
-        (!divides && op != NL_INTEGER_SHR &&
+        (!divides && !nl_integer_shift(op) &&
          !nl_integer_bounded_arithmetic(op)))
         return true;
     LinearGoal goal = {.fragment = f, .world = world};
     if (divides) {
         goal.subtracted = right;
         goal.constant = 1;
-    } else if (op == NL_INTEGER_SHR) {
+    } else if (nl_integer_shift(op)) {
         goal.added = right;
         goal.constant = 1 - (NLWide)type->bits;
     } else if (op == NL_INTEGER_SUB) {
@@ -3588,7 +3589,7 @@ static const NLIntegerType *conversion_type(const NLSemanticContext *c,
     NLSemanticTypeView type;
     const NLIntegerType *integer =
         nl_semantic_type_view(c, id, &type) ? nl_integer_kind(type.kind) : NULL;
-    return nl_integer_conversion_type(integer) ? integer : NULL;
+    return nl_integer_representation(integer) ? integer : NULL;
 }
 
 bool nl_ordinary_integer_conversion(const NLCheckedFragment *f,
@@ -3600,8 +3601,8 @@ bool nl_ordinary_integer_conversion(const NLCheckedFragment *f,
     const NLCheckedNodeView *arg =
         nl_checked_node_view(f, node->first_argument);
     const NLIntegerType *target = conversion_type(c, node->type);
-    return arg && arg->type != node->type && conversion_type(c, arg->type) &&
-           target &&
+    return arg && arg->type != node->type &&
+           nl_integer_conversion_pair(conversion_type(c, arg->type), target) &&
            (node->name.start_byte == node->name.end_byte ||
             nl_integer_type_name(f->source, node->name) == target);
 }

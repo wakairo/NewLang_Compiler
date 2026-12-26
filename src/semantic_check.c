@@ -3561,7 +3561,14 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
              "explicit conversion requires distinct integer types");
         return 0;
     }
-    if (!nl_integer_conversion_type(source) ||
+    if (nl_integer_representation(source) &&
+        !nl_integer_conversion_pair(source, target)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
+             "NUMERIC-CONVERSION-TYPE",
+             "a modular integer converts only from a usize and to a usize");
+        return 0;
+    }
+    if (!nl_integer_conversion_pair(source, target) ||
         !nl_integer_operand_bits_fit(source, input)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
              "NUMERIC-CONVERSION-TYPE", "expected an ordinary integer operand");
@@ -4389,7 +4396,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         }
         if ((to_address || to_coordinate) && local_address_context(check))
             return local_address(check, syntax, to_address);
-        if (nl_integer_conversion_type(integer))
+        if (nl_integer_representation(integer))
             return ordinary_integer_conversion(check, syntax, integer);
         fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
              "P3-UNKNOWN-CALLEE", "unknown semantic callee");
@@ -5679,6 +5686,7 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
 static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
 {
     const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLIntegerOp op = nl_integer_read_op(check->source, operator);
     const NLCheckedNodeId left = expression(check, syntax->data.equality.left);
     const NLCheckedNodeId right =
         left ? expression(check, syntax->data.equality.right) : 0;
@@ -5709,13 +5717,13 @@ static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
     size_t bits = 0;
     check->proof_limited = false;
     const NLIntegerEvaluation result =
-        nl_integer_shift_eval(type, a, b, &known, &bits);
+        nl_integer_shift_eval(type, op, a, b, &known, &bits);
     if (result != NL_INTEGER_PROVEN) {
         bool fits = nl_integer_unentered(a) || nl_integer_unentered(b) ||
                     logical_right_not_evaluated(check);
-        if (!fits && !nl_integer_linear_arithmetic(
-                         check->artifact, c, type, NL_INTEGER_SHR, left, right,
-                         checked_path(check), &fits)) {
+        if (!fits &&
+            !nl_integer_linear_arithmetic(check->artifact, c, type, op, left,
+                                          right, checked_path(check), &fits)) {
             (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
             return 0;
         }
@@ -5732,6 +5740,43 @@ static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
     }
     return integer_binary_result(check, syntax, left, right, lhs.type, known,
                                  bits);
+}
+
+/* Section 5.3: zero minus the operand, modulo the width. */
+static NLCheckedNodeId integer_negation(Check *check,
+                                        const NLSyntaxView *syntax)
+{
+    const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLCheckedNodeId id = expression(check, syntax->data.equality.right);
+    if (!id || check->terminated)
+        return id;
+    const NLValueId operand = one_result(check, id);
+    if (!operand)
+        return 0;
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticValueView value = c->values[operand - 1];
+    const NLIntegerType *const type = checked_integer(c, value.type);
+    if (!type || type->family != NL_INTEGER_MODULAR) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operator,
+             "P5-EXPECTED-EXPRESSION",
+             "unary - takes an m8, m16, m32 or m64; subtract from zero for "
+             "another integer type");
+        return 0;
+    }
+    if (value.dependencies != NL_DEPENDENCY_FREE ||
+        value.value_dependency_count) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operator,
+             "INTEGER-DEPENDENCY-PRECISION",
+             "integer operands need dependency-free values");
+        return 0;
+    }
+    const NLCheckedNodeId result = local_scalar_result(
+        check, syntax->span, id, 0, NL_CHECKED_INTEGER_NEGATION,
+        (NLScalarValue){value.type, value.scalar_known,
+                        nl_integer_negated(type, value.scalar_value)});
+    if (result)
+        view(check, result)->name = operator;
+    return result;
 }
 
 /* Numeric comparison never proves root identity or memory access. Unknown
@@ -7210,7 +7255,7 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         node->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
         node->kind != NL_SYNTAX_USIZE_DIVISION &&
         node->kind != NL_SYNTAX_USIZE_REMAINDER &&
-        node->kind != NL_SYNTAX_SHIFT &&
+        node->kind != NL_SYNTAX_SHIFT && node->kind != NL_SYNTAX_NEGATION &&
         node->kind != NL_SYNTAX_ARRAY4_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_AGGREGATE &&
@@ -7262,6 +7307,8 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         result = usize_arithmetic(check, syntax);
     } else if (node->kind == NL_SYNTAX_SHIFT) {
         result = integer_shift(check, node);
+    } else if (node->kind == NL_SYNTAX_NEGATION) {
+        result = integer_negation(check, node);
     } else if (node->kind == NL_SYNTAX_U8_LITERAL ||
                node->kind == NL_SYNTAX_U16_LITERAL ||
                node->kind == NL_SYNTAX_INTEGER_LITERAL ||
@@ -20959,7 +21006,7 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
          root->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
          root->kind != NL_SYNTAX_USIZE_DIVISION &&
          root->kind != NL_SYNTAX_USIZE_REMAINDER &&
-         root->kind != NL_SYNTAX_SHIFT &&
+         root->kind != NL_SYNTAX_SHIFT && root->kind != NL_SYNTAX_NEGATION &&
          root->kind != NL_SYNTAX_LOCAL_READ_LOAN &&
          root->kind != NL_SYNTAX_LOCAL_WRITE_LOAN &&
          root->kind != NL_SYNTAX_ALLOCATED_TRY &&
