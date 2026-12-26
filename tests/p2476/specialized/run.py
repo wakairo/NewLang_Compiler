@@ -89,7 +89,7 @@ def one(row, work, watch):
     quiet(binary)
     seen = work / (source.stem + ".watched.c")
     seen.write_text(watched(generated.read_text()))
-    quiet(host, "-std=c17", *flags(), "-fno-builtin", seen, watch,
+    quiet(host, "-std=c17", "-Wno-tautological-compare", *flags(), "-fno-builtin", seen, watch,
           "-Wl,--wrap=malloc,--wrap=free", "-o", binary)
     for refused, wanted in enumerate(does.split(" | ")):
         result = call(binary, P2476_FAIL=str(refused))
