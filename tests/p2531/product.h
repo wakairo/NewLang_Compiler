@@ -9,8 +9,8 @@
 #define text(x) #x
 #define plus(a, b) ((a) + (b))
 typedef struct List {
-  char data[64];
-  size_t used;
+    char data[64];
+    size_t used;
 } List;
 struct tagged;
 int list_put(List *l, const char *s, size_t n);
