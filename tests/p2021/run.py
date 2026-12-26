@@ -11,9 +11,16 @@ from fixtures import positives, refused
 
 tests = Path(__file__).resolve().parents[1]
 field = runpy.run_path(str(tests / "p1984/run.py"))
-check_refusal = runpy.run_path(str(tests / "p1997/run.py"))["check_refusal"]
+typed = runpy.run_path(str(tests / "p1997/run.py"))
+check_refusal, accept_values = typed["check_refusal"], typed["accept_values"]
 native = runpy.run_path(str(tests / "p1957/run.py"))["native"]
-one = field["one"]
+one, constructed = field["one"], field["constructed"]
+
+# The value that is returned need not be the field that was copied, a conversion takes any value
+# expression (5.6), and a record can be written after it is built (13.8). Only the byte of the
+# same function was refused.
+ACCEPTED = dict.fromkeys(("equal-unrelated-literal", "equal-before-field-copy", "equal-other-original",
+                          "nested-field-conversion", "write-context"), {"published": 37})
 
 
 def decode_operand(expression):
@@ -22,10 +29,10 @@ def decode_operand(expression):
 
 def observe(raw, oracle):
     body = one(rb"^static uint8_t nl_fn_\d+\(void\)\n\{\n((?s:.*?))^}\n", raw)
-    record = one(rb"^    const nl_type_\d+ nl_local_\d+ = \{ ([^}]+)\};$", body[1])
-    members = re.findall(rb"\.f([01]) = ([^,]+), ", record[1])
+    record, _ = constructed(body[1])
+    members = re.findall(rb"\.f([01]) = ([^,]+), ", record[3])
     assert [int(index) for index, _ in members] == oracle["indexes"]
-    bindings = list(re.finditer(rb"^    const uint8_t (nl_(?:local|field_value)_\d+) = ([^;]+);\n",
+    bindings = list(re.finditer(rb"^    const uint8_t (nl_(?:local|field_value|member)_\d+) = ([^;]+);\n",
                                body[1], re.M))
     table = {match[1]: match for match in bindings}
     assert len(table) == len(bindings)
@@ -38,16 +45,21 @@ def observe(raw, oracle):
     feeds = []
     for (index, expression), converted, value in zip(members, oracle["converted"],
                                                     oracle["initializers"], strict=True):
-        literal = str(value).encode()
+        literal, carrier = str(value).encode(), expression
         item = table.get(expression)
-        assert expression.startswith(b"nl_field_value_") == staged
-        if staged or converted:
+        # The ordinary body evaluates every member into a temporary of its own.
+        member = expression.startswith(b"nl_member_")
+        assert member or expression.startswith(b"nl_field_value_") == staged
+        if member or staged or converted:
             assert item and previous <= item.start() < item.end() <= record.start()
             at = body.start(1) + item.end()
             edits.append((at, b'    printf("init,' + index + b',%u\\n", (unsigned)' +
                           expression + b');\n'))
             values.append(b"init," + index + b"," + literal + b"\n")
             previous = item.end()
+        if member and not staged:
+            expression = item[2]
+            item = table[expression]
         if converted:
             decoded = decode_operand(item[2])
             assert decoded
@@ -60,7 +72,7 @@ def observe(raw, oracle):
             casts.remove(packed[1])
         else:
             assert (item[2] if item else expression) == literal
-        feeds.append((int(index), expression.decode()))
+        feeds.append((int(index), carrier.decode()))
     assert not casts
     for offset, marker in sorted(edits, reverse=True):
         raw = raw[:offset] + marker + raw[offset:]
@@ -85,11 +97,11 @@ def main(compiler, host, sanitizer):
         for name, source, status in refused():
             work = root / name
             work.mkdir()
-            if status[0]:
-                check_refusal(work, compiler, source, status[2])
+            if name in ACCEPTED:
+                accept_values(work, compiler, host, sanitizer, source, ACCEPTED[name])
             else:
-                field["emit"](compiler, work, source, False)
-            print(name, *status, flush=True)
+                check_refusal(work, compiler, source, status[2])
+            print(name, "accepted" if name in ACCEPTED else status[2], flush=True)
 
 
 if __name__ == "__main__":

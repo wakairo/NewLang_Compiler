@@ -174,7 +174,7 @@ def main(compiler, owned, host, sanitizer):
             ("byte-shadowed", byte.replace("    let raw", "    let byte = u8(0);\n    let raw"),
              "P3-NOT-CALLABLE"),
             ("byte-ineligible-operand", byte.replace("let raw = u8(126)", "let raw = usize(126)"),
-             "P3-UNKNOWN-CALLEE"),
+             "NUMERIC-CONVERSION-TYPE"),
             ("byte-u8-identity", byte.replace("input: Envelope<byte>", "input: Envelope<u8>")
                                       .replace(" -> Envelope<byte> ", " -> Envelope<u8> "),
              "P3-TYPE-MISMATCH"),

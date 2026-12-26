@@ -28,10 +28,10 @@ SUPPLEMENT = {
 }
 
 # These inputs request a nonzero carry at first use. The current checker
-# rejects them when their reachable zero Continue fails header closure.
+# rejects them, because a reachable Continue gives zero.
 LOOP_CLOSURE_DIAGNOSTICS = {
-    "loop-first-entry-only": "P14-CONTINUE-RANGE",
-    "multi-entry-fact": "P14-CONTINUE-RANGE",
+    "loop-first-entry-only": "USIZE-DIVISION-NONZERO",
+    "multi-entry-fact": "USIZE-DIVISION-NONZERO",
 }
 
 # Ordinary fixed-width and mixed-width headers now close. Keep the original

@@ -76,8 +76,9 @@ def main(compiler, host, sanitizer):
                 refuse(f"{name}-{kind}-past", body(carry, worse), code)
         for name, carry in RELATIONS["LOST"].items():
             for kind, (use, code) in RELATIONS["USES"].items():
-                # Without the relation, not even the sum of the index is known.
-                code = "USIZE-ADDITION-PRECISION" if kind == "element" else code
+                # Without the relation, not even the sum of the index is known. Each arm of one form keeps the sum small.
+                if kind == "element" and name != "other-edge-breaks-it":
+                    code = "USIZE-ADDITION-PRECISION"
                 refuse(f"{name}-{kind}", body(carry, use), code)
         runs("two-spans", TWO % ("s", "left") + """fn main() -> unit {
     let a = Array<u8,4>{u8(1), u8(2), u8(3), u8(4)};

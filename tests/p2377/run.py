@@ -148,6 +148,9 @@ def main(compiler, host, sanitizer):
             ("same-copy", carried),
             ("same-limit", limit),
             ("both-edges", split),
+            ("other-index-below", change(change(change(
+                split, "continue(keep,", "continue(used,"),
+                "actual0 == u8(3)", "actual0 == u8(4)"), "actual3 == u8(1)", "actual3 == u8(2)")),
             ("second-slot", change(change(carried, "i = cursor, step = usize(0)",
                                            "step = usize(0), i = cursor"),
                                    "continue(keep, step + usize(1))",
@@ -155,6 +158,9 @@ def main(compiler, host, sanitizer):
             ("same-direct", change(carried, "continue(keep,", "continue(i,")),
             ("same-original", change(carried, "continue(keep,", "continue(cursor,")),
             ("retained-conversion", narrow),
+            # The loop variable is 0 or 1 here: it continues only from below 1.
+            ("loop-variable-conversion", change(
+                change(narrow, "u8(used)", "u8(i)"), "value == u8(231)", "value == u8(1)")),
         ):
             case(name, source, native)
 
@@ -175,10 +181,10 @@ def main(compiler, host, sanitizer):
              "USIZE-SUBTRACTION-PRECISION"),
             ("change-past", change(floor, "i < usize(3)", "i <= usize(3)"),
              "SPAN-ELEMENT-BOUNDS"),
-            ("one-changed-edge", change(split, "continue(keep,", "continue(used,"),
-             "P14-CONTINUE-COPY"),
+            ("one-changed-edge", change(split, "continue(keep,", "continue(usize(8),"),
+             "SPAN-ELEMENT-BOUNDS"),
             ("changed-index", change(carried, "continue(keep,", "continue(usize(8),"),
-             "P14-CONTINUE-COPY"),
+             "SPAN-ELEMENT-BOUNDS"),
             ("missing-bound", change(read, "used <= len(view)",
                                      "used > usize(0)"), "SPAN-ELEMENT-BOUNDS"),
             ("equal-to-length", change(read, "i < used", "i <= used"),
@@ -197,11 +203,13 @@ def main(compiler, host, sanitizer):
                                       "used < len(view) || cursor < used"),
              "SPAN-ELEMENT-BOUNDS"),
             ("changed-continue", change(subtract, "i + usize(1)",
-                                        "usize(0)"), "P14-CONTINUE-RANGE"),
+                                        "usize(0)"), "USIZE-SUBTRACTION-PRECISION"),
             ("unproved-lower", change(subtract, "i = usize(1)",
                                       "i = usize(0)"),
              "USIZE-SUBTRACTION-PRECISION"),
-            ("changed-conversion", change(narrow, "u8(used)", "u8(i)"),
+            # The loop variable reaches 256.
+            ("changed-conversion", change(
+                change(narrow, "u8(used)", "u8(i)"), "i < usize(1)", "i < usize(256)"),
              "NUMERIC-CONVERSION-PRECISION"),
             ("bool-equal", change(guard, f"if ({GUARD})",
                                   "let bounded = used < len(view); "

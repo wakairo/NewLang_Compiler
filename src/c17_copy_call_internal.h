@@ -1822,7 +1822,7 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
-    NLCheckStatus status = nl_control_scalar_loop_lower(&loop);
+    NLCheckStatus status = nl_loop_relations_replay(loop.body);
     if (status == NL_CHECK_OK && nl_linear_break_scalar_cycle(f, id)) {
         NLLinearBreakView receipt;
         status = nl_linear_break_validate(f, id, &receipt);
@@ -2211,17 +2211,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     plan->range_oom = true;
                     return false;
                 }
-                const NLLoopLowerBound *lower =
-                    frame->loop ? &frame->loop->lower : NULL;
-                const NLCheckedFragment *iteration = lower ? lower->body : NULL;
-                NLIntegerOperandRange left_range = nl_integer_range_operand(
-                    iteration, f, f->context, left,
-                    nl_integer_value_range(integer, a, lhs));
-                NLIntegerOperandRange right_range = nl_integer_range_operand(
-                    iteration, f, f->context, operands.right,
-                    nl_integer_value_range(integer, b, rhs));
                 range_proven = nl_integer_arithmetic_range_fits(
-                    integer, op, left_range, right_range, lower);
+                    integer, op, nl_integer_value_range(integer, a, lhs),
+                    nl_integer_value_range(integer, b, rhs));
                 if (!range_proven && op == NL_INTEGER_SUB &&
                     integer->family == NL_INTEGER_UNSIGNED &&
                     !nl_integer_replay_order(f, id, body, operands.right, left,
@@ -2237,10 +2229,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                         plan->range_oom = true;
                         return false;
                     }
-                    left_range.local = nl_integer_value_range(integer, a, lhs);
-                    right_range.local = nl_integer_value_range(integer, b, rhs);
                     range_proven = nl_integer_arithmetic_range_fits(
-                        integer, op, left_range, right_range, lower);
+                        integer, op, nl_integer_value_range(integer, a, lhs),
+                        nl_integer_value_range(integer, b, rhs));
                 }
                 if (!range_proven &&
                     !nl_integer_replay_linear(
@@ -2771,9 +2762,9 @@ static bool copy_call_span_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     NLIntegerRange bound =
         nl_integer_type_range(nl_integer_kind(NL_TYPE_USIZE));
-    if (!nl_integer_replay_span_element_range(
-            f, id, frame->function->body, node->first_argument,
-            base->next_argument, frame->loop, &bound)) {
+    if (!nl_integer_replay_span_element_range(f, id, frame->function->body,
+                                              node->first_argument,
+                                              base->next_argument, &bound)) {
         plan->range_oom = true;
         return false;
     }
@@ -3004,8 +2995,7 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     }
     NLIntegerSpanPoint point;
     if (!nl_integer_replay_span_point(f, id, frame->function->body,
-                                      node->first_argument, true, frame->loop,
-                                      &point)) {
+                                      node->first_argument, true, &point)) {
         plan->range_oom = true;
         return false;
     }
@@ -3188,26 +3178,6 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
            (!node->result_count ||
             (result && result->result_count == 1 &&
              copy_call_same_result(result->results[0], node->results[0])));
-}
-
-static bool copy_call_byte_producer(CopyCallPlan *plan, CopyCallFrame *frame,
-                                    NLCheckedNodeId id, size_t depth)
-{
-    const NLCheckedFragment *f = frame->fragment;
-    const NLSemanticContext *c = f->context;
-    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    const NLCheckedNodeView *arg =
-        nl_checked_node_view(f, node->first_argument);
-    if (!nl_ordinary_byte_producer(c, node) || frame->outer || frame->loan ||
-        plan->entry_function > c->function_count ||
-        f->body_owner != c->functions[plan->entry_function - 1].body || !arg ||
-        arg->type != plan->u8 ||
-        !copy_call_expression(plan, frame, node->first_argument, depth + 1))
-        return false;
-    V0Program check = {.entry_function = plan->entry_function,
-                       .u8 = plan->u8,
-                       .unit = plan->unit};
-    return gate_numeric_conversion(f, id, &check);
 }
 
 static bool copy_grant_identifier(const CopyCallPlan *plan,
@@ -3634,7 +3604,10 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
             plan->range_oom |= status == NL_CHECK_OUT_OF_MEMORY;
             return status == NL_CHECK_OK;
         }
-        return copy_call_byte_producer(plan, frame, id, depth);
+        return nl_ordinary_octet_conversion(f, f->context, node) &&
+               node->first_argument < id && node->argument_count == 1 &&
+               copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
     case NL_CHECKED_USIZE_COMPARISON:
@@ -3711,8 +3684,9 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "(%s)", target->c_type) >= 0 &&
                copy_call_emit_value(stream, f, node->first_argument, depth);
     }
-    if (node->kind == NL_CHECKED_NUMERIC_CONVERSION)
-        return emit_numeric_conversion(stream, f, node, "uint8_t");
+    if (nl_ordinary_octet_conversion(f, f->context, node))
+        return fputs("(uint8_t)", stream) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_LOAN_HEADER)
         return fprintf(stream, "nl_loan_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_BLOCK)
@@ -4870,7 +4844,7 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedKind kind = node->kind;
     if (kind == NL_CHECKED_TRY_ALLOCATE_ONE && node->symbol)
         return copy_call_emit_trial(stream, f->context, node, id, depth);
-    if (nl_ordinary_integer_conversion(f, f->context, node))
+    if (kind == NL_CHECKED_NUMERIC_CONVERSION)
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
                                          plan);
     if (kind == NL_CHECKED_ASSERT)

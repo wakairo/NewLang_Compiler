@@ -122,7 +122,6 @@ def main(compiler, probe, host, sanitizer):
         "duplicate-name": "AVS-DECL-REGISTRATION",
         "duplicate-variant": "SUM-DUPLICATE-VARIANT",
         "empty": "SUM-DECL-EMPTY",
-        "entry-control": "P3-UNKNOWN-CALLEE",
         "extra-payload": "P6-CONSTRUCTOR-SHAPE",
         "function-collision": "SUM-DECL-REGISTRATION",
         "missing-arm": "P6-EXHAUSTIVENESS",
@@ -177,6 +176,8 @@ def main(compiler, probe, host, sanitizer):
         for path in (FIRST / "no-entry.nl", FIRST / "spec-reading.nl",
                      SOURCE / "invalid-entry.nl", SOURCE / "forward-layout.nl"):
             refuse(compiler, path, case(path.stem), "C17-ENTRY-SIGNATURE", 4, True)
+        # A unit without an entry is checked, but it is no program.
+        refuse(compiler, FIRST / "entry-control.nl", case("entry-control"), "P3-UNKNOWN-CALLEE", 3, True)
         success(probe, "layout", SOURCE / "forward-layout.nl")
 
 

@@ -144,14 +144,18 @@ def binding_refusals():
            "P3-NOT-CALLABLE")
 
 
+def discard_accepted():
+    """A discarded byte or call result, like a discarded u8. Only the byte was refused (5.6)."""
+    _, text, _ = next(discard_cases())
+    for name, expression in (("discard-byte", "wire_current;"),
+                             ("discard-direct-call", "report_limit(decoded_current);")):
+        yield name, text.replace("    decoded_current;", f"    {expression}"), VALUES
+
+
 def discard_refusals():
     _, text, _ = next(discard_cases())
-    for name, expression in (
-        ("discard-byte", "wire_current;"),
-        ("discard-later-binding", "report_current;"),
-        ("discard-direct-call", "report_limit(decoded_current);"),
-    ):
-        yield name, text.replace("    decoded_current;", f"    {expression}"), "P3-UNKNOWN-CALLEE"
+    yield ("discard-later-binding", text.replace("    decoded_current;", "    report_current;"),
+           "P3-UNKNOWN-BINDING")
     yield ("discard-then-wrong-type",
            text.replace("report_limit(decoded_current)", "report_limit(wire_current)"),
            "P3-TYPE-MISMATCH")
@@ -159,15 +163,19 @@ def discard_refusals():
         yield f"discard-shadowed-{name}", shadowed, "P3-NOT-CALLABLE"
 
 
-def backend_refusals():
+VALUES = {"retained_old": 61, "retained_current": 179, "retained_reserve": 179}
+
+
+def other_values():
+    """A call or a result need not carry the decoded value. C17 was refused for the byte of main."""
     text, _ = source(0, "registered", "forward")
     text = text.decode()
-    for name, actual, replacement in (
-        ("literal-actual", "report_limit(decoded_old)", "report_limit(u8(61))"),
-        ("literal-forward", "retain_payload(received)", "retain_payload(u8(61))"),
-        ("unrelated-return", "return payload;", "return received;"),
+    for name, actual, replacement, values in (
+        ("literal-actual", "report_limit(decoded_old)", "report_limit(u8(61))", VALUES),
+        ("literal-forward", "retain_payload(received)", "retain_payload(u8(61))", dict.fromkeys(VALUES, 61)),
+        ("unrelated-return", "return payload;", "return received;", VALUES),
         ("raw-field-origin", "let report_current = report_limit(decoded_current);",
-         "let raw_current = profile@limit;\n    let report_current = report_limit(raw_current);"),
+         "let raw_current = profile@limit;\n    let report_current = report_limit(raw_current);", VALUES),
     ):
         assert text.count(actual) == 1
-        yield name, text.replace(actual, replacement)
+        yield name, text.replace(actual, replacement), values

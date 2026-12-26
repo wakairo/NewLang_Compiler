@@ -93,8 +93,15 @@ def read_owned(stdout, case, abi):
     return originals, fields, node, receivers, copies
 
 
+def carriers(code):
+    """The ordinary body names a member and a pattern of its own, and constructs a temporary first."""
+    ordinary = "nl_product_" in code
+    return ("nl_member", "nl_pattern", True) if ordinary else ("nl_field_value", "nl_destructure", False)
+
+
 def passive_observer(code, owned):
     originals, fields, pattern, receivers, copies = owned
+    member, matched, ordinary = carriers(code)
     inserts = {}
 
     def unique(text):
@@ -116,17 +123,24 @@ def passive_observer(code, owned):
         staged = []
         for index, id, kind, value, _, offset in row:
             assert f"offsetof(nl_type_{type_id}, f{index}) == {offset}" in code
-            match = re.search(rf"const {c_type(kind)} nl_field_value_{id} = [^;]+;", code)
+            match = re.search(rf"const {c_type(kind)} {member}_{id} = [^;]+;", code)
             assert match, (id, kind, code)
             staged.append(match.end())
-            assertion(match.end(), f"nl_field_value_{id} == {number(value)}")
-        object_values = "".join(f".f{i} = nl_field_value_{n}, " for i, n, *_ in row)
-        end = unique(f"const nl_type_{type_id} nl_local_{symbol} = {{ {object_values}}};")
+            assertion(match.end(), f"{member}_{id} == {number(value)}")
+        object_values = "".join(f".f{i} = {member}_{n}, " for i, n, *_ in row)
+        held = f"const nl_type_{type_id} nl_local_{symbol} = "
+        if ordinary:
+            made = re.findall(rf"const nl_type_{type_id} (nl_product_\d+) = "
+                              + re.escape(f"{{ {object_values}}};"), code)
+            assert len(made) == 1
+            end = unique(held + made[0] + ";")
+        else:
+            end = unique(f"{held}{{ {object_values}}};")
         assert staged[0] < staged[1] < end
         assertion(end, " && ".join(f"nl_local_{symbol}.f{i} == {number(value)}"
                                    for i, _, _, value, _, _ in row))
     for index, symbol, kind, value in receivers:
-        end = unique(f"const {c_type(kind)} nl_local_{symbol} = nl_destructure_{pattern}.f{index};")
+        end = unique(f"const {c_type(kind)} nl_local_{symbol} = {matched}_{pattern}.f{index};")
         assertion(end, f"nl_local_{symbol} == {number(value)}")
     for src, dest, kind, value in copies:
         end = unique(f"const {c_type(kind)} nl_local_{dest} = nl_local_{src};")
@@ -165,7 +179,7 @@ def check_cases(root, compiler, probe, host, sanitizer):
         assert f"sizeof(size_t) == {size}" in text
         assert f"_Alignof(size_t) == {align}" in text
         type_id, symbol, *_ = owned[0][case.selected]
-        assert f"const nl_type_{type_id} nl_destructure_{owned[2]} = nl_local_{symbol};" in text
+        assert f"const nl_type_{type_id} {carriers(text)[1]}_{owned[2]} = nl_local_{symbol};" in text
 
         pristine = directory / "pristine.c"
         run(f"{prefix}/named", compiler, "--emit-c17-to", pristine, source)

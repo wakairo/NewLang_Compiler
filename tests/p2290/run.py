@@ -73,7 +73,7 @@ fn main() -> unit {
 }
 """, 0)
 cases["short-circuit-evaluate"] = (cases["short-circuit-skip"][0].replace("narrow(u16(256))", "narrow(u16(42))"), 1)
-cases["short-circuit-wrong-edge"] = (cases["short-circuit-skip"][0].replace("&&", "||"), "NUMERIC-CONVERSION-RANGE")
+cases["short-circuit-wrong-edge"] = (cases["short-circuit-skip"][0].replace("&&", "||"), "NUMERIC-CONVERSION-PRECISION")
 cases["known-outside"] = ("fn main() -> unit { let n = usize(256); u8(n); unit }\n", "NUMERIC-CONVERSION-RANGE")
 
 
@@ -276,9 +276,9 @@ cases["product-entered-block-copy"] = (
     product_narrowing("n <= usize(255) && u8({ n }) == u8(42)", 42), 1,
 )
 for name, condition, width, expected in (
-    ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256, "NUMERIC-CONVERSION-RANGE"),
+    ("loose-bound", "n <= usize(256) && u8(n) == u8(42)", 256, "NUMERIC-CONVERSION-PRECISION"),
     ("other-snapshot", "n <= usize(255) && u8(sibling) == u8(42)", 42, "NUMERIC-CONVERSION-PRECISION"),
-    ("opposite-edge", "n <= usize(255) || u8(n) == u8(42)", 256, "NUMERIC-CONVERSION-RANGE"),
+    ("opposite-edge", "n <= usize(255) || u8(n) == u8(42)", 256, "NUMERIC-CONVERSION-PRECISION"),
     ("skipped-new-read", "usize(256) <= usize(255) && u8(place@width) == u8(42)", 256, 0),
     ("skipped-computed", "usize(256) <= usize(255) && u8(n + usize(1)) == u8(42)", 256, 0),
 ):

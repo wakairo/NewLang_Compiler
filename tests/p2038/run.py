@@ -6,14 +6,15 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
-from fixtures import (backend_refusals, binding_refusals, cases, discard_cases,
-                      discard_refusals)
+from fixtures import (binding_refusals, cases, discard_accepted, discard_cases,
+                      discard_refusals, other_values)
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1997" / "run.py"))
 emit = support["emit"]
 native = support["native"]
 check_refusal = support["check_refusal"]
+accept_values = support["accept_values"]
 annotated = runpy.run_path(str(tests / "p2032" / "observer.py"))["annotated"]
 
 
@@ -34,10 +35,10 @@ def main(compiler, host, sanitizer):
             folder = root / name
             folder.mkdir()
             check_refusal(folder, compiler, source, diagnostic)
-        for name, source in backend_refusals():
+        for name, source, values in chain(other_values(), discard_accepted()):
             folder = root / name
             folder.mkdir()
-            emit(compiler, folder, source, False)
+            accept_values(folder, compiler, host, sanitizer, source, values)
 
 
 if __name__ == "__main__":

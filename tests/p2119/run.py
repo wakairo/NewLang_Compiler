@@ -36,20 +36,23 @@ def run(*args, status=0):
 
 
 def observe_c(code, origins, fields, producer):
-    constructor = r"const nl_type_(\d+) (nl_local_\d+) = \{[^;]+;"
+    # The ordinary body constructs a temporary, and then binds it.
+    constructor = (r"const nl_type_(\d+) (?:(nl_product_\d+) = \{[^;]+;\n"
+                   r"    const nl_type_\1 (?=nl_local_\d+ = \2;))?(nl_local_\d+) = [^;]+;")
     matches = list(re.finditer(constructor, code))
     assert len(matches) == len(origins)
     additions = {}
     for node, origin in zip(matches, origins):
+        held = node[3]
         type_id, _, size, alignment, first, second = origin
         assert int(node[1]) == type_id
         assert f"sizeof(nl_type_{type_id}) == {size}" in code
         assert f"_Alignof(nl_type_{type_id}) == {alignment}" in code
         additions[node.end()] = (
-            f"\n    assert({node[2]}.f0 == {first} && {node[2]}.f1 == {second});"
+            f"\n    assert({held}.f0 == {first} && {held}.f1 == {second});"
         )
     if fields:
-        received = list(re.finditer(r"const uint8_t (nl_local_\d+) = nl_destructure_\d+\.f[01];", code))
+        received = list(re.finditer(r"const uint8_t (nl_local_\d+) = nl_(?:destructure|pattern)_\d+\.f[01];", code))
         assert len(received) == len(fields)
         for node, (_, value) in zip(received, fields):
             copied = list(re.finditer(rf"const uint8_t (nl_local_\d+) = {node[1]};", code))
@@ -58,7 +61,7 @@ def observe_c(code, origins, fields, producer):
     if producer is not None:
         octet = re.search(r"const uint8_t (nl_local_\d+) = \(uint8_t\)nl_local_\d+;", code)
         assert octet
-        capture = re.search(rf"const uint8_t (nl_field_value_\d+) = {octet[1]};", code)
+        capture = re.search(rf"const uint8_t (nl_(?:field_value|member)_\d+) = {octet[1]};", code)
         assert capture
         additions[capture.end()] = f"\n    assert({octet[1]} == {producer} && {capture[1]} == {producer});"
     for at, addition in sorted(additions.items(), reverse=True):
@@ -86,6 +89,9 @@ def cases():
         "Frame<Scalar> { payload: Scalar, tag: u8 }").replace("Reading<byte>", "Frame<byte>").replace(
         "active", "payload").replace("reserve", "tag")
     yield "renamed", renamed, [(143, 29)], [("u8", 29), ("byte", 143)], 143, 0
+    # A conversion takes any earlier binding (5.6), also with another construction between them.
+    late = BASE.replace(OCTET, "").replace(REGULAR, REGULAR + OCTET)
+    yield "late_byte", late, [(19, 71), (29, 143)], [("u8", 29), ("byte", 143)], 143, 1
     yield "unused", BASE.split("fn main()", 1)[0] + "fn main() -> unit { unit }\n", [], [], None, None
 
 
@@ -130,7 +136,6 @@ def check_negatives(folder, compiler):
     late_u8 = MIDDLE_U8.replace(INPUT, "").replace(
         "    let Meter<u8>{base, reading} = second;", INPUT + "    let Meter<u8>{base, reading} = second;"
     )
-    late_byte = BASE.replace(OCTET, "").replace(REGULAR, REGULAR + OCTET)
     unbound_type = EXCLUSIVE_FORMAL.replace(
         "Meter<u8>{base: u8(9)", "Meter<exclusive>{base: u8(9)"
     )
@@ -148,7 +153,6 @@ def check_negatives(folder, compiler):
         ("shadowed_producer", BASE.replace(PRODUCER, "    let byte = u8(1);\n" + PRODUCER), "P3-NOT-CALLABLE"),
         ("unavailable_u8", late_u8, "P3-UNKNOWN-BINDING"),
         ("byte_as_u8", BASE.replace("reserve: u8(29)", "reserve: octet"), "P5-FIELD-TYPE"),
-        ("late_byte", late_byte, "P3-UNKNOWN-CALLEE"),
         ("unavailable_byte_source", BASE.replace(PRODUCER, OCTET + RAW), "P3-UNKNOWN-BINDING"),
         ("unbound_exclusive_argument", unbound_type, "P3-UNKNOWN-TYPE"),
         ("unbound_contextual_rhs", MIDDLE_U8.replace("= second;", "= into_slot;"), "P3-UNKNOWN-BINDING"),

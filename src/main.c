@@ -6412,11 +6412,11 @@ static int render_parse_failure(const NLSource *source,
 
 static int render_check_failure(const NLSource *source,
                                 const NLCheckDiagnostic *diagnostic,
-                                NLSourceSpan cause)
+                                const NLDiagnosticPath *path)
 {
     if (diagnostic->diagnostic.code != NULL &&
-        nl_check_diagnostic_render_with_cause(
-            diagnostics ? diagnostics : stderr, source, diagnostic, cause))
+        nl_check_diagnostic_render_with_path(diagnostics ? diagnostics : stderr,
+                                             source, diagnostic, path))
         return 3;
     return report_error("V0-CHECK", "semantic validation failed",
                         nl_source_name(source), 3);
@@ -6554,7 +6554,7 @@ static int report_export_failure(const NLSource *source,
                                   "the arguments from C exceed the resource "
                                   "budget",
                                   nl_source_name(source), 3);
-    return render_check_failure(source, &diagnostic, (NLSourceSpan){0});
+    return render_check_failure(source, &diagnostic, &(NLDiagnosticPath){0});
 }
 
 /* Checks every exported function as C calls it (section 31.1). With a library,
@@ -6588,8 +6588,19 @@ static int compile_exports(const char *path, const NLSource *source,
                                context->functions[i].name))
                 call->function = i + 1;
         NLCheckDiagnostic diagnostic = {0};
-        const NLCheckStatus status =
-            export_call_check(call, context, &diagnostic);
+        /* A C library keeps every checked entry in one context. Otherwise
+         * nothing that is checked for one entry is visible to another one. */
+        NLSemanticContext *alone = NULL;
+        NLCheckStatus status =
+            library ? NL_CHECK_OK : nl_sem_clone(context, &alone);
+        if (status == NL_CHECK_OK)
+            status =
+                export_call_check(call, library ? context : alone, &diagnostic);
+        if (alone) {
+            nl_checked_destroy(call->entry);
+            call->entry = NULL;
+            nl_semantic_destroy(alone);
+        }
         if (status != NL_CHECK_OK) {
             *failure = status;
             result =
@@ -6713,10 +6724,10 @@ static int compile_v0_reading(const char *path, bool check_only,
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
-    NLSourceSpan cause;
+    NLDiagnosticPath diagnostic_path;
     const NLCheckStatus registered =
-        nl_semantic_register_function_unit_with_cause(context, inputs, 1,
-                                                      &unit_diagnostic, &cause);
+        nl_semantic_register_function_unit_with_path(
+            context, inputs, 1, &unit_diagnostic, &diagnostic_path);
     if (registered != NL_CHECK_OK) {
         reading->status = registered;
         const NLSourceSpan at = unit_diagnostic.diagnostic.span;
@@ -6724,8 +6735,8 @@ static int compile_v0_reading(const char *path, bool check_only,
             reading->undeclared |= n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT &&
                                    n->view.span.start_byte == at.start_byte &&
                                    n->view.span.end_byte == at.end_byte;
-        result =
-            render_check_failure(source, &unit_diagnostic.diagnostic, cause);
+        result = render_check_failure(source, &unit_diagnostic.diagnostic,
+                                      &diagnostic_path);
         goto cleanup;
     }
 
@@ -6744,47 +6755,39 @@ static int compile_v0_reading(const char *path, bool check_only,
                 goto cleanup;
             }
     if (library || check_only) {
-        bool exports = library != NULL, entry_point = false;
+        bool exports = library != NULL;
         for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
-            if (n->view.kind == NL_SYNTAX_FUNCTION) {
-                exports |= n->view.data.function.exported;
-                entry_point |=
-                    nl_array4_word(source, n->view.data.function.name, "main");
-            }
+            exports |= n->view.kind == NL_SYNTAX_FUNCTION &&
+                       n->view.data.function.exported;
         if (exports) {
             result = compile_exports(path, source, unit, context, library,
                                      assume_contracts, &reading->status);
-            if (result || library || !entry_point)
+            if (result || library)
                 goto cleanup;
         }
     }
 
     if (export_name == NULL) {
-        bool product = context->nominal_family != NULL, sum = false;
-        for (NLTypeId i = 1; i <= context->type_count; ++i) {
-            product |= nl_ordinary_copy_product_type(context, i);
+        bool sum = false, entry_point = false;
+        for (NLTypeId i = 1; i <= context->type_count; ++i)
             sum |= context->types[i - 1].name &&
                    nl_ordinary_copy_sum_type(context, i);
-        }
-        const NLFunctionEntry *main_definition = NULL;
         for (size_t i = 0; i < context->function_count; ++i)
-            if (context->functions[i].body &&
-                strcmp(context->functions[i].name, "main") == 0)
-                main_definition = &context->functions[i];
+            entry_point |=
+                context->functions[i].body &&
+                strcmp(context->functions[i].name, "main") == 0 &&
+                !context->functions[i].count &&
+                context->functions[i].result == nl_semantic_unit_type(context);
         /* Registration already completed every definition using symbolic
-         * formals. A library unit needs no entry activation to replay. */
-        if (sum &&
-            (!main_definition || main_definition->count ||
-             main_definition->result != nl_semantic_unit_type(context))) {
-            result = check_only
-                         ? 0
-                         : report_error("C17-ENTRY-SIGNATURE",
-                                        "executable requires fn main() -> unit",
-                                        path, 4);
+         * formals. A unit without an entry has nothing else to check. */
+        if (check_only && !entry_point) {
+            result = 0;
             goto cleanup;
         }
-        if (check_only && product && !main_definition) {
-            result = 0;
+        if (sum && !entry_point) {
+            result =
+                report_error("C17-ENTRY-SIGNATURE",
+                             "executable requires fn main() -> unit", path, 4);
             goto cleanup;
         }
     }
@@ -6832,7 +6835,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     if (checked != NL_CHECK_OK) {
         reading->status = checked;
         result = render_check_failure(entry_source, &check_diagnostic,
-                                      (NLSourceSpan){0});
+                                      &(NLDiagnosticPath){0});
         goto cleanup;
     }
 
