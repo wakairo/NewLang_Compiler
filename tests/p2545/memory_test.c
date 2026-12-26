@@ -75,12 +75,12 @@ static bool ask(Question *q, NLLinearMemory *memory)
     for (size_t i = 0; i < q->count; ++i)
         q->facts[i].next = i + 1 < q->count ? &q->facts[i + 1] : NULL;
     const NLLinearFact *const facts = q->count ? q->facts : NULL;
-    return q->kind == 0   ? nl_linear_proves(facts, &q->goal, maximum_of,
-                                             q->maximum, memory)
-           : q->kind == 1 ? nl_linear_agreed(facts, &q->goal, maximum_of,
-                                             q->maximum, memory)
-                          : nl_linear_contradicts(facts, maximum_of,
-                                                  q->maximum, memory);
+    return q->kind == 0 ? nl_linear_proves(facts, &q->goal, maximum_of,
+                                           q->maximum, memory)
+           : q->kind == 1
+               ? nl_linear_agreed(facts, &q->goal, maximum_of, q->maximum,
+                                  memory)
+               : nl_linear_contradicts(facts, maximum_of, q->maximum, memory);
 }
 
 /* Whether the memory is used at all for this question. */
@@ -157,8 +157,8 @@ enum {
     PARTS
 };
 static const char *const names[PARTS] = {
-    "kind", "order",   "goal", "atom",    "factor", "constant",
-    "high", "maximum", "less", "unequal",
+    "kind",     "order", "goal",    "atom", "factor",
+    "constant", "high",  "maximum", "less", "unequal",
 };
 
 /* The same question but for one part. */
@@ -260,8 +260,9 @@ static void check_bounds(void)
         full += memory.words == before;
         require(memory.words <= MEMORY_WORDS, "bounds: words");
     }
-    printf("bounds: at most %zu KiB, %zu questions after which its size was the same\n", most >> 10,
-           full);
+    printf("bounds: at most %zu KiB, %zu questions after which its size was "
+           "the same\n",
+           most >> 10, full);
     require(full && most <= 8 * MEMORY_WORDS + 2 * 64 * 1024 + 80 * 1024,
             "bounds: size");
     nl_linear_forget(&memory);
