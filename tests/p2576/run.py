@@ -64,7 +64,9 @@ def compared(compiler, host, sanitizer, work, seed):
         return False
     assert values is not None, seed
     (work / "host.c").write_text(RANDOM["host"](values))
+    # A program that compares a value with itself gives such C.
     flags = [] if sanitizer == "none" else [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
+    flags.append("-Wno-tautological-compare")
     SUPPORT["success"](host, *SUPPORT["STRICT"], *flags, ("-O0", "-O3")[seed % 2], work / "host.c",
                        work / "work.c", "-o", work / "host")
     result = subprocess.run([work / "host"], capture_output=True, text=True, timeout=30)
