@@ -16072,7 +16072,8 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     const bool start_forgetting =
         !ordinary_control && !loop.parent && !check->loan_in_loop;
     bool forget = start_forgetting;
-    refused = nl_loop_relations_create(NULL, 0);
+    refused =
+        nl_loop_relations_refused(check->artifact, syntax->span.start_byte);
     if (!refused) {
         (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
         goto cleanup;
@@ -16522,7 +16523,7 @@ cleanup:
     nl_semantic_destroy(body_context);
     nl_loop_header_destroy(loop.header);
     nl_loop_header_destroy(last);
-    free(refused);
+    nl_loop_relations_leave(refused);
     nl_control_state_destroy(loop.entry);
     nl_control_target_destroy(loop.target);
     return check->status == NL_CHECK_OK ? id : 0;

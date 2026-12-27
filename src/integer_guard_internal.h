@@ -219,7 +219,12 @@ NLLoopRelations *nl_loop_relations_create(const NLCheckedFragment *body,
 void nl_loop_relations_enter(NLLoopRelations *, const NLIntegerGuard *,
                              bool caller);
 void nl_loop_relations_start(NLLoopRelations *, const NLCheckedNodeId *initials,
-                             size_t count, const NLLoopRelations *refused);
+                             size_t count, NLLoopRelations *refused);
+/* The relations that did not hold in earlier checks of the loop at this place,
+ * also when the loop around it is checked again. */
+NLLoopRelations *nl_loop_relations_refused(const NLCheckedFragment *parent,
+                                           size_t place);
+void nl_loop_relations_leave(NLLoopRelations *refused);
 /* Prove all of them for a checked body. One that an edge does not keep moves
  * to the refused ones, and the body has to be checked again without it. */
 NLCheckStatus nl_loop_relations_close(const NLCheckedFragment *body,

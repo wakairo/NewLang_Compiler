@@ -2700,6 +2700,7 @@ enum {
     LOOP_ANY_RELATIONS = 8, /* and after these only plain ones */
     LOOP_NEAR = 3,          /* relations that differ by less than the drift */
     LOOP_DRIFT = 16,
+    LOOP_OUTSIDE = 16,
     LOOP_REFUSALS = 8, /* how often the body is checked again without some */
     /* No relation is tried twice in one check of the body. At these numbers the
      * trials end, which bounds the search. */
@@ -2710,7 +2711,7 @@ struct NLLoopRelations {
     const NLCheckedFragment *body;
     NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS];
     size_t slots;
-    const NLLoopRelations *refused;
+    NLLoopRelations *refused;
     bool closed; /* the whole body was checked */
     size_t count;
     LinearRelation kept[LOOP_RELATIONS];
@@ -2727,6 +2728,11 @@ struct NLLoopRelations {
     /* Every condition that was decided when the check of the loop began, and
      * after those of its function the ones at the call of it. */
     size_t guard_count, call_count;
+    /* The refused ones of a loop outlive the checks of the loop around it. */
+    NLLoopRelations *inside, *next;
+    bool nested;
+    size_t place; /* in the source */
+    const NLCheckedFragment *outside[LOOP_OUTSIDE];
     NLIntegerGuard guards[];
 };
 
@@ -5854,6 +5860,64 @@ NLLoopRelations *nl_loop_relations_create(const NLCheckedFragment *body,
     return loop;
 }
 
+/* The loop around this one is checked again without a relation that it does not
+ * keep. Each value outside of this loop then has another owner. */
+static void enter_again(NLLoopRelations *refused,
+                        const NLCheckedFragment *parent)
+{
+    LinearRelation *const lists[] = {refused->trials, refused->results};
+    const size_t counts[] = {refused->trial_count, refused->result_count};
+    const NLCheckedFragment *outside[LOOP_OUTSIDE] = {NULL};
+    for (size_t i = 0; parent && i < LOOP_OUTSIDE; ++i) {
+        outside[i] = parent;
+        parent = range_parent(parent);
+    }
+    for (size_t list = 0; list < 2; ++list)
+        for (size_t i = 0; i < counts[list]; ++i)
+            for (size_t t = 0; t < lists[list][i].count; ++t) {
+                LinearAtom *const atom = &lists[list][i].terms[t].atom;
+                size_t at = 0;
+                while (at < LOOP_OUTSIDE && refused->outside[at] != atom->owner)
+                    ++at;
+                if (atom->owner && at < LOOP_OUTSIDE)
+                    atom->owner = outside[at];
+            }
+    memcpy(refused->outside, outside, sizeof(outside));
+}
+
+NLLoopRelations *nl_loop_relations_refused(const NLCheckedFragment *parent,
+                                           size_t place)
+{
+    const NLCheckedFragment *const around = loop_around(parent);
+    NLLoopRelations *const store =
+        around ? around->loop_relations->refused : NULL;
+    NLLoopRelations *refused = store ? store->inside : NULL;
+    while (refused && refused->place != place)
+        refused = refused->next;
+    if (!refused && (refused = nl_loop_relations_create(NULL, 0)) && store) {
+        refused->nested = true;
+        refused->place = place;
+        refused->next = store->inside;
+        store->inside = refused;
+    }
+    if (refused && store)
+        enter_again(refused, parent);
+    return refused;
+}
+
+void nl_loop_relations_leave(NLLoopRelations *refused)
+{
+    if (!refused || refused->nested)
+        return;
+    while (refused->inside) {
+        NLLoopRelations *const inside = refused->inside;
+        refused->inside = inside->next;
+        inside->nested = false;
+        nl_loop_relations_leave(inside);
+    }
+    free(refused);
+}
+
 void nl_loop_relations_enter(NLLoopRelations *loop, const NLIntegerGuard *guard,
                              bool caller)
 {
@@ -5863,7 +5927,7 @@ void nl_loop_relations_enter(NLLoopRelations *loop, const NLIntegerGuard *guard,
 
 void nl_loop_relations_start(NLLoopRelations *loop,
                              const NLCheckedNodeId *initials, size_t count,
-                             const NLLoopRelations *refused)
+                             NLLoopRelations *refused)
 {
     memcpy(loop->initials, initials, count * sizeof(*initials));
     loop->slots = count;
