@@ -37,7 +37,9 @@ typedef struct {
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
-    bool calls_foreign;  /* section 31.2 */
+    bool calls_foreign;                      /* section 31.2 */
+    bool recursive[NL_SEMANTIC_MAX_ENTRIES]; /* called, by function */
+    bool recurses;
     const char *library; /* the leaf name of the C library, or NULL */
 } CopyCallPlan;
 
@@ -1484,13 +1486,12 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
 }
 
 static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
-                           CopyCallFunction *fn, const NLCheckedNodeView *call,
-                           size_t depth)
+                           const NLCheckedNodeView *call, size_t depth)
 {
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
-    const NLSyntaxView *syntax = nl_syntax_node_view(
-        nl_syntax_tree_root(copy_call_declaration(fn)->body->syntax));
+    const NLSyntaxView *syntax =
+        nl_syntax_node_view(nl_syntax_tree_root(f->body_owner->syntax));
     if (!root || root->kind != NL_CHECKED_BLOCK || !syntax ||
         syntax->kind != NL_SYNTAX_BLOCK ||
         root->span.start_byte != syntax->span.start_byte ||
@@ -1637,12 +1638,17 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     const NLFunctionEntry *decl = &c->functions[call->function - 1];
     const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
+    /* Such a call saw the signature. Another entry has the body, and no answer
+     * stands for either. */
+    const bool summary =
+        body && decl->summary && body->body_owner == decl->summary;
+    const NLFunctionBody *const owner = summary ? decl->summary : decl->body;
     NLSemanticTypeView pointer;
     if ((call->answered
-             ? body || !plan->world_sealed
+             ? body || !plan->world_sealed || decl->summary
              : !body || body->context != c || body->h_origin != f->h_origin ||
-                   body->body_owner != decl->body ||
-                   body->source != decl->body->source) ||
+                   !owner || body->body_owner != owner ||
+                   body->source != owner->source) ||
         !decl->body || !decl->body->syntax ||
         nl_syntax_tree_source(decl->body->syntax) != decl->body->source ||
         decl->kind != NL_CHECKED_REGISTERED_CALL ||
@@ -1799,9 +1805,13 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     CopyCallFunction fn = {
         .id = call->function, .body = body, .first_formal = first};
     entered.function = &fn;
-    if (!copy_call_body(plan, &entered, &fn, call, depth + 1))
+    if (!copy_call_body(plan, &entered, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
+    if (decl->summary)
+        plan->recurses = plan->recursive[call->function - 1] = true;
+    if (summary)
+        return true;
     /* All invocations above are checked even though identical registered
      * syntax needs just one C function. Its formals and locals are symbolic. */
     for (size_t i = 0; i < plan->count; ++i)
@@ -3070,7 +3080,10 @@ static bool copy_call_foreign(CopyCallPlan *plan, const CopyCallFrame *frame,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLFunctionEntry *decl =
         frame->function ? &c->functions[frame->function->id - 1] : NULL;
-    if (!plan->world_sealed || !decl || !decl->body || !decl->body->foreign ||
+    const bool summary = decl && decl->summary && frame->function->body &&
+                         frame->function->body->body_owner == decl->summary;
+    if (!plan->world_sealed || !decl || !decl->body ||
+        !(decl->body->foreign || summary) ||
         node->function != frame->function->id || node->type != decl->result ||
         node->argument_count != decl->count)
         return false;
@@ -3084,6 +3097,13 @@ static bool copy_call_foreign(CopyCallPlan *plan, const CopyCallFrame *frame,
         arg = actual->next_argument;
     }
     NLSemanticValueView result;
+    if (summary)
+        return !arg && (node->type == plan->unit
+                            ? !node->result_count
+                            : node->result_count == 1 &&
+                                  copy_call_package(f->context, node->type,
+                                                    node->results[0].value, 0,
+                                                    &result));
     if (arg ||
         (node->type == plan->unit ? node->result_count != 0
                                   : !copy_call_scalar_value(f, node, &result) ||
@@ -4238,6 +4258,10 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
                     !copy_call_emit_type(stream, f->context, call->type) ||
                     fprintf(stream, " nl_call_%zu = ", id) < 0)) ||
         fprintf(stream, "nl_fn_%zu(", call->function) < 0)
+        return false;
+    /* The caller leads to the cycle too, so it has the end of the stack. */
+    if (f->context->functions[call->function - 1].enters_cycle &&
+        fprintf(stream, "nl_stack%s", call->argument_count ? ", " : "") < 0)
         return false;
     NLCheckedNodeId arg = call->first_argument;
     for (size_t i = 0; i < call->argument_count; ++i) {
@@ -5414,7 +5438,9 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
              : !copy_call_emit_declaration(stream, f->context, decl->result,
                                            true)) ||
         fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
-        (!decl->count && fputs("void", stream) < 0))
+        (decl->enters_cycle ? fprintf(stream, "const uintptr_t nl_stack%s",
+                                      decl->count ? ", " : "") < 0
+                            : !decl->count && fputs("void", stream) < 0))
         return false;
     for (size_t i = 0; i < decl->count; ++i)
         if ((i && fputs(", ", stream) < 0) ||
@@ -5431,6 +5457,14 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
         if (fprintf(stream, "    (void)nl_local_%zu;\n", fn->first_formal + i) <
             0)
             return false;
+    if (decl->enters_cycle && !decl->summary &&
+        fputs("    (void)nl_stack;\n", stream) < 0)
+        return false;
+    if (decl->summary &&
+        fputs("    if ((uintptr_t)__builtin_frame_address(0) < nl_stack)\n"
+              "        nl_recursion_limit();\n",
+              stream) < 0)
+        return false;
     if (decl->body->foreign)
         return copy_call_emit_foreign(stream, f->context, fn, decl, plan);
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
@@ -5561,6 +5595,46 @@ static bool copy_call_emit_product_carrier(FILE *stream,
                                 t->view.field_count, &layout);
 }
 
+/* Functions that can enter each other again get the end of the stack that they
+ * may use (section 29), and look at it before their body begins. No number of
+ * calls serves both small frames and large ones. Only main and an entry from C
+ * set it, so each thread has its own, and the functions that lead to a cycle
+ * pass it on: several cycles in one chain of calls share it.
+ * The frame address is of the real stack, also where ASan keeps locals in
+ * another place. The stack has to hold this size, one more frame and the calls
+ * that leave the cycle. */
+static bool copy_call_emit_stack(FILE *stream, bool recurses)
+{
+    /* On a stack that grows up, no call would ever stop. */
+    return fputs("#if !(defined(__GNUC__) || defined(__clang__)) || "
+                 "!(defined(__x86_64__) || defined(__i386__) || "
+                 "defined(__aarch64__) || defined(__arm__) || "
+                 "defined(__riscv) || defined(__powerpc__) || "
+                 "defined(__s390x__) || defined(__loongarch__))\n"
+                 "#error \"NewLang recursion needs GCC or Clang, and a "
+                 "processor whose stack is known to grow down\"\n"
+                 "#endif\n"
+                 "#ifndef NEWLANG_RECURSION_STACK\n"
+                 "#define NEWLANG_RECURSION_STACK 1048576\n"
+                 "#endif\n"
+                 "_Static_assert((NEWLANG_RECURSION_STACK) > 0, "
+                 "\"NEWLANG_RECURSION_STACK is a number of bytes\");\n"
+                 "static inline uintptr_t nl_stack_end(void)\n"
+                 "{\n"
+                 "    return (uintptr_t)__builtin_frame_address(0) - "
+                 "(NEWLANG_RECURSION_STACK);\n"
+                 "}\n",
+                 stream) >= 0 &&
+           (!recurses ||
+            fputs("static _Noreturn void nl_recursion_limit(void)\n"
+                  "{\n"
+                  "    fputs(\"NewLang: recursion limit reached; "
+                  "NEWLANG_RECURSION_STACK sets it in bytes\\n\", stderr);\n"
+                  "    abort();\n"
+                  "}\n",
+                  stream) >= 0);
+}
+
 static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                            size_t entry_function)
 {
@@ -5569,10 +5643,11 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     if (fputs(NL_C17_GCC_VERSION_GUARD
               "#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD,
               stream) < 0 ||
-        ((runtime_assert || plan->calls_foreign) &&
+        ((runtime_assert || plan->calls_foreign || plan->recurses) &&
          fputs("#include <stdio.h>\n", stream) < 0) ||
         ((runtime_assert || plan->calls_foreign || plan->uses_division_trap ||
-          plan->uses_sum || plan->uses_grants || plan->uses_heap) &&
+          plan->uses_sum || plan->uses_grants || plan->uses_heap ||
+          plan->recurses) &&
          fputs("#include <stdlib.h>\n", stream) < 0) ||
         ((plan->copies_elements || plan->copies_raw_bytes) &&
          fputs("#include <string.h>\n", stream) < 0) ||
@@ -5679,6 +5754,15 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     }
     if (plan->calls_foreign && !foreign_emit_checks(stream))
         return false;
+    bool limited = false, main_limited = false;
+    for (size_t i = 0; i < plan->count; ++i) {
+        const bool enters =
+            copy_call_declaration(&plan->functions[i])->enters_cycle;
+        limited |= enters;
+        main_limited |= enters && plan->functions[i].id == entry_function;
+    }
+    if (limited && !copy_call_emit_stack(stream, plan->recurses))
+        return false;
     for (size_t i = 0; i < plan->count; ++i) {
         const CopyCallFunction *const fn = &plan->functions[i];
         if (copy_call_declaration(fn)->body->foreign &&
@@ -5698,8 +5782,8 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
             return false;
     return !entry_function ||
            fprintf(stream,
-                   "int main(void)\n{\n    nl_fn_%zu();\n    return 0;\n}\n",
-                   entry_function) >= 0;
+                   "int main(void)\n{\n    nl_fn_%zu(%s);\n    return 0;\n}\n",
+                   entry_function, main_limited ? "nl_stack_end()" : "") >= 0;
 }
 
 typedef enum {

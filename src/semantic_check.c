@@ -2048,7 +2048,8 @@ static bool forget_element(Check *check, NLPlaceId child, NLTypeId type,
 }
 
 /* The range proof of the element that a ref names. What a parameter names was
- * proved where the caller issued the ref. */
+ * proved where the caller issued the ref. The definition of a recursive
+ * function has no caller, and there the parameter names an element as it is. */
 static bool selected_point(Check *check, NLCheckedNodeId reference,
                            NLIntegerSpanPoint *point)
 {
@@ -2056,8 +2057,16 @@ static bool selected_point(Check *check, NLCheckedNodeId reference,
     if (!nl_integer_span_point(check->artifact, c, reference, true,
                                checked_path(check), point))
         return false;
-    if (!point->given || !check->caller || !check->body_function)
+    if (!point->given || !check->body_function)
         return true;
+    if (!check->caller) {
+        const size_t count = c->functions[check->body_function - 1].count;
+        for (size_t i = 0; check->definition && i < count; ++i)
+            point->bounded |=
+                c->bindings[check->function_binding_floor + i].view.value ==
+                point->given;
+        return true;
+    }
     NLCheckedNodeId actual =
         view(check->caller, check->body_call)->first_argument;
     for (size_t i = 0; actual;
@@ -3011,6 +3020,9 @@ static NLCheckedNodeId ordinary_copy_read(Check *, const NLSyntaxView *);
 static NLCheckedNodeId copy_elements(Check *, const NLSyntaxView *);
 static NLCheckedNodeId raw_bytes(Check *, const NLSyntaxView *, NLCheckedKind);
 static NLCheckedNodeId foreign_call(Check *, const NLSyntaxView *);
+static bool cycle_arguments_covered(Check *, NLSourceSpan,
+                                    const NLFunctionEntry *,
+                                    const NLCheckedNodeId *);
 static bool foreign_arguments_apart(Check *, NLCheckedNodeId,
                                     const NLFunctionEntry *,
                                     const NLCheckedNodeId *);
@@ -3751,25 +3763,37 @@ static bool affine_sum_relay_signature(const NLSemanticContext *c,
            !c->types[result - 1].view.owns_heap;
 }
 
+/* Only the expression that enters the program opens the body of a function that
+ * its own calls can enter again. */
+static NLFunctionEntry called_function(const Check *check, size_t function_id)
+{
+    NLFunctionEntry function = check->context->functions[function_id - 1];
+    if (function.summary && check->in_function_body)
+        function.body = function.summary;
+    return function;
+}
+
 static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                                      NLTypeId expected_parameter,
                                      size_t function_id)
 {
     NLSemanticContext *const c = check->context;
-    NLFunctionEntry function = c->functions[function_id - 1];
+    NLFunctionEntry function = called_function(check, function_id);
     /* Ordinary calls and core replace share lexical-first resolution.
      * A local binding can hide either callee. */
     if ((function.kind == NL_CHECKED_REGISTERED_CALL ||
          function.kind == NL_CHECKED_REPLACE) &&
         !unshadowed_call_name(check, syntax->data.call.callee))
         return 0;
-    if (function.body != NULL) {
+    if (function.body != NULL &&
+        function.body != c->functions[function_id - 1].summary) {
         for (const Check *active = check; active != NULL;
              active = active->caller) {
             if (active->body_function == function_id) {
                 fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
                      "P11-RECURSIVE-ANALYSIS-PRECISION",
-                     "resolved recursive body requires SCC summary analysis");
+                     "only Copy values, and a ref or a span of them, can go "
+                     "in and out of functions that call each other again");
                 return 0;
             }
         }
@@ -3892,7 +3916,7 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         if (arguments[i] == 0)
             return 0;
         /* The argument may have replaced the world and its function table. */
-        function = c->functions[function_id - 1];
+        function = called_function(check, function_id);
         if (function.kind != NL_CHECKED_REGISTERED_CALL &&
             names_foreign(c, view(check, arguments[i])->type)) {
             fail(check, NL_CHECK_SEMANTIC_ERROR,
@@ -3974,6 +3998,9 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         return 0;
     if (function.body && function.body->foreign &&
         !foreign_arguments_apart(check, id, &function, arguments))
+        return 0;
+    if (function.body && function.body == function.summary &&
+        !cycle_arguments_covered(check, syntax->span, &function, arguments))
         return 0;
     if (!(function.body != NULL
               ? run_body(check, id, &function, arguments, expected_parameter)
@@ -6551,9 +6578,9 @@ static ForeignRange foreign_range(const NLSemanticContext *c, NLValueId id)
 /* The span of an Option of one, or the type itself. */
 static NLTypeId foreign_carrier(const NLSemanticContext *c, NLTypeId parameter)
 {
-    return c->types[parameter - 1].view.kind == NL_TYPE_SUM
-               ? c->types[parameter - 1].option_target
-               : parameter;
+    const NLTypeEntry *const t = &c->types[parameter - 1];
+    return t->view.kind == NL_TYPE_SUM && t->option_target ? t->option_target
+                                                           : parameter;
 }
 
 static bool foreign_ranges_meet(const NLSemanticContext *c, ForeignRange a,
@@ -6650,7 +6677,8 @@ static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
         for (size_t k = 0; k < nl_sem_ref_count(v); ++k) {
             const NLPlaceId root = nl_sem_ref_fact(v, k).place;
             const NLSemanticPlaceView place = c->places[root - 1];
-            const bool array = nl_fixed_array_type(c, place.type);
+            const bool array = nl_fixed_array_type(c, place.type) ||
+                               nl_ordinary_copy_product_type(c, place.type);
             const bool part = t.kind == NL_TYPE_SPAN &&
                               !c->types[place.type - 1].view.unknown_extent;
             const size_t count = part    ? v.span_length
@@ -6696,8 +6724,16 @@ static NLCheckedNodeId foreign_call(Check *check, const NLSyntaxView *s)
     }
     for (size_t i = 0; i < count; ++i)
         if (!foreign_effect(check, values[i],
-                            c->functions[function - 1].parameters[i], s->span))
+                            c->functions[function - 1].parameters[i],
+                            s->span)) {
+            /* The function may not write what its signature lets it write. */
+            if (c->functions[function - 1].summary &&
+                check->status == NL_CHECK_SEMANTIC_ERROR) {
+                check->status = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+                check->diagnostic.diagnostic.category = "precision";
+            }
             return 0;
+        }
     for (size_t i = 0; i < count; ++i)
         end_temporary(check, values[i]);
     NLCheckedNodeView node = {.kind = NL_CHECKED_FOREIGN_CALL,
@@ -6709,7 +6745,7 @@ static NLCheckedNodeId foreign_call(Check *check, const NLSyntaxView *s)
                               .argument_count = count};
     if (type != nl_semantic_unit_type(c)) {
         const NLValueId result =
-            new_value(check, (NLSemanticValueView){.type = type}, s->span);
+            unknown_product_member(check, type, s->span, 0);
         if (!result)
             return 0;
         node.result_count = 1;
@@ -9723,7 +9759,8 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
     if (!NL_REUSE_ANSWERS || !caller->answers || caller->paths ||
         caller->unreached || caller->allocated_slice ||
         caller->symbolic_domains || f->body->foreign ||
-        !plain_data(c, f->result, 0))
+        /* The key does not say if the call saw the body or the signature. */
+        f->summary || !plain_data(c, f->result, 0))
         return NULL;
     for (size_t i = 0; i < f->count; ++i) {
         const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
@@ -15873,6 +15910,12 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
             routes->shaped |= stuttering || changing || leaving;
         if (check->context->specialized)
             *check->context->specialized |= stuttering || changing || leaving;
+        /* These two have one parameter, and bind it without this question. */
+        if ((stuttering || changing) &&
+            !lexical_source_name(
+                check, nl_syntax_node_view(syntax->data.loop.parameters)
+                           ->data.binding.name))
+            return 0;
         if (stuttering)
             return source_stutter_loop(check, syntax);
         if (changing)
@@ -21527,8 +21570,12 @@ static bool transport_relay_source(const NLFunctionBody *body)
     return operand && operand->kind == NL_SYNTAX_EXPR_NAME;
 }
 
+#include "recursion_check_internal.h"
+
+/* `parts` tells which formals lie inside another one, or is NULL. */
 static bool check_definition_path(Check *registration, size_t function_id,
-                                  bool owner_selector, size_t arm)
+                                  bool owner_selector, size_t arm,
+                                  const CyclePart *parts)
 {
     NLFunctionEntry *entry = &registration->context->functions[function_id - 1];
     if (nl_five_tail_writer_signature(registration->context, entry->parameters,
@@ -21595,6 +21642,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
     /* These formal sites supply type/ownership checking only. No proof of
      * formal disjointness is retained; EVERY call rechecks actual relations. */
     for (size_t i = 0; i < function.count; ++i) {
+        if (parts && parts[i].holder)
+            continue;
         const NLTypeId type = function.parameters[i];
         const NLSemanticTypeView t = c->types[type - 1].view;
         NLSemanticValueView value = {.type = type};
@@ -21712,6 +21761,14 @@ static bool check_definition_path(Check *registration, size_t function_id,
         if (values[i] == 0)
             goto failure;
     }
+    /* A holder can lie inside another one. */
+    for (size_t pass = 0; parts && pass < function.count; ++pass)
+        for (size_t i = 0; i < function.count; ++i)
+            if (!values[i] && values[parts[i].holder - 1] &&
+                !(values[i] = cycle_formal(&definition, function.parameters[i],
+                                           values[parts[i].holder - 1],
+                                           &parts[i], span)))
+                goto failure;
     const size_t scope_floor = c->scope_count, place_floor = c->place_count;
     definition.function_scope_floor = scope_floor;
     definition.function_place_floor = place_floor;
@@ -21823,6 +21880,8 @@ static NLValueId external_argument(Check *check, NLTypeId type, size_t first)
     if (t.kind == NL_TYPE_SPAN &&
         !unknown_span(check, first, &value, (NLSourceSpan){0}))
         return 0;
+    if (nl_ordinary_copy_product_type(c, type) || nl_fixed_array_type(c, type))
+        return unknown_product_member(check, type, (NLSourceSpan){0}, 0);
     const NLValueId argument = new_value(check, value, (NLSourceSpan){0});
     bool fresh;
     return argument && nl_span_option_type(c, type)
@@ -21864,26 +21923,27 @@ failure:
 }
 
 static bool check_definition_paths(Check *registration, size_t function_id,
-                                   bool owner_selector, size_t arm)
+                                   bool owner_selector, size_t arm,
+                                   const CyclePart *parts)
 {
     CallAnswers *const answers = registration->answers;
     if (answers) {
         const Check before = *registration;
         const size_t used = answers->used;
         if (check_definition_path(registration, function_id, owner_selector,
-                                  arm))
+                                  arm, parts))
             return true;
         if (answers->used != used &&
             registration->status != NL_CHECK_OUT_OF_MEMORY) {
             *registration = before;
             registration->answers = NULL;
             const bool ok = check_definition_paths(registration, function_id,
-                                                   owner_selector, arm);
+                                                   owner_selector, arm, parts);
             registration->answers = answers;
             return ok;
         }
     } else if (check_definition_path(registration, function_id, owner_selector,
-                                     arm)) {
+                                     arm, parts)) {
         return true;
     }
     if (!paths_may_differ(registration->status, &registration->diagnostic))
@@ -21896,23 +21956,101 @@ static bool check_definition_paths(Check *registration, size_t function_id,
     do {
         registration->status = NL_CHECK_OK;
         (void)check_definition_path(registration, function_id, owner_selector,
-                                    arm);
+                                    arm, parts);
     } while (another_path(registration, &joined, &worlds));
     registration->paths = NULL;
     free(sites.sites);
     return registration->status == NL_CHECK_OK;
 }
 
+/* An arm is told about only where no way of naming the storage enters it. */
+static void common_unentered(NLUnenteredArms *known, NLUnenteredArms *other)
+{
+    size_t kept = known->placed;
+    for (size_t i = known->placed; i < known->count; ++i)
+        for (size_t j = 0; j < other->count; ++j)
+            if (known->arms[i].condition.start_byte ==
+                    other->arms[j].condition.start_byte &&
+                known->arms[i].arm == other->arms[j].arm) {
+                known->arms[kept++] = known->arms[i];
+                break;
+            }
+    known->count = kept;
+}
+
+/* The body of a function that its own calls can enter again is checked once for
+ * each way in which its parameters can name the same storage. */
+static bool check_cycle_definition(Check *registration, size_t function_id)
+{
+    const NLSemanticContext *const c = registration->context;
+    const NLFunctionEntry *const entry = &c->functions[function_id - 1];
+    static const NLDiagnosticNote overlap = {
+        "parameters of this recursive function name the same storage here, as "
+        "some call of it could make them",
+        NULL};
+    const size_t count = entry->count;
+    size_t worlds = 1;
+    CyclePart parts[NL_SEMANTIC_MAX_PARAMETERS] = {{0}};
+    CycleParts *const ways = calloc(count + 1, sizeof(*ways));
+    if (!ways)
+        return host(registration, NL_CHECK_OUT_OF_MEMORY, (NLSourceSpan){0});
+    bool writes = false;
+    for (size_t i = 0; i < count; ++i)
+        writes |= cycle_writes(c, entry->parameters[i]);
+    for (size_t i = 0; writes && i < count; ++i) {
+        for (size_t j = 0; j < count; ++j)
+            if (i != j)
+                (void)cycle_holds(c, entry, i, j, &ways[i]);
+        worlds = worlds > CYCLE_WORLDS ? worlds : worlds * (ways[i].count + 1);
+    }
+    bool passed = worlds <= CYCLE_WORLDS;
+    if (!passed)
+        fail(
+            registration, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+            nl_syntax_node_view(nl_syntax_tree_root(entry->body->syntax))->span,
+            "RECURSIVE-OVERLAP",
+            "the parameters of this recursive function can name the same "
+            "storage in too many ways; pass fewer refs and spans");
+    NLUnenteredArms *const known = c->unentered;
+    NLUnenteredArms found;
+    for (size_t world = 0; passed && world < worlds; ++world) {
+        size_t rest = world;
+        for (size_t i = 0; i < count; ++i) {
+            const size_t way = rest % (ways[i].count + 1);
+            rest /= ways[i].count + 1;
+            parts[i] = way ? ways[i].parts[way - 1] : (CyclePart){0};
+        }
+        if (cycle_repeats(c, entry, parts))
+            continue;
+        found = (NLUnenteredArms){0};
+        if (world && known)
+            registration->context->unentered = &found;
+        passed = check_definition_paths(registration, function_id, false, 0,
+                                        world ? parts : NULL);
+        registration->context->unentered = known;
+        if (world && known)
+            common_unentered(known, &found);
+        if (!passed && world) {
+            registration->diagnostic.diagnostic.notes = &overlap;
+            registration->diagnostic.diagnostic.note_count = 1;
+        }
+    }
+    free(ways);
+    return passed;
+}
+
 static bool check_definition(Check *registration, size_t function_id)
 {
     const NLFunctionEntry *entry =
         &registration->context->functions[function_id - 1];
+    if (entry->summary)
+        return check_cycle_definition(registration, function_id);
     const bool owner_selector = nl_owner_choice_signature(
         registration->context, entry->parameters, entry->count, entry->result);
-    return check_definition_paths(registration, function_id, owner_selector,
-                                  0) &&
+    return check_definition_paths(registration, function_id, owner_selector, 0,
+                                  NULL) &&
            (!owner_selector ||
-            check_definition_paths(registration, function_id, true, 1));
+            check_definition_paths(registration, function_id, true, 1, NULL));
 }
 
 NLCheckStatus nl_semantic_register_function_body(
@@ -22792,6 +22930,28 @@ static bool exported_declaration(Check *check, const NLSyntaxView *function,
     return true;
 }
 
+/* A cycle has summaries only if the signature of each of its functions does. */
+static NLCheckStatus cycle_summaries(NLSemanticContext *c,
+                                     const FunctionDeclaration *declarations,
+                                     size_t total)
+{
+    NLCheckStatus status = cycle_mark(c);
+    for (size_t i = 0; status == NL_CHECK_OK && i < total; ++i) {
+        NLFunctionEntry *const f = &c->functions[declarations[i].function - 1];
+        bool described = f->cycle != 0;
+        for (size_t j = 0; described && j < c->function_count; ++j)
+            described = c->functions[j].cycle != f->cycle ||
+                        cycle_signature(c, &c->functions[j]);
+        if (!described)
+            continue;
+        status = nl_body_create_summary(declarations[i].parameters, f->count,
+                                        &f->summary);
+        if (status == NL_CHECK_OK)
+            nl_syntax_use_fixed_arrays(f->summary->syntax);
+    }
+    return status;
+}
+
 static NLCheckStatus
 register_function_unit(NLSemanticContext *context,
                        const NLSyntaxTree *const *inputs, size_t count,
@@ -23344,6 +23504,9 @@ register_function_unit(NLSemanticContext *context,
             check.context->nominal_family->producer =
                 nominal_byte_prefix(check.context->nominal_family, f->body);
     }
+    if (!host(&check, cycle_summaries(check.context, declarations, total),
+              (NLSourceSpan){0}))
+        goto failure;
     /* Symbolic obligations are checked before any ordinary definition walks a
      * known call, independent of declaration/name order or favorable callers.
      */

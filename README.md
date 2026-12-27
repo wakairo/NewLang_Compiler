@@ -13,7 +13,7 @@ ordinary-function lexical blocks, with bounded zero/one-normal-arm match flow.
 [P9 review evidence](docs/P9_EXPLICIT_RETURN_SLICE_REPORT.md) records the scope and limits.
 P10 enforces Draft 17.12's exact `unit` ordinary lexical name reservation while preserving builtin values and member labels.
 P12 enforces Draft 17.14 ordinary-name reservation for `fn`, `let`, `return`, and `match`, with diagnostics distinct from core `unit` and member labels preserved.
-P11 adds Draft 17.13's bounded top-level non-generic `fn` declarations, whole-unit signature visibility and acyclic body calls. Recursive body analysis remains an explicit precision limit.
+P11 adds Draft 17.13's bounded top-level non-generic `fn` declarations, whole-unit signature visibility and acyclic body calls. Calls that can enter an active function again are checked by their signatures (section 34.8).
 
 P13 adds Draft 17.15's minimal core `bool` and exact `if (expression) { ... } else { ... }`, finite normal/return joins and if/else ordinary-name reservation. Distinct non-Copy conditional identities remain structured precision rejections. [P13 report](docs/P13_IF_SOURCE_SEMANTIC_SLICE_REPORT.md) records the review scope.
 
@@ -95,6 +95,28 @@ correct program at `-O2`, `-O3` or `-Os`. On Ubuntu 24.04 the default `gcc` is
 13.3; install `gcc-14` and use that name. Some tests call `gcc` directly, so put
 a directory where `gcc` links to `gcc-14` first in `PATH` before running the full
 suite.
+
+**Recursive functions have a stack limit.** Functions that can call each other
+again stop the program with `NewLang: recursion limit reached` once their calls
+use 1 MiB of stack. Set another size in bytes when you compile the generated C:
+`-DNEWLANG_RECURSION_STACK=4194304`. Pank does not prove that a recursion ends,
+just as it does not for a loop. The generated C decides the limit without the
+operating system, so these points are yours to check:
+
+- The real stack must be larger than the limit. It also holds one more call of
+  such a function, and the calls that lead to no such function. Leave
+  room too for the ordinary functions before a cycle or between two cycles: they
+  do not look at the limit themselves, so a large array in one of them can
+  overflow before the next cycle begins. Lower the limit for threads with a
+  small stack.
+- Each thread and each call from C starts to count again. A cycle that leads
+  through a C function and back into an `export(c)` function is not counted as
+  one.
+- The number of calls that fit depends on the compiler and its options. A build
+  without optimization or with sanitizers stops earlier. If the compiler makes a
+  loop of the calls, they need no stack and do not stop.
+- The C stops with an error, instead of running unchecked, where GCC or Clang is
+  missing or the processor is not one whose stack is known to grow down.
 
 | Role / environment | Verified or reported scope | Evidence and limits |
 | --- | --- | --- |
@@ -639,7 +661,7 @@ Existing field/sum semantics and Checked-C evidence are preserved. See the
 - `src/function_body.c`: owned registered-body plans and function-exit dependency checking.
   Host registration supplies named exact signatures and existing lexical-block bodies;
   body-backed direct calls preserve actual alias/dependency relations and tail package identity.
-  Source declaration units reuse those plans. Ordinary ref results, core-authority signatures and recursive body analysis remain limited.
+  Source declaration units reuse those plans. Ordinary ref results, core-authority signatures and recursion through owners or pointers remain limited.
 - `include/newlang/raw_storage.h`, `src/raw_storage.c`: programmatic successful
   allocation/claim transitions, scalar byte observations and owned raw interval
   summaries. Compiler metadata only; no platform allocator or runtime bitmap.

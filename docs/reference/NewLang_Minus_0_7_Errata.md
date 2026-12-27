@@ -40,10 +40,11 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A14 | `assert` の中の計算、`len`、`!`、`{ }` | §8.4 | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118323510) |
 | A15 | 商で確かめた積の範囲 | §34.7 | [C](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118386818) |
 | A16 | 生きている二つの持ち主の一つを、`if` の腕の末尾で選んで返す形 | §18.1e（§34.2） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8119178097) |
+| A17 | 循環する関数の呼出しの解析の下限と、深さの上限 | §34.8（§§27.5、29） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8120690124) |
 
 A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。
 
-A10〜A16 は、版の適合の残りに数えない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
+A10〜A17 は、版の適合の残りに数えない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
 
 ### 追加の中の直し（本文に反映済み）
 

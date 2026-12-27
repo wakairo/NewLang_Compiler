@@ -162,6 +162,40 @@ PAIRS |= {
         GROW, text("let a = h(t); let k = size(t); let b = h(t); let l = size(t);"),
         text("let k = size(t); let a = h(t); " + when("usize(1) < k", SECOND_BYTE))),
 }
+# A call into a cycle tells what the signature does, and an ordinary call what its body does. Neither stands for the
+# other, not even where an ordinary function leads into the cycle or a cycle calls an ordinary function (#2557).
+AGAIN = """fn again(p: ref<write,usize>, v: usize, n: usize) -> usize {
+    if (n == usize(0)) { store(p, usize(3)); return usize(3); } else { unit }; again(p, v, n - usize(1))
+}
+fn h(p: ref<write,usize>, k: usize) -> usize { let r = again(p, usize(3), k); store(p, usize(3)); r }
+fn i(p: ref<write,usize>, k: usize) -> usize { let r = again(p, usize(3), k); usize(3) }
+"""
+IN_CYCLE = TWO_REFS + """
+fn go(a: ref<write,usize>, b: ref<write,usize>, g: span<read,u8>, n: usize) -> u8 {
+    if (n == usize(0)) { return u8(0); } else { unit }; if (usize(8) <= len(g)) { unit } else { return u8(0); }; %s
+    go(a, b, g, n - usize(1))
+}"""
+# Overlaps of these two parameters have no formal place, so no call of the cycle may lend parts of one object.
+PAIRS |= {
+    "result of a cycle through a call": (
+        AGAIN, "let x = usize(1); let r = " + lend("x", "p", "i(p, usize(0))") + ";" + AT_R,
+        "let x = usize(1); let r = " + lend("x", "p", "h(p, usize(0))") + ";" + AT_R),
+    "what a cycle leaves through a call": (
+        AGAIN, "let x = usize(1); let q = " + lend("x", "p", "h(p, usize(0))") + "; let r = x;" + AT_R.replace("q =", "y ="),
+        "let x = usize(1); let q = " + lend("x", "p", "i(p, usize(0))") + "; let r = x;" + AT_R),
+    "result of a cycle, and of an ordinary call": (
+        AGAIN, "let x = usize(1); let r = " + lend("x", "p", "i(p, m)") + ";" + AT_R,
+        "let x = usize(1); let r = " + lend("x", "p", "again(p, usize(3), m)") + ";" + AT_R),
+}
+# The definition of the cycle is checked again for parameters that name one place. This is what a call in it knew
+# when they named two.
+IN_CYCLES = {
+    "a call in a cycle": (IN_CYCLE % "h(a, b); h(a, b);",
+                          IN_CYCLE % "let r = h(a, b); let q = read(element(g, r));"),
+    "a call in a cycle, after a good one": (
+        IN_CYCLE % "let r = h(a, b); if (r < usize(8)) { let q = read(element(g, r)); unit } else { unit };",
+        IN_CYCLE % "h(a, b); let r = h(a, b); let q = read(element(g, r));"),
+}
 DEPTH, WIDTH = 9, 3
 DEEP = "fn f0(x: u32) -> u32 { if (x < u32(1000)) { x + u32(1) } else { x } }\n" + "".join(
     f"fn f{i}(x: u32) -> u32 {{ " + " ".join(
@@ -199,6 +233,11 @@ def main():
                 code, stderr = check(declarations, *order)
                 if code != 3 or "LIMIT]" in stderr:
                     failures.append(f"{label}: the wrong use of {len(order)}: {code} {stderr[:300]}")
+        for label, (right, wrong) in IN_CYCLES.items():
+            for text, expected in ((right, 0), (wrong, 3)):
+                code, stderr = check(text)
+                if code != expected or "LIMIT]" in stderr:
+                    failures.append(f"{label}: {code} {stderr[:300]}")
         source.write_text(DEEP)
         output, program = Path(name) / "deep.c", Path(name) / "deep"
         for command in ((newlangc, "--emit-c17-to", output, source),
@@ -211,5 +250,5 @@ def main():
 
 
 found = main()
-print("\n".join(found) or f"{len(PAIRS)} pairs, and {WIDTH**DEPTH} calls deep")
+print("\n".join(found) or f"{len(PAIRS) + len(IN_CYCLES)} pairs, and {WIDTH**DEPTH} calls deep")
 sys.exit(bool(found))

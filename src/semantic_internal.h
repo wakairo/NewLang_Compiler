@@ -178,6 +178,11 @@ typedef struct {
     NLTypeId result;
     bool caller_effects, hidden_dependencies, owner_receiver;
     NLFunctionBody *body; /* owned retained plan, NULL for signature-only */
+    /* For a function that a chain of calls can enter again: what a call does
+     * as far as the signature tells, and the first function of its cycle. */
+    NLFunctionBody *summary;
+    size_t cycle;
+    bool enters_cycle; /* it is in a cycle, or its calls lead to one */
 } NLFunctionEntry;
 /* The conditions that nothing gets past, where an operation behind them was
  * accepted for that reason alone. */
@@ -443,6 +448,9 @@ static inline const char *nl_foreign_type_name(const NLTypeEntry *type)
 
 NLCheckStatus nl_body_create(const NLSyntaxTree *, const NLFunctionParameter *,
                              size_t, NLFunctionBody **);
+/* A body with one operation that does what the signature tells. */
+NLCheckStatus nl_body_create_summary(const NLFunctionParameter *, size_t,
+                                     NLFunctionBody **);
 /* The body of a function that C defines under `name`: one call with its
  * parameters. */
 NLCheckStatus nl_body_create_foreign(const char *name,
@@ -469,6 +477,8 @@ NLCheckStatus nl_sem_function_exit(const NLSemanticContext *,
                                    size_t scope_floor, size_t place_floor);
 
 /* Concrete candidate state helpers; no general allocator/transaction DSL. */
+NLCheckStatus nl_sem_extend_types(NLSemanticContext *,
+                                  const NLSemanticContext *);
 NLCheckStatus nl_sem_clone(const NLSemanticContext *, NLSemanticContext **);
 void nl_sem_commit(NLSemanticContext *, NLSemanticContext *);
 /* Do two worlds that one expression left behind from the same entry, each with
