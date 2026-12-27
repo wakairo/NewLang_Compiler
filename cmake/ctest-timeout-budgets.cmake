@@ -18,7 +18,6 @@ function(_newlang_apply_ctest_timeout_budgets)
     set_tests_properties(
         p2011_composed_post_loan_readonly_result_use.integration
         p2014_selected_readonly_consumer.integration
-        p990_new_native.integration
         PROPERTIES TIMEOUT 240)
     set_tests_properties(
         p1738_guarded_scoped_helper_native.integration
@@ -32,8 +31,6 @@ function(_newlang_apply_ctest_timeout_budgets)
         p1829_saved_route_rollback.unit
         PROPERTIES TIMEOUT 300)
     set_tests_properties(
-        p1291_named_oom.integration
-        p1299_named_oom.integration
         p1778_independent_writer_rollback.unit
         p1822_saved_midpoint_rollback.unit
         PROPERTIES TIMEOUT 360)
