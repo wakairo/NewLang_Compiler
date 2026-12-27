@@ -1771,6 +1771,10 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                                    &package) ||
                 package.scalar_known || package.scalar_value)
                 return false;
+        } else if (body->without_numbers && ref.kind != NL_TYPE_REF) {
+            /* The body holds for every value of the type. */
+            if (actual->type != formal->view.type)
+                return false;
         } else if (formal->view.value != actual->results[0].value) {
             NLSemanticPlaceView root;
             if ((!nl_ordinary_copy_product_type(c, actual->type) &&
