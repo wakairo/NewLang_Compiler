@@ -13445,6 +13445,27 @@ static bool close_returned_frame(Check *check, NLSourceSpan span)
     return end_bindings(check, check->function_binding_floor, span);
 }
 
+/* A domain that every Return has ended, or left before it began, has ended for
+ * the caller. Only this frame, which no path reaches, still has it live. */
+static void end_returned_domains(Check *check)
+{
+    NLSemanticContext *const c = check->context;
+    const NLControlExits *const exits = check->artifact->exits;
+    for (size_t j = 0; j < c->domain_count; ++j) {
+        bool ended = nl_control_exits_count(exits) != 0;
+        for (size_t k = 0; ended && k < nl_control_exits_count(exits); ++k) {
+            const NLSemanticContext *const b = nl_control_state_context(
+                (NLControlState *)nl_control_exit_view(exits, k)->state);
+            ended = b && (j >= b->domain_count || !b->domains[j].live);
+        }
+        for (size_t i = 0; ended && i < c->place_count; ++i)
+            ended =
+                !c->places[i].live || c->places[i].governing_domain != j + 1;
+        if (ended)
+            c->domains[j].live = false;
+    }
+}
+
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span)
 {
@@ -13454,6 +13475,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     if (!product && !flat_copy(c, declared) &&
         !nl_ordinary_copy_sum_type(c, declared) && !pointer)
         goto precision;
+    end_returned_domains(check);
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
          ++k) {
         const NLControlExitView *e =
@@ -13489,13 +13511,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
         for (size_t j = 0; j < check->function_scope_floor; ++j)
             if (!same_scope(c->scopes[j], b->scopes[j]))
                 goto precision;
-        if (c->domain_count > b->domain_count)
-            goto precision;
-        for (size_t j = 0; j < c->domain_count; ++j)
-            if (c->domains[j].live != b->domains[j].live)
-                goto precision;
-        for (size_t j = c->domain_count; j < b->domain_count; ++j)
-            if (b->domains[j].live)
+        for (size_t j = 0; j < c->domain_count || j < b->domain_count; ++j)
+            if ((j < c->domain_count && c->domains[j].live) !=
+                (j < b->domain_count && b->domains[j].live))
                 goto precision;
         for (size_t j = 0; j < c->region_count || j < b->region_count; ++j)
             if ((j < c->region_count && c->regions[j].view.live) !=

@@ -106,7 +106,49 @@ GOOD["write in an inner loop"] = number(
 GOOD["proof in an inner loop"] = number(
     "loop (i = usize(0)) { let k = loop (j = i) { if (j < usize(100)) { break j + usize(1); } else { break j; } }; "
     "if (i < n) { if (i < usize(9)) { continue(k); } else { break i; } } else { break i; } }", (0, 5))
+
+
+def leave(result, value, body, begin="let d = lifetime_domain(); ", test=""):
+    """No Break: every way out is a Return that has ended what is alive before the loop."""
+    return ("struct Pair { x: u8, y: u32 }\nstruct Life { life: LifetimeDomain, n: u8 }\n"
+            f"fn work(n: usize) -> {result} {{ {begin}{body.replace('@', f'return {value};')} }}\n"
+            f"fn main() -> unit {{ let a = work(usize(0)); let b = work(usize(5)); {test} unit }}\n", "")
+
+
+FINISH = "loop (i = usize(0)) { " + NEXT % "finalize_domain(d); @" + " }"
+GOOD.update({f"no Break, {name}": leave(*rest) for name, rest in {
+    "u8": ("u8", "u8(1)", FINISH, "let d = lifetime_domain(); ", "assert(a == b);"),
+    "unit": ("unit", "unit", FINISH),
+    "struct": ("Pair", "Pair { x: u8(1), y: u32(2) }", FINISH, "let d = lifetime_domain(); ",
+               "let c = b@y; assert(c == u32(2));"),
+    "Option": ("Option<u8>", "Option<u8>::Some(u8(1))", FINISH),
+    "no parameter": ("u8", "u8(1)", "loop () { finalize_domain(d); @ }"),
+    "two domains": ("u8", "u8(1)", FINISH.replace("finalize_domain(d)", "finalize_domain(e); finalize_domain(d)"),
+                    "let d = lifetime_domain(); let e = lifetime_domain(); "),
+    "a domain in a struct": ("u8", "k", FINISH.replace("finalize_domain(d)",
+                             "let Life { life: d, n: k } = t; finalize_domain(d)"),
+                             "let t = Life { life: lifetime_domain(), n: u8(7) }; ", "assert(a == u8(7)); assert(a == b);"),
+    "two Returns": ("usize", "i", "loop (i = usize(0)) { if (i == usize(2)) { finalize_domain(d); return usize(50); } "
+                    "else { unit }; " + NEXT % "finalize_domain(d); @" + " }", "let d = lifetime_domain(); ",
+                    "assert(a == usize(0)); assert(b == usize(50));"),
+    "a Return before the domain": ("u8", "u8(1)", FINISH,
+                                   "if (n == usize(0)) { return u8(9); } else { unit }; let d = lifetime_domain(); ",
+                                   "assert(a == u8(9)); assert(b == u8(1));"),
+}.items()})
+GOOD["no Break, an allocation"] = (
+    "fn work(n: usize) -> u8 { let life = lifetime_domain(); match try_allocate_one<u8>() { "
+    "None => { finalize_domain(life); return u8(2); }, Some(grant) => { " + OPEN
+    + "let slot = into_slot<u8>(r); let cell = loan_read(life) { |s| initialize(slot, u8(2), s) }; "
+    + "loop (i = usize(0)) { " + NEXT % ("let v = loan_read(life) { |s| let q = ref_from_ptr(read, cell, s); read(q) }; "
+                                         + close("life", "a") + "return v;") + " } } } }\n"
+    "fn main() -> unit { let a = work(usize(0)); let b = work(usize(3)); assert(a == u8(2)); assert(a == b); }\n", ONCE)
 BAD = {
+    "a Return that forgets": (leave("u8", "u8(1)", "loop (i = usize(0)) { if (i == usize(2)) { return u8(2); } else { unit }; "
+                                    + NEXT % "finalize_domain(d); @" + " }")[0], "P5-SCOPE-OBLIGATION"),
+    "a Return that ends twice": (leave("u8", "u8(1)", FINISH.replace("finalize_domain(d)", "finalize_domain(d); finalize_domain(d)"))[0],
+                                 "P3-USE-AFTER-CONSUME"),
+    "ended before the next iteration": (leave("u8", "u8(1)", "loop (i = usize(0)) { finalize_domain(d); " + NEXT % "@" + " }")[0],
+                                        "P14-CONTINUE-AVAILABILITY"),
     "forgotten": (work(OPEN, SHAPES["one break"].replace("@", "a"), ""), "P5-SCOPE-OBLIGATION"),
     "ended twice": (work(OPEN, SHAPES["one break"].replace("@", "a"), "deallocate(m, r); deallocate(a, r);"),
                     "P3-USE-AFTER-CONSUME"),
