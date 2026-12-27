@@ -114,11 +114,12 @@ index(2, f"{REST} let w = if (c) {{ v }} else {{ v / usize(2) }};", "w", "SPAN-E
 
 # Track F found these two. Nothing enters the arm around the subtraction, because v is 0 and x is at most 1. A
 # search that finds a contradiction only in the facts that are known would accept it. With the comparison the
-# other way the arm is entered and right.
+# other way the arm is entered and right. The value comes back through two Returns, so that only the search bounds it.
 def joined(more, condition, result):
-    return (f"fn f(m: usize, k: usize, c: bool, d: bool, b: u8) -> usize {{ let v = if (c) {{ usize(0) }} else {{ "
+    return ("fn same(z: usize) -> usize { if (z < usize(3)) { return z; } else { unit }; z }\n"
+            f"fn f(m: usize, k: usize, c: bool, d: bool, b: u8) -> usize {{ let v = if (c) {{ usize(0) }} else {{ "
             f"let q = m / usize(2); if (m <= usize(1)) {{ q }} else {{ return usize(0); }} }}; {more} let q0 = usize(b); "
-            f"let w = loan_read(q0) {{ |z| read(z) }}; if ({condition}) {{ if (k <= w) {{ {result} }} else {{ "
+            f"let w = same(q0); if ({condition}) {{ if (k <= w) {{ {result} }} else {{ "
             "usize(0) } } else { usize(0) } }\nfn main() -> unit { unit }\n")
 
 
