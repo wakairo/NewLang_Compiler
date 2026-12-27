@@ -2074,8 +2074,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                   ? copy_call_matched_element(plan, frame, match, &value, depth)
                   : copy_call_reference(plan, frame, input, &value) &&
                         (copy_call_root_loan(frame, &value.reference) ||
-                         copy_call_borrowed_payload(frame,
-                                                    value.reference))) ||
+                         copy_call_borrowed_payload(frame, value.reference))) ||
             match->tail ||
             (match->terminates && (match->type || match->result_count)))
             return false;

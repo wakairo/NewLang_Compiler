@@ -3329,13 +3329,13 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
 static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
-    return entry && !entry->loan_in_loop && !entry->recursive_grant &&
+    return entry && !entry->recursive_grant &&
            nl_control_ordinary_loop_header(loop->header);
 }
 
 static bool ordinary_loop_entry(const LoopControl *loop)
 {
-    return loop && loop->count && ordinary_loop_control(loop);
+    return loop && ordinary_loop_control(loop);
 }
 
 /* addr(p) observes the address that p holds (section 10). It reads nothing
@@ -13309,11 +13309,6 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         return 0;
     }
     /* Say this before an argument can fail for want of a loop header. */
-    if (continuing && (loop->parent || check->loan_in_loop)) {
-        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
-             "P14-LOOP-NESTED", "a loop inside a loop cannot continue yet");
-        return 0;
-    }
     if (continuing && loop->unrepeated) {
         const NLSemanticContext *c = nl_control_state_context(loop->entry);
         bool carried = true;
@@ -15165,7 +15160,7 @@ check_body:
     body.binding_floor = body.arm_floor = loop.bindings;
     body.has_arm_floor = true;
     if (retain_scalar_control)
-        body_artifact->scalar_loop_parameter = loop.bindings + 1;
+        body_artifact->scalar_loop_parameter = count ? loop.bindings + 1 : 0;
     const NLSemanticContext *settled =
         last ? nl_loop_header_iteration(last) : NULL;
     if (!enter_iteration(&body, &loop, names, slots, settled, previous, changes,
@@ -15300,7 +15295,8 @@ check_body:
             goto cleanup;
         }
     }
-    if ((loop.parent || check->loan_in_loop) && continues != 0) {
+    if (!ordinary_control && (loop.parent || check->loan_in_loop) &&
+        continues != 0) {
         loop_precision(check, syntax->span); /* no nested convergence claim */
         goto cleanup;
     }
@@ -17512,10 +17508,9 @@ static bool element_sum_ref(const NLSemanticContext *c, NLValueId id)
     const NLPlaceId place = nl_sem_ref_fact(ref, 0).place;
     return type.kind == NL_TYPE_REF && !type.is_exclusive &&
            nl_ordinary_copy_sum_type(c, type.target) && place &&
-           (ref.reference_count
-                ? one_of_elements(c, id)
-                : array_child_root(c, place) &&
-                      c->places[place - 1].type == type.target);
+           (ref.reference_count ? one_of_elements(c, id)
+                                : array_child_root(c, place) &&
+                                      c->places[place - 1].type == type.target);
 }
 
 /* Whether each element that the ref can name is as it was. */
