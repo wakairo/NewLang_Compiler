@@ -106,8 +106,11 @@ add_library(newlang_checked STATIC src/checked.c)
 target_link_libraries(newlang_checked PUBLIC newlang_syntax)
 add_library(newlang_semantic STATIC src/copy_body.c src/if_field.c src/array4.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/value_lists.c src/frozen_copy.c src/linear_facts.c src/semantic_check.c src/unchecked_ref_internal.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/allocated_join.c src/captured_closure.c src/node_join.c src/node_links.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/control.c)
 target_link_libraries(newlang_semantic PUBLIC newlang_checked newlang_diagnostic newlang_parser)
+add_library(newlang_diagnose STATIC src/diagnose.c src/diagnose_syntax.c src/diagnose_proof.c)
+target_link_libraries(newlang_diagnose PUBLIC newlang_semantic newlang_parser)
 add_library(newlang_checked_c_node STATIC src/c17_division_usize.c)
-target_link_libraries(newlang_checked_c_node PUBLIC newlang_semantic)
+# With this, a program that has main.c needs no other library.
+target_link_libraries(newlang_checked_c_node PUBLIC newlang_diagnose newlang_semantic)
 # The compiler names itself in what it generates by the hash of its sources.
 file(GLOB NEWLANG_IDENTITY_SOURCES CONFIGURE_DEPENDS
     src/*.c src/*.h include/newlang/*.h)
@@ -119,13 +122,11 @@ add_custom_command(OUTPUT "${NEWLANG_IDENTITY_HEADER}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/source_identity.cmake"
     DEPENDS ${NEWLANG_IDENTITY_SOURCES} cmake/source_identity.cmake
     VERBATIM)
-add_library(newlang_diagnose STATIC src/diagnose.c src/diagnose_syntax.c src/diagnose_proof.c)
-target_link_libraries(newlang_diagnose PUBLIC newlang_semantic newlang_parser)
 add_executable(newlangc src/main.c "${NEWLANG_IDENTITY_HEADER}")
 target_include_directories(newlangc PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/identity")
 target_compile_definitions(newlangc PRIVATE NEWLANG_HAVE_SOURCE_IDENTITY)
-target_link_libraries(newlangc PRIVATE newlang_diagnose newlang_checked_c_node newlang_semantic newlang_diagnostic)
+target_link_libraries(newlangc PRIVATE newlang_checked_c_node newlang_semantic newlang_diagnostic)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -491,7 +492,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     target_compile_definitions(newlang_parser_p534 PRIVATE NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE=1)
     target_link_libraries(newlang_parser_p534 PUBLIC newlang_syntax newlang_lexer newlang_diagnostic)
     add_executable(newlangc_p534 src/main.c)
-    target_link_libraries(newlangc_p534 PRIVATE newlang_diagnose newlang_parser_p534 newlang_checked_c_node newlang_semantic newlang_diagnostic)
+    target_link_libraries(newlangc_p534 PRIVATE newlang_parser_p534 newlang_checked_c_node newlang_semantic newlang_diagnostic)
     add_executable(p572_public_probe tests/p572/public_probe.c)
     target_link_libraries(p572_public_probe PRIVATE newlang_semantic)
     add_test(NAME p572_three_node_owned.unit COMMAND p572_public_probe "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")

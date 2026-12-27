@@ -78,8 +78,8 @@ static const char help[] =
 static FILE *diagnostics;
 
 /* Where a refusal with a place is kept for the search for more of them. */
-static NLRefusal *refused;
-static const NLSource *refused_source;
+static NLRefusal *kept_refusal;
+static const NLSource *kept_source;
 static size_t findings = 1; /* of one function; zero shows all of them */
 
 static int report_error(const char *code, const char *message,
@@ -6411,9 +6411,9 @@ static bool v0_emit_c(FILE *stream, const V0Program *program)
 static int render_parse_failure(const NLSource *source,
                                 const NLParseDiagnostic *diagnostic)
 {
-    if (refused && source == refused_source &&
+    if (kept_refusal && source == kept_source &&
         diagnostic->diagnostic.code != NULL)
-        *refused = (NLRefusal){
+        *kept_refusal = (NLRefusal){
             .diagnostic = {diagnostic->diagnostic, diagnostic->span}};
     if (diagnostic->diagnostic.code != NULL &&
         nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
@@ -6427,9 +6427,9 @@ static int render_check_failure(const NLSource *source,
                                 const NLCheckDiagnostic *diagnostic,
                                 const NLDiagnosticPath *path)
 {
-    if (refused && source == refused_source &&
+    if (kept_refusal && source == kept_source &&
         diagnostic->diagnostic.code != NULL)
-        *refused = (NLRefusal){
+        *kept_refusal = (NLRefusal){
             .diagnostic = *diagnostic, .path = *path, .parsed = true};
     if (diagnostic->diagnostic.code != NULL &&
         nl_check_diagnostic_render_with_path(diagnostics ? diagnostics : stderr,
@@ -7285,15 +7285,15 @@ static int compile_unit(const char *path, const NLSource *source,
         CHECK_REFUSED = 3,
         GENERATION_REFUSED = 4
     };
-    refused_source = source;
+    kept_source = source;
     for (size_t i = 0; i < 2; ++i) {
         diagnostics = stages[i].stream;
-        refused = &refusals[i];
+        kept_refusal = &refusals[i];
         results[i] =
             compile_v0_reading(path, check_only, export_name, output, library,
                                assume_contracts, &readings[i]);
         diagnostics = NULL;
-        refused = NULL;
+        kept_refusal = NULL;
         const NLCheckStatus status = readings[i].status;
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||
