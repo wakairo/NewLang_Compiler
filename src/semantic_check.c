@@ -11544,12 +11544,19 @@ static bool end_common_originals(Check *check,
     return true;
 }
 
+/* A result that is joined member by member. */
+static bool member_package_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_product_type(c, type) ||
+           nl_heap_array_type(c, type) || nl_fixed_array_type(c, type);
+}
+
 /* Joins of an IF, of a loop and of a function take results of these types
  * together with what each edge wrote in the places around it. */
 static bool joined_return_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_member_type(c, type) ||
-           nl_ordinary_copy_sum_type(c, type);
+           nl_ordinary_copy_sum_type(c, type) || nl_fixed_array_type(c, type);
 }
 
 /* Compare each normal edge with this world and collect the outer Copy places
@@ -12222,7 +12229,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         nl_control_exits_only_return(evidence[1]->exits,
                                      check->function_target);
     const bool product_exit =
-        nl_ordinary_copy_product_type(c, check->function_result) ||
+        member_package_type(c, check->function_result) ||
         (check->function_result &&
          c->types[check->function_result - 1].view.owns_heap);
     const bool caller_copy_change =
@@ -12344,7 +12351,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         results[1 - pick] = results[pick];
     }
     const bool product = !returning && counts[0] == 1 &&
-                         nl_ordinary_copy_product_type(c, types[0]);
+                         (nl_ordinary_copy_product_type(c, types[0]) ||
+                          nl_fixed_array_type(c, types[0]));
     const bool link = !returning && counts[0] == 1 && !check->loop &&
                       nl_link_type(c, types[0]);
     bool returning_field_update =
@@ -12659,13 +12667,6 @@ static bool joins_exit_pointer(const Check *check, NLTypeId type)
 {
     return ordinary_root_pointer(check->context, type) &&
            !nl_control_exits_count(check->artifact->loop_returns);
-}
-
-/* A result that is joined member by member. */
-static bool member_package_type(const NLSemanticContext *c, NLTypeId type)
-{
-    return nl_ordinary_copy_product_type(c, type) ||
-           nl_heap_array_type(c, type);
 }
 
 static bool check_function_return_effect(const Check *check,
@@ -15312,10 +15313,9 @@ check_body:
             goto cleanup;
         }
         const bool ref = join_ref_type(c, type);
-        package =
-            ordinary_loop_control(&loop) &&
-            (nl_ordinary_copy_product_type(c, type) ||
-             nl_heap_array_type(c, type) || nl_ordinary_copy_sum_type(c, type));
+        package = ordinary_loop_control(&loop) &&
+                  (member_package_type(c, type) ||
+                   nl_ordinary_copy_sum_type(c, type));
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
                 nl_control_exit_view(body.artifact->exits, i);
@@ -15804,7 +15804,7 @@ static bool normal_match_value(const NLSemanticContext *c,
     const NLTypeId type = result->type;
     if (type == nl_semantic_unit_type(c))
         return true;
-    if (nl_ordinary_copy_product_type(c, type) || nl_heap_array_type(c, type))
+    if (member_package_type(c, type))
         return result->result_count == 1 &&
                nl_ordinary_copy_package(c, type, result->results[0].value, 0,
                                         0);

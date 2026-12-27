@@ -282,7 +282,8 @@ bool nl_ordinary_copy_package(const NLSemanticContext *c, NLTypeId type,
 bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
                                     NLValueId id)
 {
-    return nl_ordinary_copy_product_type(c, type) &&
+    return (nl_ordinary_copy_product_type(c, type) ||
+            nl_fixed_array_type(c, type)) &&
            nl_ordinary_copy_package(c, type, id, 0, 0);
 }
 
