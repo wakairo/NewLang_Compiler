@@ -64,7 +64,8 @@ class Program:
         if kind < .78:
             return "let", f"j{next(self.names)}", pick.choice(names)
         if kind < .93 and depth < 3:
-            test = pick.choice(["c"] + [(name, pick.choice([1, 2, 3, 4, "len_s", "len_d"])) for name in names] * 2)
+            below = [(name, "<", pick.choice([1, 2, 3, 4, "len_s", "len_d"])) for name in names]
+            test = pick.choice(["c", *below, *below, *((name, "==", pick.choice(names)) for name in names)])
             return "if", test, self.block(names, depth + 1, looped), self.block(names, depth + 1, looped)
         if kind < .93:
             return "read", place, self.offset(names, size)
@@ -127,7 +128,7 @@ export(c) fn work(k: usize, m: usize, c: bool) -> u32 {{
             elif op == "assert":
                 out += [f"let l{n} = {at(x[1])};", f"assert({x[0]} < l{n});"]
             elif op == "if":
-                test = "c" if x[0] == "c" else f"{x[0][0]} < {at(x[0][1])}"
+                test = "c" if x[0] == "c" else f"{x[0][0]} {x[0][1]} {at(x[0][2])}"
                 out.append(f"if ({test}) {{\n{self.lines(x[1], pad + '    ')}{pad}    unit\n{pad}}} else {{\n"
                            f"{self.lines(x[2], pad + '    ')}{pad}    unit\n{pad}}};")
             else:
@@ -169,7 +170,12 @@ export(c) fn work(k: usize, m: usize, c: bool) -> u32 {{
                     if now[x[0]] >= at(x[1]):
                         raise Stopped
                 elif op == "if":
-                    run(x[1] if (c if x[0] == "c" else now[x[0][0]] < at(x[0][1])) else x[2])
+                    if x[0] == "c":
+                        chosen = c
+                    else:
+                        name, relation, bound = x[0]
+                        chosen = now[name] < at(bound) if relation == "<" else now[name] == at(bound)
+                    run(x[1] if chosen else x[2])
                 else:
                     for now[x[0]] in range(at(x[1])):
                         run(x[2])

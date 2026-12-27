@@ -80,6 +80,24 @@ SOME = """fn some(c: bool) -> Option<u8> {
 }
 """
 
+# In this call no path reaches the copy, and the first byte that `a` leaves to
+# `b` there is past every range that fits.
+NO_PATH = """struct Three { x: u8, y: u8, z: u8 }
+fn work(a: usize, b: usize) -> u8 {
+    match try_allocate_one<Three>() {
+        None => { u8(0) },
+        Some(grant) => {
+            let OneBacking { allocation, raw } = grant;
+            if (a < usize(3)) { unit } else { deallocate(allocation, raw); return u8(9); };
+            loan_read(raw) { |s| if (a == b) { copy_raw_bytes(s, b, s, b, usize(1)); unit } else { unit } };
+            deallocate(allocation, raw);
+            u8(1)
+        },
+    }
+}
+fn main() -> unit { let got = work(usize(3), usize(0)); unit }
+"""
+
 TYPED = """let slot = into_slot<Counter>(raw);
             let life = lifetime_domain();
             let made = loan_read(life) { |alive| initialize(slot, Counter { amount: u32(9) }, alive) };
@@ -130,6 +148,7 @@ RIGHT = {
                                             + choose(lent(put("k", 7)) + END, END), ""),
     "written-released-and-returned": program("assert(k < usize(4)); if (c) { " + lent(put("k", 7)) + END
                                              + " return unit; } else { " + END + " return unit; };", ""),
+    "copy-on-no-path": NO_PATH,
     "loop-read": program(lent(each([1, 2, 3, 4]) + ADD + "assert(total == u32(10));")),
     "loop-write": program(lent(loop(put("i", 3) + same("i", 3)))),
     "loop-overwrite": program(lent(each([1, 2, 3, 4]) + loop(put("i", 3)) + ADD + "assert(total == u32(12));")),
