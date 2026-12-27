@@ -178,8 +178,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(bool, fn, caller_effects, true);
     MUTATE(bool, fn, hidden_dependencies, true);
     MUTATE(bool, fn, owner_receiver, true);
-    MUTATE(bool, fn, owner_producer, true);
-    MUTATE(bool, fn, custody_recipient, true);
     MUTATE(size_t, fn, count, 1);
     MUTATE(NLSyntaxTree *, fn->body, syntax, b.tree);
     MUTATE(NLSource *, fn->body, source, b.spelling);
@@ -221,7 +219,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(size_t, nominal, allocated_target, nominal->allocated_target + 1);
     MUTATE(size_t, nominal, one_backing_target,
            nominal->one_backing_target + 1);
-    MUTATE(size_t, nominal, live_tail_target, nominal->live_tail_target + 1);
     MUTATE(size_t, nominal, option_target, nominal->option_target + 1);
     MUTATE(NLFunctionEntry *, a.context, functions, NULL);
     MUTATE(size_t, a.context, function_count, 0);

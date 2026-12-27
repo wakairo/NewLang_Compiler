@@ -324,10 +324,7 @@ static bool frame_state(const NLIfFieldProof *p, const NLSemanticContext *after,
     for (size_t i = 0; i < e->region_count; ++i)
         if (memcmp(&e->regions[i].view, &after->regions[i].view,
                    sizeof(e->regions[i].view)) ||
-            e->regions[i].count != after->regions[i].count ||
-            (e->regions[i].count &&
-             memcmp(e->regions[i].intervals, after->regions[i].intervals,
-                    e->regions[i].count * sizeof(*e->regions[i].intervals))))
+            !nl_raw_same_bytes(&e->regions[i], &after->regions[i]))
             return false;
     return true;
 }

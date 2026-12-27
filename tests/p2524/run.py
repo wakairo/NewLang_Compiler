@@ -200,7 +200,8 @@ def values(compiler, host, sanitizer, work, cases):
 def exported(compiler, work):
     """An exported function changes nothing for main, which is still checked."""
     source, library = work / "unit.nl", work / "library"
-    plain = (HERE.parent / "p1013" / "production" / "mixed_distinct_direct.nl").read_text()
+    owner = "struct LiveTail { owned_ptr: ptr<LinkCell>, owned_allocation: Allocation, owned_domain: LifetimeDomain }\n"
+    plain = owner + (HERE.parent / "p1013" / "production" / "mixed_distinct_direct.nl").read_text()
     extra = "export(c) fn both(nonnull s: span<write,u8>, x: u8) -> u8 { x }\n"
     for text in (plain, extra + plain, extra * 2):
         text = text.replace("both", "other", 1) if text == extra * 2 else text

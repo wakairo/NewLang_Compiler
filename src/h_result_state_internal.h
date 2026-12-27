@@ -268,25 +268,17 @@ static bool result_world(HResultBytes *s, const NLSemanticContext *c)
     return true;
 }
 
-/* A whole-value result also uses the existing owned producer worlds and
- * the actual exit, where present. Compare owner pointers before reading
- * their storage, just as for an allocation arm or the main world. */
+/* A whole-value result also uses the actual exit, where present. */
 static bool result_transport_state(HResultBytes *s, const NLCheckedFragment *f,
                                    const NLSemanticContext *c)
 {
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
     const NLTypeId type =
         root ? (root->terminates ? root->returned.type : root->type) : 0;
-    if (!f->producer_entry && !f->producer_return &&
-        !nl_transport_target(c, type))
+    if (!nl_transport_target(c, type))
         return true;
-    if (!result_bytes(s, &f->producer_entry, sizeof(f->producer_entry)) ||
-        !result_bytes(s, &f->producer_return, sizeof(f->producer_return)) ||
-        !result_bytes(s, &f->function_target, sizeof(f->function_target)) ||
+    if (!result_bytes(s, &f->function_target, sizeof(f->function_target)) ||
         !result_bytes(s, &f->exits, sizeof(f->exits)))
-        return false;
-    if ((f->producer_entry && !result_world(s, f->producer_entry)) ||
-        (f->producer_return && !result_world(s, f->producer_return)))
         return false;
     const size_t count = nl_control_exits_count(f->exits);
     if (!result_bytes(s, &count, sizeof(count)))

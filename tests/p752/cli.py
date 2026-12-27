@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage1 source/check and current bounded Stage2B backend boundary.
+"""Stage1 source/check and the C17 of the same sources.
 Historical Stage1 inputs/oracles/results remain immutable.
 """
 from pathlib import Path
@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-compiler, probe, owner_probe = sys.argv[1:]
+compiler, probe = sys.argv[1:]
 r = Path(__file__).resolve().parent
 expected = {
     'negative_duplicate_field': 'AVS-DECL-REGISTRATION',
@@ -25,6 +25,9 @@ expected = {
     'negative_wrong_field_type': 'P5-FIELD-TYPE',
     'negative_foreign_nominal': 'P5-DESTRUCTURE-TYPE',
     'negative_no_main': 'P3-UNKNOWN-CALLEE',
+    # `LiveTail` is not a type of the language (#2476).
+    'calibration_batch': 'P3-UNKNOWN-TYPE',
+    'archive_window': 'P3-UNKNOWN-TYPE',
 }
 # Valid programs that only the shape of their declarations refused (#2429).
 admitted = {'negative_reversed_h', 'negative_three_link', 'negative_two_h', 'negative_two_t', 'negative_wrong_self'}
@@ -50,40 +53,32 @@ with tempfile.TemporaryDirectory(prefix='p752-cli-') as d:
         negative=source.stem in expected
         assert negative or source.stem in admitted or not source.stem.startswith('negative_')
         # The sources, oracles and old Stage1 observations remain historical.
-        mixed_native=not negative and source.name!='archive_window.nl'
         checked=run([compiler,'--check',source]); emitted=run([compiler,source])
         # A unit without main is a valid library for --check, as every other unit is.
         assert checked.returncode==(3 if negative and source.stem!='negative_no_main' else 0),(source,checked.stderr)
-        assert emitted.returncode==(3 if negative else 0 if mixed_native else 4),emitted.stderr.decode()
-        assert not checked.stdout and (bool(emitted.stdout) if mixed_native else not emitted.stdout)
+        assert emitted.returncode==(3 if negative else 0),emitted.stderr.decode()
+        assert not checked.stdout and bool(emitted.stdout)!=negative
         if negative:
             code=expected[source.stem]
             assert ('['+code+']').encode() in emitted.stderr,(source,emitted.stderr)
-        elif mixed_native:
-            assert not checked.stderr and not emitted.stderr
         else:
-            assert not checked.stderr and b'V1-BACKEND-UNSUPPORTED' in emitted.stderr
+            assert not checked.stderr and not emitted.stderr
         for destination in [target,fresh]:
             sentinel=b'previous correct C output\n'
             if destination==target:destination.write_bytes(sentinel)
             else:assert not destination.exists()
             named=run([compiler,'--emit-c17-to',destination,source])
             assert named.returncode==emitted.returncode and not named.stdout
-            if mixed_native:
+            if not negative:
                 assert destination.read_bytes()==emitted.stdout
                 if destination==fresh:destination.unlink()
             else:
                 assert destination.read_bytes()==sentinel if destination==target else not destination.exists()
             assert not list(d.glob(destination.name+'.*'))
         if not negative:
-            if source.parent.name=='history':
-                observed=run([owner_probe,source]);assert observed.returncode==0,observed.stderr.decode()
-                assert b'PUBLIC producer=1 recipient=1 legacy_closed=1' in observed.stdout
-                print(source.name,'historical owner-only receipts PASS; no joined proof')
-            else:
-                if source.stem in admitted:
-                    continue
-                observed=run([probe,'positive',source]);assert observed.returncode==0,observed.stderr.decode()
-                print(source.name,observed.stdout.decode().strip())
-        print(source.name,'CHECK',checked.returncode,'C17',emitted.returncode,'full C17 / named equality PASS' if mixed_native else 'zero C / named output preservation PASS')
+            if source.stem in admitted:
+                continue
+            observed=run([probe,'positive',source]);assert observed.returncode==0,observed.stderr.decode()
+            print(source.name,observed.stdout.decode().strip())
+        print(source.name,'CHECK',checked.returncode,'C17',emitted.returncode,'full C17 / named equality PASS' if not negative else 'zero C / named output preservation PASS')
 print('Historical Stage1 freeze unchanged; mixed declarations have C17; native in P774 and P2429 tests')

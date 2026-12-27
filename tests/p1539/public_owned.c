@@ -80,9 +80,8 @@ static int owner(const NLCheckedFragment *f, NLCheckedNodeId id)
          !n->result_count && nl_semantic_snapshot(entry, &s) &&
          s.backing_regions == 2 && s.domains == 2);
     NEED(nl_semantic_function_applicability(post, n->function, &d) &&
-         d.definition_checked && !d.live_return && !d.head_link_required &&
-         d.requirements == NL_OWNER_ALL_REQUIREMENTS && d.step_count == 5 &&
-         d.target == n->owner_call.definition.target);
+         d.definition_checked && d.requirements == NL_OWNER_ALL_REQUIREMENTS &&
+         d.step_count == 5 && d.target == n->owner_call.definition.target);
     for (size_t i = 0; i < 5; ++i)
         NEED(d.steps[i] == (NLTypedOwnerStep)i &&
              n->owner_call.definition.steps[i] == d.steps[i]);
@@ -216,8 +215,7 @@ static int helper(const NLCheckedFragment *f, NLCheckedNodeId id, Trace *t)
     NLSemanticBindingView input, formal, output;
     NEED(!t->helpers && t->reads == 1 && call && call->body_backed &&
          call->type == u8 && call->result_count == 1 &&
-         call->argument_count == 1 && !call->owner_call.entry_proved &&
-         !call->producer.entry_proved && arg &&
+         call->argument_count == 1 && !call->owner_call.entry_proved && arg &&
          arg->kind == NL_CHECKED_IDENTIFIER && arg->type == u8 &&
          arg->parameter_type == u8 && !arg->next_argument &&
          arg->value_use == NL_VALUE_COPIED && arg->result_count == 1 &&
@@ -507,8 +505,7 @@ static int run(const char *path, size_t sample, size_t initial, size_t sibling)
     for (size_t i = 1; i <= s.functions; ++i) {
         NLTypedOwnerDefinition d;
         if (nl_semantic_function_applicability(c, i, &d)) {
-            NEED(d.definition_checked && !d.live_return &&
-                 !d.head_link_required &&
+            NEED(d.definition_checked &&
                  d.requirements == NL_OWNER_ALL_REQUIREMENTS &&
                  d.step_count == 5);
             ++definitions;

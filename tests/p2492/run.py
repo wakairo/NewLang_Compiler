@@ -181,7 +181,8 @@ fn f(a: ref<read,Array<u8,8>>, c: ref<write,usize>) -> u8 {
               "let x = loan_read(t) { |r| loan_write(k) { |c| f(r, c) } };",
               "assert(x == u8(5));"), QUIET, (
         ("second-read", "element(array_span(a), i)", "element(array_span(a), read(c))", ELEMENT),
-        ("check-of-second-read", "if (i < usize(8))", "if (read(c) < usize(8))", ELEMENT))),
+        ("check-of-other-value", "if (i < usize(8))",
+         "store(c, i / usize(2)); if (read(c) < usize(8))", ELEMENT))),
     "nested-element-type": ("fn first(a: Array<Array<u8,16>,16>) -> u8 {\n"
                             "    let row = loan_read(a) { |r| read(element(array_span(r), usize(3))) };\n"
                             "    loan_read(row) { |r| read(element(array_span(r), usize(5))) }\n}\n"

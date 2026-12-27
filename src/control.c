@@ -740,9 +740,8 @@ static bool quantity_return_signature(const NLCheckedFragment *body,
         !fn->parameters || fn->parameters[0] != usize ||
         fn->parameters[1] != boolean || fn->result != usize ||
         fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
-        fn->owner_producer || fn->custody_recipient || !fn->body ||
-        body->body_owner != fn->body || body->source != fn->body->source ||
-        !body->context)
+        !fn->body || body->body_owner != fn->body ||
+        body->source != fn->body->source || !body->context)
         return false;
     *out = fn;
     return true;
@@ -1050,6 +1049,29 @@ bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
     return nl_ordinary_copy_loose_product(c, type, value) ||
            nl_ordinary_sum_package(c, type, value);
 }
+/* An owner is carried when every Continue hands on the value that its
+ * iteration received (section 27.5). Its responsibility then stays one, and
+ * the frame around the loop shows that nothing it owns has changed. */
+static bool carried_owner(const NLSemanticContext *c, NLTypeId type)
+{
+    const NLSemanticTypeKind kind = c->types[type - 1].view.kind;
+    return kind == NL_TYPE_ALLOCATION || kind == NL_TYPE_STORAGE ||
+           kind == NL_TYPE_SLOT || type == nl_semantic_domain_type(c) ||
+           nl_owner_product_type(c, type);
+}
+/* The two worlds agree on an owner down to its members. */
+static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
+                       NLValueId id, size_t depth)
+{
+    if (!id || id > a->value_count || id > b->value_count ||
+        depth >= NL_SEMANTIC_MAX_DEPTH ||
+        !nl_node_value_same(a->values[id - 1], b->values[id - 1]))
+        return false;
+    for (size_t i = 0; i < a->values[id - 1].field_count; ++i)
+        if (!same_owner(a, b, a->values[id - 1].fields[i], depth + 1))
+            return false;
+    return true;
+}
 static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
                            size_t count)
 {
@@ -1064,7 +1086,7 @@ static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
         if (v.carrier != NL_CARRIER_LOOSE)
             return NL_CHECK_SEMANTIC_ERROR;
         if (v.dependencies != NL_DEPENDENCY_FREE ||
-            (!flat(s->context, v.type) &&
+            (!flat(s->context, v.type) && !carried_owner(s->context, v.type) &&
              !nl_control_carried_package(s->context, v.type, ids[i])))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         if (!s->context->types[v.type - 1].view.is_copy)
@@ -1232,7 +1254,8 @@ static bool changed_loop_frame(const NLLoopHeader *h,
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(a, b, h->changes, updates))
+    if (!nl_copy_edge_changes(a, b, h->changes, updates) ||
+        !nl_raw_includes(start, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
         if (updates[i] && !h->changes[i])
@@ -1281,7 +1304,8 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (x.type != y.type)
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy) {
-            if (h->slots[i] != ids[i] || ids[i] > o->values)
+            if (h->slots[i] != ids[i] || ids[i] > o->values ||
+                !same_owner(a, b, ids[i], 0))
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         } else if (!h->wide && x.scalar_known && y.scalar_known &&
                    x.scalar_value != y.scalar_value) {
@@ -1298,14 +1322,14 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
             copy_slots_exact_memory &&
-            nl_copy_edge_changes(a, b, NULL, updates))
+            nl_copy_edge_changes(a, b, NULL, updates) && nl_raw_includes(a, b))
             status = NL_CHECK_OK;
         return status;
     }
+    NLValueId assumed = o->values;
     for (size_t i = 0; i < count; ++i)
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
-            !package_includes(h->iteration->context, o->values + i + 1, b,
-                              ids[i], 0))
+            !package_includes(h->iteration->context, ++assumed, b, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (!h->change_count) {
         status = loop_header_frame(h, state);
@@ -1486,9 +1510,11 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
     for (size_t i = 0; i < header->count; ++i) {
         const NLTypeId slot = entry->values[header->slots[i] - 1].type;
         const NLSemanticTypeView type = entry->types[slot - 1].view;
+        if (carried_owner(entry, slot))
+            continue;
         if (!type.is_copy ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
-             type.kind != NL_TYPE_BYTE &&
+             type.kind != NL_TYPE_BYTE && type.kind != NL_TYPE_ADDR &&
              !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }
@@ -1528,10 +1554,13 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         body->branch_value_prefix > owner->context->value_count)
         return false;
     NLCheckedNodeId arg = loop->first_argument, previous = 0;
+    NLValueId fresh = body->branch_value_prefix;
     for (size_t i = 0; i < header->count; ++i) {
         const NLCheckedNodeView *input = nl_checked_node_view(owner, arg);
         const NLValueId initial = header->slots[i];
         const NLTypeId type = entry->values[initial - 1].type;
+        /* An owner enters each iteration as itself. */
+        const bool owned = carried_owner(entry, type);
         NLSemanticBindingView binding;
         NLSemanticValueView value;
         if (!input || arg <= previous || arg >= id || input->type != type ||
@@ -1539,8 +1568,8 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
             input->results[0].value != initial ||
             !nl_semantic_binding_view(start, parameter + i, &binding) ||
             binding.type != type ||
-            binding.value != body->branch_value_prefix + i + 1 ||
-            (!nl_control_carried_package(entry, type, initial) &&
+            binding.value != (owned ? initial : ++fresh) ||
+            (!owned && !nl_control_carried_package(entry, type, initial) &&
              (!nl_guard_scalar_value(start, binding.value, type, &value) ||
               value.scalar_known)))
             return false;

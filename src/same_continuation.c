@@ -20,7 +20,7 @@ typedef struct {
 /* A member that is added to these views has to be compared below. The reading
  * of the unit (ordinary_only, specialized) is the same in all its worlds. */
 _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
-                                       sizeof(NLSemanticPlaceView) == 128 &&
+                                       sizeof(NLSemanticPlaceView) == 144 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
                                        sizeof(NLScalarBounds) == 24 &&
@@ -28,7 +28,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
                                        sizeof(NLSemanticScopeView) == 24 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
-                                       sizeof(NLRawRegionEntry) == 64 &&
+                                       sizeof(NLRawRegionEntry) == 200 &&
                                        sizeof(NLSemanticContext) == 216),
                "compare the new member of a semantic view");
 
@@ -285,7 +285,9 @@ static bool same_place(Pairing *p, NLPlaceId id)
     for (size_t i = 0; i < a->fixed_field_count; ++i)
         if (!same_id(places, a->fixed_fields[i], b->fixed_fields[i]))
             return false;
-    return same_fact(p, a->current_fact, b->current_fact) ||
+    return (same_fact(p, a->current_fact, b->current_fact) &&
+            same_fact(p, nl_sem_contents_fact(p->a, id),
+                      nl_sem_contents_fact(p->b, id))) ||
            (unobserved(p->a, id, false) && unobserved(p->b, id, false));
 }
 
@@ -298,8 +300,12 @@ static bool same_region(Pairing *p, const NLRawRegionEntry *a,
         a->view.ordinary_read != b->view.ordinary_read ||
         a->view.ordinary_write != b->view.ordinary_write ||
         a->view.address_known != b->view.address_known ||
-        a->view.address != b->view.address || a->count != b->count)
+        a->view.address != b->view.address || a->count != b->count ||
+        a->written_count != b->written_count)
         return false;
+    for (size_t i = 0; i < a->written_count; ++i)
+        if (!same_value(p, a->written[i], b->written[i]))
+            return false;
     for (size_t i = 0; i < a->count; ++i) {
         const NLRawInterval *const x = &a->intervals[i], *y = &b->intervals[i];
         if (x->start != y->start || x->length != y->length ||

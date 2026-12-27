@@ -1,6 +1,5 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
-#include "newlang/checked_c_node.h"
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -169,27 +168,6 @@ static bool evidence(const char *path)
     CHECK(nl_allocated_closed_prefix(joined, &not_published, &untouched) ==
           NL_CHECK_ANALYSIS_PRECISION_LIMIT);
     CHECK(not_published == NULL && untouched.captured_root == 777);
-    char *out = NULL;
-    size_t length = 777;
-    const bool has_link = count(arms[1], NL_CHECKED_FIELD_REF) != 0;
-    CHECK(nl_checked_c_node(n.entry, &out, &length) ==
-          (has_link ? NL_NODE_C_OK : NL_NODE_C_UNSUPPORTED));
-    CHECK(has_link ? (out != NULL && length == strlen(out))
-                   : (out == NULL && length == 777));
-    free(out);
-    out = NULL;
-    length = 777;
-    /* Malformed certificate must fail closed even when the complete link
-     * profile is supported, with staged output untouched. */
-    NLCheckedNodeView *malformed =
-        &((NLCheckedFragment *)first_some)->nodes[inner_id - 1];
-    const NLCheckedNodeView saved = *malformed;
-    malformed->normal_frame_unchanged = true;
-    malformed->captured_backing = 2;
-    malformed->captured_root = SIZE_MAX;
-    CHECK(nl_checked_c_node(n.entry, &out, &length) == NL_NODE_C_UNSUPPORTED &&
-          out == NULL && length == 777);
-    *malformed = saved;
     node_checked_destroy(&n);
     return true;
 }

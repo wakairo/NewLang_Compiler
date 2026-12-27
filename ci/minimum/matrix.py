@@ -43,6 +43,10 @@ def project(group, values):
     return {group + ":" + ",".join(c) for c in combinations(point, strength)}
 
 
+# These looked only at the C17 route for one compiler-known type, removed by #2476.
+RETIRED = {"p1217_source.unit", "p990_new_native.integration", "two_heap_source.integration"}
+
+
 def history(archive=None):
     with (HERE / "history.tsv").open() as stream:
         entries = list(csv.DictReader(stream, delimiter="\t"))
@@ -109,9 +113,9 @@ def plan():
 
     rectangle("capture-native", "p1387_native.integration",
               "compare checked capture identities, writes and releases with native observations")
-    rectangle("handoff", "custody_source.integration",
+    rectangle("handoff", "p2476_specialized_programs.integration",
               "both recipient decisions remain valid after renaming")
-    rectangle("custody", "custody_source.integration",
+    rectangle("custody", "p2533_owner_sums_places.integration",
               "reject duplicate use, invalid recovery and missing release")
     rectangle("payload", "p2327_copy_sum_transport.integration",
               "old tag and payload survive subsequent whole replacement")
@@ -132,9 +136,7 @@ def plan():
 
     for cfg, name, fault in (
         ("GCC", "p1088_provenance_test.unit", "foreign-state"),
-        ("GCC", "p1227_c283_source_native.integration", "different-tail"),
         ("ASan", "p1123_01-stutter-less_oom.unit", "CLI-memory"),
-        ("GCC", "p1272_named_oom.integration", "nested-cause"),
         ("GCC", "p1088_break_add_oom.unit", "clobber"),
         ("GCC", "p1699_guarded_product_native.integration", "empty-interval"),
         ("GCC", "p2316_pointer_storage_lifetime.integration", "expired-place"),
@@ -155,9 +157,10 @@ def plan():
         {"training:parameter-limit"})
 
     for e in history():
-        independent = e["test"].startswith("r")
-        add(e["test"], "historical R enrollment only" if independent else "historical failure",
-            {"head:" + e["head"]}, "archive" if independent else e["config"])
+        independent, retired = e["test"].startswith("r"), e["test"] in RETIRED
+        add(e["test"], "historical R enrollment only" if independent else
+            "historical failure, retired with its route" if retired else "historical failure",
+            {"head:" + e["head"]}, "archive" if independent or retired else e["config"])
 
     expected = set().union(*(project(group, point) for group, (_, _, *axes) in DOMAINS.items()
                              for point in product(*(a.split() for a in axes))))

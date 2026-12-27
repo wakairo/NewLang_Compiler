@@ -1,7 +1,11 @@
 """An if whose arms give the same owner (#2476). The result is that owner: each
 arm still has to leave the node, the locals and every other owner alone, and
 the owner is released once. An arm that makes a new owner is refused, and so is
-one that writes the node while its owner is the result."""
+one that writes the node while its owner is the result.
+
+An if may also pick one of two owners when each arm releases the other. The
+specification leaves that choice open (section 18.1e), so it is safe but not a
+form that a program can count on."""
 
 from pathlib import Path
 import subprocess
@@ -66,6 +70,18 @@ def finish(domain="life", allocation="allocation"):
             f" finalize_domain({domain}); deallocate({allocation}, f);")
 
 
+def two(one, other):
+    """An if on n < 2 between the owner l of a 7 and the owner k of an 8."""
+    return lease("""match try_allocate_one<Node>() { None => { end(l, u8(7)); unit }, Some(second) => {
+        let OneBacking { allocation: b, raw: t } = second;
+        let z = into_slot<Node>(t); let time = lifetime_domain();
+        let g = loan_read(time) { |x|
+            initialize(z, Node { next: Option<ptr<Node>>::None, payload: u8(8) }, x) };
+        let k = Lease { p: g, a: b, d: time };
+        let m = """ + same(one, other) + """;
+        let w = """ + same("u8(7)", "u8(8)") + """; end(m, w); unit } };""")
+
+
 SEVEN = "end(m, u8(7));"
 LINK = "let o = if (n < usize(2)) { Option<u8>::Some(u8(1)) } else { Option<u8>::None };"
 RUNS = {
@@ -88,6 +104,7 @@ RUNS = {
     "an arm wrote the node before": lease(
         f"let m = {same('l')}; let w = {same('u8(9)', 'u8(7)')}; end(m, w);",
         before=f"let old = {same(WRITE[:-1], 'u8(7)')}; "),
+    "one of two owners": two("end(k, u8(8)); l", "end(l, u8(7)); k"),
     "an owner without its domain": node(
         f"let l = Part {{ p: p, a: allocation }}; let m = {same('l')}; {READ} assert(got == u8(7));"
         f" let Part {{ p: q, a }} = m; {finish(allocation='a')}", PART),
@@ -118,6 +135,8 @@ STOPS = {
         f"let d = {same(f'let old = {WRITE} life', 'life')}; {finish('d')}", PART)),
     "two owners": ("P6-AVAILABILITY-JOIN", node(
         f"let other = lifetime_domain(); let d = {same('life', 'other')}; {finish('d')}")),
+    "one of two owners and nobody releases the other": ("P6-AVAILABILITY-JOIN", two("end(k, u8(8)); l", "k")),
+    "one of two owners after its release": ("P3-USE-AFTER-CONSUME", two("end(l, u8(7)); l", "end(l, u8(7)); k")),
     "a domain with a live node": ("P3-GOVERNED-ROOTS-LIVE", node(
         f"let d = {same('life')}; finalize_domain(d); deallocate(allocation, raw);")),
     "a Slot under both names": ("P3-USE-AFTER-CONSUME", storage(
@@ -147,4 +166,4 @@ with TemporaryDirectory(prefix="newlang-p2476-same-") as directory:
             result = call(*mode, source)
             assert result.returncode == 3 and not result.stdout, (name, code, result)
             assert f"[{code}]" in result.stderr.splitlines()[0], (name, code, result)
-print(f"p2476: {len(RUNS)} programs keep the same owner through an if, {len(STOPS)} are refused")
+print(f"p2476: {len(RUNS)} programs keep an owner through an if, {len(STOPS)} are refused")

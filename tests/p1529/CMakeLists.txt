@@ -19,8 +19,3 @@ foreach(p1529_negative foreign-allocation foreign-domain foreign-pointer live-lo
     add_test(NAME p1529_negative_${p1529_negative}.unit COMMAND p1517_safety negative
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1529/N-${p1529_negative}.nl")
 endforeach()
-add_test(NAME p1529_native.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1529/native.py" "$<TARGET_FILE:newlangc>"
-    "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1529"
-    "${CMAKE_CURRENT_BINARY_DIR}/p1529-native" "${NEWLANG_SANITIZER}")
-set_tests_properties(p1529_native.integration PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)

@@ -2,7 +2,6 @@
 #define P785_ARM_H
 #include "../../src/copy_body_internal.h"
 #include "../support/node_checked.h"
-#include "newlang/checked_c_node.h"
 #include <stdlib.h>
 typedef struct {
     NLCheckedFragment *caller, *body, *parent;

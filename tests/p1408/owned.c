@@ -1,7 +1,6 @@
 #include "../../src/copy_body_internal.h"
 #include "../../src/h_origin_internal.h"
 #include "../support/semantic_check.h"
-#include "newlang/checked_c_node.h"
 #include <stdlib.h>
 
 typedef struct {
@@ -155,14 +154,9 @@ static bool owned(const char *path)
         nl_checked_call_body(p.artifact, nl_checked_root(p.artifact));
     size_t choices = 0;
     CHECK(body && walk(body, &choices) && choices == 1);
-    char *out = NULL;
-    size_t length = 98765;
-    CHECK(nl_checked_c_node(p.artifact, &out, &length) ==
-              NL_NODE_C_UNSUPPORTED &&
-          out == NULL && length == 98765);
     destroy(&p);
     puts("definition/actual CHECK; genuine canonical owned arms; same original "
-         "ptr Copy; C17 UNSUPPORTED/no-clobber PASS (native NOT_RUN)");
+         "ptr Copy PASS");
     return true;
 }
 static bool negative(const char *path)

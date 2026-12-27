@@ -294,12 +294,7 @@ static NLCheckStatus derive(const NLSemanticContext *ancestor,
             nl_sem_end_value(post, b->value);
         }
         post->domains[o.domain - 1].live = false;
-        NLRawRegionEntry *region = &post->regions[o.extent.region - 1];
-        region->view.live = false;
-        post->raw_interval_count -= region->count;
-        free(region->intervals);
-        region->intervals = NULL;
-        region->count = 0;
+        nl_raw_end_region(post, o.extent.region);
     }
     s = nl_sem_validate(post);
     if (s == NL_CHECK_OK)

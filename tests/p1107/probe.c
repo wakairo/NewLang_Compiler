@@ -225,8 +225,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(bool, outer_fn, caller_effects, true);
     MUTATE(bool, outer_fn, hidden_dependencies, true);
     MUTATE(bool, outer_fn, owner_receiver, true);
-    MUTATE(bool, outer_fn, owner_producer, true);
-    MUTATE(bool, outer_fn, custody_recipient, true);
     MUTATE(size_t, outer_fn, count, 0);
     MUTATE(NLTypeId *, outer_fn, parameters, NULL);
     NLFunctionBody *plan = outer_fn->body;
@@ -243,8 +241,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     MUTATE(bool, fn, caller_effects, true);
     MUTATE(bool, fn, hidden_dependencies, true);
     MUTATE(bool, fn, owner_receiver, true);
-    MUTATE(bool, fn, owner_producer, true);
-    MUTATE(bool, fn, custody_recipient, true);
     MUTATE(size_t, fn, count, 0);
     NLFunctionBody *saved_body = fn->body;
     fn->body = a.owner->body_owner;

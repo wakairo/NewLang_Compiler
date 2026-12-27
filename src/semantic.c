@@ -146,8 +146,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                 .ordinary_sum_depth = source->types[i].ordinary_sum_depth,
                 .option_target = source->types[i].option_target,
                 .allocated_target = source->types[i].allocated_target,
-                .one_backing_target = source->types[i].one_backing_target,
-                .live_tail_target = source->types[i].live_tail_target};
+                .one_backing_target = source->types[i].one_backing_target};
             copy->types[i].field_types = source->types[i].field_types;
             memcpy(copy->types[i].variant_types, source->types[i].variant_types,
                    sizeof(copy->types[i].variant_types));
@@ -413,7 +412,7 @@ bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
             field.size = sizeof(uintptr_t);
             field.alignment = _Alignof(uintptr_t);
             field.layout_known = true;
-        } else if (field.kind == NL_TYPE_PTR ||
+        } else if (field.kind == NL_TYPE_PTR || field.kind == NL_TYPE_ADDR ||
                    field.kind == NL_TYPE_ALLOCATION ||
                    field.kind == NL_TYPE_STORAGE) {
             /* The parts of one allocation travel as the same address. */
@@ -1339,7 +1338,7 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
         body && nl_owner_choice_signature(c, parameters, count, result);
     if ((c->types[result - 1].view.field_count != 0 ||
          c->types[result - 1].view.kind == NL_TYPE_ARRAY) &&
-        c->types[result - 1].live_tail_target == 0 && !relay && !choice &&
+        !relay && !choice &&
         (!body || (!nl_ordinary_copy_product_type(c, result) &&
                    !nl_owner_product_type(c, result) &&
                    !nl_fixed_array_type(c, result)))) {
@@ -1353,9 +1352,6 @@ static NLCheckStatus register_function(NLSemanticContext *c, const char *name,
         if (!nl_recursive_value_type(c, parameters[i]))
             return NL_CHECK_SEMANTIC_ERROR;
     }
-    if (c->types[result - 1].live_tail_target != 0 && !relay &&
-        !nl_producer_signature(c, parameters, count, result))
-        return NL_CHECK_SEMANTIC_UNSUPPORTED;
     for (size_t i = 0; i < c->function_count; ++i) {
         if (strcmp(c->functions[i].name, name) == 0) {
             return NL_CHECK_SEMANTIC_ERROR;

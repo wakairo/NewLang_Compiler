@@ -157,6 +157,19 @@ value_callee(const NLCheckedFragment *f, NLCheckedNodeId call, NLValueId value)
     return NULL;
 }
 
+/* The package that this evaluation copied. A place that changes gets another
+ * package, so two reads of one package found the same contents. */
+static NLValueId copy_source(const NLCheckedNodeView *n)
+{
+    if (n->value_use != NL_VALUE_COPIED || n->result_count != 1)
+        return 0;
+    return n->kind == NL_CHECKED_IDENTIFIER || n->kind == NL_CHECKED_LINK_READ
+               ? n->copied_from
+           : n->kind == NL_CHECKED_FIELD_READ && n->field.present
+               ? n->field.old_value
+               : 0;
+}
+
 /* Qualify value IDs by the actual fragment before following Copy origins.
  * Disjoint arms can allocate the same numeric ID. CHECK supplies its current
  * lexical ancestry and replay authenticates each crossing in that ancestry.
@@ -189,6 +202,7 @@ static bool integer_operation(NLCheckedKind kind)
     switch (kind) {
     case NL_CHECKED_NUMERIC_CONVERSION:
     case NL_CHECKED_SPAN_LENGTH:
+    case NL_CHECKED_STORAGE_LEN:
     case NL_CHECKED_INTEGER_LITERAL:
     case NL_CHECKED_USIZE_LITERAL:
     case NL_CHECKED_U8_LITERAL:
@@ -209,23 +223,49 @@ static bool integer_operation(NLCheckedKind kind)
 /* A Copy of a package issues its parts right after itself. A part has the
  * value of the same part of the package that was copied. */
 static NLValueId copied_part(const NLCheckedFragment *f,
-                             const NLSemanticContext *world, NLValueId value)
+                             const NLSemanticContext *world, NLValueId value,
+                             NLTypeId type)
 {
     const NLCheckedNodeView *package = NULL;
-    for (size_t i = 0; i < f->count; ++i) {
+    /* The later nodes have most of the newer values. */
+    for (size_t i = f->count; i-- > 0;) {
         const NLCheckedNodeView *const n = &f->nodes[i];
-        if (n->kind == NL_CHECKED_IDENTIFIER &&
-            n->value_use == NL_VALUE_COPIED && n->copied_from &&
-            n->result_count == 1 && n->results[0].value < value &&
+        if (n->results[0].value < value && n->type != type &&
             (!package || n->results[0].value > package->results[0].value) &&
+            copy_source(n) &&
             (nl_ordinary_copy_product_type(world, n->type) ||
              nl_ordinary_copy_sum_type(world, n->type)))
             package = n;
     }
-    return package && package->copied_from < package->results[0].value
-               ? nl_sem_copied_part(world, package->copied_from,
+    return package && copy_source(package) < package->results[0].value
+               ? nl_sem_copied_part(world, copy_source(package),
                                     value - package->results[0].value)
                : 0;
+}
+
+/* The body of a call that left this Copy in a place of its caller. */
+static const NLCheckedFragment *storing_callee(const NLCheckedFragment *f,
+                                               const NLSemanticContext *world,
+                                               NLValueId value, NLTypeId type)
+{
+    for (size_t i = f->body_count; i-- > 0;) {
+        const NLCheckedFragment *const body = f->bodies[i];
+        if (body->value_caller != f || value <= body->caller_values)
+            continue;
+        if (body->paths_closed)
+            return NULL;
+        for (size_t j = 0; j < body->count; ++j) {
+            const NLCheckedNodeView *const n = &body->nodes[j];
+            if (n->type == type && n->results[0].value == value &&
+                copy_source(n))
+                return body;
+        }
+        return copied_part(body, world, value, type) ||
+                       storing_callee(body, world, value, type)
+                   ? body
+                   : NULL;
+    }
+    return NULL;
 }
 
 static NLValueId copy_origin_from(const NLCheckedFragment *home,
@@ -260,21 +300,22 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
             if (n->kind == NL_CHECKED_IDENTIFIER &&
                 n->value_use == NL_VALUE_COPIED)
                 copy = n;
-            else if (n->kind == NL_CHECKED_FIELD_READ && n->field.present &&
-                     n->value_use == NL_VALUE_COPIED)
-                part = n->field.old_value;
             else if (n->kind == NL_CHECKED_REGISTERED_CALL)
                 callee = value_callee(f, i + 1, value);
+            else
+                part = copy_source(n);
         }
+        if (!copy && !callee && !part && !issued)
+            callee = storing_callee(f, world, value, type);
         if (callee) {
             f = callee;
             continue;
         }
         NLSemanticValueView original;
         if (!copy) {
-            /* A read of a field copied the part that the place then held. */
+            /* A read copied the part that the place then held. */
             if (!part && !issued)
-                part = copied_part(f, world, value);
+                part = copied_part(f, world, value, type);
             if (part && part < value &&
                 carried_part(world, part, type, &original) &&
                 original.variant == current.variant &&
@@ -1676,6 +1717,7 @@ static bool range_literal(const NLCheckedNodeView *node,
     case NL_CHECKED_U16_LITERAL:
         return type->kind == NL_TYPE_U16;
     case NL_CHECKED_USIZE_LITERAL:
+    case NL_CHECKED_STORAGE_LEN: /* the size of the allocated type */
         return type->kind == NL_TYPE_USIZE;
     case NL_CHECKED_INTEGER_LITERAL:
         return true;
@@ -1776,6 +1818,135 @@ span_reference_source(const NLCheckedFragment **owner,
     if (source)
         *owner = f;
     return source;
+}
+
+/* A ref to one element, or to a field at any depth inside one. */
+typedef struct {
+    const NLCheckedFragment *owner;
+    const NLCheckedNodeView *element; /* the operation that selected it */
+    NLValueId base;                   /* its ref, or that of a parameter */
+    size_t depth;
+    size_t fields[NL_SEMANTIC_MAX_DEPTH]; /* from the inside out */
+} ElementPath;
+
+static bool element_path(const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLCheckedNodeId id,
+                         ElementPath *out)
+{
+    out->depth = 0;
+    while (out->depth < NL_SEMANTIC_MAX_DEPTH) {
+        const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+        NLSemanticValueView ref;
+        if (!node || node->result_count != 1 ||
+            !nl_semantic_value_view(world, node->results[0].value, &ref))
+            return false;
+        NLValueId base = node->results[0].value;
+        const NLCheckedNodeView *const source =
+            span_original(&f, world, id + 1, &base, ref);
+        if (!base)
+            return false;
+        if (!source || source->kind != NL_CHECKED_FIELD_REF) {
+            out->owner = f;
+            out->element = source;
+            out->base = base;
+            return true;
+        }
+        out->fields[out->depth++] = source->field.index;
+        id = source->first_argument;
+    }
+    return false;
+}
+
+/* The same index into the same span selects the same element. */
+static bool same_element(const NLSemanticContext *world, const ElementPath *a,
+                         const ElementPath *b)
+{
+    if (a->owner == b->owner && a->base == b->base)
+        return true;
+    if (!a->element || !b->element ||
+        a->element->kind != NL_CHECKED_SPAN_ELEMENT ||
+        b->element->kind != NL_CHECKED_SPAN_ELEMENT)
+        return false;
+    ElementPath spans[2];
+    const NLCheckedNodeView *index[2];
+    NLSemanticValueView number[2];
+    for (size_t i = 0; i < 2; ++i) {
+        const ElementPath *const path = i ? b : a;
+        const NLCheckedNodeId span = path->element->first_argument;
+        if (!element_path(path->owner, world, span, &spans[i]))
+            return false;
+        index[i] = nl_checked_node_view(
+            path->owner,
+            nl_checked_node_view(path->owner, span)->next_argument);
+        if (!index[i] || index[i]->result_count != 1 ||
+            !nl_semantic_value_view(world, index[i]->results[0].value,
+                                    &number[i]))
+            return false;
+    }
+    return spans[0].owner == spans[1].owner && spans[0].base == spans[1].base &&
+           ((number[0].scalar_known && number[1].scalar_known &&
+             number[0].scalar_value == number[1].scalar_value) ||
+            same_observation(a->owner, world, index[0], b->owner, world,
+                             index[1], true));
+}
+
+/* What an earlier read found where this ref to an element points, or at the
+ * field below it that the fields lead to, if none of the places that it can
+ * name has changed since. */
+NLValueId nl_integer_earlier_read(const NLCheckedFragment *f,
+                                  const NLSemanticContext *world,
+                                  NLCheckedNodeId ref, const size_t *fields,
+                                  size_t depth, NLValueFactId changed)
+{
+    ElementPath path, other;
+    if (!element_path(f, world, ref, &path) ||
+        depth > NL_SEMANTIC_MAX_DEPTH - path.depth)
+        return 0;
+    memmove(path.fields + depth, path.fields,
+            path.depth * sizeof(*path.fields));
+    for (size_t i = 0; i < depth; ++i)
+        path.fields[i] = fields[depth - 1 - i];
+    path.depth += depth;
+    /* Every node of the fragments around this one was evaluated before. */
+    for (; f; f = range_parent(f))
+        for (size_t i = f->count; i-- > 0;) {
+            const NLCheckedNodeView *const n = &f->nodes[i];
+            if (n->kind != NL_CHECKED_LINK_READ || n->result_count != 1 ||
+                n->value_use != NL_VALUE_COPIED || !n->read_fact ||
+                n->read_fact < changed ||
+                !element_path(f, world, n->first_argument, &other) ||
+                other.depth > path.depth ||
+                memcmp(path.fields + (path.depth - other.depth), other.fields,
+                       other.depth * sizeof(*path.fields)) ||
+                !same_element(world, &path, &other))
+                continue;
+            NLValueId found = n->results[0].value;
+            for (size_t rest = path.depth - other.depth; found && rest-- > 0;) {
+                NLSemanticValueView package;
+                found = nl_semantic_value_view(world, found, &package) &&
+                                path.fields[rest] < package.field_count
+                            ? package.fields[path.fields[rest]]
+                            : 0;
+            }
+            if (found)
+                return found;
+        }
+    return 0;
+}
+
+/* Whether both values of this function are Copies of one evaluation. */
+bool nl_integer_same_copy(const NLCheckedFragment *f,
+                          const NLSemanticContext *world, NLValueId a,
+                          NLValueId b)
+{
+    NLSemanticValueView v;
+    if (!nl_semantic_value_view(world, a, &v))
+        return false;
+    const NLCheckedFragment *const home = function_fragment(f);
+    const NLCheckedFragment *x = f, *y = f;
+    a = copy_origin_from(home, &x, world, a, v.type);
+    b = copy_origin_from(home, &y, world, b, v.type);
+    return a && a == b && x == y;
 }
 
 /* A completed inquiry can have no fact. Failure means range workspace OOM. */
@@ -3440,6 +3611,27 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
     return true;
 }
 
+bool nl_integer_raw_range(const NLCheckedFragment *f,
+                          const NLSemanticContext *world,
+                          NLCheckedNodeId offset, NLCheckedNodeId count,
+                          size_t length, NLIntegerPath path, bool *fits)
+{
+    const LinearGoal goal = {.fragment = f,
+                             .world = world,
+                             .added = offset,
+                             .second = count,
+                             .constant = (count ? 0 : 1) - (NLWide)length};
+    return linear_proved(&goal, path, fits);
+}
+
+NLValueId nl_integer_value_origin(const NLCheckedFragment *f,
+                                  const NLSemanticContext *world,
+                                  NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+    return copy_origin(&f, world, node->results[0].value, node->type);
+}
+
 bool nl_integer_same_length(const NLCheckedFragment *f,
                             const NLSemanticContext *world,
                             NLCheckedNodeId left, NLCheckedNodeId right,
@@ -4159,6 +4351,17 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
     return nl_integer_subspan(f, f->context, base, replay_path(&path), span,
                               fits);
+}
+
+bool nl_integer_replay_raw_range(const NLCheckedFragment *f,
+                                 NLCheckedNodeId site,
+                                 const NLCheckedFragment *body,
+                                 NLCheckedNodeId offset, NLCheckedNodeId count,
+                                 size_t length, bool *fits)
+{
+    ExpressionReplay path = {.fragment = f, .body = body, .site = site};
+    return nl_integer_raw_range(f, f->context, offset, count, length,
+                                replay_path(&path), fits);
 }
 
 bool nl_integer_replay_same_length(const NLCheckedFragment *f,

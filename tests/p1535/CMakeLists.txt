@@ -17,8 +17,3 @@ foreach(case foreign-allocation foreign-domain foreign-pointer live-read-at-end 
 endforeach()
 add_test(NAME p1535_owner_authentication.unit COMMAND p1517_safety attack
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1535/P-zero.nl")
-add_test(NAME p1535_native.integration COMMAND "${Python3_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1535/native.py" "$<TARGET_FILE:newlangc>"
-    "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1535"
-    "${CMAKE_CURRENT_BINARY_DIR}/p1535-native" "${NEWLANG_SANITIZER}")
-set_tests_properties(p1535_native.integration PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)

@@ -167,44 +167,6 @@ typedef struct {
      * complete closure against a post-state derived solely from the parent.
      * IDs are ancestor-prefix identities in this fragment's world; arm-local
      * IDs remain qualified by nl_checked_match_arm's owned path. */
-    /* One original LiveTail packet fork. Worlds and IDs are a qualified
-     * ancestor-prefix mapping, never an arm-local owner/custody join. */
-    struct {
-        bool closed, retained; /* distinct common targets; never differential */
-        const NLSemanticContext *entry_world, *post_world;
-        NLCheckedNodeId producer;
-        NLValueId packet;
-        NLSymbolId binding;
-    } packet_fork;
-    /* Whole receiving in an arm: every inherited numeric ID is qualified
-     * by this exact world and the enclosing match's common parent proof. */
-    struct {
-        const NLCheckedFragment *ancestor;
-        const NLSemanticContext *world, *entry_world;
-        NLCheckedNodeId match;
-        NLValueId packet;
-    } packet_origin;
-    /* Finite §18.1c custody evidence; IDs belong to these owned worlds. */
-    struct {
-        bool entry_proved, post_proved;
-        const NLCheckedFragment *origin;
-        const NLSemanticContext *entry_world, *post_world, *world;
-        NLCheckedNodeId origin_match;
-        NLPlaceId sink;
-        NLIncarnationId sink_incarnation;
-        NLValueId packet, old_none, new_some;
-        NLOccurrenceId occurrence;
-        NLSymbolId donor, parameters[2];
-    } custody_call;
-    struct {
-        bool present;
-        NLPlaceId sink;
-        NLValueId old_sum, new_sum, packet;
-        NLOccurrenceId old_occurrence;
-    } custody_extraction;
-    unsigned custody_selected_variant;
-    unsigned
-        custody_none_site; /* 1: recipient old None; 2: caller final None */
     bool captured_frame_closed;
     NLBackingRegionId captured_backing;
     NLPlaceId captured_root;
@@ -227,22 +189,6 @@ typedef struct {
         NLBackingRange range;
         NLDomainId domain;
     } owner_call;
-    /* §18.1b: separately owned entry/return worlds qualify every ID. */
-    struct {
-        NLTypedOwnerDefinition definition;
-        bool entry_proved, return_proved;
-        const NLSemanticContext *entry_world,
-            *return_world; /* borrowed owned snapshots */
-        NLValueId inputs[4], result;
-        NLSymbolId donor[4], parameters[4];
-        NLCheckedField head;
-        NLPlaceId root;
-        NLIncarnationId incarnation;
-        NLBackingRange range;
-        NLDomainId domain, head_domain;
-        NLValueId head_before, head_after;
-        NLValueFactId head_before_fact, head_after_fact;
-    } producer;
     bool terminates; /* no normal outgoing edge; type 0 means absent, not never
                       */
     size_t normal_arms;       /* finite branch count, excludes return edges */
@@ -251,8 +197,11 @@ typedef struct {
                             */
     size_t continue_edges, break_edges, return_edges;
     NLValueUse value_use;
-    NLValueId copied_from; /* Checked scalar identifier's evaluated input, or
-                              the heap array of a span. */
+    NLValueId copied_from; /* Checked scalar identifier's evaluated input, what
+                              a read found in its place, or the heap array of a
+                              span. */
+    NLValueFactId read_fact; /* LINK_READ only: the last value fact of its
+                                world. A later one is a later change. */
     bool contextually_weakened;
     NLTypeId parameter_type;
     NLScopeId reborrow_scope;
@@ -333,53 +282,6 @@ const NLCheckedNodeView *nl_checked_node_view(const NLCheckedFragment *,
                                               NLCheckedNodeId);
 const NLSource *nl_checked_source(const NLCheckedFragment *);
 const NLSemanticContext *nl_checked_context(const NLCheckedFragment *);
-/* Producer snapshots are separately owned exact actual entry and return
- * worlds. Validation is read-only (link with the semantic library), requires
- * the matching synchronous checked body and rejects foreign cloned worlds.
- * Neither accessor nor validation mints or consumes source authority. */
-/* Validates the owned parent/child lineage, both independently checked
- * terminal calls and the common parent-derived closed-tail postcondition. */
-bool nl_checked_packet_fork_valid(const NLCheckedFragment *, NLCheckedNodeId);
-/* Owned two-arm original-owner retention; no custody/differential state. */
-bool nl_checked_packet_retaining_join_valid(const NLCheckedFragment *,
-                                            NLCheckedNodeId);
-/* Also validates whole receiving and terminal release in the joined caller. */
-bool nl_checked_packet_retention_release_valid(
-    const NLCheckedFragment *fragment, NLCheckedNodeId match);
-/* §18.1c only: revalidates original transfer, BOTH correlated policy worlds,
- * their source-checked lexical continuations and the common final closure.
- * Read-only; false also on validation OOM. No source/AST replay or authority
- * minting. The continuation index follows nl_checked_match_arm source order;
- * views are borrowed until the parent is destroyed and IDs stay
- * world-qualified. */
-bool nl_checked_custody_valid(const NLCheckedFragment *, NLCheckedNodeId);
-const NLCheckedFragment *
-nl_checked_custody_continuation(const NLCheckedFragment *, NLCheckedNodeId,
-                                size_t);
-bool nl_checked_producer_valid(const NLCheckedFragment *, NLCheckedNodeId);
-/* Historical source-issued whole local -> RETURN linkage. A view is borrowed
- * observation, not ownership authority. Validation combines the retained
- * immutable producer source plan, complete finite checked graph, consumed
- * local and existing original-owner entry/return certificate. false includes
- * scratch OOM in that existing bool validator; it never mutates public state.
- */
-typedef struct {
-    const NLCheckedFragment *body;
-    const NLSemanticContext *entry, *returned;
-    NLCheckedNodeId declaration, construction, consumer, return_node;
-    NLSymbolId local;
-    NLCheckedResult result;
-} NLProducerLocalReturnView;
-bool nl_checked_producer_local_return_view(const NLCheckedFragment *,
-                                           NLCheckedNodeId,
-                                           NLProducerLocalReturnView *);
-bool nl_checked_producer_local_return_valid(
-    const NLCheckedFragment *, NLCheckedNodeId,
-    const NLProducerLocalReturnView *candidate);
-const NLSemanticContext *nl_checked_producer_entry(const NLCheckedFragment *,
-                                                   NLCheckedNodeId);
-const NLSemanticContext *nl_checked_producer_return(const NLCheckedFragment *,
-                                                    NLCheckedNodeId);
 /* Terminal receiver actual entry, after argument evaluation, before effects. */
 const NLSemanticContext *nl_checked_owner_entry(const NLCheckedFragment *,
                                                 NLCheckedNodeId);
