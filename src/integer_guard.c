@@ -492,6 +492,7 @@ typedef struct {
     size_t bound;
     bool lexical_bounds; /* ignore caller scalar values */
     bool copies_only;    /* an IF qualifies its own Copy, not a later read */
+    bool type_bounds;    /* ignore how the other operand was made */
     const NLIntegerSpanBounds *span_bounds;
     bool strict;
     NLIntegerLinear *linear; /* collects what the edge establishes */
@@ -1113,7 +1114,8 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             if (!bound_known || (!query->lexical_bounds &&
                                  nl_integer_range_empty(found.range))) {
                 NLIntegerRange lexical = nl_integer_type_range(integer);
-                if (!lexical_expression_range(owner, world, ids[1 - i], integer,
+                if (!query->type_bounds &&
+                    !lexical_expression_range(owner, world, ids[1 - i], integer,
                                               NULL, &lexical)) {
                     query->memo->failed = true;
                     return no_fact;
@@ -1392,14 +1394,14 @@ bool nl_integer_guard_range(const NLIntegerGuard *g, const NLCheckedFragment *f,
                             const NLCheckedNodeView *operand,
                             NLIntegerRange *current)
 {
-    return nl_integer_guard_span_range(g, c, f, c, operand, false, NULL,
-                                       current);
+    return nl_integer_guard_span_range(g, c, f, c, operand, NL_RANGE_EVERY_FACT,
+                                       NULL, current);
 }
 
 bool nl_integer_guard_span_range(
     const NLIntegerGuard *g, const NLSemanticContext *guard_world,
     const NLCheckedFragment *f, const NLSemanticContext *c,
-    const NLCheckedNodeView *operand, bool copies_only,
+    const NLCheckedNodeView *operand, NLRangeAttempt attempt,
     const NLIntegerSpanBounds *span_bounds, NLIntegerRange *current)
 {
     if (!operand)
@@ -1410,7 +1412,10 @@ bool nl_integer_guard_span_range(
                               .operand = operand,
                               .question = INTEGER_RANGE,
                               .lexical_bounds = span_bounds != NULL,
-                              .copies_only = copies_only,
+                              .copies_only = attempt >= NL_RANGE_COPIES,
+                              .type_bounds =
+                                  attempt == NL_RANGE_TYPE_BOUNDS ||
+                                  attempt == NL_RANGE_COPIES_TYPE_BOUNDS,
                               .span_bounds = span_bounds,
                               .memo = &memo};
     const GuardAnswer answer =
@@ -1624,14 +1629,18 @@ static bool replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
         return true;
     /* As in CHECK, contradictory facts leave the evaluated Copy alone. */
     const NLIntegerRange before = *current;
-    for (int copies_only = 0; copies_only < 2; ++copies_only) {
+    for (NLRangeAttempt attempt = NL_RANGE_EVERY_FACT;
+         attempt < NL_RANGE_ATTEMPTS; ++attempt) {
         PredicateMemo memo = {0};
         const GuardQuery query = {.fragment = operand_owner,
                                   .world = operand_world,
                                   .operand = operand,
                                   .question = INTEGER_RANGE,
                                   .lexical_bounds = span_bounds != NULL,
-                                  .copies_only = copies_only,
+                                  .copies_only = attempt >= NL_RANGE_COPIES,
+                                  .type_bounds =
+                                      attempt == NL_RANGE_TYPE_BOUNDS ||
+                                      attempt == NL_RANGE_COPIES_TYPE_BOUNDS,
                                   .span_bounds = span_bounds,
                                   .memo = &memo};
         *current = before;
@@ -2319,6 +2328,7 @@ static bool expression_range(ExpressionRangeWalk *walk,
                                 path.lower > value.scalar_bounds.upper ||
                                 path.upper < value.scalar_bounds.lower);
     }
+    const NLIntegerRange direct = *range;
     /* A particular call can take an earlier Return. If its exact result
      * contradicts a nonempty continuing range for this same value, derive
      * any missing bounds from the continuing facts and source literals.
@@ -2382,7 +2392,12 @@ static bool expression_range(ExpressionRangeWalk *walk,
          node->scalar_result.type == node->type && node->scalar_result.known &&
          node->scalar_result.value == value.scalar_value))
         *range = nl_integer_value_range(type, value, *range);
-    walk->contradictory |= nl_integer_range_empty(*range);
+    if (nl_integer_range_empty(*range)) {
+        /* How the value was made contradicts the path. What the path says of
+         * the value itself is still a fact. */
+        walk->contradictory = true;
+        *range = direct;
+    }
     return true;
 }
 
@@ -2439,10 +2454,15 @@ bool nl_integer_retained_range(const NLCheckedFragment *f,
     if (walk.contradictory) {
         const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
         NLSemanticValueView value;
-        /* Such facts say nothing, so what the value carried remains. */
-        *range = nl_semantic_value_view(world, node->results[0].value, &value)
-                     ? nl_integer_carried_range(value, all)
-                     : all;
+        /* What the value carried remains, and what the path says of the value
+         * itself as far as the two agree. */
+        const NLIntegerRange carried =
+            nl_semantic_value_view(world, node->results[0].value, &value)
+                ? nl_integer_carried_range(value, all)
+                : all;
+        *range = nl_integer_range_intersect(carried, *range);
+        if (nl_integer_range_empty(*range))
+            *range = carried;
     }
     return success;
 }

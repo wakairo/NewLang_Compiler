@@ -74,6 +74,17 @@ LENGTH = {
     "a loop that keeps the span": ("loop (n = u8(0)) { if (len(s) < usize(100)) { break i32(len(s)) * i32(21691754); } "
                                    "else { if (n < u8(9)) { continue(n + u8(1)); } else { return i32(0); } } }", True),
 }
+# No call takes these arms, and the numbers around them contradict their condition. One fact still proves the operation.
+ARMS = "fn f(x: u8, y: u8) -> u8 {{ {0} u8(0) }}\nfn main() -> unit {{ unit }}\n"
+CONTRARY = {
+    "above another number": ("let v = y / u8(16); if (y < v) { let z = x / v; unit } else { unit };", True),
+    "not below another number": ("let v = y / u8(16); if (y <= v) { let z = x / v; unit } else { unit };", False),
+    "above by a shift": ("let v = y >> usize(4); if (y < v) { let z = x % v; unit } else { unit };", True),
+    "one fact of two": ("assert(x < y); let v = y % u8(1); if (y <= v) { let z = v / y; unit } else { unit };", True),
+    "the other fact alone": ("let v = y % u8(1); if (y <= v) { let z = v / y; unit } else { unit };", False),
+    "after the arm": ("let a = u8(1) / u8(8); let b = if (a < u8(200)) { u8(1) / u8(3) } else { a }; let w = a - b;", True),
+    "after the other arm": ("let a = u8(1) / u8(8); let b = if (y < u8(200)) { u8(1) / u8(3) } else { u8(1) }; let w = a - b;", False),
+}
 failures = []
 
 
@@ -128,6 +139,10 @@ with tempfile.TemporaryDirectory() as directory:
         done = check(Path(directory) / "a.nl", SPANS.format(body))
         if (done.returncode == 0) != right or not right and "error(precision)" not in done.stderr:
             failures.append(f"length, {name}: {done.returncode} {done.stderr[:200]}")
+    for name, (body, right) in CONTRARY.items():
+        done = check(Path(directory) / "a.nl", ARMS.format(body))
+        if (done.returncode == 0) != right or not right and "error(precision)" not in done.stderr:
+            failures.append(f"contrary, {name}: {done.returncode} {done.stderr[:200]}")
 print(*failures[:20], sep="\n")
-print(f"{len(jobs)} groups, {len(LENGTH)} lengths, {len(failures)} failures")
+print(f"{len(jobs)} groups, {len(LENGTH)} lengths, {len(CONTRARY)} contrary arms, {len(failures)} failures")
 sys.exit(bool(failures))
