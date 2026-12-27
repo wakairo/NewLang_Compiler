@@ -2588,6 +2588,7 @@ struct NLIntegerLinear {
     const NLLinearFact *doubts;
     bool incomplete; /* a limit kept out a fact that has no form here */
     bool undecided;  /* the inquiry failed only because of a limit */
+    bool unentered;  /* the answer is yes because nothing gets here */
 };
 
 static NLWide linear_maximum(const void *atoms, size_t atom)
@@ -3646,8 +3647,11 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         return false;
     /* Every fact holds in every execution that comes here. Where they
      * contradict each other, none does. */
-    if (linear_contradicts(l, facts) == NL_LINEAR_YES)
+    if (linear_contradicts(l, facts) == NL_LINEAR_YES) {
+        l->unentered = nl_linear_agreed(facts, &goal, linear_maximum, l->atoms,
+                                        l->memory) != NL_LINEAR_YES;
         return true;
+    }
     if (proves == NL_LINEAR_YES) {
         /* Contradictory facts prove nothing of this edge. A proof whose own
          * facts can be true together does not need the others. */
@@ -3679,8 +3683,11 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         l->incomplete || l->doubts || linear_limited(l, carried, proves);
     if (proves != NL_LINEAR_YES)
         return false;
-    if (linear_contradicts(l, carried) == NL_LINEAR_YES)
+    if (linear_contradicts(l, carried) == NL_LINEAR_YES) {
+        l->unentered = nl_linear_agreed(carried, &goal, linear_maximum,
+                                        l->atoms, l->memory) != NL_LINEAR_YES;
         return true;
+    }
     if (linear_contradicts(l, carried) != NL_LINEAR_NO) {
         carried = facts;
         for (size_t i = 0; i < l->atom_count; ++i) {
@@ -3731,12 +3738,24 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
         free(l.atoms);
         success = !l.failed;
         limited |= l.undecided;
+        if (success && l.unentered && path.unentered)
+            path.unentered(path.context);
     }
     if (path.limited && !*found && limited)
         *path.limited = true;
     if (outermost)
         nl_linear_forget(&memory);
     return success;
+}
+
+bool nl_integer_linear_unentered(const NLCheckedFragment *f,
+                                 const NLSemanticContext *world,
+                                 NLIntegerPath path, bool *unentered)
+{
+    /* Only a contradiction proves that one is at most zero. */
+    const LinearGoal goal = {.fragment = f, .world = world, .constant = 1};
+    path.unentered = NULL;
+    return linear_proved(&goal, path, unentered);
 }
 
 /* Whether the sum of the goal lies between these ends. One that cannot be

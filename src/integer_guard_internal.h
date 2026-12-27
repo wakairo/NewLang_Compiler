@@ -185,7 +185,13 @@ typedef struct {
     bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
     struct NLLinearMemory *memory; /* of the question around this one */
     bool *limited; /* set when a question without a proof reached a limit */
+    /* Called when the answer is yes only because nothing gets here. */
+    void (*unentered)(void *context);
 } NLIntegerPath;
+/* Whether the facts of this path contradict each other. */
+bool nl_integer_linear_unentered(const NLCheckedFragment *,
+                                 const NLSemanticContext *, NLIntegerPath,
+                                 bool *unentered);
 /* What every iteration of a loop keeps between its parameters and the values
  * from before it. An inquiry that fails without one asks for it. The entry
  * and every Continue have to prove it. */

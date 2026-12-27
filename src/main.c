@@ -6678,12 +6678,13 @@ done:
  * include links, a loop is an ordinary loop, and the ordinary emitter writes
  * the C. */
 typedef struct {
-    const NLSource *source; /* input: loaded once, for both readings */
-    bool ordinary;          /* input: the reading to use */
-    bool retained;          /* output: the unit has a bounded declaration */
-    bool specialized;       /* output: a specialized route took a loop */
-    bool undeclared;        /* output: it refused that declaration itself */
-    NLCheckStatus status;   /* output: why CHECK or C17 refused the unit */
+    const NLSource *source;    /* input: loaded once, for both readings */
+    bool ordinary;             /* input: the reading to use */
+    bool retained;             /* output: the unit has a bounded declaration */
+    bool specialized;          /* output: a specialized route took a loop */
+    bool undeclared;           /* output: it refused that declaration itself */
+    NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
+    NLUnenteredArms unentered; /* output: what to tell where it is accepted */
 } UnitReading;
 
 /* An accepted unit that does not become C. A main with another result is one of
@@ -6786,6 +6787,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
     context->ordinary_only = reading->ordinary;
     context->specialized = &reading->specialized;
+    context->unentered = &reading->unentered;
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
@@ -7293,6 +7295,9 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     for (size_t i = 0; i < 2; ++i)
         if (!close_stage(&stages[i], i == selected && results[i]))
             results[selected] = 1;
+    if (!results[selected])
+        (void)nl_unentered_arms_render(stderr, source,
+                                       &readings[selected].unentered);
     nl_source_destroy(source);
     return results[selected];
 }
