@@ -5314,7 +5314,7 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
     const bool usize = type->kind == NL_TYPE_USIZE;
     if (usize && !ordinary_usize_arithmetic_entry(check))
         return false;
-    if (bounded || usize) {
+    if (bounded || nl_integer_divrem(op)) {
         if (integer_interval_precondition(check, type, op, left, right, a, b))
             return true;
         if (bounded || check->status != NL_CHECK_OK)

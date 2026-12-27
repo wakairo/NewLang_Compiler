@@ -2256,8 +2256,7 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!nl_integer_unentered(a) && !nl_integer_unentered(b) &&
             !nl_integer_replay_unentered(f, id, body)) {
             bool range_proven = false;
-            if (nl_integer_bounded_arithmetic(op) ||
-                integer->kind == NL_TYPE_USIZE) {
+            if (nl_integer_bounded_arithmetic(op) || nl_integer_divrem(op)) {
                 NLIntegerRange lhs = nl_integer_type_range(integer), rhs = lhs;
                 if (!nl_integer_replay_range(f, id, body, left, &lhs) ||
                     !nl_integer_replay_range(f, id, body, operands.right,
