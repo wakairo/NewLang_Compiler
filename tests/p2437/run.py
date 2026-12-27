@@ -395,8 +395,7 @@ POSITIVE = {
 
 # Remove a positive marker when its native path becomes available.
 CARRY = "[P14-LOOP-CARRY]: a loop parameter of this type cannot take a new value yet"
-PENDING = {"carried-array": CARRY, "carried-live-pointer": CARRY}
-DEFERRED = {"nested": "[P14-LOOP-NESTED]: a loop inside a loop cannot continue yet"}  # §27.5
+PENDING = {"carried-live-pointer": CARRY}
 
 
 def unavailable(compiler, path, directory, diagnostic, category):
@@ -451,8 +450,6 @@ def main(compiler, host, sanitizer):
             name = item[0].removesuffix("-turned")
             if name in PENDING:
                 unavailable(compiler, *case(*item), PENDING[name], "PENDING")
-            elif name in DEFERRED:
-                unavailable(compiler, *case(*item), DEFERRED[name], "DEFERRED")
             else:
                 SUPPORT["native"](compiler, host, sanitizer, *case(*item))
 
