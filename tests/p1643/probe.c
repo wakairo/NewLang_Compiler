@@ -248,8 +248,11 @@ NLCheckStatus __wrap_nl_control_quantity_return_receipt_issue(
     NLCheckedNodeId call, const NLSemanticContext *working)
 {
     const NLCheckedNodeView *invocation = nl_checked_node_view(caller, call);
-    if (receipt_fault == RECEIPT_FAULT_NONE || receipt_reached || !body ||
-        !invocation || invocation->kind != NL_CHECKED_REGISTERED_CALL ||
+    /* A full table is met again by the check without the numbers of calls. */
+    if (receipt_fault == RECEIPT_FAULT_NONE ||
+        (receipt_reached && receipt_fault == RECEIPT_FAULT_ALLOCATION) ||
+        !body || !invocation ||
+        invocation->kind != NL_CHECKED_REGISTERED_CALL ||
         invocation->argument_count != 2 || body->arm_count != 2)
         return __real_nl_control_quantity_return_receipt_issue(body, caller,
                                                                call, working);
@@ -369,9 +372,10 @@ static bool receipt_failure(Program *p, ContextSnapshot *snapshot,
     receipt_reached = receipt_clean = false;
     const NLCheckStatus status = check(p);
     receipt_fault = RECEIPT_FAULT_NONE;
-    const bool rollback = status == expected && receipt_reached &&
-                          receipt_calls == 1 && receipt_hits == 1 &&
-                          receipt_clean && context_unchanged(p, snapshot);
+    const bool rollback =
+        status == expected && receipt_reached &&
+        receipt_calls == (fault == RECEIPT_FAULT_ALLOCATION ? 1 : 2) &&
+        receipt_hits == 1 && receipt_clean && context_unchanged(p, snapshot);
     printf("FAILURE %s status=%d calls=%zu hits=%zu bytes=%zu "
            "partial=0 rollback=%d\n",
            name, status, receipt_calls, receipt_hits, receipt_bytes, rollback);

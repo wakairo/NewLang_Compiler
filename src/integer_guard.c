@@ -5327,19 +5327,21 @@ static bool prove_relation(const NLCheckedFragment *body, size_t asked,
     return success;
 }
 
-/* Take the relation as a fact of the loop if its edges prove it. While the
- * body is being checked, its Continues are not known yet. */
 /* What most loops keep. After several others, only these are taken. */
 static bool plain_relation(const LinearRelation *relation)
 {
     for (size_t i = 0; i < relation->count; ++i)
         if (relation->terms[i].factor != 1 && relation->terms[i].factor != -1)
             return false;
+    const NLWide bound = relation->count == 2   ? LOOP_DRIFT
+                         : relation->count == 3 ? 2
+                                                : 0;
     return relation->count < 2 ||
-           (relation->count == 2 && relation->constant < LOOP_DRIFT &&
-            relation->constant > -LOOP_DRIFT);
+           (relation->constant < bound && relation->constant > -bound);
 }
 
+/* Take the relation as a fact of the loop if its edges prove it. While the
+ * body is being checked, its Continues are not known yet. */
 static bool keep_relation(const NLCheckedFragment *body,
                           const LinearRelation *relation, bool *kept)
 {

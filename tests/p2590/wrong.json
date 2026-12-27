@@ -23,6 +23,8 @@
 "lines_skipped": [["n + usize(1", "n + usize(3"], ["= from", "= from / usize(2)"]],
 "lower_bound": [["values)", "values) + usize(1)"], ["lo <", "lo <="], ["lo, ", "lo, hi + "], ["1), hi", "1), hi + usize(1)"]],
 "lower_bound_prefix": [["n >", "n <"], ["mid = lo", "mid = hi"]],
+"many_calls": [["if (i < n)", "if (i <= n)"], ["* usize(2) + usize(1)", "* usize(2) + usize(2)"], ["len(d) - i", "i - len(d)"]],
+"many_results": [["if (low < high)", "if (low <= high)"], ["{ end } else { len(d) }", "{ len(d) } else { end }"], ["if (at < len(d)) { store(element(d, at), u8(9)) } else { unit };", "store(element(d, at), u8(9));"]],
 "merge_count": [["same + ", "same + i + "]],
 "merge_write": [["a) <", "a) >"], ["k = usize(0", "k = usize(2"]],
 "option_break": [["Option<usize>::Some(i", "Option<usize>::Some(i + usize(1)"]],
