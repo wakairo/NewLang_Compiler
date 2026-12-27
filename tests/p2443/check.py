@@ -55,8 +55,11 @@ with tempfile.TemporaryDirectory() as directory:
 # that yields C must yield the guard, so a new emitter cannot leave it out.
 emitted_count = 0
 for path in sorted(source.parents[1].rglob("*.nl")):
+    # The longest, p2492/adler32.nl, needs 6 s with UBSan on a quiet machine,
+    # but once passed 60 s on a slow and busy one. Its speed is not the matter
+    # here.
     c17 = subprocess.run([compiler, str(path)], stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, timeout=60).stdout
+                         stderr=subprocess.DEVNULL, timeout=180).stdout
     if c17:
         without_guard(c17)
         emitted_count += 1
