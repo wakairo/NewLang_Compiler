@@ -9422,26 +9422,26 @@ static void key_add(KeyWriter *w, uint64_t word)
         w->answer->key[w->answer->key_count - 1] = word;
 }
 
-/* A world numbers the refs and spans that it meets in its own order. */
+/* What a place can hold. A world numbers the arrays that it meets in its own
+ * order, so their shape stands for them. */
 static void key_type(KeyWriter *w, NLTypeId type)
 {
+    const NLSemanticTypeView *const t = &w->c->types[type - 1].view;
     key_add(w, type <= w->types ? type : 0);
     if (type <= w->types)
         return;
-    const NLSemanticTypeView *const t = &w->c->types[type - 1].view;
-    if (t->kind != NL_TYPE_REF && t->kind != NL_TYPE_SPAN &&
-        t->kind != NL_TYPE_ARRAY) {
+    if (t->kind != NL_TYPE_ARRAY) {
         w->failed = true;
         return;
     }
     key_add(w, t->field_count);
     key_add(w, (uint64_t)t->unknown_extent | (uint64_t)t->owns_heap << 1);
-    key_add(w, (uint64_t)t->kind << 8 | (uint64_t)t->access << 1 |
-                   (uint64_t)t->is_exclusive);
     key_type(w, t->target);
 }
 
 static void key_value(KeyWriter *, NLValueId);
+/* The order in which the arguments reach the places names them, so the key
+ * tells which arguments lend the same place, or a part of it. */
 static void key_place(KeyWriter *w, NLPlaceId id)
 {
     if (!id || w->places[id]) {
@@ -9450,43 +9450,44 @@ static void key_place(KeyWriter *w, NLPlaceId id)
     }
     w->places[id] = ++w->place_order;
     const NLSemanticPlaceView *const p = &w->c->places[id - 1];
+    if (!p->live || p->unreached || p->payload_occurrence ||
+        p->governing_domain || p->placement.region) {
+        w->failed = true;
+        return;
+    }
     key_add(w, w->place_order);
     key_type(w, p->type);
-    key_add(w, (uint64_t)p->live | (uint64_t)p->independent_root << 1 |
-                   (uint64_t)p->unreached << 2 |
-                   (uint64_t)p->implicit_local << 3 |
-                   (uint64_t)p->stand_in << 4 |
-                   (uint64_t)(p->payload_occurrence != 0) << 5);
-    key_add(w, p->governing_domain);
-    key_add(w, p->placement.region);
+    key_add(w, (uint64_t)p->independent_root |
+                   (uint64_t)p->implicit_local << 1 |
+                   (uint64_t)p->stand_in << 2);
     key_add(w, p->parent_field_index);
-    key_add(w, p->fixed_field_count);
     key_value(w, p->current_value);
     key_place(w, p->parent_aggregate);
     key_place(w, p->parent_sum);
 }
 
-static void key_reference(KeyWriter *w, const NLReferenceFacts *r)
+/* Only a ref that is known to be good, and lends one place, has an answer. */
+static void key_reference(KeyWriter *w, const NLSemanticValueView *v)
 {
     const NLSemanticContext *const c = w->c;
-    key_place(w, r->place);
-    key_add(w, (uint64_t)r->provenance << 8 | (uint64_t)r->readable |
-                   (uint64_t)r->writable << 1 |
-                   (uint64_t)(r->assumed != 0) << 2 |
-                   (uint64_t)(r->scope && c->scopes[r->scope - 1].active) << 3 |
-                   (uint64_t)(r->scope != 0) << 4 |
-                   (uint64_t)(r->place && c->places[r->place - 1].incarnation ==
-                                              r->incarnation)
-                       << 5);
-    key_add(w, r->occurrence_dependency != 0);
-    if (r->occurrence_dependency) {
-        const NLSemanticOccurrenceView *const o =
-            &c->occurrences[r->occurrence_dependency - 1];
-        key_add(w, o->live);
-        key_place(w, o->root);
+    const NLReferenceFacts *const r = &v->reference;
+    if (v->reference_count || !r->place || r->assumed ||
+        r->provenance != NL_PROVENANCE_VALID || r->occurrence_dependency ||
+        !r->scope || !scope_active(c, r->scope) ||
+        c->places[r->place - 1].incarnation != r->incarnation) {
+        w->failed = true;
+        return;
     }
+    key_add(w, (uint64_t)r->readable | (uint64_t)r->writable << 1);
+    key_place(w, r->place);
+    key_add(w, v->span_start);
+    key_add(w, v->span_length);
+    key_add(w, (uint64_t)v->span_open | (uint64_t)v->span_formal << 1);
+    key_value(w, v->length_value);
 }
 
+/* The type of an argument is that of its parameter, and gives the types of its
+ * parts. */
 static void key_value(KeyWriter *w, NLValueId id)
 {
     if (!id || w->values[id]) {
@@ -9495,41 +9496,59 @@ static void key_value(KeyWriter *w, NLValueId id)
     }
     w->values[id] = ++w->value_order;
     const NLSemanticValueView *const v = &w->c->values[id - 1];
-    key_add(w, w->value_order);
-    key_type(w, v->type);
-    key_add(w, v->carrier);
-    key_add(w, v->dependencies);
-    if (v->value_dependency_count || v->allocation_region || v->domain ||
-        v->slot_place)
+    const NLSemanticTypeKind kind = w->c->types[v->type - 1].view.kind;
+    if (v->dependencies != NL_DEPENDENCY_FREE || v->value_dependency_count ||
+        v->allocation_region || v->domain || v->slot_place ||
+        v->scalar_bounds.unentered) {
         w->failed = true;
-    key_reference(w, &v->reference);
-    key_add(w, v->reference_count);
-    for (size_t i = 0; i < v->reference_count; ++i)
-        key_reference(w, &v->references[i]);
-    key_add(w, v->span_start);
-    key_add(w, v->span_length);
-    key_value(w, v->length_value);
-    key_add(w, v->variant);
-    key_add(w, (uint64_t)v->span_open | (uint64_t)v->span_formal << 1 |
-                   (uint64_t)v->scalar_bounds.unentered << 2);
-    key_add(w, v->absent_variants);
-    const NLIntegerType *const integer =
-        nl_integer_kind(w->c->types[v->type - 1].view.kind);
+        return;
+    }
+    key_add(w, w->value_order);
+    if (kind == NL_TYPE_REF || kind == NL_TYPE_SPAN)
+        key_reference(w, v);
     if (!w->failed &&
         !grow(&w->answer->facts, &w->answer->fact_count, sizeof(NumberFacts),
               w->answer->out_of_memory))
         w->failed = true;
     if (!w->failed)
         w->answer->facts[w->answer->fact_count - 1] =
-            (NumberFacts){v->scalar_bounds, v->scalar_value, integer,
-                          v->scalar_known};
-    key_add(w, v->field_count);
+            (NumberFacts){v->scalar_bounds, v->scalar_value,
+                          nl_integer_kind(kind), v->scalar_known};
     for (size_t i = 0; i < v->field_count; ++i)
         key_value(w, v->fields[i]);
+    key_add(w, v->variant);
+    key_add(w, v->absent_variants);
     key_value(w, v->sum_payload);
-    key_add(w, v->payload_bounds != NULL);
     for (size_t i = 0; v->payload_bounds && i < NL_SEMANTIC_MAX_VARIANTS; ++i)
         key_value(w, v->payload_bounds[i]);
+}
+
+/* A body refuses what conflicts with a live capability of its callers. An
+ * ordinary ref conflicts only with the end or an exclusive loan of its place,
+ * and a body can do neither to a place of a caller. */
+static bool lent_apart(const KeyWriter *w)
+{
+    const NLSemanticContext *const c = w->c;
+    for (size_t i = 0; i < c->value_count; ++i) {
+        const NLSemanticValueView *const v = &c->values[i];
+        const NLSemanticTypeView *const t = &c->types[v->type - 1].view;
+        if (v->carrier == NL_CARRIER_ENDED ||
+            (t->kind != NL_TYPE_REF && t->kind != NL_TYPE_SPAN) ||
+            (t->is_exclusive && suspended(c, i + 1)))
+            continue;
+        for (size_t k = 0; k < nl_sem_ref_count(*v); ++k) {
+            const NLReferenceFacts r = nl_sem_ref_fact(*v, k);
+            if ((r.scope && !scope_active(c, r.scope)) ||
+                (!t->is_exclusive && !r.occurrence_dependency))
+                continue;
+            if (!r.place || !r.scope || r.occurrence_dependency)
+                return false;
+            for (size_t p = 0; p < c->place_count; ++p)
+                if (w->places[p + 1] && nl_fixed_overlap(c, r.place, p + 1))
+                    return false;
+        }
+    }
+    return true;
 }
 
 /* The key of a call, or NULL if no answer can stand for it. */
@@ -9538,7 +9557,9 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
                               const NLCheckedNodeId *arguments)
 {
     const NLSemanticContext *const c = caller->context;
-    if (!caller->answers || caller->paths ||
+    if (!caller->answers || caller->paths || caller->unreached ||
+        caller->closure_probe || caller->allocated_slice ||
+        caller->symbolic_domains ||
         f->kind != NL_CHECKED_REGISTERED_CALL || f->body->foreign ||
         f->caller_effects || f->hidden_dependencies || f->owner_receiver ||
         caller->owner_choice || f->result > caller->answer_types ||
@@ -9563,70 +9584,13 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
         w.answer->function = id;
         w.answer->out_of_memory = &caller->answers->out_of_memory;
     }
-    key_add(&w, (uint64_t)caller->unreached << 1 |
-                    (uint64_t)caller->allocated_slice << 2 |
-                    (uint64_t)(caller->allocated_slice &&
-                               caller->in_source_loan)
-                        << 3 |
-                    (uint64_t)caller->closure_probe << 4 |
-                    (uint64_t)caller->allocation_depth << 8);
-    key_add(&w, caller->symbolic_domains != 0);
     for (size_t i = 0; !w.failed && i < f->count; ++i) {
         const NLCheckedNodeView *const a =
             nl_checked_node_view(caller->artifact, arguments[i]);
-        key_type(&w, a->type);
-        key_add(&w, a->contextually_weakened);
         key_value(&w, a->result_count == 1 ? a->results[0].value : 0);
     }
-    /* A live ref of the caller to one of these places restricts the body.
-     * Several that lend the same restrict it as one does, in any order. */
-    const size_t reached = w.place_order;
-    size_t *lent = NULL, lent_count = 0;
-    for (size_t i = 0; !w.failed && reached && i < c->value_count; ++i) {
-        const NLSemanticValueView *const v = &c->values[i];
-        if (v->carrier == NL_CARRIER_ENDED)
-            continue;
-        if (v->value_dependency_count)
-            w.failed = true;
-        const NLSemanticTypeView *const t = &c->types[v->type - 1].view;
-        if (w.values[i + 1] ||
-            (t->kind != NL_TYPE_REF && t->kind != NL_TYPE_SPAN) ||
-            (t->is_exclusive && suspended(c, i + 1)))
-            continue;
-        for (size_t k = 0; !w.failed && k < nl_sem_ref_count(*v); ++k) {
-            const NLReferenceFacts r = nl_sem_ref_fact(*v, k);
-            if (r.scope && !c->scopes[r.scope - 1].active)
-                continue;
-            bool meets = !r.place || !r.scope;
-            for (size_t p = 0; !meets && p < c->place_count; ++p)
-                meets = w.places[p + 1] && w.places[p + 1] <= reached &&
-                        nl_fixed_overlap(c, r.place, p + 1);
-            if (!meets)
-                continue;
-            if (r.place && !w.places[r.place])
-                key_place(&w, r.place);
-            const size_t start = w.answer->key_count;
-            key_type(&w, v->type);
-            key_reference(&w, &r);
-            if (w.failed || !grow(&lent, &lent_count, sizeof(*lent),
-                                  w.answer->out_of_memory)) {
-                w.failed = true;
-                break;
-            }
-            lent[lent_count - 1] = start;
-            for (size_t e = 0; e + 1 < lent_count; ++e) {
-                const uint64_t *const key = w.answer->key;
-                const size_t n = w.answer->key_count - start;
-                if (lent[e] + n <= start &&
-                    !memcmp(key + lent[e], key + start, n * sizeof(*key))) {
-                    w.answer->key_count = start;
-                    --lent_count;
-                    break;
-                }
-            }
-        }
-    }
-    free(lent);
+    if (!w.failed && w.place_order && !lent_apart(&w))
+        w.failed = true;
     free(w.values);
     free(w.places);
     if (w.failed) {
