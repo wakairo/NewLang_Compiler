@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Every 20 seconds: the time, the load, the stall times of the kernel, the CPU
+# Every 20 seconds: the time, the load, what handles a crash, the stall times of the kernel, the CPU
 # counters (the 8th is steal), the free memory, and the 6 busiest processes.
 while :; do
-    echo "MACHINE $(date -u +%T) load $(cut -d' ' -f1-3 /proc/loadavg)"
+    echo "MACHINE $(date -u +%T) load $(cut -d' ' -f1-3 /proc/loadavg) core $(cut -c1-40 /proc/sys/kernel/core_pattern)"
     for kind in cpu io memory; do
         if test -r "/proc/pressure/$kind"; then sed "s/^/  $kind /" "/proc/pressure/$kind"; fi
     done

@@ -126,6 +126,18 @@ jobs:
                                f"missing={missing}")
           PY
 
+      - name: Stop the crash reporter of the runner
+        # Many tests end a program by abort() on purpose. Each time the runner started apport, which
+        # takes about a second of CPU and 30 MB. Hundreds of them piled up (load 315, no free memory),
+        # and unrelated tests ran into their time limits (#2580).
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "before: $(cat /proc/sys/kernel/core_pattern)"
+          if systemctl cat apport.service > /dev/null 2>&1; then sudo systemctl mask --now apport.service; fi
+          echo "after: $(cat /proc/sys/kernel/core_pattern)"
+          if grep -q apport /proc/sys/kernel/core_pattern; then echo "::error::apport is still active"; exit 1; fi
+
       - name: Execute selected frontend/C17 CTests (NO LLVM; PARTIAL)
         id: run
         shell: bash
@@ -147,8 +159,7 @@ jobs:
           ctest_workers="$detected_nproc"
           if test "$ctest_workers" -gt "$ctest_cap"; then ctest_workers="$ctest_cap"; fi
           echo "T753 chosen CTest workers=$ctest_workers detected=$detected_nproc cap=$ctest_cap"
-          # Short tests have run into their limits near the end of this job only (#2580). Keep what the
-          # machine did, and show it when a test fails.
+          # Keep what the machine did, and show it when a test fails.
           bash .github/ci-evidence/machine.sh > "$RUNNER_TEMP/machine.txt" 2>&1 &
           machine=$!
           ctest_started=$(date +%s)
