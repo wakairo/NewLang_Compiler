@@ -1,0 +1,58 @@
+# name, source, code of the refusal, words of the first note
+and1	fn f(a: u8) -> u8 { a & u8(1) }\n	P5-EXPRESSION-UNSUPPORTED	integers have no & | ^; the low bits are x % u8(16), the high bits x / u8(16)
+args	fn g(a: u8) -> u8 { a }\nfn f(a: u8) -> u8 { g(a, a) }\n	P3-ARITY	it is declared as `fn g(a: u8) -> u8`
+argt	fn g(a: u8) -> u8 { a }\nfn f(a: usize) -> u8 { g(a) }\n	P3-TYPE-MISMATCH	it is declared as `fn g(a: u8) -> u8`
+arm	fn f(a: u8) -> usize { if (a > u8(1)) { usize(1) } else { u8(1) } }\n	P13-IF-RESULT	end both arms with a value of the same type, or both with unit
+arrow	fn f(o: Option<u8>) -> u8 { match o { Some(x) => x, None => u8(0) } }\n	P6-ARM-BLOCK	fix: write `{ x }`
+assertcalc	fn f(a: usize, i: usize) -> unit { assert(i + a < usize(9)); unit }\n	USIZE-ADDITION-SOURCE-PRECISION	likely fix: write `let part1 = i + a; assert(part1 < usize(9))`
+assertlen	fn f(s: span<read,u8>, i: usize) -> unit { assert(i < len(s)); unit }\n	ASSERT-CONDITION-PROFILE	likely fix: write `let part1 = len(s); assert(i < part1)`
+assign	fn f(a: u8) -> u8 { let b = a; b = u8(2); b }\n	P5-EXPRESSION-UNSUPPORTED	a let is not assigned again; give the new value a new name, or make it a variable of a loop and pass the next value in continue(...)
+bareret	fn f(a: u8) -> unit { return; }\n	P9-BARE-RETURN	fix: insert `unit` after `fn f(a: u8) -> unit { return`
+bracecount	fn f(a: u8) -> u8 { if (a > u8(1)) { u8(1) } else { u8(2) }\nfn g(a: u8) -> u8 { a }\n	P5-EXPECTED-ITEM-END	likely fix: insert `}` after `if (a > u8(1)) { u8(1) } else { u8(2) }`
+cast	fn f(a: u8) -> usize { a as usize }\n	P5-EXPECTED-ITEM-END	fix: write `usize(a)`
+char	fn f(a: u8) -> bool { a == 'x' }\n	P2-LEXICAL-UNSUPPORTED	fix: write `u8(120)`
+cmpand	fn f(a: u8, b: u8) -> bool { a > b && a + b > u8(1) }\n	USIZE-ADDITION-SOURCE-PRECISION	likely fix: write `a > b && { a + b } > u8(1)`
+comment	/* x */ fn f(a: u8) -> u8 { a }\n	P2-LEXICAL-UNSUPPORTED	fix: leave out `/* x */`
+const	const N: usize = 3;\nfn f(a: u8) -> u8 { a }\n	P11-DECLARATION	likely fix: write `fn N() -> usize { usize(3) }`
+ctor	sum D { A, B(u8) }\nfn f(d: D) -> D { D::C }\n	P6-UNKNOWN-VARIANT	the variants are those of `sum D { A, B(u8) }`
+dot	struct P { x: u8, y: u8 }\nfn f(p: P) -> u8 { p.x }\n	SOURCE-DOT-RESERVED	fix: write `p@x`
+dupname	fn f(a: u8) -> u8 { let b = a; let b = a; b }\n	P5-DUPLICATE-BINDING	give this let a name that is not used yet
+elseif	fn f(a: u8) -> u8 { if (a == u8(1)) { u8(1) } else if (a == u8(2)) { u8(2) } else { u8(0) } }\n	P13-IF-ELSE-BLOCK	fix: write `{ if (a == u8(2)) { u8(2) } else { u8(0) } }`
+enum	enum N { A, B }\nfn f(a: u8) -> u8 { a }\n	P11-DECLARATION	likely fix: write `sum`
+eqbool	fn f(a: bool) -> bool { a == true }\n	BOOL-COMPARISON-UNSUPPORTED	likely fix: write `a`
+exh	sum D { A, B(u8) }\nfn f(d: D) -> u8 { match d { A => { u8(1) }, } }\n	P6-EXHAUSTIVENESS	add the missing `B(value) => { ... }`
+field	struct P { x: u8, y: u8 }\nfn f(p: P) -> u8 { p@z }\n	FIELD-UNKNOWN-FIELD	the fields are those of `struct P { x: u8, y: u8 }`
+fnname	fn gg(a: u8) -> u8 { a }\nfn f(a: u8) -> u8 { g(a) }\n	P3-UNKNOWN-CALLEE	-
+for	fn f(a: u8) -> u8 { for i in 0..3 { unit } a }\n	P5-EXPECTED-ITEM-END	the only loop is loop (i = usize(0)) { if (i >= n) { break unit; } else { unit }; ... continue(i + usize(1)); }
+hex	fn f(a: u8) -> bool { a == u8(0x41) }\n	V1-U8-LITERAL-END	fix: write `65`
+index	fn f(s: span<read,u8>) -> u8 { s[0] }\n	P5-EXPRESSION-UNSUPPORTED	likely fix: write `read(element(s, usize(0)))`
+lannot	fn f(a: u8) -> u8 { let b: u8 = a; b }\n	P5-ANNOTATION-UNSUPPORTED	fix: write `let b = a;`
+letmut	fn f(a: u8) -> u8 { let mut b = a; b }\n	P5-EXPECTED-BINDING-EQUAL	likely fix: write `let b`
+lit	fn f(a: u8) -> bool { a == 1 }\n	P5-EXPECTED-EXPRESSION	likely fix: write `u8(1)`
+litlet	fn f(a: u8) -> u8 { let b = 1; a }\n	P5-EXPECTED-EXPRESSION	likely fix: write `usize(1)`
+ltype	fn f(a: u8) -> u8 { let b: int = a; b }\n	P5-ANNOTATION-UNSUPPORTED	fix: write `let b = a;`
+missf	struct P { x: u8, y: u8 }\nfn f(p: P) -> P { P { x: u8(1) } }\n	P5-AGGREGATE-FIELD-COUNT	-
+mix	fn f(a: bool, b: bool, c: bool) -> bool { a && b || c }\n	LOGICAL-OPERATOR-MIX	likely fix: write `{ a && b } || c`
+mixt	fn f(a: u8, b: usize) -> bool { a < b }\n	USIZE-LESS-THAN-TYPE	both sides need the same integer type; convert one of them, as in usize(x)
+name	fn f(alpha: u8) -> u8 { alhpa }\n	P3-UNKNOWN-BINDING	likely fix: write `alpha`
+neg	fn f(a: i32) -> i32 { -a }\n	P5-EXPECTED-EXPRESSION	-
+nested	fn f(n: usize) -> usize { loop (i = usize(0)) { if (i >= n) { break i; } else { unit }; loop (j = usize(0)) { if (j >= n) { break unit; } else { unit }; continue(j + usize(1)); }; continue(i + usize(1)); } }\n	P14-LOOP-NESTED	move the inner loop into a function of its own, and call it here
+noelse	fn f(a: u8) -> u8 { if (a == u8(1)) { return u8(1); }; u8(0) }\n	P13-IF-ELSE	fix: insert `else { unit }` after `> u8 { if (a == u8(1)) { return u8(1); }`
+noelse2	fn f(a: u8) -> u8 { if (a == u8(1)) { return u8(1); }\n u8(0) }\n	P13-IF-ELSE	fix: insert `else { unit };` after `> u8 { if (a == u8(1)) { return u8(1); }`
+nosemi	fn f(a: u8) -> u8 { let b = a\n let c = b; c }\n	P5-EXPECTED-ITEM-END	fix: insert `;` after `fn f(a: u8) -> u8 { let b = a`
+nosemiif	fn f(a: u8) -> u8 { if (a == u8(1)) { return u8(1); } else { unit }\n u8(0) }\n	P5-EXPECTED-ITEM-END	fix: insert `;` after `= u8(1)) { return u8(1); } else { unit }`
+not	fn f(a: bool) -> bool { !a }\n	P5-EXPECTED-EXPRESSION	likely fix: write `if (a) { false } else { true }`
+notif	fn f(a: bool) -> unit { if (!a) { return unit; } else { unit }; unit }\n	P5-EXPECTED-EXPRESSION	likely fix: write `if (a) { false } else { true }`
+novoid	fn f(a: u8) { unit }\n	P11-RESULT-ARROW	likely fix: insert `-> unit` after `fn f(a: u8)`
+ops1	fn f(a: usize, b: usize, c: usize) -> bool { a + b * c > usize(3) }\n	USIZE-ADDITION-SOURCE-PRECISION	likely fix: write `{ a + { b * c } } > usize(3)`
+optnone	fn f(a: u8) -> Option<u8> { None }\n	P3-UNKNOWN-BINDING	likely fix: insert `Option<u8>::` after `fn f(a: u8) -> Option<u8> {`
+paren	fn f(a: u8, b: u8) -> bool { (a > b) }\n	P5-EXPECTED-EXPRESSION	likely fix: write `a > b`
+paren2	fn f(a: usize, b: usize) -> bool { (a / b) > usize(1) }\n	P5-EXPECTED-EXPRESSION	likely fix: write `{ a / b } > usize(1)`
+pluseq	fn f(a: u8) -> u8 { let b = a; b += u8(2); b }\n	P5-EXPECTED-EXPRESSION	a let is not assigned again; give the new value a new name, or make it a variable of a loop and pass the next value in continue(...)
+ptype	fn f(a: int) -> u8 { u8(1) }\n	P3-UNKNOWN-TYPE	likely fix: write `i32`
+refread	fn f(s: span<read,u8>) -> u8 { if (len(s) > usize(0)) { element(s, usize(0)) } else { u8(0) } }\n	P13-JOIN-PRECISION	-
+rett	fn f(a: u8) -> usize { a }\n	P8-BODY-RESULT	end the body with a value of type `usize`, and no ; after it
+retunit	fn f(a: u8) -> u8 { let b = a; }\n	P8-BODY-RESULT	end the body with a value of type `u8`, and no ; after it
+some	fn f(a: u8) -> Option<u8> { Some(a) }\n	P3-UNKNOWN-CALLEE	likely fix: insert `Option<u8>::` after `fn f(a: u8) -> Option<u8> {`
+str	fn f(a: u8) -> u8 { let s = "abc"; a }\n	P2-LEXICAL-UNSUPPORTED	there is no such mark; text is a list of numbers, such as Array<u8, 2>{u8(104), u8(105)}
+while	fn f(a: u8) -> u8 { while (a > u8(1)) { unit } a }\n	P5-EXPRESSION-UNSUPPORTED	the only loop is loop (i = usize(0)) { if (i >= n) { break unit; } else { unit }; ... continue(i + usize(1)); }

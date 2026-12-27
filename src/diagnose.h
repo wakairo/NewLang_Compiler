@@ -33,7 +33,7 @@ typedef struct {
 } NLEdit;
 
 enum {
-    NL_REPAIR_EDITS = 8,
+    NL_REPAIR_EDITS = 64,
     NL_REPAIR_FIXES = 4
 };
 
