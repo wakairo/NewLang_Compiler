@@ -24,8 +24,9 @@ typedef struct {
     size_t visible_count;
     CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
     size_t count, entry_function;
-    /* Called with the answer of a body that the walk has yet to meet. */
-    bool awaited[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
+    /* Called with the answer of a body that the walk has yet to meet. The
+     * functions that need no declaration have numbers too. */
+    bool awaited[NL_SEMANTIC_MAX_ENTRIES];
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
     NLTypeId unit, u8, u16, byte, usize, boolean, address;
