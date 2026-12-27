@@ -234,7 +234,8 @@ ADMITTED = json.loads((ROOT.parent / "p2437/admitted.json").read_bytes())["p1579
 def negative():
     # P2260 observes the original named-divisor input with its known divisor.
     # The frozen unknown-plus precision stop is now a native positive in p2399.
-    for name in ("equal-unrelated", "zero-inner", "recursive-call"):
+    # recursive-call is accepted since #2557: tests/p2557/recursion.py runs its C.
+    for name in ("equal-unrelated", "zero-inner"):
         case = ORACLE[name]
         diagnostic = case["check"]
         checked = run([CLI, "--check", source(name)], success=diagnostic == "PASS")

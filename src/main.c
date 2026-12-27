@@ -6589,7 +6589,8 @@ static int compile_exports(const char *path, const NLSource *source,
         calloc(root->data.function_unit.count, sizeof(*calls));
     CopyCallPlan plan = {.assume_contracts = assume_contracts,
                          .library = library ? library->name : NULL};
-    size_t count = 0;
+    ExportCall *cycles = NULL;
+    size_t count = 0, cycle_count = 0;
     int result = 1;
     if (!calls)
         return report_error("V0-C-RESOURCE", "cannot plan the C entries", path,
@@ -6658,7 +6659,15 @@ static int compile_exports(const char *path, const NLSource *source,
             "EXPORT-NONE", "a C library needs an export(c) function", path, 4);
         goto done;
     }
-    if (copy_call_complete(&plan, context) != COPY_CALL_READY) {
+    const CopyCallAdmission bodies =
+        export_cycles(&plan, context, &cycles, &cycle_count);
+    if (bodies == COPY_CALL_RESOURCE) {
+        result = report_error("V0-C-RESOURCE",
+                              "cannot plan the recursive functions", path, 1);
+        goto done;
+    }
+    if (bodies != COPY_CALL_READY ||
+        copy_call_complete(&plan, context) != COPY_CALL_READY) {
         result = report_error("V1-BACKEND-UNSUPPORTED",
                               "a type of the unit has no C17 carrier", path, 4);
         goto done;
@@ -6687,6 +6696,7 @@ static int compile_exports(const char *path, const NLSource *source,
         result = report_error("V0-C-OUTPUT", "failed to emit the C library",
                               path, 1);
 done:
+    export_calls_destroy(cycles, cycle_count);
     export_calls_destroy(calls, count);
     return result;
 }
@@ -6697,11 +6707,12 @@ done:
  * include links, a loop is an ordinary loop, and the ordinary emitter writes
  * the C. */
 typedef struct {
-    const NLSource *source;    /* input: loaded once, for both readings */
-    bool ordinary;             /* input: the reading to use */
-    bool retained;             /* output: the unit has a bounded declaration */
-    bool specialized;          /* output: a specialized route took a loop */
-    bool undeclared;           /* output: it refused that declaration itself */
+    const NLSource *source; /* input: loaded once, for both readings */
+    bool ordinary;          /* input: the reading to use */
+    bool retained;          /* output: the unit has a bounded declaration */
+    bool specialized;       /* output: a specialized route took a loop */
+    bool undeclared;        /* output: it refused that declaration itself */
+    bool recursive; /* output: only the ordinary reading has its functions */
     NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
     NLUnenteredArms unentered; /* output: what to tell where it is accepted */
 } UnitReading;
@@ -6779,6 +6790,8 @@ static int compile_v0_reading(const char *path, bool check_only,
     NLSyntaxTree *unit = NULL, *entry_tree = NULL;
     NLSemanticContext *context = NULL;
     NLCheckedFragment *entry = NULL;
+    ExportCall *cycles = NULL;
+    size_t cycle_count = 0;
     int result = 1;
 
     NLParseDiagnostic parse_diagnostic = {0};
@@ -6823,6 +6836,16 @@ static int compile_v0_reading(const char *path, bool check_only,
                                    n->view.span.end_byte == at.end_byte;
         result = render_check_failure(source, &unit_diagnostic.diagnostic,
                                       &diagnostic_path);
+        goto cleanup;
+    }
+
+    for (size_t i = 0; i < context->function_count; ++i)
+        reading->recursive |= context->functions[i].summary != NULL;
+    if (reading->recursive && !reading->ordinary) {
+        result = report_unsupported(source, unit, context,
+                                    "a recursive function has no specialized "
+                                    "route",
+                                    path);
         goto cleanup;
     }
 
@@ -6960,7 +6983,16 @@ static int compile_v0_reading(const char *path, bool check_only,
             goto unsupported_contracts;
         /* The entry of a process returns unit. */
         if (root_view && root_view->type == nl_semantic_unit_type(context))
-            admission = copy_call_prepare(&copy_calls, entry, evidence, true);
+            admission =
+                copy_call_enter(&copy_calls, entry, evidence, true, false);
+        if (admission == COPY_CALL_READY) {
+            nl_h_custody_hold(entry);
+            admission =
+                export_cycles(&copy_calls, context, &cycles, &cycle_count);
+            nl_h_custody_release(entry);
+        }
+        if (admission == COPY_CALL_READY)
+            admission = copy_call_complete(&copy_calls, context);
         if (admission == COPY_CALL_INVALID)
             goto invalid_evidence;
         goto copy_call;
@@ -7225,6 +7257,7 @@ invalid_evidence:
     result = report_error("V0-C-EVIDENCE", "invalid checked entry evidence",
                           path, 1);
 cleanup:
+    export_calls_destroy(cycles, cycle_count);
     free(export_call);
     nl_checked_destroy(entry);
     nl_syntax_tree_destroy(entry_tree);
@@ -7302,11 +7335,11 @@ static int compile_unit(const char *path, const NLSource *source,
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||
                              status == NL_CHECK_OUT_OF_MEMORY;
-        if (decided || readings[0].undeclared ||
+        if (decided || readings[0].undeclared || readings[0].recursive ||
             (results[0] == CHECK_REFUSED &&
              (results[i] == GENERATION_REFUSED || !readings[0].retained)))
             selected = i;
-        if (decided || (!readings[0].retained &&
+        if (decided || (!readings[0].retained && !readings[0].recursive &&
                         (results[0] == CHECK_REFUSED ? !readings[0].specialized
                                                      : export_name != NULL)))
             break;

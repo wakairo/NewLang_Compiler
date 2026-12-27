@@ -78,6 +78,41 @@ static NLCheckStatus export_call_check(ExportCall *call, NLSemanticContext *c,
     return status;
 }
 
+/* Plans the body of each function that a call saw only as its signature. The
+ * calls live as long as the plan. */
+static CopyCallAdmission export_cycles(CopyCallPlan *plan, NLSemanticContext *c,
+                                       ExportCall **calls, size_t *count)
+{
+    for (size_t function = 0; function < c->function_count;) {
+        bool known = !plan->recursive[function];
+        for (size_t i = 0; !known && i < plan->count; ++i)
+            known = plan->functions[i].id == function + 1;
+        if (known) {
+            ++function;
+            continue;
+        }
+        ExportCall *const more = realloc(*calls, (*count + 1) * sizeof(*more));
+        if (!more)
+            return COPY_CALL_RESOURCE;
+        *calls = more;
+        ExportCall *const call = &more[(*count)++];
+        *call = (ExportCall){.function = function + 1};
+        NLCheckDiagnostic ignored = {0};
+        const NLCheckStatus status = export_call_check(call, c, &ignored);
+        if (status != NL_CHECK_OK)
+            return status == NL_CHECK_OUT_OF_MEMORY ? COPY_CALL_RESOURCE
+                                                    : COPY_CALL_UNSUPPORTED;
+        const CopyCallAdmission admission = copy_call_enter(
+            plan, call->entry, nl_h_custody_entry_evidence(call->entry), true,
+            true);
+        nl_h_custody_hold(call->entry);
+        if (admission != COPY_CALL_READY)
+            return admission;
+        function = 0; /* its body can call one that was passed over */
+    }
+    return COPY_CALL_READY;
+}
+
 static bool export_emit_value_type(FILE *stream, const NLSemanticContext *c,
                                    NLTypeId type)
 {
@@ -606,7 +641,8 @@ static bool export_emit_definition(FILE *stream, const NLSemanticContext *c,
     }
     if (fprintf(stream, "    %snl_fn_%zu(",
                 function->result == nl_semantic_unit_type(c) ? "" : "return ",
-                call->function) < 0)
+                call->function) < 0 ||
+        (function->summary && fputs(function->count ? "1, " : "1", stream) < 0))
         return false;
     for (size_t i = 0; i < function->count; ++i) {
         const NLExportParameter *const p = &forms[i];

@@ -169,7 +169,7 @@ tests/generated/p2127/a1794203c829.nl	3	P5-DUPLICATE-BINDING
 tests/generated/p2127/a8387cf634a3.nl	3	P3-UNKNOWN-TYPE
 tests/generated/p2127/af494c848229.nl	3	P5-DESTRUCTURE-TYPE
 tests/generated/p2127/cb08f3f54392.nl	3	P5-FIELD-TYPE
-tests/generated/p2137/913620d8b6e5.nl	3	P11-RECURSIVE-ANALYSIS-PRECISION
+tests/generated/p2137/913620d8b6e5.nl	0	-
 tests/generated/p2137/91f07328259a.nl	3	V1-U8-LITERAL-RANGE
 tests/generated/p2137/939f536ef42e.nl	3	P3-ARGUMENT-RESULTS
 tests/generated/p2137/a4e5bf03028a.nl	3	P8-BODY-RESULT
@@ -1230,7 +1230,7 @@ tests/p1579/source/ledger-shared.nl	0	-
 tests/p1579/source/named-divisor.nl	0	-
 tests/p1579/source/parcels-extracted.nl	0	-
 tests/p1579/source/parcels-flat.nl	0	-
-tests/p1579/source/recursive-call.nl	3	P11-RECURSIVE-ANALYSIS-PRECISION
+tests/p1579/source/recursive-call.nl	0	-
 tests/p1579/source/return-call.nl	0	-
 tests/p1579/source/unknown-plus.nl	0	-
 tests/p1579/source/zero-inner.nl	3	USIZE-REMAINDER-ZERO

@@ -73,6 +73,7 @@ void nl_semantic_destroy(NLSemanticContext *context)
             free((void *)context->functions[i].name);
             free(context->functions[i].parameters);
             nl_body_release(context->functions[i].body);
+            nl_body_release(context->functions[i].summary);
         }
     }
     NLNominalFamily *family = context->nominal_family;
@@ -235,6 +236,13 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                     if (status != NL_CHECK_OK)
                         goto failure;
                     copy->functions[i].body = original->body;
+                }
+                copy->functions[i].summary = NULL;
+                if (original->summary != NULL) {
+                    status = nl_body_retain(original->summary);
+                    if (status != NL_CHECK_OK)
+                        goto failure;
+                    copy->functions[i].summary = original->summary;
                 }
                 char *name = NULL;
                 status = copy_name(original->name, &name);

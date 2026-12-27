@@ -80,8 +80,7 @@ failure:
     return status;
 }
 
-NLCheckStatus nl_body_create_foreign(const char *name,
-                                     const NLFunctionParameter *parameters,
+NLCheckStatus nl_body_create_summary(const NLFunctionParameter *parameters,
                                      size_t count, NLFunctionBody **out)
 {
     size_t size = sizeof("{c()}");
@@ -99,7 +98,7 @@ NLCheckStatus nl_body_create_foreign(const char *name,
     const size_t length = strlen(text);
     NLSource *source = NULL;
     const NLSourceStatus created =
-        nl_source_create(text, length, "<extern-c>", &source);
+        nl_source_create(text, length, "<summary>", &source);
     free(text);
     NLFunctionBody *body = NULL;
     NLCheckStatus status =
@@ -111,15 +110,28 @@ NLCheckStatus nl_body_create_foreign(const char *name,
     nl_source_destroy(source);
     if (status != NL_CHECK_OK)
         return status;
+    for (NLSyntaxNode *n = body->syntax->nodes; n; n = n->owned_next)
+        if (n->view.kind == NL_SYNTAX_EXPR_CALL)
+            n->view.kind = NL_SYNTAX_FOREIGN_CALL;
+    *out = body;
+    return NL_CHECK_OK;
+}
+
+NLCheckStatus nl_body_create_foreign(const char *name,
+                                     const NLFunctionParameter *parameters,
+                                     size_t count, NLFunctionBody **out)
+{
+    NLFunctionBody *body = NULL;
+    const NLCheckStatus status =
+        nl_body_create_summary(parameters, count, &body);
+    if (status != NL_CHECK_OK)
+        return status;
     body->foreign = malloc(strlen(name) + 1);
     if (!body->foreign) {
         nl_body_release(body);
         return NL_CHECK_OUT_OF_MEMORY;
     }
     strcpy(body->foreign, name);
-    for (NLSyntaxNode *n = body->syntax->nodes; n; n = n->owned_next)
-        if (n->view.kind == NL_SYNTAX_EXPR_CALL)
-            n->view.kind = NL_SYNTAX_FOREIGN_CALL;
     *out = body;
     return NL_CHECK_OK;
 }
