@@ -11,7 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 newlangc, cc, sanitizer = sys.argv[1:4]
-FLAGS = ["-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-Wno-unused"]
+# A source that compares a value with itself gives such C, whatever the type is.
+FLAGS = ["-std=c17", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-Wno-unused", "-Wno-tautological-compare"]
 if sanitizer != "none":
     FLAGS += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
 IDLE = "fn main() -> unit { unit }\n"
