@@ -138,7 +138,7 @@ def main(compiler, probe, host, sanitizer):
         "wrong-actual-distinct-name": "P3-TYPE-MISMATCH",
     }
     observers = {
-        "transport": ("transport", ["sum", "forward", "observe", "detail", "option", "mark"],
+        "transport": ("observe", ["sum", "forward", "observe", "detail", "option", "mark"],
                       ["scalar", "tag", "tag", "tag", "tag", "tag"],
                       ["sum 71", "forward 2", "sum 71", "forward 3", "observe 2",
                        "sum 71", "observe 2", "sum 71", "observe 3", "observe 1",

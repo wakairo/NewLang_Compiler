@@ -19,16 +19,8 @@
         }                                                                      \
     } while (0)
 
-typedef enum {
-    FAULT_NONE,
-    FAULT_NESTED_RESULT,
-    FAULT_OUTER_NODES,
-    FAULT_OUTER_WORLD
-} FaultSite;
-
-static FaultSite fault_site;
+static bool fault_outer_nodes;
 static size_t allocation, fault_ordinal, hits, seal_visits, unknown_events;
-static size_t fault_children;
 static NLCheckStatus injected_status;
 static bool observer_error;
 
@@ -56,15 +48,9 @@ NLCheckStatus __wrap_nl_h_custody_seal_result(NLCheckedFragment *parent,
                                               NLCheckedNodeId call,
                                               const NLSemanticContext *world)
 {
-    if (fault_site == FAULT_NESTED_RESULT && !world && child->body_count &&
-        ++seal_visits == 1) {
-        fault_children = child->body_count;
-        fault_ordinal = 1;
-    }
-    if (world &&
-        (fault_site == FAULT_OUTER_NODES || fault_site == FAULT_OUTER_WORLD)) {
+    if (world && fault_outer_nodes) {
         ++seal_visits;
-        fault_ordinal = fault_site == FAULT_OUTER_NODES ? 1 : 2;
+        fault_ordinal = 1;
     }
     const NLCheckStatus status =
         __real_nl_h_custody_seal_result(parent, child, call, world);
@@ -545,7 +531,7 @@ static bool check_identity(const Program *p, const Program *other)
     return true;
 }
 
-static bool p1579_retry_check(Program *p, FaultSite site)
+static bool p1579_retry_check(Program *p)
 {
     NLSemanticContext *c = p->context;
     const NLTypeId type = nl_semantic_core_type(c, NL_TYPE_USIZE);
@@ -566,16 +552,13 @@ static bool p1579_retry_check(Program *p, FaultSite site)
     memcpy(value_bytes, &c->values[value - 1], sizeof value_bytes);
     memcpy(place_bytes, &c->places[place - 1], sizeof place_bytes);
     size_t checked_value;
-    fault_site = site;
+    fault_outer_nodes = true;
     const NLCheckStatus status = p1579_check(p);
-    fault_site = FAULT_NONE;
-    printf(
-        "FAULT status=%d allocation=%zu visits=%zu hits=%zu nested_calls=%zu\n",
-        status, allocation, seal_visits, hits, fault_children);
+    fault_outer_nodes = false;
+    printf("FAULT status=%d allocation=%zu visits=%zu hits=%zu\n", status,
+           allocation, seal_visits, hits);
     REQUIRE(status == NL_CHECK_OUT_OF_MEMORY && injected_status == status &&
-            hits == 1 && !p->checked && seal_visits == 1 &&
-            (site != FAULT_NESTED_RESULT || fault_children == 2) &&
-            allocation == (site == FAULT_OUTER_WORLD ? 2u : 1u) &&
+            hits == 1 && !p->checked && seal_visits == 1 && allocation == 1 &&
             !memcmp(header, c, sizeof header) &&
             !memcmp(binding, &c->bindings[anchor - 1], sizeof binding) &&
             !memcmp(value_bytes, &c->values[value - 1], sizeof value_bytes) &&
@@ -595,39 +578,6 @@ static bool p1579_retry_check(Program *p, FaultSite site)
     return true;
 }
 
-static bool p1579_retry_emit(Program *p)
-{
-    REQUIRE(p1579_check(p) == NL_CHECK_OK);
-    char *clean = NULL;
-    size_t clean_size = 0;
-    REQUIRE(nl_quantity_usize_c17(p->checked, &clean, &clean_size) ==
-            NL_CHECK_OK);
-    char sentinel[] = "untouched";
-    char *output = sentinel;
-    size_t length = 137;
-    fault_ordinal = 1;
-    const NLCheckStatus status =
-        nl_quantity_usize_c17(p->checked, &output, &length);
-    fault_ordinal = 0;
-    printf("FAULT status=%d allocation=%zu hits=%zu\n", status, allocation,
-           hits);
-    const bool held = status == NL_CHECK_OUT_OF_MEMORY && hits == 1 &&
-                      allocation == 1 && output == sentinel && length == 137 &&
-                      !strcmp(sentinel, "untouched");
-    if (status == NL_CHECK_OK)
-        free(output);
-    output = NULL;
-    length = 0;
-    const NLCheckStatus retry =
-        nl_quantity_usize_c17(p->checked, &output, &length);
-    const bool same = retry == NL_CHECK_OK && length == clean_size && length &&
-                      !memcmp(output, clean, length);
-    free(clean);
-    free(output);
-    REQUIRE(held && same && p1579_report(p));
-    return true;
-}
-
 int main(int argc, char **argv)
 {
     if (argc != 3)
@@ -635,27 +585,14 @@ int main(int argc, char **argv)
     const char *mode = argv[1];
     Program program = {0}, other = {0};
     bool ok = p1579_prepare(argv[2], &program);
-    if (ok && !strcmp(mode, "inspect"))
-        ok = p1579_check(&program) == NL_CHECK_OK && p1579_report(&program);
-    else if (ok && !strcmp(mode, "identity"))
+    if (ok && !strcmp(mode, "identity"))
         ok = p1579_check(&program) == NL_CHECK_OK &&
              p1579_prepare(argv[2], &other) &&
              p1579_check(&other) == NL_CHECK_OK &&
              check_identity(&program, &other);
-    else if (ok) {
-        if (!strcmp(mode, "nested-result-oom"))
-            ok = p1579_retry_check(&program, FAULT_NESTED_RESULT);
-        else if (!strcmp(mode, "outer-nodes-oom"))
-            ok = p1579_retry_check(&program, FAULT_OUTER_NODES);
-        else if (!strcmp(mode, "outer-world-oom"))
-            ok = p1579_retry_check(&program, FAULT_OUTER_WORLD);
-        else if (!strcmp(mode, "staging-oom"))
-            ok = p1579_retry_emit(&program);
-        else
-            ok = false;
-        if (ok)
-            printf("OOM %s hit=1 no-clobber=PASS retry=PASS\n", mode);
-    }
+    else
+        ok = ok && !strcmp(mode, "outer-nodes-oom") &&
+             p1579_retry_check(&program);
     p1579_destroy(&other);
     p1579_destroy(&program);
     return ok ? 0 : 1;

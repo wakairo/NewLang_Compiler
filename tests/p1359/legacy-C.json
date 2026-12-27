@@ -10,14 +10,6 @@
       "source_sha256": "1cdbc7c97b3483ed103d45948335ee43203361a651f7a8061bfc1e3fe3be0f9b",
       "C_sha256": "5016d9eb08ef0fe11b99d2e2a7f0c54e2632a64c99c2e327f066c8b62459bbd7"
     },
-    "tests/p1335/A-two-calls.nl": {
-      "source_sha256": "bc5094ea1302682bfc30598b60510de8f66e75e2d7d2d2dc2ca219bb1e445aa6",
-      "C_sha256": "dc30c242e955dfbaec1e6239c28b11150b870bbbf253d2f452195ab5aaa145f8"
-    },
-    "tests/p1335/B-two-calls-index1.nl": {
-      "source_sha256": "52c4772f817c3764f3c11ed41ebe79730b2cf470f11ee8d505db8a91be1d78e8",
-      "C_sha256": "7cbaa672de61c4d3a41e197414c510b99a680a92440667b8b6bdd056f0197262"
-    },
     "tests/p1339/A-input67.nl": {
       "source_sha256": "d2a3dd024737911de8f67221d2bb2c9308bbc3630550ab24c0c9b1f8e9f6da99",
       "C_sha256": "f40d3e067663cd6dae2419d8bdc61716596cc772379e51c33cd55367e0eda515"

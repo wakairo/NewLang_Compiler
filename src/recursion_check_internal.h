@@ -188,6 +188,8 @@ static bool cycle_arguments_covered(Check *check, NLSourceSpan span,
                  !cycle_writes(c, function->parameters[j])) ||
                 cycle_holds(c, function, i, j, &parts))
                 continue;
+            /* The caller of this body decides which objects these are. */
+            nl_asked_caller(check->artifact);
             const NLSemanticValueView a =
                 c->values[view(check, arguments[i])->results[0].value - 1];
             const NLSemanticValueView b =

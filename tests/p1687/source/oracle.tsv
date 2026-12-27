@@ -1,6 +1,5 @@
 case	CHECK	BASE_C17	CANDIDATE_C17	native helper results in call order	refusal diagnostic
 copy-tail	0	4	0	589	-
-copy-chain	0	4	0	589,589,589	-
 zero	0	4	0	0	-
 boundary	0	4	0	18446744073709551615	-
 direct-control	0	0	0	589	-

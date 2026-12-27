@@ -15,6 +15,11 @@ inline = runpy.run_path(str(tests / "p1718" / "run.py"))
 observe_inline, one = (inline[name] for name in ("observe", "one"))
 observe_named = runpy.run_path(str(tests / "p1738" / "run.py"))["observe"]
 LOCAL = rb"(nl_local_\d+)"
+# These call one function twice alike. tests/p2567/values.py runs them.
+SHARED = (
+    "direct-early-equal-current-3-index1", "direct-early-less-current-5-index1", "direct-late-less-current-3-index1",
+    "inline-late-less-current-3-index0", "named-late-equal-current-5-index1",
+)
 
 
 def trace(label, *values):
@@ -146,6 +151,8 @@ def main(compiler, cc, sanitizer):
         work = Path(directory)
         for cases in (positives(), controls()):
             for name, source, oracle in cases:
+                if name in SHARED:
+                    continue
                 case = work / name
                 case.mkdir()
                 raw = verify(case, source, compiler)

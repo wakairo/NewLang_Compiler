@@ -13,7 +13,6 @@ fixed_field_checked_c.integration	0.95	1.23	0.76
 frontend_build_policy.integration	0.46	1.11	1.32
 heap_link_failures.unit	1.6	0.7	0.37
 live_tail_handoff_native.integration	2.9	4.85	4.79
-nested_u8_checked_c.integration	5.53	4.7	11.54
 node_initial_native.integration	1.81	1.99	2.52
 node_join_both_issuer_oom.unit	1.82	0.89	0.46
 node_join_oom.unit	1.09	0.73	0.46
@@ -79,7 +78,6 @@ p1208_combined_source.unit	4.24	2.19	1.75
 p1208_native.integration	2.3	1.61	0.75
 p1208_oom.unit	2.23	1.25	1.02
 p1332_negative_cli_oom.integration	1.06	0.28	0.16
-p1335_native.integration	0.46	1.04	1.17
 p1335_negative_cli_oom.integration	2.93	0.93	0.59
 p1339_native.integration			1
 p1343_native.integration			1.12
@@ -125,15 +123,9 @@ p1549_positive.unit			2.04
 p1554_positive.unit			1.99
 p1561_positive.unit			1.85
 p1567_positive.unit			1.33
-p1579_positive.unit	1.12	0.62	1.22
-p1587_native.unit	1.34	0.9	2.34
 p1592_native_and_boundaries.unit	1.07	0.72	2.04
-p1596_native_and_boundaries.unit	2.47	1.01	2.52
-p1598_formal_copy_native.unit	1.16	0.67	1.59
 p1605_copy_native.unit	2.43	0.52	0.7
 p1605_if_arm_native.unit	2.86	1	1.33
-p1615_multi_argument_native.unit	4.12	1.29	1.74
-p1623_typed_arguments_native.unit	3.11	1.01	1.32
 p1628_implicit_unit_native.unit	1.44	0.91	1.22
 p1632_named_bool_discard.unit	2.86	1.03	1.35
 p1638_scope.unit	1.37	0.76	1.02
@@ -502,4 +494,3 @@ raw_limit.unit	4.72	2.56	2.57
 two_heap_failures.unit	4	3.53	1.97
 two_heap_native.integration	5.88	8.15	10.03
 typed_owner_faults.unit	9.57	4.23	3.43
-u8_call_checked_c.integration	2.82	3.52	5.69

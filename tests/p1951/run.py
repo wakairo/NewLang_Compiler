@@ -23,6 +23,8 @@ caller, observe, prediction, trace, before_return, run, state = (
     tests[name] for name in ("caller", "observe", "prediction", "trace", "before_return", "run", "state")
 )
 LOCAL, FUNCTION = tests["LOCAL"], tests["FUNCTION"]
+# These call one function twice alike. tests/p2567/values.py runs them.
+SHARED = ("scalar-rr-named-high-right-first-known-shared", "unit-rr-named-high-right-first-known-shared")
 
 
 def verify_prefix(data, source, oracle):
@@ -145,6 +147,8 @@ def suite(args, root):
     accepted = taken = rejected = 0
     for items in (compositions(), controls()):
         for name, text, oracle in items:
+            if name in SHARED:
+                continue
             directory = root / name
             directory.mkdir()
             source = directory / (name + ".nl")
@@ -162,7 +166,7 @@ def suite(args, root):
         else:
             negative(directory, source, status, args.compiler)
             rejected += 1
-    assert accepted == 106 and taken + rejected == 17
+    assert accepted == 104 and taken + rejected == 17
     print(f"{accepted} positive sources, {taken} taken by the ordinary emitter and {rejected} output-preserving refusals")
 
 

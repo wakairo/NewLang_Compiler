@@ -93,14 +93,14 @@ class Shards(unittest.TestCase):
         self.assertEqual(scope.prefixes(["tests/old/a", "tests/new/b", "tests/new/c",
                                          "tests/helper.c", "src/other/a"]), ["new", "old"])
         tests = {name: (["probe"], {}) for name in ("cli.check_source", "llvm.c_api",
-                                                    "nested_u8_checked_c.integration", "other")}
+                                                    "p2567_values.integration", "other")}
         self.assertEqual(run.scoped_tests(tests, "Full", "GCC"), tests)
         with self.assertRaises(SystemExit):
             run.scoped_tests(tests, "unknown", "GCC")
         for cfg in ("Clang", "GCC Release"):
             self.assertEqual(run.scoped_tests(tests, "PR", cfg).keys(), {"cli.check_source", "llvm.c_api"})
         selected = run.scoped_tests(tests, "PR", "Production")
-        self.assertEqual(selected.keys(), {"cli.check_source", "nested_u8_checked_c.integration"})
+        self.assertEqual(selected.keys(), {"cli.check_source", "p2567_values.integration"})
         run.plan(selected, "Production", {})
 
     def test_gates(self):

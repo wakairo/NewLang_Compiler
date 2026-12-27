@@ -85,6 +85,11 @@ fn main() -> unit { let r = f(usize(3)); assert(r == usize(0)); unit }
     "main_cycle": """fn main() -> unit { let r = go(usize(3)); assert(r == usize(0)); unit }
 fn go(n: usize) -> usize { if (n == usize(77)) { main(); usize(1) } else { usize(0) } }
 """,
+    "calls_again": """fn f(p: ref<write,u32>, n: usize) -> u32 { let v = read(p); if (v < u32(100)) { store(p, v + u32(1)); } else { unit }; if (n == usize(0)) { read(p) } else { f(p, n - usize(1)) } }
+fn w(p: ref<write,u32>, n: usize) -> u32 { let r = f(p, n); let v = read(p); if (v < u32(100)) { store(p, v + u32(10)); } else { unit }; r }
+fn t(p: ref<write,u32>, n: usize) -> u32 { w(p, n); w(p, n); w(p, n) }
+fn main() -> unit { let v = u32(0); let a = loan_write(v) { |p| t(p, usize(2)) }; assert(a == u32(29)); assert(v == u32(39)); let b = loan_write(v) { |p| t(p, usize(2)) }; assert(b == u32(68)); assert(v == u32(78)); unit }
+""",
     "hanoi": """fn hanoi(n: u32, from: u8, to: u8, via: u8, moves: ref<write,u32>) -> unit { if (n == u32(0)) { return unit; } else { unit }; hanoi(n - u32(1), from, via, to, moves); let m = read(moves); if (m < u32(100000)) { store(moves, m + u32(1)); } else { unit }; hanoi(n - u32(1), via, to, from, moves) }
 fn main() -> unit { let m = u32(0); loan_write(m) { |p| hanoi(u32(5), u8(0), u8(1), u8(2), p) }; assert(m == u32(31)); unit }
 """,

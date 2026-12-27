@@ -692,7 +692,11 @@ static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
     const NLLinearAnswer early = search_all(search, goal, MAX_COMBINATIONS);
     if (early != NL_LINEAR_LIMIT)
         return early;
-    return has_example(search, goal) ? NL_LINEAR_NO : decide(search, goal);
+    /* Both answers were checked against the facts, so the order is only a
+     * matter of cost. */
+    const NLLinearAnswer exact = decide(search, goal);
+    return exact == NL_LINEAR_LIMIT && has_example(search, goal) ? NL_LINEAR_NO
+                                                                 : exact;
 }
 
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,

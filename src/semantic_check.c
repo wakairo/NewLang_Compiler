@@ -110,8 +110,10 @@ typedef struct BorrowedArm {
 /* A few whole-source loop relations are recognised by their shape and keep a
  * proof of their own. What one of them cannot finish, the ordinary loop can
  * still accept, so their use is not a reason to reject a unit. */
+typedef struct CallAnswers CallAnswers;
 typedef struct {
     bool ordinary_only, shaped;
+    CallAnswers *answers; /* of the calls of one entry, or NULL */
 } LoopRoutes;
 
 typedef struct {
@@ -175,8 +177,10 @@ typedef struct {
 } Paths;
 
 typedef struct Check {
-    Paths *paths;            /* borrowed while one path of a body is checked */
-    bool closing_call;       /* one path of this call stands for the others */
+    CallAnswers *answers; /* borrowed while definitions are checked, or NULL */
+    size_t answer_types;  /* the types that every definition knows */
+    Paths *paths;         /* borrowed while one path of a body is checked */
+    bool closing_call;    /* one path of this call stands for the others */
     LoopRoutes *loop_routes; /* borrowed through one checked unit */
     NLCheckedFragment *origin_root, *origin_invocation;
     NLCheckedNodeId origin_call;
@@ -2068,8 +2072,10 @@ static bool selected_point(Check *check, NLCheckedNodeId reference,
     for (size_t i = 0; actual;
          ++i, actual = view(check->caller, actual)->next_argument)
         if (c->bindings[check->function_binding_floor + i].view.value ==
-            point->given)
+            point->given) {
+            nl_asked_caller(check->artifact);
             return selected_point(check->caller, actual, point);
+        }
     return true;
 }
 
@@ -2347,6 +2353,9 @@ static bool shared_payload(Check *, NLValueId, NLSourceSpan);
 static bool heap_array_idle(Check *check, NLPlaceId place, NLSourceSpan span)
 {
     const NLSemanticContext *const c = check->context;
+    /* So no other call can use what is found of a body that is open here. */
+    for (const Check *open = check; open; open = open->caller)
+        nl_asked_caller(open->artifact);
     for (size_t i = 0; i < c->value_count; ++i) {
         NLSemanticValueView v = c->values[i];
         if (v.carrier == NL_CARRIER_ENDED)
@@ -9502,10 +9511,667 @@ static bool element_written(Check *check, NLValueId given, NLValueId now,
     return true;
 }
 
+/* ---- Answers of calls that a definition has already checked (#2567) ----
+ *
+ * Checking a definition checks the body of each function that it calls, for
+ * each call. The answer is the same if everything that the body can read is
+ * the same. The key of an answer is all of that, with places and values named
+ * by the order in which the arguments reach them, so it also tells which
+ * arguments name the same place. An answer is what the call leaves: its result
+ * and the new contents of what its arguments let it write.
+ *
+ * An answer does not keep the relations that the proof of the body found. A
+ * definition that fails with answers is therefore checked again without them.
+ */
+typedef struct {
+    NLSemanticValueView view;
+    size_t first; /* of the members in the list below: fields, then the
+                   * payload, then what is known of each variant */
+} AnswerPart;
+typedef struct {
+    size_t parameter, depth, fields[NL_SEMANTIC_MAX_DEPTH], part;
+} AnswerWrite;
+/* What a call knows of one number. The key only says that there is one. An
+ * answer that was found with less knowledge stands for this call as well. */
+typedef struct {
+    NLScalarBounds bounds;
+    uint64_t value;
+    const NLIntegerType *type; /* NULL for what is not an integer */
+    bool known;
+} NumberFacts;
+typedef struct CallAnswer {
+    struct CallAnswer *next, *next_same; /* function */
+    size_t function;
+    uint64_t *key;
+    size_t key_count;
+    NumberFacts *facts; /* of the values in the key, in their order */
+    size_t fact_count;
+    size_t work;   /* bodies and branches of a walk without answers */
+    size_t result; /* one-based part, zero without a result */
+    AnswerPart *parts;
+    size_t part_count;
+    size_t *members;
+    size_t member_count;
+    AnswerWrite *writes;
+    size_t write_count;
+    bool *out_of_memory;
+    /* For an entry: the walked body, or NULL after a trial discarded it. */
+    const NLCheckedFragment *evidence;
+} CallAnswer;
+/* Less work than this is done again for a call that knows more. */
+enum {
+    CHEAP_WORK = 16
+};
+struct CallAnswers {
+    CallAnswer *first[256];
+    CallAnswer *of[NL_SEMANTIC_MAX_ENTRIES + 1]; /* each function */
+    size_t used; /* how often an answer stood for a body */
+    bool out_of_memory;
+    size_t spared; /* work that answers stood for */
+};
+
+static bool grow(void *list, size_t *count, size_t size, bool *out_of_memory)
+{
+    void **const at = list;
+    if (!(*count & (*count - 1))) {
+        void *const more = realloc(*at, (*count ? 2 * *count : 1) * size);
+        if (!more) {
+            *out_of_memory = true;
+            return false;
+        }
+        *at = more;
+    }
+    ++*count;
+    return true;
+}
+
+static void answer_free(CallAnswer *a)
+{
+    if (a) {
+        if (a->evidence)
+            ((NLCheckedFragment *)a->evidence)->answer = NULL;
+        free(a->key);
+        free(a->facts);
+        free(a->parts);
+        free(a->members);
+        free(a->writes);
+        free(a);
+    }
+}
+
+static void answers_free(CallAnswers *answers)
+{
+    for (size_t i = 0; i < 256; ++i)
+        while (answers->first[i]) {
+            CallAnswer *const next = answers->first[i]->next;
+            answer_free(answers->first[i]);
+            answers->first[i] = next;
+        }
+}
+
+/* Integers, bool, unit, and ordinary Copy packages of them. */
+static bool plain_data(const NLSemanticContext *c, NLTypeId type, size_t depth)
+{
+    const NLTypeEntry *const e = &c->types[type - 1];
+    if (depth > 16 || e->view.owns_heap || e->foreign || e->linked)
+        return false;
+    if (e->view.kind == NL_TYPE_UNIT || e->view.kind == NL_TYPE_BOOL ||
+        nl_integer_kind(e->view.kind))
+        return true;
+    if (nl_fixed_array_type(c, type))
+        return plain_data(c, e->view.target, depth + 1);
+    if (nl_ordinary_copy_product_type(c, type)) {
+        for (size_t i = 0; i < e->view.field_count; ++i)
+            if (!plain_data(c, e->field_types[i], depth + 1))
+                return false;
+        return true;
+    }
+    if (nl_ordinary_copy_sum_type(c, type)) {
+        for (size_t i = 0; i < e->view.variant_count; ++i)
+            if (e->variant_types[i] &&
+                !plain_data(c, e->variant_types[i], depth + 1))
+                return false;
+        return true;
+    }
+    return false;
+}
+
+/* What a ref can lend: plain data, heap arrays of it, and structs of these. */
+static bool lent_data(const NLSemanticContext *c, NLTypeId type, size_t depth)
+{
+    const NLTypeEntry *const e = &c->types[type - 1];
+    if (nl_heap_array_type(c, type))
+        return plain_data(c, e->view.target, depth + 1);
+    if (!e->view.owns_heap)
+        return plain_data(c, type, depth);
+    if (depth > 16 || e->foreign || e->linked ||
+        !nl_ordinary_copy_product_type(c, type))
+        return false;
+    for (size_t i = 0; i < e->view.field_count; ++i)
+        if (!lent_data(c, e->field_types[i], depth + 1))
+            return false;
+    return true;
+}
+
+typedef struct {
+    const NLSemanticContext *c;
+    CallAnswer *answer;
+    size_t *values, order; /* numbers of the values met */
+    bool failed;
+} KeyWriter;
+
+static void key_add(KeyWriter *w, uint64_t word)
+{
+    if (!w->failed && !grow(&w->answer->key, &w->answer->key_count,
+                            sizeof(word), w->answer->out_of_memory))
+        w->failed = true;
+    if (!w->failed)
+        w->answer->key[w->answer->key_count - 1] = word;
+}
+
+static void key_value(KeyWriter *, NLValueId);
+/* No two places have the same value, and a value lists its parts, so the
+ * numbers of the values tell which arguments lend the same place, or a part of
+ * it. The type of a parameter gives the type of what it lends. */
+static void key_place(KeyWriter *w, NLPlaceId id)
+{
+    const NLSemanticContext *const c = w->c;
+    const NLSemanticPlaceView *const p = &c->places[id - 1];
+    if (!p->current_value || p->governing_domain || p->placement.region)
+        w->failed = true;
+    /* A body cannot change a sum while the caller holds its payload. */
+    for (size_t i = 0; !w->failed && i < c->occurrence_count; ++i)
+        w->failed = c->occurrences[i].live &&
+                    nl_fixed_contains(c, id, c->occurrences[i].root);
+    if (w->failed)
+        return;
+    key_add(w, (uint64_t)p->independent_root |
+                   (uint64_t)p->implicit_local << 1 |
+                   (uint64_t)p->stand_in << 2 |
+                   (uint64_t)(p->parent_aggregate != 0) << 3);
+    key_value(w, p->current_value);
+}
+
+/* Only a ref that is known to be good, and lends one place, has an answer. */
+static void key_reference(KeyWriter *w, const NLSemanticValueView *v)
+{
+    const NLSemanticContext *const c = w->c;
+    const NLReferenceFacts *const r = &v->reference;
+    if (v->reference_count || !r->place || r->assumed ||
+        r->provenance != NL_PROVENANCE_VALID || r->occurrence_dependency ||
+        !r->scope || !scope_active(c, r->scope) ||
+        c->places[r->place - 1].incarnation != r->incarnation) {
+        w->failed = true;
+        return;
+    }
+    key_place(w, r->place);
+    key_add(w, v->span_start);
+    key_add(w, v->span_length);
+    key_add(w, (uint64_t)v->span_open | (uint64_t)v->span_formal << 1);
+}
+
+/* The type of an argument is that of its parameter, and gives the types of its
+ * parts. */
+static void key_value(KeyWriter *w, NLValueId id)
+{
+    if (!id || w->values[id]) {
+        key_add(w, id ? w->values[id] : 0);
+        return;
+    }
+    w->values[id] = ++w->order;
+    const NLSemanticValueView *const v = &w->c->values[id - 1];
+    const NLSemanticTypeKind kind = w->c->types[v->type - 1].view.kind;
+    if (v->dependencies != NL_DEPENDENCY_FREE || v->scalar_bounds.unentered) {
+        w->failed = true;
+        return;
+    }
+    key_add(w, w->order);
+    if (kind == NL_TYPE_REF || kind == NL_TYPE_SPAN)
+        key_reference(w, v);
+    if (!w->failed && !grow(&w->answer->facts, &w->answer->fact_count,
+                            sizeof(NumberFacts), w->answer->out_of_memory))
+        w->failed = true;
+    if (!w->failed)
+        w->answer->facts[w->answer->fact_count - 1] =
+            (NumberFacts){v->scalar_bounds, v->scalar_value,
+                          nl_integer_kind(kind), v->scalar_known};
+    /* That of a span, or of a heap array that is lent. */
+    key_value(w, v->length_value);
+    key_add(w, v->field_count);
+    for (size_t i = 0; i < v->field_count; ++i)
+        key_value(w, v->fields[i]);
+    if (kind != NL_TYPE_SUM)
+        return;
+    key_add(w, v->variant);
+    key_add(w, v->absent_variants);
+    key_value(w, v->sum_payload);
+    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+        key_value(w, v->payload_bounds ? v->payload_bounds[i] : 0);
+}
+
+/* The key of a call, or NULL if no answer can stand for it. */
+static CallAnswer *answer_key(const Check *caller, size_t id,
+                              const NLFunctionEntry *f,
+                              const NLCheckedNodeId *arguments)
+{
+    const NLSemanticContext *const c = caller->context;
+    /* 0 walks every body again, to compare with (NEWLANG_REUSE_ANSWERS). */
+    if (!NL_REUSE_ANSWERS || !caller->answers || caller->paths ||
+        caller->unreached || caller->allocated_slice ||
+        caller->symbolic_domains || f->body->foreign ||
+        /* The key does not say if the call saw the body or the signature. */
+        f->summary || !plain_data(c, f->result, 0))
+        return NULL;
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
+        if (!plain_data(c, f->parameters[i], 0) &&
+            ((t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN) ||
+             t.is_exclusive || !lent_data(c, t.target, 0)))
+            return NULL;
+    }
+    KeyWriter w = {.c = c,
+                   .answer = calloc(1, sizeof(CallAnswer)),
+                   .values = calloc(c->value_count + 1, sizeof(size_t))};
+    w.failed = !w.answer || !w.values;
+    if (w.failed)
+        caller->answers->out_of_memory = true;
+    if (w.answer) {
+        w.answer->function = id;
+        w.answer->out_of_memory = &caller->answers->out_of_memory;
+    }
+    for (size_t i = 0; !w.failed && i < f->count; ++i) {
+        const NLCheckedNodeView *const a =
+            nl_checked_node_view(caller->artifact, arguments[i]);
+        key_value(&w, a->result_count == 1 ? a->results[0].value : 0);
+    }
+    free(w.values);
+    if (w.failed) {
+        answer_free(w.answer);
+        return NULL;
+    }
+    return w.answer;
+}
+
+/* Whether everything that `known` allows is also allowed by `asked`. */
+static bool number_covers(const NumberFacts *asked, const NumberFacts *known)
+{
+    const NLScalarBounds a = asked->bounds, k = known->bounds;
+    if (asked->known)
+        return known->known && asked->value == known->value;
+    if (!a.present)
+        return true;
+    if (k.present && a.lower == k.lower && a.upper == k.upper &&
+        a.excludes_zero <= k.excludes_zero &&
+        a.excludes_ones <= k.excludes_ones)
+        return true;
+    if (!asked->type || (!known->known && !k.present))
+        return false;
+    /* The endpoints are in mathematical order, unlike a known value. */
+    const uint64_t zero = nl_integer_sign(asked->type),
+                   ones = nl_integer_mask(asked->type) ^ zero,
+                   lower = known->known ? known->value ^ zero : k.lower,
+                   upper = known->known ? lower : k.upper;
+    return a.lower <= lower && upper <= a.upper &&
+           (!a.excludes_zero || (!known->known && k.excludes_zero) ||
+            zero < lower || zero > upper) &&
+           (!a.excludes_ones || (!known->known && k.excludes_ones) ||
+            ones < lower || ones > upper);
+}
+
+/* An answer holds for each call that knows as much or more. A small body is
+ * walked again for more knowledge, as its answer can then say more. */
+static bool answer_covers(const CallAnswer *a, const CallAnswer *call)
+{
+    if (a->function != call->function || a->key_count != call->key_count ||
+        a->fact_count != call->fact_count ||
+        /* A call without arguments has no key at all. */
+        (a->key_count &&
+         memcmp(a->key, call->key, a->key_count * sizeof(*a->key)) != 0))
+        return false;
+    for (size_t i = 0; i < a->fact_count; ++i)
+        if (!number_covers(&a->facts[i], &call->facts[i]) ||
+            (a->work < CHEAP_WORK &&
+             !number_covers(&call->facts[i], &a->facts[i])))
+            return false;
+    return true;
+}
+
+/* The C of a function needs the body of one call of it, whichever that is. A
+ * trial that is given up takes the bodies that it walked with it. A body that
+ * is left was walked before that trial began, or in it. */
+static bool answer_has_body(const CallAnswers *answers, size_t function)
+{
+    for (const CallAnswer *a = answers->of[function]; a; a = a->next_same)
+        if (a->evidence)
+            return true;
+    return false;
+}
+
+static size_t answer_bucket(const CallAnswer *a)
+{
+    uint64_t h = a->function;
+    for (size_t i = 0; i < a->key_count; ++i)
+        h = (h ^ a->key[i]) * UINT64_C(0x9e3779b97f4a7c15) ^ h >> 29;
+    return (size_t)(h >> 56);
+}
+
+/* Copies a package into the answer. Returns its one-based part, or zero. */
+static size_t answer_part(CallAnswer *a, const NLSemanticContext *c,
+                          NLValueId id)
+{
+    const NLSemanticValueView v = c->values[id - 1];
+    if (v.reference.place || v.reference_count || v.value_dependency_count ||
+        v.length_value ||
+        !grow(&a->parts, &a->part_count, sizeof(*a->parts), a->out_of_memory))
+        return 0;
+    const size_t part = a->part_count,
+                 bounds = v.payload_bounds ? NL_SEMANTIC_MAX_VARIANTS : 0,
+                 first = a->member_count;
+    a->parts[part - 1] = (AnswerPart){.view = v, .first = first};
+    for (size_t i = 0; i < v.field_count + 1 + bounds; ++i) {
+        if (!grow(&a->members, &a->member_count, sizeof(*a->members),
+                  a->out_of_memory))
+            return 0;
+        a->members[a->member_count - 1] = 0;
+    }
+    for (size_t i = 0; i < v.field_count + 1 + bounds; ++i) {
+        const NLValueId member = i < v.field_count ? v.fields[i]
+                                 : i == v.field_count
+                                     ? v.sum_payload
+                                     : v.payload_bounds[i - v.field_count - 1];
+        if (!member)
+            continue;
+        const size_t copied = answer_part(a, c, member);
+        if (!copied)
+            return 0;
+        a->members[first + i] = copied;
+    }
+    return part;
+}
+
+/* A new package with the facts of the part. */
+static NLValueId answer_value(Check *check, const CallAnswer *a, size_t part,
+                              NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    const AnswerPart *const from = &a->parts[part - 1];
+    const size_t *const members = &a->members[from->first];
+    NLSemanticValueView v = from->view;
+    const size_t fields = v.field_count;
+    const bool bounded = v.payload_bounds != NULL;
+    v.fields = NULL;
+    v.payload_bounds = NULL;
+    v.sum_payload = 0;
+    NLValueId *const made = fields ? draft_ids(check, fields, span) : NULL;
+    if (fields && !made)
+        return 0;
+    for (size_t i = 0; i < fields; ++i)
+        if (!(made[i] = answer_value(check, a, members[i], span)))
+            return 0;
+    v.fields = made;
+    if (members[fields] &&
+        !(v.sum_payload = answer_value(check, a, members[fields], span)))
+        return 0;
+    if (bounded) {
+        NLValueId known[NL_SEMANTIC_MAX_VARIANTS] = {0};
+        for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+            if (members[fields + 1 + i]) {
+                known[i] =
+                    answer_value(check, a, members[fields + 1 + i], span);
+                if (!known[i])
+                    return 0;
+                nl_sem_end_value(c, known[i]);
+            }
+        if (!host(check, nl_sem_set_payload_bounds(c, &v, known), span))
+            return 0;
+    }
+    const NLValueId id = new_value(check, v, span);
+    if (!id)
+        return 0;
+    for (size_t i = 0; i < fields; ++i) {
+        NLSemanticValueView *const m =
+            &c->values[c->values[id - 1].fields[i] - 1];
+        m->carrier = NL_CARRIER_AGGREGATE;
+        m->aggregate_owner = id;
+    }
+    if (v.sum_payload) {
+        c->values[v.sum_payload - 1].carrier = NL_CARRIER_SUM;
+        c->values[v.sum_payload - 1].sum_owner = id;
+    }
+    return id;
+}
+
+/* What this place held before the call. */
+typedef struct {
+    NLValueId value;
+    NLValueFactId fact;
+    bool live;
+} PlaceBefore;
+
+/* Lists the parts of a place that the call changed. */
+static bool answer_writes(CallAnswer *a, const NLSemanticContext *c,
+                          const PlaceBefore *before, bool *explained,
+                          size_t place_count, NLPlaceId id, AnswerWrite *at)
+{
+    if (id > place_count)
+        return false;
+    const NLSemanticPlaceView p = c->places[id - 1];
+    explained[id - 1] = true;
+    if (p.current_value == before[id - 1].value &&
+        p.current_fact == before[id - 1].fact) {
+        for (size_t i = 0; i < p.fixed_field_count; ++i)
+            if (p.fixed_fields[i] > place_count ||
+                c->places[p.fixed_fields[i] - 1].current_value !=
+                    before[p.fixed_fields[i] - 1].value)
+                return false;
+        return true;
+    }
+    if (p.fixed_field_count) {
+        if (at->depth >= NL_SEMANTIC_MAX_DEPTH)
+            return false;
+        for (size_t i = 0; i < p.fixed_field_count; ++i) {
+            at->fields[at->depth++] = i;
+            const bool ok = answer_writes(a, c, before, explained, place_count,
+                                          p.fixed_fields[i], at);
+            --at->depth;
+            if (!ok)
+                return false;
+        }
+        return true;
+    }
+    if (!p.current_value || !grow(&a->writes, &a->write_count,
+                                  sizeof(*a->writes), a->out_of_memory))
+        return false;
+    AnswerWrite *const w = &a->writes[a->write_count - 1];
+    *w = *at;
+    w->part = answer_part(a, c, p.current_value);
+    return w->part != 0;
+}
+
+/* Notes what the call left, unless it did something that this cannot say. */
+static bool answer_note(Check *caller, CallAnswer *a, NLCheckedNodeId call,
+                        const NLCheckedNodeId *arguments,
+                        const PlaceBefore *before, size_t place_count,
+                        size_t domain_count, size_t region_count)
+{
+    const NLSemanticContext *const c = caller->context;
+    const NLCheckedNodeView *const n = view(caller, call);
+    /* The walk can have replaced the world, and the signature with it. */
+    const NLFunctionEntry *const f = &c->functions[a->function - 1];
+    bool *const explained = calloc(place_count + 1, sizeof(*explained));
+    if (!explained)
+        *a->out_of_memory = true;
+    bool ok = explained && !n->terminates && n->result_count <= 1 &&
+              c->domain_count == domain_count &&
+              c->region_count == region_count;
+    if (ok && n->result_count)
+        ok = (a->result = answer_part(a, c, n->results[0].value)) != 0;
+    for (size_t i = 0; ok && i < f->count; ++i) {
+        const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
+        if ((t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN) ||
+            t.access != NL_ACCESS_WRITE)
+            continue;
+        const NLValueId given =
+            nl_checked_node_view(caller->artifact, arguments[i])
+                ->results[0]
+                .value;
+        const NLSemanticValueView v = c->values[given - 1];
+        if (nl_sem_ref_count(v) != 1)
+            continue;
+        const NLPlaceId root = nl_sem_ref_fact(v, 0).place;
+        if (!root || explained[root - 1])
+            continue;
+        AnswerWrite at = {.parameter = i};
+        ok = answer_writes(a, c, before, explained, place_count, root, &at);
+        for (NLPlaceId p = root; ok && p; p = c->places[p - 1].parent_aggregate)
+            explained[p - 1] = true;
+    }
+    for (size_t i = 0; ok && i < place_count; ++i)
+        ok = c->places[i].live == before[i].live &&
+             (explained[i] || (c->places[i].current_value == before[i].value &&
+                               c->places[i].current_fact == before[i].fact));
+    free(explained);
+    for (size_t i = 0; ok && i < a->part_count; ++i)
+        ok = a->parts[i].view.type <= caller->answer_types;
+    return ok;
+}
+
+/* Leaves what the same call has left before. */
+static bool answer_apply(Check *caller, const CallAnswer *a,
+                         NLCheckedNodeId call, const NLFunctionEntry *f,
+                         const NLCheckedNodeId *arguments)
+{
+    NLSemanticContext *const c = caller->context;
+    const NLSourceSpan span = view(caller, call)->span;
+    for (size_t i = 0; i < a->write_count; ++i) {
+        const AnswerWrite *const w = &a->writes[i];
+        const NLValueId given =
+            view(caller, arguments[w->parameter])->results[0].value;
+        const NLPlaceId root = nl_sem_ref_fact(c->values[given - 1], 0).place;
+        const NLPlaceId place = place_part(c, root, w->fields, w->depth);
+        const NLValueId value = answer_value(caller, a, w->part, span);
+        if (!value)
+            return false;
+        const NLSemanticPlaceView old = c->places[place - 1];
+        if (old.parent_aggregate) {
+            if (!host(caller, nl_fixed_change(c, place, value, true), span))
+                return false;
+        } else {
+            NLValueFactId fact;
+            if (!host(caller, nl_sem_fresh_fact(c, &fact), span))
+                return false;
+            nl_sum_detach(c, place);
+            c->places[place - 1].current_value = value;
+            c->places[place - 1].current_fact = fact;
+            c->values[value - 1].carrier = NL_CARRIER_PLACE;
+            c->values[value - 1].owner_place = place;
+            c->values[old.current_value - 1].carrier = NL_CARRIER_ENDED;
+            c->values[old.current_value - 1].owner_place = 0;
+            nl_sem_end_value(c, old.current_value);
+            if (!host(caller, nl_sum_attach(c, place), span) ||
+                !host(caller, nl_sum_payload_changed(c, place), span))
+                return false;
+        }
+        refresh_bindings(caller, root);
+    }
+    NLCheckedNodeView *n = view(caller, call);
+    n->type = f->result;
+    n->result_count = 0;
+    if (a->result) {
+        const NLValueId result = answer_value(caller, a, a->result, span);
+        if (!result)
+            return false;
+        n = view(caller, call);
+        n->result_count = 1;
+        n->results[0] = (NLCheckedResult){f->result, result};
+    }
+    return true;
+}
+
+static bool walk_body(Check *caller, NLCheckedNodeId call_id,
+                      const NLFunctionEntry *function,
+                      const NLCheckedNodeId *arguments,
+                      NLTypeId expected_parameter);
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
                      NLTypeId expected_parameter)
+{
+    const NLSemanticContext *const c = caller->context;
+    CallAnswer *const key = answer_key(caller, view(caller, call_id)->function,
+                                       function, arguments);
+    CallAnswers *const answers = caller->answers;
+    const NLSourceSpan span = view(caller, call_id)->span;
+    if (!key)
+        return (!answers || !answers->out_of_memory ||
+                host(caller, NL_CHECK_OUT_OF_MEMORY, span)) &&
+               walk_body(caller, call_id, function, arguments,
+                         expected_parameter);
+    const size_t bucket = answer_bucket(key);
+    const CallAnswer *found =
+        caller->definition || answer_has_body(answers, key->function)
+            ? answers->first[bucket]
+            : NULL;
+    while (found && !answer_covers(found, key))
+        found = found->next;
+    if (found) {
+        answer_free(key);
+        ++answers->used;
+        answers->spared += found->work;
+        view(caller, call_id)->answered = true;
+        return answer_apply(caller, found, call_id, function, arguments);
+    }
+    if (!caller->branch_budget)
+        caller->branch_budget = &caller->branch_steps;
+    if (!caller->body_budget)
+        caller->body_budget = &caller->body_steps;
+    const size_t places = c->place_count, domains = c->domain_count,
+                 regions = c->region_count,
+                 work = *caller->body_budget + *caller->branch_budget +
+                        answers->spared;
+    PlaceBefore *const before = malloc((places + 1) * sizeof(*before));
+    if (!before) {
+        answer_free(key);
+        return host(caller, NL_CHECK_OUT_OF_MEMORY, span);
+    }
+    for (size_t i = 0; i < places; ++i)
+        before[i] = (PlaceBefore){c->places[i].current_value,
+                                  c->places[i].current_fact, c->places[i].live};
+    bool ok =
+        walk_body(caller, call_id, function, arguments, expected_parameter);
+    key->work =
+        *caller->body_budget + *caller->branch_budget + answers->spared - work;
+    const NLCheckedFragment *const artifact = caller->artifact;
+    const bool noted =
+        ok && artifact->body_count &&
+        artifact->body_calls[artifact->body_count - 1] == call_id &&
+        !artifact->bodies[artifact->body_count - 1]->asked_caller &&
+        answer_note(caller, key, call_id, arguments, before, places, domains,
+                    regions);
+    free(before);
+    if (noted) {
+        if (!caller->definition) {
+            NLCheckedFragment *const body =
+                artifact->bodies[artifact->body_count - 1];
+            key->evidence = body;
+            body->answer = &key->evidence;
+        }
+        key->next_same = answers->of[key->function];
+        answers->of[key->function] = key;
+        key->next = answers->first[bucket];
+        answers->first[bucket] = key;
+    } else {
+        answer_free(key);
+    }
+    if (ok && answers->out_of_memory)
+        ok = host(caller, NL_CHECK_OUT_OF_MEMORY, span);
+    return ok;
+}
+
+static bool walk_body(Check *caller, NLCheckedNodeId call_id,
+                      const NLFunctionEntry *function,
+                      const NLCheckedNodeId *arguments,
+                      NLTypeId expected_parameter)
 {
     if (caller->branch_budget == NULL)
         caller->branch_budget = &caller->branch_steps;
@@ -9670,6 +10336,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     NLSemanticContext *owner_before = NULL;
     bool scalar_h_read = false, result_world = false;
     Check body = {.caller = caller,
+                  .answers = caller->answers,
+                  .answer_types = caller->answer_types,
                   .paths = caller->paths,
                   .scalar_h_read = &scalar_h_read,
                   .result_world = &result_world,
@@ -20126,6 +20794,8 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
     Check check = {.source = nl_syntax_tree_source(tree),
                    .loop_routes = routes,
                    .paths = paths,
+                   .answers = routes->answers,
+                   .answer_types = context->type_count,
                    .closure_probe = entry == CHECK_CLOSURE_EXPRESSION};
     if (!host(&check, nl_sem_clone(context, &check.context), root->span)) {
         goto failure;
@@ -20332,12 +21002,25 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
                                     NLCheckedFragment **out,
                                     NLCheckDiagnostic *diagnostic, Entry entry)
 {
-    LoopRoutes routes = {0};
     NLCheckDiagnostic unread = {0};
     if (!diagnostic)
         diagnostic = &unread;
+    CallAnswers answers = {0};
+    LoopRoutes routes = {.answers =
+                             entry == CHECK_EXPRESSION ? &answers : NULL};
     NLCheckStatus status =
         check_fragment_by(&routes, NULL, context, tree, out, diagnostic, entry);
+    answers_free(&answers);
+    routes.answers = NULL;
+    /* An answer can say less than the body does, so only a check without them
+     * refuses. */
+    if (answers.used && status != NL_CHECK_OK &&
+        status != NL_CHECK_OUT_OF_MEMORY) {
+        routes = (LoopRoutes){0};
+        *diagnostic = (NLCheckDiagnostic){0};
+        status = check_fragment_by(&routes, NULL, context, tree, out,
+                                   diagnostic, entry);
+    }
     if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT && routes.shaped) {
         routes.ordinary_only = true;
         status = check_fragment_by(&routes, NULL, context, tree, out,
@@ -20917,6 +21600,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
     }
     NLSemanticContext *owner_before = NULL;
     Check definition = {
+        .answers = registration->answers,
+        .answer_types = registration->answer_types,
         .paths = registration->paths,
         .source =
             registration->context->functions[function_id - 1].body->source,
@@ -21241,9 +21926,26 @@ static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm,
                                    const CyclePart *parts)
 {
-    if (check_definition_path(registration, function_id, owner_selector, arm,
-                              parts))
+    CallAnswers *const answers = registration->answers;
+    if (answers) {
+        const Check before = *registration;
+        const size_t used = answers->used;
+        if (check_definition_path(registration, function_id, owner_selector,
+                                  arm, parts))
+            return true;
+        if (answers->used != used &&
+            registration->status != NL_CHECK_OUT_OF_MEMORY) {
+            *registration = before;
+            registration->answers = NULL;
+            const bool ok = check_definition_paths(registration, function_id,
+                                                   owner_selector, arm, parts);
+            registration->answers = answers;
+            return ok;
+        }
+    } else if (check_definition_path(registration, function_id, owner_selector,
+                                     arm, parts)) {
         return true;
+    }
     if (!paths_may_differ(registration->status, &registration->diagnostic))
         return false;
     const Check joined = *registration;
@@ -22808,6 +23510,9 @@ register_function_unit(NLSemanticContext *context,
     /* Symbolic obligations are checked before any ordinary definition walks a
      * known call, independent of declaration/name order or favorable callers.
      */
+    CallAnswers answers = {0};
+    check.answers = &answers;
+    check.answer_types = check.context->type_count;
     for (size_t pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < total; ++i) {
             const FunctionDeclaration *d = &declarations[i];
@@ -22824,10 +23529,13 @@ register_function_unit(NLSemanticContext *context,
             if (!check_definition(&check, d->function)) {
                 d = faulty_definition(&check, declarations, total, d);
                 unit_diagnostic_path(&check, declarations, total, d, path);
+                answers_free(&answers);
                 goto failure;
             }
             place_unentered(check.context->unentered, d);
         }
+    answers_free(&answers);
+    check.answers = NULL;
     check.source = nl_syntax_tree_source(inputs[0]);
     input = 0;
     if (!host(&check, nl_sem_validate(check.context), (NLSourceSpan){0}) ||

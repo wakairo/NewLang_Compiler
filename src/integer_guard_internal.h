@@ -102,6 +102,7 @@ bool nl_integer_same_origin(const NLCheckedFragment *,
                             const NLSemanticContext *, NLValueId, NLValueId);
 NLScalarBounds nl_integer_join_bounds(const NLIntegerType *,
                                       NLSemanticValueView, NLSemanticValueView);
+void nl_asked_caller(const NLCheckedFragment *);
 bool nl_integer_guard_at(const NLCheckedFragment *, const NLSemanticContext *,
                          NLCheckedNodeId, size_t arm, NLIntegerGuard *);
 bool nl_integer_guard_excludes(const NLIntegerGuard *,

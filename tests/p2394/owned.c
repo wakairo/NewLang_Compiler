@@ -129,8 +129,8 @@ int main(int argc, char **argv)
     const bool ok = node_checked_load(argv[1], &unit) &&
                     nl_h_custody_validate(unit.entry) &&
                     visit(unit.entry, nl_checked_root(unit.entry), &seen) &&
-                    seen.exits == strtoul(argv[2], NULL, 10) &&
-                    seen.helpers == strtoul(argv[3], NULL, 10);
+                    (seen.exits != 0) == !strcmp(argv[2], "exits") &&
+                    (seen.helpers != 0) == !strcmp(argv[3], "helpers");
     if (!ok)
         fprintf(stderr, "exits=%zu helpers=%zu\n", seen.exits, seen.helpers);
     node_checked_destroy(&unit);

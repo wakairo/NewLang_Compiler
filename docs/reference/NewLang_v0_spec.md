@@ -7861,7 +7861,7 @@ known acyclic body-sensitive callはcurrent iteration内の通常のstate transf
 calleeのcaller-visible post-state / dependencyはcontinue / break / return edgeへそのまま流れる。
 repeated executionはloop headerのcyclic abstractionが要約してよく、literal infinite inliningを要求しない。
 
-recursive function SCC analysisは独立したprecision problemであり、この版では解かない。
+循環する関数の呼出しの解析の下限は §34.8 に従う。
 
 ## 27.6 continue
 
@@ -8440,6 +8440,8 @@ v0では`?`等の専用propagation syntaxを要求しない。early returnは§2
 
 fatal diagnostic trap は recoverable failure mechanism ではない。
 
+実装は、循環する呼出しの深さに上限を置いてよい。上限を超える呼出しは、本体を始めずに診断 trap で停止する。上限と数え方は、実装が定めて示す。
+
 ---
 
 # 30. UB
@@ -8941,7 +8943,7 @@ let q = n / d;
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
-| 字句ブロックと直接呼出し（§§13.5a,c、18–19.1、27.1–4、27.9、28） | 実引数と block item は実行される辺で記述順に一度ずつ評価する。値を Copy 又は全体移転で fresh formal に渡し、正常 tail 又は明示 Return から実結果を得る。 | 厳密な各型、到達辺の外側 non-Copy availability、出口の責務、scope、実引数と実 call effect を検査する。Return は通常の join に混ぜない。 | 一つの unit で署名を宣言順と独立に解決し、未使用でも本体を検査する。有限の非循環な direct call とブロック、IF、選択済み MATCH における有限の効果を、同じ／異なる actual、実 current package、caller post-state に対応づける。再帰関数の名前解決は通常どおり、汎用 SCC 解析は下限外。 | 静的証明。有限な direct helper と明示的な分岐、whole transfer に整理する。再帰の状態要約などが必要で書き直せない場合は手段なし。 |
+| 字句ブロックと直接呼出し（§§13.5a,c、18–19.1、27.1–4、27.9、28） | 実引数と block item は実行される辺で記述順に一度ずつ評価する。値を Copy 又は全体移転で fresh formal に渡し、正常 tail 又は明示 Return から実結果を得る。 | 厳密な各型、到達辺の外側 non-Copy availability、出口の責務、scope、実引数と実 call effect を検査する。Return は通常の join に混ぜない。 | 一つの unit で署名を宣言順と独立に解決し、未使用でも本体を検査する。有限の非循環な direct call とブロック、IF、選択済み MATCH における有限の効果を、同じ／異なる actual、実 current package、caller post-state に対応づける。再帰関数の名前解決は通常どおり、汎用 SCC 解析は下限外。ただし、循環する direct call の関数が、引数に Copy の値、`ref`、`span` を取り、参照先と要素を含めて `ptr`、`LifetimeDomain`、持ち主を含まず、結果がそれらも `ref`、`span` も含まない Copy の値である時は、次のどの場合にも前提が成り立つ source を下限に含める。結果がその型のどの値でもある場合、write の `ref` と `span` が指す所が変わる場合、引数どうしが重なる場合。本体から分かる結果や効果の関係を使う証明は、下限に含めない。 | 静的証明。有限な direct helper と明示的な分岐、whole transfer に整理する。再帰の状態要約などが必要で書き直せない場合は手段なし。 |
 
 ## 34.9 反復と制御の退出
 

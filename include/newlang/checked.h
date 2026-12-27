@@ -178,6 +178,9 @@ typedef struct {
     NLSymbolId symbol;
     size_t function; /* resolved prelude/registered signature identity */
     bool body_backed;
+    /* The body was not walked for this call: an earlier call of the function
+     * found the same, and its body is the evidence. */
+    bool answered;
     /* All IDs below belong to this artifact's world, including the separately
      * owned synchronous callee body. Never compare across match-arm worlds. */
     struct {

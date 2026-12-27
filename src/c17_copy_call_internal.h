@@ -24,6 +24,9 @@ typedef struct {
     size_t visible_count;
     CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
     size_t count, entry_function;
+    /* Called with the answer of a body that the walk has yet to meet. The
+     * functions that need no declaration have numbers too. */
+    bool awaited[NL_SEMANTIC_MAX_ENTRIES];
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
     NLTypeId unit, u8, u16, byte, usize, boolean, address;
@@ -1635,15 +1638,19 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     const NLFunctionEntry *decl = &c->functions[call->function - 1];
     const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
-    /* Such a call saw the signature. Another entry has the body. */
+    /* Such a call saw the signature. Another entry has the body, and no answer
+     * stands for either. */
     const bool summary =
         body && decl->summary && body->body_owner == decl->summary;
     const NLFunctionBody *const owner = summary ? decl->summary : decl->body;
     NLSemanticTypeView pointer;
-    if (!body || body->context != c || body->h_origin != f->h_origin ||
-        !owner || body->body_owner != owner || !owner->syntax ||
-        body->source != owner->source ||
-        nl_syntax_tree_source(owner->syntax) != body->source ||
+    if ((call->answered
+             ? body || !plan->world_sealed || decl->summary
+             : !body || body->context != c || body->h_origin != f->h_origin ||
+                   !owner || body->body_owner != owner ||
+                   body->source != owner->source) ||
+        !decl->body || !decl->body->syntax ||
+        nl_syntax_tree_source(decl->body->syntax) != decl->body->source ||
         decl->kind != NL_CHECKED_REGISTERED_CALL ||
         decl->count != call->argument_count ||
         decl->count != decl->body->count ||
@@ -1709,6 +1716,10 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
         } else if (!copy_call_expression(plan, frame, arg, depth + 1)) {
             return false;
+        }
+        if (call->answered) {
+            arg = actual->next_argument;
+            continue;
         }
         if (!first || first + i > c->binding_count)
             return false;
@@ -1776,6 +1787,10 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
         }
         arg = actual->next_argument;
+    }
+    if (call->answered) {
+        plan->awaited[call->function - 1] = true;
+        return !arg;
     }
     if (arg || ++frame->calls > f->body_count ||
         decl->count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
@@ -5868,6 +5883,11 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     const bool planned = copy_call_expression(plan, &frame, id, 0);
     nl_h_custody_release(entry);
     plan->visible_count = 0;
+    for (size_t i = 0; i < plan->count; ++i)
+        plan->awaited[plan->functions[i].id - 1] = false;
+    for (size_t i = 0; planned && i < c->function_count; ++i)
+        if (plan->awaited[i])
+            return COPY_CALL_INVALID;
     if (!planned)
         return plan->range_oom ? COPY_CALL_RESOURCE : COPY_CALL_UNSUPPORTED;
     return COPY_CALL_READY;

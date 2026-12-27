@@ -540,16 +540,18 @@ static bool limits(void)
     chain[0] = 0;
     for (size_t i = 0; i < 14; ++i) {
         char declaration[100];
+        /* A call with a pointer checks the body of its function again. */
         if (i == 13)
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn w%zu()->unit{}", i);
+                           "fn w%zu(p:ptr<u8>)->unit{}", i);
         else
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn w%zu()->unit{w%zu();w%zu();}", i, i + 1, i + 1);
+                           "fn w%zu(p:ptr<u8>)->unit{w%zu(p);w%zu(p);}", i,
+                           i + 1, i + 1);
         strcat(chain, declaration);
     }
     CHECK(unit_register(f.context, chain, NL_CHECK_RESOURCE_LIMIT,
-                        "P11-BODY-WORK-LIMIT"));
+                        "P3-RESOURCE-LIMIT"));
     nl_semantic_destroy(f.context);
     return true;
 }
