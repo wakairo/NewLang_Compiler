@@ -1,7 +1,7 @@
 #include "../p974/support.h"
 #include <stdio.h>
 
-static bool run(const char *path, bool direct, bool mixed, size_t expected_old)
+static bool run(const char *path, bool direct, size_t expected_old)
 {
     NLSemanticContext *base = NULL, *foreign_base = NULL;
     TestNode a = {0}, b = {0}, foreign = {0};
@@ -12,8 +12,6 @@ static bool run(const char *path, bool direct, bool mixed, size_t expected_old)
           p974_find(foreign.entry, false, &z));
     CHECK(p974_get(&x, false) && p974_validate(&x, false, true));
     CHECK(x.caller != y.caller && x.caller->context != y.caller->context);
-    if (mixed)
-        CHECK(nl_h_origin_validate(a.entry));
     const NLCheckedNodeView *root =
         nl_checked_node_view(x.body, nl_checked_root(x.body));
     CHECK(root && root->kind == NL_CHECKED_BLOCK && !root->tail &&
@@ -47,8 +45,6 @@ static bool run(const char *path, bool direct, bool mixed, size_t expected_old)
     foreign_event.kind = NL_COPY_BODY_INITIALIZE;
     CHECK(nl_checked_copy_body_event_validate(x.caller, x.call, 0,
                                               &foreign_event) != NL_CHECK_OK);
-    if (mixed)
-        CHECK(emit(a.entry, true, NULL, 0));
     NLCheckedFragment *f = x.caller, *body = x.body;
     NLSemanticContext *current = (NLSemanticContext *)f->context;
     size_t function = f->nodes[x.call - 1].function - 1;
@@ -164,11 +160,6 @@ static bool run(const char *path, bool direct, bool mixed, size_t expected_old)
         NLCopyBodyView observed;
         bool got = nl_checked_copy_body_view(f, x.call, &observed);
         NLCheckStatus valid = nl_checked_copy_body_validate(f, x.call, &x.view);
-        char *output = NULL;
-        size_t bytes = 777;
-        NLNodeCStatus emitted =
-            mixed ? nl_checked_c_node(a.entry, &output, &bytes)
-                  : NL_NODE_C_UNSUPPORTED;
         /* All genuine objects/retained plans remain alive. Restore before
          * assertions, any retry, or either canonical owner teardown. */
         f->context = current;
@@ -185,30 +176,26 @@ static bool run(const char *path, bool direct, bool mixed, size_t expected_old)
         saved_function.parameters[1] = parameter_types[1];
         current->functions[function] = saved_function;
         CHECK(valid != NL_CHECK_OK);
-        CHECK(!mixed ||
-              (emitted == NL_NODE_C_UNSUPPORTED && !output && bytes == 777));
         CHECK(p974_validate(&x, false, true));
         printf("P990 metadata fault=%zu historical_GET=%d current_status=%d "
-               "backend_checked=%d restored=YES\n",
-               fault, got, (int)valid, mixed);
+               "restored=YES\n",
+               fault, got, (int)valid);
     }
     node_checked_destroy(&a);
     CHECK(p974_get(&y, false) && p974_validate(&y, false, true));
-    if (mixed)
-        CHECK(nl_h_origin_validate(b.entry) && emit(b.entry, true, NULL, 0));
     node_checked_destroy(&b);
     node_checked_destroy(&foreign);
     nl_semantic_destroy(base);
     nl_semantic_destroy(foreign_base);
-    printf("P990 direct=%d mixed=%d old=%zu metadata=26 foreign_candidates=4 "
+    printf("P990 direct=%d old=%zu metadata=26 foreign_candidates=4 "
            "B_survives_A=YES PASS\n",
-           direct, mixed, expected_old);
+           direct, expected_old);
     return true;
 }
 int main(int argc, char **argv)
 {
-    return argc == 5 && run(argv[1], atoi(argv[2]) != 0, atoi(argv[3]) != 0,
-                            (size_t)strtoul(argv[4], NULL, 10))
+    return argc == 4 && run(argv[1], atoi(argv[2]) != 0,
+                            (size_t)strtoul(argv[3], NULL, 10))
                ? 0
                : 1;
 }

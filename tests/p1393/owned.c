@@ -1,7 +1,6 @@
 #include "../../src/captured_read_internal.h"
 #include "../../src/h_origin_internal.h"
 #include "../support/semantic_check.h"
-#include "newlang/checked_c_node.h"
 #include <stdlib.h>
 
 typedef struct {
@@ -118,20 +117,11 @@ static NLCheckedFragment *leaf_of(const NLCheckedFragment *top)
         f = nl_checked_match_arm(f, match(f), 1);
     return (NLCheckedFragment *)f;
 }
-static bool denied(const NLCheckedFragment *entry,
-                   const NLCheckedFragment *issued_top)
+static bool denied(const NLCheckedFragment *top)
 {
-    /* Capture this borrowed identity BEFORE poisoning display views. Current
-     * public getters may correctly refuse a foreign graph; both the original
-     * proof and the real entry-call consumer must independently reject it. */
-    const NLCheckedFragment *top = issued_top;
     CHECK(top);
     CHECK(nl_checked_captured_closure_validate(top, match(top)) ==
           NL_CHECK_ANALYSIS_PRECISION_LIMIT);
-    char *out = NULL;
-    size_t n = 98765;
-    CHECK(nl_checked_c_node(entry, &out, &n) == NL_NODE_C_UNSUPPORTED &&
-          out == NULL && n == 98765);
     return true;
 }
 static bool temporal(Program *p, bool attack, bool retained_live)
@@ -213,29 +203,29 @@ static bool temporal(Program *p, bool attack, bool retained_live)
      * the required post-free read state. Owned origin slots remain intact. */
     NLSemanticContext *saved = first->event.before;
     first->event.before = (NLSemanticContext *)last.after;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     first->event.before = saved;
     first->event.before = (NLSemanticContext *)leaf->context;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     first->event.before = saved;
     NLCheckedNodeView *read = &leaf->nodes[first->event.node - 1];
     NLCheckedField field = read->field;
     ++read->field.child_fact;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     read->field = field;
     read->field.index = 0;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     read->field = field;
     NLSemanticValueView *copy =
         &first->event.after->values[read->results[0].value - 1];
     size_t variant = copy->variant;
     copy->variant = 1;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     copy->variant = variant;
     NLSemanticPlaceView *root = &first->event.before->places[field.parent - 1];
     NLDomainId d = root->governing_domain;
     root->governing_domain = ancestors.originals[2].domain;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     root->governing_domain = d;
     NLSemanticScopeView *scope = NULL;
     for (size_t i = 0; i < first->event.before->scope_count; ++i)
@@ -243,11 +233,11 @@ static bool temporal(Program *p, bool attack, bool retained_live)
             scope = &first->event.before->scopes[i];
     CHECK(scope);
     scope->active = false;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     scope->active = true;
     size_t count = leaf->captured_reads->count;
     leaf->captured_reads->count = 1;
-    CHECK(denied(p->entry, top));
+    CHECK(denied(top));
     leaf->captured_reads->count = count;
     ReadEvent *sr = &((NLCheckedFragment *)some)->captured_reads->events[0];
     const NLCheckedNodeView *sread = nl_checked_node_view(some, sr->event.node);
@@ -259,7 +249,7 @@ static bool temporal(Program *p, bool attack, bool retained_live)
                 &((NLCheckedFragment *)some)->nodes[arg - 1];
             NLSymbolId sym = operand->symbol;
             operand->symbol = 0;
-            CHECK(denied(p->entry, top));
+            CHECK(denied(top));
             operand->symbol = sym;
         }
     }
@@ -293,7 +283,7 @@ static bool foreign_destroy(const char *path, bool retained_live)
                     }
             }
         }
-    CHECK(denied(a.entry, at));
+    CHECK(denied(at));
     destroy(&a); /* deliberately unrestored foreign display view */
     CHECK(nl_h_custody_validate(b.entry) &&
           nl_checked_captured_closure_validate(bt, match(bt)) == NL_CHECK_OK);
@@ -305,7 +295,7 @@ static bool foreign_destroy(const char *path, bool retained_live)
 }
 static size_t capture_calls, wanted_call, wanted_offset, allocation_index;
 static size_t writer_seals, wanted_writer_seal;
-static bool armed, injection_window, injected, fail_buffer;
+static bool armed, injection_window, injected;
 static const NLSemanticContext *selected_world;
 void *__real_malloc(size_t);
 void *__real_calloc(size_t, size_t);
@@ -321,10 +311,6 @@ static bool lose(void)
 }
 void *__wrap_malloc(size_t n)
 {
-    if (armed && fail_buffer && n == 131072) {
-        injected = true;
-        return NULL;
-    }
     return lose() ? NULL : __real_malloc(n);
 }
 void *__wrap_calloc(size_t n, size_t s)
@@ -501,60 +487,21 @@ static bool oom(const char *path)
                    "OUT_OF_MEMORY retry PASS\n",
                    point, off);
         }
-    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
-        wanted_offset = offsets[i];
-        allocation_index = 0;
-        injected = false;
-        armed = injection_window = true;
-        char *out = NULL;
-        size_t length = 98765;
-        NLNodeCStatus status = nl_checked_c_node(p.entry, &out, &length);
-        armed = injection_window = false;
-        CHECK(injected && status == NL_NODE_C_OUT_OF_MEMORY && out == NULL &&
-              length == 98765);
-        CHECK(nl_checked_captured_closure_validate(top, match(top)) ==
-              NL_CHECK_OK);
-        ++reached;
-        printf(
-            "OOM emitter validation offset=%zu OUT_OF_MEMORY no-clobber PASS\n",
-            offsets[i]);
-    }
-    injected = false;
-    fail_buffer = armed = true;
-    char *out = NULL;
-    size_t length = 98765;
-    NLNodeCStatus status = nl_checked_c_node(p.entry, &out, &length);
-    armed = fail_buffer = false;
-    CHECK(injected && status == NL_NODE_C_OUT_OF_MEMORY && out == NULL &&
-          length == 98765);
-    ++reached;
-    CHECK(nl_checked_c_node(p.entry, &out, &length) == NL_NODE_C_OK && out &&
-          length > 0);
-    free(out);
     destroy(&p);
-    printf("actual selected capture+validator+emitter OOM=%zu PASS\n", reached);
+    printf("actual selected capture+validator OOM=%zu PASS\n", reached);
     return true;
 }
 
 /* C795: a historical checkpoint does not license changed operands of an
  * actual read. These are host artifact faults, never legal source negatives.
- * No poisoned C is compiled or executed. */
-static bool current_read_denied(Program *p, const NLCheckedFragment *top,
-                                size_t point, const char *fault)
+ */
+static bool current_read_denied(const NLCheckedFragment *top, size_t point,
+                                const char *fault)
 {
-    NLCheckStatus proof = nl_checked_captured_closure_validate(top, match(top));
-    char *out = NULL;
-    size_t length = 98765;
-    NLNodeCStatus emitted = nl_checked_c_node(p->entry, &out, &length);
-    printf("C795 point=%zu fault=%s validator=%d emitted=%d out_NULL=%d "
-           "length=%zu\n",
-           point, fault, (int)proof, (int)emitted, out == NULL, length);
-    const bool rejected = proof == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
-                          emitted == NL_NODE_C_UNSUPPORTED && out == NULL &&
-                          length == 98765;
-    free(
-        out); /* retain no buffer even if the unexpected-success oracle fails */
-    return rejected;
+    const NLCheckStatus proof =
+        nl_checked_captured_closure_validate(top, match(top));
+    printf("C795 point=%zu fault=%s validator=%d\n", point, fault, (int)proof);
+    return proof == NL_CHECK_ANALYSIS_PRECISION_LIMIT;
 }
 static bool current_read_mutations(Program *p)
 {
@@ -609,7 +556,7 @@ static bool current_read_mutations(Program *p)
         /* Exact original FIRST mutation, at A then independently at B. */
         ptr->reference.readable = false;
         rejected =
-            current_read_denied(p, top, point, "current-ptr-readable=false");
+            current_read_denied(top, point, "current-ptr-readable=false");
         ptr->reference = pointer_saved;
         CHECK(rejected);
 
@@ -620,28 +567,28 @@ static bool current_read_mutations(Program *p)
         CHECK(ptr->reference.readable &&
               ptr->reference.place != pointer_saved.place);
         rejected =
-            current_read_denied(p, top, point, "readable-ptr-other-original");
+            current_read_denied(top, point, "readable-ptr-other-original");
         ptr->reference = pointer_saved;
         CHECK(rejected);
 
         ptr->reference.provenance = NL_PROVENANCE_UNKNOWN;
         CHECK(ptr->reference.readable);
-        rejected = current_read_denied(p, top, point,
-                                       "readable-ptr-unknown-provenance");
+        rejected =
+            current_read_denied(top, point, "readable-ptr-unknown-provenance");
         ptr->reference = pointer_saved;
         CHECK(rejected);
 
         domain->reference.place = read->field.parent; /* Node is not D owner */
         CHECK(domain->reference.readable);
         rejected =
-            current_read_denied(p, top, point, "readable-wrong-domain-place");
+            current_read_denied(top, point, "readable-wrong-domain-place");
         domain->reference = domain_saved;
         CHECK(rejected);
 
         const NLCheckedField field_saved = read->field;
         ++read->field.child_fact;
         rejected =
-            current_read_denied(p, top, point, "changed-current-field-fact");
+            current_read_denied(top, point, "changed-current-field-fact");
         read->field = field_saved;
         CHECK(rejected);
 
@@ -649,7 +596,7 @@ static bool current_read_mutations(Program *p)
         CHECK(scope && scope <= before->scope_count &&
               before->scopes[scope - 1].active);
         before->scopes[scope - 1].active = false;
-        rejected = current_read_denied(p, top, point, "closed-checkpoint-loan");
+        rejected = current_read_denied(top, point, "closed-checkpoint-loan");
         before->scopes[scope - 1].active = true;
         CHECK(rejected);
 
@@ -660,20 +607,15 @@ static bool current_read_mutations(Program *p)
         const NLReferenceFacts issued = *saved_operand;
         saved_operand->readable = false;
         CHECK(ptr->reference.readable);
-        rejected = current_read_denied(p, top, point,
-                                       "checkpoint-permission-mismatch");
+        rejected =
+            current_read_denied(top, point, "checkpoint-permission-mismatch");
         *saved_operand = issued;
         CHECK(rejected);
         CHECK(nl_checked_captured_closure_validate(top, match(top)) ==
               NL_CHECK_OK);
     }
-    char *out = NULL;
-    size_t length = 98765;
-    CHECK(nl_checked_c_node(p->entry, &out, &length) == NL_NODE_C_OK && out &&
-          length > 0);
-    free(out);
     puts("C795 current A/B read conformance: 14 independent faults rejected; "
-         "original authority/restored C17 PASS");
+         "original authority restored PASS");
     return true;
 }
 static bool current_auth(const char *path)

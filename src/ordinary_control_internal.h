@@ -72,11 +72,6 @@ static inline bool nl_control_requires_copy_emitter(const NLCheckedFragment *f,
     for (size_t i = 0; i < f->body_count; ++i)
         if (nl_control_requires_copy_emitter(f->bodies[i], depth + 1))
             return true;
-    for (size_t i = 0; i < 2; ++i)
-        if (f->custody_continuations[i] &&
-            nl_control_requires_copy_emitter(f->custody_continuations[i],
-                                             depth + 1))
-            return true;
     return false;
 }
 

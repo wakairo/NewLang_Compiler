@@ -1,6 +1,4 @@
-#define main retained_p1463_main
-#include "../p1463/probe.c"
-#undef main
+#include "../p1463/program.h"
 
 typedef struct {
     NLCheckedFragment *owner;
@@ -195,7 +193,7 @@ static bool attacks(const char *path)
         call.owner->source = source;
         CHECK(rejected);
     }
-    CHECK(emit(&p, NL_NODE_C_OK));
+    CHECK(proved(&p));
     printf("P1507 %zu operation/loan/join attacks + foreign issuer/world/root "
            "PASS\n",
            checks);
@@ -229,42 +227,22 @@ static bool failure(const char *path, unsigned point)
 {
     Program p = {0};
     CHECK(ready(path, &p));
-    if (point > 2)
-        CHECK(actual(&p));
     NLCopyCallAnchor anchor = {0};
     NLSemanticSnapshot before, after;
     CHECK(nl_copy_state_anchor(p.context, &anchor) == NL_CHECK_OK &&
           nl_semantic_snapshot(p.context, &before));
-    hits = text_allocs = 0;
-    if (point <= 2) {
-        clone_target = p.context;
-        fault = point;
-        NLCheckStatus s =
-            nl_semantic_check_expression(p.context, p.call, &p.artifact, NULL);
-        fault = 0;
-        clone_target = NULL;
-        CHECK(hits == 1 && s == NL_CHECK_OUT_OF_MEMORY && !p.artifact);
-    } else {
-        if (point == 3)
-            fault = 3;
-        else {
-            copies = joins = loans = operation_count = 0;
-            CHECK(trace_direct(p.artifact, 0));
-            clone_target = copy_events[point - 4].before;
-            CHECK(clone_target);
-            fault = 2;
-        }
-        bool ok = emit(&p, NL_NODE_C_OUT_OF_MEMORY);
-        fault = 0;
-        clone_target = NULL;
-        CHECK(ok && hits == 1);
-    }
+    hits = 0;
+    clone_target = p.context;
+    fault = point;
+    const NLCheckStatus s =
+        nl_semantic_check_expression(p.context, p.call, &p.artifact, NULL);
+    fault = 0;
+    clone_target = NULL;
+    CHECK(hits == 1 && s == NL_CHECK_OUT_OF_MEMORY && !p.artifact);
     CHECK(nl_copy_state_matches(p.context, &anchor) &&
           nl_semantic_snapshot(p.context, &after) &&
           !memcmp(&before, &after, sizeof before));
-    if (point <= 2)
-        CHECK(actual(&p));
-    CHECK(emit(&p, NL_NODE_C_OK));
+    CHECK(actual(&p));
     printf("P1507 OOM point%u hit once, NULL/length/context rollback + retry "
            "PASS\n",
            point);

@@ -121,9 +121,8 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *c, NLTypeId type)
         return false;
     const NLTypeEntry *t = &c->types[type - 1];
     if (t->incomplete || t->recursive_header || t->allocated_target ||
-        t->one_backing_target || t->live_tail_target ||
-        t->view.kind != NL_TYPE_NOMINAL || !t->view.field_count ||
-        t->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
+        t->one_backing_target || t->view.kind != NL_TYPE_NOMINAL ||
+        !t->view.field_count || t->view.field_count > NL_SEMANTIC_MAX_FIELDS ||
         !nl_package_type(&t->view))
         return false;
     if (t->nominal_family && !nl_nominal_instance(c, type))
@@ -197,10 +196,9 @@ bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
     const bool grant = t->one_backing_target &&
                        !nl_recursive_local_type(c, t->one_backing_target);
     if (t->incomplete || t->recursive_header || t->allocated_target ||
-        (t->one_backing_target && !grant) || t->live_tail_target ||
-        t->nominal_family || t->view.kind != NL_TYPE_NOMINAL ||
-        (!t->view.layout_known && !grant) || t->view.is_copy ||
-        t->view.is_discardable || !t->view.field_count ||
+        (t->one_backing_target && !grant) || t->nominal_family ||
+        t->view.kind != NL_TYPE_NOMINAL || (!t->view.layout_known && !grant) ||
+        t->view.is_copy || t->view.is_discardable || !t->view.field_count ||
         t->view.field_count > NL_SEMANTIC_MAX_FIELDS)
         return false;
     bool owns = false;

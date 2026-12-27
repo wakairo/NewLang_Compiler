@@ -3,7 +3,8 @@
 `LiveTail`, an owner of a pointer, its Allocation and its LifetimeDomain, was a
 type that the compiler knew. v0 defers it, so a program declares the struct
 itself. One line does that; the rest of each program is unchanged. A program
-without that type gets a struct that it does not use.
+without that type gets a struct that it does not use. A row that declares nothing is an ordinary program
+that needs the same checks.
 
 programs.tsv has a row for every such program: what it is for, what the
 compiler said to it before and says now, and what it does. The last column
@@ -27,6 +28,8 @@ NUMBERS = {"uint8_t", "size_t", "_Bool"}
 
 
 def declared(name, text):
+    if name == "-":
+        return text
     if name == "Unrelated":  # The specialized route takes no unit with another struct.
         return f"struct Unrelated {{ value: u8 }} {text}"
     node = re.search(r"struct (\w+)\s*\{[^}]*Option\s*<\s*ptr\s*<", text)

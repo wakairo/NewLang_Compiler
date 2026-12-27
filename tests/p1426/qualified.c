@@ -2,7 +2,6 @@
 #include "../../src/semantic_internal.h"
 #include "../../src/unchecked_ref_internal.h"
 #include "../support/semantic_check.h"
-#include "newlang/checked_c_node.h"
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,18 +14,6 @@ typedef struct {
     NLSemanticContext *context;
     NLCheckedFragment *artifact;
 } Program;
-
-static bool fail_emitter, hit_emitter;
-void *__real_malloc(size_t);
-void *__wrap_malloc(size_t size)
-{
-    if (fail_emitter && size == 131072) {
-        fail_emitter = false;
-        hit_emitter = true;
-        return NULL;
-    }
-    return __real_malloc(size);
-}
 
 static void destroy(Program *p)
 {
@@ -133,18 +120,6 @@ static bool trace(Program *p, Trace *t)
     return true;
 }
 
-static bool emit_ok(Program *p)
-{
-    char *out = NULL;
-    size_t length = 98765;
-    CHECK(nl_checked_c_node(p->artifact, &out, &length) == NL_NODE_C_OK);
-    CHECK(out && length > 1000 && strstr(out, "nl_qualified_predicate") &&
-          strstr(out, "NL_QUALIFIED_CONDITION") &&
-          strstr(out, "NL_HEAP_ROOT") && strstr(out, "NL_HEAP_COPY"));
-    free(out);
-    return true;
-}
-
 static bool positive(int argc, char **argv)
 {
     for (int i = 2; i < argc; ++i) {
@@ -154,19 +129,8 @@ static bool positive(int argc, char **argv)
         CHECK(nl_checked_proof_class(p.artifact) == NL_CHECKED_AUTHOR_PREMISE);
         CHECK(nl_checked_local_assumption_origin(t.owner, t.read.operation) ==
               NL_CHECK_OK);
-        CHECK(emit_ok(&p));
         destroy(&p);
     }
-    return true;
-}
-
-static bool rejected(Program *p)
-{
-    char *out = NULL;
-    size_t length = 98765;
-    CHECK(nl_checked_c_node(p->artifact, &out, &length) ==
-          NL_NODE_C_UNSUPPORTED);
-    CHECK(!out && length == 98765);
     return true;
 }
 
@@ -175,7 +139,8 @@ static bool rejected(Program *p)
         unsigned char saved[sizeof(target)];                                   \
         memcpy(saved, &(target), sizeof(target));                              \
         (target) = (value);                                                    \
-        CHECK(rejected(program));                                              \
+        CHECK(nl_checked_proof_class((program)->artifact) ==                   \
+              NL_CHECKED_PROOF_INVALID);                                       \
         memcpy(&(target), saved, sizeof(target));                              \
     } while (0)
 
@@ -193,24 +158,7 @@ static bool faults(const char *path)
     DAMAGE(&p, t.world->functions, NULL);
     DAMAGE(&p, t.function->parameters, NULL);
     DAMAGE(&p, t.function->caller_effects, true);
-    CHECK(emit_ok(&p));
-    destroy(&p);
-    return true;
-}
-
-static bool oom(const char *path)
-{
-    Program p = {0};
-    CHECK(actual(path, &p));
-    char *out = NULL;
-    size_t length = 98765;
-    hit_emitter = false;
-    fail_emitter = true;
-    CHECK(nl_checked_c_node(p.artifact, &out, &length) ==
-          NL_NODE_C_OUT_OF_MEMORY);
-    fail_emitter = false;
-    CHECK(hit_emitter && !out && length == 98765);
-    CHECK(emit_ok(&p));
+    CHECK(nl_checked_proof_class(p.artifact) == NL_CHECKED_AUTHOR_PREMISE);
     destroy(&p);
     return true;
 }
@@ -224,7 +172,5 @@ int main(int argc, char **argv)
         ok = positive(argc, argv);
     else if (!strcmp(argv[1], "faults") && argc == 3)
         ok = faults(argv[2]);
-    else if (!strcmp(argv[1], "oom") && argc == 3)
-        ok = oom(argv[2]);
     return ok ? 0 : 1;
 }

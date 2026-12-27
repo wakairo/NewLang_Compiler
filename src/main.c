@@ -5,7 +5,6 @@
 #include "array4_source_internal.h"
 #include "c17_local_field_internal.h"
 #include "checked_c_target.h"
-#include "checked_c_transport_internal.h"
 #include "copy_body_internal.h"
 #include "division_usize_internal.h"
 #include "function_body_internal.h"
@@ -14,7 +13,6 @@
 #include "linear_break_internal.h"
 #include "newlang/array4.h"
 #include "newlang/checked.h"
-#include "newlang/checked_c_node.h"
 #include "newlang/copy_body.h"
 #include "newlang/diagnostic.h"
 #include "newlang/if_field.h"
@@ -2706,8 +2704,7 @@ static bool v1_call_parameter_kind(const NLCheckedFragment *f,
         fn->result != call->type || fn->count != call->argument_count ||
         fn->body->count != fn->count || fn->count > 2 ||
         (fn->count && !fn->parameters) || fn->caller_effects ||
-        fn->hidden_dependencies || fn->owner_receiver || fn->owner_producer ||
-        fn->custody_recipient)
+        fn->hidden_dependencies || fn->owner_receiver)
         return false;
     *parameter = 0;
     if (fn->count == 0)
@@ -6939,36 +6936,11 @@ static int compile_v0_reading(const char *path, bool check_only,
         goto cleanup;
     }
 
+    /* Only the ordinary emitter records an author premise. */
     if (!nl_h_unchecked_machine_only(entry)) {
-        if (refuses_assume && needs_copy_emitter)
+        if (refuses_assume)
             goto unsupported_contracts;
-        /* No ordinary V0 route may consume an author premise.  The node
-         * emitter contains the sole private whole-root-qualified consumer and
-         * fails closed for every other author-premise graph. */
-        char *qualified_c = NULL;
-        size_t qualified_length = 0;
-        const NLNodeCStatus status =
-            nl_checked_c_node(entry, &qualified_c, &qualified_length);
-        if (status == NL_NODE_C_OK) {
-            result = fwrite(qualified_c, 1, qualified_length, output) ==
-                                 qualified_length &&
-                             fflush(output) == 0
-                         ? 0
-                         : report_error("V0-C-OUTPUT",
-                                        "failed to emit Checked-C", path, 1);
-        } else if (status == NL_NODE_C_OUT_OF_MEMORY ||
-                   status == NL_NODE_C_RESOURCE_LIMIT) {
-            result =
-                report_error("NODE-C-RESOURCE",
-                             "qualified emission resource failure", path, 1);
-        } else {
-            result = report_unsupported(source, unit, context,
-                                        "local author-premise evidence has no "
-                                        "qualified C17 consumer",
-                                        path);
-        }
-        free(qualified_c);
-        goto cleanup;
+        goto copy_call;
     }
 
     if (!export_name && entry_body && root_view &&
@@ -6981,71 +6953,6 @@ static int compile_v0_reading(const char *path, bool check_only,
             goto cleanup;
     }
 
-    /* Mixed registration alone is insufficient. Only the complete staged
-     * H/Copy consumer below can accept this source; unsupported/failed proof
-     * paths leave the output untouched. */
-    bool has_h = false, has_t = false;
-    const NLSyntaxView *unit_view =
-        nl_syntax_node_view(nl_syntax_tree_root(unit));
-    for (const NLSyntaxNode *n = unit_view->data.function_unit.declarations;
-         n != NULL; n = nl_syntax_next_argument(n)) {
-        const NLSyntaxKind kind = nl_syntax_node_view(n)->kind;
-        has_h = has_h || kind == NL_SYNTAX_RECURSIVE_STRUCT;
-        has_t = has_t || kind == NL_SYNTAX_AVS_STRUCT;
-    }
-    if (has_h && has_t) {
-        if (refuses_assume && needs_copy_emitter)
-            goto unsupported_contracts;
-        char *mixed_c = NULL;
-        size_t mixed_length = 0;
-        const NLNodeCStatus status =
-            nl_checked_c_node(entry, &mixed_c, &mixed_length);
-        if (status == NL_NODE_C_OK) {
-            result = fwrite(mixed_c, 1, mixed_length, output) == mixed_length &&
-                             fflush(output) == 0
-                         ? 0
-                         : report_error("V0-C-OUTPUT",
-                                        "failed to emit Checked-C", path, 1);
-        } else if (status == NL_NODE_C_OUT_OF_MEMORY ||
-                   status == NL_NODE_C_RESOURCE_LIMIT) {
-            result = report_error("NODE-C-RESOURCE",
-                                  "bounded mixed emission resource failure",
-                                  path, 1);
-        } else {
-            result = report_unsupported(
-                source, unit, context,
-                "mixed H plus T has no dual-carrier C17 proof", path);
-        }
-        free(mixed_c);
-        goto cleanup;
-    }
-    if (!export_name && nl_checked_transport_entry(entry)) {
-        if (refuses_assume && needs_copy_emitter)
-            goto unsupported_contracts;
-        char *transport_c = NULL;
-        size_t transport_length = 0;
-        const NLNodeCStatus status =
-            nl_checked_c_node(entry, &transport_c, &transport_length);
-        if (status == NL_NODE_C_OK)
-            result = fwrite(transport_c, 1, transport_length, output) ==
-                                 transport_length &&
-                             fflush(output) == 0
-                         ? 0
-                         : report_error("V0-C-OUTPUT",
-                                        "failed to emit Checked-C", path, 1);
-        else if (status == NL_NODE_C_OUT_OF_MEMORY ||
-                 status == NL_NODE_C_RESOURCE_LIMIT)
-            result = report_error(
-                "NODE-C-RESOURCE",
-                "ownership transport emission resource failure", path, 1);
-        else
-            result = report_unsupported(
-                source, unit, context,
-                "checked ownership transport has no qualified C17 consumer",
-                path);
-        free(transport_c);
-        goto cleanup;
-    }
     if (!export_name && root_view &&
         root_view->type == nl_semantic_core_type(context, NL_TYPE_USIZE)) {
         result = guarded_usize_emit(output, entry) && fflush(output) == 0 ? 0
@@ -7223,24 +7130,6 @@ static int compile_v0_reading(const char *path, bool check_only,
             result =
                 report_error("ARRAY4-C-RESOURCE",
                              "speculative Array C17 emission failed", path, 1);
-            goto cleanup;
-        }
-        const NLNodeCStatus status =
-            nl_checked_c_node(entry, &node_c, &node_length);
-        if (status == NL_NODE_C_OK) {
-            result = fwrite(node_c, 1, node_length, output) == node_length &&
-                             fflush(output) == 0
-                         ? 0
-                         : report_error("V0-C-OUTPUT",
-                                        "failed to emit Checked-C", path, 1);
-            free(node_c);
-            goto cleanup;
-        }
-        if (status == NL_NODE_C_OUT_OF_MEMORY ||
-            status == NL_NODE_C_RESOURCE_LIMIT) {
-            result = report_error("NODE-C-RESOURCE",
-                                  "bounded Checked-C emission resource failure",
-                                  path, 1);
             goto cleanup;
         }
         goto copy_call;

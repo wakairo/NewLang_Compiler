@@ -53,7 +53,7 @@ python3 ci/minimum/run.py ASan build-asan
 [固定した過去記録](https://github.com/wakairo/NewLang_Evidence/tree/496ca3ac40c365d66821a099dd58fa3de2dbe6e5/archive/cycle6-ci-tiers)
 の history.json を使い、`python3 ci/minimum/matrix.py --archive /path/to/history.json` で
 Timeout と Not Run を除く失敗46版を [history.tsv](history.tsv) の構成・試験と突き合わせる。
-34版は現行登録、12版は当時だけの独立R登録10件。後者は archive と明示して現在の実行数に含めない。
+28版は現行登録、12版は当時だけの独立R登録10件、6版は `LiveTail` 専用のC17経路だけを調べ、経路と一緒に消した3件（#2476）。後の2つは archive と明示して現在の実行数に含めない。
 現在も登録された独立R試験は GCC で全て追加する。履歴照合は46版の再ビルドではない。
 過去の故障については [Tの対照](../../docs/Compiler_CI_2453.md) と
 [Cの対照](https://github.com/wakairo/NewLang_Compiler/issues/2453#issuecomment-7988881586)

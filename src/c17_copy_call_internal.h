@@ -1481,7 +1481,6 @@ static bool copy_call_body(CopyCallPlan *plan, CopyCallFrame *frame,
         syntax->kind != NL_SYNTAX_BLOCK ||
         root->span.start_byte != syntax->span.start_byte ||
         root->span.end_byte != syntax->span.end_byte ||
-        f->custody_continuations[0] || f->custody_continuations[1] ||
         !copy_call_block(plan, frame, root, depth) ||
         frame->calls > f->body_count || frame->arms > f->arm_count ||
         frame->next_exit != nl_control_exits_count(f->exits) ||
@@ -1633,8 +1632,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         decl->count > NL_SEMANTIC_MAX_PARAMETERS ||
         (decl->count && !decl->parameters) || decl->result != call->type ||
         decl->caller_effects || decl->hidden_dependencies ||
-        decl->owner_receiver || decl->owner_producer ||
-        decl->custody_recipient || !predicate_name(f, call->name, decl->name))
+        decl->owner_receiver || !predicate_name(f, call->name, decl->name))
         return false;
 
     const NLSymbolId first = nl_h_custody_exact_formals(f, id);
@@ -1823,8 +1821,7 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         const NLCheckedFragment *arm = edge->fragment;
         const NLCheckedNodeView *root = edge->root, *block = edge->block;
         if (arm->h_origin != f->h_origin || arm->context == f->context ||
-            !copy_call_context(arm->context) || arm->custody_continuations[0] ||
-            arm->custody_continuations[1] ||
+            !copy_call_context(arm->context) ||
             root->span.start_byte != block->span.start_byte ||
             root->span.end_byte != block->span.end_byte ||
             root->result_count != block->result_count ||

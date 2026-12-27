@@ -638,6 +638,12 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 | §25.2b の coupled read と Some-arm update | 一般則に包含、coupled spelling は Deferred | §25.9 の scoped span と actual bounds（この型では添字 4 未満）、Copy 後の §26 の match、§17 の ordinary state change。scope・元・状態を照合。 [固定例](https://github.com/wakairo/NewLang_Compiler/blob/7d5ca2525336a2b850f64c67e619073e851e7f89/docs/reference/NewLang_v0_spec_history.md#L229-L450) |
 | C832 H read-root の contextual unchecked | 必要な局所前提を一般化 | §8.2 は実 exact-layout root の read に限る。真だが未証明の current root／Domain の対応を局所的に委ねる。実権限、access、scope、明示した責務は必須。 [旧裁定](https://github.com/wakairo/NewLang_Compiler/issues/1407#issuecomment-6870140584) |
 
+**専用の実装の撤去（#2476、2026-12-27）。** [決定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) · [範囲](https://github.com/wakairo/NewLang_Compiler/issues/2476#issuecomment-8110445086)
+
+- **消した物：** コンパイラだけが知る型 `LiveTail`、それを受けるCHECKの検査、専用のC17の出力器と4つの入口。上の表の「専用 issuer」「専用 adopter」の実装に当たる。`LiveTail` は普通の名前になり、宣言が無ければ `P3-UNKNOWN-TYPE` で断る。プログラムが同じ3つの欄の `struct` を宣言すれば、一般の経路で動く。
+- **失った範囲：** `Allocation` を持つ持ち主を `Option` に入れて待たせる形。§26.26a の外なので `OPTION-TYPE-PROFILE` で断る。残りは [試験の表](../tests/p2476/specialized/README.md) にある。
+- **戻す時の条件：** この型や出力器をそのまま戻さない。失った形が必要だと分かった時は、先に §26.26a が許す持ち主の範囲を仕様で広げ、置き場所を取り違えたまま解放できないことを反例で確かめる。その上で、名前や形で見分けない一般の経路に実装する。入力は、断る試験として残した原本を使う。消す前の実装は [固定版](https://github.com/wakairo/NewLang_Compiler/blob/a5341244/src/checked_c_node.c) にある。
+
 既存の正負の観測は変更しない。#2201 は元の12件の `NOT_RUN` を保持したうえで、旧戦略のみに依存する exact fixture を完成分母から除き、残る責務の検証手段を完成判定に記録する。 [旧観測](https://github.com/wakairo/NewLang_Compiler/issues/2201#issuecomment-7684449834)
 
 ### DI-043 — Pank Minus 0.9 の最終仕様整理

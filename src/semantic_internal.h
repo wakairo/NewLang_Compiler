@@ -122,8 +122,8 @@ typedef struct {
      * value of it exists (section 31.2). */
     bool foreign;
     size_t ordinary_sum_depth; /* zero for types outside the value carrier */
-    NLTypeId allocated_target, one_backing_target,
-        live_tail_target; /* closed allocation/result registry */
+    NLTypeId allocated_target,
+        one_backing_target; /* closed allocation/result registry */
     NLTypeId
         option_target; /* canonical Option instantiation argument, not name */
     NLSemanticTypeView view;
@@ -155,7 +155,6 @@ typedef struct NLFunctionBody {
     size_t count;
     char *foreign; /* its name in C, or NULL (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
-    NLCustodyDefinition custody_definition;
 } NLFunctionBody; /* immutable plan; only ownership count is mutable */
 
 typedef struct {
@@ -164,8 +163,7 @@ typedef struct {
     NLTypeId *parameters;
     size_t count;
     NLTypeId result;
-    bool caller_effects, hidden_dependencies, owner_receiver, owner_producer,
-        custody_recipient;
+    bool caller_effects, hidden_dependencies, owner_receiver;
     NLFunctionBody *body; /* owned retained plan, NULL for signature-only */
 } NLFunctionEntry;
 struct NLSemanticContext {
@@ -274,8 +272,6 @@ NLCheckStatus nl_usize_arithmetic_capture(NLCheckedFragment *, NLCheckedNodeId,
                                           const NLSemanticContext *);
 struct NLCheckedFragment {
     struct NLHOriginOwner *h_origin;
-    struct NLProducerLocalProof *producer_local;
-    void (*destroy_producer_local)(NLCheckedFragment *);
     struct NLIfFieldProof *if_fields;
     void (*destroy_if_fields)(NLCheckedFragment *);
     struct NLLinearBreakProof *linear_breaks;
@@ -315,25 +311,6 @@ struct NLCheckedFragment {
     struct NLCapturedReads *captured_reads; /* owned temporal read events */
     NLCapturedClosure *captured_closure;
     void (*destroy_captured_closure)(NLCapturedClosure *);
-    /* Parent owns entry/post; a child owns its pre-pattern entry and borrows
-     * the enclosing fragment. Child evidence never outlives that owner tree. */
-    NLSemanticContext *packet_entry, *packet_post, *packet_retained_post;
-    void (*destroy_packet_world)(NLSemanticContext *);
-    const struct NLCheckedFragment *packet_parent;
-    NLCheckedNodeId packet_match;
-    NLSemanticContext *custody_entry, *custody_post;
-    void (*destroy_custody_world)(NLSemanticContext *);
-    NLCheckedNodeId custody_call_id;
-    const NLSemanticContext *custody_policy_world, *custody_continuation_world;
-    NLCheckedFragment *custody_continuations[2];
-    NLSemanticContext *custody_final_post;
-    NLCheckedNodeId custody_join;
-    NLSymbolId custody_binding;
-    size_t custody_floor;
-    NLSemanticContext *producer_entry,
-        *producer_return; /* owned actual worlds */
-    NLCheckedNodeId producer_call;
-    void (*destroy_producer_world)(NLSemanticContext *);
     NLSemanticContext *owner_entry; /* exact pre-callee actual world snapshot */
     NLCheckedNodeId owner_entry_call;
     void (*destroy_owner_entry)(NLSemanticContext *);
@@ -444,14 +421,6 @@ NLCheckStatus nl_body_create_span(const NLSource *, NLSourceSpan,
                                   NLFunctionBody **);
 NLCheckStatus nl_body_retain(NLFunctionBody *);
 void nl_body_release(NLFunctionBody *);
-NLCheckStatus nl_live_tail_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
-NLCheckStatus nl_custody_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
-bool nl_custody_signature(const NLSemanticContext *, const NLTypeId *, size_t,
-                          NLTypeId);
-NLCheckStatus nl_custody_definition(const NLSemanticContext *, NLFunctionBody *,
-                                    NLCustodyDefinition *, NLCheckDiagnostic *);
-bool nl_producer_signature(const NLSemanticContext *, const NLTypeId *, size_t,
-                           NLTypeId);
 bool nl_owner_signature(const NLSemanticContext *, const NLTypeId *, size_t,
                         NLTypeId);
 /* Independent symbolic checking: read-only registry, no concrete value/place
@@ -628,7 +597,6 @@ NLCheckStatus nl_sem_check_function_block(NLSemanticContext *,
 bool nl_allocated_type(const NLSemanticContext *, NLTypeId);
 NLCheckStatus nl_allocated_registry(NLSemanticContext *, NLTypeId, NLTypeId *);
 NLTypeId nl_transport_target(const NLSemanticContext *, NLTypeId);
-NLTypeId nl_transport_entry(const NLSemanticContext *, size_t);
 bool nl_transport_relay_signature(const NLSemanticContext *, const NLTypeId *,
                                   size_t, NLTypeId);
 bool nl_owner_choice_signature(const NLSemanticContext *, const NLTypeId *,
@@ -639,29 +607,9 @@ bool nl_owner_choice_signature(const NLSemanticContext *, const NLTypeId *,
 NLCheckStatus nl_allocated_closed_prefix(const NLSemanticContext *,
                                          NLSemanticContext **,
                                          NLCheckedNodeView *);
-/* Internal proof comparisons allocate nothing. Raw integrity is separately
- * status-checked at construction and fail-closed in public validation. */
-bool nl_producer_valid(const NLCheckedFragment *, NLCheckedNodeId, bool raw);
 bool nl_packet_same_entry(const NLSemanticContext *, const NLSemanticContext *);
 /* Reuse the existing exact package comparison without changing its callers. */
 bool nl_node_value_same(NLSemanticValueView, NLSemanticValueView);
-NLCheckStatus nl_packet_fork_prepare(NLCheckedFragment *, NLCheckedNodeId,
-                                     const NLSemanticContext *);
-bool nl_packet_inherited(const NLCheckedFragment *, NLValueId);
-/* Read-only pre-consumption relation; no sink/alias proof or transfer grant. */
-bool nl_packet_available_inherited(const NLCheckedFragment *, NLValueId);
-NLCheckStatus nl_packet_retained(const NLCheckedFragment *, NLCheckedNodeId,
-                                 const NLSemanticContext *,
-                                 NLSemanticContext **);
-bool nl_packet_arm_retained(const NLCheckedFragment *, NLCheckedNodeId,
-                            const NLCheckedFragment *,
-                            const NLCheckedNodeView *);
-bool nl_packet_receiving_after_join(const NLCheckedFragment *,
-                                    const NLSemanticContext *, NLValueId);
-NLCheckStatus nl_packet_closed(const NLCheckedFragment *, NLCheckedNodeId,
-                               const NLSemanticContext *, NLSemanticContext **);
-bool nl_packet_arm_closed(const NLCheckedFragment *, NLCheckedNodeId,
-                          const NLCheckedFragment *, const NLCheckedNodeView *);
 bool nl_allocated_post_matches(const NLSemanticContext *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *);

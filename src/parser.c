@@ -227,15 +227,6 @@ static NLSyntaxNode *option_type(NLParser *parser, NLSourceSpan start)
         return node(parser, NL_SYNTAX_OPTION_BACKING,
                     (NLSourceSpan){start.start_byte, end});
     }
-    if (word(parser, "LiveTail")) {
-        consume(parser);
-        const size_t end = parser->token.span.end_byte;
-        if (!expect_punct(parser, '>', "CUSTODY-TYPE-PROFILE",
-                          "expected Option<LiveTail> close"))
-            return NULL;
-        return node(parser, NL_SYNTAX_OPTION_LIVE_TAIL,
-                    (NLSourceSpan){start.start_byte, end});
-    }
     if (!word(parser, "ptr")) {
         NLSyntaxNode *payload = type_in_context(parser, true);
         if (!payload || !peek(parser))

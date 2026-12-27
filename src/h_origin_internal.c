@@ -186,7 +186,6 @@ NLCheckStatus nl_h_custody_reserve(NLCheckedFragment *parent,
         !custody_parent(parent->h_origin, child) ||
         (role == NL_CUSTODY_ARM && slot != p->arm_count) ||
         (role == NL_CUSTODY_BODY && slot != p->body_count) ||
-        (role == NL_CUSTODY_CONTINUATION && slot >= 2) ||
         (role == NL_CUSTODY_OWNER_ALTERNATE && (site || slot)))
         return NL_CHECK_INTERNAL_ERROR;
     for (CustodyEdge *e = p->edges; e; e = e->next)
@@ -241,8 +240,6 @@ void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
                 p->bodies[slot] = child;
                 p->calls[slot] = e->site;
                 parent->body_count = ++p->body_count;
-            } else if (role == NL_CUSTODY_CONTINUATION) {
-                parent->custody_continuations[slot] = child;
             }
             e->state = COMMITTED;
             return;
@@ -573,10 +570,6 @@ static bool observed_arm(const struct NLHOriginOwner *o, const CustodyEdge *e,
         view->body_calls != original->body_calls ||
         view->body_count != original->body_count)
         return false;
-    for (size_t i = 0; i < 2; ++i)
-        if (view->custody_continuations[i] !=
-            original->custody_continuations[i])
-            return false;
     return true;
 }
 static bool custody_storage_matches(const struct NLHOriginOwner *o,
@@ -671,7 +664,6 @@ static bool validate_custody(const NLCheckedFragment *root, bool observation,
             (!issued_nodes_valid(p) || !issued_state_valid(p, world, &walk)))
             return false;
         size_t arms = 0, bodies = 0;
-        bool continuation[2] = {false, false};
         for (const CustodyEdge *e = p->edges; e; e = e->next) {
             if (e->state != COMMITTED || !custody_parent(o, e->child))
                 return false;
@@ -692,11 +684,6 @@ static bool validate_custody(const NLCheckedFragment *root, bool observation,
                     (!observation && !call_nodes_valid(f, e)))
                     return false;
                 ++bodies;
-            } else if (e->role == NL_CUSTODY_CONTINUATION) {
-                if (e->slot >= 2 || continuation[e->slot] ||
-                    f->custody_continuations[e->slot] != e->child)
-                    return false;
-                continuation[e->slot] = true;
             } else if (e->role != NL_CUSTODY_OWNER_ALTERNATE || e->slot ||
                        e->site || e->world == p->world ||
                        e->child->source != f->source) {
@@ -707,9 +694,6 @@ static bool validate_custody(const NLCheckedFragment *root, bool observation,
         }
         if (arms != p->arm_count || bodies != p->body_count)
             return false;
-        for (size_t i = 0; i < 2; ++i)
-            if (!continuation[i] && f->custody_continuations[i])
-                return false;
     }
     return true;
 }
@@ -1067,7 +1051,7 @@ bool nl_h_origin_has_sites(const NLCheckedFragment *root)
 bool nl_h_custody_borrow_valid(const NLCheckedFragment *f)
 {
     /* Getters lend a view to the existing structural verifier, not an owned
-     * child receipt. Count/base guards and all BODY/CONTINUATION identities
+     * child receipt. Count/base guards and all BODY identities
      * remain strict. H-site entries retain strict ARM identity too; the H/C17
      * entry and branch consumers separately use nl_h_custody_validate and the
      * original H witness. CHECK's unpublished local prefixes stay trusted. */
@@ -1086,7 +1070,7 @@ bool nl_h_custody_borrow_valid(const NLCheckedFragment *f)
                 return true;
     return false;
 }
-bool nl_h_custody_destroy_children(NLCheckedFragment *f, bool continuations)
+bool nl_h_custody_destroy_children(NLCheckedFragment *f)
 {
     if (!f->h_origin)
         return false;
@@ -1094,19 +1078,16 @@ bool nl_h_custody_destroy_children(NLCheckedFragment *f, bool continuations)
     if (!p)
         return true;
     for (CustodyEdge *e = p->edges; e; e = e->next)
-        if (e->state == COMMITTED &&
-            (e->role == NL_CUSTODY_CONTINUATION) == continuations) {
+        if (e->state == COMMITTED) {
             e->state = DETACHED;
             nl_checked_destroy(e->child);
         }
-    if (!continuations) {
-        free(p->arms);
-        free(p->bodies);
-        free(p->calls);
-        p->arms = NULL;
-        p->bodies = NULL;
-        p->calls = NULL;
-    }
+    free(p->arms);
+    free(p->bodies);
+    free(p->calls);
+    p->arms = NULL;
+    p->bodies = NULL;
+    p->calls = NULL;
     return true;
 }
 static HSite *site_at(struct NLHOriginOwner *o, size_t index)

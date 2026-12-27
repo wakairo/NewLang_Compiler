@@ -3,7 +3,6 @@
 #include "../../src/syntax_internal.h"
 #include "../../src/unchecked_ref_internal.h"
 #include "../support/semantic_check.h"
-#include "newlang/checked_c_node.h"
 #include "newlang/if_field.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -278,14 +277,8 @@ static bool authentic(const char *path)
     observed_machine_rejects = 0;
     CHECK(nl_checked_if_field_validate(f, v.pointer_if, NULL) != NL_CHECK_OK);
     CHECK(observed_machine_rejects > 0);
-    char *out = NULL;
-    size_t length = 98765;
-    CHECK(nl_checked_c_node(p.artifact, &out, &length) == NL_NODE_C_OK);
-    CHECK(out && length > 1000 && strstr(out, "nl_qualified_predicate") &&
-          strstr(out, "NL_QUALIFIED_CONDITION"));
-    free(out);
     printf("AUTHOR_PREMISE actual ptr relation UNKNOWN; Copy edges=%zu; "
-           "temporal loan closed, original ended; exact private C17 admitted\n",
+           "temporal loan closed, original ended; relation kept unknown\n",
            q->copy_count);
     destroy(&p);
     return true;
