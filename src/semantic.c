@@ -93,6 +93,7 @@ void nl_semantic_destroy(NLSemanticContext *context)
     free(context->functions);
     nl_raw_dispose(context);
     nl_lists_release(context);
+    nl_frozen_parts_release(context->frozen);
     free(context);
 }
 
@@ -113,8 +114,11 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         .specialized = source->specialized};
     void *storage = NULL;
     NLCheckStatus status = nl_lists_share(source, copy);
+    if (status == NL_CHECK_OK)
+        status = nl_frozen_parts_share(source->frozen);
     if (status != NL_CHECK_OK)
         goto failure;
+    copy->frozen = source->frozen;
     if (source->nominal_family) {
         if (source->nominal_family->owners == SIZE_MAX) {
             status = NL_CHECK_RESOURCE_LIMIT;
@@ -501,6 +505,8 @@ NLCheckStatus nl_semantic_create(NLSemanticContext **out_context)
     NLTypeId type_id;
     NLCheckStatus status = nl_lists_create(context);
     if (status == NL_CHECK_OK)
+        status = nl_frozen_parts_create(&context->frozen);
+    if (status == NL_CHECK_OK)
         status = nl_sem_nominal(context, "unit", true, true, &type_id);
     if (status != NL_CHECK_OK) {
         goto failure;
@@ -740,6 +746,18 @@ NLCheckStatus nl_sem_set_fields(NLSemanticContext *c, NLValueId value,
     NLSemanticValueView *const v = &c->values[value - 1];
     v->field_count = count;
     return nl_list_ids(c, fields, count, &v->fields);
+}
+
+NLCheckStatus nl_sem_set_payload_bounds(NLSemanticContext *c,
+                                        NLSemanticValueView *value,
+                                        const NLValueId *bounds)
+{
+    value->payload_bounds = NULL;
+    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+        if (bounds[i])
+            return nl_list_ids(c, bounds, NL_SEMANTIC_MAX_VARIANTS,
+                               &value->payload_bounds);
+    return NL_CHECK_OK;
 }
 
 NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *c, NLValueFactId *out)

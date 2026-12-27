@@ -150,7 +150,9 @@ def check_negatives(folder, compiler):
         ("missing_pattern", BASE.replace("{reserve, active} = wire", "{active} = wire").replace("    let reserve_copy = reserve;\n", ""), "P5-AGGREGATE-FIELD-COUNT"),
         ("wider_wrong_field", BASE.replace("Reading<u8>{", "Reading<usize>{"), "P5-FIELD-TYPE"),
         ("other_argument", BASE.replace("Reading<u8>{", "Reading<bool>{"), "NOMINAL-ARGUMENT-PROFILE"),
-        ("shadowed_producer", BASE.replace(PRODUCER, "    let byte = u8(1);\n" + PRODUCER), "P3-NOT-CALLABLE"),
+        ("shadowed_producer", BASE.replace(PRODUCER, "    let byte = u8(1);\n" + PRODUCER), "P10-RESERVED-NAME"),
+        ("shadowed_function", "fn wrap(bits: u8) -> byte { byte(bits) }\n" + BASE.replace(
+            PRODUCER, "    let wrap = u8(1);\n" + PRODUCER.replace("byte(bits)", "wrap(bits)")), "P3-NOT-CALLABLE"),
         ("unavailable_u8", late_u8, "P3-UNKNOWN-BINDING"),
         ("byte_as_u8", BASE.replace("reserve: u8(29)", "reserve: octet"), "P5-FIELD-TYPE"),
         ("unavailable_byte_source", BASE.replace(PRODUCER, OCTET + RAW), "P3-UNKNOWN-BINDING"),

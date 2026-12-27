@@ -123,11 +123,13 @@ typedef enum {
     NL_INTEGER_MUL,
     NL_INTEGER_DIV,
     NL_INTEGER_REM,
-    NL_INTEGER_SHR
+    NL_INTEGER_SHR,
+    NL_INTEGER_SHL
 } NLIntegerOp;
 
-static const char *const nl_integer_operators[] = {
-    NULL, "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "/", "%", ">>"};
+static const char *const nl_integer_operators[] = {NULL, "==", "!=", "<", "<=",
+                                                   ">",  ">=", "+",  "-", "*",
+                                                   "/",  "%",  ">>", "<<"};
 
 static inline NLIntegerOp nl_integer_read_op(const NLSource *source,
                                              NLSourceSpan span)
@@ -156,6 +158,11 @@ static inline bool nl_integer_divrem(NLIntegerOp op)
 static inline bool nl_integer_arithmetic(NLIntegerOp op)
 {
     return op >= NL_INTEGER_ADD && op <= NL_INTEGER_REM;
+}
+
+static inline bool nl_integer_shift(NLIntegerOp op)
+{
+    return op == NL_INTEGER_SHR || op == NL_INTEGER_SHL;
 }
 
 static inline bool nl_integer_bounded_arithmetic(NLIntegerOp op)
@@ -204,10 +211,16 @@ static inline NLIntegerRange nl_integer_type_range(const NLIntegerType *type)
     return (NLIntegerRange){0, nl_integer_mask(type)};
 }
 
-static inline bool nl_integer_conversion_type(const NLIntegerType *type)
+/* Only a usize converts to a modular integer and back (sections 5.6, E3). */
+static inline bool nl_integer_conversion_pair(const NLIntegerType *source,
+                                              const NLIntegerType *target)
 {
-    return nl_integer_representation(type) &&
-           type->family != NL_INTEGER_MODULAR;
+    return nl_integer_representation(source) &&
+           nl_integer_representation(target) &&
+           (source->family != NL_INTEGER_MODULAR ||
+            target->kind == NL_TYPE_USIZE) &&
+           (target->family != NL_INTEGER_MODULAR ||
+            source->kind == NL_TYPE_USIZE);
 }
 
 static inline bool nl_integer_conversion_fits(const NLIntegerType *source,
@@ -363,11 +376,18 @@ static inline NLIntegerEvaluation nl_integer_eval(const NLIntegerType *type,
     return NL_INTEGER_PROVEN;
 }
 
+static inline size_t nl_integer_negated(const NLIntegerType *type, size_t bits)
+{
+    return (size_t)((UINT64_C(0) - bits) & nl_integer_mask(type));
+}
+
 /* The count is a usize. It is not converted to the type of the operand, so
- * it has no place in the same-type evaluation above. */
+ * it has no place in the same-type evaluation above. A left shift discards the
+ * bits above the width. */
 static inline NLIntegerEvaluation
-nl_integer_shift_eval(const NLIntegerType *type, NLSemanticValueView value,
-                      NLSemanticValueView count, bool *known, size_t *bits)
+nl_integer_shift_eval(const NLIntegerType *type, NLIntegerOp op,
+                      NLSemanticValueView value, NLSemanticValueView count,
+                      bool *known, size_t *bits)
 {
     if (!nl_integer_representation(type) ||
         type->family != NL_INTEGER_UNSIGNED || type->kind == NL_TYPE_USIZE)
@@ -378,7 +398,9 @@ nl_integer_shift_eval(const NLIntegerType *type, NLSemanticValueView value,
     if (!count.scalar_known)
         return NL_INTEGER_UNPROVEN;
     *known = value.scalar_known;
-    *bits = value.scalar_value >> count.scalar_value;
+    *bits = op == NL_INTEGER_SHR ? value.scalar_value >> count.scalar_value
+                                 : (value.scalar_value << count.scalar_value) &
+                                       nl_integer_mask(type);
     return NL_INTEGER_PROVEN;
 }
 
@@ -438,9 +460,10 @@ static inline bool nl_integer_range_result(const NLIntegerType *type,
     return true;
 }
 
-/* A larger count never gives a larger result. */
+/* A larger count never gives a larger result to the right, nor a smaller one
+ * to the left where no value loses a bit. */
 static inline bool nl_integer_shift_range(const NLIntegerType *type,
-                                          NLIntegerRange value,
+                                          NLIntegerOp op, NLIntegerRange value,
                                           NLIntegerRange count,
                                           NLIntegerRange *result)
 {
@@ -449,7 +472,14 @@ static inline bool nl_integer_shift_range(const NLIntegerType *type,
         return false;
     const uint64_t most =
         count.upper < type->bits ? count.upper : type->bits - 1;
-    *result = (NLIntegerRange){value.lower >> most, value.upper >> count.lower};
+    if (op == NL_INTEGER_SHR)
+        *result =
+            (NLIntegerRange){value.lower >> most, value.upper >> count.lower};
+    else if (value.upper <= nl_integer_mask(type) >> most)
+        *result =
+            (NLIntegerRange){value.lower << count.lower, value.upper << most};
+    else
+        return false;
     return true;
 }
 

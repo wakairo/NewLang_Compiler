@@ -112,14 +112,6 @@ static bool same_place(NLSemanticPlaceView a, NLSemanticPlaceView b)
     return true;
 }
 
-static bool same_reference(NLReferenceFacts a, NLReferenceFacts b)
-{
-    return a.place == b.place && a.incarnation == b.incarnation &&
-           a.scope == b.scope && a.provenance == b.provenance &&
-           a.readable == b.readable && a.writable == b.writable &&
-           a.occurrence_dependency == b.occurrence_dependency;
-}
-
 /* Historical Copy operand content must agree with the source artifact's
  * actual issued package, not merely a same-typed ID in a modified snapshot.
  * Carrier bookkeeping may legitimately have ended in the final context. */
@@ -146,7 +138,7 @@ static bool issued_option(const NLCheckedFragment *f,
            !x.domain && !x.allocation_region && !x.slot_place &&
            !x.reference.scope && !x.reference.occurrence_dependency &&
            x.reference.provenance == NL_PROVENANCE_VALID &&
-           x.reference.readable && same_reference(x.reference, y.reference);
+           x.reference.readable && nl_same_reference(x.reference, y.reference);
 }
 
 static bool registered(const NLCheckedFragment *f)

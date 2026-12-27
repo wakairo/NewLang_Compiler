@@ -124,7 +124,7 @@ framework. Parser uses a streaming lexer and one lookahead token, resetting
 for each standalone fragment; independently returned trees are immutable.
 
 Resource budgets: at most 128 recursive type/expression levels, 128 body brace
-levels and 4096 syntax nodes per fragment. Report RESOURCE_LIMIT with a bounded
+levels and 65536 syntax nodes per fragment. Report RESOURCE_LIMIT with a bounded
 span and COMPILER-IMPLEMENTATION-LIMIT classification, not a language limit.
 Zero-width EOF spans remain valid. Syntax errors/unsupported are never asserts.
 

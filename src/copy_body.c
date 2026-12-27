@@ -75,10 +75,7 @@ static bool signature_origin(const NLSemanticContext *c,
 
 void nl_copy_state_destroy(NLCopyCallAnchor *a)
 {
-    free(a->places);
-    free(a->values);
-    free(a->scopes);
-    free(a->bindings);
+    nl_frozen_release(&a->state);
 }
 NLCheckStatus nl_copy_state_anchor(const NLSemanticContext *c,
                                    NLCopyCallAnchor *a)
@@ -87,46 +84,44 @@ NLCheckStatus nl_copy_state_anchor(const NLSemanticContext *c,
     a->value_count = c->value_count;
     a->scope_count = c->scope_count;
     a->binding_count = c->binding_count;
-#define SAVE(member, count)                                                    \
-    do {                                                                       \
-        if (a->count) {                                                        \
-            a->member = malloc(a->count * sizeof(*a->member));                 \
-            if (!a->member)                                                    \
-                return NL_CHECK_OUT_OF_MEMORY;                                 \
-            memcpy(a->member, c->member, a->count * sizeof(*a->member));       \
-        }                                                                      \
-    } while (0)
-    SAVE(places, place_count);
-    SAVE(values, value_count);
-    SAVE(scopes, scope_count);
+    NLSemanticBindingView *const bindings =
+        malloc((c->binding_count + 1) * sizeof(*bindings));
+    if (!bindings)
+        return NL_CHECK_OUT_OF_MEMORY;
+    for (size_t i = 0; i < c->binding_count; ++i)
+        memcpy(&bindings[i], &c->bindings[i].view, sizeof(*bindings));
+    NLCheckStatus status = nl_frozen_begin(&a->state, c->frozen);
+#define SAVE(from, count)                                                      \
+    if (status == NL_CHECK_OK)                                                 \
+    status = nl_frozen_add(&a->state, from, count, sizeof(*(from)))
+    SAVE(c->places, c->place_count);
+    SAVE(c->values, c->value_count);
+    SAVE(c->scopes, c->scope_count);
+    SAVE(bindings, c->binding_count);
 #undef SAVE
-    if (a->binding_count) {
-        a->bindings = malloc(a->binding_count * sizeof(*a->bindings));
-        if (!a->bindings)
-            return NL_CHECK_OUT_OF_MEMORY;
-        for (size_t i = 0; i < a->binding_count; ++i)
-            a->bindings[i] = c->bindings[i].view;
-    }
-    return NL_CHECK_OK;
+    free(bindings);
+    return status;
 }
 bool nl_copy_state_matches(const NLSemanticContext *c,
                            const NLCopyCallAnchor *a)
 {
-    if (!c || c->place_count != a->place_count ||
+    if (!c || !a->state.parts || c->place_count != a->place_count ||
         c->value_count != a->value_count || c->scope_count != a->scope_count ||
         c->binding_count != a->binding_count)
         return false;
-    if ((a->place_count &&
-         memcmp(c->places, a->places, a->place_count * sizeof(*a->places))) ||
-        (a->value_count &&
-         memcmp(c->values, a->values, a->value_count * sizeof(*a->values))) ||
-        (a->scope_count &&
-         memcmp(c->scopes, a->scopes, a->scope_count * sizeof(*a->scopes))))
+    NLFrozenReader saved = {.copy = &a->state};
+    if (!nl_frozen_match(&saved, c->places,
+                         c->place_count * sizeof(*c->places)) ||
+        !nl_frozen_match(&saved, c->values,
+                         c->value_count * sizeof(*c->values)) ||
+        !nl_frozen_match(&saved, c->scopes,
+                         c->scope_count * sizeof(*c->scopes)))
         return false;
     for (size_t i = 0; i < a->binding_count; ++i)
-        if (memcmp(&c->bindings[i].view, &a->bindings[i], sizeof(*a->bindings)))
+        if (!nl_frozen_match(&saved, &c->bindings[i].view,
+                             sizeof(c->bindings[i].view)))
             return false;
-    return true;
+    return nl_frozen_at_end(&saved);
 }
 static NLCheckStatus capture_readonly(NLCheckedFragment *f,
                                       const NLCheckedFragment *caller,

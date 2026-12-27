@@ -191,7 +191,8 @@ bool nl_span_option_type(const NLSemanticContext *c, NLTypeId type)
 /* What the arm of Some receives, also when this world has None. */
 NLValueId nl_span_option_payload(NLSemanticValueView option)
 {
-    return option.variant == 2 ? option.sum_payload : option.payload_bounds[1];
+    return option.variant == 2 ? option.sum_payload
+                               : nl_sem_payload_bounds(&option, 2);
 }
 
 NLCheckStatus nl_array4_registry(NLSemanticContext *c, NLTypeId *out)

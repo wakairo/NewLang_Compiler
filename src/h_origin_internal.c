@@ -59,6 +59,11 @@ typedef struct CustodyEdge {
         NLCheckedResult result;
     } copy_join;
 } CustodyEdge;
+/* The bodies of one entry end in one world and share one copy of it. */
+typedef struct {
+    size_t owners;
+    NLFrozenCopy copy;
+} IssuedState;
 typedef struct CustodyParent {
     struct CustodyParent *next;
     NLCheckedFragment *fragment;
@@ -78,8 +83,8 @@ typedef struct CustodyParent {
     NLOwnerReplay owner_replay;
     NLSymbolId exact_formal_base; /* checked at BODY entry before any Change */
     bool nodes_sealed;
-    unsigned char *issued_state; /* same result receipt, CHECK-issued bytes */
-    size_t issued_state_size;
+    /* same result receipt, CHECK-issued bytes */
+    IssuedState *issued_world, *issued_state;
     NLUncheckedProof *unchecked;
     const NLUncheckedProof *issued_unchecked_base;
     NLUncheckedProof issued_unchecked;
@@ -97,6 +102,7 @@ struct NLHOriginOwner {
     HSite sites[2];
     HSite *additional_sites;
     size_t count, additional_capacity;
+    HResultPlans plans; /* of every world that a receipt was issued for */
     bool body_owned, closed, aborted, published;
     bool held; /* validated by the one reader that now walks the entry */
 };
@@ -297,15 +303,25 @@ static bool issued_nodes_valid(const CustodyParent *p)
              !memcmp(f->nodes, p->issued_nodes,
                      p->issued_node_count * sizeof(*p->issued_nodes))));
 }
+/* The world that one walk over the receipts compared last. Nothing changes a
+ * world during the walk. */
+typedef struct {
+    const IssuedState *receipt;
+    const NLSemanticContext *world;
+} WorldWalk;
 static bool issued_state_valid(const CustodyParent *p,
-                               const NLSemanticContext *world)
+                               const NLSemanticContext *world, WorldWalk *walk)
 {
     if (!p->issued_state)
         return true;
-    HResultBytes state = {.bytes = p->issued_state,
-                          .size = p->issued_state_size,
-                          .compare = true};
-    return result_state(&state, p->fragment, world) && state.used == state.size;
+    if (walk->receipt != p->issued_world || walk->world != world) {
+        HResultBytes state = {.in = {.copy = &p->issued_world->copy}};
+        if (!result_world(&state, world) || !result_end(&state))
+            return false;
+        *walk = (WorldWalk){p->issued_world, world};
+    }
+    HResultBytes state = {.in = {.copy = &p->issued_state->copy}};
+    return result_fragment(&state, p->fragment, world) && result_end(&state);
 }
 static bool call_nodes_valid(const NLCheckedFragment *f, const CustodyEdge *e)
 {
@@ -313,9 +329,44 @@ static bool call_nodes_valid(const NLCheckedFragment *f, const CustodyEdge *e)
            (f->nodes == e->call_nodes && f->count == e->call_count &&
             f->capacity == e->call_capacity);
 }
+static void issued_state_release(IssuedState *state)
+{
+    if (!state || --state->owners)
+        return;
+    nl_frozen_release(&state->copy);
+    free(state);
+}
+/* Reads the world, or what the fragment adds to it, if one is given. */
+static NLCheckStatus issue_state(HResultPlans *plans,
+                                 const NLCheckedFragment *f,
+                                 const NLSemanticContext *world,
+                                 IssuedState **out)
+{
+    IssuedState *const issued = calloc(1, sizeof(*issued));
+    if (!issued)
+        return NL_CHECK_OUT_OF_MEMORY;
+    issued->owners = 1;
+    NLCheckStatus status = nl_frozen_begin(&issued->copy, world->frozen);
+    if (status == NL_CHECK_OK) {
+        HResultBytes state = {.out = &issued->copy,
+                              .plans = plans,
+                              .status = NL_CHECK_INTERNAL_ERROR};
+        if (!(f ? result_fragment(&state, f, world)
+                : result_world(&state, world)) ||
+            !result_end(&state))
+            status = state.status;
+    }
+    if (status != NL_CHECK_OK) {
+        issued_state_release(issued);
+        return status;
+    }
+    *out = issued;
+    return NL_CHECK_OK;
+}
 static NLCheckStatus seal_nodes(struct NLHOriginOwner *o, NLCheckedFragment *f,
                                 const NLSemanticContext *published,
-                                const NLSemanticContext *actual)
+                                const NLSemanticContext *actual,
+                                IssuedState **shared)
 {
     CustodyParent *p = custody_parent(o, f);
     if (!p)
@@ -354,18 +405,22 @@ static NLCheckStatus seal_nodes(struct NLHOriginOwner *o, NLCheckedFragment *f,
         /* The root body borrows the destination context. Its genuine CHECK
          * candidate is committed only after this call; owned arm worlds are
          * already independent. Capture the data that will be published. */
-        const NLSemanticContext *world =
-            f->context == published ? actual : f->context;
-        HResultBytes count = {0};
-        if (!result_state(&count, f, world))
-            return NL_CHECK_RESOURCE_LIMIT;
-        p->issued_state = malloc(count.used);
-        if (!p->issued_state)
-            return NL_CHECK_OUT_OF_MEMORY;
-        p->issued_state_size = count.used;
-        HResultBytes state = {.bytes = p->issued_state, .size = count.used};
-        if (!result_state(&state, f, world) || state.used != state.size)
-            return NL_CHECK_INTERNAL_ERROR;
+        const bool body = f->context == published;
+        const NLSemanticContext *world = body ? actual : f->context;
+        NLCheckStatus status = NL_CHECK_OK;
+        if (!p->issued_world && body && *shared) {
+            ++(*shared)->owners;
+            p->issued_world = *shared;
+        } else if (!p->issued_world) {
+            status = issue_state(&o->plans, NULL, world, &p->issued_world);
+            if (status != NL_CHECK_OK)
+                return status;
+            if (body)
+                *shared = p->issued_world;
+        }
+        status = issue_state(&o->plans, f, world, &p->issued_state);
+        if (status != NL_CHECK_OK)
+            return status;
     }
     for (CustodyEdge *e = p->edges; e; e = e->next) {
         /* Only projections into the completed fragment can be sealed. */
@@ -374,7 +429,8 @@ static NLCheckStatus seal_nodes(struct NLHOriginOwner *o, NLCheckedFragment *f,
              !nl_control_exit_projection_valid(f->exits, e->first_exit,
                                                e->child->exits, e->exit_count)))
             return NL_CHECK_INTERNAL_ERROR;
-        const NLCheckStatus status = seal_nodes(o, e->child, published, actual);
+        const NLCheckStatus status =
+            seal_nodes(o, e->child, published, actual, shared);
         if (status != NL_CHECK_OK)
             return status;
     }
@@ -396,8 +452,9 @@ NLCheckStatus nl_h_custody_seal_result(NLCheckedFragment *parent,
         if (e->state != PENDING || e->role != NL_CUSTODY_BODY ||
             e->child != child || e->site != call || e->result_sealed)
             continue;
-        const NLCheckStatus status =
-            seal_nodes(parent->h_origin, child, child->context, result_world);
+        IssuedState *shared = NULL;
+        const NLCheckStatus status = seal_nodes(
+            parent->h_origin, child, child->context, result_world, &shared);
         if (status != NL_CHECK_OK)
             return status;
         e->call_view = *call_view;
@@ -411,16 +468,22 @@ NLCheckStatus nl_h_custody_seal_result(NLCheckedFragment *parent,
     }
     return NL_CHECK_INTERNAL_ERROR;
 }
+static bool sealed_nodes_valid(const struct NLHOriginOwner *o,
+                               const NLCheckedFragment *f, WorldWalk *walk)
+{
+    const CustodyParent *p = custody_parent(o, f);
+    if (!issued_nodes_valid(p) || !issued_state_valid(p, p->world, walk))
+        return false;
+    for (const CustodyEdge *e = p->edges; e; e = e->next)
+        if (e->state != COMMITTED || !sealed_nodes_valid(o, e->child, walk))
+            return false;
+    return true;
+}
 static bool sealed_tree_valid(const struct NLHOriginOwner *o,
                               const NLCheckedFragment *f)
 {
-    const CustodyParent *p = custody_parent(o, f);
-    if (!issued_nodes_valid(p) || !issued_state_valid(p, p->world))
-        return false;
-    for (const CustodyEdge *e = p->edges; e; e = e->next)
-        if (e->state != COMMITTED || !sealed_tree_valid(o, e->child))
-            return false;
-    return true;
+    WorldWalk walk = {0};
+    return result_plans_valid(&o->plans) && sealed_nodes_valid(o, f, &walk);
 }
 bool nl_h_custody_result_valid(const NLCheckedFragment *parent,
                                NLCheckedNodeId call)
@@ -444,7 +507,7 @@ static bool world_bytes_present(const struct NLHOriginOwner *o,
                                 const NLCheckedFragment *f)
 {
     const CustodyParent *p = custody_parent(o, f);
-    if (!p || !p->issued_state || !p->issued_state_size)
+    if (!p || !p->issued_state)
         return false;
     for (const CustodyEdge *e = p->edges; e; e = e->next)
         if (e->state != COMMITTED || !world_bytes_present(o, e->child))
@@ -588,8 +651,10 @@ static bool validate_custody(const NLCheckedFragment *root, bool observation,
 {
     const struct NLHOriginOwner *o = root ? root->h_origin : NULL;
     if (!o || o->root != root || !custody_parent(o, root) ||
-        (candidate && o->published))
+        (candidate && o->published) ||
+        (!observation && !result_plans_valid(&o->plans)))
         return false;
+    WorldWalk walk = {0};
     for (const CustodyParent *p = o->parents; p; p = p->next) {
         const NLCheckedFragment *f = p->fragment;
         /* Counts and allocation bases precede every view access. Canonical
@@ -603,7 +668,7 @@ static bool validate_custody(const NLCheckedFragment *root, bool observation,
         const NLSemanticContext *world =
             candidate && p->world == root->context ? candidate : p->world;
         if (!observation && p->nodes_sealed &&
-            (!issued_nodes_valid(p) || !issued_state_valid(p, world)))
+            (!issued_nodes_valid(p) || !issued_state_valid(p, world, &walk)))
             return false;
         size_t arms = 0, bodies = 0;
         bool continuation[2] = {false, false};
@@ -1401,7 +1466,8 @@ void nl_h_origin_release_fragment(NLCheckedFragment *f)
             free(e);
         }
         free(p->issued_nodes);
-        free(p->issued_state);
+        issued_state_release(p->issued_world);
+        issued_state_release(p->issued_state);
         free(p->unchecked);
         free(p);
     }
@@ -1409,6 +1475,7 @@ void nl_h_origin_release_fragment(NLCheckedFragment *f)
      * earlier local failure cleanup may already have released those objects. */
     if (f == o->root) {
         nl_body_release(o->plan);
+        result_plans_release(&o->plans);
         free(o->additional_sites);
         free(o);
     } else {

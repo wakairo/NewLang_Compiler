@@ -150,8 +150,8 @@ def main(compiler, host, sanitizer):
         NATIVE_C(host, sanitizer, after_loan_output, "observed",
                  observe_sum_loop_reads(generated, ((0, 2), (2, 0))), [])
         after_loan_source = after_loan.read_text()
-        copied = replace_once(after_loan_source, "let byte = match token",
-                              "let detached = token;\n        let byte = match detached")
+        copied = replace_once(after_loan_source, "let picked = match token",
+                              "let detached = token;\n        let picked = match detached")
         positive(compiler, host, sanitizer, source("post-loan-copy", copied), case("post-loan-copy"))
         early_break = replace_once(after_loan_source, "Some(present) => { present }",
                                    "Some(present) => { break present; }")
@@ -169,19 +169,19 @@ def main(compiler, host, sanitizer):
         NATIVE_C(host, sanitizer, output, "observed",
                  observe_sum_loop_reads(code, ((0, 2), (1, 1), (2, 1), (3, 1), (4, 0))), [])
         edge_source = edges.read_text()
-        continuation = """        if (carry == u8(42)) { break byte; }
+        continuation = """        if (carry == u8(42)) { break picked; }
         else { break u8(167); }"""
         alternatives = (
             ("post-loan-mixed-block",
-             replace_once(replace_once(edge_source, continuation, "        break byte;"),
+             replace_once(replace_once(edge_source, continuation, "        break picked;"),
                           "Octet(value) => { value }",
                           "Octet(value) => { { if (carry == u8(42)) { value } else { break u8(167); } } }")),
             ("post-loan-two-normal",
              replace_once(replace_once(edge_source, "End => { break u8(229); }",
                                        "End => { u8(229) }"),
-                          continuation, "        break byte;").replace("normal == u8(167)", "normal == u8(113)")),
+                          continuation, "        break picked;").replace("normal == u8(167)", "normal == u8(113)")),
             ("post-loan-no-normal",
-             replace_once(replace_once(edge_source, "let byte = match copied", "match copied"),
+             replace_once(replace_once(edge_source, "let picked = match copied", "match copied"),
                           "Octet(value) => { value }", "Octet(value) => { break value; }")
              .replace("        };\n" + continuation, "        }").replace("normal == u8(167)", "normal == u8(113)")),
             ("post-loan-reordered",
@@ -211,9 +211,9 @@ def main(compiler, host, sanitizer):
         singleton = replace_once(singleton, "Option<u8>::None, Option<u8>::Some(u8(83))",
                                  "Option<u8>::Some(u8(83))")
         positive(compiler, host, sanitizer, source("singleton-direct", singleton), case("singleton-direct"))
-        singleton_local = replace_once(singleton, "let byte = match read(element(view, index)) {",
+        singleton_local = replace_once(singleton, "let picked = match read(element(view, index)) {",
                                        "let cell = read(element(view, index));\n"
-                                       "                let byte = match cell {")
+                                       "                let picked = match cell {")
         positive(compiler, host, sanitizer, source("singleton-local", singleton_local), case("singleton-local"))
 
         loop_source = loop.read_text()

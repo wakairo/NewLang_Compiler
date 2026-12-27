@@ -172,6 +172,8 @@ def main(compiler, owned, host, sanitizer):
         byte = (here / "source" / "byte-call.nl").read_text()
         for name, text, diagnostic in (
             ("byte-shadowed", byte.replace("    let raw", "    let byte = u8(0);\n    let raw"),
+             "P10-RESERVED-NAME"),
+            ("function-shadowed", byte.replace("    let result", "    let pass = u8(0);\n    let result"),
              "P3-NOT-CALLABLE"),
             ("byte-ineligible-operand", byte.replace("let raw = u8(126)", "let raw = usize(126)"),
              "NUMERIC-CONVERSION-TYPE"),
