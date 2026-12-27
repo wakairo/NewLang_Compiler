@@ -9453,7 +9453,6 @@ static void key_reference(KeyWriter *w, const NLSemanticValueView *v)
     key_add(w, v->span_start);
     key_add(w, v->span_length);
     key_add(w, (uint64_t)v->span_open | (uint64_t)v->span_formal << 1);
-    key_value(w, v->length_value);
 }
 
 /* The type of an argument is that of its parameter, and gives the types of its
@@ -9481,6 +9480,8 @@ static void key_value(KeyWriter *w, NLValueId id)
         w->answer->facts[w->answer->fact_count - 1] =
             (NumberFacts){v->scalar_bounds, v->scalar_value,
                           nl_integer_kind(kind), v->scalar_known};
+    /* That of a span, or of a heap array that is lent. */
+    key_value(w, v->length_value);
     key_add(w, v->field_count);
     for (size_t i = 0; i < v->field_count; ++i)
         key_value(w, v->fields[i]);
