@@ -9996,12 +9996,6 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     }
     /* Save owned checked body evidence; no source expansion into caller nodes.
      */
-    if (caller->artifact->body_count == NL_CHECKED_MAX_BODY_CALLS) {
-        too_many(caller, view(caller, call_id)->span,
-                 "one body has more than 128 calls; move some of them to "
-                 "another function, or make them in a loop");
-        goto failure;
-    }
     const size_t count = caller->artifact->body_count;
     if (!host(&body,
               nl_h_custody_reserve(caller->artifact, body.artifact,

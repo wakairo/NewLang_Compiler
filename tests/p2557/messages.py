@@ -22,10 +22,6 @@ def many(n, text):
     return " ".join(text.format(i) for i in range(n))
 
 
-def small(n):
-    return "fn f(a: u32) -> u32 { a }\nfn g(a: u32) -> u32 { " + many(n, "let r{0} = f(a);") + " a }\n" + MAIN
-
-
 def arms(n):
     return "fn f(a: u32) -> u32 { " + many(n, "if (a < u32({0})) {{ return a; }} else {{ unit }};") + " a }\n" + MAIN
 
@@ -73,8 +69,6 @@ LIMITS = {
     "arms": ("one body has more than 64 arms of if and match; move some of them to another function",
              arms(33), 1, arms(32),
              arms(32) + "fn g(a: u32) -> u32 { if (a < u32(40)) { f(a) } else { a } }\n"),
-    "calls": ("one body has more than 128 calls; move some of them to another function, or make them in a loop",
-              small(129), 2, small(128), small(128) + "fn h(a: u32) -> u32 { f(a) }\n"),
     "calls in a loop": (None, None, 0, "fn f(a: u32) -> u32 { a }\nfn main() -> unit { loop (i = u32(0)) { "
                         "if (i < u32(200)) { let r = f(i); continue(i + u32(1)); } else { break unit; } } }\n", None),
     "values": ("one entry and all of its calls have more than 4096 values, and each call checks the body of its "
