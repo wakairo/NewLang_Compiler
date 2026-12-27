@@ -448,6 +448,30 @@ static bool call(Writer *w, const NLSyntaxView *v, const Number *source,
     if (target) {
         const uint64_t top = largest(target);
         (void)snprintf(needed, size, "%s must fit in %s", a, target->name);
+        /* A quotient fits when the value that is divided has a bound. */
+        const NLSyntaxNode *whole = first;
+        while (whole->view.kind == NL_SYNTAX_BLOCK &&
+               !whole->view.data.block.items && whole->view.data.block.tail)
+            whole = whole->view.data.block.tail;
+        bool negative = false;
+        uint64_t k = 0;
+        if (whole->view.kind == NL_SYNTAX_USIZE_DIVISION &&
+            !source->is_signed && !strong &&
+            literal(t, whole->view.data.equality.right, &negative, &k) && k &&
+            top < largest(source) / k) {
+            const NLSyntaxNode *const divided = whole->view.data.equality.left;
+            char shown[96];
+            written(t, divided, shown, sizeof(shown));
+            const uint64_t bound = top * k + (k - 1);
+            (void)snprintf(needed, size,
+                           "%s must fit in %s, so %s must be at most "
+                           "%s(%" PRIu64 ")",
+                           a, target->name, shown, source->name, bound);
+            if (!operand(w, divided, a, sizeof(a)))
+                return false;
+            put(w, "assert(%s <= %s(%" PRIu64 ")); ", a, source->name, bound);
+            return true;
+        }
         if (!operand(w, first, a, sizeof(a)))
             return false;
         if (largest(source) >= top)
@@ -600,19 +624,6 @@ static bool statement_start(const NLSyntaxTree *tree, NLSourceSpan at,
     return true;
 }
 
-static bool uses_name(const char *text, const char *name)
-{
-    static const char letters[] = "abcdefghijklmnopqrstuvwxyz"
-                                  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
-    for (const char *at = text; (at = strstr(at, name)); ++at) {
-        const char after = at[strlen(name)];
-        if ((at == text || !strchr(letters, at[-1])) &&
-            (!after || !strchr(letters, after)))
-            return true;
-    }
-    return false;
-}
-
 /* The lines without the number that keeps their names apart in a copy, unless
  * the text already uses such a name. */
 static void readable(const Writer *w, const char *text, char *out)
@@ -625,7 +636,7 @@ static void readable(const Writer *w, const char *text, char *out)
     size_t length = 0;
     (void)snprintf(suffix, sizeof(suffix), "_%zu", w->before);
     for (size_t k = 0; k < sizeof(names) / sizeof(*names); ++k)
-        used |= uses_name(r->text, names[k]);
+        used |= nl_has_word(r->text, r->length, names[k], strlen(names[k]));
     for (const char *c = text; *c;) {
         if (!used && !strncmp(c, suffix, strlen(suffix)))
             c += strlen(suffix);
@@ -667,6 +678,49 @@ static void advice(Writer *w, const char *needed, bool widens)
     }
 }
 
+/* The last resort: an easier operation in the place of this one. A function of
+ * C can return any value of the type. */
+static bool replaced(Writer *w, const NLSyntaxNode *place, const Number *type)
+{
+    const NLSourceSpan end = {w->text.refusal->length, w->text.refusal->length};
+    const NLSyntaxView *const v = &place->view;
+    const NLSyntaxNode *const first =
+        v->kind == NL_SYNTAX_EXPR_CALL ? v->data.call.arguments : NULL;
+    const NLSyntaxNode *const second = first ? first->argument_next : NULL;
+    const NLSyntaxNode *const third = second ? second->argument_next : NULL;
+    if (first) {
+        const NLSourceSpan callee = v->data.call.callee;
+        type = number_named(&w->text, callee);
+        if (word(&w->text, callee, "copy_elements")) {
+            nl_repair_edit(w->out, v->span, "unit");
+            return true;
+        }
+        if (word(&w->text, callee, "subspan") && third) {
+            nl_repair_edit(w->out, second->view.span, "usize(0)");
+            nl_repair_edit(w->out, third->view.span, "usize(0)");
+            return true;
+        }
+        if (word(&w->text, callee, "element") && second) {
+            char a[96];
+            if (!operand(w, first, a, sizeof(a)))
+                return false;
+            put(w, "let count_%zu = len(%s); assert(usize(0) < count_%zu); ",
+                w->before, a, w->before);
+            nl_repair_edit(w->out, (NLSourceSpan){w->before, w->before}, "%s",
+                           w->lines);
+            nl_repair_edit(w->out, second->view.span, "usize(0)");
+            return true;
+        }
+    }
+    if (!type)
+        return false;
+    nl_repair_edit(w->out, v->span, "any_value_%zu()", w->before);
+    nl_repair_edit(w->out, end,
+                   "\nunchecked extern(c) fn any_value_%zu() -> %s;\n",
+                   w->before, type->name);
+    return true;
+}
+
 static bool repair(Writer *w, const NLSyntaxNode *place, const Number *known,
                    unsigned attempt)
 {
@@ -675,7 +729,7 @@ static bool repair(Writer *w, const NLSyntaxNode *place, const Number *known,
     /* The type is usually told by the text. Otherwise the checker refuses a
      * wrong one in the inserted text, and the next one is tried. */
     if (known && attempt > 1)
-        return false;
+        return attempt == 2 && replaced(w, place, known);
     if (!known && attempt / 2 >= NUMBERS)
         return false;
     const Number *const n = known ? known : &numbers[attempt / 2];

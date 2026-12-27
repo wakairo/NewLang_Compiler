@@ -64,9 +64,9 @@ static const char help[] =
     "  --c-header HEADER\n"
     "             Include HEADER, which declares the extern(c) functions and\n"
     "             types, in OUTPUT_extern.c. Repeat it for more, in order.\n"
-    "  --errors=one|some|all\n"
-    "             After a refusal, look for more of them: one (the default),\n"
-    "             5 in each function, or all. The result stays the same.\n"
+    "  --errors=one|some\n"
+    "             After a refusal, report only that one (the default), or\n"
+    "             look for some more. The result stays the same.\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
     "             Experimental Copy-only u8 export with a fixed C17 header;\n"
     "             not general FFI.\n"
@@ -78,9 +78,9 @@ static const char help[] =
 static FILE *diagnostics;
 
 /* Where a refusal with a place is kept for the search for more of them. */
-static NLRefusal *refused;
-static const NLSource *refused_source;
-static size_t findings = 1; /* of one function; zero shows all of them */
+static NLRefusal *kept_refusal;
+static const NLSource *kept_source;
+static size_t findings = 1; /* that one function shows */
 
 static int report_error(const char *code, const char *message,
                         const char *argument, int status)
@@ -6411,9 +6411,9 @@ static bool v0_emit_c(FILE *stream, const V0Program *program)
 static int render_parse_failure(const NLSource *source,
                                 const NLParseDiagnostic *diagnostic)
 {
-    if (refused && source == refused_source &&
+    if (kept_refusal && source == kept_source &&
         diagnostic->diagnostic.code != NULL)
-        *refused = (NLRefusal){
+        *kept_refusal = (NLRefusal){
             .diagnostic = {diagnostic->diagnostic, diagnostic->span}};
     if (diagnostic->diagnostic.code != NULL &&
         nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
@@ -6427,9 +6427,9 @@ static int render_check_failure(const NLSource *source,
                                 const NLCheckDiagnostic *diagnostic,
                                 const NLDiagnosticPath *path)
 {
-    if (refused && source == refused_source &&
+    if (kept_refusal && source == kept_source &&
         diagnostic->diagnostic.code != NULL)
-        *refused = (NLRefusal){
+        *kept_refusal = (NLRefusal){
             .diagnostic = *diagnostic, .path = *path, .parsed = true};
     if (diagnostic->diagnostic.code != NULL &&
         nl_check_diagnostic_render_with_path(diagnostics ? diagnostics : stderr,
@@ -7285,15 +7285,15 @@ static int compile_unit(const char *path, const NLSource *source,
         CHECK_REFUSED = 3,
         GENERATION_REFUSED = 4
     };
-    refused_source = source;
+    kept_source = source;
     for (size_t i = 0; i < 2; ++i) {
         diagnostics = stages[i].stream;
-        refused = &refusals[i];
+        kept_refusal = &refusals[i];
         results[i] =
             compile_v0_reading(path, check_only, export_name, output, library,
                                assume_contracts, &readings[i]);
         diagnostics = NULL;
-        refused = NULL;
+        kept_refusal = NULL;
         const NLCheckStatus status = readings[i].status;
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||
@@ -7602,10 +7602,9 @@ int main(int argc, char **argv)
             headers[header_count++] = argv[i];
             continue;
         }
-        if (strcmp(argv[i], "--errors=all") == 0 ||
-            strcmp(argv[i], "--errors=some") == 0 ||
+        if (strcmp(argv[i], "--errors=some") == 0 ||
             strcmp(argv[i], "--errors=one") == 0) {
-            findings = argv[i][9] == 'a' ? 0 : argv[i][9] == 's' ? 5 : 1;
+            findings = argv[i][9] == 's' ? 5 : 1;
             continue;
         }
         if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {

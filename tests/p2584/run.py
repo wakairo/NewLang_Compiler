@@ -65,6 +65,20 @@ CASES = {
         [(2, AT), (4, SUB)],
         ["the comparisons on the left do not say so"],
     ),
+    "the reading that is reported is the one that is continued": (
+        "fn f(s: span<read,u8>, n: usize, c: bool) -> usize {\n"
+        "    let b = loop (z = usize(0)) {\n"
+        "        if (z < usize(0)) { continue(z + usize(1)); } else { break z; }\n"
+        "    };\n"
+        "    let k = { loop (i = usize(0), k = usize(0)) { if (c) {\n"
+        "        if (read(element(s, i)) == u8(0)) { continue(i + usize(1), k); }\n"
+        "        else { continue(i + usize(1), k + usize(1)); }\n"
+        "    } else { break k; } } };\n"
+        "    let g = len(s) - k;\n"
+        "    k\n}\n",
+        [(6, AT)],
+        ["i must be below len(s)"],
+    ),
     "raw bytes": (
         "fn f(k: usize, v: u8) -> unit {\n"
         "    match try_allocate_one<u32>() { None => { unit }, Some(one) => {\n"
@@ -79,6 +93,19 @@ CASES = {
         "fn g(a: usize) -> usize { let b = f(a); b + a }\n",
         [(1, "USIZE-DIVISION-ZERO"), (2, ADD)],
         ["the rest of f is not checked further"],
+    ),
+    "an unknown type keeps nothing else from being checked": (
+        "fn f(a: Missing, b: usize) -> usize { b + b }\n"
+        "fn g(a: usize) -> usize { a + usize(1) }\n"
+        "struct T { m: Missing }\n"
+        "fn h(t: ref<read,T>) -> usize { let n = usize(3); n / usize(0) }\n",
+        [(3, "P3-UNKNOWN-TYPE"), (2, ADD)],
+        [],
+    ),
+    "a quotient tells the bound of the whole": (
+        "fn f(a: usize) -> u8 { u8(a / usize(256)) }\n",
+        [(1, FIT)],
+        ["so a must be at most usize(65535)"],
     ),
     "a call of a function that is left has a result": (
         "struct R { a: usize }\n"
@@ -113,27 +140,26 @@ def main(compiler):
         for name, (source, places, texts) in CASES.items():
             path.write_text(source)
             before = run("--check", path.name)
-            for flag in "some", "all":
-                after = run("--check", f"--errors={flag}", path.name)
-                expect(name + ", verdict", after[:2], before[:2])
-                expect(name + ", first", after[2][:len(before[2])], before[2])
-                expect(name, [(int(l), c) for l, c in PLACE.findall(after[2])],
-                       places)
-                for text in texts:
-                    expect(f"{name}, {text}", text in after[2], True)
+            after = run("--check", "--errors=some", path.name)
+            expect(name + ", verdict", after[:2], before[:2])
+            expect(name + ", first", after[2][:len(before[2])], before[2])
+            expect(name, [(int(l), c) for l, c in PLACE.findall(after[2])],
+                   places)
+            for text in texts:
+                expect(f"{name}, {text}", text in after[2], True)
             expect(name + ", one", run("--check", "--errors=one", path.name),
                    before)
             # The entry that writes C refuses it too, and writes nothing.
-            status = run("--emit-c-library", "--errors=all", "out", path.name)[0]
+            status = run("--emit-c-library", "--errors=some", "out", path.name)[0]
             expect(name + ", C", (status, sorted(p.name for p in
                                                  Path(directory).iterdir())),
                    (before[0], [path.name]))
         path.write_text(MANY)
-        for flag, count in ("one", 1), ("some", 5), ("all", 8):
+        for flag, count in ("one", 1), ("some", 5):
             out = run("--check", f"--errors={flag}", path.name)[2]
             expect(f"{flag} of eight", len(PLACE.findall(out)), count)
         path.write_text(RIGHT)
-        expect("a right program", run("--check", "--errors=all", path.name),
+        expect("a right program", run("--check", "--errors=some", path.name),
                (0, "", ""))
     print("\n".join(wrong) or f"{len(CASES) + 2} cases")
     return bool(wrong)

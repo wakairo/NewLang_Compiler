@@ -6,9 +6,12 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 enum {
-    MAX_CHECKS = 256, /* of copies, for one unit */
+    MAX_CHECKS = 256,  /* of copies, for one unit */
+    MAX_SECONDS = 20,  /* for all of them, asked before each check */
+    MAX_DOUBTFUL = 64, /* names */
     MAX_FINDINGS = 128,
     MAX_SHOWN_CODE = 64
 };
@@ -86,6 +89,23 @@ void nl_repair_clear(NLRepair *repair)
         free(repair->fixes[i].words);
     }
     *repair = (NLRepair){0};
+}
+
+static bool word_byte(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+           (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+bool nl_has_word(const char *text, size_t length, const char *word,
+                 size_t word_length)
+{
+    for (size_t i = 0; word_length && i + word_length <= length; ++i)
+        if (!memcmp(text + i, word, word_length) &&
+            (!i || !word_byte(text[i - 1])) &&
+            (i + word_length == length || !word_byte(text[i + word_length])))
+            return true;
+    return false;
 }
 
 /* ---- copies ---- */
@@ -222,6 +242,14 @@ typedef struct {
     size_t finding_count;
     Function functions[MAX_FINDINGS];
     size_t function_count;
+    /* Types that the copy declares because the source does not. Nobody knows
+     * what they are, so nothing is said about a function that has to do with
+     * one. */
+    char invented[8][64];
+    size_t invented_count;
+    clock_t start;
+    bool stopped; /* too many checks, or too long */
+    bool endless; /* a body never ends now, and a loan has to end */
 } More;
 
 static NLSyntaxTree *parse_copy(const NLRefusal *refusal, NLSource **source)
@@ -244,6 +272,7 @@ typedef struct {
     NLSourceSpan name, body;      /* in the copy; the body with its braces */
     char *result;                 /* owned; the text of the result type */
     char *arguments, *parameters; /* owned */
+    bool doubtful;                /* it has to do with an invented type */
 } Definition;
 
 static char *text_of(const NLRefusal *r, NLSourceSpan at)
@@ -293,7 +322,68 @@ static NLSourceSpan word_definition(const NLRefusal *r)
     return name;
 }
 
-static Definition definition_around(const NLRefusal *r)
+/* The part of a declaration that says something about its name. */
+static bool declaration(const NLSyntaxView *v, NLSourceSpan *name,
+                        NLSourceSpan *part)
+{
+    *part = v->span;
+    if (v->kind == NL_SYNTAX_FUNCTION) {
+        *name = v->data.function.name;
+        if (v->data.function.body)
+            part->end_byte = v->data.function.body->view.span.start_byte;
+    } else if (v->kind == NL_SYNTAX_SUM_DECLARATION)
+        *name = v->data.sum_declaration.name;
+    else if (v->kind == NL_SYNTAX_AVS_STRUCT)
+        *name = v->data.avs_struct.name;
+    else
+        return false;
+    return true;
+}
+
+static bool part_has(const NLRefusal *r, NLSourceSpan part, const char *word,
+                     size_t length)
+{
+    return nl_has_word(r->text + part.start_byte,
+                       part.end_byte - part.start_byte, word, length);
+}
+
+static bool doubtful(const More *more, const NLRefusal *r,
+                     const NLSyntaxTree *tree, NLSourceSpan function)
+{
+    struct {
+        const char *text;
+        size_t length;
+    } names[MAX_DOUBTFUL];
+    size_t count = 0, known = 0;
+    for (; count < more->invented_count; ++count) {
+        names[count].text = more->invented[count];
+        names[count].length = strlen(more->invented[count]);
+    }
+    /* What says something about a doubtful name is doubtful too. */
+    while (known != count) {
+        known = count;
+        for (const NLSyntaxNode *n = tree->nodes; n; n = n->owned_next) {
+            NLSourceSpan name, part;
+            if (!declaration(&n->view, &name, &part))
+                continue;
+            bool doubt = false, old = false;
+            for (size_t i = 0; i < count; ++i) {
+                old |= names[i].text == r->text + name.start_byte;
+                doubt |= part_has(r, part, names[i].text, names[i].length);
+            }
+            if (doubt && !old && count < MAX_DOUBTFUL) {
+                names[count].text = r->text + name.start_byte;
+                names[count++].length = name.end_byte - name.start_byte;
+            }
+        }
+    }
+    for (size_t i = 0; i < count; ++i)
+        if (part_has(r, function, names[i].text, names[i].length))
+            return true;
+    return false;
+}
+
+static Definition definition_around(const More *more, const NLRefusal *r)
 {
     Definition d = {0};
     NLSource *source = NULL;
@@ -312,6 +402,7 @@ static Definition definition_around(const NLRefusal *r)
         if (at < n->view.span.start_byte || at >= body.end_byte)
             continue;
         d.found = true;
+        d.doubtful = doubtful(more, r, tree, n->view.span);
         d.name = n->view.data.function.name;
         d.body = body;
         d.result = text_of(r, n->view.data.function.result->view.span);
@@ -413,8 +504,11 @@ static Step try_edits(More *more, const NLRefusal *before,
                       NLRefusal *after, Finding *next)
 {
     Copy copy = {0};
-    if (more->checks == MAX_CHECKS)
+    if (more->checks == MAX_CHECKS ||
+        (clock() - more->start) / CLOCKS_PER_SEC >= MAX_SECONDS) {
+        more->stopped = true;
         return STEP_STOP;
+    }
     if (!copy_edited(&more->copy, edits, count, &copy))
         return STEP_SAME;
     NLSource *source = NULL;
@@ -485,7 +579,38 @@ static Step leave_function(More *more, const NLRefusal *before,
             step = try_edits(more, before, finding, repair.edits,
                              repair.edit_count, after, next);
         nl_repair_clear(&repair);
+        more->endless |= form == 2 && step == STEP_NEXT;
     }
+    return step;
+}
+
+/* One unknown type in a signature keeps every body from being checked. */
+static Step declare_type(More *more, const NLRefusal *before,
+                         const Finding *finding, NLRefusal *after,
+                         Finding *next)
+{
+    const NLSourceSpan at = before->diagnostic.span;
+    const size_t length = at.end_byte - at.start_byte;
+    NLRepair repair = {0};
+    if (strcmp(finding->code, "P3-UNKNOWN-TYPE") || !length ||
+        length >= sizeof(more->invented[0]) ||
+        more->invented_count ==
+            sizeof(more->invented) / sizeof(*more->invented))
+        return STEP_SAME;
+    for (size_t i = at.start_byte; i < at.end_byte; ++i)
+        if (!word_byte(before->text[i]))
+            return STEP_SAME;
+    char *const name = more->invented[more->invented_count];
+    memcpy(name, before->text + at.start_byte, length);
+    name[length] = '\0';
+    nl_repair_edit(&repair, (NLSourceSpan){before->length, before->length},
+                   "\nstruct %s { left_out: u8 }\n", name);
+    const Step step = repair.failed
+                          ? STEP_STOP
+                          : try_edits(more, before, finding, repair.edits,
+                                      repair.edit_count, after, next);
+    more->invented_count += step == STEP_NEXT;
+    nl_repair_clear(&repair);
     return step;
 }
 
@@ -506,6 +631,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
     more->each = each;
     more->recheck = recheck;
     more->context = context;
+    more->start = clock();
     if (length)
         memcpy(more->copy.text, all.bytes, length);
     more->copy.text[length] = '\0';
@@ -519,7 +645,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                        .code = first->diagnostic.diagnostic.code,
                        .function = INSERTED};
     for (bool shown = true;; shown = false) {
-        Definition d = definition_around(&now);
+        Definition d = definition_around(more, &now);
         NLSourceSpan name = {0};
         if (d.found && original_span(&more->copy, d.name, &name))
             finding.function = name.start_byte;
@@ -528,12 +654,11 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             definition_free(&d);
             break;
         }
-        /* A guess can need a proof that the source does not. The comparisons
-         * of the copy can also be what exhausts the search. */
+        /* A guess can need a proof that the source does not. */
         const bool hidden =
-            finding.stray || finding.again ||
+            finding.stray || finding.again || d.doubtful ||
             (function->guess && proof_code(&now)) ||
-            (function->assumed && !strcmp(finding.code, "PROOF-SEARCH-LIMIT"));
+            (more->endless && !strcmp(finding.code, "LOCAL-LOAN-PROFILE"));
         if (!finding.stray)
             more->findings[more->finding_count++] = finding;
         if (!shown && !hidden &&
@@ -581,6 +706,8 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                 if (full)
                     break;
             }
+        if (step == STEP_SAME && !finding.stray)
+            step = declare_type(more, &now, &finding, &after, &next);
         if (step == STEP_SAME && !function->left) {
             step = leave_function(more, &now, &finding, &d, &after, &next);
             if (step == STEP_ACCEPTED || step == STEP_NEXT) {
@@ -599,6 +726,10 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
         now = after;
         finding = next;
     }
+    if (more->stopped)
+        (void)fputs("note: the search for more refusals stopped here, because "
+                    "it took too long\n",
+                    stream);
 done:
     if (more)
         copy_free(&more->copy);
