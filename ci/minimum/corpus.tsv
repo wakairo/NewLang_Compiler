@@ -590,7 +590,7 @@ tests/p1092/sources/07_unsupported_constant_break.nl	0	-
 tests/p1092/sources/08_unsupported_two_changes.nl	0	-
 tests/p1092/sources/09_reachable_continue.nl	0	-
 tests/p1092/sources/10_two_break_edges.nl	0	-
-tests/p1092/sources/11_nested_control.nl	4	V1-BACKEND-UNSUPPORTED
+tests/p1092/sources/11_nested_control.nl	0	-
 tests/p1092/sources/12_loan_escape.nl	3	P8-EXIT-DEPENDENCY
 tests/p1092/sources/13_wrong_scope.nl	3	P14-CONTROL-CONTEXT
 tests/p1092/sources/14_wrong_type.nl	3	P3-TYPE-MISMATCH
@@ -674,7 +674,7 @@ tests/p1133/sources/95-arity-two.nl	3	P14-CONTINUE-ARITY
 tests/p1133/sources/96-foreign-operand.nl	0	-
 tests/p1133/sources/97-equality-insufficient.nl	3	USIZE-SUBTRACTION-PRECISION
 tests/p1133/sources/98-unguarded-result.nl	0	-
-tests/p1133/sources/99-iteration-reference.nl	3	P3-UNKNOWN-CALLEE
+tests/p1133/sources/99-iteration-reference.nl	3	ADDR-PTR-TYPE
 tests/p1139/sources/01-add-many.nl	0	-
 tests/p1139/sources/02-add-zero.nl	0	-
 tests/p1139/sources/03-add-one.nl	0	-
@@ -1844,7 +1844,7 @@ tests/p2155/source/local-replace.nl	0	-
 tests/p2155/source/nested-replace.nl	0	-
 tests/p2155/source/plain-control.nl	0	-
 tests/p2155/source/predicate-only.nl	0	-
-tests/p2155/source/product-addr.nl	3	P8-SIGNATURE-PRECISION
+tests/p2155/source/product-addr.nl	3	P3-UNKNOWN-CALLEE
 tests/p2155/source/product-applied-ref.nl	3	P3-UNKNOWN-CALLEE
 tests/p2155/source/product-if.nl	0	-
 tests/p2155/source/product-ptr-result.nl	3	P3-UNKNOWN-CALLEE
