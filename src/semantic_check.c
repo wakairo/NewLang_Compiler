@@ -1124,12 +1124,13 @@ static bool conflicts(Check *check, NLPlaceId place, PlaceUse use,
     NLSemanticContext *const c = check->context;
     const bool exclusive = use == PLACE_EXCLUSIVE, ending = use == PLACE_END;
     for (size_t i = 0; i < c->value_count; ++i) {
-        const NLSemanticValueView v = c->values[i];
-        const NLSemanticTypeView t = c->types[v.type - 1].view;
-        if (i + 1 == except || v.carrier == NL_CARRIER_ENDED ||
-            (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)) {
+        /* Most values have ended. Their types need not be read. */
+        if (i + 1 == except || c->values[i].carrier == NL_CARRIER_ENDED)
             continue;
-        }
+        const NLSemanticTypeView t = c->types[c->values[i].type - 1].view;
+        if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
+            continue;
+        const NLSemanticValueView v = c->values[i];
         for (size_t alternative = 0; alternative < nl_sem_ref_count(v);
              ++alternative) {
             const NLReferenceFacts fact = nl_sem_ref_fact(v, alternative);
