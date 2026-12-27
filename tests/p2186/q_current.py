@@ -49,6 +49,11 @@ def migrate(text, family):
             observe_unknown(compiler, cc, sanitizer, source)
             continue
 """ + old)
+        # A computation binds before a comparison (#2560).
+        old = "        for name, digest in frozen['sources'].items():\n"
+        text = replace_exact(text, old, old + """            if name in ('mixed_plus_left.nl', 'mixed_plus_right.nl'):
+                continue
+""")
         old = "                    if oracle['stage'] == 'source':"
         return replace_exact(text, old, """                    if name in ('call.nl', 'loan.nl', 'field.nl'):
                         phase = {
@@ -58,6 +63,7 @@ def migrate(text, family):
                         }[name]
                         require(phase in result.stderr, f'operand boundary {name}: {result.stderr}')
                     elif oracle['stage'] == 'source':""")
+    text = replace_exact(text, "USIZE-EQUALITY-SOURCE-PRECISION", "COMPARISON-CHAIN")
     start = text.index('            elif name in ("if_true.nl", "if_false.nl"):')
     end = text.index("            else:\n                status, category, code", start)
     return text[:start] + """            elif name in ("if_true.nl", "if_false.nl"):

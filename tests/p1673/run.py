@@ -102,9 +102,7 @@ def verify(compiler, source, host, out):
         "overflow-reverse": "USIZE-MULTIPLICATION-OVERFLOW",
         "unknown": "USIZE-MULTIPLICATION-PRECISION",
         "wrong-type": "USIZE-MULTIPLICATION-TYPE",
-        "chain": "USIZE-MULTIPLICATION-SOURCE-PRECISION",
         "grouped": "P5-EXPECTED-EXPRESSION",
-        "mixed-precedence": "USIZE-ADDITION-SOURCE-PRECISION",
     }
     for name, diagnostic in refused.items():
         src = source / (name + ".nl")

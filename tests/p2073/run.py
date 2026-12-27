@@ -98,7 +98,7 @@ def main(compiler, host, sanitizer):
             ("split-ne", "usize(0) ! = usize(47)", None),
             ("split-le", "usize(0) < = usize(47)", None),
             ("split-ge", "usize(0) > = usize(47)", None),
-            ("chain", "usize(0) <= usize(47) > usize(0)", "[USIZE-COMPARISON-SOURCE-PRECISION]"),
+            ("chain", "usize(0) <= usize(47) > usize(0)", "[COMPARISON-CHAIN]"),
             ("shift", "usize(0) >> usize(47)", None),
             ("unresolved", "usize(0) >= missing", None),
         ):

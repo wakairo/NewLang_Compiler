@@ -26,4 +26,7 @@ for name, operator, kind in (
     nl_syntax_tree_destroy(syntax);
     nl_source_destroy(source);
 '''
+    # A computation binds before a comparison (#2560).
+    current, count = re.subn(r',\s*' + re.escape(f'"a+ b{operator}c"'), '', current)
+    assert count == 1
     (root / (name + '_integer.c')).write_text(current.replace(marker, positive + marker))
