@@ -219,6 +219,10 @@ typedef struct {
     NLDomainId governing_domain; /* zero: implicit compiler-managed local */
     NLIncarnationId incarnation;
     NLValueFactId current_fact;
+    /* The Change that made kept_at put back a Copy of what this place has held
+     * since kept_from. Any later Change has another fact. */
+    NLValueFactId kept_from;
+    NLValueFactId kept_at;
     NLValueId current_value;
     NLOccurrenceId payload_occurrence; /* live sum root only */
     NLPlaceId parent_sum; /* conditional subplace, not independent root */

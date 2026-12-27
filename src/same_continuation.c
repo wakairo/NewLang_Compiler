@@ -20,7 +20,7 @@ typedef struct {
 /* A member that is added to these views has to be compared below. The reading
  * of the unit (ordinary_only, specialized) is the same in all its worlds. */
 _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
-                                       sizeof(NLSemanticPlaceView) == 128 &&
+                                       sizeof(NLSemanticPlaceView) == 144 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
                                        sizeof(NLScalarBounds) == 24 &&
@@ -285,7 +285,9 @@ static bool same_place(Pairing *p, NLPlaceId id)
     for (size_t i = 0; i < a->fixed_field_count; ++i)
         if (!same_id(places, a->fixed_fields[i], b->fixed_fields[i]))
             return false;
-    return same_fact(p, a->current_fact, b->current_fact) ||
+    return (same_fact(p, a->current_fact, b->current_fact) &&
+            same_fact(p, nl_sem_contents_fact(p->a, id),
+                      nl_sem_contents_fact(p->b, id))) ||
            (unobserved(p->a, id, false) && unobserved(p->b, id, false));
 }
 

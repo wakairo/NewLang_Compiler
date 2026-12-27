@@ -281,6 +281,12 @@ typedef struct {
 bool nl_integer_span_point(const NLCheckedFragment *, const NLSemanticContext *,
                            NLCheckedNodeId reference, bool inductive_loop,
                            NLIntegerPath, NLIntegerSpanPoint *);
+NLValueId nl_integer_earlier_read(const NLCheckedFragment *,
+                                  const NLSemanticContext *,
+                                  NLCheckedNodeId ref, const size_t *fields,
+                                  size_t depth, NLValueFactId changed);
+bool nl_integer_same_copy(const NLCheckedFragment *, const NLSemanticContext *,
+                          NLValueId, NLValueId);
 bool nl_integer_replay_span_point(const NLCheckedFragment *,
                                   NLCheckedNodeId site,
                                   const NLCheckedFragment *body,
