@@ -9594,13 +9594,15 @@ static size_t answer_bucket(const CallAnswer *a)
     return (size_t)(h >> 56);
 }
 
-/* Copies a package into the answer. Returns its one-based part, or zero. */
+/* Copies a package into the answer. Returns its one-based part, or zero. A heap
+ * array has no copy: a call that exchanged one looks at each ref of its callers
+ * into the old one, and leaves a length that the answer does not say. */
 static size_t answer_part(CallAnswer *a, const NLSemanticContext *c,
                           NLValueId id)
 {
     const NLSemanticValueView v = c->values[id - 1];
     if (v.reference.place || v.reference_count || v.value_dependency_count ||
-        v.length_value ||
+        v.length_value || c->types[v.type - 1].view.owns_heap ||
         !grow(&a->parts, &a->part_count, sizeof(*a->parts), a->out_of_memory))
         return 0;
     const size_t part = a->part_count,
