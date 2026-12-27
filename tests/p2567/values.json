@@ -1,4 +1,5 @@
 {
+"p1329/N-two-calls.nl": {"calls": ["collect", "collect"], "conditions": [1, 1, 0, 1, 1, 0], "values": {"received": 95, "again": 95, "copied": 95}},
 "p1579/source/equal-unrelated.nl": {"calls": ["discard 28"], "conditions": [], "values": {"result": 4}},
 "p1579/source/ledger-shared.nl": {"calls": ["ledger 817", "parts 817", "basket 78", "parts 78", "parts 26", "ledger 348", "parts 348", "basket 19", "parts 19", "parts 6", "basket 164", "parts 164", "parts 54", "parts 734"], "conditions": [], "values": {"start": 817, "total": 3, "repeated": 2, "direct": 3, "balance": 50, "observed": 2, "sum": 5}},
 "p1579/source/named-divisor.nl": {"calls": ["collect 81"], "conditions": [], "values": {"result": 5}},
@@ -15,6 +16,7 @@
 "p1587/source/tail-choice.nl": {"calls": ["choose 42", "choose 68", "forward 91"], "conditions": [1, 0], "values": {"at": 42, "away": 91, "count": 21, "retained": 1}},
 "p1587/source/unknown-plus.nl": {"calls": [], "conditions": [1], "values": {"units": 63, "selected": 63, "copied": 63, "grown": 64}},
 "p1587/source/wrong-arm-type.nl": {"refused": "P13-IF-RESULT"},
+"p1592/source/identity-actuals.nl": {"calls": ["batch 173", "overflow 28", "batch 173", "overflow 28"], "conditions": [], "values": {"first": 2, "second": 2}},
 "p1596/source/arm-actual.nl": {"calls": ["bins 3"], "conditions": [1], "values": {"chosen": 3}},
 "p1596/source/direct-helper.nl": {"calls": ["demand 47", "bins 9", "bins 3", "demand 82", "bins 16", "bins 5"], "conditions": [1, 0], "values": {"small": 3, "large": 5}},
 "p1596/source/direct-main.nl": {"calls": ["trays 15", "trays 15", "trays 20", "trays 23"], "conditions": [], "values": {"quotient": 7, "remainder": 7, "added": 4, "subtracted": 7}},
