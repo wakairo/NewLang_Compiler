@@ -456,7 +456,14 @@ static NLCheckedNodeView *view(Check *check, NLCheckedNodeId id)
 static NLCheckedNodeId add(Check *check, NLCheckedNodeView node)
 {
     NLCheckedNodeId id = 0;
-    (void)host(check, nl_checked_add(check->artifact, node, &id), node.span);
+    const NLCheckStatus status = nl_checked_add(check->artifact, node, &id);
+    if (status == NL_CHECK_RESOURCE_LIMIT)
+        too_many(check, node.span,
+                 "one body has more than " LIMIT_TEXT(
+                     NL_SEMANTIC_MAX_ENTRIES) " operations; move some of them "
+                                              "to another function");
+    else
+        (void)host(check, status, node.span);
     return id;
 }
 
@@ -10572,13 +10579,16 @@ static bool arm_frame(Check *check, const NLSemanticContext *before,
                                 changed, span, 0);
 }
 
+#define MAX_ARMS 64
+
 static bool save_arm(Check *check, NLCheckedNodeId match,
                      NLCheckedFragment *arm, NLSourceSpan span)
 {
-    if (check->artifact->arm_count == 64) {
+    if (check->artifact->arm_count == MAX_ARMS) {
         too_many(check, span,
-                 "one body has more than 64 arms of if and match; move some "
-                 "of them to another function");
+                 "one body has more than " LIMIT_TEXT(
+                     MAX_ARMS) " arms of if and match; move some of them to "
+                               "another function");
         return false;
     }
     const size_t slot = check->artifact->arm_count;

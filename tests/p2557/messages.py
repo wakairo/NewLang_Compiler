@@ -30,6 +30,15 @@ def arms(n):
     return "fn f(a: u32) -> u32 { " + many(n, "if (a < u32({0})) {{ return a; }} else {{ unit }};") + " a }\n" + MAIN
 
 
+def lets(n, name="f"):
+    return f"fn {name}() -> unit {{ " + many(n, "let v{0} = u32(1);") + " unit }\n" + MAIN * (name == "f")
+
+
+# 603 syntax nodes in each function.
+def long(n):
+    return "".join(f"fn f{i}() -> unit {{ " + many(200, "let v{0} = u32(1);") + " unit }\n" for i in range(n)) + MAIN
+
+
 # A call of this function adds about 120 values to its caller.
 LONG = "fn f(a0: u32) -> u32 { " + " ".join(
     f"let a{i + 1} = if (a{i} < u32(1000)) {{ a{i} + u32(1) }} else {{ a{i} }};" for i in range(30)) + " a30 }\n"
@@ -53,9 +62,9 @@ LIMITS = {
                    "fn f(" + names(129, "v{0}: u32") + ") -> u32 { v0 }\n" + MAIN, 1,
                    "fn f(" + names(128, "v{0}: u32") + ") -> u32 { v0 }\n" + MAIN,
                    PAIR + "fn f(p: P, " + names(127, "v{0}: u32") + ") -> u32 { v0 }\n" + MAIN),
-    "functions": ("a unit has more than 128 functions",
-                  many(128, "fn f{0}() -> unit {{ unit }}\n") + MAIN, 129,
-                  many(127, "fn f{0}() -> unit {{ unit }}\n") + MAIN, None),
+    "functions": ("a unit has more than 1024 functions",
+                  many(1024, "fn f{0}() -> unit {{ unit }}\n") + MAIN, 1025,
+                  many(1023, "fn f{0}() -> unit {{ unit }}\n") + MAIN, None),
     "loop": ("a loop has more than 16 parameters; put some of them into a struct",
              "fn f() -> u32 { loop (" + names(17, "v{0} = u32(0)") + ") { break v0; } }\n" + MAIN, 1,
              "fn f() -> u32 { loop (" + names(16, "v{0} = u32(0)") + ") { break v0; } }\n" + MAIN,
@@ -73,9 +82,10 @@ LIMITS = {
                calls(40), 1, calls(20),
                LONG + "fn main() -> unit { loop (i = u32(0)) { if (i < u32(40)) { let r = f(i); "
                "continue(i + u32(1)); } else { break unit; } } }\n"),
-    "nodes": ("the source has more than 4096 syntax nodes",
-              "fn f() -> unit { " + many(1500, "let v{0} = u32(1);") + " unit }\n" + MAIN, 1,
-              "fn f() -> unit { " + many(1200, "let v{0} = u32(1);") + " unit }\n" + MAIN, None),
+    # Each let has three operations and three syntax nodes.
+    "operations": ("one body has more than 4096 operations; move some of them to another function",
+                   lets(1500), 1, lets(1300), lets(1300) + lets(1300, "g")),
+    "nodes": ("the source has more than 65536 syntax nodes", long(110), 109, long(108), None),
 }
 ENTRY = "a program starts at fn main() -> unit, and this main returns another type"
 failures = []

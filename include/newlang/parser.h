@@ -18,7 +18,9 @@ typedef enum {
 
 /* Implementation budgets, not NewLang grammar/language limits. */
 #define NL_PARSER_MAX_DEPTH 128
-#define NL_PARSER_MAX_NODES 4096
+/* A node is about 200 bytes and costs the parser no more than its tokens, so
+ * this only bounds memory. 1,000 lines have about 7,500 nodes (#2567). */
+#define NL_PARSER_MAX_NODES 65536
 
 typedef struct {
     NLDiagnostic diagnostic; /* Static borrowed strings; range/notes NULL. */

@@ -382,7 +382,7 @@ tests/generated/p2429/0f809c31fcef.nl	3	P3-STALE-POINTER
 tests/generated/p2429/18058ede4405.nl	3	P3-DOMAIN-MISMATCH
 tests/generated/p2429/214aac072677.nl	3	P3-UNKNOWN-PROVENANCE
 tests/generated/p2429/27f87d9cb613.nl	3	FIELD-UNKNOWN
-tests/generated/p2429/50984a98448d.nl	3	P2-NODE-LIMIT
+tests/generated/p2429/50984a98448d.nl	3	P2-DEPTH-LIMIT
 tests/generated/p2429/60baf40c8380.nl	3	P14-CONTINUE-AVAILABILITY
 tests/generated/p2429/67105d87d0bf.nl	3	P6-AVAILABILITY-JOIN
 tests/generated/p2429/805e62e7a150.nl	3	ALLOCATED-DOMAIN-MISMATCH

@@ -3028,6 +3028,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2557_names.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/names.py"
         "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2567_long.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/long.py"
+        "$<TARGET_FILE:newlangc>")
     add_test(NAME p2545_linear_memory.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2545/run.py"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
