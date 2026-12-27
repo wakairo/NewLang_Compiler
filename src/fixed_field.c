@@ -223,7 +223,7 @@ static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
         depth >= NL_SEMANTIC_MAX_DEPTH ||
         !nl_semantic_value_view(c, id, &value))
         return false;
-    if (nl_link_type(c, type))
+    if (nl_ordinary_copy_sum_type(c, type))
         return value.carrier == (place   ? NL_CARRIER_PLACE
                                  : owner ? NL_CARRIER_AGGREGATE
                                          : NL_CARRIER_LOOSE) &&
@@ -282,7 +282,8 @@ bool nl_ordinary_copy_package(const NLSemanticContext *c, NLTypeId type,
 bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
                                     NLValueId id)
 {
-    return nl_ordinary_copy_product_type(c, type) &&
+    return (nl_ordinary_copy_product_type(c, type) ||
+            nl_fixed_array_type(c, type)) &&
            nl_ordinary_copy_package(c, type, id, 0, 0);
 }
 
@@ -542,7 +543,7 @@ static NLCheckStatus refresh_fixed_descendants(NLSemanticContext *c,
         if (s != NL_CHECK_OK)
             return s;
         member->current_value = value;
-        if (nl_link_type(c, member->type)) {
+        if (nl_ordinary_copy_sum_type(c, member->type)) {
             s = refresh_link(c, child);
         } else if (member->fixed_field_count) {
             s = refresh_fixed_descendants(c, child);

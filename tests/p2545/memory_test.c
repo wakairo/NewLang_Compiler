@@ -35,12 +35,24 @@ static void test_free(void *p)
     live -= *block;
     free(block);
 }
+static void *test_realloc(void *p, size_t size)
+{
+    void *const next = test_malloc(size);
+    if (next && p) {
+        const size_t old = *(size_t *)(void *)((char *)p - 16);
+        memcpy(next, p, old < size ? old : size);
+        test_free(p);
+    }
+    return next;
+}
 #define malloc test_malloc
 #define calloc test_calloc
+#define realloc test_realloc
 #define free test_free
 #include "linear_facts.c"
 #undef malloc
 #undef calloc
+#undef realloc
 #undef free
 
 enum {

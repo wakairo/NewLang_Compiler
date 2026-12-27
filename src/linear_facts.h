@@ -9,9 +9,12 @@
 __extension__ typedef __int128 NLWide;
 
 /* The sum of its terms and the constant. An atom stands for one evaluated,
- * nonnegative integer. */
+ * nonnegative integer. A value with more terms than one value may have stands
+ * for itself, and a fact of the operation defines it. So a comparison or a
+ * question with three values always has a form. */
 enum {
-    NL_LINEAR_TERMS = 8
+    NL_LINEAR_VALUE_TERMS = 8,
+    NL_LINEAR_TERMS = 3 * NL_LINEAR_VALUE_TERMS
 };
 typedef struct {
     size_t count;
