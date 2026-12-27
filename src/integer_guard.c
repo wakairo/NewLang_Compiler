@@ -143,6 +143,15 @@ static const NLCheckedFragment *function_fragment(const NLCheckedFragment *f)
     return f;
 }
 
+/* What was proved of this body holds for this call of it only. */
+void nl_asked_caller(const NLCheckedFragment *f)
+{
+    for (size_t i = 0; f && !f->value_caller && i < NL_SEMANTIC_MAX_DEPTH; ++i)
+        f = range_parent(f);
+    if (f)
+        ((NLCheckedFragment *)f)->asked_caller = true;
+}
+
 /* The body of this call when it issued the result of the call. */
 static const NLCheckedFragment *
 value_callee(const NLCheckedFragment *f, NLCheckedNodeId call, NLValueId value)
@@ -284,6 +293,7 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
             continue;
         }
         if (f->value_caller && f != home && value <= f->caller_values) {
+            nl_asked_caller(f);
             f = f->value_caller;
             continue;
         }
@@ -3066,6 +3076,8 @@ static bool linear_evaluated(const NLIntegerLinear *l, size_t index,
         } else if (f->scalar_loop_owner) {
             return false;
         } else {
+            if (!f->grant_parent)
+                nl_asked_caller(f);
             f = f->grant_parent ? f->grant_parent : f->value_caller;
         }
     }

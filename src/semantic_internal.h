@@ -357,6 +357,8 @@ struct NLCheckedFragment {
      * body. This names where a value was issued and borrows no path fact. */
     const struct NLCheckedFragment *value_caller;
     size_t caller_values;
+    /* A proof about this body read what only its caller knows. */
+    bool asked_caller;
     bool paths_closed;
     void (*destroy_context)(NLSemanticContext *); /* arm snapshots only */
     struct NLCheckedFragment **bodies;

@@ -99,6 +99,7 @@ static inline bool nl_integer_carried_exclusion(const NLIntegerType *type,
 /* The bounds that hold on every one of the joined edges. */
 NLScalarBounds nl_integer_join_bounds(const NLIntegerType *,
                                       NLSemanticValueView, NLSemanticValueView);
+void nl_asked_caller(const NLCheckedFragment *);
 bool nl_integer_guard_at(const NLCheckedFragment *, const NLSemanticContext *,
                          NLCheckedNodeId, size_t arm, NLIntegerGuard *);
 bool nl_integer_guard_excludes(const NLIntegerGuard *,
