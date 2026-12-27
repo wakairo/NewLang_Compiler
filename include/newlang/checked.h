@@ -251,8 +251,11 @@ typedef struct {
                             */
     size_t continue_edges, break_edges, return_edges;
     NLValueUse value_use;
-    NLValueId copied_from; /* Checked scalar identifier's evaluated input, or
-                              the heap array of a span. */
+    NLValueId copied_from; /* Checked scalar identifier's evaluated input, what
+                              a read found in its place, or the heap array of a
+                              span. */
+    NLValueFactId read_fact; /* LINK_READ only: the last value fact of its
+                                world. A later one is a later change. */
     bool contextually_weakened;
     NLTypeId parameter_type;
     NLScopeId reborrow_scope;

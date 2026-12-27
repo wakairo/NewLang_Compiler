@@ -474,6 +474,14 @@ NLCheckStatus nl_sem_new_domain(NLSemanticContext *, NLDomainId *, NLValueId *);
 NLCheckStatus nl_sem_new_scope(NLSemanticContext *, NLScopeId, bool,
                                NLScopeId *);
 NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *, NLValueFactId *);
+/* The last Change that can have put other contents into this place. */
+static inline NLValueFactId nl_sem_contents_fact(const NLSemanticContext *c,
+                                                 NLPlaceId id)
+{
+    const NLSemanticPlaceView *const place = &c->places[id - 1];
+    return place->kept_at == place->current_fact ? place->kept_from
+                                                 : place->current_fact;
+}
 NLNominalUsizeTarget nl_native_usize_target(void);
 bool nl_nominal_prepare_usize_target(const NLSemanticContext *,
                                      NLNominalUsizeTarget *);

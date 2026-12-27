@@ -2026,6 +2026,7 @@ static NLPlaceId array_child_root(const NLSemanticContext *c, NLPlaceId child)
 
 static NLValueId unknown_product_member(Check *, NLTypeId, NLSourceSpan,
                                         size_t);
+static NLValueId *draft_ids(Check *, size_t, NLSourceSpan);
 static bool checked_expression_range(void *, const NLCheckedFragment *,
                                      const NLSemanticContext *,
                                      const NLCheckedNodeView *,
@@ -2088,10 +2089,197 @@ static bool selected_point(Check *check, NLCheckedNodeId reference,
     return true;
 }
 
+/* A place below another one, one field at a time from the outside. */
+static NLPlaceId place_part(const NLSemanticContext *c, NLPlaceId place,
+                            const size_t *fields, size_t depth)
+{
+    for (size_t i = 0; i < depth; ++i)
+        place = c->places[place - 1].fixed_fields[fields[i]];
+    return place;
+}
+
+/* Two packages of the same contents: what was proved of one holds of both. */
+static void share_facts(NLSemanticValueView *value,
+                        const NLSemanticValueView *same)
+{
+    if (same->scalar_known) {
+        value->scalar_known = true;
+        value->scalar_value = same->scalar_value;
+    }
+    NLScalarBounds *const bounds = &value->scalar_bounds;
+    const NLScalarBounds other = same->scalar_bounds;
+    if (!other.present || other.unentered || bounds->unentered)
+        return;
+    if (!bounds->present) {
+        *bounds = other;
+    } else {
+        bounds->lower =
+            bounds->lower > other.lower ? bounds->lower : other.lower;
+        bounds->upper =
+            bounds->upper < other.upper ? bounds->upper : other.upper;
+        bounds->excludes_zero |= other.excludes_zero;
+        bounds->excludes_ones |= other.excludes_ones;
+    }
+}
+
+/* Mark the parts of a place in which this package puts back what is there.
+ * They keep that contents fact once the Change is made. */
+static bool mark_kept(Check *check, NLPlaceId id, NLValueId incoming)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticPlaceView place = c->places[id - 1];
+    const NLSemanticValueView v = c->values[incoming - 1];
+    bool kept = place.fixed_field_count == v.field_count;
+    if (!v.field_count) {
+        kept = kept && !nl_ordinary_copy_sum_type(c, v.type) &&
+               nl_integer_same_copy(check->artifact, c, incoming,
+                                    place.current_value);
+        if (kept)
+            share_facts(&c->values[incoming - 1],
+                        &c->values[place.current_value - 1]);
+    }
+    for (size_t i = 0; i < place.fixed_field_count && i < v.field_count; ++i)
+        kept &= mark_kept(check, place.fixed_fields[i], v.fields[i]);
+    c->places[id - 1].kept_from = kept ? nl_sem_contents_fact(c, id) : 0;
+    c->places[id - 1].kept_at = 0;
+    return kept;
+}
+
+static void keep_marked(NLSemanticContext *c, NLPlaceId id)
+{
+    NLSemanticPlaceView *const place = &c->places[id - 1];
+    if (place->kept_from)
+        place->kept_at = place->current_fact;
+    for (size_t i = 0; i < place->fixed_field_count; ++i)
+        keep_marked(c, place->fixed_fields[i]);
+}
+
+/* The contents that this function has already read where the ref points, or in
+ * a part of that, if nothing has changed them. */
+static NLValueId earlier_read(Check *check, NLCheckedNodeId ref,
+                              const size_t *fields, size_t depth)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticValueView v =
+        c->values[view(check, ref)->results[0].value - 1];
+    NLValueFactId changed = 0;
+    for (size_t i = 0; i < nl_sem_ref_count(v); ++i) {
+        const NLPlaceId part =
+            place_part(c, nl_sem_ref_fact(v, i).place, fields, depth);
+        if (nl_sem_contents_fact(c, part) > changed)
+            changed = nl_sem_contents_fact(c, part);
+    }
+    return nl_integer_earlier_read(check->artifact, c, ref, fields, depth,
+                                   changed);
+}
+
+/* The same, or a package of the parts that this function has read. Nothing is
+ * known about its other parts, and it owns none. */
+static NLValueId known_contents(Check *check, NLCheckedNodeId ref,
+                                NLTypeId type, size_t *fields, size_t depth,
+                                NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    const NLValueId whole = earlier_read(check, ref, fields, depth);
+    if (whole || depth >= NL_SEMANTIC_MAX_DEPTH ||
+        !nl_ordinary_copy_product_type(c, type))
+        return whole;
+    const NLTypeId *const types = c->types[type - 1].field_types;
+    NLSemanticValueView package = {
+        .type = type, .field_count = c->types[type - 1].view.field_count};
+    NLValueId *const parts = draft_ids(check, package.field_count, span);
+    if (!parts)
+        return 0;
+    bool known = false;
+    for (size_t i = 0; i < package.field_count; ++i) {
+        fields[depth] = i;
+        parts[i] =
+            known_contents(check, ref, types[i], fields, depth + 1, span);
+        known |= parts[i] != 0;
+    }
+    if (!known)
+        return 0;
+    for (size_t i = 0; i < package.field_count; ++i)
+        if (!parts[i]) {
+            parts[i] = unknown_product_member(check, types[i], span, 0);
+            if (!parts[i])
+                return 0;
+            nl_sem_end_value(c, parts[i]);
+        }
+    package.fields = parts;
+    const NLValueId value = new_value(check, package, span);
+    if (value)
+        nl_sem_end_value(c, value);
+    return value;
+}
+
+/* What a write puts into one element: the package there after it, and the one
+ * before it. Without the latter, the earlier reads through the ref tell. */
+typedef struct {
+    NLValueId ref; /* names all the elements that it can be */
+    NLCheckedNodeId reads;
+    size_t fields[NL_SEMANTIC_MAX_DEPTH];
+} ElementWrite;
+
+/* Whether some part keeps its contents, because nothing wrote it or because
+ * the write put a Copy of them back. */
+static bool keeps_part(Check *check, ElementWrite *write, NLValueId now,
+                       NLValueId before, size_t depth)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticValueView v = c->values[now - 1];
+    if (now == before)
+        return true;
+    if (depth >= NL_SEMANTIC_MAX_DEPTH ||
+        (!before && nl_fixed_array_type(c, v.type)))
+        return false;
+    if (!v.field_count) {
+        if (!before)
+            before = earlier_read(check, write->reads, write->fields, depth);
+        return before && nl_integer_same_copy(check->artifact, c, now, before);
+    }
+    for (size_t i = 0; i < v.field_count; ++i) {
+        write->fields[depth] = i;
+        if (keeps_part(check, write, v.fields[i],
+                       before ? c->values[before - 1].fields[i] : 0, depth + 1))
+            return true;
+    }
+    return false;
+}
+
+/* Nobody knows which of the elements was written. Each of them keeps the
+ * parts that the write leaves alone wherever it goes, and forgets the rest. */
+static bool forget_written(Check *check, ElementWrite *write, NLValueId now,
+                           NLValueId before, size_t depth, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    if (now == before)
+        return true;
+    const NLSemanticValueView v = c->values[now - 1];
+    if (keeps_part(check, write, now, before, depth)) {
+        for (size_t i = 0; i < v.field_count; ++i) {
+            write->fields[depth] = i;
+            const NLValueId was = before ? c->values[before - 1].fields[i] : 0;
+            if (!forget_written(check, write, v.fields[i], was, depth + 1,
+                                span))
+                return false;
+        }
+        return true;
+    }
+    const NLSemanticValueView ref = c->values[write->ref - 1];
+    for (size_t i = 0; i < nl_sem_ref_count(ref); ++i)
+        if (!forget_element(check,
+                            place_part(c, nl_sem_ref_fact(ref, i).place,
+                                       write->fields, depth),
+                            v.type, span))
+            return false;
+    return true;
+}
+
 /* The index can select one of several children. Check every possible child of
  * that point selection, observing all conflict and dependency rules. Its
- * abstract result and state describe a choice of one Change, so no child
- * keeps an old value fact. */
+ * abstract result and state describe a choice of one Change, so a child keeps
+ * an old value fact only where the Change puts back what is there. */
 static bool retained_array_change(Check *check, NLCheckedNodeId call,
                                   NLCheckedNodeView operation,
                                   const NLCheckedNodeId *args, NLValueId ref,
@@ -2129,10 +2317,9 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
         if (!element_change_allowed(check, target.place, ref, span))
             return false;
     }
-    for (size_t i = 0; i < capability.reference_count; ++i)
-        if (!forget_element(check, capability.references[i].place, type.target,
-                            span))
-            return false;
+    if (!forget_written(check, &(ElementWrite){.ref = ref, .reads = args[0]},
+                        incoming, 0, 0, span))
+        return false;
     refresh_bindings(check, root);
     if (operation.kind == NL_CHECKED_REPLACE) {
         const NLValueId old =
@@ -2692,11 +2879,13 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                           nl_copy_body_before(check->artifact, call, c, root),
                           span))
                     return false;
+                (void)mark_kept(check, place, second);
                 if (!host(check,
                           nl_fixed_change(c, place, second,
                                           kind == NL_CHECKED_STORE),
                           span))
                     return false;
+                keep_marked(c, place);
                 evidence.parent_post_fact = c->places[root - 1].current_fact;
                 evidence.child_post_fact = c->places[place - 1].current_fact;
                 evidence.post_payload_occurrence =
@@ -2758,6 +2947,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                 operation.custody_extraction.old_occurrence =
                     old.payload_occurrence;
             }
+            (void)mark_kept(check, place, second);
             if (!ordinary_payload)
                 nl_sum_detach(c, place);
             c->places[place - 1].current_value = second;
@@ -2778,6 +2968,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                       span) ||
                 !host(check, nl_sum_payload_changed(c, place), span))
                 return false;
+            keep_marked(c, place);
             refresh_sum_bindings(check, place);
             if (kind == NL_CHECKED_REPLACE) {
                 operation.type = old.type;
@@ -5306,14 +5497,20 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     }
     if (conflicts(check, referent, PLACE_ACCESS, ref, span))
         return 0;
-    NLValueId copy = 0;
+    NLValueId copy = 0, held = 0;
+    size_t fields[NL_SEMANTIC_MAX_DEPTH];
+    if (!capability.reference_count && !reference.assumed)
+        held = place.current_value;
+    else if (one_of_elements(c, ref))
+        held = known_contents(check, arg, place.type, fields, 0, s->span);
+    if (check->status != NL_CHECK_OK)
+        return 0;
     if (linked_read && !reference.assumed)
         copy = join_read_candidates(check, &capability, s->span);
+    else if (held)
+        (void)host(check, nl_sem_copy_value(c, held, &copy), s->span);
     else if (capability.reference_count || reference.assumed)
         copy = unknown_product_member(check, place.type, s->span, 0);
-    else if (!host(check, nl_sem_copy_value(c, place.current_value, &copy),
-                   s->span))
-        return 0;
     if (!copy)
         return 0;
     bool found = false;
@@ -5335,6 +5532,8 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
                           .first_argument = arg,
                           .argument_count = 1,
                           .value_use = NL_VALUE_COPIED,
+                          .copied_from = linked_read ? 0 : held,
+                          .read_fact = c->last_value_fact,
                           .result_count = 1,
                           .results = {{place.type, copy}},
                           .has_scalar_result = value.scalar_known,
@@ -9389,18 +9588,18 @@ static bool element_stand_in(Check *check, const NLFunctionEntry *function,
 }
 
 /* What the body wrote to its stand-in is now in one of the elements. */
-static bool element_written(Check *check, NLValueId given, NLSourceSpan span)
+static bool element_written(Check *check, NLValueId given, NLValueId now,
+                            NLValueId before, NLSourceSpan span)
 {
-    NLSemanticContext *const c = check->context;
+    const NLSemanticContext *const c = check->context;
     const NLSemanticValueView ref = c->values[given - 1];
-    for (size_t pass = 0; pass < 2; ++pass)
-        for (size_t i = 0; i < nl_sem_ref_count(ref); ++i) {
-            const NLPlaceId place = nl_sem_ref_fact(ref, i).place;
-            if (!(pass ? forget_element(check, place, c->places[place - 1].type,
-                                        span)
-                       : element_change_allowed(check, place, given, span)))
-                return false;
-        }
+    for (size_t i = 0; i < nl_sem_ref_count(ref); ++i)
+        if (!element_change_allowed(check, nl_sem_ref_fact(ref, i).place, given,
+                                    span))
+            return false;
+    if (!forget_written(check, &(ElementWrite){.ref = given}, now, before, 0,
+                        span))
+        return false;
     refresh_bindings(check, nl_sem_ref_fact(ref, 0).place);
     return true;
 }
@@ -9424,7 +9623,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     const NLFunctionBody *const source = function->body;
     NLValueId spans[NL_SEMANTIC_MAX_PARAMETERS] = {0};
     bool fresh[NL_SEMANTIC_MAX_PARAMETERS] = {false};
-    NLValueFactId entry_facts[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    NLValueId entry_values[NL_SEMANTIC_MAX_PARAMETERS] = {0};
     const size_t first_place = c->place_count;
     for (size_t i = 0; i < function->count; ++i) {
         const NLCheckedNodeView *const actual = view(caller, arguments[i]);
@@ -9452,9 +9651,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             return false;
         } else if (spans[i]) {
             fresh[i] = true;
-            entry_facts[i] =
+            entry_values[i] =
                 c->places[c->values[spans[i] - 1].reference.place - 1]
-                    .current_fact;
+                    .current_value;
         }
     }
     const size_t binding_floor = c->binding_count, scope_floor = c->scope_count,
@@ -9820,12 +10019,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     for (size_t i = 0; i < function->count; ++i) {
         if (!fresh[i])
             continue;
-        if (entry_facts[i] &&
-            entry_facts[i] !=
-                c->places[c->values[spans[i] - 1].reference.place - 1]
-                    .current_fact &&
-            !element_written(&body, one_result(caller, arguments[i]),
-                             call_span))
+        const NLValueId now =
+            entry_values[i]
+                ? c->places[c->values[spans[i] - 1].reference.place - 1]
+                      .current_value
+                : 0;
+        if (now != entry_values[i] &&
+            !element_written(&body, one_result(caller, arguments[i]), now,
+                             entry_values[i], call_span))
             goto failure;
         end_unknown_span(c, spans[i]);
     }
@@ -11653,11 +11854,58 @@ static void keep_heap_lengths(NLSemanticContext *c, NLValueId before,
         keep_heap_lengths(c, old->fields[i], value->fields[i]);
 }
 
+/* Whether no edge changed the contents of this place. */
+static bool same_on_edges(const NLSemanticContext *c, NLPlaceId place,
+                          const CopyIncoming *incoming, size_t count)
+{
+    const NLSemanticPlaceView before = c->places[place - 1];
+    for (size_t edge = 0; edge < count; ++edge) {
+        const NLSemanticContext *const world = incoming[edge].world;
+        const NLSemanticPlaceView after = world->places[place - 1];
+        if (!same_place_frame(before, after) ||
+            before.payload_occurrence != after.payload_occurrence ||
+            nl_sem_contents_fact(c, place) !=
+                nl_sem_contents_fact(world, place))
+            return false;
+    }
+    return true;
+}
+
+/* The same for some part of it. */
+static bool part_same_on_edges(const NLSemanticContext *c, NLPlaceId place,
+                               const CopyIncoming *incoming, size_t count)
+{
+    if (same_on_edges(c, place, incoming, count))
+        return true;
+    const NLSemanticPlaceView whole = c->places[place - 1];
+    for (size_t i = 0; i < whole.fixed_field_count; ++i)
+        if (part_same_on_edges(c, whole.fixed_fields[i], incoming, count))
+            return true;
+    return false;
+}
+
 static bool join_copy_place(Check *check, NLPlaceId place,
                             const CopyIncoming *incoming, size_t count,
                             NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
+    /* A part that every edge left alone still holds what it did. */
+    if (same_on_edges(c, place, incoming, count))
+        return true;
+    if (part_same_on_edges(c, place, incoming, count)) {
+        const NLSemanticPlaceView whole = c->places[place - 1];
+        for (size_t i = 0; i < whole.fixed_field_count; ++i) {
+            const NLPlaceId field = whole.fixed_fields[i];
+            CopyIncoming fields[COPY_JOIN_EDGES];
+            for (size_t edge = 0; edge < count; ++edge)
+                fields[edge] = (CopyIncoming){
+                    incoming[edge].world,
+                    incoming[edge].world->places[field - 1].current_value};
+            if (!join_copy_place(check, field, fields, count, span))
+                return false;
+        }
+        return true;
+    }
     if (!c->places[place - 1].parent_aggregate &&
         nl_ordinary_copy_sum_type(c, c->places[place - 1].type))
         return join_copy_sum(check, place, incoming, count, span);
@@ -15127,6 +15375,22 @@ static void settle_package(NLSemanticContext *c, NLValueId id,
                            forget);
 }
 
+/* The same for what a place holds. What no edge changed is not an iteration's,
+ * and has a value fact from before. */
+static void settle_place(NLSemanticContext *c, NLPlaceId id,
+                         const NLSemanticContext *last, NLValueFactId before,
+                         bool forget)
+{
+    const NLSemanticPlaceView place = c->places[id - 1];
+    if (place.current_fact <= before)
+        return;
+    for (size_t i = 0; i < place.fixed_field_count; ++i)
+        settle_place(c, place.fixed_fields[i], last, before, forget);
+    if (!place.fixed_field_count)
+        settle_package(c, place.current_value, last,
+                       last->places[id - 1].current_value, forget);
+}
+
 /* Move a loose package into the value that was reserved for it. */
 static void fill_reserved_value(NLSemanticContext *c, NLValueId reserved,
                                 NLValueId package)
@@ -15210,12 +15474,12 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
     }
     if (!previous)
         return true;
+    const NLValueFactId before = c->last_value_fact;
     if (!join_copy_changes(body, posts, count, NULL, changes, span))
         return false;
     for (size_t i = 0; i < loop->places; ++i)
         if (changes[i])
-            settle_package(c, c->places[i].current_value, last,
-                           last->places[i].current_value, forget);
+            settle_place(c, i + 1, last, before, forget);
     return true;
 }
 
