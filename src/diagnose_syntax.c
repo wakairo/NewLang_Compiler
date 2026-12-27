@@ -2050,7 +2050,9 @@ bool nl_diagnose_syntax(const NLRefusal *refusal, unsigned attempt,
         tell(&r, out);
         for (size_t k = 0; k < draft.count; ++k)
             nl_repair_edit(out, draft.edits[k].at, "%s", draft.edits[k].text);
-        out->guess = draft.removes || draft.trust != NL_FIX_SAFE;
+        /* A likely spelling still has to be proved, and says so in the same
+         * run; only what is left out can take a fact away. */
+        out->guess = draft.removes;
     } else {
         advise(&r, out, i, code);
         /* Without words, a readable text goes to the next repairer. */
