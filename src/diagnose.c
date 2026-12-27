@@ -90,8 +90,10 @@ void nl_repair_clear(NLRepair *repair)
 
 /* ---- copies ---- */
 
-/* `origin` has the place of each byte in the source, or INSERTED. */
+/* `origin` has the place of each byte in the source. An inserted byte has
+ * none. INSERTED is one of the last edits, and EARLIER one of those before. */
 #define INSERTED SIZE_MAX
+#define EARLIER (SIZE_MAX - 1)
 
 typedef struct {
     char *text;
@@ -150,10 +152,11 @@ static bool copy_edited(const Copy *from, const NLEdit *edits, size_t count,
     size_t read = 0, write = 0;
     for (size_t i = 0; i <= count; ++i) {
         const size_t stop = i < count ? sorted[i].at.start_byte : from->length;
-        memcpy(out->text + write, from->text + read, stop - read);
-        memcpy(out->origin + write, from->origin + read,
-               (stop - read) * sizeof(*out->origin));
-        write += stop - read;
+        for (; read < stop; ++read) {
+            const size_t origin = from->origin[read];
+            out->text[write] = from->text[read];
+            out->origin[write++] = origin == INSERTED ? EARLIER : origin;
+        }
         if (i == count)
             break;
         for (const char *c = sorted[i].text; *c; ++c) {
@@ -175,10 +178,19 @@ static bool original_span(const Copy *copy, NLSourceSpan at, NLSourceSpan *out)
     const size_t last =
         at.end_byte > at.start_byte ? at.end_byte - 1 : at.start_byte;
     const size_t start = copy->origin[at.start_byte], end = copy->origin[last];
-    if (start == INSERTED || end == INSERTED || end < start)
+    if (start >= EARLIER || end >= EARLIER || end < start)
         return false;
     *out = (NLSourceSpan){start, end + (at.end_byte > at.start_byte)};
     return true;
+}
+
+static bool last_edit(const Copy *copy, NLSourceSpan at)
+{
+    for (size_t i = at.start_byte; i < at.end_byte && i < copy->length; ++i)
+        if (copy->origin[i] == INSERTED)
+            return true;
+    return at.start_byte >= copy->length ||
+           copy->origin[at.start_byte] == INSERTED;
 }
 
 /* ---- the loop ---- */
@@ -187,12 +199,14 @@ typedef struct {
     NLSourceSpan at; /* in the source */
     const char *code;
     size_t function; /* the start of its name in the source, or INSERTED */
+    bool stray;      /* in the text of an earlier edit; it is never shown */
+    bool again;      /* it has been shown */
 } Finding;
 
 typedef struct {
     size_t function;
     size_t shown;
-    bool changed; /* an edit is in it */
+    bool assumed; /* a condition of it was assumed */
     bool guess;   /* one of them may have changed what it means */
     bool left;    /* its body was replaced */
 } Function;
@@ -414,11 +428,18 @@ static Step try_edits(More *more, const NLRefusal *before,
     const NLRecheck result = more->recheck(more->context, source, after);
     nl_source_destroy(source);
     Step step = result == NL_RECHECK_ACCEPTED ? STEP_ACCEPTED : STEP_SAME;
-    if (result == NL_RECHECK_REFUSED && (after->parsed || !before->parsed) &&
-        original_span(&copy, after->diagnostic.span, &next->at)) {
-        next->code = after->diagnostic.diagnostic.code;
-        if (!same_place(next, finding) && !listed(more, next))
+    if (result == NL_RECHECK_REFUSED && (after->parsed || !before->parsed)) {
+        *next = (Finding){.code = after->diagnostic.diagnostic.code,
+                          .function = INSERTED};
+        if (original_span(&copy, after->diagnostic.span, &next->at)) {
+            next->again = listed(more, next);
+            if (!next->again || (finding->stray && !same_place(next, finding)))
+                step = STEP_NEXT;
+        } else if (!last_edit(&copy, after->diagnostic.span)) {
+            /* While the text did not parse, nobody checked that edit. */
+            next->stray = true;
             step = STEP_NEXT;
+        }
     }
     if (step == STEP_SAME) {
         copy_free(&copy);
@@ -494,12 +515,12 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
     NLRefusal now = *first;
     now.text = more->copy.text;
     now.length = length;
-    Finding finding = {first->diagnostic.span,
-                       first->diagnostic.diagnostic.code, INSERTED};
-    bool hidden = false;
+    Finding finding = {.at = first->diagnostic.span,
+                       .code = first->diagnostic.diagnostic.code,
+                       .function = INSERTED};
     for (bool shown = true;; shown = false) {
         Definition d = definition_around(&now);
-        NLSourceSpan name;
+        NLSourceSpan name = {0};
         if (d.found && original_span(&more->copy, d.name, &name))
             finding.function = name.start_byte;
         Function *const function = function_at(more, finding.function);
@@ -507,25 +528,26 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             definition_free(&d);
             break;
         }
-        more->findings[more->finding_count++] = finding;
         /* A guess can need a proof that the source does not. The comparisons
          * of the copy can also be what exhausts the search. */
-        hidden =
+        const bool hidden =
+            finding.stray || finding.again ||
             (function->guess && proof_code(&now)) ||
-            (function->changed && !strcmp(finding.code, "PROOF-SEARCH-LIMIT"));
+            (function->assumed && !strcmp(finding.code, "PROOF-SEARCH-LIMIT"));
+        if (!finding.stray)
+            more->findings[more->finding_count++] = finding;
         if (!shown && !hidden &&
-            !show(more, &now, &finding, function->changed)) {
+            !show(more, &now, &finding, function->assumed)) {
             definition_free(&d);
             break;
         }
-        function->shown += !hidden;
 
         NLRefusal after = {0};
         Finding next = {.function = INSERTED};
         Step step = STEP_SAME;
-        bool told = hidden;
-        const bool full = more->each && function->shown >= more->each;
+        bool told = hidden, counted = hidden;
         for (size_t k = 0;
+             !finding.stray && !function->left &&
              k < sizeof(repairers) / sizeof(*repairers) && step == STEP_SAME;
              ++k)
             for (unsigned attempt = 0; step == STEP_SAME; ++attempt) {
@@ -540,13 +562,20 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                     if (!show_fixes(more, &repair))
                         step = STEP_STOP;
                 }
+                /* Another spelling is quickly written. The limit is for what
+                 * the author has to think about. */
+                if (!counted && (!repair.fix_count ||
+                                 repair.fixes[0].trust == NL_FIX_PERSON))
+                    ++function->shown;
+                counted = true;
                 const bool guess = repair.guess;
-                if (step == STEP_SAME && !full && !function->left)
+                const bool full = more->each && function->shown >= more->each;
+                if (step == STEP_SAME && !full)
                     step = try_edits(more, &now, &finding, repair.edits,
                                      repair.edit_count, &after, &next);
                 nl_repair_clear(&repair);
                 if (step == STEP_ACCEPTED || step == STEP_NEXT) {
-                    function->changed = true;
+                    function->assumed |= repairers[k] == nl_diagnose_proof;
                     function->guess |= guess;
                 }
                 if (full)
@@ -556,7 +585,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             step = leave_function(more, &now, &finding, &d, &after, &next);
             if (step == STEP_ACCEPTED || step == STEP_NEXT) {
                 function->left = true;
-                if (d.name.end_byte > d.name.start_byte &&
+                if (name.end_byte > name.start_byte &&
                     fprintf(stream,
                             "note: the rest of %.*s is not checked further\n",
                             (int)(name.end_byte - name.start_byte),
