@@ -20,9 +20,9 @@ WRONG = {
     "that the facts of a proof were not all compared": ("!contradicts(&used) && !used.cut", "!contradicts(&used)"),
     "one combination of the limit": ("search->combinations == search->limit", "search->combinations + 1 >= search->limit"),
     "that a proof would need more facts": ("        search->cut |= goal->count > 0;\n", ""),
-    "that a sum has too many terms": ("""needed < 0 ? needed : -needed)) {
-        search->cut = true;
-""", """needed < 0 ? needed : -needed)) {
+    "that a sum has too many terms": ("""!nl_linear_add(rest, &slack, 1)) {
+        *cut = true;
+""", """!nl_linear_add(rest, &slack, 1)) {
 """),
     "one of the facts": ("depth <= MAX_COMBINED_FACTS", "depth < MAX_COMBINED_FACTS"),
     "the bounds of the types in an example": ("example->values[i].value < 0 ||", "search->facts == NULL ||"),

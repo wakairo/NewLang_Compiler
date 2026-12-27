@@ -61,12 +61,17 @@ def main(compiler, host, sanitizer):
             path.write_text(text)
             SUPPORT["native"](compiler, host, sanitizer, path, directory)
 
-        def refuse(name, text, code):
+        def refuse(name, text, code, part=None):
             path = directory / f"{name}.nl"
             path.write_text(text + "fn main() -> unit { unit }\n")
             outputs = directory / name
             outputs.mkdir()
-            SUPPORT["reject"](compiler, path, outputs, code)
+            place = None
+            if part is not None:
+                assert text.count(part) == 1, (text, part)
+                before = text[:text.index(part)].split("\n")
+                place = f":{len(before)}:{len(before[-1]) + 1}-".encode()
+            SUPPORT["reject"](compiler, path, outputs, code, place)
 
         for name, carry in RELATIONS["KEPT"].items():
             for kind, (use, code) in RELATIONS["USES"].items():
@@ -76,10 +81,12 @@ def main(compiler, host, sanitizer):
                 refuse(f"{name}-{kind}-past", body(carry, worse), code)
         for name, carry in RELATIONS["LOST"].items():
             for kind, (use, code) in RELATIONS["USES"].items():
-                # Without the relation, not even the sum of the index is known. Each arm of one form keeps the sum small.
-                if kind == "element" and name != "other-edge-breaks-it":
-                    code = "USIZE-ADDITION-PRECISION"
-                refuse(f"{name}-{kind}", body(carry, use), code)
+                # Two positions in a range have a sum, so without the relation the element is what is wrong. In one form
+                # nothing bounds the length either.
+                place = "element(s, off + i)" if kind == "element" else None
+                if place and name == "field-perhaps-written":
+                    code, place = "USIZE-ADDITION-PRECISION", "+ i)"
+                refuse(f"{name}-{kind}", body(carry, use), code, place)
         runs("two-spans", TWO % ("s", "left") + """fn main() -> unit {
     let a = Array<u8,4>{u8(1), u8(2), u8(3), u8(4)};
     let x = loan_read(a) { |r| f(subspan(array_span(r), usize(0), usize(2)), array_span(r), usize(1), usize(0), true) };

@@ -111,20 +111,20 @@ FORMS = {
         "let k = loop (i = usize(0), c = usize(0)) { if (i < len(s)) { if (read(element(s, i)) > usize(2)) { "
         "continue(i + usize(1), c + usize(1)); } else { continue(i + usize(1), c); } } else { break c; } }; "
         "len(subspan(s, usize(0), k))", above_two, {
-            "two-each": ("c + usize(1)", "c + usize(2)", SUM),
-            "starts-at-one": ("c = usize(0)", "c = usize(1)", SUM)}),
+            "two-each": ("c + usize(1)", "c + usize(2)", (EXTENT, "subspan(s, usize(0), k)")),
+            "starts-at-one": ("c = usize(0)", "c = usize(1)", (EXTENT, "subspan(s, usize(0), k)"))}),
     "counted-below": (
         WITHIN + "let k = loop (i = usize(0), c = usize(0)) { if (i < n) { if (read(element(s, i)) > usize(2)) { "
         "continue(i + usize(1), c + usize(1)); } else { continue(i + usize(1), c); } } else { break c; } }; "
         "len(subspan(s, usize(0), k))", within(lambda s, t, n: above_two(s[:n], t, n)), {
-            "two-each": ("c + usize(1)", "c + usize(2)", SUM)}),
+            "two-each": ("c + usize(1)", "c + usize(2)", (EXTENT, "subspan(s, usize(0), k)"))}),
     # Two or three parameters change places. Each needs the relation of the other ones.
     "swapped": (
         WITHIN + "loop (i = usize(0), a = n, b = usize(0)) { let q = len(s) - a; if (i < usize(3)) { "
         "continue(i + usize(1), b, a); } else { break q; } }", within(lambda s, t, n: len(s)), {
             "first-start": ("a = n", "a = len(t)", NESTED),
             "second-start": ("b = usize(0)", "b = len(t)", NESTED),
-            "one-more": ("b, a)", "b, a + usize(1))", SUM)}),
+            "one-more": ("b, a)", "b, a + usize(1))", (NESTED, "- a;"))}),
     "swapped-result": (
         WITHIN + "let k = loop (i = usize(0), a = n, b = usize(0)) { if (i < usize(3)) { "
         "continue(i + usize(1), b, a); } else { break a; } }; len(s) - k", within(lambda s, t, n: len(s)), {
@@ -133,7 +133,7 @@ FORMS = {
         WITHIN + "loop (i = usize(0), a = n, b = usize(0), c = len(s)) { let q = len(s) - a; if (i < usize(3)) { "
         "continue(i + usize(1), b, c, a); } else { break q; } }", within(lambda s, t, n: len(s) - n), {
             "last-start": ("c = len(s)", "c = len(t)", NESTED),
-            "one-more": ("b, c, a)", "b, c, a + usize(1))", SUM)}),
+            "one-more": ("b, c, a)", "b, c, a + usize(1))", (NESTED, "- a;"))}),
     # The result of one loop bounds the next one.
     "next-loop": (
         "let end = loop (i = usize(0)) { if (i < len(s)) { if (read(element(s, i)) == usize(7)) { break i; } "
@@ -155,6 +155,11 @@ FORMS = {
             "one-too-far": ("j < len(s)", "j <= len(s)", ELEMENT),
             "other-length": ("j < len(s)", "j < len(t)", ELEMENT)}),
     # Each arm has its own reason. No fact of one arm alone goes on after it.
+    # A range has at most PTRDIFF_MAX bytes, so twice a length and one more fits the type.
+    "twice-below": (BELOW + "n * usize(2)", below(lambda s, t, n: 2 * n), {
+        "three-times": ("n * usize(2)", "n * usize(3)", (PRODUCT, "* usize(3)"))}),
+    "twice-within": (WITHIN + "n * usize(2) + usize(1)", within(lambda s, t, n: 2 * n + 1), {
+        "two-more": ("+ usize(1)", "+ usize(2)", (NESTED, "+ usize(2)"))}),
     "arms": (
         BELOW + "let j = if (len(t) < n) { len(t) } else { n }; let k = if (j < n) { j + usize(1) } else { j }; "
         "read(element(s, k))", below(lambda s, t, n: s[min(len(t), n) + (len(t) < n)]), {
@@ -173,7 +178,7 @@ FORMS = {
         BELOW + "let o = if (n > usize(0)) { Option<usize>::Some(n) } else { Option<usize>::None }; "
         "let k = match o { None => { n }, Some(v) => { v - usize(1) }, }; read(element(s, k))",
         below(lambda s, t, n: s[max(n - 1, 0)]), {
-            "payload": ("Option<usize>::Some(n)", "Option<usize>::Some(n + usize(2))", SUM)}),
+            "payload": ("Option<usize>::Some(n)", "Option<usize>::Some(n + usize(2))", (ELEMENT, "element(s, k)"))}),
     "arms-in-loop": (
         "loop (i = usize(0), c = usize(0)) { if (i < n) { if (c < len(s)) { "
         "let e = if (read(element(s, c)) > usize(0)) { c + usize(1) } else { c }; let w = subspan(s, usize(0), e); "
@@ -198,8 +203,6 @@ ONE_ARM = {
         "if (n >= len(s)) { return usize(99); } else { unit }; let last = len(s) - usize(1); "
         "let y = if (len(t) == usize(1)) { last - n } else { last - n }; break y; }; "
         "if (k < len(s)) { read(element(s, n)) } else { k }", ELEMENT),
-    # Nothing bounds the length, so twice the position can leave the type.
-    "unbounded-product": (BELOW + "n * usize(2)", PRODUCT),
     "arms-swapped": ("let k = if (n < len(s)) { len(s) } else { n }; len(s) - k", NESTED),
 }
 # Many facts and two loops, so many relations can be asked for. The search tries each of them once.
@@ -209,6 +212,13 @@ MANY = ("".join(f"let z{i} = n % usize({i + 2}); if (z{i} <= len(t)) {{ unit }} 
         "else { continue(i + usize(1)); } } else { break i; } }; loop (j = m) { if (usize(0) < j) { "
         "if (j < n) { continue(j + usize(1)); } else { unit }; let d = j - usize(1); let e = read(element(s, d)); "
         "continue(d); } else { break m; } }")
+
+
+def position(text, part):
+    """How a diagnostic names the place where this only part of the text starts."""
+    assert text.count(part) == 1, (text, part)
+    before = text[:text.index(part)].split("\n")
+    return f":{len(before)}:{len(before[-1]) + 1}-".encode()
 
 
 def cases():
@@ -233,7 +243,8 @@ def main(compiler, host, sanitizer, part):
             else:
                 outputs = directory / name
                 outputs.mkdir()
-                reject(compiler, path, outputs, code)
+                code, part = code if isinstance(code, tuple) else (code, None)
+                reject(compiler, path, outputs, code, None if part is None else position(text, part))
 
 
 if __name__ == "__main__":
