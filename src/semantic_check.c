@@ -2129,6 +2129,23 @@ static void keep_marked(NLSemanticContext *c, NLPlaceId id)
         keep_marked(c, place->fixed_fields[i]);
 }
 
+static void drop_marks(NLSemanticContext *c, NLPlaceId id)
+{
+    c->places[id - 1].kept_from = 0;
+    for (size_t i = 0; i < c->places[id - 1].fixed_field_count; ++i)
+        drop_marks(c, c->places[id - 1].fixed_fields[i]);
+}
+
+/* Another heap array keeps nothing: its element places stand for other
+ * elements. */
+static void mark_change(Check *check, NLPlaceId id, NLValueId incoming)
+{
+    if (nl_heap_array_type(check->context, check->context->places[id - 1].type))
+        drop_marks(check->context, id);
+    else
+        (void)mark_kept(check, id, incoming);
+}
+
 /* The contents that this function has already read where the ref points, or in
  * a part of that, if nothing has changed them. */
 static NLValueId earlier_read(Check *check, NLCheckedNodeId ref,
@@ -2314,6 +2331,42 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
 }
 
 static bool shared_payload(Check *, NLValueId, NLSourceSpan);
+
+/* The array that leaves this place can be released at once. So nothing that
+ * was borrowed from it may be in use, here or in a caller (section 3.2c). A
+ * ref to the place itself stays good. */
+static bool heap_array_idle(Check *check, NLPlaceId place, NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    for (size_t i = 0; i < c->value_count; ++i) {
+        NLSemanticValueView v = c->values[i];
+        if (v.carrier == NL_CARRIER_ENDED)
+            continue;
+        if (nl_span_option_type(c, v.type) && nl_span_option_payload(v))
+            v = c->values[nl_span_option_payload(v) - 1];
+        const NLSemanticTypeKind kind = c->types[v.type - 1].view.kind;
+        if (kind != NL_TYPE_REF && kind != NL_TYPE_SPAN)
+            continue;
+        for (size_t k = 0; k < nl_sem_ref_count(v); ++k) {
+            const NLReferenceFacts ref = nl_sem_ref_fact(v, k);
+            if ((ref.scope && !scope_active(c, ref.scope)) ||
+                (ref.place &&
+                 (kind == NL_TYPE_SPAN
+                      ? !nl_fixed_overlap(c, place, ref.place)
+                      : ref.place == place ||
+                            !nl_fixed_contains(c, place, ref.place))))
+                continue;
+            fail(check,
+                 v.reference_count ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                                   : NL_CHECK_SEMANTIC_ERROR,
+                 span, "HEAP-ARRAY-IN-USE",
+                 "a span or an element ref of the heap array in this place is "
+                 "still in scope; end its scope before replacing the array");
+            return false;
+        }
+    }
+    return true;
+}
 
 static bool primitive(Check *check, NLCheckedNodeId call,
                       const NLCheckedNodeId *args)
@@ -2662,7 +2715,12 @@ static bool primitive(Check *check, NLCheckedNodeId call,
     } else if (kind == NL_CHECKED_REPLACE || kind == NL_CHECKED_STORE ||
                kind == NL_CHECKED_SWAP) {
         const NLValueId first = one_result(check, args[0]);
-        if (first && !shared_payload(check, first, view(check, args[0])->span))
+        const bool heap_exchange =
+            first && kind == NL_CHECKED_REPLACE &&
+            nl_heap_array_type(
+                c, c->types[c->values[first - 1].type - 1].view.target);
+        if (first && !heap_exchange &&
+            !shared_payload(check, first, view(check, args[0])->span))
             return false;
         if (first != 0 && kind != NL_CHECKED_SWAP &&
             c->types[c->values[first - 1].type - 1].view.kind == NL_TYPE_REF &&
@@ -2710,10 +2768,12 @@ static bool primitive(Check *check, NLCheckedNodeId call,
         const bool allocated_copy = allocated_copy_root(check, old);
         const bool ordinary_product = ordinary_product_place(c, old);
         if (!copy_child && !ordinary_payload && !allocated_copy &&
-            !ordinary_product &&
+            !ordinary_product && !heap_exchange &&
             !scalar_root_type(check, old.type, view(check, args[0])->span)) {
             return false;
         }
+        if (heap_exchange && !heap_array_idle(check, place, span))
+            return false;
         if (kind == NL_CHECKED_SWAP) {
             if (old.parent_aggregate != 0 || allocated_copy ||
                 ordinary_product) {
@@ -2857,7 +2917,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                           nl_copy_body_before(check->artifact, call, c, root),
                           span))
                     return false;
-                (void)mark_kept(check, place, second);
+                mark_change(check, place, second);
                 if (!host(check,
                           nl_fixed_change(c, place, second,
                                           kind == NL_CHECKED_STORE),
@@ -2895,7 +2955,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             if (!host(check, nl_sem_fresh_fact(c, &fact), span)) {
                 return false;
             }
-            (void)mark_kept(check, place, second);
+            mark_change(check, place, second);
             if (!ordinary_payload)
                 nl_sum_detach(c, place);
             c->places[place - 1].current_value = second;
@@ -2909,7 +2969,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             c->values[old.current_value - 1].sum_owner = 0;
             if (kind == NL_CHECKED_STORE)
                 nl_sem_end_value(c, old.current_value);
-            const bool refresh_product = ordinary_payload || ordinary_product;
+            const bool refresh_product =
+                ordinary_payload || ordinary_product || heap_exchange;
             if (!host(check,
                       refresh_product ? nl_fixed_refresh_product(c, place)
                                       : nl_sum_attach(c, place),
@@ -4869,30 +4930,38 @@ static bool aggregate_formal_loan(const Check *check, NLTypeId target,
     return false;
 }
 
-/* A heap array in a product is lent with the product. */
+/* A heap array in a product is lent with the product, and so is one in a
+ * product inside that. */
 static bool heap_field_place(const NLSemanticContext *c,
                              NLSemanticPlaceView place)
 {
     if (!nl_heap_array_type(c, place.type) || !place.parent_aggregate)
         return false;
-    const NLSemanticPlaceView whole = c->places[place.parent_aggregate - 1];
-    return whole.independent_root && !whole.parent_aggregate &&
-           !whole.parent_sum && nl_ordinary_copy_product_type(c, whole.type);
+    while (place.parent_aggregate) {
+        place = c->places[place.parent_aggregate - 1];
+        if (!nl_ordinary_copy_product_type(c, place.type))
+            return false;
+    }
+    return place.independent_root && !place.parent_sum;
 }
 
 static bool array_formal_loan(const Check *check, NLTypeId backing,
                               NLAccessSyntax access, NLReferenceFacts ref)
 {
     const NLSemanticContext *c = check->context;
-    const NLSemanticPlaceView place = c->places[ref.place - 1];
     if (aggregate_formal_loan(check, backing, access, ref))
         return true;
-    if (!heap_field_place(c, place))
+    if (!heap_field_place(c, c->places[ref.place - 1]))
         return false;
-    ref.place = place.parent_aggregate;
-    ref.incarnation = place.parent_incarnation;
-    return aggregate_formal_loan(check, c->places[ref.place - 1].type, access,
-                                 ref);
+    for (NLSemanticPlaceView place = c->places[ref.place - 1];
+         place.parent_aggregate; place = c->places[ref.place - 1]) {
+        ref.place = place.parent_aggregate;
+        ref.incarnation = place.parent_incarnation;
+        if (aggregate_formal_loan(check, c->places[ref.place - 1].type, access,
+                                  ref))
+            return true;
+    }
+    return false;
 }
 
 static int ref_order(NLReferenceFacts, NLReferenceFacts);
@@ -4998,13 +5067,15 @@ static bool symbolic_scalar_writer(const Check *check, NLPlaceId place)
 static NLValueId join_read_candidates(Check *, const NLSemanticValueView *,
                                       NLSourceSpan);
 
-/* Nobody can take a heap array out of its place or exchange it there. */
+/* Only a replace through a ref to the heap array itself exchanges it. */
 static bool heap_array_stays(Check *check, NLTypeId place, NLSourceSpan span)
 {
     if (!check->context->types[place - 1].view.owns_heap)
         return true;
     fail(check, NL_CHECK_SEMANTIC_ERROR, span, "HEAP-ARRAY-EXCHANGE",
-         "a heap array cannot be read, replaced, stored or swapped in place");
+         "only replace on a ref to a heap array exchanges it; it cannot be "
+         "read, "
+         "stored or swapped in place, alone or inside another value");
     return false;
 }
 
@@ -11414,10 +11485,10 @@ static bool ordinary_copy_arm_post(const Check *check,
              entry->types[entry->values[i].type - 1].view.is_discardable))
             continue;
         /* The entry has ended an original that every edge takes. This edge
-         * takes it into its result. */
+         * takes it into its result or into a place of the entry. */
         if (entry->values[i].carrier == NL_CARRIER_ENDED &&
             edge->types[edge->values[i].type - 1].view.owns_heap &&
-            edge_keeps(edge, 0, result, i + 1))
+            edge_keeps(edge, entry->place_count, result, i + 1))
             continue;
         NLSemanticValueView expected = entry->values[i],
                             actual = edge->values[i];
@@ -11503,25 +11574,6 @@ static bool join_copy_sum(Check *check, NLPlaceId place,
     return true;
 }
 
-/* No operation exchanges the heap array that a place holds, so the arrays of
- * the joined package are those from before the choice. */
-static void keep_heap_lengths(NLSemanticContext *c, NLValueId before,
-                              NLValueId joined)
-{
-    if (!before || !joined ||
-        !c->types[c->values[joined - 1].type - 1].view.owns_heap)
-        return;
-    const NLSemanticValueView *const old = &c->values[before - 1];
-    NLSemanticValueView *const value = &c->values[joined - 1];
-    if (nl_heap_array_type(c, value->type)) {
-        value->length_value = old->length_value;
-        return;
-    }
-    keep_heap_lengths(c, old->sum_payload, value->sum_payload);
-    for (size_t i = 0; i < value->field_count; ++i)
-        keep_heap_lengths(c, old->fields[i], value->fields[i]);
-}
-
 /* The last value and value fact from before the edges of a join parted. Newer
  * ones can have one number on each edge, and what is known of a newer value
  * can depend on the edge. */
@@ -11594,11 +11646,10 @@ static bool join_copy_place(Check *check, NLPlaceId place,
     const NLPlaceId parent = c->places[place - 1].parent_aggregate;
     if (parent && !host(check, nl_fixed_change_dependencies(c, place, 0), span))
         return false;
-    const NLValueId before = c->places[place - 1].current_value;
     NLValueId member = join_copy_packages(check, incoming, count, span);
     if (!member)
         return false;
-    keep_heap_lengths(c, before, member);
+    keep_common_length(check, member, incoming, count, parted.value);
     if (!parent)
         return install_joined_scalar(check, place - 1, member, span);
     if (!host(check, nl_fixed_change(c, place, member, true), span))
