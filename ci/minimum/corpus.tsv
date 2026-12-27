@@ -2393,6 +2393,7 @@ tests/p2590/kept/counts.nl	0	-
 tests/p2590/kept/down-up.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/j1-l1-f1.nl	0	-
 tests/p2590/kept/room-left.nl	0	-
+tests/p2590/kept/two-counters.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/safe/count_from_one.nl	0	-
 tests/p2590/safe/count_from_zero.nl	0	-
 tests/p2590/safe/digits.nl	0	-

@@ -5883,6 +5883,10 @@ static void enter_again(NLLoopRelations *refused,
                     atom->owner = outside[at];
             }
     memcpy(refused->outside, outside, sizeof(outside));
+    /* Without the relation around it, a plain one can hold that was not found
+     * before. */
+    if (refused->wrong > LOOP_REFUSALS / 2)
+        refused->wrong = LOOP_REFUSALS / 2;
 }
 
 NLLoopRelations *nl_loop_relations_refused(const NLCheckedFragment *parent,
