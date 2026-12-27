@@ -50,6 +50,7 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
            nl_ordinary_copy_product_type(c, loop->type) ||
            nl_ordinary_copy_sum_type(c, loop->type) ||
            nl_heap_array_type(c, loop->type) ||
+           nl_fixed_array_type(c, loop->type) ||
            nl_owner_product_type(c, loop->type) ||
            loop->type == nl_semantic_domain_type(c) ||
            (nl_semantic_type_view(c, loop->type, &type) &&
@@ -140,7 +141,8 @@ static inline NLCheckStatus nl_control_profile_tree(
             node->kind == NL_CHECKED_BOOL_LITERAL ||
             node->kind == NL_CHECKED_INTEGER_LITERAL ||
             node->kind == NL_CHECKED_INTEGER_BINARY ||
-            node->kind == NL_CHECKED_INTEGER_NEGATION;
+            node->kind == NL_CHECKED_INTEGER_NEGATION ||
+            node->kind == NL_CHECKED_BOOL_NEGATION;
         profile->product_value |=
             nl_ordinary_copy_product_type(world, node->type);
         profile->result_value |=

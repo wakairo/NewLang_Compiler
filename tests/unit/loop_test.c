@@ -376,8 +376,7 @@ static bool workload(size_t w)
     }
     case 32:
         ok = evidence(&f, "loop(){loop(){break unit;};continue();}", 1, 0, 0);
-        CHECK(rejected(&f, "loop(){loop(){continue();}}",
-                       NL_CHECK_SEMANTIC_UNSUPPORTED, "P14-LOOP-NESTED"));
+        CHECK(evidence(&f, "loop(){loop(){continue();}}", 0, 0, 0));
         break;
     case 33:
         ok = register_body(f.c, "invalid", NULL, 0, 1, "{continue();}",

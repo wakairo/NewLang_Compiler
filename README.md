@@ -495,17 +495,14 @@ NEWLANG
 gcc-14 -std=c17 -Wall -Wextra -Wpedantic -Werror first-call.c -o first-call
 ./first-call
 echo $?
-ctest --test-dir build-gcc -R '^nested_u8_checked_c\.integration$' --output-on-failure
+ctest --test-dir build-gcc -R '^p2567_values\.integration$' --output-on-failure
 ```
 
 `echo $?` should print `0` on successful native execution. This is a **toolchain
 smoke test**, not an observable guest `u8` output: `main` returns `unit`, and
 this bounded emitter does not introduce guest I/O or an exit-value ABI.
-The [merged nested-call integration test](tests/integration/checked_c_nested_u8_test.py)
-independently observes the **actual emitted inner and outer argument/return C carriers**
-for 9/255/renamed sources and detects corrupt return values. The
-[P399 direct-call integration test](tests/integration/checked_c_u8_call_test.py)
-remains part of the suite.
+The [values test](tests/p2567/values.py) prints the arguments and the results of
+nested and direct calls from a copy of the emitted C.
 
 Accepted source constructs beyond this finite emitter profile still
 fail closed with `V1-BACKEND-UNSUPPORTED` rather than silently producing C.

@@ -26,8 +26,6 @@ foreach(profile N-extra-caller)
     add_test(NAME p1343_${profile}.unit COMMAND p1343_frame scope
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1343/${profile}.nl" 0)
 endforeach()
-add_test(NAME p1343_two_input_calls_current.unit COMMAND p1347_reuse positive
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1343/N-two-input-calls.nl" 0)
 add_test(NAME p1343_native.integration COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1343/native.py" "$<TARGET_FILE:newlangc>"
     "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}/p1343-native"

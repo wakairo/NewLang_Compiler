@@ -20,6 +20,8 @@ typedef struct {
 NLCheckStatus nl_semantic_register_function_unit_with_path(
     NLSemanticContext *, const NLSyntaxTree *const *, size_t,
     NLFunctionUnitDiagnostic *, NLDiagnosticPath *);
+bool nl_unentered_arms_render(FILE *, const NLSource *,
+                              const NLUnenteredArms *);
 bool nl_check_diagnostic_render_with_path(FILE *, const NLSource *,
                                           const NLCheckDiagnostic *,
                                           const NLDiagnosticPath *);

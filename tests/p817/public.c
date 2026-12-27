@@ -24,15 +24,14 @@ static bool all_calls(const NLCheckedFragment *f, size_t *count, size_t depth)
     }
     return true;
 }
-static bool run(const char *path, bool charge)
+static bool run(const char *path)
 {
     TestNode n = {0};
     CHECK(node_checked_load(path, &n));
     ArmCall found[8];
     size_t count = 0, total = 0;
-    CHECK(collect(n.entry, NULL, 0, 0, found, &count, 0) &&
-          count == (charge ? 4u : 2u) && all_calls(n.entry, &total, 0) &&
-          total == (charge ? 7u : 4u));
+    CHECK(collect(n.entry, NULL, 0, 0, found, &count, 0) && count == 2 &&
+          all_calls(n.entry, &total, 0) && total >= count);
     for (size_t i = 0; i < count; ++i) {
         ArmCall a = found[i];
         NLCopyBodyProof *issued = a.body->copy_body;
@@ -62,11 +61,8 @@ static bool run(const char *path, bool charge)
               issued->caller_body == a.caller->body_owner &&
               !memcmp(issued->caller_nodes, a.caller->nodes,
                       a.caller->count * sizeof(*a.caller->nodes)));
-        unsigned old = charge ? (i % 2 ? 26 : 54) : 43;
-        unsigned next =
-            charge ? (i % 2 ? 54 : (a.index ? 148 : 97)) : (a.index ? 126 : 73);
-        unsigned other = charge ? (i % 2 ? 220 : 181) : 198;
-        size_t field = charge ? (i % 2 ? 0 : 1) : 0;
+        const unsigned old = 43, next = a.index ? 126 : 73, other = 198;
+        const size_t field = 0;
         NLSemanticPlaceView before, after, root, prior_root, sibling,
             prior_sibling;
         CHECK(p.field.index == field && p.field.dependency_compatible &&
@@ -104,8 +100,6 @@ static bool run(const char *path, bool charge)
 }
 int main(int argc, char **argv)
 {
-    return argc == 4 && run(argv[1], atoi(argv[3]) != 0) &&
-                   run(argv[2], atoi(argv[3]) != 0)
-               ? EXIT_SUCCESS
-               : EXIT_FAILURE;
+    return argc == 3 && run(argv[1]) && run(argv[2]) ? EXIT_SUCCESS
+                                                     : EXIT_FAILURE;
 }

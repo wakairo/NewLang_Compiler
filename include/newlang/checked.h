@@ -83,6 +83,7 @@ typedef enum {
     NL_CHECKED_INTEGER_LITERAL,
     NL_CHECKED_INTEGER_BINARY,
     NL_CHECKED_INTEGER_NEGATION, /* §5.3, modular */
+    NL_CHECKED_BOOL_NEGATION,    /* §7.4 !, of the first argument */
     /* §8.4 check mode. The initializer is the evaluated Bool; normal
      * completion yields unit. This is neither Return nor an authority grant. */
     NL_CHECKED_ASSERT,
@@ -177,6 +178,9 @@ typedef struct {
     NLSymbolId symbol;
     size_t function; /* resolved prelude/registered signature identity */
     bool body_backed;
+    /* The body was not walked for this call: an earlier call of the function
+     * found the same, and its body is the evidence. */
+    bool answered;
     /* All IDs below belong to this artifact's world, including the separately
      * owned synchronous callee body. Never compare across match-arm worlds. */
     struct {
@@ -203,6 +207,8 @@ typedef struct {
     NLValueFactId read_fact; /* LINK_READ only: the last value fact of its
                                 world. A later one is a later change. */
     bool contextually_weakened;
+    NLValueId element_match; /* MATCH only: the ref to the local that stands
+                                for the element, which nobody can name. */
     NLTypeId parameter_type;
     NLScopeId reborrow_scope;
     NLCheckedNodeId first_argument, next_argument;

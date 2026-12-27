@@ -38,6 +38,8 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             fragment->destroy_usize_additions(fragment);
         if (fragment->destroy_node_joins != NULL)
             fragment->destroy_node_joins(fragment);
+        if (fragment->answer != NULL)
+            *fragment->answer = NULL;
         if (fragment->destroy_field_changes != NULL)
             fragment->destroy_field_changes(fragment);
         if (fragment->destroy_captured_closure != NULL)

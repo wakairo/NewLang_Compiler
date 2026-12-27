@@ -23,7 +23,7 @@ def run(*args):
 def observe(probe, source, expected):
     measured = run(probe, source)
     assert measured.returncode == 0 and not measured.stderr, measured
-    functions, locals_, values = {}, defaultdict(dict), defaultdict(list)
+    functions, locals_, values = {}, {}, defaultdict(list)
     writes = []
     unit_actuals = []
     last = {}
@@ -34,7 +34,7 @@ def observe(probe, source, expected):
             functions[id_] = name
         elif kind == "binding":
             function, name, id_ = fields
-            locals_[function][id_] = name
+            locals_.setdefault(function, defaultdict(list))[id_].append(name)
         elif kind == "value":
             function, activation, name, bits, value = fields
             values[function, name].append((int(bits), int(value)))
@@ -102,7 +102,9 @@ def instrument(code, functions, locals_, oracle):
 
     def rewrite(match):
         key = functions[match[1]]
-        symbol = locals_[key]
+        # A later binding can have the number of one whose scope has ended.
+        names_of = {id_: list(reversed(rows)) for id_, rows in locals_.get(key, {}).items()}
+        symbol = {id_: rows[-1] for id_, rows in names_of.items()}
         scopes = []
         output = []
         for line in match[2].splitlines():
@@ -133,6 +135,8 @@ def instrument(code, functions, locals_, oracle):
                 output.append(f"{pad}begin_loan({ref}, {tag}, {field});")
                 scopes.append((pad[:-4], ref))
             if local:
+                if names_of.get(local[2]):
+                    symbol[local[2]] = names_of[local[2]].pop()
                 label = (key, symbol.get(local[2]))
                 if label in expected:
                     row = list(expected).index(label)

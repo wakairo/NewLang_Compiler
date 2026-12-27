@@ -327,6 +327,7 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
     }
     case NL_CHECKED_LINK_READ:
     case NL_CHECKED_REF_FROM_PTR:
+    case NL_CHECKED_BOOL_NEGATION:
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_INTO_SLOT:
     case NL_CHECKED_ERASE_SLOT:
@@ -387,6 +388,9 @@ static bool grant_node(GrantEmitter *e, const NLCheckedFragment *f,
                 !grant_value(e, f, a->initializer) || !grant_put(e, ","))
                 return false;
         ok = grant_put(e, "}");
+        break;
+    case NL_CHECKED_BOOL_NEGATION:
+        ok = grant_put(e, "!t%zu", arg);
         break;
     case NL_CHECKED_INTEGER_BINARY:
     case NL_CHECKED_USIZE_EQUALITY: {

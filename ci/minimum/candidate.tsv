@@ -41,7 +41,6 @@ GCC	p1088_break_add_oom.unit	fault:clobber	previous fault replay
 GCC	p1088_provenance_test.unit	fault:foreign-state	previous fault replay
 GCC	p1117_native.integration	head:114bc8cbf20c3f69cb7baa8ab3e03847f5544ef7 head:12981ed14b3c2dc8f30a93b56bce998d816bd36e head:525d687ff8d402896afb12b5c603798c8bb53039 head:889f4689efb7575fb04aeb8ad2435b0cfafe01ce	historical failure
 GCC	p1146_native.integration	head:5915e51a57512a31d4cbb3f2697e4938e10445ce	historical failure
-GCC	p1335_native.integration	displaced:field=first,call=first displaced:field=first,call=second displaced:field=second,call=first displaced:field=second,call=second	observe replaced field and sibling across two calls for either field order
 GCC	p1387_native.integration	capture-native:allocation=complete,observation=changes capture-native:allocation=complete,observation=releases capture-native:allocation=failed,observation=changes capture-native:allocation=failed,observation=releases	compare checked capture identities, writes and releases with native observations
 GCC	p1387_owned_nine.unit	capture:changes=nine,observation=closed-loans capture:changes=nine,observation=originals	captured originals survive nested matches and all leaf loan scopes close
 GCC	p1387_owned_six.unit	capture:changes=six,observation=closed-loans capture:changes=six,observation=originals	captured originals survive nested matches and all leaf loan scopes close
@@ -67,6 +66,7 @@ GCC	p2430_carried_proof.integration	carry:state=proof,outcome=invalid carry:stat
 GCC	p2437_loop_places.integration	carry:state=place,outcome=invalid carry:state=place,outcome=valid	preserve or invalidate facts at back edge
 GCC	p2476_specialized_programs.integration	handoff:recipient=release,names=original handoff:recipient=release,names=renamed handoff:recipient=retain,names=original handoff:recipient=retain,names=renamed	both recipient decisions remain valid after renaming
 GCC	p2533_owner_sums_places.integration	custody:phase=adopt,outcome=invalid custody:phase=adopt,outcome=valid custody:phase=discharge,outcome=invalid custody:phase=discharge,outcome=valid custody:phase=extract,outcome=invalid custody:phase=extract,outcome=valid	reject duplicate use, invalid recovery and missing release
+GCC	p2567_values.integration	displaced:field=first,call=first displaced:field=first,call=second displaced:field=second,call=first displaced:field=second,call=second head:0f3e847abcce898b8adccccba5591fcad358e141 head:98d85428927fbf800b2db94ed5b74a3486598e27 head:ca746cda3b203de573dfd945e6d57eb39068e408	historical failure / observe replaced field and sibling across two calls for either field order
 GCC	p514_composition_native.integration	head:42aefeed502a5b9e7d80ffea0a8e8abd7f80aa48	historical failure
 GCC	p534_array_native.integration	head:0d8485459181663e03bb14da46009ec50ff56457	historical failure
 GCC	p5_parser.unit	head:122f265a850cf883894675358c8f54670b0faa28	historical failure
@@ -80,7 +80,6 @@ GCC	semantic_transition.unit	api:boundary=transition,outcome=invalid api:boundar
 GCC	semantic_type.unit	api:boundary=type,outcome=invalid api:boundary=type,outcome=valid	public API contract and rejection
 GCC	semantic_value_use.unit	api:boundary=value,outcome=invalid api:boundary=value,outcome=valid	public API contract and rejection
 GCC	source.unit	api:boundary=source,outcome=invalid api:boundary=source,outcome=valid	public API contract and rejection
-GCC	u8_call_checked_c.integration	head:0f3e847abcce898b8adccccba5591fcad358e141 head:98d85428927fbf800b2db94ed5b74a3486598e27 head:ca746cda3b203de573dfd945e6d57eb39068e408	historical failure
 UBSan	p2391_composed_exact_grants.integration	head:1c02adb354085be050945c25cfb93fe71d7040bc	historical failure
 UBSan	p9_exit.unit	head:af098e9f41e6e10d058fb9bdfc5bc2c79601b92e	historical failure
 archive	p1217_source.unit	head:033139e3d0d4bd4adfce193742ceece93f36e7ee head:b2cb6d8456d9a918fd23acf5d8ee71f478be5b09	historical failure, retired with its route

@@ -62,19 +62,15 @@ def values(compiler, host, sanitizer, work):
     assert result.returncode == 0 and not result.stderr, result
 
 
-LET = "bind the inner result with let"
 REFUSED = (
     # The block of an arm is no operand.
     ("let e = Option<u8>::Some(a); let r = match e { None => { a } + a, Some(n) => { n }, };",
      "P6-ARM-SEPARATOR", None),
     ("let r = if (c) { a } + a else { a };", "P13-IF-ELSE", None),
-    # The diagnostic says how to group. An assert takes no block.
-    ("let r = a + a + a;", "USIZE-ADDITION-SOURCE-PRECISION", f"write {{ a + b }} + c, or {LET}"),
-    ("let r = id(a + a + a);", "USIZE-ADDITION-SOURCE-PRECISION", f"write {{ a + b }} + c, or {LET}"),
-    ("assert(a + a < a);", "USIZE-ADDITION-SOURCE-PRECISION", f"level; {LET}"),
+    # The diagnostic says how to group.
     ("let r = (a + a) + a;", "P5-EXPECTED-EXPRESSION", "parentheses do not group; write { a + b }"),
     ("let r = a + (a + a);", "P5-EXPECTED-EXPRESSION", "parentheses do not group; write { a + b }"),
-    ("assert((a + a) < a);", "P5-EXPECTED-EXPRESSION", f"parentheses do not group; {LET}"),
+    ("assert((a + a) < a);", "P5-EXPECTED-EXPRESSION", "parentheses do not group; write { a + b }"),
 )
 
 

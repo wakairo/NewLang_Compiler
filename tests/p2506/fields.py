@@ -81,7 +81,7 @@ fn main() -> unit {
     unit
 }
 """
-# Only the contradiction would prove the last subtraction. It proves nothing.
+# Nothing enters the last arm, so its subtraction needs no proof. With a larger bound something enters it.
 CONTRADICTED = """struct Room { left: usize, other: usize }
 fn f(n: usize, z: usize) -> usize {
     let w = Room { left: z, other: usize(0) };
@@ -112,6 +112,9 @@ def main(compiler, host, sanitizer):
         path.write_text(CONTRADICTED)
         outputs = directory / "contradicted"
         outputs.mkdir()
+        assert SUPPORT["run"](compiler, "--check", path).returncode == 0
+        assert CONTRADICTED.count("w@left < usize(3)") == 1
+        path.write_text(CONTRADICTED.replace("w@left < usize(3)", "w@left < usize(10)"))
         reject(compiler, path, outputs, "USIZE-SUBTRACTION-PRECISION")
 
 

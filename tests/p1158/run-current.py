@@ -133,7 +133,12 @@ for name, expected in oracle["positive"].items():
                 native += 1
                 executable.unlink()
 
+# Nothing enters the arm of this one, so it is right since #2567. tests/p2567 runs it.
+unentered = json.loads((p.parent / "p2567/unentered.json").read_bytes())["p1158"]
 for name, expected in {**layers["controls"], **layers["negative"]}.items():
+    if "sources/" + name in unentered:
+        assert expected["check"] == 3
+        continue
     if name == "82-extra-return-control":
         # The frozen backend refusal remains in oracle.json. A captured,
         # unchanged Copy product can now survive the scalar loop header.

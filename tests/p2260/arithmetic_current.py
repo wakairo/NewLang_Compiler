@@ -8,6 +8,8 @@ import sys
 TESTS = Path(__file__).resolve().parents[1]
 TRACE = runpy.run_path(str(TESTS / 'p2143' / 'scalar_native.py'))['positive']
 
+ORDERED = ('chain', 'mixed_left', 'mixed_right', 'eq_minus', 'minus_eq', 'plus_minus', 'minus_plus')
+
 
 def observe_call_operand(compiler, cc, sanitizer, folder, source, expected):
     flags = [] if sanitizer == 'none' else [
@@ -23,6 +25,10 @@ def main():
     call_oracle = {'p589': ('f', 2, 5), 'p596': ('scalar', 7, 3)}[family]
     runner = TESTS / family / 'integration_test.py'
     code = runner.read_text()
+    # An expression can hold more than one operator (#2560, tests/p2560).
+    old = "            source = root/(name+'.nl')\n"
+    assert code.count(old) == 1
+    code = code.replace(old, "            if name in ordered:\n                continue\n" + old, 1)
     old = "            if oracle['candidate_cli']:"
     assert code.count(old) == 1
     code = code.replace(old, """            if name == 'call_operand':
@@ -43,7 +49,7 @@ def main():
         code = code.replace(old, "                    expected = oracle['expected']", 1)
     sys.argv[0] = str(runner)
     exec(compile(code, str(runner), 'exec'),
-         {'__file__': str(runner), '__name__': '__main__', 'call_oracle': call_oracle,
+         {'__file__': str(runner), '__name__': '__main__', 'ordered': ORDERED, 'call_oracle': call_oracle,
           'observe_call_operand': observe_call_operand})
 
 

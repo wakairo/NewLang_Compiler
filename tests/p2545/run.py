@@ -1,10 +1,9 @@
-"""The memory and the limit of the linear searches never change an answer (#2545, #2554).
+"""A search that looks at less never proves more, and each check of a proof counts (#2545, #2554, #2567).
 
 usage: run.py CC SANITIZER
 
-memory_test.c compares the answers with and without the memory. It is also built from sources in which the
-memory leaves out one part of the input, or the limit is taken for an answer. The test has to find each of
-these."""
+answers_test.c compares the answers with all values of small questions, and with what is known of large ones. It is
+also built from sources that leave out one check, or take a limit for an answer. The test has to find each of these."""
 import subprocess
 import sys
 import tempfile
@@ -15,48 +14,7 @@ HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1] / "src"
 cc, sanitizer = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
 
-# Every form gets the same size here, so the facts can be put in one order.
-SORTED = """    enum { SIZE = 50 };
-    size_t from = words;
-    for (const NLLinearFact *f = search->facts; f; f = f->next)
-        if (!f->unequal) {
-            size_t start = words;
-            write_form(input, &words, search, &f->form);
-            while (words < start + SIZE)
-                write_word(input, &words, 0);
-            for (size_t i = start; input && i > from &&
-                 memcmp(input + i, input + i - SIZE, SIZE * 8) < 0; i -= SIZE)
-                for (size_t j = 0; j < SIZE; ++j) {
-                    const uint64_t word = input[i + j];
-                    input[i + j] = input[i + j - SIZE];
-                    input[i + j - SIZE] = word;
-                }
-        }
-"""
-LOOP = """    for (const NLLinearFact *f = search->facts; f; f = f->next)
-        if (!f->unequal)
-            write_form(input, &words, search, &f->form);
-"""
-FACTOR = "        write_wide(input, words, form->terms[i].factor);\n"
-CONSTANT = "    write_wide(input, words, form->constant);\n"
-HIGH = "    write_word(input, words, (uint64_t)(value >> 64));\n"
 WRONG = {
-    "the kind": ("!goal ? 0 : search->used ? 1 : 2", "0"),
-    "yes or yes without a contradiction": ("search->used ? 1 : 2", "1"),
-    "the goal": ("        write_form(input, &words, search, goal);\n", "        (void)goal;\n"),
-    "the order of the facts": (LOOP, SORTED),
-    "the last fact": (LOOP, LOOP.replace("; f; f", "; f && f->next; f")),
-    "which facts are unequal": (LOOP, LOOP.replace("        if (!f->unequal)\n", "")),
-    "where a form ends": ("    write_word(input, words, form->count);\n", ""),
-    "the atoms": ("        write_word(input, words, atom);\n", ""),
-    "the factors": (FACTOR, ""),
-    "the signs of the factors": (FACTOR, FACTOR.replace("form->terms[i].factor",
-                                                        "form->terms[i].factor < 0 ? -form->terms[i].factor"
-                                                        " : form->terms[i].factor")),
-    "the constants": (CONSTANT, ""),
-    "the upper half of the numbers": (HIGH, "    (void)(value >> 64);\n"),
-    "the bounds of the types": ("        write_wide(input, words, search->maximum(search->atoms, atom));\n", ""),
-    "all but the place": ("        !memcmp(known->input, input, words * sizeof(*input))) {", "        true) {"),
     "that a search reached its limit": ("    return search->cut ? NL_LINEAR_LIMIT : NL_LINEAR_NO;\n",
                                         "    return NL_LINEAR_NO;\n"),
     "that the facts of a proof were not all compared": ("!contradicts(&used) && !used.cut", "!contradicts(&used)"),
@@ -72,11 +30,18 @@ WRONG = {
     "the values that an example lacks": ("if (v == example->count ||", "if (v == example->count) continue; if ("),
     "a last look at an example": ("return example_holds(&example, search, goal ? &wrong : NULL)", "return true"),
     "the unequal facts in an example": ("(f->unequal ? !sum : sum > 0)", "(!f->unequal && sum > 0)"),
+    "the exact decision": ("exact = decide(search, goal)", "exact = NL_LINEAR_LIMIT"),
+    "whether the facts of a decision agree": ("if (decide(&agree, NULL) != NL_LINEAR_NO)", "if (false)"),
+    "the facts of a decision": ("        if (holds && !wrong && used)\n", "        if (false)\n"),
+    "the signs in a proof": ("        holds = factor >= 0;\n", ""),
+    "the atoms in a proof": ("        holds = !sum[i];\n", "        holds = true;\n"),
+    "the sum of a proof": ("    holds = holds && sum[t->atom_count] < 0;\n", ""),
+    "that a proof takes one from the goal": ("        if (holds && wrong)\n", "        if (false)\n"),
+    "the bounds of the types in a decision": ("                search->maximum(search->atoms, t->atoms[i]));\n", "                1);\n"),
+    "the facts under the values of a decision": ("(i < t->fact_count ? sum <= 0 : sum > 0)", "(i < t->fact_count || sum > 0)"),
+    "what is not a whole number": ("            sign * form->terms[i].factor;\n", "            sign * (form->terms[i].factor > 0 ? 1 : -1);\n"),
 }
-SAME = {
-    "nothing": ("", ""),
-    "every input has one place": ("    return hash % MEMORY_ANSWERS;\n", "    return hash % 1;\n"),
-}
+SAME = {"nothing": ("", "")}
 
 
 def outcome(name, change):
@@ -89,7 +54,7 @@ def outcome(name, change):
         program = made / "test"
         flags = [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"] if sanitizer not in ("", "none") else []
         subprocess.run([cc, "-std=c17", "-O2", *flags, f"-I{made}", f"-I{SOURCE}", "-o", program,
-                        HERE / "memory_test.c"], check=True)
+                        HERE / "answers_test.c"], check=True)
         done = subprocess.run([program], capture_output=True, text=True)
     return name, done
 

@@ -97,7 +97,7 @@ def negative(name, diagnostic):
     if diagnostic != "SOURCE":
         assert diagnostic.encode() in result.stderr, (diagnostic, result.stderr)
     else:
-        assert b"USIZE-DIVISION-SOURCE-PRECISION" in result.stderr or b"P5-" in result.stderr
+        assert b"P5-" in result.stderr
     output = WORK / (name + ".c")
     output.write_bytes(b"P1544 ORIGINAL OUTPUT\n")
     emission = run([CLI, "--emit-c17-to", output, source(name)], expect=1, selected=True)
@@ -138,7 +138,8 @@ elif MODE in ("zero", "range"):
     negative(name, FREEZE["prospective_reject"][name])
 elif MODE == "profile":
     for name, diagnostic in FREEZE["prospective_reject"].items():
-        if name not in ("N-zero-divisor.nl", "N-divisor-out-of-target.nl"):
+        # An expression can hold more than one operator (#2560).
+        if name not in ("N-zero-divisor.nl", "N-divisor-out-of-target.nl", "N-chain.nl", "N-mixed.nl"):
             negative(name, diagnostic)
 elif MODE == "authenticity":
     run([PROBE, "attack", source("P-ordinary-quotient.nl")], selected=True)

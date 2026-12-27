@@ -61,7 +61,7 @@ def cases():
         yield (f"insufficient-{name}", helper(f"assert({test});\n    n / d"),
                "USIZE-DIVISION-NONZERO")
     yield ("predicate-precondition",
-           helper("assert({ n / d } > usize(1));\n    n / d"), "ASSERT-CONDITION-PROFILE")
+           helper("assert({ n / d } > usize(1));\n    n / d"), "USIZE-DIVISION-NONZERO")
     yield ("u8-assert",
            helper("assert(d != u8(0));\n    let snapshot = d;\n    n / snapshot", typ="u8"), 4)
     yield ("u8-assert-false",
@@ -204,11 +204,10 @@ fn main() -> unit {
                   "    assert(expected);\n    d"), 6)
     yield ("logic-mixed",
            helper("let enabled = n == usize(29);\n"
-                  "    assert(d > usize(0) && d < usize(8) || enabled);\n    d"),
-           "LOGICAL-OPERATOR-MIX")
+                  "    assert(d > usize(0) && d < usize(8) || enabled);\n    d"), 6)
     yield ("logic-chain-comparison",
            helper("assert(usize(0) < d < usize(8));\n    d"),
-           "USIZE-LESS-THAN-SOURCE-PRECISION")
+           "COMPARISON-CHAIN")
     yield ("logic-grouping-parentheses",
            helper("assert((d > usize(0)) && (d < usize(8)));\n    d"),
            "P5-EXPECTED-EXPRESSION")

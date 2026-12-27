@@ -12,7 +12,7 @@ class Pending(unittest.TestCase):
     def test_pending(self):
         sources = TemporaryDirectory()
         self.addCleanup(sources.cleanup)
-        path = Path(sources.name) / "carried-array.nl"
+        path = Path(sources.name) / "carried-live-pointer.nl"
         path.write_text("fn main() -> unit {\n" + " " * 20 + "continue(i, other);\n")
         reason = run.PENDING[path.stem]
         diagnostic = f"{path}:2:21-2:40: error(unsupported){reason}\n".encode()

@@ -573,7 +573,7 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **PROPOSED (unmerged)**。protected main `61e6e706fdf2401929615cf1b2927cdeb2305524`／`spec-v0-draft17.50` から §§18.1d–e を整理する。[C の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2243) · [従来の条文と正負例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L7481-L7596)
 - **KEEP**。DI-008 の whole consume、DI-009/010 の元の exact grant と失敗、DI-011 の独立定義検査と実 call、DI-012/013 の元の live root・custody・pre-consume refusal、DI-032 の ordinary Copy product の境界。DI-033 の producer の tail/Return と同一 packet の unit MATCH、DI-034 の同じ live root と異なる pre-slot grants の IF に課された元の権限と出口の責務を保持する。[旧 source 裁定 #2190](https://github.com/wakairo/NewLang_Compiler/issues/2190#issuecomment-7614576076) · [旧 source 裁定 #2198](https://github.com/wakairo/NewLang_Compiler/issues/2198)
 - **INTENTIONALLY REPLACE**。既存 package の移転には実 whole value-use、独立に検査した direct relay、各出口の責務と元の相関を用いる。LiveTail や OneBacking の名前、連続した一回・二回の転送、又は二種類の転送の選択を合格条件に置く案は、同じ責務が保たれる経路にも個別の source 裁定を必要とした。旧 carrier の構成・発行と実測の来歴は既存の固定記録を参照する。ABI、physical copy、証明のデータ構造はこの裁定で指定しない。
-- **DEFER**。任意の異なる live typed root を合流後も追う分析。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。
+- **DEFER**。任意の異なる live typed root を合流後も追う分析。ただし、完結した二つの live package の一つを lexical IF の腕の tail で選び、残りをその腕で終える形は、オーナーの決定（2026-12-27、[#2560](https://github.com/wakairo/NewLang_Compiler/issues/2560)）で §18.1e に採用した。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。
 - **DEFER**。general MATCH／loop result、間接・再帰 relay、新しい構成・issuer、consume 後の refund。利用者が選ぶ allocation と失敗・解放方針は、成立済みの allocation と direct-call／正常出口の経路で明示する。再帰・動的呼出し・loop をまたぐ相関と、consume 後に責務を戻す新しい protocol は範囲外。
 - 旧 §§18.1b–c の carrier 発行・custody の source は現行規範を参照する。旧 Surface/M9 原資料全体と、候補の compiler conformance は未照合。Product GO #624 PAUSED／H1 HOLD。
 
@@ -795,3 +795,13 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **重なりを仮定しない：** 型が違っても、一方が他方の payload の中を指しうる。同じ場所か分からない呼出しは、同じ場合と違う場合の両方で安全な時だけ通す。
 - **payload の `ref`：** 腕の終わりまで live と扱ってよい（§13.5a）。後で短くしても、書けていたプログラムは変わらない。
 - **DEFER：** non-Copy の直和、範囲、`ref`、`ptr<T>`、固定 Array を運ぶ直和、generic 関数、C との境目。
+
+<a id="di-061"></a>
+
+### DI-061 — 1つの式に並べる演算、`!`、`assert` の中の式（Issue #2560）
+
+- **決定：** オーナー、2026-12-27。 [演算の順](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118215312) · [`!`](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118266863) · [`assert`](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118323510) 。商で確かめた積（§34.7）は [Cの裁定](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118386818) 。
+- **旧規則との関係：** 旧 Draft 17.49 §8.4 は、`assert` の式に観測できる副作用が無いことを求める。§8.4 の一覧は、その範囲の中にある。
+- **KEEP：** 記述順の評価、途中の計算ごとの前提（§7.1）。式をまとめる丸かっこは足さず、`{ }` を使う。
+- **選び方：** 言語で共通の順だけを採り、割れる所は `{ }` を必須にする。`assert` は書ける物の一覧で定め、後で一覧に足しても今の source が壊れないようにする。
+- **DEFER：** `assert` の中の型の変換、shift、`mN` の計算、要素の読出し、`len` のほかの呼出し。負の `x` や `a` についての積の範囲。

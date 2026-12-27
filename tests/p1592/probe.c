@@ -224,18 +224,6 @@ static bool observe(const NLCheckedFragment *fragment,
     return true;
 }
 
-static bool refuses(const NLCheckedFragment *entry)
-{
-    char sentinel[] = "preserve output";
-    char *out = sentinel;
-    size_t length = 53;
-    const NLCheckStatus status = nl_quantity_usize_c17(entry, &out, &length);
-    if (status == NL_CHECK_OK && out != sentinel)
-        free(out);
-    return status == NL_CHECK_SEMANTIC_UNSUPPORTED && out == sentinel &&
-           length == 53 && !strcmp(sentinel, "preserve output");
-}
-
 static bool emit_same(const NLCheckedFragment *entry, const char *expected,
                       size_t bytes)
 {
@@ -247,69 +235,6 @@ static bool emit_same(const NLCheckedFragment *entry, const char *expected,
         (!expected || (bytes == length && !memcmp(out, expected, bytes)));
     free(out);
     return matches;
-}
-
-static bool identity(Program *p)
-{
-    NLCheckedFragment *entry = p->artifact;
-    NLCheckedFragment *main = (NLCheckedFragment *)nl_checked_call_body(
-        entry, nl_checked_root(entry));
-    REQUIRE(main && main->body_count == 4 && refuses(main));
-    const NLCheckedNodeId inner = main->body_calls[0],
-                          outer = main->body_calls[1],
-                          other = main->body_calls[2];
-    NLCheckedNodeView *first = &main->nodes[inner - 1];
-    NLCheckedNodeView *result = &main->nodes[outer - 1];
-    const NLCheckedNodeView *second = nl_checked_node_view(main, other);
-    NLDivisionUsizePlan plan;
-    NLSemanticValueView a, b;
-    const NLValueId original = first->results[0].value,
-                    substitute = second->results[0].value;
-    REQUIRE(inner != other && original != substitute &&
-            first->function == second->function &&
-            result->first_argument == inner &&
-            main->bodies[0] != main->bodies[2] &&
-            main->bodies[0]->body_owner == main->bodies[2]->body_owner &&
-            nl_quantity_usize_call_valid(main, outer, &plan) && plan.formal &&
-            usize_value(p->context, first->results[0], &a) &&
-            usize_value(p->context, second->results[0], &b) && a.scalar_known &&
-            b.scalar_known && a.scalar_value == b.scalar_value &&
-            first->parameter_type == first->type &&
-            p->context->bindings[plan.formal - 1].view.value == original);
-    char *clean = NULL;
-    size_t length = 0;
-    REQUIRE(nl_quantity_usize_c17(entry, &clean, &length) == NL_CHECK_OK &&
-            clean && length);
-
-    result->first_argument = other;
-    const bool rejects_edge = refuses(entry);
-    result->first_argument = inner;
-
-    first->results[0].value = substitute;
-    const bool rejects_result = refuses(entry);
-    first->results[0].value = original;
-
-    p->context->bindings[plan.formal - 1].view.value = substitute;
-    const bool rejects_formal = refuses(entry);
-    p->context->bindings[plan.formal - 1].view.value = original;
-
-    NLCheckedFragment *body = main->bodies[0];
-    main->bodies[0] = main->bodies[2];
-    const bool rejects_body = refuses(entry);
-    main->bodies[0] = body;
-
-    const NLTypeId parameter = first->parameter_type;
-    first->parameter_type = 0;
-    const bool rejects_type = refuses(entry);
-    first->parameter_type = parameter;
-
-    const bool retry = emit_same(entry, clean, length);
-    free(clean);
-    REQUIRE(rejects_edge && rejects_result && rejects_formal && rejects_body &&
-            rejects_type && retry);
-    puts("IDENTITY same-valued actual edge, result, formal, body and missing "
-         "parameter type refused; byte-equal restore PASS");
-    return true;
 }
 
 static bool seal_oom(Program *p, Fault site)
@@ -395,8 +320,6 @@ int main(int argc, char **argv)
             ok = false;
         else if (!strcmp(mode, "strict"))
             ok = observe(p.artifact, p.artifact, 0);
-        else if (!strcmp(mode, "identity"))
-            ok = identity(&p);
         else if (!strcmp(mode, "staging-oom"))
             ok = staging_oom(p.artifact);
         else

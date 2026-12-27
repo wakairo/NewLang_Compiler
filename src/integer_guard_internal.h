@@ -97,8 +97,12 @@ static inline bool nl_integer_carried_exclusion(const NLIntegerType *type,
 }
 
 /* The bounds that hold on every one of the joined edges. */
+/* Two values that copy one evaluated value. */
+bool nl_integer_same_origin(const NLCheckedFragment *,
+                            const NLSemanticContext *, NLValueId, NLValueId);
 NLScalarBounds nl_integer_join_bounds(const NLIntegerType *,
                                       NLSemanticValueView, NLSemanticValueView);
+void nl_asked_caller(const NLCheckedFragment *);
 bool nl_integer_guard_at(const NLCheckedFragment *, const NLSemanticContext *,
                          NLCheckedNodeId, size_t arm, NLIntegerGuard *);
 bool nl_integer_guard_excludes(const NLIntegerGuard *,
@@ -183,9 +187,14 @@ typedef struct {
     NLIntegerPathFacts facts;
     void *context;
     bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
-    struct NLLinearMemory *memory; /* of the question around this one */
     bool *limited; /* set when a question without a proof reached a limit */
+    /* Called when the answer is yes only because nothing gets here. */
+    void (*unentered)(void *context);
 } NLIntegerPath;
+/* Whether the facts of this path contradict each other. */
+bool nl_integer_linear_unentered(const NLCheckedFragment *,
+                                 const NLSemanticContext *, NLIntegerPath,
+                                 bool *unentered);
 /* What every iteration of a loop keeps between its parameters and the values
  * from before it. An inquiry that fails without one asks for it. The entry
  * and every Continue have to prove it. */
