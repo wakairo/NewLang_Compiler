@@ -33,8 +33,12 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A7 | 要素をまとめて写す `copy_elements` | §25.6a（§34.6） | [C](https://github.com/wakairo/NewLang_Compiler/issues/2491#issuecomment-8066860488) |
 | A8 | Pank から C を呼ぶ宣言 `extern(c)` と、中を見ない C の型 | §31.2（§§13.5c、18.1、29、31、31.1、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8080748100) |
 | A9 | 持ち主を運ぶ直和と `Option` | §26.26a（§§3.2c、16.3.7、18.1e、26.1、26.2、34.6） | [C](https://github.com/wakairo/NewLang_Compiler/issues/2533#issuecomment-8087225587) |
+| A10 | `HeapArray<T>` の持ち主の入替え。`ref<write,HeapArray<T>>` 越しの `replace`。**実装はまだ** | §3.2c（§§17.1、17.4、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) |
+| A11 | Copy な具体的な直和への `ref` の、普通の関数の仮引数。**実装はまだ一部**（local の直和を貸して渡す形は受理し、要素の ref から渡す形などは断る） | §26.14a（§§18.1c、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) |
 
 A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。
+
+A10 と A11 は、版の適合の残りに数えない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
 
 ### 追加の中の直し（本文に反映済み）
 
