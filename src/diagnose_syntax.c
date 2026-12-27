@@ -1069,6 +1069,19 @@ static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
                                 advice[k].words);
             return;
         }
+    const size_t start = statement_start(r, i);
+    const char *const other =
+        is(r, start, "while") || is(r, start, "for")
+            ? "the only loop is loop (i = usize(0)) { if (i >= n) { break "
+              "unit; } else { unit }; ... continue(i + usize(1)); }"
+        : is(r, i, "[") ? "an element is read(element(s, i)), and written with "
+                          "store(element(s, i), value)"
+                        : NULL;
+    if (other) {
+        (void)nl_repair_fix(repair, NL_FIX_SPELLING, NL_FIX_PERSON, "%s",
+                            other);
+        return;
+    }
     if (strcmp(code, "P3-ARITY") == 0 ||
         strcmp(code, "P3-TYPE-MISMATCH") == 0) {
         const size_t callee = word(r, i) && is(r, i + 1, "(") && code[3] == 'A'

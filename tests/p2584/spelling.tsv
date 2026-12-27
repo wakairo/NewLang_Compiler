@@ -13,6 +13,10 @@ eqbools	fn f(a: bool, b: bool) -> bool { a == b }\n	BOOL-COMPARISON-UNSUPPORTED	
 eqfalse	fn f(a: bool) -> bool { a == false }\n	BOOL-COMPARISON-UNSUPPORTED	fix: write `!a`
 exh	sum D { A, B(u8) }\nfn f(d: D) -> u8 { match d { A => { u8(1) }, } }\n	P6-EXHAUSTIVENESS	add the missing `B(value) => { ... }`
 fnname	fn gg(a: u8) -> u8 { a }\nfn f(a: u8) -> u8 { g(a) }\n	P3-UNKNOWN-CALLEE	-
+for	fn f(a: u8) -> u8 { for i in 0..3 { unit } a }\n	P5-EXPECTED-ITEM-END	the only loop is loop (i = usize(0)) { if (i >= n) { break unit; } else { unit }; ... continue(i + usize(1)); }
+index	fn f(s: span<read,u8>) -> u8 { s[0] }\n	P5-EXPRESSION-UNSUPPORTED	an element is read(element(s, i)), and written with store(element(s, i), value)
+indexlet	fn f(s: span<read,u8>, i: usize) -> u8 { let b = s[i]; b }\n	P5-EXPRESSION-UNSUPPORTED	an element is read(element(s, i)), and written with store(element(s, i), value)
+indexset	fn f(s: span<write,u8>) -> unit { s[0] = u8(1); }\n	P5-EXPRESSION-UNSUPPORTED	an element is read(element(s, i)), and written with store(element(s, i), value)
 letmut	fn f(a: u8) -> u8 { let mut b = a; b }\n	P5-EXPECTED-BINDING-EQUAL	likely fix: write `let b`
 lit	fn f(a: u8) -> bool { a == 1 }\n	P5-EXPECTED-EXPRESSION	likely fix: write `u8(1)`
 litlet	fn f(a: u8) -> u8 { let b = 1; a }\n	P5-EXPECTED-EXPRESSION	likely fix: write `usize(1)`
@@ -36,3 +40,4 @@ refread	fn f(s: span<read,u8>) -> u8 { if (len(s) > usize(0)) { element(s, usize
 shift	fn f(a: u8, b: u8) -> u8 { a >> usize(1) + b }\n	SHIFT-ORDER-BRACES	-
 str	fn f(a: u8) -> u8 { let s = "abc"; a }\n	P2-LEXICAL-UNSUPPORTED	there is no such mark; a comment starts with //, and text is a list of numbers, such as Array<u8, 2>{u8(104), u8(105)}
 typecase	fn f(a: U8) -> u8 { a }\n	P3-UNKNOWN-TYPE	likely fix: write `u8`
+while	fn f(a: u8) -> u8 { while (a > u8(1)) { unit } a }\n	P5-EXPRESSION-UNSUPPORTED	the only loop is loop (i = usize(0)) { if (i >= n) { break unit; } else { unit }; ... continue(i + usize(1)); }
