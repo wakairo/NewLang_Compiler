@@ -9162,6 +9162,34 @@ static bool value_reaches(const NLSemanticContext *c, NLValueId id,
     return false;
 }
 
+/* A ref of this type to a fresh local with unknown contents. */
+static bool new_stand_in(Check *check, NLTypeId ref, NLSourceSpan span,
+                         NLValueId *out)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticTypeView type = c->types[ref - 1].view;
+    NLSemanticValueView value = {.type = ref};
+    const NLValueId package =
+        unknown_product_member(check, type.target, span, 0);
+    if (!package ||
+        !host(check, nl_sem_new_scope(c, 0, true, &value.reference.scope),
+              span) ||
+        !host(check,
+              nl_sem_new_place(c, type.target, 0, true, package,
+                               &value.reference.place),
+              span))
+        return false;
+    NLSemanticPlaceView *const place = &c->places[value.reference.place - 1];
+    place->implicit_local = true;
+    place->stand_in = true;
+    value.reference.incarnation = place->incarnation;
+    value.reference.provenance = NL_PROVENANCE_VALID;
+    value.reference.readable = true;
+    value.reference.writable = type.access == NL_ACCESS_WRITE;
+    *out = new_value(check, value, span);
+    return *out != 0;
+}
+
 /* The body reads and writes one element, but nobody knows which. A fresh local
  * with unknown contents stands for it, as it does for the definition. Where
  * another argument can reach the same element, the ref keeps all its possible
@@ -9182,12 +9210,13 @@ static bool element_stand_in(Check *check, const NLFunctionEntry *function,
     const NLReferenceFacts first = nl_sem_ref_fact(ref, 0);
     const bool array = nl_fixed_array_type(c, type.target) &&
                        !nl_heap_array_type(c, type.target);
+    const bool whole = array || nl_ordinary_copy_sum_type(c, type.target);
     if (!first.place || !first.scope || first.occurrence_dependency ||
         c->places[first.place - 1].type != type.target ||
-        !(array || nl_ordinary_copy_member_type(c, type.target)) ||
+        !(whole || nl_ordinary_copy_member_type(c, type.target)) ||
         !(ref.reference_count
               ? one_of_elements(c, given)
-              : array && c->places[first.place - 1].parent_aggregate) ||
+              : whole && c->places[first.place - 1].parent_aggregate) ||
         !unplaced_independent_root(
             c->places[outermost_place(c, first.place) - 1]))
         return true;
@@ -9211,26 +9240,8 @@ static bool element_stand_in(Check *check, const NLFunctionEntry *function,
         if (conflicts(check, nl_sem_ref_fact(ref, i).place, PLACE_ACCESS, given,
                       actual.span))
             return false;
-    NLSemanticValueView value = {.type = function->parameters[index]};
-    const NLValueId package =
-        unknown_product_member(check, type.target, actual.span, 0);
-    if (!package ||
-        !host(check, nl_sem_new_scope(c, 0, true, &value.reference.scope),
-              actual.span) ||
-        !host(check,
-              nl_sem_new_place(c, type.target, 0, true, package,
-                               &value.reference.place),
-              actual.span))
-        return false;
-    NLSemanticPlaceView *const place = &c->places[value.reference.place - 1];
-    place->implicit_local = true;
-    place->stand_in = true;
-    value.reference.incarnation = place->incarnation;
-    value.reference.provenance = NL_PROVENANCE_VALID;
-    value.reference.readable = true;
-    value.reference.writable = writes;
-    *formal = new_value(check, value, actual.span);
-    return *formal != 0;
+    return new_stand_in(check, function->parameters[index], actual.span,
+                        formal);
 }
 
 /* What the body wrote to its stand-in is now in one of the elements. */
@@ -17493,6 +17504,105 @@ static bool assume_link_target(Check *arm, NLSymbolId binder, NLPlaceId *target,
     return true;
 }
 
+/* The ref names one element, or one of several. */
+static bool element_sum_ref(const NLSemanticContext *c, NLValueId id)
+{
+    const NLSemanticValueView ref = c->values[id - 1];
+    const NLSemanticTypeView type = c->types[ref.type - 1].view;
+    const NLPlaceId place = nl_sem_ref_fact(ref, 0).place;
+    return type.kind == NL_TYPE_REF && !type.is_exclusive &&
+           nl_ordinary_copy_sum_type(c, type.target) && place &&
+           (ref.reference_count
+                ? one_of_elements(c, id)
+                : array_child_root(c, place) &&
+                      c->places[place - 1].type == type.target);
+}
+
+/* Whether each element that the ref can name is as it was. */
+static bool elements_kept(const NLSemanticContext *before,
+                          const NLSemanticContext *after,
+                          const NLSemanticValueView *ref)
+{
+    for (size_t i = 0; i < nl_sem_ref_count(*ref); ++i) {
+        const NLPlaceId place = nl_sem_ref_fact(*ref, i).place;
+        if (after->places[place - 1].incarnation !=
+                before->places[place - 1].incarnation ||
+            !after->places[place - 1].live ||
+            nl_sem_contents_fact(after, place) !=
+                nl_sem_contents_fact(before, place))
+            return false;
+    }
+    return true;
+}
+
+static bool exits_keep_elements(const NLControlExits *exits,
+                                const NLSemanticContext *before,
+                                const NLSemanticValueView *ref)
+{
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i)
+        if (!elements_kept(
+                before,
+                nl_control_state_context(
+                    (NLControlState *)nl_control_exit_view(exits, i)->state),
+                ref))
+            return false;
+    return true;
+}
+
+static NLCheckedNodeId checked_match(Check *, const NLSyntaxView *,
+                                     NLCheckedNodeId, NLValueId input);
+
+/* The arms see a local that stands for the element, as a function does. They
+ * read it only, so it says nothing false while no arm changes an element. */
+static NLCheckedNodeId element_match(Check *check, const NLSyntaxView *syntax,
+                                     NLCheckedNodeId init, NLValueId given)
+{
+    NLSemanticContext *const c = check->context;
+    const NLSemanticValueView ref = c->values[given - 1];
+    if (c->types[ref.type - 1].view.access != NL_ACCESS_READ) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "MATCH-ELEMENT-WRITE",
+             "a match cannot write into an element yet; match on a read of "
+             "the element and store the whole new value");
+        return 0;
+    }
+    if (!reference_live(check, given, syntax->span))
+        return 0;
+    for (size_t i = 0; i < nl_sem_ref_count(ref); ++i)
+        if (conflicts(check, nl_sem_ref_fact(ref, i).place, PLACE_ACCESS, given,
+                      syntax->span))
+            return 0;
+    NLValueId stand_in = 0;
+    NLSemanticContext *before = NULL;
+    if (!new_stand_in(check, ref.type, syntax->span, &stand_in) ||
+        !host(check, nl_sem_clone(c, &before), syntax->span))
+        return 0;
+    const NLCheckedNodeId id = checked_match(check, syntax, init, stand_in);
+    bool kept = true;
+    if (id) {
+        view(check, id)->element_match = stand_in;
+        kept = check->terminated || elements_kept(before, c, &ref);
+        for (size_t i = 0; kept && i < view(check, id)->item_count; ++i) {
+            const NLCheckedFragment *const arm =
+                nl_checked_match_arm(check->artifact, id, i);
+            kept = (nl_checked_node_view(arm, arm->root)->terminates ||
+                    elements_kept(before, arm->context, &ref)) &&
+                   exits_keep_elements(arm->exits, before, &ref) &&
+                   exits_keep_elements(arm->loop_returns, before, &ref);
+        }
+        end_unknown_span(c, stand_in);
+    }
+    nl_semantic_destroy(before);
+    if (id && !kept) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "MATCH-ELEMENT-CHANGE",
+             "an arm can change the element that this match reads; match on a "
+             "read of the element");
+        return 0;
+    }
+    return id;
+}
+
 static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
 {
     if (check->bound_allocation && syntax == check->bound_allocation->match) {
@@ -17514,9 +17624,18 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
     NLCheckedNodeId init = expression(check, syntax->data.match.scrutinee);
     if (init == 0 || check->terminated)
         return init;
-    NLValueId input = one_result(check, init);
+    const NLValueId input = one_result(check, init);
     if (input == 0)
         return 0;
+    return element_sum_ref(check->context, input)
+               ? element_match(check, syntax, init, input)
+               : checked_match(check, syntax, init, input);
+}
+
+static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
+                                     NLCheckedNodeId init, NLValueId input)
+{
+    const bool capture_read_match = captured_nodes(check);
     NLSemanticContext *c = check->context;
     const NLSemanticValueView scrutinee = c->values[input - 1];
     const NLSemanticTypeView mode = c->types[scrutinee.type - 1].view;

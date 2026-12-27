@@ -203,6 +203,8 @@ typedef struct {
     NLValueFactId read_fact; /* LINK_READ only: the last value fact of its
                                 world. A later one is a later change. */
     bool contextually_weakened;
+    NLValueId element_match; /* MATCH only: the ref to the local that stands
+                                for the element, which nobody can name. */
     NLTypeId parameter_type;
     NLScopeId reborrow_scope;
     NLCheckedNodeId first_argument, next_argument;
