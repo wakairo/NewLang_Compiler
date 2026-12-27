@@ -20,7 +20,7 @@ tests/generated/p2193/0d4d4b34e98d.nl	LiveTail	outside the old route: the owner 
 tests/generated/p2193/371083505c2c.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P4-ALLOCATION-MISMATCH	-
 tests/generated/p2193/3c788ef80a06.nl	LiveTail	outside the old route: an owner passes through one call	TRANSPORT-DEFINITION-PROFILE	accepted	A1:24 0 A2:24 0 - @2 0 @2 - 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/generated/p2193/c55d204c0652.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
-tests/generated/p2199/078bc2b09c28.nl	LiveTail	the arms of an if leave different owners	P3-USE-AFTER-CONSUME	P13-JOIN-PRECISION	-
+tests/generated/p2199/078bc2b09c28.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
 tests/integration/spec_snapshots/live_tail_custody.nl	LiveTail	an owner that a function returns: the snapshot of the owner that waits in an Option	accepted	CUSTODY-TYPE-PROFILE	-
 tests/p1013/production/mixed_distinct_direct.nl	LiveTail	two helpers, each writes one field of a Copy struct, before two heap nodes: two helpers, called directly	accepted	accepted	67 41 41 109 67 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 199 ) F1( - 23 ) | 67 41 41 109 67 N1:24 | 67 41 41 109 67 A1:24 0 N2:24 F1( - 23 )
 tests/p1013/production/negative_double_consume.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
@@ -281,9 +281,9 @@ tests/p1481/N-wrong-domain.nl	LiveTail	a pointer is used with the domain of anot
 tests/p1481/P1468-B2-after-cleanup-in-success-arm.nl	LiveTail	the arm that succeeds writes after its release: the base form	accepted	accepted	0 87 87 A1:24 0 A2:24 0 - 181 - 0 0 181 181 0 @2 0 F1( - 76 ) 0 F2( - 181 ) 181 0 0 0 87 181 13 | 0 87 87 N1:24 87 0 13 | 0 87 87 A1:24 0 N2:24 F1( - 76 ) 87 0 13
 tests/p1481/Z-success-zero.nl	LiveTail	the arm that succeeds writes after its release: the stored value is zero	accepted	accepted	0 87 87 A1:24 0 A2:24 0 - 0 - 0 0 0 0 0 @2 0 F1( - 76 ) 0 F2( - 0 ) 0 0 0 0 87 0 13 | 0 87 87 N1:24 87 0 13 | 0 87 87 A1:24 0 N2:24 F1( - 76 ) 87 0 13
 tests/p1531/N-live-prefix.nl	LiveTail	outside the old route: live prefix	V1-BACKEND-UNSUPPORTED	accepted	0 87 87 0 13 A1:24 0 A2:24 0 - 0 - 0 0 0 0 0 @2 0 F1( - 76 ) 0 F2( - 0 ) 0 0 0 0 87 0 13 | 0 87 87 0 13 N1:24 87 0 13 | 0 87 87 0 13 A1:24 0 N2:24 F1( - 76 ) 87 0 13
-tests/p2199/fixtures/LT-NEG-REUSE-past-join.nl	LiveTail	the arms of an if leave different owners	P3-USE-AFTER-CONSUME	P13-JOIN-PRECISION	-
-tests/p2199/fixtures/LT-same-false.nl	LiveTail	an if gives the same owner in both arms: the false arm runs	accepted	P13-JOIN-PRECISION	-
-tests/p2199/fixtures/LT-same-true.nl	LiveTail	an if gives the same owner in both arms: the true arm runs	accepted	P13-JOIN-PRECISION	-
+tests/p2199/fixtures/LT-NEG-REUSE-past-join.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
+tests/p2199/fixtures/LT-same-false.nl	LiveTail	an if gives the same owner in both arms: the false arm runs	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2199/fixtures/LT-same-true.nl	LiveTail	an if gives the same owner in both arms: the true arm runs	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 1 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p466/none.nl	Unrelated	a link that a match has joined: the joined link is None	accepted	accepted	- - - @local @local
 tests/p466/some.nl	Unrelated	a link that a match has joined: the joined link is Some	accepted	accepted	@local @local @local - -
 tests/p733/active_loan.nl	LiveTail	a node ends while a loan of it is live	P3-REF-CONFLICT	P3-REF-CONFLICT	-
@@ -426,6 +426,14 @@ tests/p2476/specialized/made/p2193-retained-relay-1.nl	LiveTail	an owner passes 
 tests/p2476/specialized/made/p2193-retained-relay-2.nl	LiveTail	an owner passes through calls and locals: retained relay	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 @1 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/p2193-tail-relay-1.nl	LiveTail	an owner passes through calls and locals: tail relay 1	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 @1 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/p2193-tail-relay-2.nl	LiveTail	an owner passes through calls and locals: tail relay	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 @1 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-false-entry-exit-rebinds.nl	LiveTail	an if gives the same owner in both arms: false entry exit rebinds	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 73 91 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-false-entry-rebind.nl	LiveTail	an if gives the same owner in both arms: false entry rebind	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-false-interleaved-rebinds.nl	LiveTail	an if gives the same owner in both arms: false interleaved rebinds	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 73 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-false-one-rebind.nl	LiveTail	an if gives the same owner in both arms: false one rebind	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-true-entry-exit-rebinds.nl	LiveTail	an if gives the same owner in both arms: true entry exit rebinds	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 1 73 91 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-true-entry-rebind.nl	LiveTail	an if gives the same owner in both arms: true entry rebind	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 1 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-true-interleaved-rebinds.nl	LiveTail	an if gives the same owner in both arms: true interleaved rebinds	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 1 73 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
+tests/p2476/specialized/made/p2199-LT-same-true-one-rebind.nl	LiveTail	an if gives the same owner in both arms: true one rebind	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 1 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/p2524-unit.nl	LiveTail	a function detaches a node and returns its owner: unit	accepted	accepted	67 41 41 109 67 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 199 ) F1( - 23 ) | 67 41 41 109 67 N1:24 | 67 41 41 109 67 A1:24 0 N2:24 F1( - 23 )
 tests/p2476/specialized/made/retained-None-head-fact-change.nl	LiveTail	the caller keeps the returned owner in a local: None head fact change	P219-POSTSTATE-PRECISION	accepted	A1:24 0 A2:24 0 - @2 0 @2 - 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/retained-Some-head-fact-change.nl	LiveTail	the caller keeps the returned owner in a local: Some head fact change	P219-POSTSTATE-PRECISION	accepted	A1:24 0 A2:24 0 - @2 0 @2 - 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )

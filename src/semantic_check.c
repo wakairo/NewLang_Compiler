@@ -12648,6 +12648,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             opaque = true;
         }
     }
+    /* Any other result, an owner too, has to be one value of the world before
+     * the branch. The frame below then proves that no arm changed what it
+     * owns. */
     NLValueId identity = 0;
     if (counts[0] != 0 && !copying && !product && !reference && !pointer) {
         if (results[0].value == 0 || results[0].value != results[1].value ||
@@ -12660,16 +12663,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             return 0;
         }
         identity = results[0].value;
-        /* Same ID must denote the unchanged original package, not a mutation
-         * or an authority whose conditional effects are unrepresented. One
-         * path has no conditional effect. */
-        if (!(owner && picked) &&
-            (nl_sum_authority(c, types[0]) ||
-             c->types[types[0] - 1].view.kind == NL_TYPE_SUM ||
-             c->types[types[0] - 1].view.field_count != 0)) {
-            if_precision(check, syntax->span);
-            return 0;
-        }
     }
     bool ended = false;
     if (!end_common_originals(check, post, 2, identity, &ended, syntax->span))
