@@ -6721,6 +6721,19 @@ static int report_unsupported(const NLSource *source, const NLSyntaxTree *unit,
     return report_error("V1-BACKEND-UNSUPPORTED", message, path, 4);
 }
 
+/* The contract modes differ only in an assertion. Every one that the unit
+ * writes counts, also one in a function that nothing calls. */
+static bool unit_asserts(const NLSyntaxTree *unit)
+{
+    for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next) {
+        const NLToken callee = {.span = n->view.data.call.callee};
+        if (n->view.kind == NL_SYNTAX_EXPR_CALL &&
+            copy_if_source_is(unit->source, callee, "assert"))
+            return true;
+    }
+    return false;
+}
+
 static int compile_v0_reading(const char *path, bool check_only,
                               const char *export_name, FILE *output,
                               const ExportLibrary *library,
@@ -6896,6 +6909,7 @@ static int compile_v0_reading(const char *path, bool check_only,
          !nl_h_unchecked_machine_only(entry)))
         goto invalid_evidence;
 
+    const bool refuses_assume = assume_contracts && unit_asserts(unit);
     const NLCheckedNodeId root = nl_checked_root(entry);
     const NLCheckedNodeView *root_view = nl_checked_node_view(entry, root);
     const NLCheckedFragment *entry_body = nl_checked_call_body(entry, root);
@@ -6903,7 +6917,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     CopyCallAdmission admission = COPY_CALL_UNSUPPORTED;
     bool guarded_formal = false;
     if (reading->ordinary && !export_name) {
-        if (assume_contracts &&
+        if (refuses_assume &&
             (nl_h_origin_has_sites(entry) || context->domain_count))
             goto unsupported_contracts;
         /* The entry of a process returns unit. */
@@ -6926,7 +6940,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
 
     if (!nl_h_unchecked_machine_only(entry)) {
-        if (assume_contracts && needs_copy_emitter)
+        if (refuses_assume && needs_copy_emitter)
             goto unsupported_contracts;
         /* No ordinary V0 route may consume an author premise.  The node
          * emitter contains the sole private whole-root-qualified consumer and
@@ -6961,7 +6975,7 @@ static int compile_v0_reading(const char *path, bool check_only,
         root_view->type == nl_semantic_unit_type(context) &&
         nl_h_origin_has_sites(entry) && nl_h_origin_validate(entry) &&
         nl_allocated_copy_body(entry_body, entry_body->context)) {
-        if (assume_contracts)
+        if (refuses_assume)
             goto unsupported_contracts;
         if (emit_grants(output, entry, entry_body, path, &result))
             goto cleanup;
@@ -6980,7 +6994,7 @@ static int compile_v0_reading(const char *path, bool check_only,
         has_t = has_t || kind == NL_SYNTAX_AVS_STRUCT;
     }
     if (has_h && has_t) {
-        if (assume_contracts && needs_copy_emitter)
+        if (refuses_assume && needs_copy_emitter)
             goto unsupported_contracts;
         char *mixed_c = NULL;
         size_t mixed_length = 0;
@@ -7006,7 +7020,7 @@ static int compile_v0_reading(const char *path, bool check_only,
         goto cleanup;
     }
     if (!export_name && nl_checked_transport_entry(entry)) {
-        if (assume_contracts && needs_copy_emitter)
+        if (refuses_assume && needs_copy_emitter)
             goto unsupported_contracts;
         char *transport_c = NULL;
         size_t transport_length = 0;
@@ -7055,7 +7069,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     /* A Domain needs no allocation to exist. */
     if (body && (nl_h_origin_has_sites(entry) ? nl_h_origin_copy_sites(entry)
                                               : context->domain_count != 0)) {
-        if (assume_contracts)
+        if (refuses_assume)
             goto unsupported_contracts;
         admission = copy_call_prepare(&copy_calls, entry, evidence, true);
         if (admission == COPY_CALL_RESOURCE) {
