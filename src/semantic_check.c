@@ -10538,6 +10538,8 @@ static bool has_integer_bounds(const NLSemanticContext *c, NLValueId id)
     const NLSemanticValueView *value = &c->values[id - 1];
     bool found =
         value->scalar_bounds.present ||
+        (nl_heap_array_type(c, value->type) && value->length_value &&
+         has_integer_bounds(c, value->length_value)) ||
         (value->sum_payload && has_integer_bounds(c, value->sum_payload));
     for (size_t i = 0; !found && i < NL_SEMANTIC_MAX_VARIANTS; ++i)
         found = nl_sem_payload_bounds(value, i + 1) &&
@@ -10568,6 +10570,17 @@ static bool join_bounds(Check *check, NLValueId joined,
         }
         c->values[joined - 1].scalar_bounds = hull.scalar_bounds;
         return true;
+    }
+    /* The length of a chosen heap array is one that an edge brings. */
+    if (nl_heap_array_type(c, value.type)) {
+        for (size_t edge = 0; edge < count; ++edge) {
+            const CopyIncoming in = incoming[edge];
+            members[edge] = (CopyIncoming){
+                in.world, in.world->values[in.value - 1].length_value};
+            if (!members[edge].value)
+                return true;
+        }
+        return join_bounds(check, value.length_value, members, count, span);
     }
     for (size_t i = 0; i < value.field_count; ++i) {
         for (size_t edge = 0; edge < count; ++edge) {
@@ -10878,8 +10891,9 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
             return 0;
     }
     const NLValueId result = receive_aggregate_members(check, value, span);
-    return result && !value.field_count &&
-                   !join_bounds(check, result, incoming, count, span)
+    const bool whole =
+        !value.field_count || nl_heap_array_type(check->context, value.type);
+    return result && whole && !join_bounds(check, result, incoming, count, span)
                ? 0
                : result;
 }
@@ -10899,6 +10913,51 @@ static NLValueId join_read_candidates(Check *check,
         held[i] = (CopyIncoming){
             c, c->places[ref->references[i].place - 1].current_value};
     return join_copy_packages(check, held, ref->reference_count, span);
+}
+
+/* Heap arrays that took one length from before their edges parted still have
+ * that length, whichever of them is chosen. An ID above `parted` names another
+ * value on each edge. */
+static void keep_common_length(const Check *check, NLValueId joined,
+                               const CopyIncoming *incoming, size_t count,
+                               NLValueId parted)
+{
+    const NLSemanticContext *const c = check->context;
+    NLSemanticValueView *const value = joined ? &c->values[joined - 1] : NULL;
+    CopyIncoming members[COPY_JOIN_EDGES];
+    if (!value || !c->types[value->type - 1].view.owns_heap)
+        return;
+    if (nl_heap_array_type(c, value->type)) {
+        const NLValueId length =
+            incoming[0].world->values[incoming[0].value - 1].length_value;
+        bool common = length && length <= parted;
+        for (size_t i = 1; i < count && common; ++i) {
+            const NLValueId other =
+                incoming[i].world->values[incoming[i].value - 1].length_value;
+            common = other && other <= parted &&
+                     nl_integer_same_origin(check->artifact, c, length, other);
+        }
+        if (common)
+            value->length_value = length;
+        return;
+    }
+    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
+        size_t supplied;
+        const NLValueId payload = value->variant == v
+                                      ? value->sum_payload
+                                      : nl_sem_payload_bounds(value, v);
+        if (payload && incoming_payload(incoming, count, v, members, &supplied))
+            keep_common_length(check, payload, members, supplied, parted);
+    }
+    for (size_t i = 0; i < value->field_count; ++i) {
+        for (size_t edge = 0; edge < count; ++edge)
+            members[edge] =
+                (CopyIncoming){incoming[edge].world,
+                               incoming[edge]
+                                   .world->values[incoming[edge].value - 1]
+                                   .fields[i]};
+        keep_common_length(check, value->fields[i], members, count, parted);
+    }
 }
 
 static NLValueId join_copy_members(Check *check,
@@ -12495,11 +12554,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                 retained_array_skip[observed.scalar_value ? 1 : 0]
             ? post[observed.scalar_value ? 0 : 1]
             : NULL;
+    const EdgesParted parted = {c->value_count, c->last_value_fact};
     if (ordinary &&
         !join_copy_changes(check, post, 2, evidence[0]->branch_value_prefix,
-                           selected_array_edge, updates,
-                           (EdgesParted){c->value_count, c->last_value_fact},
-                           syntax->span))
+                           selected_array_edge, updates, parted, syntax->span))
         return 0;
     if (field_join_root) {
         if (!host(check, nl_if_field_commit(check->artifact, id, c),
@@ -12530,6 +12588,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (output == 0 ||
             (!link && !join_bounds(check, output, incoming, 2, syntax->span)))
             return 0;
+        keep_common_length(check, output, incoming, 2, parted.value);
     }
     if (opaque) {
         if (!host(check, nl_h_unchecked_prepare(check->artifact), syntax->span))
@@ -13018,6 +13077,11 @@ static bool join_if_function_exits(Check *check)
                 exit->values[0].value, root.span);
             if (!joined)
                 return false;
+            const CopyIncoming incoming[] = {
+                {states[0], first_return ? exit->values[0].value : final.value},
+                {edge, exit->values[0].value}};
+            keep_common_length(check, joined, incoming, 2,
+                               check->function_value_prefix);
             end_temporary(check, final.value);
             final.value = joined;
         }
@@ -16628,9 +16692,9 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         edges = 1;
     }
     changed |= target != 0;
+    const EdgesParted parted = {c->value_count, c->last_value_fact};
     if (!join_copy_changes(check, post, edges, shared_values, NULL, updates,
-                           (EdgesParted){c->value_count, c->last_value_fact},
-                           span))
+                           parted, span))
         return false;
     CopyIncoming incoming[COPY_JOIN_EDGES];
     NLValueId joined = 0;
@@ -16650,6 +16714,7 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         if (!joined || (!link && !imported &&
                         !join_bounds(check, joined, incoming, edges, span)))
             return false;
+        keep_common_length(check, joined, incoming, edges, parted.value);
     }
     if (match->input)
         end_temporary(check, match->input);

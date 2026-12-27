@@ -346,6 +346,21 @@ static NLValueId copy_origin(const NLCheckedFragment **owner,
                             type);
 }
 
+bool nl_integer_same_origin(const NLCheckedFragment *f,
+                            const NLSemanticContext *world, NLValueId a,
+                            NLValueId b)
+{
+    if (a == b)
+        return true;
+    const NLTypeId type = world->values[a - 1].type;
+    const NLCheckedFragment *left = f, *right = f;
+    const NLValueId origin = world->values[b - 1].type == type
+                                 ? copy_origin(&left, world, a, type)
+                                 : 0;
+    return origin && origin == copy_origin(&right, world, b, type) &&
+           left == right;
+}
+
 bool nl_integer_arithmetic_range_fits(const NLIntegerType *type, NLIntegerOp op,
                                       NLIntegerRange left, NLIntegerRange right)
 {
