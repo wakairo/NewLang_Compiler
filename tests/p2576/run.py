@@ -45,6 +45,11 @@ def compared(compiler, host, sanitizer, work, seed):
     """Whether the program of this seed is accepted, once it agrees with the evaluator."""
     program = RANDOM["Program"](seed)
     path = work / "work.nl"
+    # A call with known numbers leaves some arms no path.
+    k, m, c = RANDOM["INPUTS"][seed % len(RANDOM["INPUTS"])]
+    path.write_text(program.text() + f"fn call() -> unit {{ let got = work(usize({k}), usize({m}), "
+                                     f"{'true' if c else 'false'}); unit }}\n")
+    assert b"error(internal)" not in SUPPORT["run"](compiler, "--check", path).stderr, seed
     path.write_text(program.text())
     try:
         values = program.values()

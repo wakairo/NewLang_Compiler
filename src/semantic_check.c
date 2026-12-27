@@ -6287,8 +6287,18 @@ static NLCheckedNodeId raw_bytes(Check *check, const NLSyntaxView *s,
             !raw_bounds(check, args[3], args[4], source) ||
             !raw_selection(check, args[1], claim.length, &to) ||
             !raw_selection(check, args[3], source.length, &from) ||
-            !raw_selection(check, args[4], longest, &length) ||
-            !host(check, nl_raw_copy_at(c, claim, to, source, from, length),
+            !raw_selection(check, args[4], longest, &length))
+            return 0;
+        /* The proof puts the end of each range inside its claim. A path that
+         * nothing takes can still give an offset and a count that do not fit
+         * together. Then too every value stands for them. */
+        if (to.lower + length.lower > claim.length ||
+            from.lower + length.lower > source.length) {
+            to = (NLRawSelection){0, claim.length, to.origin};
+            from = (NLRawSelection){0, source.length, from.origin};
+            length = (NLRawSelection){0, longest, length.origin};
+        }
+        if (!host(check, nl_raw_copy_at(c, claim, to, source, from, length),
                   s->span))
             return 0;
     } else if (read || write) {
