@@ -2671,13 +2671,19 @@ static bool copy_call_array_loan(const CopyCallFrame *frame,
     if (nl_heap_array_type(c, root.type)) {
         if (copy_call_lexical_loan(frame, actual, true))
             return true;
-        /* The loan of a product also lends the heap array inside it. */
+        /* The loan of a product also lends the heap arrays inside it. */
+        if (root.incarnation != actual->incarnation)
+            return false;
         NLReferenceFacts whole = *actual;
-        whole.place = root.parent_aggregate;
-        whole.incarnation = root.parent_incarnation;
-        return root.parent_aggregate &&
-               root.incarnation == actual->incarnation &&
-               copy_call_root_loan(frame, &whole);
+        while (root.parent_aggregate) {
+            whole.place = root.parent_aggregate;
+            whole.incarnation = root.parent_incarnation;
+            if (copy_call_root_loan(frame, &whole))
+                return true;
+            if (!nl_semantic_place_view(c, whole.place, &root))
+                return false;
+        }
+        return false;
     }
     if (!root.independent_root || !nl_fixed_array_type(c, root.type))
         return false;
