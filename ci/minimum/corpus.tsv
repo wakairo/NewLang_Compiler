@@ -590,7 +590,7 @@ tests/p1092/sources/07_unsupported_constant_break.nl	0	-
 tests/p1092/sources/08_unsupported_two_changes.nl	0	-
 tests/p1092/sources/09_reachable_continue.nl	0	-
 tests/p1092/sources/10_two_break_edges.nl	0	-
-tests/p1092/sources/11_nested_control.nl	4	V1-BACKEND-UNSUPPORTED
+tests/p1092/sources/11_nested_control.nl	0	-
 tests/p1092/sources/12_loan_escape.nl	3	P8-EXIT-DEPENDENCY
 tests/p1092/sources/13_wrong_scope.nl	3	P14-CONTROL-CONTEXT
 tests/p1092/sources/14_wrong_type.nl	3	P3-TYPE-MISMATCH
