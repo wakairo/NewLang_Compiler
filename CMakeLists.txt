@@ -119,11 +119,13 @@ add_custom_command(OUTPUT "${NEWLANG_IDENTITY_HEADER}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/source_identity.cmake"
     DEPENDS ${NEWLANG_IDENTITY_SOURCES} cmake/source_identity.cmake
     VERBATIM)
+add_library(newlang_diagnose STATIC src/diagnose.c src/diagnose_syntax.c src/diagnose_proof.c)
+target_link_libraries(newlang_diagnose PUBLIC newlang_semantic newlang_parser)
 add_executable(newlangc src/main.c "${NEWLANG_IDENTITY_HEADER}")
 target_include_directories(newlangc PRIVATE
     "${CMAKE_CURRENT_BINARY_DIR}/identity")
 target_compile_definitions(newlangc PRIVATE NEWLANG_HAVE_SOURCE_IDENTITY)
-target_link_libraries(newlangc PRIVATE newlang_checked_c_node newlang_semantic newlang_diagnostic)
+target_link_libraries(newlangc PRIVATE newlang_diagnose newlang_checked_c_node newlang_semantic newlang_diagnostic)
 
 include(CTest)
 if(BUILD_TESTING)
@@ -489,7 +491,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     target_compile_definitions(newlang_parser_p534 PRIVATE NEWLANG_EXPERIMENTAL_OPTION_ARRAY4_SOURCE=1)
     target_link_libraries(newlang_parser_p534 PUBLIC newlang_syntax newlang_lexer newlang_diagnostic)
     add_executable(newlangc_p534 src/main.c)
-    target_link_libraries(newlangc_p534 PRIVATE newlang_parser_p534 newlang_checked_c_node newlang_semantic newlang_diagnostic)
+    target_link_libraries(newlangc_p534 PRIVATE newlang_diagnose newlang_parser_p534 newlang_checked_c_node newlang_semantic newlang_diagnostic)
     add_executable(p572_public_probe tests/p572/public_probe.c)
     target_link_libraries(p572_public_probe PRIVATE newlang_semantic)
     add_test(NAME p572_three_node_owned.unit COMMAND p572_public_probe "${CMAKE_CURRENT_SOURCE_DIR}/tests/p572/three_originals.nl")

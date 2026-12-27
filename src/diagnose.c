@@ -1,0 +1,575 @@
+#include "diagnose.h"
+#include "newlang/parser.h"
+#include "syntax_internal.h"
+
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    MAX_CHECKS = 256, /* of copies, for one unit */
+    MAX_FINDINGS = 128,
+    MAX_SHOWN_CODE = 64
+};
+
+/* ---- repairs ---- */
+
+static char *formatted(const char *format, va_list arguments)
+{
+    va_list again;
+    va_copy(again, arguments);
+    const int length = vsnprintf(NULL, 0, format, again);
+    va_end(again);
+    char *const text = length < 0 ? NULL : malloc((size_t)length + 1);
+    if (text)
+        (void)vsnprintf(text, (size_t)length + 1, format, arguments);
+    return text;
+}
+
+static void add_edit(NLRepair *repair, NLEdit *edits, size_t *count,
+                     NLSourceSpan at, char *text)
+{
+    if (!text || *count == NL_REPAIR_EDITS) {
+        repair->failed = true;
+        free(text);
+        return;
+    }
+    edits[(*count)++] = (NLEdit){at, text};
+}
+
+void nl_repair_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    add_edit(repair, repair->edits, &repair->edit_count, at,
+             formatted(format, arguments));
+    va_end(arguments);
+}
+
+NLFix *nl_repair_fix(NLRepair *repair, NLFixKind kind, NLFixTrust trust,
+                     const char *format, ...)
+{
+    if (repair->fix_count == NL_REPAIR_FIXES) {
+        repair->failed = true;
+        return NULL;
+    }
+    va_list arguments;
+    va_start(arguments, format);
+    NLFix *const fix = &repair->fixes[repair->fix_count++];
+    *fix = (NLFix){
+        .kind = kind, .trust = trust, .words = formatted(format, arguments)};
+    va_end(arguments);
+    repair->failed |= !fix->words;
+    return fix;
+}
+
+void nl_fix_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
+{
+    if (!repair->fix_count)
+        return;
+    NLFix *const fix = &repair->fixes[repair->fix_count - 1];
+    va_list arguments;
+    va_start(arguments, format);
+    add_edit(repair, fix->edits, &fix->edit_count, at,
+             formatted(format, arguments));
+    va_end(arguments);
+}
+
+void nl_repair_clear(NLRepair *repair)
+{
+    for (size_t i = 0; i < repair->edit_count; ++i)
+        free(repair->edits[i].text);
+    for (size_t i = 0; i < repair->fix_count; ++i) {
+        for (size_t k = 0; k < repair->fixes[i].edit_count; ++k)
+            free(repair->fixes[i].edits[k].text);
+        free(repair->fixes[i].words);
+    }
+    *repair = (NLRepair){0};
+}
+
+/* ---- copies ---- */
+
+/* `origin` has the place of each byte in the source, or INSERTED. */
+#define INSERTED SIZE_MAX
+
+typedef struct {
+    char *text;
+    size_t *origin;
+    size_t length;
+} Copy;
+
+static void copy_free(Copy *copy)
+{
+    free(copy->text);
+    free(copy->origin);
+    *copy = (Copy){0};
+}
+
+static bool copy_make(Copy *copy, size_t length)
+{
+    copy->length = length;
+    copy->text = malloc(length + 1);
+    copy->origin = malloc((length + 1) * sizeof(*copy->origin));
+    if (copy->text && copy->origin)
+        return true;
+    copy_free(copy);
+    return false;
+}
+
+static int edit_order(const void *a, const void *b)
+{
+    const NLEdit *const x = a, *const y = b;
+    return x->at.start_byte < y->at.start_byte   ? -1
+           : x->at.start_byte > y->at.start_byte ? 1
+           : x->at.end_byte < y->at.end_byte ? -1
+                                             : x->at.end_byte > y->at.end_byte;
+}
+
+/* False when the edits do not fit the copy, or without memory. */
+static bool copy_edited(const Copy *from, const NLEdit *edits, size_t count,
+                        Copy *out)
+{
+    NLEdit sorted[NL_REPAIR_EDITS];
+    if (!count || count > NL_REPAIR_EDITS)
+        return false;
+    memcpy(sorted, edits, count * sizeof(*edits));
+    qsort(sorted, count, sizeof(*sorted), edit_order);
+    size_t length = from->length, done = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLSourceSpan at = sorted[i].at;
+        if (at.start_byte < done || at.end_byte < at.start_byte ||
+            at.end_byte > from->length)
+            return false;
+        length += strlen(sorted[i].text);
+        length -= at.end_byte - at.start_byte;
+        done = at.end_byte;
+    }
+    if (!copy_make(out, length))
+        return false;
+    size_t read = 0, write = 0;
+    for (size_t i = 0; i <= count; ++i) {
+        const size_t stop = i < count ? sorted[i].at.start_byte : from->length;
+        memcpy(out->text + write, from->text + read, stop - read);
+        memcpy(out->origin + write, from->origin + read,
+               (stop - read) * sizeof(*out->origin));
+        write += stop - read;
+        if (i == count)
+            break;
+        for (const char *c = sorted[i].text; *c; ++c) {
+            out->text[write] = *c;
+            out->origin[write++] = INSERTED;
+        }
+        read = sorted[i].at.end_byte;
+    }
+    out->text[write] = '\0';
+    out->origin[write] = from->origin[from->length];
+    return true;
+}
+
+/* The same place in the source. False when an edit wrote a part of it. */
+static bool original_span(const Copy *copy, NLSourceSpan at, NLSourceSpan *out)
+{
+    if (at.start_byte > at.end_byte || at.end_byte > copy->length)
+        return false;
+    const size_t last =
+        at.end_byte > at.start_byte ? at.end_byte - 1 : at.start_byte;
+    const size_t start = copy->origin[at.start_byte], end = copy->origin[last];
+    if (start == INSERTED || end == INSERTED || end < start)
+        return false;
+    *out = (NLSourceSpan){start, end + (at.end_byte > at.start_byte)};
+    return true;
+}
+
+/* ---- the loop ---- */
+
+typedef struct {
+    NLSourceSpan at; /* in the source */
+    const char *code;
+    size_t function; /* the start of its name in the source, or INSERTED */
+} Finding;
+
+typedef struct {
+    size_t function;
+    size_t shown;
+    bool changed; /* an edit is in it */
+    bool guess;   /* one of them may have changed what it means */
+    bool left;    /* its body was replaced */
+} Function;
+
+typedef struct {
+    FILE *stream;
+    const NLSource *source;
+    size_t each, checks;
+    NLRechecker *recheck;
+    void *context;
+    Copy copy;
+    Finding findings[MAX_FINDINGS];
+    size_t finding_count;
+    Function functions[MAX_FINDINGS];
+    size_t function_count;
+} More;
+
+static NLSyntaxTree *parse_copy(const NLRefusal *refusal, NLSource **source)
+{
+    NLParser *parser = NULL;
+    NLSyntaxTree *tree = NULL;
+    NLParseDiagnostic ignored = {0};
+    if (nl_source_create(refusal->text, refusal->length, "copy", source) !=
+        NL_SOURCE_OK)
+        return NULL;
+    if (nl_parser_create(*source, &parser) == NL_PARSE_OK &&
+        nl_parser_parse_function_unit(parser, &tree, &ignored) != NL_PARSE_OK)
+        tree = NULL;
+    nl_parser_destroy(parser);
+    return tree;
+}
+
+typedef struct {
+    bool found;
+    NLSourceSpan name, body;      /* in the copy; the body with its braces */
+    char *result;                 /* owned; the text of the result type */
+    char *arguments, *parameters; /* owned */
+    bool writes;
+} Definition;
+
+static char *text_of(const NLRefusal *r, NLSourceSpan at)
+{
+    const size_t length = at.end_byte - at.start_byte;
+    char *const text = malloc(length + 1);
+    if (text) {
+        memcpy(text, r->text + at.start_byte, length);
+        text[length] = '\0';
+    }
+    return text;
+}
+
+static char *joined(char *left, const char *between, const char *right)
+{
+    const size_t length =
+        left && right ? strlen(left) + strlen(between) + strlen(right) + 1 : 0;
+    char *const text = length ? malloc(length) : NULL;
+    if (text)
+        (void)snprintf(text, length, "%s%s%s", left, between, right);
+    free(left);
+    return text;
+}
+
+static void definition_free(Definition *d)
+{
+    free(d->result);
+    free(d->arguments);
+    free(d->parameters);
+    *d = (Definition){0};
+}
+
+/* Without a tree, the names of the functions are found by their words. */
+static NLSourceSpan word_definition(const NLRefusal *r)
+{
+    NLSourceSpan name = {0};
+    for (size_t i = 0; i + 3 < r->length && i <= r->diagnostic.span.start_byte;
+         ++i) {
+        const char *const at = r->text + i;
+        if (memcmp(at, "fn ", 3) || (i && at[-1] != ' ' && at[-1] != '\n'))
+            continue;
+        size_t end = i + 3;
+        while (end < r->length && strchr("( <\n", r->text[end]) == NULL)
+            ++end;
+        name = (NLSourceSpan){i + 3, end};
+    }
+    return name;
+}
+
+static Definition definition_around(const NLRefusal *r)
+{
+    Definition d = {0};
+    NLSource *source = NULL;
+    NLSyntaxTree *const tree = r->parsed ? parse_copy(r, &source) : NULL;
+    if (!tree) {
+        d.name = word_definition(r);
+        d.found = d.name.end_byte > d.name.start_byte;
+        nl_source_destroy(source);
+        return d;
+    }
+    const size_t at = r->diagnostic.span.start_byte;
+    for (const NLSyntaxNode *n = tree->nodes; n; n = n->owned_next) {
+        if (n->view.kind != NL_SYNTAX_FUNCTION || !n->view.data.function.body)
+            continue;
+        const NLSourceSpan body = n->view.data.function.body->view.span;
+        if (at < n->view.span.start_byte || at >= body.end_byte)
+            continue;
+        d.found = true;
+        d.name = n->view.data.function.name;
+        d.body = body;
+        d.result = text_of(r, n->view.data.function.result->view.span);
+        d.arguments = calloc(1, 1);
+        d.parameters = calloc(1, 1);
+        for (const NLSyntaxNode *p = n->view.data.function.parameters;
+             p && d.arguments && d.parameters; p = p->argument_next) {
+            char *const name = text_of(r, p->view.data.parameter.name);
+            char *const type =
+                text_of(r, p->view.data.parameter.type->view.span);
+            const char *const comma = *d.arguments ? ", " : "";
+            d.writes |= type && strstr(type, "write");
+            d.arguments = joined(d.arguments, comma, name);
+            d.parameters = joined(d.parameters, comma, name);
+            d.parameters = joined(d.parameters, ": ", type);
+            free(name);
+            free(type);
+        }
+        break;
+    }
+    nl_syntax_tree_destroy(tree);
+    nl_source_destroy(source);
+    return d;
+}
+
+static Function *function_at(More *more, size_t start)
+{
+    for (size_t i = 0; i < more->function_count; ++i)
+        if (more->functions[i].function == start)
+            return &more->functions[i];
+    if (more->function_count == MAX_FINDINGS)
+        return NULL;
+    more->functions[more->function_count] = (Function){.function = start};
+    return &more->functions[more->function_count++];
+}
+
+static bool same_place(const Finding *a, const Finding *b)
+{
+    return a->at.start_byte == b->at.start_byte &&
+           a->at.end_byte == b->at.end_byte && !strcmp(a->code, b->code);
+}
+
+static bool listed(const More *more, const Finding *finding)
+{
+    for (size_t i = 0; i < more->finding_count; ++i)
+        if (same_place(&more->findings[i], finding))
+            return true;
+    return false;
+}
+
+static bool proof_code(const NLRefusal *r)
+{
+    return !strcmp(r->diagnostic.diagnostic.category, "precision");
+}
+
+/* Only words and texts to write. The first line of the diagnostic stays that
+ * of a check that stops there. */
+static bool show_fixes(const More *more, const NLRepair *r)
+{
+    static const char *const trust[] = {"fix: ", "likely fix: ", ""};
+    for (size_t i = 0; i < r->fix_count; ++i) {
+        const NLFix *const fix = &r->fixes[i];
+        if (fprintf(more->stream, "note: %s%s\n", trust[fix->trust],
+                    fix->words) < 0)
+            return false;
+    }
+    return true;
+}
+
+static bool show(const More *more, const NLRefusal *refusal,
+                 const Finding *finding, bool assumed)
+{
+    NLCheckDiagnostic diagnostic = refusal->diagnostic;
+    NLDiagnosticPath path = {0};
+    diagnostic.span = finding->at;
+    for (size_t i = 0; i < refusal->path.count; ++i)
+        if (original_span(&more->copy, refusal->path.spans[i],
+                          &path.spans[path.count]))
+            ++path.count;
+    if (path.count != refusal->path.count)
+        path.count = 0;
+    return nl_check_diagnostic_render_with_path(more->stream, more->source,
+                                                &diagnostic, &path) &&
+           (!assumed ||
+            fputs("note: found after assuming the earlier conditions of this "
+                  "function\n",
+                  more->stream) >= 0);
+}
+
+typedef enum {
+    STEP_ACCEPTED, /* the copy passes: every finding is shown */
+    STEP_NEXT,     /* another place is refused */
+    STEP_SAME,     /* the candidate did not help */
+    STEP_STOP
+} Step;
+
+/* Checks the copy with these edits, and takes it when it goes further. */
+static Step try_edits(More *more, const NLRefusal *before,
+                      const Finding *finding, const NLEdit *edits, size_t count,
+                      NLRefusal *after, Finding *next)
+{
+    Copy copy = {0};
+    if (more->checks == MAX_CHECKS)
+        return STEP_STOP;
+    if (!copy_edited(&more->copy, edits, count, &copy))
+        return STEP_SAME;
+    NLSource *source = NULL;
+    if (nl_source_create(copy.text, copy.length, nl_source_name(more->source),
+                         &source) != NL_SOURCE_OK) {
+        copy_free(&copy);
+        return STEP_STOP;
+    }
+    ++more->checks;
+    *after = (NLRefusal){0};
+    const NLRecheck result = more->recheck(more->context, source, after);
+    nl_source_destroy(source);
+    Step step = result == NL_RECHECK_ACCEPTED ? STEP_ACCEPTED : STEP_SAME;
+    if (result == NL_RECHECK_REFUSED && (after->parsed || !before->parsed) &&
+        original_span(&copy, after->diagnostic.span, &next->at)) {
+        next->code = after->diagnostic.diagnostic.code;
+        if (!same_place(next, finding) && !listed(more, next))
+            step = STEP_NEXT;
+    }
+    if (step == STEP_SAME) {
+        copy_free(&copy);
+        return step;
+    }
+    copy_free(&more->copy);
+    more->copy = copy;
+    after->text = more->copy.text;
+    after->length = more->copy.length;
+    return step;
+}
+
+/* The rest of the function is left out. A function of C that takes the same
+ * arguments says nothing about its result, so what follows a call is still
+ * checked. Types that C does not have need a body that never ends. */
+static Step leave_function(More *more, const NLRefusal *before,
+                           const Finding *finding, const Definition *d,
+                           NLRefusal *after, Finding *next)
+{
+    const NLSourceSpan end = {before->length, before->length};
+    Step step = STEP_SAME;
+    if (!before->parsed || !d->found || !d->result || !d->arguments ||
+        !d->parameters)
+        return STEP_SAME;
+    for (int form = 0; form < 3 && step == STEP_SAME; ++form) {
+        NLRepair repair = {0};
+        const bool plain = form == 1;
+        if (plain && (d->writes || !*d->arguments))
+            continue;
+        if (form == 2) {
+            nl_repair_edit(&repair, d->body, "%s",
+                           "{ loop (left = usize(0)) { continue(left); } }");
+        } else {
+            nl_repair_edit(&repair, d->body, "{ left_out_%zu(%s) }",
+                           more->checks, plain ? "" : d->arguments);
+            nl_repair_edit(&repair, end,
+                           "\nunchecked extern(c) fn left_out_%zu(%s) -> %s;\n",
+                           more->checks, plain ? "" : d->parameters, d->result);
+        }
+        if (repair.failed)
+            step = STEP_STOP;
+        else
+            step = try_edits(more, before, finding, repair.edits,
+                             repair.edit_count, after, next);
+        nl_repair_clear(&repair);
+    }
+    return step;
+}
+
+static NLRepairer *const repairers[] = {nl_diagnose_syntax, nl_diagnose_proof};
+
+void nl_diagnose_more(FILE *stream, const NLSource *source,
+                      const NLRefusal *first, size_t each, NLRechecker *recheck,
+                      void *context)
+{
+    More *const more = calloc(1, sizeof(*more));
+    NLSourceView all;
+    const size_t length = nl_source_length(source);
+    if (!more || !nl_source_view(source, (NLSourceSpan){0, length}, &all) ||
+        !copy_make(&more->copy, length))
+        goto done;
+    more->stream = stream;
+    more->source = source;
+    more->each = each;
+    more->recheck = recheck;
+    more->context = context;
+    if (length)
+        memcpy(more->copy.text, all.bytes, length);
+    more->copy.text[length] = '\0';
+    for (size_t i = 0; i <= length; ++i)
+        more->copy.origin[i] = i;
+
+    NLRefusal now = *first;
+    now.text = more->copy.text;
+    now.length = length;
+    Finding finding = {first->diagnostic.span,
+                       first->diagnostic.diagnostic.code, INSERTED};
+    bool hidden = false;
+    for (bool shown = true;; shown = false) {
+        Definition d = definition_around(&now);
+        NLSourceSpan name;
+        if (d.found && original_span(&more->copy, d.name, &name))
+            finding.function = name.start_byte;
+        Function *const function = function_at(more, finding.function);
+        if (!function || more->finding_count == MAX_FINDINGS) {
+            definition_free(&d);
+            break;
+        }
+        more->findings[more->finding_count++] = finding;
+        hidden = function->guess && proof_code(&now);
+        if (!shown && !hidden &&
+            !show(more, &now, &finding, function->changed)) {
+            definition_free(&d);
+            break;
+        }
+        function->shown += !hidden;
+
+        NLRefusal after = {0};
+        Finding next = {.function = INSERTED};
+        Step step = STEP_SAME;
+        bool told = hidden;
+        const bool full = more->each && function->shown >= more->each;
+        for (size_t k = 0;
+             k < sizeof(repairers) / sizeof(*repairers) && step == STEP_SAME;
+             ++k)
+            for (unsigned attempt = 0; step == STEP_SAME; ++attempt) {
+                NLRepair repair = {0};
+                if (!repairers[k](&now, attempt, &repair) || repair.failed) {
+                    step = repair.failed ? STEP_STOP : step;
+                    nl_repair_clear(&repair);
+                    break;
+                }
+                if (!told && repair.fix_count) {
+                    told = true;
+                    if (!show_fixes(more, &repair))
+                        step = STEP_STOP;
+                }
+                const bool guess = repair.guess;
+                if (step == STEP_SAME && !full && !function->left)
+                    step = try_edits(more, &now, &finding, repair.edits,
+                                     repair.edit_count, &after, &next);
+                nl_repair_clear(&repair);
+                if (step == STEP_ACCEPTED || step == STEP_NEXT) {
+                    function->changed = true;
+                    function->guess |= guess;
+                }
+                if (full)
+                    break;
+            }
+        if (step == STEP_SAME && !function->left) {
+            step = leave_function(more, &now, &finding, &d, &after, &next);
+            if (step == STEP_ACCEPTED || step == STEP_NEXT) {
+                function->left = true;
+                if (d.name.end_byte > d.name.start_byte &&
+                    fprintf(stream,
+                            "note: the rest of %.*s is not checked further\n",
+                            (int)(name.end_byte - name.start_byte),
+                            (const char *)all.bytes + name.start_byte) < 0)
+                    step = STEP_STOP;
+            }
+        }
+        definition_free(&d);
+        if (step != STEP_NEXT)
+            break;
+        now = after;
+        finding = next;
+    }
+done:
+    if (more)
+        copy_free(&more->copy);
+    free(more);
+}
