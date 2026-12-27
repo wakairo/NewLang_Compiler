@@ -2348,7 +2348,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     !copy_call_excludes(f, id, body, left, a, integer,
                                         nl_integer_sign(integer)) &&
                     !copy_call_excludes(f, id, body, operands.right, b, integer,
-                                        nl_integer_mask(integer)))
+                                        nl_integer_mask(integer)) &&
+                    !nl_integer_replay_quotient(f, id, body, integer, left,
+                                                operands.right))
                     return false;
             }
         }

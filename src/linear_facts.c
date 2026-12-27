@@ -80,19 +80,24 @@ static NLWide factor_of(const NLLinearForm *form, size_t atom)
     return 0;
 }
 
+static NLWide common_factor(NLWide a, NLWide b)
+{
+    a = a < 0 ? -a : a;
+    b = b < 0 ? -b : b;
+    while (b) {
+        const NLWide rest = a % b;
+        a = b;
+        b = rest;
+    }
+    return a;
+}
+
 /* The terms are integers, so a common factor also rounds the constant. */
 static void reduce(NLLinearForm *form)
 {
     NLWide common = 0;
-    for (size_t i = 0; i < form->count; ++i) {
-        NLWide value = form->terms[i].factor;
-        value = value < 0 ? -value : value;
-        while (value) {
-            const NLWide rest = common % value;
-            common = value;
-            value = rest;
-        }
-    }
+    for (size_t i = 0; i < form->count; ++i)
+        common = common_factor(form->terms[i].factor, common);
     if (common < 2)
         return;
     for (size_t i = 0; i < form->count; ++i)
@@ -283,7 +288,29 @@ static bool used_facts_agree(Search *search)
     return agree;
 }
 
-/* With fact <= 0, the goal is at most zero if the remaining sum is. */
+/* With fact <= 0, the goal is at most zero if the remaining sum is. The goal is
+ * an integer. So a multiple of it that is less than the multiplier will do. */
+bool nl_linear_without(const NLLinearForm *goal, const NLLinearForm *fact,
+                       size_t atom, NLLinearForm *rest, bool *cut)
+{
+    const NLWide needed = factor_of(goal, atom);
+    const NLWide given = factor_of(fact, atom);
+    if (!needed || !given || (given > 0) != (needed > 0))
+        return false;
+    const NLWide common = common_factor(needed, given);
+    const NLWide times = (given < 0 ? -given : given) / common;
+    const NLLinearForm slack = {.constant = 1 - times};
+    *rest = (NLLinearForm){0};
+    if (!nl_linear_add(rest, goal, times) ||
+        !nl_linear_add(rest, fact, (needed < 0 ? needed : -needed) / common) ||
+        !nl_linear_add(rest, &slack, 1)) {
+        *cut = true;
+        return false;
+    }
+    reduce(rest);
+    return true;
+}
+
 static bool combine(Search *search, const NLLinearForm *goal,
                     const NLLinearForm *fact, size_t atom, size_t depth)
 {
@@ -292,17 +319,9 @@ static bool combine(Search *search, const NLLinearForm *goal,
         return false;
     }
     ++search->combinations;
-    const NLWide needed = factor_of(goal, atom);
-    const NLWide given = factor_of(fact, atom);
-    if (!given || (given > 0) != (needed > 0))
+    NLLinearForm rest;
+    if (!nl_linear_without(goal, fact, atom, &rest, &search->cut))
         return false;
-    NLLinearForm rest = {0};
-    if (!nl_linear_add(&rest, goal, given < 0 ? -given : given) ||
-        !nl_linear_add(&rest, fact, needed < 0 ? needed : -needed)) {
-        search->cut = true;
-        return false;
-    }
-    reduce(&rest);
     if (search->used)
         search->used[search->used_count++].form = *fact;
     const bool found = at_most_zero(search, &rest, depth - 1);
@@ -442,18 +461,6 @@ static void set_row(Tableau *t, size_t row, const NLLinearForm *form,
     for (size_t i = 0; i < form->count; ++i)
         cells[2 + column_of(t, form->terms[i].atom)] =
             sign * form->terms[i].factor;
-}
-
-static NLWide common_factor(NLWide a, NLWide b)
-{
-    a = a < 0 ? -a : a;
-    b = b < 0 ? -b : b;
-    while (b) {
-        const NLWide rest = a % b;
-        a = b;
-        b = rest;
-    }
-    return a;
 }
 
 static void divide_row(NLWide *cells, size_t count)

@@ -196,6 +196,7 @@ typedef struct Check {
     const NLSemanticContext *guard_entry; /* synchronous actual IF prefix */
     IntegerGuardPath
         *integer_guard_path; /* borrowed through the current lexical walk */
+    IntegerGuardPath *caller_guard_path; /* at the call of this body */
     const NLSyntaxView *integer_guard_item;
     NLIntegerGuard *normal_integer_guard; /* current block item's output */
     OwnerChoice *owner_choice;
@@ -5392,6 +5393,17 @@ static const NLIntegerGuard *excluding_guard(const Check *check,
     return NULL;
 }
 
+static bool quotient_fits(Check *check, const NLIntegerType *type,
+                          NLCheckedNodeId dividend, NLCheckedNodeId divisor)
+{
+    for (const IntegerGuardPath *p = check->integer_guard_path; p; p = p->outer)
+        if (nl_integer_guard_quotient(
+                &p->guard, check->artifact, check->context, type,
+                view(check, dividend), view(check, divisor)))
+            return true;
+    return false;
+}
+
 static bool integer_excluded(Check *check, NLCheckedNodeId operand,
                              NLSemanticValueView value,
                              const NLIntegerType *type, uint64_t excluded)
@@ -5492,7 +5504,8 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
             integer_excluded(check, right, b, type, 0)) &&
            (!nl_integer_needs_quotient_guard(type, op, a, b) ||
             integer_excluded(check, left, a, type, nl_integer_sign(type)) ||
-            integer_excluded(check, right, b, type, nl_integer_mask(type)));
+            integer_excluded(check, right, b, type, nl_integer_mask(type)) ||
+            quotient_fits(check, type, left, right));
 }
 
 static NLCheckedNodeId usize_division_failure(Check *check, NLSourceSpan span,
@@ -9044,8 +9057,9 @@ NLCheckStatus nl_sem_check_function_block(NLSemanticContext *context,
         (void)host(&check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
         goto failure;
     }
-    *check.artifact =
-        (NLCheckedFragment){.source = check.source, .context = context};
+    *check.artifact = (NLCheckedFragment){.source = check.source,
+                                          .context = context,
+                                          .unfinished = check.context};
     check.origin_root = check.artifact;
     if (!host(&check, nl_h_custody_attach(NULL, check.artifact), syntax->span))
         goto failure;
@@ -9054,6 +9068,7 @@ NLCheckStatus nl_sem_check_function_block(NLSemanticContext *context,
         !host(&check, nl_raw_validate(check.context), syntax->span))
         goto failure;
     nl_sem_commit(context, check.context);
+    check.artifact->unfinished = NULL;
     nl_h_origin_close(check.artifact);
     *out = check.artifact;
     return NL_CHECK_OK;
@@ -10353,6 +10368,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                       caller->definition ? caller->symbolic_owner_places : 0,
                   .closure_probe = caller->closure_probe,
                   .iterating = caller->iterating,
+                  .caller_guard_path = caller->integer_guard_path,
                   .loop_routes = caller->loop_routes,
                   .context = c,
                   .source = function->body->source,
@@ -15885,14 +15901,16 @@ static bool continue_changes(const Check *check, const NLCheckedFragment *body,
 /* The conditions of this moment are those of the loop's entry. */
 static bool enter_loop(const Check *check, NLCheckedFragment *body)
 {
+    const IntegerGuardPath *const paths[] = {check->integer_guard_path,
+                                             check->caller_guard_path};
     size_t count = 0;
-    const IntegerGuardPath *const path = check->integer_guard_path;
-    for (const IntegerGuardPath *p = path; p; p = p->outer)
-        ++count;
+    for (size_t i = 0; i < 2; ++i)
+        for (const IntegerGuardPath *p = paths[i]; p; p = p->outer)
+            ++count;
     body->loop_relations = nl_loop_relations_create(body, count);
-    for (const IntegerGuardPath *p = path; body->loop_relations && p;
-         p = p->outer)
-        nl_loop_relations_enter(body->loop_relations, &p->guard);
+    for (size_t i = 0; body->loop_relations && i < 2; ++i)
+        for (const IntegerGuardPath *p = paths[i]; p; p = p->outer)
+            nl_loop_relations_enter(body->loop_relations, &p->guard, i == 1);
     return body->loop_relations != NULL;
 }
 
@@ -20805,8 +20823,9 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
         (void)host(&check, NL_CHECK_OUT_OF_MEMORY, root->span);
         goto failure;
     }
-    *check.artifact =
-        (NLCheckedFragment){.source = check.source, .context = context};
+    *check.artifact = (NLCheckedFragment){.source = check.source,
+                                          .context = context,
+                                          .unfinished = check.context};
     check.origin_root = check.artifact;
     if (!host(&check, nl_h_custody_attach(NULL, check.artifact), root->span))
         goto failure;
@@ -20859,6 +20878,7 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
               root->span))
         goto failure;
     nl_sem_commit(context, check.context);
+    check.artifact->unfinished = NULL;
     nl_h_origin_close(check.artifact);
     *out = check.artifact;
     return NL_CHECK_OK;
@@ -21258,8 +21278,9 @@ NLCheckStatus nl_semantic_check_raw_operation(NLSemanticContext *context,
         (void)host(&check, NL_CHECK_OUT_OF_MEMORY, operation->span);
         goto failure;
     }
-    *check.artifact =
-        (NLCheckedFragment){.source = check.source, .context = context};
+    *check.artifact = (NLCheckedFragment){.source = check.source,
+                                          .context = context,
+                                          .unfinished = check.context};
     check.origin_root = check.artifact;
     if (!host(&check, nl_h_custody_attach(NULL, check.artifact),
               operation->span))
@@ -21340,6 +21361,7 @@ NLCheckStatus nl_semantic_check_raw_operation(NLSemanticContext *context,
         goto failure;
     }
     nl_sem_commit(context, c);
+    check.artifact->unfinished = NULL;
     nl_h_origin_close(check.artifact);
     *out = check.artifact;
     return NL_CHECK_OK;

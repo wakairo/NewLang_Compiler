@@ -1,0 +1,47 @@
+"""Relations of numbers that loops and functions keep (#2590).
+
+run.py NEWLANGC HOST SANITIZER
+
+Each program in safe/ needs no condition or assertion that is there for the
+compiler alone. It is accepted, and its generated C gives the asserted values.
+wrong.json changes one place of it, so that an input exists for which a step is
+out of range. The compiler refuses each of those.
+"""
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+import runpy
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
+
+
+def main():
+    compiler, host, sanitizer = sys.argv[1:]
+    wrong = json.loads((HERE / "wrong.json").read_text())
+    programs = sorted((HERE / "safe").glob("*.nl"))
+    assert {p.stem for p in programs} == set(wrong)
+
+    def check(path):
+        with TemporaryDirectory(prefix="p2590-") as temporary:
+            directory = Path(temporary)
+            SUPPORT["native"](compiler, host, sanitizer, path, directory)
+            source = path.read_text()
+            for old, new in wrong[path.stem]:
+                assert source.count(old) == 1, (path.stem, old)
+                changed = directory / "changed.nl"
+                changed.write_text(source.replace(old, new))
+                result = SUPPORT["run"](compiler, "--check", changed)
+                assert result.returncode == 3, (path.stem, old, new, result)
+                assert b"error(" in result.stderr, result
+                assert b"error(syntax)" not in result.stderr, result
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(check, programs))
+    print(len(programs), "programs,", sum(map(len, wrong.values())), "changes")
+
+
+if __name__ == "__main__":
+    main()

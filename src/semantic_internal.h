@@ -362,6 +362,8 @@ struct NLCheckedFragment {
     NLCheckedNodeId scalar_loop_site;
     NLSymbolId scalar_loop_parameter;
     struct NLLoopRelations *loop_relations; /* owned, for an ordinary loop */
+    /* Owned, for a function. What was not found of its result. */
+    struct NLLoopRelations *result_relations;
     NLQuantityReturnReceipt
         *quantity_return_receipt; /* owned private CHECK issuance record */
     const NLSource *source;
@@ -378,7 +380,9 @@ struct NLCheckedFragment {
     const struct NLCheckedFragment *value_caller;
     size_t caller_values;
     /* A proof about this body read what only its caller knows. */
+    const NLSemanticContext *unfinished; /* its world while it is checked */
     bool asked_caller;
+    bool asked_result; /* a caller asked what its exits have in common */
     bool paths_closed;
     /* Holds this body while a later call can reuse its answer. */
     const struct NLCheckedFragment **answer;

@@ -6233,8 +6233,10 @@ static bool emit_usize_target(FILE *stream, const NLNominalUsizeTarget *target,
     if (fprintf(stream,
                 "#include <stddef.h>\n"
                 "_Static_assert(SIZE_MAX == UINTMAX_C(%zu), "
-                "\"NewLang usize target mismatch\");\n\n",
-                target->maximum) < 0)
+                "\"NewLang usize target mismatch\");\n"
+                "_Static_assert(PTRDIFF_MAX == INTMAX_C(%td), "
+                "\"NewLang range size mismatch\");\n\n",
+                target->maximum, PTRDIFF_MAX) < 0)
         return false;
     return !layout || fprintf(stream,
                               "_Static_assert(sizeof(size_t) == %zu, "

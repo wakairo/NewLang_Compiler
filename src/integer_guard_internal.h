@@ -102,6 +102,7 @@ bool nl_integer_same_origin(const NLCheckedFragment *,
                             const NLSemanticContext *, NLValueId, NLValueId);
 NLScalarBounds nl_integer_join_bounds(const NLIntegerType *,
                                       NLSemanticValueView, NLSemanticValueView);
+const NLSemanticContext *nl_fragment_world(const NLCheckedFragment *);
 void nl_asked_caller(const NLCheckedFragment *);
 bool nl_integer_guard_at(const NLCheckedFragment *, const NLSemanticContext *,
                          NLCheckedNodeId, size_t arm, NLIntegerGuard *);
@@ -109,6 +110,13 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
                                const NLCheckedFragment *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *, size_t excluded);
+/* Whether the quotient fits: the dividend is not the least value of the signed
+ * type, or the divisor is not minus one. */
+bool nl_integer_guard_quotient(const NLIntegerGuard *,
+                               const NLCheckedFragment *,
+                               const NLSemanticContext *, const NLIntegerType *,
+                               const NLCheckedNodeView *dividend,
+                               const NLCheckedNodeView *divisor);
 /* Facts that contradict each other prove nothing. An inquiry then asks again
  * with fewer of them: without the bounds that its expression gives the other
  * operand of a comparison, and without what another read observed. */
@@ -146,6 +154,11 @@ bool nl_integer_guard_dominates(const NLIntegerGuard *,
 bool nl_integer_replay_excludes(const NLCheckedFragment *, NLCheckedNodeId,
                                 const NLCheckedFragment *body,
                                 const NLCheckedNodeView *, size_t excluded);
+bool nl_integer_replay_quotient(const NLCheckedFragment *, NLCheckedNodeId,
+                                const NLCheckedFragment *body,
+                                const NLIntegerType *,
+                                const NLCheckedNodeView *dividend,
+                                const NLCheckedNodeView *divisor);
 bool nl_integer_replay_range(const NLCheckedFragment *, NLCheckedNodeId,
                              const NLCheckedFragment *body,
                              const NLCheckedNodeView *, NLIntegerRange *);
@@ -201,8 +214,10 @@ bool nl_integer_linear_unentered(const NLCheckedFragment *,
 typedef struct NLLoopRelations NLLoopRelations;
 NLLoopRelations *nl_loop_relations_create(const NLCheckedFragment *body,
                                           size_t guards);
-/* One of the conditions in force before the body is checked. */
-void nl_loop_relations_enter(NLLoopRelations *, const NLIntegerGuard *);
+/* One of the conditions in force before the body is checked. Those at the call
+ * of its function come last. */
+void nl_loop_relations_enter(NLLoopRelations *, const NLIntegerGuard *,
+                             bool caller);
 void nl_loop_relations_start(NLLoopRelations *, const NLCheckedNodeId *initials,
                              size_t count, const NLLoopRelations *refused);
 /* Prove all of them for a checked body. One that an edge does not keep moves

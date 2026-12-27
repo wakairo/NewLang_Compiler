@@ -1551,7 +1551,7 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
     const NLSymbolId parameter = body->scalar_loop_parameter;
     if (parameter != (header->count ? entry->binding_count + 1 : 0) ||
         body->branch_value_prefix != entry->value_count ||
-        body->branch_value_prefix > owner->context->value_count)
+        body->branch_value_prefix > nl_fragment_world(owner)->value_count)
         return false;
     NLCheckedNodeId arg = loop->first_argument, previous = 0;
     NLValueId fresh = body->branch_value_prefix;
