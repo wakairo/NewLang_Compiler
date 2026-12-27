@@ -117,6 +117,51 @@ PAIRS = {
         "let e = E::A(usize(1)); " + lend(
             "e", "x", "match x { A(w) => { store(x, E::B(usize(1))); h(w) }, B(w) => { unit }, }") + ";"),
 }
+TEXT = """struct Text { data: HeapArray<u8>, used: usize }
+fn end_text(t: Text) -> unit { let Text { data, used } = t; release_heap(data) }
+fn size(t: ref<read,Text>) -> usize { len(array_span(t@data)) }
+"""
+GROW = TEXT + """fn grow(t: ref<write,Text>, n: usize) -> bool {
+    match try_heap_array<u8>(n) { None => { false }, Some(big) => { release_heap(replace(t@data, big)); true }, }
+}
+fn h(t: ref<write,Text>) -> bool { grow(t, usize(1)) }
+"""
+GROW_IF = TEXT + """fn h(t: ref<write,Text>, b: bool) -> unit {
+    if (b) {
+        match try_heap_array<u8>(usize(2)) { None => { unit }, Some(big) => { release_heap(replace(t@data, big)); } }
+    } else { unit }
+}
+"""
+HELD, SECOND_BYTE = "let s = array_span(t@data);", "store(element(array_span(t@data), usize(1)), u8(1));"
+
+
+def text(body):
+    return ("match try_heap_array<u8>(usize(8)) { None => { unit }, Some(big) => { "
+            "let t = Text { data: big, used: usize(0) }; " + lend("t", "t", body + " unit") +
+            "; end_text(t); unit }, };")
+
+
+# The call exchanges the heap array of its argument, so nothing borrowed from the old one may be in use.
+PAIRS |= {
+    "exchange while a span is held": (
+        GROW, text("let a = h(t); let b = h(t);"), text(HELD + " let a = h(t); let k = len(s);")),
+    "exchange while a span is held, after a good one": (
+        GROW, text("let a = h(t); let b = h(t);"), text("let a = h(t); " + HELD + " let b = h(t); let k = len(s);")),
+    "exchange while an element is held": (
+        GROW, text("let a = h(t);"),
+        text(when("usize(1) < len(array_span(t@data))",
+                  "let e = element(array_span(t@data), usize(1)); let a = h(t); store(e, u8(1));"))),
+    "exchange in an arm": (
+        GROW_IF, text("h(t, false); h(t, true);"), text("h(t, false); " + HELD + " h(t, true); let k = len(s);")),
+    "exchange in an arm, perhaps": (
+        GROW_IF, text("h(t, false); h(t, false);"), text(HELD + " h(t, n < usize(3)); let k = len(s);")),
+    "length before the exchange": (
+        GROW, text(when("usize(1) < len(array_span(t@data))", SECOND_BYTE + " let a = h(t);")),
+        text(when("usize(1) < len(array_span(t@data))", "let a = h(t); " + SECOND_BYTE))),
+    "length before the exchange, from a call": (
+        GROW, text("let a = h(t); let k = size(t); let b = h(t); let l = size(t);"),
+        text("let k = size(t); let a = h(t); " + when("usize(1) < k", SECOND_BYTE))),
+}
 DEPTH, WIDTH = 9, 3
 DEEP = "fn f0(x: u32) -> u32 { if (x < u32(1000)) { x + u32(1) } else { x } }\n" + "".join(
     f"fn f{i}(x: u32) -> u32 {{ " + " ".join(

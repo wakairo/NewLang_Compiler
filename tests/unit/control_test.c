@@ -146,6 +146,49 @@ static bool exits(void)
     nl_control_exits_destroy(nested);
     return true;
 }
+/* An owner has the same number in every iteration, so what it holds has to be
+ * the same as well, down to its members. No source reaches these states: a
+ * member of an owner cannot be written yet. */
+static bool carried_owner(void)
+{
+    Fixture f = {0};
+    CHECK(setup(&f));
+    NLValueId whole = 0, member = 0;
+    CHECK(nl_sem_new_value(f.context, (NLSemanticValueView){.type = f.affine},
+                           &whole) == NL_CHECK_OK);
+    CHECK(
+        nl_sem_new_value(f.context,
+                         (NLSemanticValueView){.type = f.affine,
+                                               .carrier = NL_CARRIER_AGGREGATE,
+                                               .aggregate_owner = whole},
+                         &member) == NL_CHECK_OK);
+    size_t *members = nl_list_draft_ids(f.context, 1);
+    CHECK(members != NULL);
+    members[0] = member;
+    CHECK(nl_sem_set_fields(f.context, whole, members, 1) == NL_CHECK_OK);
+    NLControlState *entry = NULL;
+    CHECK(nl_control_state_create(f.context, &entry) == NL_CHECK_OK);
+    NLLoopHeader *loop = NULL;
+    CHECK(nl_loop_header_create(entry, f.loop, &whole, 1, true, &loop) ==
+          NL_CHECK_OK);
+    for (NLValueId changed = 0; changed <= member; ++changed) {
+        if (changed && changed != whole && changed != member)
+            continue;
+        NLControlState *next = NULL;
+        CHECK(nl_control_state_fork(entry, &next) == NL_CHECK_OK);
+        if (changed)
+            nl_control_state_context(next)
+                ->values[changed - 1]
+                .occupancy.length = 1;
+        CHECK(nl_loop_header_includes(loop, next, &whole, 1) ==
+              (changed ? NL_CHECK_ANALYSIS_PRECISION_LIMIT : NL_CHECK_OK));
+        nl_control_state_destroy(next);
+    }
+    nl_loop_header_destroy(loop);
+    nl_control_state_destroy(entry);
+    finish(&f);
+    return true;
+}
 static bool header(void)
 {
     Fixture f = {0};
@@ -572,6 +615,7 @@ int main(int argc, char **argv)
         return 2;
     bool ok = strcmp(argv[1], "exits") == 0         ? exits()
               : strcmp(argv[1], "header") == 0      ? header()
+              : strcmp(argv[1], "owner") == 0       ? carried_owner()
               : strcmp(argv[1], "origins") == 0     ? origins()
               : strcmp(argv[1], "failure") == 0     ? failure()
               : strcmp(argv[1], "integration") == 0 ? integration()

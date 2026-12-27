@@ -179,6 +179,20 @@ typedef struct {
     bool caller_effects, hidden_dependencies, owner_receiver;
     NLFunctionBody *body; /* owned retained plan, NULL for signature-only */
 } NLFunctionEntry;
+/* The conditions that nothing gets past, where an operation behind them was
+ * accepted for that reason alone. */
+enum {
+    NL_UNENTERED_ARMS = 32
+};
+typedef struct {
+    struct {
+        NLSourceSpan condition;
+        size_t arm; /* as in NLIntegerGuard */
+        bool match;
+    } arms[NL_UNENTERED_ARMS];
+    size_t count;
+    size_t placed; /* these are spans of the input, and the rest of one body */
+} NLUnenteredArms;
 struct NLSemanticContext {
     NLValueLists *lists;
     NLFrozenParts *frozen; /* for the copies made of this world */
@@ -214,6 +228,7 @@ struct NLSemanticContext {
      * ordinary emitter. No specialized route takes a part of the unit. */
     bool ordinary_only;
     bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
+    NLUnenteredArms *unentered; /* borrowed, or NULL */
 };
 /* Binds one name for each parameter of the function, to a value of which only
  * the type is known. A call with these names stands for every call from C. */

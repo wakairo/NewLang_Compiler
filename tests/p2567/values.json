@@ -15,7 +15,6 @@
 "p1587/source/tail-choice.nl": {"calls": ["choose 42", "choose 68", "forward 91"], "conditions": [1, 0], "values": {"at": 42, "away": 91, "count": 21, "retained": 1}},
 "p1587/source/unknown-plus.nl": {"calls": [], "conditions": [1], "values": {"units": 63, "selected": 63, "copied": 63, "grown": 64}},
 "p1587/source/wrong-arm-type.nl": {"refused": "P13-IF-RESULT"},
-"p1587/source/zero-arm.nl": {"refused": "USIZE-REMAINDER-ZERO"},
 "p1596/source/arm-actual.nl": {"calls": ["bins 3"], "conditions": [1], "values": {"chosen": 3}},
 "p1596/source/direct-helper.nl": {"calls": ["demand 47", "bins 9", "bins 3", "demand 82", "bins 16", "bins 5"], "conditions": [1, 0], "values": {"small": 3, "large": 5}},
 "p1596/source/direct-main.nl": {"calls": ["trays 15", "trays 15", "trays 20", "trays 23"], "conditions": [], "values": {"quotient": 7, "remainder": 7, "added": 4, "subtracted": 7}},

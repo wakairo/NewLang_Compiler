@@ -6,6 +6,7 @@
 #include "c17_local_field_internal.h"
 #include "checked_c_target.h"
 #include "copy_body_internal.h"
+#include "diagnose.h"
 #include "division_usize_internal.h"
 #include "function_body_internal.h"
 #include "h_origin_internal.h"
@@ -31,12 +32,14 @@
 #include "syntax_internal.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define NEWLANG_VERSION "0.1.0 (P0 bootstrap)"
@@ -63,6 +66,9 @@ static const char help[] =
     "  --c-header HEADER\n"
     "             Include HEADER, which declares the extern(c) functions and\n"
     "             types, in OUTPUT_extern.c. Repeat it for more, in order.\n"
+    "  --errors=one|some\n"
+    "             After a refusal, report only that one (the default), or\n"
+    "             look for some more. The result stays the same.\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
     "             Experimental Copy-only u8 export with a fixed C17 header;\n"
     "             not general FFI.\n"
@@ -72,6 +78,11 @@ static const char help[] =
 
 /* A retained attempt holds its diagnostics back until it is selected. */
 static FILE *diagnostics;
+
+/* Where a refusal with a place is kept for the search for more of them. */
+static NLRefusal *kept_refusal;
+static const NLSource *kept_source;
+static size_t findings = 1; /* that one function shows */
 
 static int report_error(const char *code, const char *message,
                         const char *argument, int status)
@@ -6402,6 +6413,10 @@ static bool v0_emit_c(FILE *stream, const V0Program *program)
 static int render_parse_failure(const NLSource *source,
                                 const NLParseDiagnostic *diagnostic)
 {
+    if (kept_refusal && source == kept_source &&
+        diagnostic->diagnostic.code != NULL)
+        *kept_refusal = (NLRefusal){
+            .diagnostic = {diagnostic->diagnostic, diagnostic->span}};
     if (diagnostic->diagnostic.code != NULL &&
         nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
                                    diagnostic))
@@ -6414,6 +6429,10 @@ static int render_check_failure(const NLSource *source,
                                 const NLCheckDiagnostic *diagnostic,
                                 const NLDiagnosticPath *path)
 {
+    if (kept_refusal && source == kept_source &&
+        diagnostic->diagnostic.code != NULL)
+        *kept_refusal = (NLRefusal){
+            .diagnostic = *diagnostic, .path = *path, .parsed = true};
     if (diagnostic->diagnostic.code != NULL &&
         nl_check_diagnostic_render_with_path(diagnostics ? diagnostics : stderr,
                                              source, diagnostic, path))
@@ -6678,12 +6697,13 @@ done:
  * include links, a loop is an ordinary loop, and the ordinary emitter writes
  * the C. */
 typedef struct {
-    const NLSource *source; /* input: loaded once, for both readings */
-    bool ordinary;          /* input: the reading to use */
-    bool retained;          /* output: the unit has a bounded declaration */
-    bool specialized;       /* output: a specialized route took a loop */
-    bool undeclared;        /* output: it refused that declaration itself */
-    NLCheckStatus status;   /* output: why CHECK or C17 refused the unit */
+    const NLSource *source;    /* input: loaded once, for both readings */
+    bool ordinary;             /* input: the reading to use */
+    bool retained;             /* output: the unit has a bounded declaration */
+    bool specialized;          /* output: a specialized route took a loop */
+    bool undeclared;           /* output: it refused that declaration itself */
+    NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
+    NLUnenteredArms unentered; /* output: what to tell where it is accepted */
 } UnitReading;
 
 /* An accepted unit that does not become C. A main with another result is one of
@@ -6786,6 +6806,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
     context->ordinary_only = reading->ordinary;
     context->specialized = &reading->specialized;
+    context->unentered = &reading->unentered;
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
@@ -7228,14 +7249,14 @@ static bool open_stage(DiagnosticStage *stage)
     return (stage->stream = open_memstream(&stage->text, &stage->length));
 }
 
-/* Reports the text if it was selected, and ends the stage. */
-static bool close_stage(DiagnosticStage *stage, bool selected)
+/* Writes the text to the stream, if there is one, and ends the stage. */
+static bool close_stage(DiagnosticStage *stage, FILE *stream)
 {
     if (!stage->stream)
         return true;
     bool ok = fclose(stage->stream) == 0;
-    if (ok && selected)
-        ok = fwrite(stage->text, 1, stage->length, stderr) == stage->length;
+    if (ok && stream)
+        ok = fwrite(stage->text, 1, stage->length, stream) == stage->length;
     free(stage->text);
     return ok;
 }
@@ -7249,34 +7270,34 @@ static bool close_stage(DiagnosticStage *stage, bool selected)
  * that refusal is reported before one by CHECK. Of two refusals by CHECK, the
  * ordinary one tells about a loop, and the first about a declaration. A host
  * failure is no refusal: it is reported as it is. */
-static int compile_v0_to_with_contracts(const char *path, bool check_only,
-                                        const char *export_name, FILE *output,
-                                        const ExportLibrary *library,
-                                        bool assume_contracts)
+static int compile_unit(const char *path, const NLSource *source,
+                        bool check_only, const char *export_name, FILE *output,
+                        const ExportLibrary *library, bool assume_contracts,
+                        FILE *stream, NLRefusal *refusal)
 {
-    NLSource *source = NULL;
-    if (nl_source_load(path, &source) != NL_SOURCE_OK)
-        return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
     UnitReading readings[2] = {{.source = source},
                                {.source = source, .ordinary = true}};
     DiagnosticStage stages[2] = {{0}};
+    NLRefusal refusals[2] = {{0}};
     int results[2] = {1, 1};
     size_t selected = 0;
     if (!open_stage(&stages[0]) || !open_stage(&stages[1])) {
-        (void)close_stage(&stages[0], false);
-        nl_source_destroy(source);
+        (void)close_stage(&stages[0], NULL);
         return report_error("V0-C-OUTPUT", "cannot stage diagnostics", path, 1);
     }
     enum {
         CHECK_REFUSED = 3,
         GENERATION_REFUSED = 4
     };
+    kept_source = source;
     for (size_t i = 0; i < 2; ++i) {
         diagnostics = stages[i].stream;
+        kept_refusal = &refusals[i];
         results[i] =
             compile_v0_reading(path, check_only, export_name, output, library,
                                assume_contracts, &readings[i]);
         diagnostics = NULL;
+        kept_refusal = NULL;
         const NLCheckStatus status = readings[i].status;
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||
@@ -7291,10 +7312,86 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
             break;
     }
     for (size_t i = 0; i < 2; ++i)
-        if (!close_stage(&stages[i], i == selected && results[i]))
+        if (!close_stage(&stages[i],
+                         i == selected && results[i] ? stream : NULL))
             results[selected] = 1;
-    nl_source_destroy(source);
+    *refusal = refusals[selected];
+    /* A changed copy has no stream, and tells nothing of its own. */
+    if (!results[selected] && stream)
+        (void)nl_unentered_arms_render(stream, source,
+                                       &readings[selected].unentered);
     return results[selected];
+}
+
+typedef struct {
+    const char *path;
+    bool assume_contracts;
+} CopyCheck;
+
+/* A copy only gives findings. Its result does not reach the caller of the
+ * compiler. */
+static NLRecheck check_copy(void *context, const NLSource *copy, NLRefusal *out)
+{
+    const CopyCheck *const check = context;
+    const int result = compile_unit(check->path, copy, true, NULL, NULL, NULL,
+                                    check->assume_contracts, NULL, out);
+    return result == 0 ? NL_RECHECK_ACCEPTED
+           : result == 3 && out->diagnostic.diagnostic.code ? NL_RECHECK_REFUSED
+                                                            : NL_RECHECK_FAILED;
+}
+
+/* The verdict is known. The search runs in a process of its own: it cannot
+ * change the verdict, and a check that takes too long can be stopped. */
+static void show_more(const NLSource *source, const NLRefusal *refusal,
+                      CopyCheck *check)
+{
+    enum {
+        SECONDS = 9
+    };
+    int status = 0;
+    fflush(NULL);
+    const pid_t child = fork();
+    if (child == 0) {
+        /* The caller may have started the compiler with the signal ignored or
+         * blocked. */
+        sigset_t alarms;
+        (void)sigemptyset(&alarms);
+        (void)sigaddset(&alarms, SIGALRM);
+        (void)signal(SIGALRM, SIG_DFL);
+        (void)sigprocmask(SIG_UNBLOCK, &alarms, NULL);
+        alarm(SECONDS);
+        nl_diagnose_more(stderr, source, refusal, findings, check_copy, check);
+        fflush(stderr);
+        _exit(0);
+    }
+    if (child > 0)
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+            ;
+    if (child < 0 || status != 0)
+        fprintf(stderr, "note: the search for more refusals stopped here%s\n",
+                child > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM
+                    ? ", because it took too long"
+                    : ", because of a failure in the compiler");
+}
+
+static int compile_v0_to_with_contracts(const char *path, bool check_only,
+                                        const char *export_name, FILE *output,
+                                        const ExportLibrary *library,
+                                        bool assume_contracts)
+{
+    NLSource *source = NULL;
+    NLRefusal refusal = {0};
+    if (nl_source_load(path, &source) != NL_SOURCE_OK)
+        return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
+    const int result =
+        compile_unit(path, source, check_only, export_name, output, library,
+                     assume_contracts, stderr, &refusal);
+    if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
+        CopyCheck check = {path, assume_contracts};
+        show_more(source, &refusal, &check);
+    }
+    nl_source_destroy(source);
+    return result;
 }
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -7544,6 +7641,11 @@ int main(int argc, char **argv)
                                     "expected the name of a C header",
                                     i < argc ? argv[i] : "--c-header", 2);
             headers[header_count++] = argv[i];
+            continue;
+        }
+        if (strcmp(argv[i], "--errors=some") == 0 ||
+            strcmp(argv[i], "--errors=one") == 0) {
+            findings = argv[i][9] == 's' ? 5 : 1;
             continue;
         }
         if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {
