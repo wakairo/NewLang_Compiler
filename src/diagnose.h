@@ -89,6 +89,10 @@ void nl_fix_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
 void nl_repair_clear(NLRepair *repair);
 
+/* The word is in the text, and not only a part of a longer one. */
+bool nl_has_word(const char *text, size_t length, const char *word,
+                 size_t word_length);
+
 typedef enum {
     NL_RECHECK_ACCEPTED,
     NL_RECHECK_REFUSED, /* *out is filled except for the text */

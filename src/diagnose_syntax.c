@@ -1041,6 +1041,20 @@ static bool type_name(Repairer *r, size_t token)
                  names[i][1]);
             return done(r, NL_FIX_LIKELY, "type-name");
         }
+    static const char *const core[] = {"bool", "byte", "u8",   "u16",
+                                       "u32",  "u64",  "i8",   "i16",
+                                       "i32",  "i64",  "unit", "usize"};
+    const Token t = r->tokens[token];
+    for (size_t i = 0; i < sizeof(core) / sizeof(*core); ++i) {
+        size_t k = 0;
+        while (core[i][k] && t.start + k < t.end &&
+               (r->text[t.start + k] | ' ') == core[i][k])
+            ++k;
+        if (!core[i][k] && t.start + k == t.end) {
+            edit(r, t.start, t.end, "%s", core[i]);
+            return done(r, NL_FIX_LIKELY, "type-name");
+        }
+    }
     return rename_to_near(r, token, A_TYPE);
 }
 

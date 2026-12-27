@@ -64,9 +64,9 @@ static const char help[] =
     "  --c-header HEADER\n"
     "             Include HEADER, which declares the extern(c) functions and\n"
     "             types, in OUTPUT_extern.c. Repeat it for more, in order.\n"
-    "  --errors=one|some|all\n"
-    "             After a refusal, look for more of them: one (the default),\n"
-    "             5 in each function, or all. The result stays the same.\n"
+    "  --errors=one|some\n"
+    "             After a refusal, report only that one (the default), or\n"
+    "             look for some more. The result stays the same.\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
     "             Experimental Copy-only u8 export with a fixed C17 header;\n"
     "             not general FFI.\n"
@@ -80,7 +80,7 @@ static FILE *diagnostics;
 /* Where a refusal with a place is kept for the search for more of them. */
 static NLRefusal *kept_refusal;
 static const NLSource *kept_source;
-static size_t findings = 1; /* of one function; zero shows all of them */
+static size_t findings = 1; /* that one function shows */
 
 static int report_error(const char *code, const char *message,
                         const char *argument, int status)
@@ -7602,10 +7602,9 @@ int main(int argc, char **argv)
             headers[header_count++] = argv[i];
             continue;
         }
-        if (strcmp(argv[i], "--errors=all") == 0 ||
-            strcmp(argv[i], "--errors=some") == 0 ||
+        if (strcmp(argv[i], "--errors=some") == 0 ||
             strcmp(argv[i], "--errors=one") == 0) {
-            findings = argv[i][9] == 'a' ? 0 : argv[i][9] == 's' ? 5 : 1;
+            findings = argv[i][9] == 's' ? 5 : 1;
             continue;
         }
         if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {
