@@ -351,7 +351,7 @@ PAIRS = {
     "derived-range": ("", "x: u8", "u8", "if (u8(0) < x && x < u8(9)) { let d = x $v u8(1); u8(16) / d } "
                       "else { u8(0) }", "+", "-"),
     "contradicted-guard": (PAIR, "p: Pair", "u8", "assert(p@a < u8($v)); "
-                           "if (p@a < u8(9)) { u8(0) } else { u8(250) + p@a }", "5", "7"),
+                           "if (p@a < u8(9)) { u8(0) } else { u8(250) + p@a }", "5", "11"),
 }
 # One call can prove what its definition cannot. That is no proof of it.
 ONE_CALL = "fn run(x: u8) -> u8 { let d = if (x < u8(9)) { x } else { u8(1) }; u8(9) / d }\n" \

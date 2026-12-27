@@ -2709,10 +2709,13 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2557_address.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/address.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2567_facts.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/facts.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2567_long.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/long.py"
         "$<TARGET_FILE:newlangc>")
-    add_test(NAME p2545_linear_memory.unit
+    add_test(NAME p2545_linear_answers.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2545/run.py"
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2543_unused_types.integration
@@ -3201,7 +3204,8 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     set_tests_properties(p2514_c_library.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2531_call_c.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2554_proof_limit.integration PROPERTIES TIMEOUT 180)
-    set_tests_properties(p2545_linear_memory.unit PROPERTIES TIMEOUT 300 PROCESSORS 2)
+    set_tests_properties(p2545_linear_answers.unit PROPERTIES TIMEOUT 300 PROCESSORS 2)
+    set_tests_properties(p2567_facts.integration PROPERTIES TIMEOUT 240 PROCESSORS 2)
     set_tests_properties(p2569_kept_fields.integration PROPERTIES TIMEOUT 240)
     foreach(part 0 1 2 3)
         set_tests_properties(p2557_packed_${part}.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)

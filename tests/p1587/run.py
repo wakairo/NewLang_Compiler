@@ -196,9 +196,9 @@ def named_output(path):
 
 def negative():
     # The frozen unknown-plus precision stop is now a native positive in p2430.
+    # Nothing enters the arm of zero-arm, so it is one in p2567.
     for name, checking, emission, diagnostic in (
         ("wrong-arm-type", 3, 3, b"error(semantic)[P13-IF-RESULT]"),
-        ("zero-arm", 3, 3, b"error(semantic)[USIZE-REMAINDER-ZERO]"),
     ):
         checked = run([CLI, "--check", source(name)], checking)
         assert diagnostic in checked.stderr if checking else not checked.stderr

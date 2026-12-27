@@ -183,7 +183,6 @@ typedef struct {
     NLIntegerPathFacts facts;
     void *context;
     bool finds; /* CHECK can look for what a loop keeps. Replay only reads. */
-    struct NLLinearMemory *memory; /* of the question around this one */
     bool *limited; /* set when a question without a proof reached a limit */
     /* Called when the answer is yes only because nothing gets here. */
     void (*unentered)(void *context);

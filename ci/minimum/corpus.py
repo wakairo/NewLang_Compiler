@@ -37,7 +37,8 @@ def table(path):
 def observe(compiler, name):
     p = subprocess.run([compiler, name], cwd=ROOT, stdout=subprocess.DEVNULL,
                        stderr=subprocess.PIPE, timeout=60)
-    first = re.search(rb"\[([A-Z0-9-]+)\]", p.stderr)
+    # A note comes with an accepted program too.
+    first = re.search(rb"(?<!note)\[([A-Z0-9-]+)\]", p.stderr)
     if p.returncode not in (0, 3, 4) or bool(p.returncode) != bool(first):
         raise RuntimeError(f"{name}: unexpected exit {p.returncode}, {p.stderr[:240]!r}")
     return p.returncode, first[1].decode() if first else "-"

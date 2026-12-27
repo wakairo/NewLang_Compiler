@@ -101,8 +101,13 @@ def main():
     own = json.loads((fixtures / "oracle.json").read_bytes())
     cases = [(fixtures / "source" / f"{name}.nl", expected) for name, expected in own.items()]
     cases.append(p1587_direct_arm(fixtures.parent / "p1587"))
+    # Nothing enters the arm of this one, so it is right since #2567. tests/p2567 runs it.
+    unentered = json.loads((fixtures.parent / "p2567/unentered.json").read_bytes())["p1605"]
     for source, expected in cases:
         name = source.stem
+        if "source/" + name in unentered:
+            assert expected["check"] == 3
+            continue
         case = raw / name
         case.mkdir()
         check = common.run([cli, "--check", source], expected.get("check", 0), case / "check")
