@@ -2523,7 +2523,7 @@ typedef struct {
     struct {
         LinearAtom atom; /* without an owner, a parameter of the loop */
         NLWide factor;
-    } terms[NL_LINEAR_TERMS];
+    } terms[NL_LINEAR_VALUE_TERMS];
     NLWide constant;
 } LinearRelation;
 
@@ -2837,6 +2837,27 @@ static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
 /* An operation was admitted because its exact result fits. Its value then
  * equals the same sum over the integers. A modular one can wrap, so it stays
  * an atom of its own. */
+static bool linear_operation(NLIntegerLinear *l, const NLCheckedFragment *f,
+                             const NLSemanticContext *world, NLCheckedNodeId id,
+                             const NLIntegerType *type, size_t depth,
+                             NLLinearForm *out)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *const left =
+        nl_checked_node_view(f, n->first_argument);
+    const NLIntegerOp op = range_operation(f, n, type);
+    NLLinearForm a, b;
+    *out = (NLLinearForm){0};
+    return left && nl_integer_bounded_arithmetic(op) &&
+           linear_value(l, f, world, n->first_argument, depth + 1, &a) &&
+           linear_value(l, f, world, left->next_argument, depth + 1, &b) &&
+           (op == NL_INTEGER_MUL
+                ? (!b.count && linear_add(l, out, &a, b.constant)) ||
+                      (!a.count && linear_add(l, out, &b, a.constant))
+                : linear_add(l, out, &a, 1) &&
+                      linear_add(l, out, &b, op == NL_INTEGER_SUB ? -1 : 1));
+}
+
 static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
                           const NLSemanticContext *world, NLValueId id,
                           NLTypeId kind, size_t depth, NLLinearForm *out)
@@ -2869,21 +2890,10 @@ static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
          nl_ordinary_octet_conversion(owner, world, n)) &&
         linear_value(l, owner, world, n->first_argument, depth + 1, out))
         return true;
-    const NLIntegerOp op =
-        n ? range_operation(owner, n, type) : NL_INTEGER_INVALID;
-    NLLinearForm a, b;
-    if (left && nl_integer_bounded_arithmetic(op) &&
-        left->next_argument < producer &&
-        linear_value(l, owner, world, n->first_argument, depth + 1, &a) &&
-        linear_value(l, owner, world, left->next_argument, depth + 1, &b)) {
-        *out = (NLLinearForm){0};
-        if (op == NL_INTEGER_MUL
-                ? (!b.count && linear_add(l, out, &a, b.constant)) ||
-                      (!a.count && linear_add(l, out, &b, a.constant))
-                : linear_add(l, out, &a, 1) &&
-                      linear_add(l, out, &b, op == NL_INTEGER_SUB ? -1 : 1))
-            return true;
-    }
+    if (left && left->next_argument < producer &&
+        linear_operation(l, owner, world, producer, type, depth, out) &&
+        out->count <= NL_LINEAR_VALUE_TERMS)
+        return true;
     const size_t atom =
         linear_atom(l, (LinearAtom){.owner = owner,
                                     .world = world,
@@ -3215,6 +3225,9 @@ static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
     const NLCheckedNodeView *const left =
         nl_checked_node_view(atom.owner, n->first_argument);
     NLLinearForm a, b;
+    if (left &&
+        linear_operation(l, atom.owner, atom.world, atom.producer, type, 0, &a))
+        return linear_equal(l, &self, &a, facts);
     if (!(shift || nl_integer_divrem(op)) || !left ||
         !linear_value(l, atom.owner, atom.world, n->first_argument, 0, &a) ||
         !linear_value(l, atom.owner, atom.world, left->next_argument, 0, &b))
@@ -4043,6 +4056,8 @@ static bool loop_relation(const NLIntegerLinear *l,
                           const NLLinearForm *form, LinearRelation *out)
 {
     bool about = false;
+    if (form->count > NL_LINEAR_VALUE_TERMS)
+        return false;
     *out = (LinearRelation){.count = form->count, .constant = form->constant};
     for (size_t i = 0; i < form->count; ++i) {
         LinearAtom atom = l->atoms[form->terms[i].atom];
