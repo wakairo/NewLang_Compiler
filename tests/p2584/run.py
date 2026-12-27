@@ -40,7 +40,7 @@ CASES = {
         # With b / c != 0, b is not 0 either.
         [(1, NUM), (1, NUM), (1, NUM),
          (2, "INTEGER-SHIFT-PRECISION"), (2, FIT)],
-        ["{ b / c } must not be 0", "assert({ b / c } != u8(0));",
+        ["{ b / c } must not be 0", "let part = { b / c }; assert(part != u8(0));",
          "a / b must be at most a % { b / c }", "assert(s < usize(64));",
          "let part = a << s; assert(part <= u64(255));"],
     ),

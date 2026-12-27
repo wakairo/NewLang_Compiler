@@ -1,5 +1,6 @@
 #include "diagnose.h"
 #include "newlang/parser.h"
+#include "report.h"
 #include "syntax_internal.h"
 
 #include <stdarg.h>
@@ -77,6 +78,18 @@ void nl_fix_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
     va_end(arguments);
 }
 
+void nl_repair_needed(NLRepair *repair, NLSourceSpan operation,
+                      const char *text)
+{
+    const size_t size = strlen(text) + 1;
+    repair->operation = operation;
+    repair->needed = malloc(size);
+    if (repair->needed)
+        memcpy(repair->needed, text, size);
+    else
+        repair->failed = true;
+}
+
 void nl_repair_clear(NLRepair *repair)
 {
     for (size_t i = 0; i < repair->edit_count; ++i)
@@ -86,6 +99,7 @@ void nl_repair_clear(NLRepair *repair)
             free(repair->fixes[i].edits[k].text);
         free(repair->fixes[i].words);
     }
+    free(repair->needed);
     *repair = (NLRepair){0};
 }
 
@@ -249,6 +263,8 @@ typedef struct {
     size_t function; /* the start of its name in the source, or INSERTED */
     bool stray;      /* in the text of an earlier edit; it is never shown */
     bool again;      /* it has been shown */
+    size_t number;   /* in the report; 0 when it is not shown */
+    bool changed;    /* a copy after it passes its place */
 } Finding;
 
 typedef struct {
@@ -260,7 +276,7 @@ typedef struct {
 } Function;
 
 typedef struct {
-    FILE *stream;
+    const NLReport *report;
     const NLSource *source;
     const char *text; /* of the source */
     size_t each, checks;
@@ -268,7 +284,7 @@ typedef struct {
     void *context;
     Copy copy;
     Finding findings[MAX_FINDINGS];
-    size_t finding_count;
+    size_t finding_count, shown_count;
     Function functions[MAX_FINDINGS];
     size_t function_count;
     /* Types that the copy declares because the source does not. Nobody knows
@@ -485,18 +501,51 @@ static bool proof_code(const NLRefusal *r)
     return !strcmp(r->diagnostic.diagnostic.category, "precision");
 }
 
-/* Only words and texts to write. The first line of the diagnostic stays that
- * of a check that stops there. */
-static bool show_fixes(const More *more, const NLRepair *r)
+static NLRepairer *const repairers[] = {nl_diagnose_syntax, nl_diagnose_proof};
+
+/* The advice has places of the copy, and the author has the source. */
+static void place_advice(const More *more, const NLRefusal *refusal,
+                         NLRepair *repair)
 {
-    static const char *const trust[] = {"fix: ", "likely fix: ", ""};
-    for (size_t i = 0; i < r->fix_count; ++i) {
-        const NLFix *const fix = &r->fixes[i];
-        if (fprintf(more->stream, "note: %s%s\n", trust[fix->trust],
-                    fix->words) < 0)
-            return false;
+    if (repair->needed)
+        repair->operation = nl_original_place(refusal, repair->operation);
+    for (size_t i = 0; i < repair->fix_count; ++i) {
+        NLFix *const fix = &repair->fixes[i];
+        bool placed = true;
+        for (size_t k = 0; k < fix->edit_count; ++k)
+            placed &=
+                original_span(&more->copy, fix->edits[k].at, &fix->edits[k].at);
+        for (; !placed && fix->edit_count; --fix->edit_count)
+            free(fix->edits[fix->edit_count - 1].text);
     }
-    return true;
+}
+
+static const NLFix *assertion(const NLRepair *repair)
+{
+    for (size_t i = 0; i < repair->fix_count; ++i)
+        if (repair->fixes[i].kind == NL_FIX_ASSERT &&
+            repair->fixes[i].edit_count)
+            return &repair->fixes[i];
+    return NULL;
+}
+
+/* The first repairer that has something to say about the refusal does. */
+static bool advise(const More *more, const NLRefusal *refusal, size_t number,
+                   bool silent)
+{
+    NLRepair repair = {0};
+    for (size_t k = 0; !silent && !repair.fix_count &&
+                       k < sizeof(repairers) / sizeof(*repairers);
+         ++k) {
+        nl_repair_clear(&repair);
+        (void)repairers[k](refusal, 0, &repair);
+    }
+    place_advice(more, refusal, &repair);
+    const bool ok =
+        !repair.failed &&
+        nl_report_advice(more->report, more->source, number, &repair);
+    nl_repair_clear(&repair);
+    return ok;
 }
 
 static bool show(const More *more, const NLRefusal *refusal,
@@ -504,6 +553,8 @@ static bool show(const More *more, const NLRefusal *refusal,
 {
     NLCheckDiagnostic diagnostic = refusal->diagnostic;
     NLDiagnosticPath path = {0};
+    size_t numbers[2][MAX_FINDINGS];
+    size_t counts[2] = {0, 0};
     diagnostic.span = finding->at;
     for (size_t i = 0; i < refusal->path.count; ++i)
         if (original_span(&more->copy, refusal->path.spans[i],
@@ -511,12 +562,20 @@ static bool show(const More *more, const NLRefusal *refusal,
             ++path.count;
     if (path.count != refusal->path.count)
         path.count = 0;
-    return nl_check_diagnostic_render_with_path(more->stream, more->source,
-                                                &diagnostic, &path) &&
-           (!assumed ||
-            fputs("note: found after assuming the earlier conditions of this "
-                  "function\n",
-                  more->stream) >= 0);
+    for (size_t i = 0; i < more->finding_count; ++i) {
+        const Finding *const f = &more->findings[i];
+        const bool other = f->function != finding->function;
+        if (f->changed)
+            numbers[other][counts[other]++] = f->number;
+    }
+    const NLFound found = {.number = finding->number,
+                           .assumed = numbers[0],
+                           .elsewhere = numbers[1],
+                           .assumed_count = counts[0],
+                           .elsewhere_count = counts[1],
+                           .words = assumed};
+    return nl_report_refusal(more->report, more->source, &diagnostic, &path,
+                             &found);
 }
 
 typedef enum {
@@ -643,19 +702,18 @@ static Step declare_type(More *more, const NLRefusal *before,
     return step;
 }
 
-static NLRepairer *const repairers[] = {nl_diagnose_syntax, nl_diagnose_proof};
-
-void nl_diagnose_more(FILE *stream, const NLSource *source,
-                      const NLRefusal *first, size_t each, NLRechecker *recheck,
-                      void *context)
+NLSearch nl_diagnose_more(const NLReport *report, const NLSource *source,
+                          const NLRefusal *first, size_t each,
+                          NLRechecker *recheck, void *context)
 {
+    NLSearch result = NL_SEARCH_STUCK;
     More *const more = calloc(1, sizeof(*more));
     NLSourceView all;
     const size_t length = nl_source_length(source);
     if (!more || !nl_source_view(source, (NLSourceSpan){0, length}, &all) ||
         !copy_make(&more->copy, length))
         goto done;
-    more->stream = stream;
+    more->report = report;
     more->source = source;
     more->text = (const char *)all.bytes;
     more->each = each;
@@ -690,10 +748,18 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             finding.stray || finding.again || d.doubtful ||
             (function->guess && proof_code(&now)) ||
             (more->endless && !strcmp(finding.code, "LOCAL-LOAN-PROFILE"));
-        if (!finding.stray)
-            more->findings[more->finding_count++] = finding;
-        if (!shown && !hidden &&
-            !show(more, &now, &finding, function->assumed)) {
+        if (!hidden)
+            finding.number = ++more->shown_count;
+        Finding *const kept =
+            finding.stray ? NULL : &more->findings[more->finding_count++];
+        const bool told =
+            hidden ||
+            ((shown || show(more, &now, &finding, function->assumed)) &&
+             advise(more, &now, finding.number, function->left));
+        if (kept)
+            *kept = finding;
+        if (!told || !recheck) {
+            result = recheck ? NL_SEARCH_STUCK : NL_SEARCH_OFF;
             definition_free(&d);
             break;
         }
@@ -701,7 +767,8 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
         NLRefusal after = {0};
         Finding next = {.function = INSERTED};
         Step step = STEP_SAME;
-        bool told = hidden, counted = hidden;
+        bool counted = hidden;
+        bool tried = false; /* the condition of the advice, without an answer */
         const bool was_left = function->left;
         for (size_t k = 0;
              !finding.stray && !function->left &&
@@ -714,11 +781,6 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                     nl_repair_clear(&repair);
                     break;
                 }
-                if (!told && repair.fix_count) {
-                    told = true;
-                    if (!show_fixes(more, &repair))
-                        step = STEP_STOP;
-                }
                 /* Another spelling is quickly written. The limit is for what
                  * the author has to think about. */
                 if (!counted && (!repair.fix_count ||
@@ -727,9 +789,17 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                 counted = true;
                 const bool guess = repair.guess, leaves = repair.leaves;
                 const bool full = more->each && function->shown >= more->each;
+                place_advice(more, &now, &repair);
                 if (step == STEP_SAME && !full)
                     step = try_edits(more, &now, &finding, repair.edits,
                                      repair.edit_count, &after, &next);
+                tried |= !full && !hidden && repairers[k] == nl_diagnose_proof;
+                if (tried && (step == STEP_ACCEPTED || step == STEP_NEXT)) {
+                    tried = false;
+                    if (!nl_report_checked(report, source, finding.number,
+                                           !attempt, assertion(&repair)))
+                        step = STEP_STOP;
+                }
                 nl_repair_clear(&repair);
                 if (step == STEP_ACCEPTED || step == STEP_NEXT) {
                     function->assumed |= repairers[k] == nl_diagnose_proof;
@@ -739,6 +809,9 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                 if (full)
                     break;
             }
+        if (tried && step == STEP_SAME &&
+            !nl_report_checked(report, source, finding.number, false, NULL))
+            step = STEP_STOP;
         if (step == STEP_SAME && !finding.stray)
             step = declare_type(more, &now, &finding, &after, &next);
         if (step == STEP_SAME && !function->left) {
@@ -746,22 +819,23 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             function->left = step == STEP_ACCEPTED || step == STEP_NEXT;
         }
         if (function->left && !was_left && name.end_byte > name.start_byte &&
-            fprintf(stream, "note: the rest of %.*s is not checked further\n",
-                    (int)(name.end_byte - name.start_byte),
-                    more->text + name.start_byte) < 0)
+            !nl_report_left(report, source, finding.number, name))
             step = STEP_STOP;
         definition_free(&d);
+        if (kept)
+            kept->changed = step == STEP_NEXT;
+        if (step == STEP_ACCEPTED)
+            result = NL_SEARCH_COMPLETE;
         if (step != STEP_NEXT)
             break;
         now = after;
         finding = next;
     }
     if (more->stopped)
-        (void)fputs("note: the search for more refusals stopped here, because "
-                    "there were too many checks\n",
-                    stream);
+        result = NL_SEARCH_CHECKS;
 done:
     if (more)
         copy_free(&more->copy);
     free(more);
+    return result;
 }

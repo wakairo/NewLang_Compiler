@@ -20398,23 +20398,28 @@ bool nl_check_diagnostic_render_with_path(FILE *stream, const NLSource *source,
     return nl_diagnostic_render(stream, &rendered);
 }
 
+NLDiagnostic nl_unentered_arm_note(const NLUnenteredArms *known, size_t arm)
+{
+    return (NLDiagnostic){
+        .severity = NL_DIAG_NOTE,
+        .code = "UNENTERED-ARM",
+        .message = known->arms[arm].match
+                       ? "this is never the variant here, so what "
+                         "follows was accepted without a proof"
+                   : known->arms[arm].arm
+                       ? "this is never false here, so what follows was "
+                         "accepted without a proof"
+                       : "this is never true here, so what follows was "
+                         "accepted without a proof"};
+}
+
 bool nl_unentered_arms_render(FILE *stream, const NLSource *source,
                               const NLUnenteredArms *known)
 {
     for (size_t i = 0; i < known->count; ++i) {
         NLSourceRange range;
-        const NLDiagnostic note = {
-            .severity = NL_DIAG_NOTE,
-            .code = "UNENTERED-ARM",
-            .message = known->arms[i].match
-                           ? "this is never the variant here, so what "
-                             "follows was accepted without a proof"
-                       : known->arms[i].arm
-                           ? "this is never false here, so what follows was "
-                             "accepted without a proof"
-                           : "this is never true here, so what follows was "
-                             "accepted without a proof",
-            .range = &range};
+        NLDiagnostic note = nl_unentered_arm_note(known, i);
+        note.range = &range;
         if (!diagnostic_range(source, known->arms[i].condition, &range) ||
             !nl_diagnostic_render(stream, &note))
             return false;

@@ -367,6 +367,11 @@ static bool computes(const Writer *w, const NLSyntaxNode *n, unsigned depth)
         return word(&w->text, v->data.call.callee, "len") &&
                v->data.call.arguments &&
                v->data.call.arguments->view.kind == NL_SYNTAX_EXPR_NAME;
+    /* The checker does not see that two such divisions have one result. */
+    if ((v->kind == NL_SYNTAX_USIZE_DIVISION ||
+         v->kind == NL_SYNTAX_USIZE_REMAINDER) &&
+        !literal(&w->text, v->data.equality.right, &negative, &magnitude))
+        return false;
     return operation(v) && v->kind != NL_SYNTAX_SHIFT &&
            computes(w, v->data.equality.left, depth + 1) &&
            computes(w, v->data.equality.right, depth + 1);
@@ -833,6 +838,7 @@ static bool repair(Writer *w, const NLSyntaxNode *place, const Number *known,
     const bool stated =
         condition(&words, place, n, strong, needed, sizeof(needed), &widens) &&
         !unused.failed;
+    nl_repair_needed(w->out, place->view.span, needed);
     advice(w->out, &words, needed, widens, stated);
     nl_repair_clear(&unused);
     return true;

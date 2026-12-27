@@ -4,6 +4,8 @@
 #include "function_body_internal.h"
 #include "newlang/semantic.h"
 
+struct NLReport;
+
 /* More than one finding from one check (#2584).
  *
  * The verdict, the exit status and the first diagnostic belong to the check of
@@ -55,6 +57,9 @@ typedef struct {
      * is found later in the same function is then not reported. */
     bool guess;
     bool leaves; /* the rest of the function is not checked any more */
+    /* The condition that has no proof, in words, and what needs it. */
+    char *needed; /* owned; NULL when it is not known */
+    NLSourceSpan operation;
     NLFix fixes[NL_REPAIR_FIXES];
     size_t fix_count;
     bool failed; /* out of host memory */
@@ -90,6 +95,8 @@ NLFix *nl_repair_fix(NLRepair *repair, NLFixKind kind, NLFixTrust trust,
 /* Adds an edit to the last fix. */
 void nl_fix_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
+void nl_repair_needed(NLRepair *repair, NLSourceSpan operation,
+                      const char *text);
 void nl_repair_clear(NLRepair *repair);
 
 /* What the author wrote at this place of the copy, without the texts that were
@@ -110,10 +117,19 @@ typedef enum {
 typedef NLRecheck NLRechecker(void *context, const NLSource *copy,
                               NLRefusal *out);
 
-/* Reports what else is refused after `first`, which has been reported. At most
- * `each` findings of one function are shown; zero shows all of them. */
-void nl_diagnose_more(FILE *stream, const NLSource *source,
-                      const NLRefusal *first, size_t each, NLRechecker *recheck,
-                      void *context);
+typedef enum {
+    NL_SEARCH_COMPLETE, /* the last copy passes */
+    NL_SEARCH_STUCK,    /* the last refusal could not be passed */
+    NL_SEARCH_CHECKS,   /* there were too many checks */
+    NL_SEARCH_OFF       /* only advice for the first one was asked for */
+} NLSearch;
+
+/* Gives advice for `first`, which has been reported, and with a recheck reports
+ * what else is refused after it. The text form gives no advice for `first`
+ * alone. At most `each` findings of one function are shown; zero shows all of
+ * them. */
+NLSearch nl_diagnose_more(const struct NLReport *report, const NLSource *source,
+                          const NLRefusal *first, size_t each,
+                          NLRechecker *recheck, void *context);
 
 #endif

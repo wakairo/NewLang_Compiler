@@ -6,7 +6,6 @@
 #include "c17_local_field_internal.h"
 #include "checked_c_target.h"
 #include "copy_body_internal.h"
-#include "diagnose.h"
 #include "division_usize_internal.h"
 #include "function_body_internal.h"
 #include "h_origin_internal.h"
@@ -27,6 +26,7 @@
 #include "ordinary_control_internal.h"
 #include "ordinary_integer_internal.h"
 #include "pure_u8_internal.h"
+#include "report.h"
 #include "scalar_comparison_internal.h"
 #include "semantic_internal.h"
 #include "syntax_internal.h"
@@ -69,6 +69,9 @@ static const char help[] =
     "  --errors=one|some\n"
     "             After a refusal, report only that one (the default), or\n"
     "             look for some more. The result stays the same.\n"
+    "  --diagnostic-format=text|json\n"
+    "             Write what the compiler tells for a person (the default),\n"
+    "             or as JSON for a tool, with one object on each line.\n"
     "  --experimental-c17-u8-export FUNCTION SOURCE\n"
     "             Experimental Copy-only u8 export with a fixed C17 header;\n"
     "             not general FFI.\n"
@@ -83,6 +86,13 @@ static FILE *diagnostics;
 static NLRefusal *kept_refusal;
 static const NLSource *kept_source;
 static size_t findings = 1; /* that one function shows */
+static bool json_report;
+static const char *search_result = "off";
+
+static NLReport report_to(FILE *stream)
+{
+    return (NLReport){diagnostics ? diagnostics : stream, json_report};
+}
 
 static int report_error(const char *code, const char *message,
                         const char *argument, int status)
@@ -90,9 +100,8 @@ static int report_error(const char *code, const char *message,
     const NLDiagnosticNote note = {argument, NULL};
     const NLDiagnostic diagnostic = {NL_DIAG_ERROR, "cli", code, message,
                                      NULL,          &note, 1};
-    return nl_diagnostic_render(diagnostics ? diagnostics : stderr, &diagnostic)
-               ? status
-               : 1;
+    const NLReport report = report_to(stderr);
+    return nl_report_error(&report, &diagnostic) ? status : 1;
 }
 
 typedef struct {
@@ -6417,9 +6426,11 @@ static int render_parse_failure(const NLSource *source,
         diagnostic->diagnostic.code != NULL)
         *kept_refusal = (NLRefusal){
             .diagnostic = {diagnostic->diagnostic, diagnostic->span}};
+    const NLCheckDiagnostic shown = {diagnostic->diagnostic, diagnostic->span};
+    const NLReport report = report_to(stderr);
     if (diagnostic->diagnostic.code != NULL &&
-        nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
-                                   diagnostic))
+        nl_report_refusal(&report, source, &shown, &(NLDiagnosticPath){0},
+                          &(NLFound){.number = 1}))
         return 3;
     return report_error("V0-PARSE", "source parsing failed",
                         nl_source_name(source), 3);
@@ -6433,9 +6444,10 @@ static int render_check_failure(const NLSource *source,
         diagnostic->diagnostic.code != NULL)
         *kept_refusal = (NLRefusal){
             .diagnostic = *diagnostic, .path = *path, .parsed = true};
+    const NLReport report = report_to(stderr);
     if (diagnostic->diagnostic.code != NULL &&
-        nl_check_diagnostic_render_with_path(diagnostics ? diagnostics : stderr,
-                                             source, diagnostic, path))
+        nl_report_refusal(&report, source, diagnostic, path,
+                          &(NLFound){.number = 1}))
         return 3;
     return report_error("V0-CHECK", "semantic validation failed",
                         nl_source_name(source), 3);
@@ -7317,9 +7329,11 @@ static int compile_unit(const char *path, const NLSource *source,
             results[selected] = 1;
     *refusal = refusals[selected];
     /* A changed copy has no stream, and tells nothing of its own. */
-    if (!results[selected] && stream)
-        (void)nl_unentered_arms_render(stream, source,
-                                       &readings[selected].unentered);
+    if (!results[selected] && stream) {
+        const NLReport report = report_to(stream);
+        (void)nl_report_unentered(&report, source,
+                                  &readings[selected].unentered);
+    }
     return results[selected];
 }
 
@@ -7360,18 +7374,34 @@ static void show_more(const NLSource *source, const NLRefusal *refusal,
         (void)signal(SIGALRM, SIG_DFL);
         (void)sigprocmask(SIG_UNBLOCK, &alarms, NULL);
         alarm(SECONDS);
-        nl_diagnose_more(stderr, source, refusal, findings, check_copy, check);
+        const NLReport report = report_to(stderr);
+        const NLSearch end =
+            nl_diagnose_more(&report, source, refusal, findings,
+                             findings == 1 ? NULL : check_copy, check);
         fflush(stderr);
-        _exit(0);
+        _exit((int)end);
     }
     if (child > 0)
         while (waitpid(child, &status, 0) < 0 && errno == EINTR)
             ;
-    if (child < 0 || status != 0)
-        fprintf(stderr, "note: the search for more refusals stopped here%s\n",
-                child > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM
-                    ? ", because it took too long"
-                    : ", because of a failure in the compiler");
+    static const struct {
+        const char *name, *words;
+    } ends[] = {{"complete", NULL},
+                {"stuck", NULL},
+                {"checks", "there were too many checks"},
+                {"off", NULL},
+                {"time", "it took too long"},
+                {"failure", "of a failure in the compiler"}};
+    const size_t end =
+        child > 0 && WIFEXITED(status) && WEXITSTATUS(status) <= NL_SEARCH_OFF
+            ? (size_t)WEXITSTATUS(status)
+        : child > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM ? 4
+                                                                          : 5;
+    search_result = ends[end].name;
+    if (ends[end].words && !json_report)
+        fprintf(stderr,
+                "note: the search for more refusals stopped here, because %s\n",
+                ends[end].words);
 }
 
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
@@ -7386,7 +7416,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     const int result =
         compile_unit(path, source, check_only, export_name, output, library,
                      assume_contracts, stderr, &refusal);
-    if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
+    if (result == 3 && (findings != 1 || json_report) &&
+        refusal.diagnostic.diagnostic.code) {
         CopyCheck check = {path, assume_contracts};
         show_more(source, &refusal, &check);
     }
@@ -7620,7 +7651,7 @@ static int emit_c17_to(const char *output, const char *source)
     return emit_c17_to_with_contracts(output, source, false);
 }
 
-int main(int argc, char **argv)
+static int command(int argc, char **argv)
 {
     bool explicit_contracts = false, assume_contracts = false;
     /* Embedded callers may supply exactly argc slots. Keep that vector intact.
@@ -7648,6 +7679,9 @@ int main(int argc, char **argv)
             findings = argv[i][9] == 's' ? 5 : 1;
             continue;
         }
+        if (strcmp(argv[i], "--diagnostic-format=json") == 0 ||
+            strcmp(argv[i], "--diagnostic-format=text") == 0)
+            continue; /* main has read it */
         if (strncmp(argv[i], option, sizeof(option) - 1) != 0) {
             if (positional < 4)
                 arguments[positional] = argv[i];
@@ -7717,4 +7751,17 @@ int main(int argc, char **argv)
     return assume_contracts
                ? compile_v0_with_contracts(arguments[1], false, NULL, true)
                : compile_v0(arguments[1], false, NULL);
+}
+
+/* A tool gets JSON for every outcome, also for a wrong command. */
+int main(int argc, char **argv)
+{
+    for (int i = 1; i < argc; ++i)
+        if (strncmp(argv[i], "--diagnostic-format=", 20) == 0)
+            json_report = strcmp(argv[i] + 20, "json") == 0;
+    const NLReport report = {stderr, json_report};
+    if (!nl_report_start(&report, NEWLANG_VERSION))
+        return 1;
+    const int status = command(argc, argv);
+    return nl_report_end(&report, status, search_result) ? status : 1;
 }
