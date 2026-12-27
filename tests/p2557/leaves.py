@@ -172,6 +172,12 @@ GOOD["no Break, an allocation"] = (
     + "loop (i = usize(0)) { " + NEXT % ("let v = loan_read(life) { |s| let q = ref_from_ptr(read, cell, s); read(q) }; "
                                          + close("life", "a") + "return v;") + " } } } }\n"
     "fn main() -> unit { let a = work(usize(0)); let b = work(usize(3)); assert(a == u8(2)); assert(a == b); }\n", ONCE)
+# The caller still has the domain that it lends, so only the one of the function has ended at each Return.
+LENT = ("fn work(d: ref<read,LifetimeDomain>, p: ptr<u8>, n: usize) -> u8 { let own = lifetime_domain(); "
+        "loop (i = usize(0)) { " + NEXT % "let q = ref_from_ptr(read, p, d); let v = read(q); finalize_domain(own); return v;"
+        + " } }\nfn main() -> unit { match try_allocate_one<u8>() { None => { unit }, Some(grant) => { " + CELL
+        + "let v = loan_read(life) { |s| work(s, cell, usize(3)) }; assert(v == u8(2)); " + close("life", "a") + " unit } } }\n")
+GOOD["no Break, a domain that is lent"] = (LENT, "+1 -1 ")
 TWO = (TYPES + "fn work(n: usize) -> unit { match try_allocate_one<u8>() { None => { unit }, Some(grant) => { " + OPEN
        + "match try_allocate_one<u8>() { None => { deallocate(a, r); unit }, Some(second) => { "
          "let OneBacking { allocation: b, raw: q } = second; loop (i = usize(0), x = a, y = b) { "
@@ -191,6 +197,8 @@ BAD = {
     "carried, a fact of the first": (carried("LifetimeDomain", "let v = loan_read(m) { |s| let q = ref_from_ptr(read, cell, s); "
                                              "read(q) }; let d = v - u8(2); loan_read(m) { |s| let w = ref_from_ptr(write, cell, s); "
                                              "store(w, u8(0)) }; continue(i + usize(1), m);"), "INTEGER-ARITHMETIC-PRECISION"),
+    "one Return of two forgets": (LENT.replace("if (i < n)", "if (i == usize(1)) { return u8(2); } else { unit }; if (i < n)"),
+                                  "P5-SCOPE-OBLIGATION"),
     "a Return that forgets": (leave("u8", "u8(1)", "loop (i = usize(0)) { if (i == usize(2)) { return u8(2); } else { unit }; "
                                     + NEXT % "finalize_domain(d); @" + " }")[0], "P5-SCOPE-OBLIGATION"),
     "a Return that ends twice": (leave("u8", "u8(1)", FINISH.replace("finalize_domain(d)", "finalize_domain(d); finalize_domain(d)"))[0],

@@ -13078,7 +13078,10 @@ static bool close_returned_frame(Check *check, NLSourceSpan span)
 }
 
 /* A domain that every Return has ended, or left before it began, has ended for
- * the caller. Only this frame, which no path reaches, still has it live. */
+ * the caller. Only this frame, which no path reaches, still has it live. Each
+ * Return is compared with the frame afterwards, so an error here can refuse a
+ * program but not accept a wrong one. The frame stays as it is if there is no
+ * Return, and a domain stays live as long as a place of the frame needs it. */
 static void end_returned_domains(Check *check)
 {
     NLSemanticContext *const c = check->context;

@@ -1012,7 +1012,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_executable(control_test tests/unit/control_test.c)
     target_link_libraries(control_test PRIVATE newlang_semantic)
     target_link_options(control_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=realloc)
-    foreach(group exits header origins failure integration)
+    foreach(group exits header owner origins failure integration)
         add_test(NAME p14_pre_${group}.unit COMMAND control_test ${group})
     endforeach()
 
