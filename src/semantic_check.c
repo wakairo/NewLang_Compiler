@@ -316,16 +316,15 @@ static const char *full_table(const NLSemanticContext *c)
 {
     if (c->value_count == NL_SEMANTIC_MAX_ENTRIES)
         return "one entry and all of its calls have more than " LIMIT_TEXT(
-            NL_SEMANTIC_MAX_ENTRIES) " values, and each call checks the body "
-                                     "of its function again; make the calls "
-                                     "in a loop, or make fewer of them";
+            NL_SEMANTIC_MAX_ENTRIES) " values; make the calls in a loop, or "
+                                     "move "
+                                     "some of them to another function";
     if (c->binding_count == NL_SEMANTIC_MAX_ENTRIES ||
         c->place_count == NL_SEMANTIC_MAX_ENTRIES)
         return "one entry and all of its calls have more than " LIMIT_TEXT(
-            NL_SEMANTIC_MAX_ENTRIES) " names and places, and each call checks "
-                                     "the body of its function again; make "
-                                     "the calls in a loop, or make fewer of "
-                                     "them";
+            NL_SEMANTIC_MAX_ENTRIES) " names and places; make the calls in a "
+                                     "loop, or move some of them to another "
+                                     "function";
     return "P3 implementation resource budget exceeded";
 }
 
@@ -3751,6 +3750,7 @@ static bool affine_sum_relay_signature(const NLSemanticContext *c,
            !c->types[result - 1].view.owns_heap;
 }
 
+static bool without_numbers(const Check *check);
 static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                                      NLTypeId expected_parameter,
                                      size_t function_id)
@@ -3952,9 +3952,9 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
             view(check, id)->first_argument = arguments[i];
         } else {
             NLCheckedNodeView *earlier = view(check, tail);
-            if (quantity_pair && earlier->kind == NL_CHECKED_REGISTERED_CALL &&
-                earlier->body_backed && !earlier->answered &&
-                earlier->argument_count &&
+            if (quantity_pair && !without_numbers(check) &&
+                earlier->kind == NL_CHECKED_REGISTERED_CALL &&
+                earlier->body_backed && earlier->argument_count &&
                 nl_quantity_usize_function(c, earlier->function,
                                            earlier->argument_count)) {
                 if (!host(check,
@@ -9539,6 +9539,11 @@ struct CallAnswers {
     bool without_numbers;
 };
 
+static bool without_numbers(const Check *check)
+{
+    return check->answers && check->answers->without_numbers;
+}
+
 static bool grow(void *list, size_t *count, size_t size, bool *out_of_memory)
 {
     void **const at = list;
@@ -9750,8 +9755,7 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
     for (size_t i = 0; !w.failed && i < f->count; ++i) {
         const NLCheckedNodeView *const a =
             nl_checked_node_view(caller->artifact, arguments[i]);
-        if (caller->answers->without_numbers &&
-            plain_data(c, f->parameters[i], 0))
+        if (without_numbers(caller) && plain_data(c, f->parameters[i], 0))
             continue;
         key_value(&w, a->result_count == 1 ? a->results[0].value : 0);
     }
