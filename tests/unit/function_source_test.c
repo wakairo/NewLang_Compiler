@@ -524,7 +524,7 @@ static bool limits(void)
           d.input_index == SIZE_MAX);
     nl_syntax_tree_destroy(tree);
     nl_source_destroy(source);
-    char chain[8192] = "";
+    static char chain[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS * 40];
     for (size_t i = 0; i < NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS; ++i) {
         char declaration[80];
         if (i + 1 == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)

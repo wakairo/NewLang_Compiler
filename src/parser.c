@@ -155,12 +155,16 @@ static bool expect_word(NLParser *parser, const char *spelling,
     return false;
 }
 
+#define NUMBER_TEXT(number) #number
+#define NODE_TEXT(number) NUMBER_TEXT(number)
+
 static NLSyntaxNode *node(NLParser *parser, NLSyntaxKind kind,
                           NLSourceSpan span)
 {
     if (parser->tree->node_count >= NL_PARSER_MAX_NODES) {
         fail(parser, NL_PARSE_RESOURCE_LIMIT, span, "P2-NODE-LIMIT",
-             "the source has more than 4096 syntax nodes");
+             "the source has more than " NODE_TEXT(
+                 NL_PARSER_MAX_NODES) " syntax nodes");
         return NULL;
     }
     NLSyntaxNode *const result =
