@@ -72,6 +72,16 @@ static inline bool nl_same_ids(const size_t *a, const size_t *b, size_t count)
 }
 NLCheckStatus nl_sem_set_fields(NLSemanticContext *, NLValueId,
                                 const NLValueId *, size_t);
+/* What is known of the payload that the value has as this variant. */
+static inline NLValueId nl_sem_payload_bounds(const NLSemanticValueView *value,
+                                              size_t variant)
+{
+    return value->payload_bounds ? value->payload_bounds[variant - 1] : 0;
+}
+/* Takes one entry for each of NL_SEMANTIC_MAX_VARIANTS. */
+NLCheckStatus nl_sem_set_payload_bounds(NLSemanticContext *,
+                                        NLSemanticValueView *,
+                                        const NLValueId *);
 
 typedef struct {
     size_t size, alignment, maximum;

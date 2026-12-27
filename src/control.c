@@ -1206,15 +1206,16 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
                (!a->sum_payload || package_includes(h, a->sum_payload, c,
                                                     b->sum_payload, depth + 1));
     for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
-        const NLValueId bounds = a->payload_bounds[v - 1];
+        const NLValueId bounds = nl_sem_payload_bounds(a, v);
         if (absent_variant(b, v)) {
             continue;
         }
         if (absent_variant(a, v) ||
-            (bounds && !package_includes(h, bounds, c,
-                                         b->variant ? b->sum_payload
-                                                    : b->payload_bounds[v - 1],
-                                         depth + 1)))
+            (bounds &&
+             !package_includes(h, bounds, c,
+                               b->variant ? b->sum_payload
+                                          : nl_sem_payload_bounds(b, v),
+                               depth + 1)))
             return false;
     }
     return true;

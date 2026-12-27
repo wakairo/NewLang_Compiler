@@ -742,6 +742,18 @@ NLCheckStatus nl_sem_set_fields(NLSemanticContext *c, NLValueId value,
     return nl_list_ids(c, fields, count, &v->fields);
 }
 
+NLCheckStatus nl_sem_set_payload_bounds(NLSemanticContext *c,
+                                        NLSemanticValueView *value,
+                                        const NLValueId *bounds)
+{
+    value->payload_bounds = NULL;
+    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+        if (bounds[i])
+            return nl_list_ids(c, bounds, NL_SEMANTIC_MAX_VARIANTS,
+                               &value->payload_bounds);
+    return NL_CHECK_OK;
+}
+
 NLCheckStatus nl_sem_fresh_fact(NLSemanticContext *c, NLValueFactId *out)
 {
     if (c->last_value_fact == SIZE_MAX) {

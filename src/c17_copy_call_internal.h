@@ -672,7 +672,7 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
     }
     if (nl_link_type(c, a.type) && !a.variant &&
         (a.absent_variants != b.absent_variants ||
-         memcmp(a.payload_bounds, b.payload_bounds, sizeof(a.payload_bounds))))
+         a.payload_bounds != b.payload_bounds))
         return false;
     if (a.sum_payload &&
         !copy_call_same_package(c, a.sum_payload, b.sum_payload, depth + 1))
@@ -2149,7 +2149,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             }
             if (!borrowed && !value.variant &&
                 nl_link_pointer_type(f->context, type)) {
-                const NLValueId proof = value.payload_bounds[root->variant - 1];
+                const NLValueId proof =
+                    nl_sem_payload_bounds(&value, root->variant);
                 NLSemanticBindingView binding;
                 NLSemanticValueView assumed, used;
                 if (proof &&
@@ -3585,7 +3586,8 @@ static bool copy_call_heap(CopyCallPlan *plan, CopyCallFrame *frame,
            copy_call_package(c, node->type, node->results[0].value, 0,
                              &option) &&
            !option.variant && !option.absent_variants &&
-           nl_semantic_value_view(c, option.payload_bounds[1], &array) &&
+           nl_semantic_value_view(c, nl_sem_payload_bounds(&option, 2),
+                                  &array) &&
            nl_heap_array_type(c, array.type) &&
            c->types[node->type - 1].variant_types[1] == array.type &&
            array.length_value == arg->results[0].value;
