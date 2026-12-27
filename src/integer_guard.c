@@ -2594,6 +2594,7 @@ struct NLIntegerLinear {
     NLLinearForm factors[2]; /* of the product that is asked for, if any */
     size_t product;          /* its atom */
     bool multiplies;
+    bool signs; /* a factor of it can be negative as far as its type says */
     const NLLinearFact *known; /* all that was known, when it failed */
     const NLLinearFact *open;  /* the only edge of a join that failed */
     bool asked;
@@ -3265,7 +3266,7 @@ static bool linear_most(NLIntegerLinear *l, const NLLinearFact *facts,
     return found;
 }
 
-/* The two operands of this operation, if an unsigned one issued the atom. */
+/* The two operands of this operation, if one issued the atom. */
 static bool linear_operands(NLIntegerLinear *l, size_t index,
                             NLIntegerOp operation, NLLinearForm operands[2])
 {
@@ -3275,8 +3276,7 @@ static bool linear_operands(NLIntegerLinear *l, size_t index,
     const NLIntegerType *const type =
         n ? linear_type(atom.world, n->type) : NULL;
     const NLCheckedNodeView *const left =
-        type && type->family == NL_INTEGER_UNSIGNED &&
-                range_operation(atom.owner, n, type) == operation
+        type && range_operation(atom.owner, n, type) == operation
             ? nl_checked_node_view(atom.owner, n->first_argument)
             : NULL;
     return left &&
@@ -3286,36 +3286,51 @@ static bool linear_operands(NLIntegerLinear *l, size_t index,
                         &operands[1]);
 }
 
+static bool linear_positive(NLIntegerLinear *l, const NLLinearFact *facts,
+                            const NLLinearForm *value)
+{
+    NLLinearForm negative = {0};
+    return nl_linear_add(&negative, value, -1) &&
+           linear_proves(l, facts, &negative) == NL_LINEAR_YES;
+}
+
 /* A bound of one factor leaves a multiple of the other. Where x <= a / y, the
- * product x * y is at most a.
+ * product x * y is at most a, and not negative, if x and a are not. A negative
+ * y makes the quotient and x zero. A bound needs both factors to be positive.
  * An edge can compare with the quotient only if the division was evaluated. On
  * another edge x is zero, and so is the product. a is not less there either. */
 static const NLLinearFact *linear_bounded(NLIntegerLinear *l,
                                           const NLLinearForm *self,
                                           const NLLinearForm factors[2],
-                                          const NLLinearFact *facts)
+                                          bool signs, const NLLinearFact *facts)
 {
     const NLLinearFact *result = facts;
+    const NLLinearForm zero = {0};
     const size_t count = l->atom_count;
+    const bool positive[] = {!signs || linear_positive(l, facts, &factors[0]),
+                             !signs || linear_positive(l, facts, &factors[1])};
+    bool found = positive[0] && positive[1];
     for (size_t i = 0; i < 2; ++i) {
         NLWide most;
         NLLinearForm multiple = {0}, operands[2];
-        if (linear_most(l, facts, &factors[i], &most) &&
+        if (positive[0] && positive[1] &&
+            linear_most(l, facts, &factors[i], &most) &&
             nl_linear_add(&multiple, &factors[1 - i], most))
             result = linear_at_most(l, self, &multiple, 0, result);
-        for (size_t q = 0; q < count; ++q) {
-            NLLinearForm order = factors[i], negative = {0};
+        for (size_t q = 0; positive[i] && q < count; ++q) {
+            NLLinearForm order = factors[i];
             const NLLinearForm quotient = linear_self(l, q);
             if (linear_operands(l, q, NL_INTEGER_DIV, operands) &&
                 nl_linear_same(&operands[1], &factors[1 - i]) &&
                 nl_linear_add(&order, &quotient, -1) &&
-                nl_linear_add(&negative, &operands[0], -1) &&
                 linear_proves(l, facts, &order) == NL_LINEAR_YES &&
-                linear_proves(l, facts, &negative) == NL_LINEAR_YES)
+                linear_positive(l, facts, &operands[0])) {
                 result = linear_at_most(l, self, &operands[0], 0, result);
+                found = true;
+            }
         }
     }
-    return result;
+    return signs && found ? linear_at_most(l, &zero, self, 0, result) : result;
 }
 
 /* What the facts say of the product that is asked for. */
@@ -3325,21 +3340,24 @@ static const NLLinearFact *linear_asked(NLIntegerLinear *l,
     if (!l->multiplies || l->failed)
         return facts;
     const NLLinearForm self = {.count = 1, .terms = {{l->product, 1}}};
-    return linear_bounded(l, &self, l->factors, facts);
+    return linear_bounded(l, &self, l->factors, l->signs, facts);
 }
 
-/* Of two products with
- * one factor in common, the one with the smaller other factor is smaller, by
- * the common factor at least. So y * w + x < h * w follows from y < h and
- * x < w. */
+/* Of two products with one factor in common, the one with the smaller other
+ * factor is smaller, by the common factor at least. So y * w + x < h * w
+ * follows from y < h and x < w. Nothing is said of a negative factor. */
 static const NLLinearFact *linear_product(NLIntegerLinear *l, size_t index,
                                           const NLLinearFact *facts)
 {
     const NLLinearForm self = linear_self(l, index);
     NLLinearForm ours[2], theirs[2];
+    const bool signs = l->atoms[index].offset;
     if (!linear_operands(l, index, NL_INTEGER_MUL, ours))
         return facts;
-    const NLLinearFact *result = linear_bounded(l, &self, ours, facts);
+    const NLLinearFact *result = linear_bounded(l, &self, ours, signs, facts);
+    if (signs && !(linear_positive(l, facts, &ours[0]) &&
+                   linear_positive(l, facts, &ours[1])))
+        return result;
     const size_t count = l->atom_count;
     for (size_t other = 0; other < count; ++other) {
         if (other == index || !linear_evaluated(l, other, l->scope->edge) ||
@@ -3375,9 +3393,8 @@ linear_truncated(NLIntegerLinear *l, const NLLinearForm *self, NLIntegerOp op,
     if (divisor->count || by < 1)
         return facts;
     const NLLinearForm zero = {0}, most = {.constant = by - 1};
-    NLLinearForm negative = {0}, scaled = {0};
-    const bool positive = nl_linear_add(&negative, dividend, -1) &&
-                          linear_proves(l, facts, &negative) == NL_LINEAR_YES;
+    NLLinearForm scaled = {0};
+    const bool positive = linear_positive(l, facts, dividend);
     if (op == NL_INTEGER_REM) {
         const NLLinearForm least = {.constant = 1 - by};
         facts = linear_at_most(l, self, &most, 0, facts);
@@ -3541,6 +3558,7 @@ typedef struct {
     NLCheckedNodeId length;            /* the length of this span is taken */
     bool least;   /* the bound is a lower one, so all of that changes sign */
     bool product; /* the sum is multiplied by a value that is no constant */
+    bool signs;   /* and the types have negative values */
     NLWide constant;
     /* Or a relation of a loop, where the parameters stand for the values that
      * an edge gives them, and its result for the operand of a Break. */
@@ -3627,6 +3645,7 @@ static bool linear_goal(NLIntegerLinear *l, const LinearGoal *goal,
                                      goal->added, 0, &l->factors[0]) &&
                         linear_value(l, goal->fragment, goal->world,
                                      goal->times, 0, &l->factors[1]);
+        l->signs = goal->signs;
         sum = (NLLinearForm){.count = 1, .terms = {{l->product, 1}}};
         return l->multiplies && linear_add(l, out, &sum, 1);
     }
@@ -3655,6 +3674,18 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     if (!l->failed && proves != NL_LINEAR_YES) {
         facts =
             linear_strict(l, linear_asked(l, linear_edge(l, l->site, facts)));
+        proves = linear_proves(l, facts, &goal);
+    }
+    /* An earlier fact can be what tells the sign of a factor on an edge. */
+    if (!l->failed && proves != NL_LINEAR_YES && l->signs) {
+        l->beside = facts;
+        const bool read = path.facts(path.context, l);
+        l->beside = NULL;
+        if (!read)
+            return false;
+        facts = linear_strict(
+            l, linear_asked(l, linear_edge(l, l->site,
+                                           linear_meet(l, l->facts, facts))));
         proves = linear_proves(l, facts, &goal);
     }
     if (l->failed)
@@ -3852,11 +3883,9 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
                                  : &goal.second) = right;
         if (!linear_fits(goal, type, true, path, fits))
             return false;
-        return *fits || op != NL_INTEGER_MUL ||
-               linear_multiplied(f, world, type,
-                                 (NLCheckedNodeId[]){left, right}, path, fits);
-    }
-    if (divides) {
+        goal.signs = true;
+        goal.constant = -(NLWide)nl_integer_sign(type) + 1;
+    } else if (divides) {
         goal.subtracted = right;
         goal.constant = 1;
     } else if (nl_integer_shift(op)) {
@@ -3870,7 +3899,7 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
         *(op == NL_INTEGER_MUL ? &goal.times : &goal.second) = right;
         goal.constant = -(NLWide)nl_integer_mask(type);
     }
-    if (!linear_proved(&goal, path, fits))
+    if (!goal.signs && !linear_proved(&goal, path, fits))
         return false;
     if (*fits || op != NL_INTEGER_MUL)
         return true;
@@ -3879,7 +3908,8 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
         return false;
     if (*fits)
         return true;
-    /* No loop is asked for a relation of a product that has no value yet. */
+    /* No loop is asked for a relation of a product that has no value yet. One
+     * whose factors are not negative needs no question about a lower end. */
     goal.product = true;
     path.finds = false;
     return linear_proved(&goal, path, fits);
