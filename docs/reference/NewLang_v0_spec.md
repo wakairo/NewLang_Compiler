@@ -402,7 +402,7 @@ fn main() -> unit {
 
 ### 移転、分解、解放
 
-`HeapArray<T>` は普通の non-Copy 値として扱い、value-use（§4.7）、評価順（§7）、消費と移転（§18.6）、合流と退出（§§27.3–4、27.9）の規則をそのまま用いる。持ち主の移転は、領域、要素、長さ、governing identity を変えず、要素を写さない。貸出中の持ち主と、それを field に持つ積は、消費も移転もできない（§13.7）。
+`HeapArray<T>` は普通の non-Copy 値として扱い、value-use（§4.7）、評価順（§7）、消費と移転（§18.6）、合流と退出（§§27.3–4、27.9）の規則をそのまま用いる。持ち主の移転は、領域、要素、長さ、governing identity を変えず、要素を写さない。貸出中の持ち主と、それを field に持つ積は、消費も移転もできない（§13.7）。ただし、下の「持ち主の入替え」の操作は、`w` で貸出中の place の持ち主を替えられる。
 
 次の位置に使える。
 
@@ -424,16 +424,16 @@ place にある `HeapArray<T>` の持ち主を、別の持ち主に替えるこ�
 
 入替えを起こしうる操作には、次を適用する。
 
-- **借りた範囲。** place にある持ち主の領域から得た範囲、要素の ref、それらに依存する値が live な間は、操作を拒否する。live かどうかは §13.5a に従い、compiler は束縛の scope の終わりまで live と扱ってよい。別の place から得たと示せない時も拒否する。要素の型や、範囲と ref の違いは、別の place である証拠にならない。
+- **借りた範囲。** place にある持ち主の領域から得た範囲、要素の ref、それらに依存する値が live な間は、操作を拒否する。束縛に受けていない、評価の途中の範囲と ref も数える。live かどうかは §13.5a に従い、compiler は束縛の scope の終わりまで live と扱ってよい。別の place から得たと示せない時も拒否する。要素の型や、範囲と ref の違いは、別の place である証拠にならない。
 - **失効。** 入替えの前に得た上の範囲と ref は、入替えの後に使えない。新しい領域の番地が古い領域と同じでも変わらない。place を指す ref は引き続き使え、そこから得る範囲は新しい持ち主のものになる。
 - **関数を越える時。** 関数が入替えを起こしうる時は、その効果を呼出しごとに実際の place へ当てはめ、呼ぶ側と、間のすべての関数で借りた範囲を同じ条件で確かめる（§§13.5b、25.11）。仮引数どうしの重なりのように、関数の中だけでは決まらない時も、すべての呼出しで確かめる。`if` の片方だけや、くり返しの二周目以降の入替えも数える。
-- **事実。** 入替えが起きた経路では、place の長さと要素の事実を失い、新しい持ち主の事実に替わる。くり返しや合流の後は、到達しうるすべての辺で成り立つものだけが残る。入替えを起こしえない呼出しは、長さの事実を失わせない。
+- **事実。** 入替えが起きた経路では、place の長さと要素の事実を失い、新しい持ち主の事実に替わる。同じ place かもしれない別の place についても、前の長さと要素の事実を使わない。呼出しごとに実際の place を当てはめる検査をこれに代える時は、すべての呼出しで行う。くり返しや合流の後は、到達しうるすべての辺で成り立つものだけが残る。入替えを起こしえない呼出しは、長さの事実を失わせない。
 - **起きなかった経路。** place の持ち主、要素、長さ、解放の責務は前のままとする。新しい持ち主の確保に失敗した時は、入替えの前なので、これに当たる。
 - **領域。** 入替えそのものは、要素を写すことも、新しい領域が古い領域と別の番地にあることも求めない。place に持ち主が無い時点は、ソースから見えない。
 
 ### この版で選ばないもの
 
-`HeapArray<T>` そのものの place には、上の「持ち主の入替え」の `replace` だけを使える。`store` と `swap` は使えない。`HeapArray<T>` を内包する型の place に、参照越しの `replace`、`store`、`swap` は使えない。直接の貸出、`r@label`、仮引数、直和の payload など、どこから得た ref でも同じとする。内包は積、直和、固定 Array、generic の実体を通して再帰的に決める。
+`HeapArray<T>` そのものの place には、上の「持ち主の入替え」の操作だけを使える。`store` と `swap` は使えない。`HeapArray<T>` を内包する型の place に、参照越しの `replace`、`store`、`swap` は使えない。直接の貸出、`r@label`、仮引数、直和の payload など、どこから得た ref でも同じとする。内包は積、直和、固定 Array、generic の実体を通して再帰的に決める。
 
 ほかに、伸長と再確保、初期化しない確保、ほかの確保器、`HeapArray` の直接の ref の仮引数、`HeapArray` を運ぶ `Option` と直和についての §26.26a の選ばない位置、loop parameter、固定 Array の要素、generic の実引数、heap root への配置は **Deferred** とする。要素の ref への `ptr_from_ref` も選ばない。
 
@@ -3937,7 +3937,7 @@ checked artifact の証拠では、単位、型、実フィールド、実 sourc
 | `r@label` | scoped ordinary ref の binding 又は formal `r` から、実際の fixed child に同じ mode の ordinary ref を導出する。parent loan、governing lifetime と actual field の依存を保持する。 |
 | §17.4 の ordinary ref 操作 | 実際に得た fixed child の ref に §17.4 を適用する。direct の `r@label` を実参照の引数に書ける。 |
 
-この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。§3.2c の `HeapArray<T>` の field には、`r@label` と、`loan_read(local@label)`／`loan_write(local@label)` だけを適用し、得た ref は `array_span` と、§3.2c の「持ち主の入替え」の `replace` にだけ使える。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
+この節の source は上記 §16.3／§16.4 の完成した型のうち、current な Copy fixed child に適用する。§3.2c の `HeapArray<T>` の field には、`r@label` と、`loan_read(local@label)`／`loan_write(local@label)` だけを適用し、得た ref は `array_span` と、§3.2c の「持ち主の入替え」の操作にだけ使える。ordinary ref 操作には §17.4 の条件を適用する。actual child を値で読むときは Copy の関係を保つ。通常の ref の mode は、親の mode や実裏付けより強くならない。ordinary write の独立適格性は §11 と §13.8 に従う。core call の解決は §17.4 に従う。
 
 `replace` は actual 旧値を返し、固定フィールドと enclosing root の incarnation を保つ。Change の対象は選んだ child と必要な祖先の current fact。sum field の全体を置換した場合には §26.7 に従い旧 occurrence を終了して該当する新しい occurrence を開始する。既に別であると証明した sibling の値と occurrence は保つ。効果を受ける place への依存を持つ capability が live な場合は、通常の競合条件で拒否する。caller-visible ref を受け取る known direct helper でも actual projection・mode・caller scope と effect を各 call で照合する。
 
