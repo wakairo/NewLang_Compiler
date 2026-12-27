@@ -9300,6 +9300,7 @@ typedef struct CallAnswer {
     size_t member_count;
     AnswerWrite *writes;
     size_t write_count;
+    bool *out_of_memory;
     /* For an entry: the walked body, or NULL after a trial discarded it. */
     const NLCheckedFragment *evidence;
 } CallAnswer;
@@ -9307,18 +9308,21 @@ struct CallAnswers {
     CallAnswer *first[256];
     CallAnswer *of[NL_SEMANTIC_MAX_ENTRIES + 1]; /* each function */
     size_t used, kept, asked; /* counts */
+    bool out_of_memory;
     size_t spared; /* work that answers stood for */
     size_t cheap; /* less work is done again for a call that knows more */
     bool compare; /* walk each body again, and compare */
 };
 
-static bool grow(void *list, size_t *count, size_t size)
+static bool grow(void *list, size_t *count, size_t size, bool *out_of_memory)
 {
     void **const at = list;
     if (!(*count & (*count - 1))) {
         void *const more = realloc(*at, (*count ? 2 * *count : 1) * size);
-        if (!more)
+        if (!more) {
+            *out_of_memory = true;
             return false;
+        }
         *at = more;
     }
     ++*count;
@@ -9411,7 +9415,8 @@ typedef struct {
 static void key_add(KeyWriter *w, uint64_t word)
 {
     if (!w->failed &&
-        !grow(&w->answer->key, &w->answer->key_count, sizeof(word)))
+        !grow(&w->answer->key, &w->answer->key_count, sizeof(word),
+              w->answer->out_of_memory))
         w->failed = true;
     if (!w->failed)
         w->answer->key[w->answer->key_count - 1] = word;
@@ -9511,7 +9516,8 @@ static void key_value(KeyWriter *w, NLValueId id)
     const NLIntegerType *const integer =
         nl_integer_kind(w->c->types[v->type - 1].view.kind);
     if (!w->failed &&
-        !grow(&w->answer->facts, &w->answer->fact_count, sizeof(NumberFacts)))
+        !grow(&w->answer->facts, &w->answer->fact_count, sizeof(NumberFacts),
+              w->answer->out_of_memory))
         w->failed = true;
     if (!w->failed)
         w->answer->facts[w->answer->fact_count - 1] =
@@ -9551,8 +9557,12 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
                    .values = calloc(c->value_count + 1, sizeof(size_t)),
                    .places = calloc(c->place_count + 1, sizeof(size_t))};
     w.failed = !w.answer || !w.values || !w.places;
-    if (w.answer)
+    if (w.failed)
+        caller->answers->out_of_memory = true;
+    if (w.answer) {
         w.answer->function = id;
+        w.answer->out_of_memory = &caller->answers->out_of_memory;
+    }
     key_add(&w, (uint64_t)caller->unreached << 1 |
                     (uint64_t)caller->allocated_slice << 2 |
                     (uint64_t)(caller->allocated_slice &&
@@ -9598,7 +9608,8 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
             const size_t start = w.answer->key_count;
             key_type(&w, v->type);
             key_reference(&w, &r);
-            if (w.failed || !grow(&lent, &lent_count, sizeof(*lent))) {
+            if (w.failed || !grow(&lent, &lent_count, sizeof(*lent),
+                                  w.answer->out_of_memory)) {
                 w.failed = true;
                 break;
             }
@@ -9691,14 +9702,16 @@ static size_t answer_part(CallAnswer *a, const NLSemanticContext *c,
 {
     const NLSemanticValueView v = c->values[id - 1];
     if (v.reference.place || v.reference_count || v.value_dependency_count ||
-        v.length_value || !grow(&a->parts, &a->part_count, sizeof(*a->parts)))
+        v.length_value || !grow(&a->parts, &a->part_count, sizeof(*a->parts),
+              a->out_of_memory))
         return 0;
     const size_t part = a->part_count,
                  bounds = v.payload_bounds ? NL_SEMANTIC_MAX_VARIANTS : 0,
                  first = a->member_count;
     a->parts[part - 1] = (AnswerPart){.view = v, .first = first};
     for (size_t i = 0; i < v.field_count + 1 + bounds; ++i) {
-        if (!grow(&a->members, &a->member_count, sizeof(*a->members)))
+        if (!grow(&a->members, &a->member_count, sizeof(*a->members),
+              a->out_of_memory))
             return 0;
         a->members[a->member_count - 1] = 0;
     }
@@ -9807,7 +9820,8 @@ static bool answer_writes(CallAnswer *a, const NLSemanticContext *c,
         return true;
     }
     if (!p.current_value ||
-        !grow(&a->writes, &a->write_count, sizeof(*a->writes)))
+        !grow(&a->writes, &a->write_count, sizeof(*a->writes),
+              a->out_of_memory))
         return false;
     AnswerWrite *const w = &a->writes[a->write_count - 1];
     *w = *at;
@@ -9826,6 +9840,8 @@ static bool answer_note(Check *caller, CallAnswer *a, NLCheckedNodeId call,
     /* The walk can have replaced the world, and the signature with it. */
     const NLFunctionEntry *const f = &c->functions[a->function - 1];
     bool *const explained = calloc(place_count + 1, sizeof(*explained));
+    if (!explained)
+        *a->out_of_memory = true;
     bool ok = explained && !n->terminates && n->result_count <= 1 &&
               c->domain_count == domain_count &&
               c->region_count == region_count;
@@ -9989,10 +10005,13 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     const NLSemanticContext *const c = caller->context;
     CallAnswer *const key =
         answer_key(caller, view(caller, call_id)->function, function, arguments);
-    if (!key)
-        return walk_body(caller, call_id, function, arguments,
-                         expected_parameter);
     CallAnswers *const answers = caller->answers;
+    const NLSourceSpan span = view(caller, call_id)->span;
+    if (!key)
+        return (!answers || !answers->out_of_memory ||
+                host(caller, NL_CHECK_OUT_OF_MEMORY, span)) &&
+               walk_body(caller, call_id, function, arguments,
+                         expected_parameter);
     ++answers->asked;
     const size_t bucket = answer_bucket(key);
     const CallAnswer *found =
@@ -10029,10 +10048,14 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                  work = *caller->body_budget + *caller->branch_budget +
                         answers->spared;
     PlaceBefore *const before = malloc((places + 1) * sizeof(*before));
-    for (size_t i = 0; before && i < places; ++i)
+    if (!before) {
+        answer_free(key);
+        return host(caller, NL_CHECK_OUT_OF_MEMORY, span);
+    }
+    for (size_t i = 0; i < places; ++i)
         before[i] = (PlaceBefore){c->places[i].current_value,
                                   c->places[i].current_fact, c->places[i].live};
-    const bool ok =
+    bool ok =
         walk_body(caller, call_id, function, arguments, expected_parameter);
     key->work = *caller->body_budget + *caller->branch_budget +
                 answers->spared - work;
@@ -10080,6 +10103,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     } else {
         answer_free(key);
     }
+    if (ok && answers->out_of_memory)
+        ok = host(caller, NL_CHECK_OUT_OF_MEMORY, span);
     return ok;
 }
 
@@ -20768,10 +20793,12 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
                     answers.asked, answers.used, answers.kept);
         const bool used = answers.used != 0;
         answers_free(&answers);
-        if (first == NL_CHECK_OK || !used) {
-            if (first == NL_CHECK_OK)
-                return first;
+        if (first == NL_CHECK_OK || first == NL_CHECK_OUT_OF_MEMORY) {
+            if (first != NL_CHECK_OK && diagnostic)
+                *diagnostic = failed;
+            return first;
         }
+        (void)used;
         routes = (LoopRoutes){0};
     }
     NLCheckDiagnostic unread = {0};
@@ -21649,7 +21676,8 @@ static bool check_definition_paths(Check *registration, size_t function_id,
         if (check_definition_path(registration, function_id, owner_selector,
                                   arm))
             return true;
-        if (answers->used != used) {
+        if (answers->used != used &&
+            registration->status != NL_CHECK_OUT_OF_MEMORY) {
             if (getenv("XR"))
                 fprintf(stderr, "X again %s: %s: %s at %zu (body %s+%zu)\n", registration->context->functions[function_id - 1].name, registration->diagnostic.diagnostic.code, registration->diagnostic.diagnostic.message, registration->diagnostic.span.start_byte, "", registration->diagnostic.span.start_byte);
             if (getenv("XR"))
