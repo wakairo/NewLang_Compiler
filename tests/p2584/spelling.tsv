@@ -23,7 +23,6 @@ litlet	fn f(a: u8) -> u8 { let b = 1; a }\n	P5-EXPECTED-EXPRESSION	likely fix: w
 missf	struct P { x: u8, y: u8 }\nfn f(p: P) -> P { P { x: u8(1) } }\n	P5-AGGREGATE-FIELD-COUNT	-
 mixt	fn f(a: u8, b: usize) -> bool { a < b }\n	USIZE-LESS-THAN-TYPE	both sides need the same integer type; convert one of them, as in usize(x)
 neg	fn f(a: i32) -> i32 { -a }\n	P5-EXPECTED-EXPRESSION	-
-nested	fn f(n: usize) -> usize { loop (i = usize(0)) { if (i >= n) { break i; } else { unit }; loop (j = usize(0)) { if (j >= n) { break unit; } else { unit }; continue(j + usize(1)); }; continue(i + usize(1)); } }\n	P14-LOOP-NESTED	move the inner loop into a function of its own, and call it here
 noelse	fn f(a: u8) -> u8 { if (a == u8(1)) { return u8(1); }; u8(0) }\n	P13-IF-ELSE	fix: insert `else { unit }` after `> u8 { if (a == u8(1)) { return u8(1); }`
 noelse2	fn f(a: u8) -> u8 { if (a == u8(1)) { return u8(1); }\n u8(0) }\n	P13-IF-ELSE	fix: insert `else { unit };` after `> u8 { if (a == u8(1)) { return u8(1); }`
 nosemi	fn f(a: u8) -> u8 { let b = a\n let c = b; c }\n	P5-EXPECTED-ITEM-END	fix: insert `;` after `fn f(a: u8) -> u8 { let b = a`

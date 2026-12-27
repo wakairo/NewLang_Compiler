@@ -1054,8 +1054,6 @@ static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
     static const struct {
         const char *code, *words;
     } advice[] = {
-        {"P14-LOOP-NESTED",
-         "move the inner loop into a function of its own, and call it here"},
         {"P13-IF-RESULT",
          "end both arms with a value of the same type, or both with unit"},
         {"P5-DUPLICATE-BINDING", "give this let a name that is not used yet"},
