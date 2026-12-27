@@ -73,7 +73,7 @@ def other_types(compiler, host, work):
         source = work / f"t{number}.nl"
         mark = "nonnull " if name.startswith(("ref", "span")) else ""
         source.write_text(f"fn inner(p: {name}) -> unit {{ unit }}\nexport(c) fn t{number}({mark}p: {name}) -> unit {{ inner(p) }}\n"
-                          f"export(c) fn u{number}({mark}p: {name}) -> unit {{ unit }}\n")
+                          f"export(c) fn unused{number}({mark}p: {name}) -> unit {{ unit }}\n")
         succeed(compiler, "--emit-c-library", work / f"t{number}", source)
         sources.append(work / f"t{number}.c")
     succeed(host, "-std=c17", "-Wall", "-Wextra", "-Werror", "-fsyntax-only", *sources)

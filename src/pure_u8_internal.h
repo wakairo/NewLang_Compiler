@@ -28,6 +28,11 @@ typedef struct {
     size_t normal_arm, body_returns;
 } NLPureU8Plan; /* transient owned-graph borrow; no allocation or issuer */
 
+/* A larger body is not one of these small shapes. The walk is on the stack. */
+enum {
+    PREDICATE_MAX_NODES = 4096
+};
+
 typedef struct {
     const NLCheckedFragment *body;
     const NLSemanticContext *context;
@@ -35,7 +40,7 @@ typedef struct {
     const NLCheckedFragment *declarations; /* original prefix for arm Copies */
     NLTypeId quantity, boolean, u8, parameter;
     NLCheckedNodeId bindings[NL_SEMANTIC_MAX_ENTRIES];
-    bool seen[NL_PARSER_MAX_NODES];
+    bool seen[PREDICATE_MAX_NODES];
     bool guarded_narrowing, allow_widening, widened;
     size_t depth, selections;
     NLCheckedNodeId selection;
@@ -45,7 +50,7 @@ static const NLCheckedNodeView *predicate_take(PredicateWalk *w,
                                                NLCheckedNodeId id)
 {
     if (!id || id > nl_checked_node_count(w->body) ||
-        id > NL_PARSER_MAX_NODES || w->seen[id - 1])
+        id > PREDICATE_MAX_NODES || w->seen[id - 1])
         return NULL;
     w->seen[id - 1] = true;
     return nl_checked_node_view(w->body, id);
@@ -252,7 +257,7 @@ static bool predicate_narrow_copy_arm(const PredicateWalk *w,
                                       const NLCheckedNodeView *block)
 {
     if (!w->guarded_narrowing || w->incoming || arm->if_arm_index != 0 ||
-        block->terminates || nl_checked_node_count(arm) > NL_PARSER_MAX_NODES)
+        block->terminates || nl_checked_node_count(arm) > PREDICATE_MAX_NODES)
         return false;
     PredicateWalk local = {.body = arm,
                            .context = nl_checked_context(arm),
@@ -669,7 +674,7 @@ static inline bool nl_pure_u8_unit_body_at(const NLCheckedFragment *f,
     const NLTypeId unit = nl_semantic_unit_type(c);
     const NLTypeId u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     if (!f || !formal || !u8 || f->body_count || f->arm_count ||
-        nl_checked_node_count(f) > NL_PARSER_MAX_NODES)
+        nl_checked_node_count(f) > PREDICATE_MAX_NODES)
         return false;
     PredicateWalk w = {
         .body = f, .context = c, .formal = formal, .u8 = u8, .parameter = u8};
@@ -731,7 +736,7 @@ static bool nl_scalar_formals_at(const NLCheckedFragment *f, NLSymbolId formal,
                        .allow_widening = readonly_u8 && result != u8};
     const NLCheckedNodeView *root = predicate_take(&w, nl_checked_root(f));
     if (!root || root->kind != NL_CHECKED_BLOCK ||
-        nl_checked_node_count(f) > NL_PARSER_MAX_NODES)
+        nl_checked_node_count(f) > PREDICATE_MAX_NODES)
         return false;
     const bool computed_bool = !readonly_u8 && !incoming &&
                                parameter == w.quantity && result == w.boolean;

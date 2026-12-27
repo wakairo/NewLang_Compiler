@@ -162,10 +162,9 @@ fn number({SIGNATURE}, first: usize, second: usize) -> usize {{
         positive(f"left-{name}", text)
         reject(f"left-{name}-result", replace(text, f"most - {name}", "most - result"), "USIZE-SUBTRACTION-PRECISION")
 
-    # A function has up to 128 calls.
-    for count in (127, 128):
+    # Once a function had up to 128 calls (#2567).
+    for count in (128, 129):
         positive(f"calls-{count}", scalars(count))
-    reject("calls-129", scalars(129), "P3-RESOURCE-LIMIT", "host")
 
 
 def main(part, compiler, host, sanitizer):

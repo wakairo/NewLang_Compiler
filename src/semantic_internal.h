@@ -3,6 +3,7 @@
 
 #include "captured_trace_internal.h"
 #include "control.h"
+#include "frozen_copy_internal.h"
 #include "newlang/captured_closure.h"
 #include "newlang/checked.h"
 #include "newlang/node_join.h"
@@ -38,6 +39,24 @@ typedef struct {
     NLValueId origin; /* zero when no one knows where the value was issued */
 } NLRawSelection;
 
+/* The record has no padding, so a new member makes this size wrong. Then add it
+ * to both comparisons, below and in same_continuation.c, and to the hash of a
+ * list. */
+_Static_assert(sizeof(NLReferenceFacts) ==
+                   sizeof(NLPlaceId) + sizeof(NLIncarnationId) +
+                       sizeof(NLScopeId) + sizeof(NLProvenance) +
+                       2 * sizeof(bool) + sizeof(uint16_t) +
+                       sizeof(NLOccurrenceId),
+               "compare each member of a reference");
+static inline bool nl_same_reference(NLReferenceFacts a, NLReferenceFacts b)
+{
+    return a.place == b.place && a.incarnation == b.incarnation &&
+           a.scope == b.scope && a.provenance == b.provenance &&
+           a.readable == b.readable && a.writable == b.writable &&
+           a.occurrence_dependency == b.occurrence_dependency &&
+           a.assumed == b.assumed;
+}
+
 /* The members of a value, the parts of a place and the alternatives of a
  * reference can be as many as an Array has elements. A context and its clones
  * keep one immutable copy of each such list. Two lists of one family are the
@@ -67,6 +86,16 @@ static inline bool nl_same_ids(const size_t *a, const size_t *b, size_t count)
 }
 NLCheckStatus nl_sem_set_fields(NLSemanticContext *, NLValueId,
                                 const NLValueId *, size_t);
+/* What is known of the payload that the value has as this variant. */
+static inline NLValueId nl_sem_payload_bounds(const NLSemanticValueView *value,
+                                              size_t variant)
+{
+    return value->payload_bounds ? value->payload_bounds[variant - 1] : 0;
+}
+/* Takes one entry for each of NL_SEMANTIC_MAX_VARIANTS. */
+NLCheckStatus nl_sem_set_payload_bounds(NLSemanticContext *,
+                                        NLSemanticValueView *,
+                                        const NLValueId *);
 
 typedef struct {
     size_t size, alignment, maximum;
@@ -154,6 +183,7 @@ typedef struct {
 } NLFunctionEntry;
 struct NLSemanticContext {
     NLValueLists *lists;
+    NLFrozenParts *frozen; /* for the copies made of this world */
     NLSemanticOccurrenceView *occurrences;
     size_t occurrence_count;
     NLTypeEntry *types;

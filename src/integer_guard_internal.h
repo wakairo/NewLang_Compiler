@@ -105,6 +105,16 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *,
                                const NLCheckedFragment *,
                                const NLSemanticContext *,
                                const NLCheckedNodeView *, size_t excluded);
+/* Facts that contradict each other prove nothing. An inquiry then asks again
+ * with fewer of them: without the bounds that its expression gives the other
+ * operand of a comparison, and without what another read observed. */
+typedef enum {
+    NL_RANGE_EVERY_FACT,
+    NL_RANGE_TYPE_BOUNDS,
+    NL_RANGE_COPIES,
+    NL_RANGE_COPIES_TYPE_BOUNDS,
+    NL_RANGE_ATTEMPTS
+} NLRangeAttempt;
 /* Update the interval on a completed inquiry. False signals workspace OOM. */
 bool nl_integer_guard_range(const NLIntegerGuard *, const NLCheckedFragment *,
                             const NLSemanticContext *,
@@ -113,7 +123,7 @@ bool nl_integer_guard_span_range(const NLIntegerGuard *,
                                  const NLSemanticContext *guard_world,
                                  const NLCheckedFragment *,
                                  const NLSemanticContext *,
-                                 const NLCheckedNodeView *, bool copies_only,
+                                 const NLCheckedNodeView *, NLRangeAttempt,
                                  const NLIntegerSpanBounds *, NLIntegerRange *);
 /* Both operands must be the observed values on the same reachable edge.
  * False signals workspace OOM. */

@@ -10,13 +10,13 @@ fn decode(cells: Array<Cell,2>, start: usize) -> u8 {
                 }
             } else { Option<u8>::None }
         };
-        let byte = match token {
+        let picked = match token {
             None => { u8(0) },
             Some(present) => { present },
         };
         if (offset < usize(2)) {
-            if (byte == u8(0)) { continue(offset + usize(1)); }
-            else { break byte; }
+            if (picked == u8(0)) { continue(offset + usize(1)); }
+            else { break picked; }
         } else { break u8(229); }
     }
 }

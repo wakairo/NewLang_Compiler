@@ -168,6 +168,15 @@ fn main() -> unit {
     observed;
     unit
 }
+""", "P10-RESERVED-NAME"
+    yield "registered-function-name", """fn copy_octet(n: u8) -> u8 { n + u8(0) }
+
+fn main() -> unit {
+    let n = u8(13);
+    let observed = copy_octet(n);
+    observed;
+    unit
+}
 """, 13
 
 if __name__ == "__main__":

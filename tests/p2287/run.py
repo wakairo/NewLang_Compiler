@@ -16,8 +16,9 @@ from perturbations import SUPPORT, run_cases, success
 
 SUPPLEMENT = {
     "widen-then-narrow": 43,
-    "shadowed-numeric-type": "P3-NOT-CALLABLE",
-    "shadowed-named-widening": "P3-NOT-CALLABLE",
+    "shadowed-numeric-type": "P10-RESERVED-NAME",
+    "shadowed-named-widening": "P10-RESERVED-NAME",
+    "shadowed-conversion": "P3-NOT-CALLABLE",
     "typed-carry-boundary": "P14-LOOP-PRECISION",
     "conversion-in-each-iteration": 65535,
     "conversion-on-unproved-exit": "NUMERIC-CONVERSION-PRECISION",

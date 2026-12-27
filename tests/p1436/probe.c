@@ -5,16 +5,13 @@
 #include "../p1435/probe.c"
 #undef __wrap_malloc
 #undef main
-#include <stdint.h>
-
-#include "../../src/h_result_state_internal.h"
 
 static bool in_result_seal;
-static size_t snapshot_size;
+static size_t snapshot_left; /* mallocs of the seal before the failed one */
 
 void *__wrap_malloc(size_t size)
 {
-    if (fault == 4 && in_result_seal && !hit && size == snapshot_size) {
+    if (fault == 4 && in_result_seal && !hit && !snapshot_left--) {
         hit = true;
         printf("snapshot malloc hit bytes=%zu\n", size);
         return NULL;
@@ -31,13 +28,8 @@ NLCheckStatus __wrap_nl_h_custody_seal_result(NLCheckedFragment *parent,
                                               const NLSemanticContext *world)
 {
     const bool saved = in_result_seal;
-    if (fault == 4 && world && child->context == parent->context) {
-        HResultBytes count = {0};
-        if (!result_state(&count, child, world) || !count.used)
-            return NL_CHECK_INTERNAL_ERROR;
-        snapshot_size = count.used;
+    if (fault == 4 && world && child->context == parent->context)
         in_result_seal = true;
-    }
     NLCheckStatus status =
         __real_nl_h_custody_seal_result(parent, child, call, world);
     in_result_seal = saved;
@@ -146,19 +138,29 @@ static bool snapshot_oom(const char *path)
     NLSemanticSnapshot before, after;
     CHECK(nl_copy_state_anchor(p.context, &anchor) == NL_CHECK_OK &&
           nl_semantic_snapshot(p.context, &before));
-    fault = 4;
-    hit = false;
-    NLCheckStatus status =
-        nl_semantic_check_expression(p.context, p.call, &p.artifact, NULL);
-    fault = 0;
-    printf("snapshot OOM hit=%d bytes=%zu status=%d out=%p\n", hit,
-           snapshot_size, (int)status, (void *)p.artifact);
-    CHECK(hit && snapshot_size && status == NL_CHECK_OUT_OF_MEMORY &&
-          !p.artifact && nl_copy_state_matches(p.context, &anchor) &&
-          nl_semantic_snapshot(p.context, &after) &&
-          !memcmp(&before, &after, sizeof(before)));
-    CHECK(actual(&p) && nl_h_custody_result_world_present(
-                            p.artifact, nl_checked_root(p.artifact)));
+    size_t failed = 0;
+    for (;; ++failed) {
+        fault = 4;
+        hit = false;
+        snapshot_left = failed;
+        const NLCheckStatus status =
+            nl_semantic_check_expression(p.context, p.call, &p.artifact, NULL);
+        fault = 0;
+        if (!hit) {
+            CHECK(status == NL_CHECK_OK);
+            break;
+        }
+        CHECK(status == NL_CHECK_OUT_OF_MEMORY && !p.artifact &&
+              nl_copy_state_matches(p.context, &anchor) &&
+              nl_semantic_snapshot(p.context, &after) &&
+              !memcmp(&before, &after, sizeof(before)));
+    }
+    printf("snapshot OOM at each of %zu mallocs\n", failed);
+    CHECK(failed);
+    CHECK(nl_checked_proof_class(p.artifact) == NL_CHECKED_MACHINE_PROVED &&
+          nl_h_custody_result_valid(p.artifact, nl_checked_root(p.artifact)) &&
+          nl_h_custody_result_world_present(p.artifact,
+                                            nl_checked_root(p.artifact)));
     CHECK(output(&p, NL_NODE_C_OK));
     nl_copy_state_destroy(&anchor);
     destroy(&p);

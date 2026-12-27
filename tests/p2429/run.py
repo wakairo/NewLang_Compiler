@@ -245,7 +245,7 @@ def main(compiler, host, sanitizer, part, extent="sample"):
         limit = tmp / "limit.nl"
         limit.write_text(Source(together(100, "raw")).text)
         result = SUPPORT["run"](compiler, limit)
-        assert result.returncode == 3 and not result.stdout and b"[P2-NODE-LIMIT]" in result.stderr, result
+        assert result.returncode == 3 and not result.stdout and b"[P2-DEPTH-LIMIT]" in result.stderr, result
 
 
 if __name__ == "__main__":

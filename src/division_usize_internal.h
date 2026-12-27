@@ -2,9 +2,10 @@
 #define NEWLANG_DIVISION_USIZE_INTERNAL_H
 #include "integer_guard_internal.h"
 
-/* Existing per-parent body-call bound, shared by CHECK and C17. */
+/* A body with more calls is not one of the small quantity programs. It takes
+ * the general route. */
 enum {
-    NL_CHECKED_MAX_BODY_CALLS = 128,
+    NL_QUANTITY_MAX_BODY_CALLS = 128,
     NL_QUANTITY_MAX_ARGUMENTS = 2
 };
 
