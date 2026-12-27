@@ -6,6 +6,9 @@ Each program in safe/ needs no condition or assertion that is there for the
 compiler alone. It is accepted, and its generated C gives the asserted values.
 wrong.json changes one place of it, so that an input exists for which a step is
 out of range. The compiler refuses each of those.
+
+The programs in kept/ are safe too. What a check looks for first decided
+whether it accepted them.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -38,8 +41,15 @@ def main():
                 assert b"error(" in result.stderr, result
                 assert b"error(syntax)" not in result.stderr, result
 
+    def check_kept(path):
+        result = SUPPORT["run"](compiler, "--check", path)
+        assert result.returncode == 0, (path.stem, result)
+
+    kept = sorted((HERE / "kept").glob("*.nl"))
+    assert kept
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(check, programs))
+        list(pool.map(check_kept, kept))
     print(len(programs), "programs,", sum(map(len, wrong.values())), "changes")
 
 
