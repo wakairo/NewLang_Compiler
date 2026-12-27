@@ -103,8 +103,11 @@ use 1 MiB of stack. Set another size in bytes when you compile the generated C:
 operating system, so these points are yours to check:
 
 - The real stack must be larger than the limit. It also holds one more call of
-  such a function, and the calls that lead to no such function. Lower the limit
-  for threads with a small stack.
+  such a function, and the calls that lead to no such function. Leave
+  room too for the ordinary functions before a cycle or between two cycles: they
+  do not look at the limit themselves, so a large array in one of them can
+  overflow before the next cycle begins. Lower the limit for threads with a
+  small stack.
 - Each thread and each call from C starts to count again. A cycle that leads
   through a C function and back into an `export(c)` function is not counted as
   one.
