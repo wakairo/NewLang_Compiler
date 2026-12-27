@@ -1,6 +1,6 @@
 """Calls in many levels that begin at a known place are checked without the numbers they pass (#2567).
 
-usage: deep.py NEWLANGC CC
+usage: deep.py NEWLANGC CC [levels | pairs-1 | pairs-2 | notes]
 
 fan_out.nl writes one byte 243 times through five levels of calls. The same program is made deeper, and so that it
 begins at a place nobody knows. The C of each writes the right bytes and no other. Each wrong program differs from a
@@ -12,11 +12,13 @@ import tempfile
 import time
 from pathlib import Path
 
-newlangc, cc = sys.argv[1:]
+newlangc, cc = sys.argv[1:3]
+PART = sys.argv[3] if len(sys.argv) > 3 else None  # all of them take too long under ASan for one test
+assert PART in (None, "levels", "pairs-1", "pairs-2", "notes"), PART
 FAN_OUT = Path(__file__).with_name("fan_out.nl").read_text()
 OUT, PUT = FAN_OUT.split("\n")[:2]
 ARGUMENTS = "d: span<write,u8>, q: ref<write,Out>, v: u8"
-SLOWEST = 20  # seconds; far above what any of these takes, and far below what a walk of every call takes
+SLOWEST = 90  # seconds; far above what any of these takes, and far below what a walk of every call takes
 
 
 def fan_out(levels, start, *, triple=None, put=PUT, middle="", end="", top=""):
@@ -146,7 +148,8 @@ def main():
 
         def accepted(label, text, total=0, starts=1, value=False):
             source.write_text(text)
-            code, _, stderr, seconds = run(newlangc, "--check", source)
+            command = ("--emit-c-library", folder / "go") if total else ("--check",)  # both check the program
+            code, _, stderr, seconds = run(newlangc, *command, source)
             if code or seconds > SLOWEST:
                 failures.append(f"{label}: {code} after {seconds:.1f} s: {stderr[:300]}")
             if code or not total:
@@ -154,8 +157,7 @@ def main():
             go = "go(bytes + 3, length, 7%s)" % (", start" if value or starts > 1 else "")
             expected = "(end < length ? end : start < length ? length : start)" if value else "(end > length)"
             (folder / "use.c").write_text(HARNESS)
-            for command in ((newlangc, "--emit-c-library", folder / "go", source),
-                            (cc, "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", f"-DTOTAL={total}",
+            for command in ((cc, "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", f"-DTOTAL={total}",
                              f"-DSTARTS={starts}", f"-DGO={go}", f"-DEXPECTED={expected}",
                              f"-DRESULT={'size_t' if value else '_Bool'}", folder / "go.c", folder / "use.c",
                              "-o", folder / "use"), (folder / "use",)):
@@ -164,8 +166,9 @@ def main():
                     failures.append(f"{label}: {command[0]}: {code}: {stderr[:1000]}")
                     return
 
-        accepted("fan_out.nl", FAN_OUT, 243)
-        for start in (0, "anywhere"):
+        if PART in (None, "levels"):
+            accepted("fan_out.nl", FAN_OUT, 243)
+        for start in (0, "anywhere") if PART in (None, "levels") else ():
             starts = 1 if start == 0 else 4
             for levels in (5, 6):
                 accepted(f"{levels} levels from {start}", fan_out(levels, start), 3**levels, starts)
@@ -174,7 +177,9 @@ def main():
             accepted(f"40 levels from {start}", fan_out(40, start))
             accepted(f"40 levels from {start}, by value", by_value(40, start))
             accepted(f"40 levels from {start}, to run", fan_out(40, start, triple=5), 243, starts)
-        for label, (right, wrong) in PAIRS.items():
+        half = len(PAIRS) // 2
+        for label, (right, wrong) in {None: [*PAIRS.items()], "pairs-1": [*PAIRS.items()][:half],
+                                      "pairs-2": [*PAIRS.items()][half:]}.get(PART, []):
             accepted(f"{label}, right", right)
             source.write_text(wrong)
             code, _, stderr, seconds = run(newlangc, "--check", source)
@@ -184,7 +189,7 @@ def main():
                 line = wrong.split("\n")[int(stderr.removeprefix(f"{source}:").split(":")[0]) - 1]
                 if "store(element(d, i), v)" not in line or "name the same storage" not in stderr:
                     failures.append(f"{label}, wrong: another reason: {stderr[:300]}")
-        for label, text in NOTED.items():
+        for label, text in NOTED.items() if PART in (None, "notes") else ():
             source.write_text(text)
             code, _, stderr, _ = run(newlangc, "--check", source)
             if code or stderr.count("UNENTERED-ARM") != 1:
@@ -193,5 +198,5 @@ def main():
 
 
 found = main()
-print("\n".join(found) or f"{len(PAIRS)} pairs, and up to 40 levels of calls")
+print("\n".join(found) or f"{PART or 'every part'}: as expected")
 sys.exit(bool(found))
