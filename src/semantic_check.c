@@ -5541,6 +5541,40 @@ static NLCheckedNodeId integer_negation(Check *check,
     return result;
 }
 
+/* Section 7.4: the other Bool. The proof reads the operand through it. */
+static NLCheckedNodeId bool_negation(Check *check, const NLSyntaxView *syntax)
+{
+    const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLCheckedNodeId id = expression(check, syntax->data.equality.right);
+    if (!id || check->terminated)
+        return id;
+    const NLCheckedNodeView operand = *view(check, id);
+    const NLTypeId boolean =
+        nl_semantic_core_type(check->context, NL_TYPE_BOOL);
+    if (operand.result_count != 1 || operand.type != boolean) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR,
+             nl_syntax_node_view(syntax->data.equality.right)->span,
+             "LOGICAL-OPERAND-TYPE", "! takes one core bool");
+        return 0;
+    }
+    const NLSemanticValueView value =
+        check->context->values[operand.results[0].value - 1];
+    if (value.dependencies != NL_DEPENDENCY_FREE ||
+        value.value_dependency_count) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operator,
+             "BOOL-NEGATION-PRECISION",
+             "! needs a bool without retained dependencies");
+        return 0;
+    }
+    const NLCheckedNodeId result = local_scalar_result(
+        check, syntax->span, id, 0, NL_CHECKED_BOOL_NEGATION,
+        (NLScalarValue){boolean, value.scalar_known,
+                        value.scalar_known && !value.scalar_value});
+    if (result)
+        view(check, result)->name = operator;
+    return result;
+}
+
 /* Numeric comparison never proves root identity or memory access. Unknown
  * dependency-free operands produce an ordinary unknown Bool; dependent
  * operands still require a richer dependency representation. */
@@ -6942,7 +6976,18 @@ static NLCheckedNodeId constant_bool(Check *check, NLCheckedKind kind,
                  : 0;
 }
 
-static bool assertion_operand_syntax(const NLSyntaxView *node)
+static bool arithmetic_syntax(NLSyntaxKind kind)
+{
+    return kind == NL_SYNTAX_USIZE_ADDITION ||
+           kind == NL_SYNTAX_USIZE_SUBTRACTION ||
+           kind == NL_SYNTAX_USIZE_MULTIPLICATION ||
+           kind == NL_SYNTAX_USIZE_DIVISION ||
+           kind == NL_SYNTAX_USIZE_REMAINDER;
+}
+
+/* Section 8.4 lists what the condition of an assert can hold. Its evaluation
+ * only reads values, so contracts=assume can leave it out. */
+static bool assertion_operand_syntax(Check *check, const NLSyntaxView *node)
 {
     switch (node->kind) {
     case NL_SYNTAX_EXPR_NAME:
@@ -6957,13 +7002,28 @@ static bool assertion_operand_syntax(const NLSyntaxView *node)
     case NL_SYNTAX_USIZE_LESS_THAN:
     case NL_SYNTAX_USIZE_ORDERING:
     case NL_SYNTAX_LOGICAL_IF:
+    case NL_SYNTAX_NOT:
     case NL_SYNTAX_SHORT_CIRCUIT_BOOL:
         return true;
     case NL_SYNTAX_BLOCK:
         return !node->data.block.items && node->data.block.tail;
+    case NL_SYNTAX_EXPR_CALL:
+        break;
     default:
-        return false;
+        return arithmetic_syntax(node->kind);
     }
+    /* The len of a local span is the only call. */
+    const NLSyntaxView *const span =
+        nl_syntax_node_view(node->data.call.arguments);
+    if (!equal_name(check, node->data.call.callee, "len") ||
+        node->data.call.type || node->data.call.argument_count != 1 || !span ||
+        span->kind != NL_SYNTAX_EXPR_NAME)
+        return false;
+    for (size_t i = 0; i < check->context->function_count; ++i)
+        if (equal_name(check, node->data.call.callee,
+                       check->context->functions[i].name))
+            return false;
+    return true;
 }
 
 static size_t allocation_sites(const Check *);
@@ -7166,14 +7226,18 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         return 0;
     }
     NLCheckedNodeId result = 0;
-    if (check->assertion_condition && !assertion_operand_syntax(node)) {
+    const bool assertion = check->assertion_condition;
+    if (assertion && !assertion_operand_syntax(check, node)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
              "ASSERT-CONDITION-PROFILE",
-             "assert condition requires selected comparisons, logical "
-             "operators, literals or local Copy reads");
+             "assert cannot evaluate this; read it with let first, and use "
+             "the name");
         --check->depth;
         return 0;
     }
+    /* A span is not a Copy value, and len only looks at it. */
+    if (node->kind == NL_SYNTAX_EXPR_CALL)
+        check->assertion_condition = false;
     if (check->in_function_body && node->kind != NL_SYNTAX_EXPR_NAME &&
         node->kind != NL_SYNTAX_EXPR_CALL && node->kind != NL_SYNTAX_BLOCK &&
         node->kind != NL_SYNTAX_FOREIGN_CALL &&
@@ -7197,6 +7261,7 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         node->kind != NL_SYNTAX_USIZE_DIVISION &&
         node->kind != NL_SYNTAX_USIZE_REMAINDER &&
         node->kind != NL_SYNTAX_SHIFT && node->kind != NL_SYNTAX_NEGATION &&
+        node->kind != NL_SYNTAX_NOT &&
         node->kind != NL_SYNTAX_ARRAY4_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_AGGREGATE &&
@@ -7248,6 +7313,8 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         result = usize_arithmetic(check, syntax);
     } else if (node->kind == NL_SYNTAX_SHIFT) {
         result = integer_shift(check, node);
+    } else if (node->kind == NL_SYNTAX_NOT) {
+        result = bool_negation(check, node);
     } else if (node->kind == NL_SYNTAX_NEGATION) {
         result = integer_negation(check, node);
     } else if (node->kind == NL_SYNTAX_U8_LITERAL ||
@@ -7315,7 +7382,18 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         fail(check, NL_CHECK_INTERNAL_ERROR, node->span, "P3-INTERNAL",
              "expected expression syntax");
     }
-    if (result && check->assertion_condition &&
+    check->assertion_condition = assertion;
+    if (result && assertion && arithmetic_syntax(node->kind)) {
+        const NLIntegerType *const integer =
+            checked_integer(check->context, view(check, result)->type);
+        if (!integer || integer->family == NL_INTEGER_MODULAR) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, node->span,
+                 "ASSERT-CONDITION-PROFILE",
+                 "assert only computes with iN, uN and usize; use let first");
+            result = 0;
+        }
+    }
+    if (result && assertion &&
         (node->kind == NL_SYNTAX_EXPR_NAME ||
          node->kind == NL_SYNTAX_FIELD_DESIGNATOR) &&
         (view(check, result)->value_use != NL_VALUE_COPIED ||
@@ -19698,6 +19776,7 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
          root->kind != NL_SYNTAX_USIZE_DIVISION &&
          root->kind != NL_SYNTAX_USIZE_REMAINDER &&
          root->kind != NL_SYNTAX_SHIFT && root->kind != NL_SYNTAX_NEGATION &&
+         root->kind != NL_SYNTAX_NOT &&
          root->kind != NL_SYNTAX_LOCAL_READ_LOAN &&
          root->kind != NL_SYNTAX_LOCAL_WRITE_LOAN &&
          root->kind != NL_SYNTAX_ALLOCATED_TRY &&

@@ -316,7 +316,7 @@ fn below(x: u64, n: usize) -> u64 {
         ("signed-operand", "let g = u16(65535)", "let g = i16(1)", "INTEGER-SHIFT-TYPE"),
         ("separated", "u16(65535) >> usize(0)", "u16(65535) > > usize(0)",
          "P5-EXPECTED-EXPRESSION"),
-        ("chain", ">> usize(0)", ">> usize(0) >> usize(0)", "INTEGER-SHIFT-SOURCE-PRECISION"))),
+        ("chain", ">> usize(0)", ">> usize(0) >> usize(0)", "SHIFT-ORDER-BRACES"))),
 }
 
 OWNED = """fn top(a: ref<read,Array<u8,20>>, n: usize) -> u8 {

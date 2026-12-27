@@ -3899,6 +3899,23 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                node->scalar_result.value ==
                    nl_integer_negated(integer, value.scalar_value);
     }
+    case NL_CHECKED_BOOL_NEGATION: {
+        const NLCheckedNodeView *const operand =
+            nl_checked_node_view(f, node->first_argument);
+        NLSemanticValueView value;
+        return plan->world_sealed && node->type == plan->boolean &&
+               node->argument_count == 1 && node->first_argument < id &&
+               operand && !operand->next_argument &&
+               operand->type == plan->boolean &&
+               copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1) &&
+               copy_call_scalar_value(f, operand, &value) &&
+               node->has_scalar_result &&
+               node->scalar_result.type == plan->boolean &&
+               node->scalar_result.known == value.scalar_known &&
+               node->scalar_result.value ==
+                   (value.scalar_known && !value.scalar_value);
+    }
     case NL_CHECKED_U8_LITERAL:
         return node->type == plan->u8 && node->has_scalar_result &&
                node->scalar_result.known &&
@@ -4070,6 +4087,7 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
                copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_INTEGER_BINARY ||
         node->kind == NL_CHECKED_INTEGER_NEGATION ||
+        node->kind == NL_CHECKED_BOOL_NEGATION ||
         copy_call_address_comparison(node->kind) ||
         nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
@@ -5321,6 +5339,13 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                    : copy_call_emit_match(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_INTEGER_BINARY)
         return copy_call_emit_integer_binary(stream, f, id, depth, plan);
+    if (kind == NL_CHECKED_BOOL_NEGATION)
+        return copy_call_emit_expression(stream, f, node->first_argument, depth,
+                                         plan) &&
+               v0_indent(stream, depth) &&
+               fprintf(stream, "const _Bool nl_binary_%zu = !", id) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               fputs(";\n", stream) >= 0;
     if (kind == NL_CHECKED_INTEGER_NEGATION)
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
                                          plan) &&

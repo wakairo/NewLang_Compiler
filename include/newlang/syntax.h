@@ -71,6 +71,7 @@ typedef enum {
     NL_SYNTAX_BOOL_LITERAL, /* §6.2, exact spelling in span */
     NL_SYNTAX_SHIFT,        /* §5.5 flat << or >>; data.equality atoms */
     NL_SYNTAX_NEGATION,     /* §5.3 unary -; data.equality without a left */
+    NL_SYNTAX_NOT,          /* §7.4 !; data.equality without a left */
     NL_SYNTAX_FOREIGN_CALL  /* call union; no source spells this body */
 } NLSyntaxKind;
 

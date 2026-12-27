@@ -18,8 +18,8 @@ struct NLParser {
     NLToken token;
     bool have_token;
     size_t depth;
+    size_t deepest; /* the deepest level that the current operand has used */
     bool match_scrutinee;
-    bool assertion;     /* in the arguments of assert, which take no block */
     NLSyntaxTree *tree; /* Owned only while a fragment call is active. */
     NLParseStatus status;
     NLParseDiagnostic failure;
@@ -187,7 +187,8 @@ static bool enter(NLParser *parser)
              "P2 implementation recursive syntax depth exceeded");
         return false;
     }
-    ++parser->depth;
+    if (++parser->depth > parser->deepest)
+        parser->deepest = parser->depth;
     return true;
 }
 
@@ -1385,8 +1386,6 @@ ordinary_name:
              parser->token.span, "P5-EXPECTED-EXPRESSION",
              !punct(parser, '(')
                  ? "expected name, call, registered aggregate or lexical block"
-             : parser->assertion
-                 ? "parentheses do not group; bind the inner result with let"
                  : "parentheses do not group; write { a + b }");
         goto done;
     }
@@ -1410,7 +1409,6 @@ ordinary_name:
     const bool reloan = !ordinary_unchecked && word(parser, "ref_from_ptr");
     const bool ptr_loan = !ordinary_unchecked && word(parser, "loan_read_ptr");
     const bool write_loan = !ordinary_unchecked && word(parser, "loan_write");
-    const bool asserts = !ordinary_unchecked && word(parser, "assert");
     const NLSourceSpan name =
         ordinary_unchecked ? unchecked_name : parser->token.span;
     if (!ordinary_unchecked)
@@ -1690,12 +1688,9 @@ ordinary_name:
         if (!punct(parser, ')')) {
             for (;;) {
                 const bool previous = parser->match_scrutinee;
-                const bool assertion = parser->assertion;
                 parser->match_scrutinee = false;
-                parser->assertion |= asserts;
                 NLSyntaxNode *arg = source_expression(parser);
                 parser->match_scrutinee = previous;
-                parser->assertion = assertion;
                 if (arg == NULL)
                     goto done;
                 link_node(&head, &tail, arg);
@@ -1742,10 +1737,11 @@ done:
     return parser->status == NL_PARSE_OK ? result : NULL;
 }
 
-/* A minus sign before a primary. Its operand can be another one. */
+/* A minus sign or ! before a primary. The operand can start with another. */
 static NLSyntaxNode *source_term(NLParser *parser)
 {
-    if (!punct(parser, '-'))
+    const bool inverts = punct(parser, '!');
+    if (!inverts && !punct(parser, '-'))
         return source_primary(parser);
     const NLSourceSpan sign = parser->token.span;
     consume(parser);
@@ -1755,7 +1751,7 @@ static NLSyntaxNode *source_term(NLParser *parser)
     --parser->depth;
     NLSyntaxNode *const result =
         operand
-            ? node(parser, NL_SYNTAX_NEGATION,
+            ? node(parser, inverts ? NL_SYNTAX_NOT : NL_SYNTAX_NEGATION,
                    (NLSourceSpan){sign.start_byte, operand->view.span.end_byte})
             : NULL;
     if (result != NULL) {
@@ -1765,86 +1761,144 @@ static NLSyntaxNode *source_term(NLParser *parser)
     return result;
 }
 
-/* Operands are ordinary expressions in their respective source positions.
- * The selected infix spelling still has one operator at each syntactic level.
- */
-static NLSyntaxNode *source_single_operator(NLParser *parser)
+typedef enum InfixRank {
+    INFIX_NONE,
+    INFIX_COMPARISON,
+    INFIX_SUM,
+    INFIX_PRODUCT,
+    INFIX_SHIFT,
+} InfixRank;
+
+typedef struct Infix {
+    InfixRank rank;
+    NLSyntaxKind kind;
+    NLSourceSpan span;
+} Infix;
+
+/* The operator at the current token, which stays unread. Two characters make
+ * one operator only when nothing stands between them. */
+static Infix infix_at(NLParser *parser)
 {
-    NLSyntaxNode *left = source_term(parser);
-    if (left == NULL || !flat_operator(parser))
-        return left;
-    const bool equality = punct(parser, '=');
-    const bool inequality = punct(parser, '!');
-    const bool addition = punct(parser, '+');
-    const bool subtraction = punct(parser, '-');
-    const bool multiplication = punct(parser, '*');
-    const bool less = punct(parser, '<');
-    const bool greater = punct(parser, '>');
-    const bool division = punct(parser, '/');
-    const bool remainder = punct(parser, '%');
-    const NLSourceSpan first = parser->token.span;
-    consume(parser);
-    const bool suffix = (equality || inequality || less || greater) &&
-                        punct(parser, '=') &&
-                        parser->token.span.start_byte == first.end_byte;
-    const bool shift = (greater || less) && !suffix &&
-                       punct(parser, greater ? '>' : '<') &&
-                       parser->token.span.start_byte == first.end_byte;
-    if ((equality || inequality) && !suffix) {
-        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, first,
+    if (!flat_operator(parser))
+        return (Infix){0};
+    NLSourceSpan span = parser->token.span;
+    NLSourceView spelling;
+    if (!nl_source_view(parser->source, span, &spelling))
+        return (Infix){0};
+    const unsigned char first = spelling.bytes[0];
+    unsigned char second = 0;
+    if (span.end_byte < nl_source_length(parser->source) &&
+        nl_source_view(parser->source,
+                       (NLSourceSpan){span.end_byte, span.end_byte + 1},
+                       &spelling))
+        second = spelling.bytes[0];
+    switch (first) {
+    case '+':
+        return (Infix){INFIX_SUM, NL_SYNTAX_USIZE_ADDITION, span};
+    case '-':
+        return (Infix){INFIX_SUM, NL_SYNTAX_USIZE_SUBTRACTION, span};
+    case '*':
+        return (Infix){INFIX_PRODUCT, NL_SYNTAX_USIZE_MULTIPLICATION, span};
+    case '/':
+        return (Infix){INFIX_PRODUCT, NL_SYNTAX_USIZE_DIVISION, span};
+    case '%':
+        return (Infix){INFIX_PRODUCT, NL_SYNTAX_USIZE_REMAINDER, span};
+    default:
+        break;
+    }
+    const bool angle = first == '<' || first == '>';
+    if (second == '=' || (angle && second == first))
+        ++span.end_byte;
+    else if (!angle) {
+        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, span,
              "P5-EXPRESSION-UNSUPPORTED",
-             inequality ? "expected one contiguous != operator"
-                        : "expected one contiguous == operator");
-        return NULL;
+             first == '!' ? "expected one contiguous != operator"
+                          : "expected one contiguous == operator");
+        return (Infix){0};
     }
-    const NLSourceSpan operator_span = {
-        first.start_byte,
-        suffix || shift ? parser->token.span.end_byte : first.end_byte};
-    if (suffix || shift)
-        consume(parser);
-    const bool ordering = (greater && !shift) || (less && suffix);
-    NLSyntaxNode *right = source_term(parser);
-    if (right == NULL)
-        return NULL;
-    if (flat_operator(parser)) {
-        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, operator_span,
-             remainder        ? "USIZE-REMAINDER-SOURCE-PRECISION"
-             : division       ? "USIZE-DIVISION-SOURCE-PRECISION"
-             : subtraction    ? "USIZE-SUBTRACTION-SOURCE-PRECISION"
-             : multiplication ? "USIZE-MULTIPLICATION-SOURCE-PRECISION"
-             : addition       ? "USIZE-ADDITION-SOURCE-PRECISION"
-             : shift          ? "INTEGER-SHIFT-SOURCE-PRECISION"
-             : ordering       ? "USIZE-COMPARISON-SOURCE-PRECISION"
-             : less           ? "USIZE-LESS-THAN-SOURCE-PRECISION"
-             : inequality     ? "ADDR-INEQUALITY-SOURCE-PRECISION"
-                              : "USIZE-EQUALITY-SOURCE-PRECISION",
-             parser->assertion
-                 ? "only one infix operator is selected at this expression "
-                   "level; bind the inner result with let"
-                 : "only one infix operator is selected at this expression "
-                   "level; write { a + b } + c, or bind the inner result with "
-                   "let");
-        return NULL;
+    if (angle && second == first)
+        return (Infix){INFIX_SHIFT, NL_SYNTAX_SHIFT, span};
+    return (Infix){INFIX_COMPARISON,
+                   first == '='                    ? NL_SYNTAX_USIZE_EQUALITY
+                   : first == '!'                  ? NL_SYNTAX_ADDR_INEQUALITY
+                   : first == '<' && second != '=' ? NL_SYNTAX_USIZE_LESS_THAN
+                                                   : NL_SYNTAX_USIZE_ORDERING,
+                   span};
+}
+
+/* Whether `next` can follow an operator of rank `done` without braces.
+ * Languages agree on the other orders, but not on these. */
+static bool infix_order_known(NLParser *parser, InfixRank done, Infix next)
+{
+    if (done == INFIX_COMPARISON && next.rank == INFIX_COMPARISON) {
+        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, next.span, "COMPARISON-CHAIN",
+             "comparisons do not chain; join two of them with &&");
+        return false;
     }
-    NLSyntaxNode *result = node(
-        parser,
-        remainder        ? NL_SYNTAX_USIZE_REMAINDER
-        : division       ? NL_SYNTAX_USIZE_DIVISION
-        : subtraction    ? NL_SYNTAX_USIZE_SUBTRACTION
-        : multiplication ? NL_SYNTAX_USIZE_MULTIPLICATION
-        : addition       ? NL_SYNTAX_USIZE_ADDITION
-        : shift          ? NL_SYNTAX_SHIFT
-        : ordering       ? NL_SYNTAX_USIZE_ORDERING
-        : less           ? NL_SYNTAX_USIZE_LESS_THAN
-        : inequality     ? NL_SYNTAX_ADDR_INEQUALITY
-                         : NL_SYNTAX_USIZE_EQUALITY,
-        (NLSourceSpan){left->view.span.start_byte, right->view.span.end_byte});
-    if (result != NULL) {
+    if (done > INFIX_COMPARISON && next.rank > INFIX_COMPARISON &&
+        (done == INFIX_SHIFT || next.rank == INFIX_SHIFT)) {
+        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, next.span,
+             "SHIFT-ORDER-BRACES",
+             "a shift has no order with other arithmetic or shifts; "
+             "write { a << b } + c or a << { b + c }");
+        return false;
+    }
+    return true;
+}
+
+/* Everything that binds more tightly than `before`, the operator in front.
+ * Equal ranks group from the left, so each operator puts the finished part a
+ * level deeper in the tree. */
+static NLSyntaxNode *source_infix(NLParser *parser, InfixRank before)
+{
+    const size_t outer = parser->deepest;
+    parser->deepest = parser->depth;
+    NLSyntaxNode *left = source_term(parser);
+    InfixRank done = before;
+    while (left != NULL) {
+        const Infix next = infix_at(parser);
+        if (parser->status != NL_PARSE_OK ||
+            !infix_order_known(parser, done, next))
+            return NULL;
+        if (next.rank <= before)
+            break;
+        if (left->view.kind == NL_SYNTAX_NOT) {
+            fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, left->view.span,
+                 "NOT-OPERAND-BRACES",
+                 "! takes only the item after it; write !{ a == b } to invert "
+                 "a comparison");
+            return NULL;
+        }
+        if (parser->deepest >= NL_PARSER_MAX_DEPTH) {
+            fail(parser, NL_PARSE_RESOURCE_LIMIT, next.span, "P2-DEPTH-LIMIT",
+                 "P2 implementation recursive syntax depth exceeded");
+            return NULL;
+        }
+        ++parser->deepest;
+        for (size_t end = next.span.end_byte;
+             peek(parser) && parser->token.span.end_byte <= end;)
+            consume(parser);
+        if (!enter(parser))
+            return NULL;
+        NLSyntaxNode *const right = source_infix(parser, next.rank);
+        --parser->depth;
+        if (right == NULL)
+            return NULL;
+        NLSyntaxNode *const result =
+            node(parser, next.kind,
+                 (NLSourceSpan){left->view.span.start_byte,
+                                right->view.span.end_byte});
+        if (result == NULL)
+            return NULL;
         result->view.data.equality.left = left;
         result->view.data.equality.right = right;
-        result->view.data.equality.operator_span = operator_span;
+        result->view.data.equality.operator_span = next.span;
+        left = result;
+        done = next.rank;
     }
-    return result;
+    if (outer > parser->deepest)
+        parser->deepest = outer;
+    return left;
 }
 
 static bool logical_term(NLParser *parser, const NLSyntaxNode *term)
@@ -1866,18 +1920,14 @@ static bool logical_term(NLParser *parser, const NLSyntaxNode *term)
     }
 }
 
-static NLSyntaxNode *source_logical_chain(NLParser *parser, NLSyntaxNode *left,
-                                          unsigned char chain)
+/* The items that `op` joins: && binds before ||. */
+static NLSyntaxNode *source_logical(NLParser *parser, unsigned char op)
 {
-    const unsigned char op = logical_operator(parser);
-    if (!op)
+    NLSyntaxNode *const left = op == '|' ? source_logical(parser, '&')
+                                         : source_infix(parser, INFIX_NONE);
+    if (left == NULL || logical_operator(parser) != op)
         return left;
     const NLSourceSpan first = parser->token.span;
-    if (chain && op != chain) {
-        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, first, "LOGICAL-OPERATOR-MIX",
-             "use a Bool binding to combine && with ||");
-        return NULL;
-    }
     if (!logical_term(parser, left) || !enter(parser))
         return NULL;
     consume(parser);
@@ -1886,13 +1936,9 @@ static NLSyntaxNode *source_logical_chain(NLParser *parser, NLSyntaxNode *left,
         --parser->depth;
         return NULL;
     }
-    NLSyntaxNode *right = source_single_operator(parser);
-    if (right && logical_term(parser, right))
-        right = source_logical_chain(parser, right, op);
-    else
-        right = NULL;
+    NLSyntaxNode *const right = source_logical(parser, op);
     --parser->depth;
-    if (!right)
+    if (right == NULL || !logical_term(parser, right))
         return NULL;
 
     const NLSourceSpan operator_span = {first.start_byte, first.end_byte + 1};
@@ -1916,8 +1962,7 @@ static NLSyntaxNode *source_logical_chain(NLParser *parser, NLSyntaxNode *left,
 
 static NLSyntaxNode *source_expression(NLParser *parser)
 {
-    NLSyntaxNode *left = source_single_operator(parser);
-    return left ? source_logical_chain(parser, left, 0) : NULL;
+    return source_logical(parser, '|');
 }
 
 static NLSyntaxNode *source_binding(NLParser *parser)

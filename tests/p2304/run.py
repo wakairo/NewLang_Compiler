@@ -97,7 +97,7 @@ fn main() -> unit {
             ("different-value", quotient.replace("divisor != usize(0)", "amount != usize(0)"),
              b"USIZE-DIVISION-NONZERO"),
             ("predicate-precondition", quotient.replace("divisor != usize(0)",
-             "{ amount / divisor } != usize(0)"), b"ASSERT-CONDITION-PROFILE"),
+             "{ amount / divisor } != usize(0)"), b"USIZE-DIVISION-NONZERO"),
             ("hidden-core", quotient.replace("    assert", "    let assert = u8(1);\n    assert"),
              b"P3-NOT-CALLABLE"),
             ("predicate-call", "fn nonzero(value: usize) -> bool { value != usize(0) }\n"

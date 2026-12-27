@@ -78,7 +78,7 @@ def main():
     failures = {"wrong_type.nl": (3, "semantic", "USIZE-EQUALITY-TYPE"),
                 "bool_as_ref.nl": (3, "semantic", "P3-WRITE-REF-REQUIRED"),
                 "unknown.nl": (3, "precision", "USIZE-EQUALITY-PRECISION"),
-                "chain.nl": (3, "unsupported", "USIZE-EQUALITY-SOURCE-PRECISION"),
+                "chain.nl": (3, "unsupported", "COMPARISON-CHAIN"),
                 "split_operator.nl": (3, "unsupported", "P5-EXPRESSION-UNSUPPORTED")}
     for name, digest in frozen["p497_migration"]["immutable_sources"].items():
         require(hashlib.sha256((root.parent / "p497" / name).read_bytes()).hexdigest() == digest,

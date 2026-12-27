@@ -451,6 +451,7 @@ static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
         const NLCheckedNodeView *test = nl_checked_node_view(*owner, i);
         if ((nl_checked_usize_comparison_kind(test->kind) ||
              test->kind == NL_CHECKED_INTEGER_BINARY ||
+             test->kind == NL_CHECKED_BOOL_NEGATION ||
              ((test->kind == NL_CHECKED_IF || test->kind == NL_CHECKED_MATCH) &&
               test->normal_arms > 1)) &&
             test->result_count == 1 && test->results[0].value == value)
@@ -926,6 +927,11 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
     const bool assertion = key.assertion;
     /* Two reads of one field version observe the same integer. */
     const bool versions = assertion || !query->copies_only;
+    if (test->kind == NL_CHECKED_BOOL_NEGATION)
+        return test->first_argument < comparison
+                   ? predicate_answers(owner, world, test->first_argument,
+                                       1 - arm, query, assertion, depth + 1)
+                   : no_fact;
     if (test->kind == NL_CHECKED_MATCH)
         return chosen_answers(owner, world, comparison, 0, arm, query,
                               assertion, depth);

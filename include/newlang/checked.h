@@ -83,6 +83,7 @@ typedef enum {
     NL_CHECKED_INTEGER_LITERAL,
     NL_CHECKED_INTEGER_BINARY,
     NL_CHECKED_INTEGER_NEGATION, /* §5.3, modular */
+    NL_CHECKED_BOOL_NEGATION,    /* §7.4 !, of the first argument */
     /* §8.4 check mode. The initializer is the evaluated Bool; normal
      * completion yields unit. This is neither Return nor an authority grant. */
     NL_CHECKED_ASSERT,
