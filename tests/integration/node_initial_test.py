@@ -3,9 +3,9 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
-from node_join_native_test import execute
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p2476"))
 from heap_trace import SOME, change  # noqa: E402
@@ -16,6 +16,10 @@ TRACES = {
     "node_initial_some": ["node0: 0=-,29", "0: 0=-,29", "node1: 0=-,29 1=0,61", "0: 0=-,29 1=0,61", "end: 0=-,29 1=0,61"],
     "node_initial_none": ["node0: 0=-,29", "0: 0=-,29", "node1: 0=-,29 1=-,61", "-: 0=-,29 1=-,61", "end: 0=-,29 1=-,61"],
 }
+
+
+def execute(command):
+    return subprocess.run(command, capture_output=True, text=True)
 
 
 def check_manifest(manifest, trace):

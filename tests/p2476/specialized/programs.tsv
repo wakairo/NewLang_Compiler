@@ -1,6 +1,6 @@
 program	declares	purpose	before	now	what it does
 tests/fixtures/heap_link_semantic.nl	Unrelated	an owner that a function returns: heap nodes, a link read and matched, a loan through the matched pointer	accepted	accepted	A1:24 0 - @local @local F1( - 1 ) | N1:24
-tests/fixtures/live_tail_custody.nl	LiveTail	an owner that a function returns: an owner waits in an Option until it is released	accepted	CUSTODY-TYPE-PROFILE	-
+tests/fixtures/live_tail_custody.nl	LiveTail	an owner that a function returns: an owner waits in an Option until it is released	accepted	OPTION-TYPE-PROFILE	-
 tests/fixtures/live_tail_packet_fork.nl	LiveTail	an owner that a function returns: an if picks who releases the returned owner	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 - 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/fixtures/live_tail_packet_retained.nl	LiveTail	an owner that a function returns: the caller keeps the returned owner in a local	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 - 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/fixtures/live_tail_return.nl	LiveTail	an owner that a function returns: a function detaches a node and returns its owner	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
@@ -21,7 +21,7 @@ tests/generated/p2193/371083505c2c.nl	LiveTail	a node is released with the Alloc
 tests/generated/p2193/3c788ef80a06.nl	LiveTail	outside the old route: an owner passes through one call	TRANSPORT-DEFINITION-PROFILE	accepted	A1:24 0 A2:24 0 - @2 0 @2 - 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/generated/p2193/c55d204c0652.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
 tests/generated/p2199/078bc2b09c28.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
-tests/integration/spec_snapshots/live_tail_custody.nl	LiveTail	an owner that a function returns: the snapshot of the owner that waits in an Option	accepted	CUSTODY-TYPE-PROFILE	-
+tests/integration/spec_snapshots/live_tail_custody.nl	LiveTail	an owner that a function returns: the snapshot of the owner that waits in an Option	accepted	OPTION-TYPE-PROFILE	-
 tests/p1013/production/mixed_distinct_direct.nl	LiveTail	two helpers, each writes one field of a Copy struct, before two heap nodes: two helpers, called directly	accepted	accepted	67 41 41 109 67 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 199 ) F1( - 23 ) | 67 41 41 109 67 N1:24 | 67 41 41 109 67 A1:24 0 N2:24 F1( - 23 )
 tests/p1013/production/negative_double_consume.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
 tests/p1013/production/unsupported_sibling.nl	LiveTail	two helpers, each writes one field of a Copy struct, before two heap nodes: the second helper writes the other field	accepted	accepted	67 41 41 109 173 173 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 199 ) F1( - 23 ) | 67 41 41 109 173 173 N1:24 | 67 41 41 109 173 173 A1:24 0 N2:24 F1( - 23 )
@@ -366,7 +366,7 @@ tests/p953/sources/echo.nl	LiveTail	a Copy struct is written before the owner is
 tests/p953/sources/third_original.nl	LiveTail	outside the old route: third original	V1-BACKEND-UNSUPPORTED	accepted	A1:24 0 A2:24 0 137 137 189 189 224 - 0 @2 0 0 F2( - 233 ) F1( - 59 ) | N1:24 | A1:24 0 N2:24 F1( - 59 )
 tests/p953/sources/window_true.nl	LiveTail	a Copy struct is written before the owner is returned: the fields are declared in reverse	accepted	accepted	A1:24 0 A2:24 0 128 128 155 155 209 - 0 @2 0 0 F2( - 197 ) F1( - 41 ) | N1:24 | A1:24 0 N2:24 F1( - 41 )
 tests/p953/sources/wrong_domain.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
-tests/p965/sources/continuation.nl	LiveTail	a named if picks a value before an owner is returned: the owner waits in an Option	accepted	CUSTODY-TYPE-PROFILE	-
+tests/p965/sources/continuation.nl	LiveTail	a named if picks a value before an owner is returned: the owner waits in an Option	accepted	OPTION-TYPE-PROFILE	-
 tests/p965/sources/echo.nl	LiveTail	a named if picks a value before an owner is returned: the base form	accepted	accepted	A1:24 0 A2:24 0 137 137 189 189 224 - 0 @2 0 0 F2( - 233 ) F1( - 59 ) | N1:24 | A1:24 0 N2:24 F1( - 59 )
 tests/p965/sources/lexical.nl	Unrelated	a named if picks a value before an owner is returned: a loan through a pointer after a joined match	accepted	accepted	- @local - - @local @local @local
 tests/p965/sources/window.nl	LiveTail	a named if picks a value before an owner is returned: the fields are declared in reverse	accepted	accepted	A1:24 0 A2:24 0 128 128 155 155 209 - 0 @2 0 0 F2( - 197 ) F1( - 41 ) | N1:24 | A1:24 0 N2:24 F1( - 41 )
@@ -474,3 +474,5 @@ tests/p2476/specialized/made/return-wrong-backing-sibling-good.nl	LiveTail	the a
 tests/p2476/specialized/made/return-wrong-detach-operand.nl	LiveTail	replace takes a value that is not a write reference	P208-DEFINITION-DETACH	P3-WRITE-REF-REQUIRED	-
 tests/p2476/specialized/made/return-wrong-domain-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P3-REF-CONFLICT	RESULT-MATCH-CONTINUATION	-
 tests/p2476/specialized/made/return-wrong-root-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P193-CALL-DOMAIN	RESULT-MATCH-CONTINUATION	-
+tests/p2476/specialized/none-return.nl	-	the arm for a refused allocation ends the function	accepted	accepted	A1:24 0 41 F1( - 41 ) | N1:24
+tests/p2476/specialized/loop-saved-choice.nl	-	the last turn of a loop stores a value that a call chose before the loop	accepted	accepted	0 43 43 0 0 103 67 67 67 103 181 103 181 1 1 167 103 103 103 167 181 167 181 2 167 167 167 167 43 181

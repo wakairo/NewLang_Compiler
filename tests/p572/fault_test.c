@@ -1,6 +1,5 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
-#include "newlang/checked_c_node.h"
 #include "newlang/node_links.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -62,14 +61,10 @@ static uint64_t fingerprint(const NLCheckedFragment *f)
     }
     return h;
 }
-static bool refused(TestNode *n, const NLCheckedFragment *f)
+static bool refused(const NLCheckedFragment *f)
 {
-    char *out = NULL;
-    size_t len = 77;
     CHECK(nl_checked_node_links_validate(f, NULL) ==
           NL_CHECK_ANALYSIS_PRECISION_LIMIT);
-    CHECK(nl_checked_c_node(n->entry, &out, &len) == NL_NODE_C_UNSUPPORTED &&
-          !out && len == 77);
     return true;
 }
 static bool exercise(const char *path)
@@ -109,24 +104,24 @@ static bool exercise(const char *path)
             op->field.parent_incarnation = v.originals[0];
             break;
         }
-        CHECK(refused(&n, f));
+        CHECK(refused(f));
         *op = saved;
         CHECK(nl_checked_node_links_validate(f, NULL) == NL_CHECK_OK);
         ++rejected;
     }
     NLCapturedChange *one = f->field_changes[0], *two = f->field_changes[1];
     f->field_changes[1] = one;
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     f->field_changes[1] = two;
     ++rejected;
     f->field_changes[0] = two;
     f->field_changes[1] = one;
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     f->field_changes[0] = one;
     f->field_changes[1] = two;
     ++rejected;
     f->field_change_count = 1;
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     f->field_change_count = 2;
     ++rejected;
     const NLCheckedNodeView *op =
@@ -134,7 +129,7 @@ static bool exercise(const char *path)
     NLSemanticPlaceView *child = &one->after->places[op->field.child - 1];
     NLValueFactId saved = child->current_fact;
     child->current_fact = op->field.child_fact;
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     child->current_fact = saved;
     ++rejected;
     const NLPlaceId sibling =
@@ -143,14 +138,14 @@ static bool exercise(const char *path)
         &one->after->values[one->after->places[sibling - 1].current_value - 1];
     size_t scalar = s->scalar_value;
     s->scalar_value ^= 1;
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     s->scalar_value = scalar;
     ++rejected;
     NLSemanticOccurrenceView *occ =
         &one->after->occurrences[op->field.payload_occurrence - 1];
     bool live = occ->live;
     occ->live = true;
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     occ->live = live;
     ++rejected;
     /* A coupled, well-typed mutation in BOTH second snapshots can pass an
@@ -183,7 +178,7 @@ static bool exercise(const char *path)
                 isolated->places[second->field.parent - 1].current_value;
     CHECK(nl_packet_same_entry(isolated, two->after));
     nl_semantic_destroy(isolated);
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     two->before->values[payload - 1].reference = a;
     two->after->values[payload - 1].reference = b;
     ++rejected;
@@ -199,7 +194,7 @@ static bool exercise(const char *path)
             write_ref->reference.writable = false;
         else
             write_ref->reference.provenance = NL_PROVENANCE_UNKNOWN;
-        CHECK(refused(&n, f));
+        CHECK(refused(f));
         write_ref->reference = original_ref;
         ++rejected;
     }
@@ -213,7 +208,7 @@ static bool exercise(const char *path)
         one->before->types[ref_type - 1].view.target;
     CHECK(nl_sem_validate(one->before) == NL_CHECK_OK &&
           nl_sem_validate(one->after) == NL_CHECK_OK);
-    CHECK(refused(&n, f));
+    CHECK(refused(f));
     one->before->types[ref_type - 1].view.target = target;
     one->after->types[ref_type - 1].view.target = target;
     ++rejected;
@@ -235,31 +230,9 @@ static bool exercise(const char *path)
         CHECK(valid == NL_CHECK_OUT_OF_MEMORY && fingerprint(f) == before &&
               nl_checked_node_links_validate(f, NULL) == NL_CHECK_OK);
     }
-    char *out = NULL;
-    size_t len = 77;
-    fail_at = SIZE_MAX;
-    calls = 0;
-    injecting = true;
-    NLNodeCStatus status = nl_checked_c_node(n.entry, &out, &len);
-    injecting = false;
-    CHECK(status == NL_NODE_C_OK && out && len);
-    const size_t emit_allocations = calls;
-    free(out);
-    for (size_t i = 0; i < emit_allocations; ++i) {
-        out = NULL;
-        len = 77;
-        fail_at = i;
-        calls = 0;
-        injecting = true;
-        status = nl_checked_c_node(n.entry, &out, &len);
-        injecting = false;
-        CHECK(status == NL_NODE_C_OUT_OF_MEMORY && !out && len == 77 &&
-              fingerprint(f) == before);
-    }
     printf("FAULT refusals=%zu coupled_isolated_replay=PASS bridge=REJECT "
-           "validator_OOM=%zu "
-           "rollback=PASS emit_OOM=%zu worlds=UNCHANGED\n",
-           rejected, allocations, emit_allocations);
+           "validator_OOM=%zu rollback=PASS worlds=UNCHANGED\n",
+           rejected, allocations);
     node_checked_destroy(&n);
     return true;
 }

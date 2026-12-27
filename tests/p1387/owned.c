@@ -1,6 +1,5 @@
 #include "../../src/h_origin_internal.h"
 #include "../support/semantic_check.h"
-#include "newlang/checked_c_node.h"
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -305,34 +304,24 @@ static bool oom(const char *path)
     CHECK(cases == 24);
     return true;
 }
-static bool resource_call(Program *p, bool emit, char **out, size_t *length,
-                          bool failure)
+static NLCheckStatus validate(const Program *p)
 {
-    if (emit) {
-        NLNodeCStatus s = nl_checked_c_node(p->entry, out, length);
-        return s == (failure ? NL_NODE_C_OUT_OF_MEMORY : NL_NODE_C_OK);
-    }
     const NLCheckedFragment *body =
         nl_checked_call_body(p->entry, nl_checked_root(p->entry));
-    NLCheckStatus s = nl_checked_captured_closure_validate(body, match(body));
-    return s == (failure ? NL_CHECK_OUT_OF_MEMORY : NL_CHECK_OK);
+    return nl_checked_captured_closure_validate(body, match(body));
 }
-static bool resource_oom(const char *path, bool emit)
+static bool validate_oom(const char *path)
 {
     Program p = {0};
     CHECK(prepare(path, &p) == NL_CHECK_OK && owned(&p, true, false));
-    char *baseline = NULL;
-    size_t size = 98765;
     wanted_offset = SIZE_MAX;
     allocation_index = 0;
     in_capture = true;
-    bool ok = resource_call(&p, emit, &baseline, &size, false);
+    NLCheckStatus status = validate(&p);
     in_capture = false;
-    CHECK(ok);
+    CHECK(status == NL_CHECK_OK);
     const size_t total = allocation_index;
     CHECK(total > 16);
-    if (emit)
-        CHECK(baseline && size == strlen(baseline));
     NLSemanticSnapshot before, after;
     CHECK(nl_semantic_snapshot(p.context, &before));
     size_t targets[13];
@@ -342,25 +331,19 @@ static bool resource_oom(const char *path, bool emit)
     for (size_t i = 0; i < 4; ++i)
         targets[9 + i] = total - 4 + i;
     for (size_t i = 0; i < 13; ++i) {
-        char *out = NULL;
-        size_t length = 98765;
         wanted_offset = targets[i];
         allocation_index = 0;
         injected = false;
         in_capture = true;
-        ok = resource_call(&p, emit, &out, &length, true);
+        status = validate(&p);
         in_capture = false;
-        CHECK(injected && ok && !out && length == 98765);
+        CHECK(injected && status == NL_CHECK_OUT_OF_MEMORY);
         CHECK(nl_semantic_snapshot(p.context, &after) &&
               !memcmp(&before, &after, sizeof(before)));
-        CHECK(resource_call(&p, emit, &out, &length, false));
-        if (emit)
-            CHECK(length == size && !memcmp(out, baseline, size + 1));
-        free(out);
-        printf("%s OOM actual allocator %zu/%zu: no-clobber/retry PASS\n",
-               emit ? "emitter" : "validator", targets[i], total);
+        CHECK(validate(&p) == NL_CHECK_OK);
+        printf("validator OOM actual allocator %zu/%zu: retry PASS\n",
+               targets[i], total);
     }
-    free(baseline);
     destroy(&p);
     return true;
 }
@@ -368,10 +351,9 @@ int main(int argc, char **argv)
 {
     if (argc != 3)
         return 2;
-    bool ok = !strcmp(argv[1], "emit-oom")       ? resource_oom(argv[2], true)
-              : !strcmp(argv[1], "validate-oom") ? resource_oom(argv[2], false)
-              : !strcmp(argv[1], "oom")          ? oom(argv[2])
-              : !strcmp(argv[1], "six")          ? check(argv[2], false)
-                                                 : check(argv[2], true);
+    bool ok = !strcmp(argv[1], "validate-oom") ? validate_oom(argv[2])
+              : !strcmp(argv[1], "oom")        ? oom(argv[2])
+              : !strcmp(argv[1], "six")        ? check(argv[2], false)
+                                               : check(argv[2], true);
     return ok ? 0 : 1;
 }

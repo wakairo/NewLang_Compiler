@@ -1,7 +1,5 @@
 /* Reuse the existing P-owned real-source loader and OOM wrappers only. */
-#define main retained_p1463_main
-#include "../p1463/probe.c"
-#undef main
+#include "../p1463/program.h"
 
 typedef struct {
     NLCheckedFragment *f;
@@ -151,7 +149,7 @@ static bool attack1517(const char *path)
     p.artifact->h_origin = foreign.artifact->h_origin;
     bad = refused(&p, "same numeric IDs foreign authentic origin");
     p.artifact->h_origin = origin;
-    CHECK(bad && emit(&p, NL_NODE_C_OK));
+    CHECK(bad && proved(&p));
     printf("P1517 artifact negatives=%zu plus foreign origin; pristine retry "
            "PASS\n",
            checked);
@@ -188,49 +186,27 @@ static bool oom1517(const char *path, unsigned point)
         CHECK(load(path, &p));
     else
         CHECK(ready(path, &p));
-    if (point >= 3)
-        CHECK(actual(&p));
     NLCopyCallAnchor anchor = {0};
     NLSemanticSnapshot before, after;
     CHECK(nl_copy_state_anchor(p.context, &anchor) == NL_CHECK_OK &&
           nl_semantic_snapshot(p.context, &before));
-    hits = text_allocs = 0;
-    if (point <= 2) {
-        clone_target = p.context;
-        fault = point == 2 ? 2 : 1;
-        NLFunctionUnitDiagnostic d = {0};
-        NLCheckStatus s = point == 0
-                              ? define(&p, &d)
-                              : nl_semantic_check_expression(p.context, p.call,
-                                                             &p.artifact, NULL);
-        fault = 0;
-        clone_target = NULL;
-        CHECK(s == NL_CHECK_OUT_OF_MEMORY && hits == 1 && !p.artifact);
-    } else {
-        if (point <= 4)
-            fault = point;
-        else {
-            count1517 = 0;
-            receiver1517 = NULL;
-            CHECK(collect1517(p.artifact, 0));
-            clone_target = last_copy1517.before;
-            fault = 2;
-        }
-        bool rejected = emit(&p, NL_NODE_C_OUT_OF_MEMORY);
-        fault = 0;
-        clone_target = NULL;
-        CHECK(rejected && hits == 1);
-    }
+    hits = 0;
+    clone_target = p.context;
+    fault = point == 2 ? 2 : 1;
+    NLFunctionUnitDiagnostic d = {0};
+    const NLCheckStatus s =
+        point == 0 ? define(&p, &d)
+                   : nl_semantic_check_expression(p.context, p.call,
+                                                  &p.artifact, NULL);
+    fault = 0;
+    clone_target = NULL;
+    CHECK(s == NL_CHECK_OUT_OF_MEMORY && hits == 1 && !p.artifact);
     CHECK(nl_copy_state_matches(p.context, &anchor) &&
           nl_semantic_snapshot(p.context, &after) &&
           !memcmp(&before, &after, sizeof before));
-    if (point == 0) {
-        NLFunctionUnitDiagnostic d = {0};
+    if (point == 0)
         CHECK(define(&p, &d) == NL_CHECK_OK);
-    }
-    if (point <= 2)
-        CHECK(actual(&p));
-    CHECK(emit(&p, NL_NODE_C_OK));
+    CHECK(actual(&p));
     printf("P1517 host OOM site=%u fault+retry=2 hit=1 NULL/length/state "
            "rollback PASS\n",
            point);

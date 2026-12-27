@@ -16,8 +16,7 @@ static inline bool nl_pure_widening_function(const NLSemanticContext *c,
            fn->parameters[0] == nl_semantic_core_type(c, NL_TYPE_U8) &&
            fn->result == nl_semantic_core_type(c, NL_TYPE_USIZE) && fn->body &&
            fn->body->syntax && !fn->caller_effects &&
-           !fn->hidden_dependencies && !fn->owner_receiver &&
-           !fn->owner_producer && !fn->custody_recipient;
+           !fn->hidden_dependencies && !fn->owner_receiver;
 }
 
 /* Shared private numeric consumer. The existing source checker establishes
@@ -661,8 +660,7 @@ static inline bool nl_pure_u8_unit_function(const NLSemanticContext *c,
            fn->parameters[0] == nl_semantic_core_type(c, NL_TYPE_U8) &&
            fn->result == nl_semantic_unit_type(c) && fn->body &&
            fn->body->syntax && !fn->caller_effects &&
-           !fn->hidden_dependencies && !fn->owner_receiver &&
-           !fn->owner_producer && !fn->custody_recipient;
+           !fn->hidden_dependencies && !fn->owner_receiver;
 }
 
 /* Use the ordinary scalar Copy walk on an exact non-owning body. A unit
@@ -963,8 +961,7 @@ static NLSymbolId nl_scalar_invocation_formal_at(const NLCheckedFragment *f,
         body->body_owner != fn->body || body->source != fn->body->source ||
         nl_syntax_tree_source(fn->body->syntax) != fn->body->source ||
         fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
-        fn->owner_producer || fn->custody_recipient || !arg ||
-        arg->next_argument || arg->result_count != 1 ||
+        !arg || arg->next_argument || arg->result_count != 1 ||
         arg->type != parameter || arg->parameter_type != parameter ||
         !predicate_name(f, call->name, fn->name))
         return 0;
@@ -1147,82 +1144,6 @@ static inline bool nl_pure_u8_contents(const NLCheckedFragment *f,
                                        NLCheckedNodeId id, NLPureU8Call *out)
 {
     return nl_pure_u8_contents_at(f, id, nl_checked_context(f), out);
-}
-
-/* An extension of the same owned scalar walk, not a new result issuer.
- * Public consumers require the mature whole-world bytes before touching
- * current signatures or formal/Copy metadata. */
-static inline bool
-nl_readonly_selection_contents(const NLCheckedFragment *origin,
-                               const NLCheckedFragment *f, NLCheckedNodeId id,
-                               const NLCheckedFragment **body_out,
-                               NLSymbolId formals[2])
-{
-    /* The actual enclosing original-H invocation freezes every owned child
-     * at final completion. A nested scalar receipt need not freeze its
-     * caller at the earlier call point. Authenticate that real root first. */
-    if (!origin || !f ||
-        nl_checked_proof_class(origin) != NL_CHECKED_MACHINE_PROVED ||
-        !nl_h_custody_result_world_present(origin, nl_checked_root(origin)) ||
-        !nl_h_origin_validate(origin) || origin->h_origin != f->h_origin ||
-        !nl_h_custody_result_valid(f, id))
-        return false;
-    const NLSemanticContext *c = nl_checked_context(f);
-    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
-    const NLCheckedFragment *body = nl_checked_call_body(f, id);
-    if (!c || !c->functions || !call || !body || body->context != c ||
-        call->kind != NL_CHECKED_REGISTERED_CALL || !call->function ||
-        call->function > c->function_count || call->argument_count != 2 ||
-        call->result_count != 1)
-        return false;
-    const NLTypeId types[2] = {nl_semantic_core_type(c, NL_TYPE_BOOL),
-                               nl_semantic_core_type(c, NL_TYPE_U8)};
-    const NLFunctionEntry *fn = &c->functions[call->function - 1];
-    if (call->type != types[1] || fn->kind != NL_CHECKED_REGISTERED_CALL ||
-        fn->count != 2 || !fn->parameters || fn->parameters[0] != types[0] ||
-        fn->parameters[1] != types[1] || fn->result != types[1] || !fn->body ||
-        fn->body->count != 2 || !fn->body->syntax ||
-        body->body_owner != fn->body || body->source != fn->body->source ||
-        nl_syntax_tree_source(fn->body->syntax) != body->source ||
-        fn->caller_effects || fn->hidden_dependencies || fn->owner_receiver ||
-        fn->owner_producer || fn->custody_recipient ||
-        !predicate_name(f, call->name, fn->name))
-        return false;
-    NLCheckedNodeId argument = call->first_argument;
-    for (size_t i = 0; i < 2; ++i) {
-        const NLCheckedNodeView *arg = nl_checked_node_view(f, argument);
-        NLSemanticValueView value;
-        if (!arg || !fn->body->parameter_names[i] || arg->result_count != 1 ||
-            arg->type != types[i] || arg->parameter_type != types[i] ||
-            !predicate_value(f, arg, &value) || value.owner_place)
-            return false;
-        formals[i] = 0;
-        for (size_t b = 0; b < c->binding_count; ++b) {
-            const NLBindingEntry *entry = &c->bindings[b];
-            if (entry->hidden && entry->view.type == types[i] &&
-                entry->view.value == arg->results[0].value && entry->name &&
-                !strcmp(entry->name, fn->body->parameter_names[i])) {
-                if (formals[i])
-                    return false;
-                formals[i] = b + 1;
-            }
-        }
-        if (!formals[i])
-            return false;
-        argument = arg->next_argument;
-    }
-    NLPureU8Plan plan;
-    const NLCheckedNodeView *root = nl_checked_node_view(body, body->root);
-    if (argument || !root || root->type != types[1] ||
-        root->result_count != 1 ||
-        root->results[0].type != call->results[0].type ||
-        root->results[0].value != call->results[0].value ||
-        !nl_scalar_formals_at(body, formals[0], nl_semantic_unit_type(c),
-                              types[1], types[1], c, false, types[0],
-                              formals[1], false, &plan))
-        return false;
-    *body_out = body;
-    return true;
 }
 
 /* Published consumers require the original finished-result receipt. The

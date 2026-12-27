@@ -40,15 +40,12 @@ static bool collect(NLCheckedFragment *f, Tree *t)
         CHECK(collect(f->arms[i].artifact, t));
     for (size_t i = 0; i < f->body_count; ++i)
         CHECK(collect(f->bodies[i], t));
-    for (size_t i = 0; i < 2; ++i)
-        if (f->custody_continuations[i])
-            CHECK(collect(f->custody_continuations[i], t));
     return true;
 }
 /* Each case has a restore trial and a separate unrestored destruction trial.
  * Both genuine CHECKs use the same registry, hence the same retained plans. */
 static bool trial(NLSemanticContext *base, size_t parent, unsigned fault,
-                  bool restore, const char *baseline, size_t bytes)
+                  bool restore)
 {
     TestNode a = {0}, b = {0};
     Tree ta = {0}, tb = {0};
@@ -61,7 +58,7 @@ static bool trial(NLSemanticContext *base, size_t parent, unsigned fault,
     CHECK(a.entry->h_origin != b.entry->h_origin);
     CHECK(a.entry->bodies[0]->body_owner == b.entry->bodies[0]->body_owner);
     NLCheckedArm *arms = x->arms, saved = {0};
-    NLCheckedFragment **bodies = x->bodies, *body = NULL, *cont = NULL;
+    NLCheckedFragment **bodies = x->bodies, *body = NULL;
     NLCheckedNodeId *calls = x->body_calls;
     size_t ac = x->arm_count, bc = x->body_count;
     size_t kind = ac ? (size_t)x->nodes[x->arms[0].match - 1].kind : 0;
@@ -114,14 +111,10 @@ static bool trial(NLSemanticContext *base, size_t parent, unsigned fault,
         x->bodies = y->bodies;
         x->body_count = SIZE_MAX;
         break;
-    case 14:
-        cont = x->custody_continuations[0];
-        x->custody_continuations[0] = y->custody_continuations[0];
-        break;
     default:
         CHECK(false);
     }
-    CHECK(!nl_h_custody_validate(a.entry) && emit(a.entry, false, NULL, 0));
+    CHECK(!nl_h_custody_validate(a.entry));
     CHECK(!nl_checked_call_body(a.entry, a.entry->root));
     if (restore) {
         x->arms = arms;
@@ -133,17 +126,14 @@ static bool trial(NLSemanticContext *base, size_t parent, unsigned fault,
         x->body_count = bc;
         if (bc)
             x->bodies[0] = body;
-        if (fault == 14)
-            x->custody_continuations[0] = cont;
-        CHECK(nl_h_custody_validate(a.entry) &&
-              emit(a.entry, true, baseline, bytes));
+        CHECK(nl_h_custody_validate(a.entry));
     }
     watching = true;
     node_checked_destroy(&a);
     watching = false;
     for (size_t i = 0; i < watch_count; ++i)
         CHECK(watched[i].frees == (i < a_count ? 1u : 0u));
-    CHECK(emit(b.entry, true, baseline, bytes));
+    CHECK(nl_h_custody_validate(b.entry));
     watching = true;
     node_checked_destroy(&b);
     watching = false;
@@ -160,22 +150,12 @@ static bool probe(const char *path)
     TestNode n = {0};
     Tree t = {0};
     CHECK(registry(path, &base) && checked(base, &n));
-    char *baseline = NULL;
-    size_t bytes = 0;
-    if (node_backend) {
-        CHECK(nl_checked_c_node(n.entry, &baseline, &bytes) == NL_NODE_C_OK &&
-              bytes);
-    } else {
-        CHECK(emit(n.entry, true, NULL, 0));
-    }
     watch_count = 0;
     CHECK(collect(n.entry, &t));
     size_t arms[512] = {0}, bodies[512] = {0};
-    bool continuation[512] = {false};
     for (size_t i = 0; i < t.count; ++i) {
         arms[i] = t.f[i]->arm_count;
         bodies[i] = t.f[i]->body_count;
-        continuation[i] = t.f[i]->custody_continuations[0] != NULL;
     }
     size_t count = t.count, order[512] = {0}, ordered = 0;
     for (size_t i = 0; i < count; ++i)
@@ -189,19 +169,17 @@ static bool probe(const char *path)
     CHECK(ordered == count);
     node_checked_destroy(&n);
     for (size_t index = 0; index < count; ++index)
-        for (unsigned fault = 0; fault < 15; ++fault) {
+        for (unsigned fault = 0; fault < 14; ++fault) {
             size_t i = order[index];
             if ((fault < 8 && (!arms[i] || (fault == 2 && arms[i] == 1))) ||
-                (fault >= 8 && fault < 14 && !bodies[i]) ||
-                (fault == 14 && !continuation[i]))
+                (fault >= 8 && !bodies[i]))
                 continue;
             /* A shared body-call buffer's contents are equal; its foreign base
              * is still an ownership violation and must be rejected before
              * selection. */
-            CHECK(trial(base, i, fault, true, baseline, bytes));
-            CHECK(trial(base, i, fault, false, baseline, bytes));
+            CHECK(trial(base, i, fault, true));
+            CHECK(trial(base, i, fault, false));
         }
-    free(baseline);
     nl_semantic_destroy(base);
     printf("P965 source=%s canonical fragments=%zu; completed all eligible "
            "whole-entry/count/buffer cases\n",
@@ -210,8 +188,5 @@ static bool probe(const char *path)
 }
 int main(int argc, char **argv)
 {
-    if (argc != 3)
-        return 1;
-    node_backend = strcmp(argv[2], "node") == 0;
-    return probe(argv[1]) ? 0 : 1;
+    return argc == 2 && probe(argv[1]) ? 0 : 1;
 }

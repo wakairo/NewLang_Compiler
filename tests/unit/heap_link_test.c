@@ -1,6 +1,5 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
-#include "newlang/checked_c_node.h"
 #include <stdlib.h>
 
 static bool evidence(const NLCheckedFragment *f)
@@ -186,11 +185,6 @@ static bool run(const char *path)
     }
     CHECK(some && none && n.context->region_count == 0 &&
           n.context->domain_count == 0);
-    char *out = NULL;
-    size_t length = 999;
-    CHECK(nl_checked_c_node(n.entry, &out, &length) == NL_NODE_C_OK &&
-          out != NULL && length == strlen(out));
-    free(out);
     node_checked_destroy(&n);
     return true;
 }

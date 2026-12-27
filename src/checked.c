@@ -28,8 +28,6 @@ NLCheckStatus nl_checked_add(NLCheckedFragment *fragment,
 void nl_checked_destroy(NLCheckedFragment *fragment)
 {
     if (fragment != NULL) {
-        if (fragment->destroy_producer_local)
-            fragment->destroy_producer_local(fragment);
         if (fragment->destroy_if_fields != NULL)
             fragment->destroy_if_fields(fragment);
         if (fragment->destroy_linear_breaks != NULL)
@@ -44,10 +42,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             fragment->destroy_field_changes(fragment);
         if (fragment->destroy_captured_closure != NULL)
             fragment->destroy_captured_closure(fragment->captured_closure);
-        if (fragment->destroy_producer_world != NULL) {
-            fragment->destroy_producer_world(fragment->producer_entry);
-            fragment->destroy_producer_world(fragment->producer_return);
-        }
         if (fragment->destroy_owner_entry != NULL)
             fragment->destroy_owner_entry(fragment->owner_entry);
         if (fragment->destroy_captured_post != NULL)
@@ -58,7 +52,7 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         nl_control_target_destroy(fragment->function_target);
         nl_loop_header_destroy(fragment->scalar_loop_header);
         free(fragment->loop_relations);
-        if (!nl_h_custody_destroy_children(fragment, false)) {
+        if (!nl_h_custody_destroy_children(fragment)) {
             for (size_t i = 0; i < fragment->arm_count; ++i)
                 nl_checked_destroy(fragment->arms[i].artifact);
             free(fragment->arms);
@@ -67,18 +61,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             free(fragment->bodies);
             free(fragment->body_calls);
         }
-        if (fragment->destroy_packet_world != NULL) {
-            fragment->destroy_packet_world(fragment->packet_entry);
-            fragment->destroy_packet_world(fragment->packet_post);
-            fragment->destroy_packet_world(fragment->packet_retained_post);
-        }
-        if (fragment->destroy_custody_world != NULL) {
-            fragment->destroy_custody_world(fragment->custody_entry);
-            fragment->destroy_custody_world(fragment->custody_post);
-        }
-        if (!nl_h_custody_destroy_children(fragment, true))
-            for (size_t i = 0; i < 2; ++i)
-                nl_checked_destroy(fragment->custody_continuations[i]);
         free(fragment->array4_issued);
         nl_semantic_destroy(fragment->array4_world);
         nl_semantic_destroy(fragment->array4_read_world);
@@ -89,7 +71,6 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             nl_semantic_destroy(capture->world);
             free(capture);
         }
-        nl_semantic_destroy(fragment->custody_final_post);
         if (fragment->release_body != NULL)
             fragment->release_body(fragment->body_owner);
         if (fragment->destroy_context != NULL)
@@ -188,15 +169,4 @@ const NLCheckedFragment *nl_checked_call_body(const NLCheckedFragment *f,
 const NLControlExits *nl_checked_control_exits(const NLCheckedFragment *f)
 {
     return f == NULL ? NULL : f->exits;
-}
-
-const NLSemanticContext *nl_checked_producer_entry(const NLCheckedFragment *f,
-                                                   NLCheckedNodeId call)
-{
-    return f != NULL && f->producer_call == call ? f->producer_entry : NULL;
-}
-const NLSemanticContext *nl_checked_producer_return(const NLCheckedFragment *f,
-                                                    NLCheckedNodeId call)
-{
-    return f != NULL && f->producer_call == call ? f->producer_return : NULL;
 }

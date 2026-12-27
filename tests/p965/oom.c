@@ -100,14 +100,10 @@ static bool collect(NLCheckedFragment *f)
     CHECK(pointer(f));
     if (f->destroy_context)
         CHECK(pointer(f->context));
-    CHECK(pointer(f->custody_entry) && pointer(f->packet_entry));
     for (size_t i = 0; i < f->arm_count; ++i)
         CHECK(collect(f->arms[i].artifact));
     for (size_t i = 0; i < f->body_count; ++i)
         CHECK(collect(f->bodies[i]));
-    for (size_t i = 0; i < 2; ++i)
-        if (f->custody_continuations[i])
-            CHECK(collect(f->custody_continuations[i]));
     return true;
 }
 static bool probe(const char *path, bool registration)
@@ -177,7 +173,7 @@ static bool probe(const char *path, bool registration)
                      : nl_semantic_check_expression(c, tree, &f, NULL);
         CHECK(status == NL_CHECK_OK);
         if (!registration)
-            CHECK(f && nl_h_custody_validate(f) && emit(f, true, NULL, 0));
+            CHECK(f && nl_h_custody_validate(f));
         nl_checked_destroy(f);
         f = NULL;
         nl_semantic_destroy(c);
@@ -201,8 +197,6 @@ static bool probe(const char *path, bool registration)
 }
 int main(int argc, char **argv)
 {
-    if (argc != 4)
-        return 1;
-    node_backend = strcmp(argv[3], "node") == 0;
-    return probe(argv[1], strcmp(argv[2], "definition") == 0) ? 0 : 1;
+    return argc == 3 && probe(argv[1], strcmp(argv[2], "definition") == 0) ? 0
+                                                                           : 1;
 }

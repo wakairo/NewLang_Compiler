@@ -9,13 +9,8 @@ import subprocess
 import sys
 
 TESTS = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(TESTS / 'integration'), str(TESTS / 'p471'), str(TESTS / 'p2476')]
+sys.path.insert(0, str(TESTS / 'p2476'))
 from local_trace import follows
-from importlib.util import spec_from_file_location, module_from_spec
-_spec = spec_from_file_location('p471_frontier', TESTS / 'p471/frontier_test.py')
-_control = module_from_spec(_spec)
-_spec.loader.exec_module(_control)
-control_header = _control.header
 
 
 def run(argv):
@@ -38,15 +33,17 @@ TRACE = {'control': UNTIL_JOIN + AFTER_JOIN,
          'C1': UNTIL_JOIN + ['0: 0=0,2 1=0,1'] + AFTER_JOIN}  # tail@next, read again after the match
 
 
-def check_manifest(manifest):
+def check_manifest(manifest, name):
     lines = [line.split() for line in manifest.splitlines()]
     b = [list(map(int, x[1:])) for x in lines if x[0] == 'B']
-    assert len(b) == 8 and [x[2] for x in b] == [1, 2, 1, 3, 3, 3, 3, 3]
-    assert [x[0] for x in b] == [0, 0, 0, 0, 0, 1, 0, 0]
-    tail, pointer, head, old_none, observed, old_tail, joined, old_some = [x[1] for x in b]
+    joined = b.pop(6) if name == 'C1' else None
+    assert [x[2] for x in b] == [1, 2, 1, 3, 3, 3, 3]
+    assert [x[0] for x in b] == [0, 0, 0, 0, 0, 1, 0]
+    tail, pointer, head = [x[1] for x in b[:3]]
     assert b[0][3:] == [2, 0, 0] and b[2][3:] == [1, 0, 0]
     assert b[1][3] == tail
-    assert [x[4:] for x in b[3:]] == [[0, 0], [1, tail], [0, 0], [1, tail], [1, tail]]
+    assert [x[4:] for x in b[3:]] == [[0, 0], [1, tail], [0, 0], [1, tail]]
+    assert joined is None or (joined[0], joined[2], joined[4:]) == (0, 3, [1, tail])
     writes = [list(map(int, x[1:])) for x in lines if x[0] == 'W']
     assert writes == [[head, 0, 0, 1, tail], [tail, 0, 0, 1, tail], [head, 1, tail, 0, 0]]
     assert [x for x in lines if x[0] == 'M'] == [['M', '1', str(tail)]]
@@ -61,10 +58,7 @@ def measure(compiler, probe, runtime_probe, cc, source, name, sanitizer):
         assert 'variant=UNKNOWN' in public.stdout and 'PUBLIC VALID' in public.stdout
     manifest = run([runtime_probe, str(source)])
     assert manifest.returncode == 0 and not manifest.stderr, manifest
-    if name == 'C1':
-        check_manifest(manifest.stdout)
-    else:
-        control_header(manifest.stdout, '')
+    check_manifest(manifest.stdout, name)
     emitted = run([compiler, str(source)])
     assert emitted.returncode == 0 and not emitted.stderr and emitted.stdout, emitted
     follows(emitted, cc, sanitizer, TRACE[name])

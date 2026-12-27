@@ -5,7 +5,7 @@
 #include <assert.h>
 
 static const NLCheckedFragment *visited[256];
-static size_t seen, producers, loops;
+static size_t seen, loops;
 static void inspect(const NLCheckedFragment *f)
 {
     if (!f)
@@ -18,13 +18,6 @@ static void inspect(const NLCheckedFragment *f)
     for (NLCheckedNodeId id = 1; id <= nl_checked_node_count(f); ++id) {
         const NLCheckedNodeView *n = nl_checked_node_view(f, id);
         assert(n);
-        if (n->producer.entry_proved) {
-            bool valid = nl_checked_producer_valid(f, id);
-            printf("PRODUCER source=%zu issued=%d\n", n->span.start_byte,
-                   valid);
-            assert(valid);
-            ++producers;
-        }
         if (n->kind == NL_CHECKED_LOOP) {
             NLLinearBreakView p = {0};
             NLCheckStatus status = nl_linear_break_validate(f, id, &p);
@@ -134,8 +127,7 @@ int main(int argc, char **argv)
     assert(custody && h_valid);
     inspect(entry);
     assert(loops == 1);
-    printf("COMPLETE fragments=%zu loops=%zu producers=%zu\n", seen, loops,
-           producers);
+    printf("COMPLETE fragments=%zu loops=%zu\n", seen, loops);
     nl_checked_destroy(entry);
     nl_semantic_destroy(world);
     nl_syntax_tree_destroy(entry_tree);

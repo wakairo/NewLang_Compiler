@@ -1,6 +1,5 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
-#include "newlang/checked_c_node.h"
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -342,11 +341,6 @@ static bool fields(const char *path)
             CHECK(c->values[k].carrier == NL_CARRIER_ENDED);
     CHECK(!c->regions[0].view.live && !c->regions[1].view.live &&
           !c->domains[0].live && !c->domains[1].live);
-    char *output = NULL;
-    size_t length = 999;
-    CHECK(nl_checked_c_node(n.entry, &output, &length) == NL_NODE_C_OK &&
-          output != NULL && length == strlen(output));
-    free(output);
     node_checked_destroy(&n);
     return true;
 }

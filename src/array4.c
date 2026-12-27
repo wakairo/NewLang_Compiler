@@ -1757,8 +1757,7 @@ NLCheckStatus nl_checked_array4_c17(const NLCheckedFragment *entry, char **out,
     const NLFunctionEntry fn = c->functions[call->function - 1];
     if (fn.body != f->body_owner || fn.kind != NL_CHECKED_REGISTERED_CALL ||
         fn.count || fn.result != 1 || fn.caller_effects ||
-        fn.hidden_dependencies || fn.owner_receiver || fn.owner_producer ||
-        fn.custody_recipient)
+        fn.hidden_dependencies || fn.owner_receiver)
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     const size_t count = nl_checked_array4_count(f);
     if (!count)

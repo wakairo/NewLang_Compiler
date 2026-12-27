@@ -1,6 +1,5 @@
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
-#include "newlang/checked_c_node.h"
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -171,11 +170,6 @@ static bool evidence(const char *path)
     CHECK(inspect(n.entry, &counts));
     CHECK(counts.trials == 2 && counts.grants == 2 && counts.calls == 1 &&
           counts.ends == 3 && counts.releases == 3);
-    char *c = NULL;
-    size_t length = 0;
-    CHECK(nl_checked_c_node(n.entry, &c, &length) == NL_NODE_C_OK &&
-          c != NULL && length == strlen(c));
-    free(c);
     node_checked_destroy(&n);
     return true;
 }

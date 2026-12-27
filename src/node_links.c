@@ -37,7 +37,6 @@ static bool same_types(const NLSemanticContext *issued,
             a->option_target != b->option_target ||
             a->allocated_target != b->allocated_target ||
             a->one_backing_target != b->one_backing_target ||
-            a->live_tail_target != b->live_tail_target ||
             !same_name(a->name, b->name) ||
             !nl_same_ids(a->field_types, b->field_types, x.field_count) ||
             memcmp(a->variant_types, b->variant_types,

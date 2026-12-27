@@ -8,7 +8,6 @@
 typedef enum {
     NL_CUSTODY_ARM,
     NL_CUSTODY_BODY,
-    NL_CUSTODY_CONTINUATION,
     NL_CUSTODY_OWNER_ALTERNATE
 } NLCustodyRole;
 NLCheckStatus nl_h_custody_attach(NLCheckedFragment *parent,
@@ -133,7 +132,7 @@ bool nl_h_custody_copy_match_join(const NLCheckedFragment *, NLCheckedNodeId);
 bool nl_h_custody_borrow_valid(const NLCheckedFragment *fragment);
 bool nl_h_origin_has_sites(const NLCheckedFragment *root);
 /* Returns false only for artifacts outside the CHECK-owned protocol. */
-bool nl_h_custody_destroy_children(NLCheckedFragment *, bool continuations);
+bool nl_h_custody_destroy_children(NLCheckedFragment *);
 
 /* CHECK-only construction; no public authority or externally supplied receipt.
  * The incomplete type is deliberately not defined in the shared header. */
