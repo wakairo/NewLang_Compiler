@@ -43,6 +43,13 @@ def cpu_model():
     return match[1] if match else None
 
 
+def crash_handler():
+    try:
+        return Path("/proc/sys/kernel/core_pattern").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
 def environment(job):
     versions = {tool: (output(tool, "--version") or "").split("\n")[0] or None if shutil.which(tool) else "absent"
                 for tool in TOOLS}
@@ -58,7 +65,7 @@ def environment(job):
             **{f"version:{tool}": version for tool, version in versions.items()},
         },
         # Explains speed. Hosted runners differ here from job to job.
-        "host": {"cpu": cpu_model(), "kernel": platform.release()},
+        "host": {"cpu": cpu_model(), "kernel": platform.release(), "crashes_go_to": crash_handler()},
     }
 
 

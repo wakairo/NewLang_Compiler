@@ -126,17 +126,17 @@ jobs:
                                f"missing={missing}")
           PY
 
-      - name: Stop the crash reporter of the runner
-        # Many tests end a program by abort() on purpose. Each time the runner started apport, which
-        # takes about a second of CPU and 30 MB. Hundreds of them piled up (load 315, no free memory),
-        # and unrelated tests ran into their time limits (#2580).
+      - name: Turn off the crash handler of the runner
+        # Many tests end a program by abort() on purpose, and the kernel pipes each crash to a handler.
+        # Hundreds of handler processes piled up (load 315, no free memory), and unrelated tests ran
+        # into their time limits (#2580). The test step also sets the size of core files to 0.
         shell: bash
         run: |
           set -euo pipefail
           echo "before: $(cat /proc/sys/kernel/core_pattern)"
-          if systemctl cat apport.service > /dev/null 2>&1; then sudo systemctl mask --now apport.service; fi
+          sudo sysctl -w kernel.core_pattern=core
           echo "after: $(cat /proc/sys/kernel/core_pattern)"
-          if grep -q apport /proc/sys/kernel/core_pattern; then echo "::error::apport is still active"; exit 1; fi
+          if grep -q '^|' /proc/sys/kernel/core_pattern; then echo "::error::crashes still go to a handler"; exit 1; fi
 
       - name: Execute selected frontend/C17 CTests (NO LLVM; PARTIAL)
         id: run
@@ -159,6 +159,7 @@ jobs:
           ctest_workers="$detected_nproc"
           if test "$ctest_workers" -gt "$ctest_cap"; then ctest_workers="$ctest_cap"; fi
           echo "T753 chosen CTest workers=$ctest_workers detected=$detected_nproc cap=$ctest_cap"
+          ulimit -c 0
           # Keep what the machine did, and show it when a test fails.
           bash .github/ci-evidence/machine.sh > "$RUNNER_TEMP/machine.txt" 2>&1 &
           machine=$!
@@ -168,6 +169,9 @@ jobs:
           ctest_status=$?
           kill "$machine"
           if test "$ctest_status" -ne 0; then cat "$RUNNER_TEMP/machine.txt"; fi
+          echo "T753 crash handler now: $(cat /proc/sys/kernel/core_pattern)"
+          awk '/^MACHINE/ {n++; if ($NF > most) most = $NF}
+              END {print "T753 crash handler processes: at most " most + 0 " in " n " samples"}' "$RUNNER_TEMP/machine.txt"
           set -e
           echo "T753 ctest_wall_seconds=$(( $(date +%s) - ctest_started )) exit=$ctest_status"
           if test -r /sys/fs/cgroup/memory.peak; then echo "T753 memory_peak_bytes=$(cat /sys/fs/cgroup/memory.peak)"; fi
