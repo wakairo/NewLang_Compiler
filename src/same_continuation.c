@@ -18,7 +18,8 @@ typedef struct {
 } Pairing;
 
 /* A member that is added to these views has to be compared below. The reading
- * of the unit (ordinary_only, specialized) is the same in all its worlds. */
+ * of the unit (ordinary_only, specialized, unentered) is the same in all its
+ * worlds. */
 _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
                                        sizeof(NLSemanticPlaceView) == 144 &&
                                        sizeof(NLBindingEntry) == 48 &&
@@ -29,7 +30,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
                                        sizeof(NLRawRegionEntry) == 200 &&
-                                       sizeof(NLSemanticContext) == 216),
+                                       sizeof(NLSemanticContext) == 224),
                "compare the new member of a semantic view");
 
 static bool same_id(size_t entry, size_t a, size_t b)

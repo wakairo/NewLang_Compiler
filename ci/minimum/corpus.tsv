@@ -653,9 +653,9 @@ tests/p1123/sources/13-reversed-arms.nl	0	-
 tests/p1123/sources/14-first-break.nl	0	-
 tests/p1123/sources/15-legacy-p1115-control.nl	0	-
 tests/p1133/bounds/01-static-infinite.nl	0	-
-tests/p1133/bounds/02-zero-bound.nl	3	USIZE-ADDITION-PRECISION
-tests/p1133/bounds/03-unsafe-add-first-break.nl	3	USIZE-ADDITION-PRECISION
-tests/p1133/bounds/04-unsafe-sub-first-break.nl	3	USIZE-SUBTRACTION-PRECISION
+tests/p1133/bounds/02-zero-bound.nl	0	-
+tests/p1133/bounds/03-unsafe-add-first-break.nl	0	-
+tests/p1133/bounds/04-unsafe-sub-first-break.nl	0	-
 tests/p1133/bounds/05-ending-loan.nl	3	P8-EXIT-DEPENDENCY
 tests/p1133/sources/01-add-three.nl	0	-
 tests/p1133/sources/02-sub-three.nl	0	-
@@ -714,7 +714,7 @@ tests/p1158/sources/04-one-normal-left.nl	0	-
 tests/p1158/sources/80-known-return-control.nl	0	-
 tests/p1158/sources/81-two-normal-control.nl	0	-
 tests/p1158/sources/82-extra-return-control.nl	0	-
-tests/p1158/sources/90-overflow.nl	3	USIZE-ADDITION-PRECISION
+tests/p1158/sources/90-overflow.nl	0	-
 tests/p1158/sources/91-read-mode.nl	3	P3-TYPE-MISMATCH
 tests/p1158/sources/92-ending-reference.nl	3	P8-EXIT-DEPENDENCY
 tests/p1158/sources/93-incoming-type.nl	3	P3-TYPE-MISMATCH
@@ -837,7 +837,7 @@ tests/p1203/sources/04-second-field.nl	0	-
 tests/p1203/sources/05-return-helper.nl	0	-
 tests/p1203/sources/80-phase-control.nl	0	-
 tests/p1203/sources/90-wrong-result-type.nl	0	-
-tests/p1203/sources/91-all-H-overflow.nl	3	USIZE-ADDITION-PRECISION
+tests/p1203/sources/91-all-H-overflow.nl	0	-
 tests/p1203/sources/92-insufficient-guard.nl	0	-
 tests/p1208/c268/sources/00-F1211-statement-left.nl	0	-
 tests/p1208/c268/sources/01-bound-discard-final.nl	0	-
@@ -1241,7 +1241,7 @@ tests/p1587/source/split-route.nl	0	-
 tests/p1587/source/tail-choice.nl	0	-
 tests/p1587/source/unknown-plus.nl	0	-
 tests/p1587/source/wrong-arm-type.nl	3	P13-IF-RESULT
-tests/p1587/source/zero-arm.nl	3	USIZE-REMAINDER-ZERO
+tests/p1587/source/zero-arm.nl	0	-
 tests/p1592/source/arithmetic-actual.nl	0	-
 tests/p1592/source/branch-and-return.nl	0	-
 tests/p1592/source/direct-actuals.nl	0	-
@@ -1270,7 +1270,7 @@ tests/p1605/source/arm-main.nl	0	-
 tests/p1605/source/helper-in-arm.nl	0	-
 tests/p1605/source/named-main.nl	0	-
 tests/p1605/source/wrong-arm-type.nl	3	USIZE-REMAINDER-TYPE
-tests/p1605/source/zero-arm.nl	3	USIZE-DIVISION-ZERO
+tests/p1605/source/zero-arm.nl	0	-
 tests/p1605_copy/source/arm-statement.nl	0	-
 tests/p1605_copy/source/discard-call.nl	0	-
 tests/p1605_copy/source/flat-statement.nl	0	-
@@ -1396,7 +1396,7 @@ tests/p1699/source/too-wide.nl	3	USIZE-MULTIPLICATION-PRECISION
 tests/p1699/source/unit-addition.nl	0	-
 tests/p1699/source/unit-large.nl	0	-
 tests/p1699/source/unit-product.nl	0	-
-tests/p1699/source/zero-bound.nl	3	USIZE-MULTIPLICATION-PRECISION
+tests/p1699/source/zero-bound.nl	0	-
 tests/p1699/source/zero-factor.nl	0	-
 tests/p1703/source/different-value-guard.nl	3	USIZE-ADDITION-PRECISION
 tests/p1703/source/known-actual.nl	0	-

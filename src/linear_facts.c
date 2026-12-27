@@ -4,16 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* A proof combines the goal with at most this many facts. The number of
- * attempted combinations bounds the whole search. A search that would have
- * needed more of either has no answer. */
+/* The short search combines the goal with at most this many facts. The number
+ * of attempted combinations bounds all of it. Where it would have needed more
+ * of either, it has no answer, and the exact decision looks for one. */
 enum {
     MAX_COMBINED_FACTS = 8,
-    MAX_COMBINATIONS = 20000,
-    /* A search that ends before this many is not worth remembering. */
-    SHORT_COMBINATIONS = 256,
-    MEMORY_ANSWERS = 1024,
-    MEMORY_WORDS = 1 << 20, /* of 8 bytes */
+    MAX_COMBINATIONS = 256,
     EXAMPLE_VALUES = 256,
     EXAMPLE_ROUNDS = 64,
     MAX_EXCHANGES = 2000
@@ -359,73 +355,6 @@ static bool proves(Search *search, const NLLinearForm *goal)
     return false;
 }
 
-struct NLLinearKnown {
-    uint64_t *input; /* null in an empty place */
-    size_t words;
-    NLLinearAnswer answer;
-};
-
-void nl_linear_forget(NLLinearMemory *memory)
-{
-    for (size_t i = 0; memory->answers && i < MEMORY_ANSWERS; ++i)
-        free(memory->answers[i].input);
-    free(memory->answers);
-    *memory = (NLLinearMemory){0};
-}
-
-/* Appends to the input, or only counts its words without one. */
-static void write_word(uint64_t *input, size_t *words, uint64_t word)
-{
-    if (input)
-        input[*words] = word;
-    ++*words;
-}
-
-static void write_wide(uint64_t *input, size_t *words, NLWide value)
-{
-    write_word(input, words, (uint64_t)value);
-    write_word(input, words, (uint64_t)(value >> 64));
-}
-
-static void write_form(uint64_t *input, size_t *words, const Search *search,
-                       const NLLinearForm *form)
-{
-    write_word(input, words, form->count);
-    for (size_t i = 0; i < form->count; ++i) {
-        const size_t atom = form->terms[i].atom;
-        write_word(input, words, atom);
-        write_wide(input, words, form->terms[i].factor);
-        write_wide(input, words, search->maximum(search->atoms, atom));
-    }
-    write_wide(input, words, form->constant);
-}
-
-/* Everything that the answer depends on. No search reads an unequal fact. The
- * limits are constants, and an atom outside the forms never comes up. */
-static size_t write_input(uint64_t *input, const Search *search,
-                          const NLLinearForm *goal)
-{
-    size_t words = 0;
-    write_word(input, &words, !goal ? 0 : search->used ? 1 : 2);
-    if (goal)
-        write_form(input, &words, search, goal);
-    for (const NLLinearFact *f = search->facts; f; f = f->next)
-        if (!f->unequal)
-            write_form(input, &words, search, &f->form);
-    return words;
-}
-
-/* This only chooses the place. */
-static size_t place_of(const uint64_t *input, size_t words)
-{
-    uint64_t hash = 0;
-    for (size_t i = 0; i < words; ++i) {
-        hash = (hash ^ input[i]) * UINT64_C(0x9E3779B97F4A7C15);
-        hash ^= hash >> 32;
-    }
-    return hash % MEMORY_ANSWERS;
-}
-
 /* Without a goal, whether the facts contradict each other. */
 static NLLinearAnswer search_all(Search *search, const NLLinearForm *goal,
                                  size_t limit)
@@ -757,73 +686,36 @@ done:
     return answer;
 }
 
-static NLLinearAnswer search_once(Search *search, const NLLinearForm *goal,
-                                  NLLinearMemory *memory)
+/* The short search has most proofs, and has them quickly. */
+static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 {
-    /* A yes or no from a small limit is the same as from a large one. */
-    const NLLinearAnswer early = search_all(search, goal, SHORT_COMBINATIONS);
+    const NLLinearAnswer early = search_all(search, goal, MAX_COMBINATIONS);
     if (early != NL_LINEAR_LIMIT)
         return early;
-    if (has_example(search, goal))
-        return NL_LINEAR_NO;
-    const NLLinearAnswer decided = decide(search, goal);
-    if (decided != NL_LINEAR_LIMIT)
-        return decided;
-    if (!memory)
-        return search_all(search, goal, MAX_COMBINATIONS);
-    if (!memory->answers)
-        memory->answers = calloc(MEMORY_ANSWERS, sizeof(*memory->answers));
-    const size_t words = write_input(NULL, search, goal);
-    uint64_t *const input = memory->answers && words <= MEMORY_WORDS
-                                ? malloc(words * sizeof(*input))
-                                : NULL;
-    if (!input)
-        return search_all(search, goal, MAX_COMBINATIONS);
-    write_input(input, search, goal);
-    struct NLLinearKnown *const known =
-        &memory->answers[place_of(input, words)];
-    if (known->input && known->words == words &&
-        !memcmp(known->input, input, words * sizeof(*input))) {
-        free(input);
-        return known->answer;
-    }
-    const NLLinearAnswer answer = search_all(search, goal, MAX_COMBINATIONS);
-    memory->words -= known->words;
-    free(known->input);
-    *known = (struct NLLinearKnown){0};
-    if (words > MEMORY_WORDS - memory->words) {
-        free(input);
-        return answer;
-    }
-    memory->words += words;
-    *known = (struct NLLinearKnown){input, words, answer};
-    return answer;
+    return has_example(search, goal) ? NL_LINEAR_NO : decide(search, goal);
 }
 
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
                                 const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms,
-                                NLLinearMemory *memory)
+                                NLLinearMaximum maximum, const void *atoms)
 {
     Search search = {.facts = facts, .maximum = maximum, .atoms = atoms};
-    return search_once(&search, goal, memory);
+    return answer_of(&search, goal);
 }
 
 NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
                                 const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms,
-                                NLLinearMemory *memory)
+                                NLLinearMaximum maximum, const void *atoms)
 {
     NLLinearFact used[MAX_COMBINED_FACTS] = {0};
     Search search = {
         .facts = facts, .maximum = maximum, .atoms = atoms, .used = used};
-    return search_once(&search, goal, memory);
+    return answer_of(&search, goal);
 }
 
 NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
-                                     NLLinearMaximum maximum, const void *atoms,
-                                     NLLinearMemory *memory)
+                                     NLLinearMaximum maximum, const void *atoms)
 {
     Search search = {.facts = facts, .maximum = maximum, .atoms = atoms};
-    return search_once(&search, NULL, memory);
+    return answer_of(&search, NULL);
 }

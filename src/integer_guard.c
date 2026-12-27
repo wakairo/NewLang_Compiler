@@ -2596,13 +2596,13 @@ struct NLIntegerLinear {
     bool multiplies;
     const NLLinearFact *known; /* all that was known, when it failed */
     const NLLinearFact *open;  /* the only edge of a join that failed */
-    NLLinearMemory *memory;
     bool asked;
     bool versions, failed;
     /* Facts that a limit left open. They stay out of every proof. */
     const NLLinearFact *doubts;
     bool incomplete; /* a limit kept out a fact that has no form here */
     bool undecided;  /* the inquiry failed only because of a limit */
+    bool unentered;  /* the answer is yes because nothing gets here */
 };
 
 static NLWide linear_maximum(const void *atoms, size_t atom)
@@ -2637,7 +2637,7 @@ static NLLinearAnswer linear_proves(NLIntegerLinear *l,
                                     const NLLinearFact *facts,
                                     const NLLinearForm *goal)
 {
-    return nl_linear_proves(facts, goal, linear_maximum, l->atoms, l->memory);
+    return nl_linear_proves(facts, goal, linear_maximum, l->atoms);
 }
 
 /* Whether a limit kept a proof out. Everything follows from a contradiction,
@@ -2646,7 +2646,7 @@ static bool linear_limited(NLIntegerLinear *l, const NLLinearFact *facts,
                            NLLinearAnswer proves)
 {
     return proves == NL_LINEAR_LIMIT &&
-           nl_linear_contradicts(facts, linear_maximum, l->atoms, l->memory) !=
+           nl_linear_contradicts(facts, linear_maximum, l->atoms) !=
                NL_LINEAR_YES;
 }
 
@@ -2701,10 +2701,10 @@ static NLLinearAnswer linear_contradicts(NLIntegerLinear *l,
                                          const NLLinearFact *facts)
 {
     NLLinearAnswer answer =
-        nl_linear_contradicts(facts, linear_maximum, l->atoms, l->memory);
+        nl_linear_contradicts(facts, linear_maximum, l->atoms);
     if (answer == NL_LINEAR_NO && l->doubts)
         answer = nl_linear_contradicts(linear_meet(l, l->doubts, facts),
-                                       linear_maximum, l->atoms, l->memory);
+                                       linear_maximum, l->atoms);
     else if (answer == NL_LINEAR_YES)
         return answer;
     return answer == NL_LINEAR_NO && !l->incomplete ? NL_LINEAR_NO
@@ -3661,8 +3661,11 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         return false;
     /* Every fact holds in every execution that comes here. Where they
      * contradict each other, none does. */
-    if (linear_contradicts(l, facts) == NL_LINEAR_YES)
+    if (linear_contradicts(l, facts) == NL_LINEAR_YES) {
+        l->unentered = nl_linear_agreed(facts, &goal, linear_maximum,
+                                        l->atoms) != NL_LINEAR_YES;
         return true;
+    }
     if (proves == NL_LINEAR_YES) {
         /* Contradictory facts prove nothing of this edge. A proof whose own
          * facts can be true together does not need the others. */
@@ -3670,8 +3673,7 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         const NLLinearAnswer agreed =
             contradicts == NL_LINEAR_NO
                 ? NL_LINEAR_YES
-                : nl_linear_agreed(facts, &goal, linear_maximum, l->atoms,
-                                   l->memory);
+                : nl_linear_agreed(facts, &goal, linear_maximum, l->atoms);
         *contradictory = agreed != NL_LINEAR_YES;
         l->undecided =
             contradicts == NL_LINEAR_LIMIT && agreed == NL_LINEAR_LIMIT;
@@ -3694,8 +3696,11 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         l->incomplete || l->doubts || linear_limited(l, carried, proves);
     if (proves != NL_LINEAR_YES)
         return false;
-    if (linear_contradicts(l, carried) == NL_LINEAR_YES)
+    if (linear_contradicts(l, carried) == NL_LINEAR_YES) {
+        l->unentered = nl_linear_agreed(carried, &goal, linear_maximum,
+                                        l->atoms) != NL_LINEAR_YES;
         return true;
+    }
     if (linear_contradicts(l, carried) != NL_LINEAR_NO) {
         carried = facts;
         for (size_t i = 0; i < l->atom_count; ++i) {
@@ -3721,19 +3726,13 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
     const LinearScope site = {.edge = goal->fragment};
     bool contradictory = true;
     *found = false;
-    /* The questions that come up in this one share its answers. */
-    NLLinearMemory memory = {0};
-    const bool outermost = !path.memory;
-    if (outermost)
-        path.memory = &memory;
     bool success = true, limited = false;
     for (int copies_only = 0; success && copies_only < 2 && contradictory;
          ++copies_only) {
         NLIntegerLinear l = {.versions = !copies_only,
                              .home = function_fragment(goal->fragment),
                              .site = goal->fragment,
-                             .scope = &site,
-                             .memory = path.memory};
+                             .scope = &site};
         *found = linear_inquiry(&l, goal, path, &contradictory);
         if (!*found && !contradictory && path.finds && !l.failed && l.asked &&
             !find_relation(&l, goal, path, found))
@@ -3746,12 +3745,22 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
         free(l.atoms);
         success = !l.failed;
         limited |= l.undecided;
+        if (success && l.unentered && path.unentered)
+            path.unentered(path.context);
     }
     if (path.limited && !*found && limited)
         *path.limited = true;
-    if (outermost)
-        nl_linear_forget(&memory);
     return success;
+}
+
+bool nl_integer_linear_unentered(const NLCheckedFragment *f,
+                                 const NLSemanticContext *world,
+                                 NLIntegerPath path, bool *unentered)
+{
+    /* Only a contradiction proves that one is at most zero. */
+    const LinearGoal goal = {.fragment = f, .world = world, .constant = 1};
+    path.unentered = NULL;
+    return linear_proved(&goal, path, unentered);
 }
 
 /* Whether the sum of the goal lies between these ends. One that cannot be
@@ -4228,13 +4237,10 @@ static bool loop_entry_facts(void *context, NLIntegerLinear *l)
     return true;
 }
 
-static NLIntegerPath loop_entry(NLLoopRelations *loop, bool finds,
-                                NLLinearMemory *memory)
+static NLIntegerPath loop_entry(NLLoopRelations *loop, bool finds)
 {
-    return (NLIntegerPath){.facts = loop_entry_facts,
-                           .context = loop,
-                           .finds = finds,
-                           .memory = memory};
+    return (NLIntegerPath){
+        .facts = loop_entry_facts, .context = loop, .finds = finds};
 }
 
 /* The path to one exit of a loop body, after the path to the loop. */
@@ -4299,8 +4305,7 @@ static bool exits_keep(const NLCheckedFragment *body,
         if (!linear_proved(&goal,
                            (NLIntegerPath){.facts = loop_edge_facts,
                                            .context = &path,
-                                           .finds = entry.finds,
-                                           .memory = entry.memory},
+                                           .finds = entry.finds},
                            kept))
             return false;
     }
@@ -4413,10 +4418,10 @@ static bool loop_relation(const NLIntegerLinear *l,
 /* Whether every Continue keeps this relation, with the other ones and with
  * helpers that are found while it is proved. The helpers stay if it does. */
 static bool prove_relation(const NLCheckedFragment *body, size_t asked,
-                           NLLinearMemory *memory, bool *kept)
+                           bool *kept)
 {
     NLLoopRelations *const loop = body->loop_relations;
-    const NLIntegerPath entry = loop_entry(loop, true, memory);
+    const NLIntegerPath entry = loop_entry(loop, true);
     const size_t helpers = loop->count;
     const bool closed = loop->closed;
     loop->closed = false;
@@ -4447,8 +4452,7 @@ static bool prove_relation(const NLCheckedFragment *body, size_t asked,
 /* Take the relation as a fact of the loop if its edges prove it. While the
  * body is being checked, its Continues are not known yet. */
 static bool keep_relation(const NLCheckedFragment *body,
-                          const LinearRelation *relation,
-                          NLLinearMemory *memory, bool *kept)
+                          const LinearRelation *relation, bool *kept)
 {
     NLLoopRelations *const loop = body->loop_relations;
     *kept = false;
@@ -4457,7 +4461,7 @@ static bool keep_relation(const NLCheckedFragment *body,
         (loop->refused && loop->refused->count == LOOP_REFUSALS) ||
         lists_relation(loop, relation) || tried(loop, relation))
         return true;
-    if (!entry_keeps(body, relation, loop_entry(loop, true, memory), kept))
+    if (!entry_keeps(body, relation, loop_entry(loop, true), kept))
         return false;
     if (!*kept) {
         give_up(loop, relation);
@@ -4466,7 +4470,7 @@ static bool keep_relation(const NLCheckedFragment *body,
     loop->kept[loop->count++] = *relation;
     if (!loop->closed)
         return true;
-    const bool success = prove_relation(body, loop->count - 1, memory, kept);
+    const bool success = prove_relation(body, loop->count - 1, kept);
     if (!success || !*kept) {
         --loop->count;
         give_up(loop, relation);
@@ -4601,7 +4605,7 @@ static bool find_relation(const NLIntegerLinear *l, const LinearGoal *goal,
         NLLoopRelations *const loop = body->loop_relations;
         for (size_t q = edge ? 0 : count; q < 2 * count && !*found; ++q) {
             const bool finds = q >= count;
-            const NLIntegerPath entry = loop_entry(loop, finds, path.memory);
+            const NLIntegerPath entry = loop_entry(loop, finds);
             const size_t before = loop->count;
             LinearRelation relation;
             bool kept;
@@ -4614,7 +4618,7 @@ static bool find_relation(const NLIntegerLinear *l, const LinearGoal *goal,
             /* What the Breaks need of the parameters answers for a result. */
             if (!(result
                       ? exits_keep(body, &relation, NL_EXIT_BREAK, entry, &kept)
-                      : keep_relation(body, &relation, path.memory, &kept)) ||
+                      : keep_relation(body, &relation, &kept)) ||
                 (kept && !linear_proved(goal, again, found)))
                 return false;
             if (result && !kept)
@@ -4680,14 +4684,12 @@ NLCheckStatus nl_loop_relations_close(const NLCheckedFragment *body,
 {
     NLLoopRelations *const loop = body->loop_relations;
     const size_t asked = loop ? loop->count : 0;
-    NLLinearMemory memory = {0};
     bool success = true, kept = true;
     for (size_t i = 0; success && kept && i < asked; ++i) {
-        success = prove_relation(body, i, &memory, &kept);
+        success = prove_relation(body, i, &kept);
         if (success && !kept)
             refused->kept[refused->count++] = loop->kept[i];
     }
-    nl_linear_forget(&memory);
     if (!success)
         return NL_CHECK_OUT_OF_MEMORY;
     if (!kept)
@@ -4704,12 +4706,9 @@ NLCheckStatus nl_loop_relations_replay(const NLCheckedFragment *body)
     /* The finished tree tells the entry's conditions once more. */
     ExpressionReplay path = {.fragment = body->scalar_loop_owner,
                              .site = body->scalar_loop_site};
-    NLLinearMemory memory = {0};
-    NLIntegerPath entry = replay_path(&path);
-    entry.memory = &memory;
+    const NLIntegerPath entry = replay_path(&path);
     size_t first;
     const bool success = relations_kept(body, entry, &first);
-    nl_linear_forget(&memory);
     if (!success)
         return NL_CHECK_OUT_OF_MEMORY;
     return !body->loop_relations || first == body->loop_relations->count

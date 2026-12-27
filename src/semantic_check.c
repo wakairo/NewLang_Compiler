@@ -2006,6 +2006,7 @@ static bool checked_expression_range(void *, const NLCheckedFragment *,
                                      const NLIntegerSpanBounds *,
                                      NLIntegerRange *);
 static bool checked_linear_facts(void *, NLIntegerLinear *);
+static void note_unentered(void *);
 static NLIntegerPath checked_path(Check *check)
 {
     check->proof_limited = false;
@@ -2013,7 +2014,8 @@ static NLIntegerPath checked_path(Check *check)
                            .facts = checked_linear_facts,
                            .context = check,
                            .finds = true,
-                           .limited = &check->proof_limited};
+                           .limited = &check->proof_limited,
+                           .unentered = note_unentered};
 }
 
 /* A Change of one element whose new value nobody knows. The caller first asks
@@ -3312,6 +3314,50 @@ static bool checked_linear_facts(void *context, NLIntegerLinear *linear)
         if (!nl_integer_guard_linear(linear, &p->guard, p->world))
             return false;
     return true;
+}
+
+/* Remembers the condition that nothing gets past. It is the first one on the
+ * path that contradicts those before it. One call that does not enter an arm
+ * is nothing to tell. */
+static void note_unentered(void *context)
+{
+    const Check *const check = context;
+    NLUnenteredArms *const known = check->context->unentered;
+    if (!known || !check->definition || check->caller)
+        return;
+    const IntegerGuardPath *found = NULL;
+    Check shorter = *check;
+    for (const IntegerGuardPath *p = check->integer_guard_path; p;
+         p = p->outer) {
+        bool unentered;
+        shorter.integer_guard_path = (IntegerGuardPath *)p;
+        NLIntegerPath path = checked_path(&shorter);
+        path.finds = false;
+        if (!nl_integer_linear_unentered(check->artifact, check->context, path,
+                                         &unentered) ||
+            !unentered)
+            break;
+        found = p;
+    }
+    if (!found)
+        found = check->integer_guard_path;
+    const NLCheckedNodeView *const site =
+        found ? nl_checked_node_view(found->guard.owner, found->guard.site)
+              : NULL;
+    if (!site || found->guard.arm == NL_INTEGER_GUARD_JOIN)
+        return;
+    const NLCheckedNodeView *const condition =
+        nl_checked_node_view(found->guard.owner, site->initializer);
+    const NLSourceSpan span = condition ? condition->span : site->span;
+    for (size_t i = known->placed; i < known->count; ++i)
+        if (known->arms[i].condition.start_byte == span.start_byte &&
+            known->arms[i].arm == found->guard.arm)
+            return;
+    if (known->count == NL_UNENTERED_ARMS)
+        return;
+    known->arms[known->count].condition = span;
+    known->arms[known->count].match = site->kind == NL_CHECKED_MATCH;
+    known->arms[known->count++].arm = found->guard.arm;
 }
 
 static bool checked_expression_range(void *context,
@@ -20222,6 +20268,30 @@ bool nl_check_diagnostic_render_with_path(FILE *stream, const NLSource *source,
     return nl_diagnostic_render(stream, &rendered);
 }
 
+bool nl_unentered_arms_render(FILE *stream, const NLSource *source,
+                              const NLUnenteredArms *known)
+{
+    for (size_t i = 0; i < known->count; ++i) {
+        NLSourceRange range;
+        const NLDiagnostic note = {
+            .severity = NL_DIAG_NOTE,
+            .code = "UNENTERED-ARM",
+            .message = known->arms[i].match
+                           ? "this is never the variant here, so what "
+                             "follows was accepted without a proof"
+                       : known->arms[i].arm
+                           ? "this is never false here, so what follows was "
+                             "accepted without a proof"
+                           : "this is never true here, so what follows was "
+                             "accepted without a proof",
+            .range = &range};
+        if (!diagnostic_range(source, known->arms[i].condition, &range) ||
+            !nl_diagnostic_render(stream, &note))
+            return false;
+    }
+    return true;
+}
+
 bool nl_check_diagnostic_render(FILE *stream, const NLSource *source,
                                 const NLCheckDiagnostic *diagnostic)
 {
@@ -20564,7 +20634,8 @@ static void clear_definition_state(NLSemanticContext *c)
                              .function_count = function_count,
                              .nominal_family = c->nominal_family,
                              .ordinary_only = c->ordinary_only,
-                             .specialized = c->specialized};
+                             .specialized = c->specialized,
+                             .unentered = c->unentered};
 }
 
 /* Type-check the sole formal projection and replacement without inventing a
@@ -21174,6 +21245,20 @@ static void unit_diagnostic_path(Check *check,
     }
     if (out->count)
         out->spans[out->count++] = check->diagnostic.span;
+}
+
+/* The arms that the check of this definition told about. */
+static void place_unentered(NLUnenteredArms *known,
+                            const FunctionDeclaration *d)
+{
+    const NLSyntaxNode *const body = d->syntax->data.function.body;
+    if (!known || !body)
+        return;
+    const size_t start = nl_syntax_node_view(body)->span.start_byte;
+    for (; known->placed < known->count; ++known->placed) {
+        known->arms[known->placed].condition.start_byte += start;
+        known->arms[known->placed].condition.end_byte += start;
+    }
 }
 
 static int declaration_order(const void *a, const void *b)
@@ -22448,6 +22533,7 @@ register_function_unit(NLSemanticContext *context,
                 unit_diagnostic_path(&check, declarations, total, d, path);
                 goto failure;
             }
+            place_unentered(check.context->unentered, d);
         }
     check.source = nl_syntax_tree_source(inputs[0]);
     input = 0;
