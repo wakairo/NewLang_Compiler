@@ -28,10 +28,7 @@ typedef struct CopyEvent {
     struct CopyEvent *next;
 } CopyEvent;
 typedef struct {
-    NLSemanticPlaceView *places;
-    NLSemanticValueView *values;
-    NLSemanticScopeView *scopes;
-    NLSemanticBindingView *bindings;
+    NLFrozenCopy state; /* places, values, scopes and views of bindings */
     size_t place_count, value_count, scope_count, binding_count;
 } NLCopyCallAnchor;
 typedef struct NLCopyBodyProof {

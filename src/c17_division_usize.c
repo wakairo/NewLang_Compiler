@@ -695,7 +695,7 @@ static NLCheckStatus division_collect_helpers(
     DivisionProgram *program)
 {
     if (depth >= NL_SEMANTIC_MAX_DEPTH ||
-        body->body_count > NL_CHECKED_MAX_BODY_CALLS)
+        body->body_count > NL_QUANTITY_MAX_BODY_CALLS)
         return NL_CHECK_RESOURCE_LIMIT;
     const size_t node_limit = (SIZE_MAX - 2048) / 512;
     if (count_nodes) {
@@ -775,7 +775,7 @@ static NLCheckStatus literal_divisor_c17(const NLDivisionUsizePlan *main,
                                          QuantityCallValidator call_valid,
                                          char **out, size_t *length)
 {
-    if (main->formal || main->body->body_count > NL_CHECKED_MAX_BODY_CALLS)
+    if (main->formal || main->body->body_count > NL_QUANTITY_MAX_BODY_CALLS)
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     DivisionProgram program = {.remaining = NL_SEMANTIC_MAX_ENTRIES};
     const NLCheckStatus status = division_collect_helpers(

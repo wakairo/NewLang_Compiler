@@ -783,7 +783,7 @@ static bool span_parameter_element(const NLSemanticContext *c, NLTypeId type,
 {
     const NLTypeEntry *const t = &c->types[type - 1];
     if (nl_integer_kind(t->view.kind) || t->view.kind == NL_TYPE_BOOL ||
-        t->view.kind == NL_TYPE_BYTE)
+        t->view.kind == NL_TYPE_BYTE || t->view.kind == NL_TYPE_ADDR)
         return true;
     if (depth >= NL_SEMANTIC_MAX_DEPTH)
         return false;
@@ -1168,12 +1168,13 @@ static bool conflicts(Check *check, NLPlaceId place, PlaceUse use,
     NLSemanticContext *const c = check->context;
     const bool exclusive = use == PLACE_EXCLUSIVE, ending = use == PLACE_END;
     for (size_t i = 0; i < c->value_count; ++i) {
-        const NLSemanticValueView v = c->values[i];
-        const NLSemanticTypeView t = c->types[v.type - 1].view;
-        if (i + 1 == except || v.carrier == NL_CARRIER_ENDED ||
-            (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)) {
+        /* Most values have ended. Their types need not be read. */
+        if (i + 1 == except || c->values[i].carrier == NL_CARRIER_ENDED)
             continue;
-        }
+        const NLSemanticTypeView t = c->types[c->values[i].type - 1].view;
+        if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
+            continue;
+        const NLSemanticValueView v = c->values[i];
         for (size_t alternative = 0; alternative < nl_sem_ref_count(v);
              ++alternative) {
             const NLReferenceFacts fact = nl_sem_ref_fact(v, alternative);
@@ -1332,6 +1333,7 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                 type.is_copy &&
                         (type.kind == NL_TYPE_BOOL ||
                          type.kind == NL_TYPE_BYTE ||
+                         type.kind == NL_TYPE_ADDR ||
                          type.kind == NL_TYPE_ARRAY ||
                          type.kind == NL_TYPE_SPAN || array_point_copy ||
                          joined_link_copy || nl_integer_kind(type.kind) ||
@@ -3711,14 +3713,49 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
 static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
-    return entry && !loop->parent && !entry->loan_in_loop &&
-           !entry->recursive_grant &&
+    return entry && !entry->loan_in_loop && !entry->recursive_grant &&
            nl_control_ordinary_loop_header(loop->header);
 }
 
 static bool ordinary_loop_entry(const LoopControl *loop)
 {
     return loop && loop->count && ordinary_loop_control(loop);
+}
+
+/* addr(p) observes the address that p holds (section 10). It reads nothing
+ * through p. The result is a plain value that nobody knows: it keeps no
+ * provenance, no authority and no relation to p. */
+static NLCheckedNodeId ordinary_address(Check *check, const NLSyntaxView *call)
+{
+    if (call->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, call->data.call.callee, "P3-ARITY",
+             "addr requires one operand");
+        return 0;
+    }
+    const NLSourceSpan span =
+        nl_syntax_node_view(call->data.call.arguments)->span;
+    const NLCheckedNodeId arg = expression(check, call->data.call.arguments);
+    if (!arg || check->terminated)
+        return arg;
+    const NLValueId input = one_result(check, arg);
+    if (!input)
+        return 0;
+    const NLSemanticContext *c = check->context;
+    if (c->types[c->values[input - 1].type - 1].view.kind != NL_TYPE_PTR) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "ADDR-PTR-TYPE",
+             "addr requires a pointer operand");
+        return 0;
+    }
+    /* A pointer that nobody knows still holds an address. One that is known to
+     * have ended is refused as elsewhere. */
+    const NLSemanticValueView pointer = c->values[input - 1];
+    if ((pointer.reference_count ||
+         pointer.reference.provenance != NL_PROVENANCE_UNKNOWN) &&
+        !reference_live(check, input, span))
+        return 0;
+    return local_scalar_result(
+        check, call->span, arg, 0, NL_CHECKED_ADDR_FROM_PTR,
+        (NLScalarValue){nl_semantic_core_type(c, NL_TYPE_ADDR), false, 0});
 }
 
 static NLCheckedNodeId ordinary_integer_conversion(Check *check,
@@ -3901,35 +3938,23 @@ static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
                                  (NLScalarValue){result, ptr.scalar_known,
                                                  ptr.scalar_value});
     }
-    if (!to_address) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, operand->span,
-             "UINTPTR-CONVERSION-TYPE",
-             "uintptr requires nominal addr or a representable usize");
-        return 0;
-    }
-    if (type.kind != NL_TYPE_PTR) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, operand->span, "ADDR-PTR-TYPE",
-             "addr requires a pointer operand");
-        return 0;
-    }
-    if (!concrete_ref(check, input, operand->span) ||
-        !reference_live(check, input, operand->span))
-        return 0;
-    const NLSemanticPlaceView root = c->places[ptr.reference.place - 1];
-    if (type.target != nl_semantic_core_type(c, NL_TYPE_U8) ||
-        !root.implicit_local || !root.independent_root ||
-        root.placement.region != 0 || root.governing_domain != 0 ||
-        ptr.reference.scope != 0 || ptr.dependencies != NL_DEPENDENCY_FREE ||
-        ptr.value_dependency_count != 0) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operand->span,
-             "ADDR-LOCAL-PROFILE", "addr requires a live lexical u8 root");
-        return 0;
-    }
-    /* The runtime coordinate is unknown. Do not carry the pointer's
-     * provenance, authority or relationships into the scalar package. */
-    return local_scalar_result(check, syntax->span, arg, 0,
-                               NL_CHECKED_ADDR_FROM_PTR,
-                               (NLScalarValue){address, false, 0});
+    fail(check, NL_CHECK_SEMANTIC_ERROR, operand->span,
+         "UINTPTR-CONVERSION-TYPE",
+         "uintptr requires nominal addr or a representable usize");
+    return 0;
+}
+
+/* The data profile of main keeps its conversion from uintptr. */
+static bool local_coordinate_operand(Check *check, const NLSyntaxView *call)
+{
+    const NLSyntaxView *const operand =
+        nl_syntax_node_view(call->data.call.arguments);
+    if (call->data.call.argument_count != 1 || !operand ||
+        operand->kind != NL_SYNTAX_EXPR_NAME || !local_address_context(check))
+        return false;
+    const NLSymbolId symbol = lexical_binding(check, operand->data.name);
+    return symbol && check->context->bindings[symbol - 1].view.type ==
+                         nl_semantic_core_type(check->context, NL_TYPE_UINTPTR);
 }
 
 static bool unshadowed_call_name(Check *check, NLSourceSpan name)
@@ -4453,7 +4478,9 @@ static NLCheckedNodeId try_heap_array(Check *check, const NLSyntaxView *s)
     c->values[array - 1].length_value = count;
     nl_sem_end_value(c, array);
     NLSemanticValueView trial = {.type = option};
-    trial.payload_bounds[1] = array;
+    const NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {[1] = array};
+    if (!host(check, nl_sem_set_payload_bounds(c, &trial, bounds), s->span))
+        return 0;
     const NLValueId value = new_value(check, trial, s->span);
     if (!value)
         return 0;
@@ -4601,8 +4628,12 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             return local_conversion_result(check, syntax->span, arg,
                                            NL_TYPE_BYTE, true);
         }
-        if ((to_address || to_coordinate) && local_address_context(check))
-            return local_address(check, syntax, to_address);
+        if (to_address)
+            return local_coordinate_operand(check, syntax)
+                       ? local_address(check, syntax, true)
+                       : ordinary_address(check, syntax);
+        if (to_coordinate && local_address_context(check))
+            return local_address(check, syntax, false);
         if (nl_integer_representation(integer))
             return ordinary_integer_conversion(check, syntax, integer);
         fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
@@ -6069,9 +6100,10 @@ static NLCheckedNodeId scalar_comparison(Check *check,
                      : "comparison requires two exact core usize operands");
         return 0;
     }
-    if ((address || point) && !local_address_context(check)) {
+    if (point && !local_address_context(check)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
-             "ADDR-LOCAL-PROFILE", "address comparison requires lexical main");
+             "ADDR-LOCAL-PROFILE",
+             "coordinate comparison requires lexical main");
         return 0;
     }
     const NLSemanticValueView a = c->values[lhs.results[0].value - 1];
@@ -9468,10 +9500,11 @@ static NLValueId formal_span_option(Check *check, size_t first,
     const NLValueId part = new_value(check, span, at);
     if (!part)
         return 0;
+    const NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {[1] = part};
     if (option.variant == 2)
         option.sum_payload = part;
-    else
-        option.payload_bounds[1] = part;
+    else if (!host(check, nl_sem_set_payload_bounds(c, &option, bounds), at))
+        return 0;
     const NLValueId value = new_value(check, option, at);
     if (value && option.variant == 2)
         c->values[part - 1].sum_owner = value;
@@ -10194,12 +10227,6 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     }
     /* Save owned checked body evidence; no source expansion into caller nodes.
      */
-    if (caller->artifact->body_count == NL_CHECKED_MAX_BODY_CALLS) {
-        too_many(caller, view(caller, call_id)->span,
-                 "one body has more than 128 calls; move some of them to "
-                 "another function, or make them in a loop");
-        goto failure;
-    }
     const size_t count = caller->artifact->body_count;
     if (!host(&body,
               nl_h_custody_reserve(caller->artifact, body.artifact,
@@ -11018,8 +11045,9 @@ static bool incoming_payload(const CopyIncoming *incoming, size_t count,
         const NLSemanticValueView *sum = &in.world->values[in.value - 1];
         if (absent_variant(sum, variant))
             continue;
-        const NLValueId member =
-            sum->variant ? sum->sum_payload : sum->payload_bounds[variant - 1];
+        const NLValueId member = sum->variant
+                                     ? sum->sum_payload
+                                     : nl_sem_payload_bounds(sum, variant);
         if (!member)
             return false;
         members[(*supplied)++] = (CopyIncoming){in.world, member};
@@ -11046,6 +11074,7 @@ static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
     }
     const NLTypeEntry *link = &c->types[value.type - 1];
     CopyIncoming members[COPY_JOIN_EDGES];
+    NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t v = 1; v <= link->view.variant_count; ++v) {
         size_t i = 0;
         while (i < count &&
@@ -11074,9 +11103,11 @@ static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
             value.sum_payload = payload;
         else {
             nl_sem_end_value(c, payload);
-            value.payload_bounds[v - 1] = payload;
+            bounds[v - 1] = payload;
         }
     }
+    if (!host(check, nl_sem_set_payload_bounds(c, &value, bounds), span))
+        return 0;
     const NLValueId id = new_value(check, value, span);
     if (id && value.sum_payload) {
         c->values[value.sum_payload - 1].carrier = NL_CARRIER_SUM;
@@ -11092,7 +11123,7 @@ static bool has_integer_bounds(const NLSemanticContext *c, NLValueId id)
         value->scalar_bounds.present ||
         (value->sum_payload && has_integer_bounds(c, value->sum_payload));
     for (size_t i = 0; !found && i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        found = value->payload_bounds[i] &&
+        found = nl_sem_payload_bounds(value, i + 1) &&
                 has_integer_bounds(c, value->payload_bounds[i]);
     for (size_t i = 0; !found && i < value->field_count; ++i)
         found = has_integer_bounds(c, value->fields[i]);
@@ -11139,6 +11170,7 @@ static bool join_bounds(Check *check, NLValueId joined,
                join_bounds(check, value.sum_payload, members, supplied, span);
     const size_t variants = c->types[value.type - 1].view.variant_count;
     uint32_t absent = 0;
+    NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t v = 1; v <= variants; ++v) {
         size_t edge = 0;
         while (edge < count &&
@@ -11149,7 +11181,6 @@ static bool join_bounds(Check *check, NLValueId joined,
         const NLTypeId type = c->types[value.type - 1].variant_types[v - 1];
         const bool known =
             type && incoming_payload(incoming, count, v, members, &supplied);
-        c->values[joined - 1].payload_bounds[v - 1] = 0;
         if (!known)
             continue;
         bool proved = true;
@@ -11161,8 +11192,12 @@ static bool join_bounds(Check *check, NLValueId joined,
         if (!payload || !join_bounds(check, payload, members, supplied, span))
             return false;
         nl_sem_end_value(c, payload);
-        c->values[joined - 1].payload_bounds[v - 1] = payload;
+        bounds[v - 1] = payload;
     }
+    if (!host(check,
+              nl_sem_set_payload_bounds(c, &c->values[joined - 1], bounds),
+              span))
+        return false;
     c->values[joined - 1].absent_variants = absent;
     return true;
 }
@@ -11214,10 +11249,10 @@ static NLValueId alternative_payload(Check *check, NLValueId sum,
     const NLValueId bounds =
         c->values[sum - 1].variant
             ? 0
-            : c->values[sum - 1].payload_bounds[variant - 1];
+            : nl_sem_payload_bounds(&c->values[sum - 1], variant);
     if (c->types[type - 1].view.kind == NL_TYPE_SPAN) {
         NLSemanticValueView part =
-            c->values[c->values[sum - 1].payload_bounds[variant - 1] - 1];
+            c->values[nl_sem_payload_bounds(&c->values[sum - 1], variant) - 1];
         part.carrier = NL_CARRIER_LOOSE;
         return new_value(check, part, span);
     }
@@ -11306,8 +11341,9 @@ static bool different_links(const NLSemanticContext *c, CopyIncoming a,
                 const NLSemanticValueView *sum = i ? y : x;
                 payload[i] = (CopyIncoming){
                     edge[i].world, absent_variant(sum, v) ? 0
-                                   : sum->variant ? sum->sum_payload
-                                                  : sum->payload_bounds[v - 1]};
+                                   : sum->variant
+                                       ? sum->sum_payload
+                                       : nl_sem_payload_bounds(sum, v)};
             }
             if (absent_variant(x, v) != absent_variant(y, v) ||
                 different_links(c, payload[0], payload[1]))
@@ -13008,6 +13044,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             opaque = true;
         }
     }
+    /* Any other result, an owner too, has to be one value of the world before
+     * the branch. The frame below then proves that no arm changed what it
+     * owns. */
     NLValueId identity = 0;
     if (counts[0] != 0 && !copying && !product && !reference && !pointer) {
         if (results[0].value == 0 || results[0].value != results[1].value ||
@@ -13020,16 +13059,6 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             return 0;
         }
         identity = results[0].value;
-        /* Same ID must denote the unchanged original package, not a mutation
-         * or an authority whose conditional effects are unrepresented. One
-         * path has no conditional effect. */
-        if (!(owner && picked) &&
-            (nl_sum_authority(c, types[0]) ||
-             c->types[types[0] - 1].view.kind == NL_TYPE_SUM ||
-             c->types[types[0] - 1].view.field_count != 0)) {
-            if_precision(check, syntax->span);
-            return 0;
-        }
     }
     bool ended = false;
     if (!end_common_originals(check, post, 2, identity, &ended, syntax->span))
@@ -13685,6 +13714,27 @@ static bool close_returned_frame(Check *check, NLSourceSpan span)
     return end_bindings(check, check->function_binding_floor, span);
 }
 
+/* A domain that every Return has ended, or left before it began, has ended for
+ * the caller. Only this frame, which no path reaches, still has it live. */
+static void end_returned_domains(Check *check)
+{
+    NLSemanticContext *const c = check->context;
+    const NLControlExits *const exits = check->artifact->exits;
+    for (size_t j = 0; j < c->domain_count; ++j) {
+        bool ended = nl_control_exits_count(exits) != 0;
+        for (size_t k = 0; ended && k < nl_control_exits_count(exits); ++k) {
+            const NLSemanticContext *const b = nl_control_state_context(
+                (NLControlState *)nl_control_exit_view(exits, k)->state);
+            ended = b && (j >= b->domain_count || !b->domains[j].live);
+        }
+        for (size_t i = 0; ended && i < c->place_count; ++i)
+            ended =
+                !c->places[i].live || c->places[i].governing_domain != j + 1;
+        if (ended)
+            c->domains[j].live = false;
+    }
+}
+
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span)
 {
@@ -13694,6 +13744,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     if (!product && !flat_copy(c, declared) &&
         !nl_ordinary_copy_sum_type(c, declared) && !pointer)
         goto precision;
+    end_returned_domains(check);
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
          ++k) {
         const NLControlExitView *e =
@@ -13729,13 +13780,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
         for (size_t j = 0; j < check->function_scope_floor; ++j)
             if (!same_scope(c->scopes[j], b->scopes[j]))
                 goto precision;
-        if (c->domain_count > b->domain_count)
-            goto precision;
-        for (size_t j = 0; j < c->domain_count; ++j)
-            if (c->domains[j].live != b->domains[j].live)
-                goto precision;
-        for (size_t j = c->domain_count; j < b->domain_count; ++j)
-            if (b->domains[j].live)
+        for (size_t j = 0; j < c->domain_count || j < b->domain_count; ++j)
+            if ((j < c->domain_count && c->domains[j].live) !=
+                (j < b->domain_count && b->domains[j].live))
                 goto precision;
         for (size_t j = 0; j < c->region_count || j < b->region_count; ++j)
             if ((j < c->region_count && c->regions[j].view.live) !=
@@ -15395,15 +15442,15 @@ static void settle_package(NLSemanticContext *c, NLValueId id,
         settle_package(c, value->sum_payload, last, old ? old->sum_payload : 0,
                        forget);
     if (forget) {
-        memset(value->payload_bounds, 0, sizeof(value->payload_bounds));
+        value->payload_bounds = NULL;
         value->absent_variants = 0;
     }
     for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v)
-        if (value->payload_bounds[v - 1])
+        if (nl_sem_payload_bounds(value, v))
             settle_package(c, value->payload_bounds[v - 1], last,
                            !old                ? 0
                            : old->variant == v ? old->sum_payload
-                                               : old->payload_bounds[v - 1],
+                                               : nl_sem_payload_bounds(old, v),
                            forget);
 }
 
@@ -21979,6 +22026,7 @@ static void clear_definition_state(NLSemanticContext *c)
     *c = (NLSemanticContext){.types = types,
                              .type_count = type_count,
                              .lists = c->lists,
+                             .frozen = c->frozen,
                              .functions = functions,
                              .function_count = function_count,
                              .nominal_family = c->nominal_family,

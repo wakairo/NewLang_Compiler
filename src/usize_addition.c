@@ -1430,7 +1430,8 @@ bool nl_guarded_usize_body_at(const NLCheckedFragment *f,
     if (!fn)
         fn = nl_quantity_usize_function(c, function, 0);
     if (!f || !fn || !out || f->body_owner != fn->body ||
-        f->source != fn->body->source)
+        f->source != fn->body->source ||
+        f->body_count > NL_QUANTITY_MAX_BODY_CALLS)
         return false;
     NLGuardedUsizePlan plan = {.body = f, .function = function};
     if (fn->count) {
@@ -3341,7 +3342,7 @@ static QuantityOrigin quantity_if_at(QuantityBody *b, NLCheckedNodeId id,
             arm->if_arm_index != index || arm->source != f->source ||
             arm->context == b->context || arm->arm_count ||
             arm->branch_value_prefix != condition->results[0].value ||
-            arm->body_count > NL_CHECKED_MAX_BODY_CALLS)
+            arm->body_count > NL_QUANTITY_MAX_BODY_CALLS)
             return QUANTITY_UNSEEN;
         const NLCheckedNodeView *root = nl_checked_node_view(arm, arm->root);
         const NLSyntaxView *block = nl_syntax_node_view(blocks[index]);
@@ -3595,7 +3596,7 @@ static bool composed_quantity_body(const NLCheckedFragment *f,
 {
     if (!f || !fn || f->body_owner != fn->body ||
         f->source != fn->body->source ||
-        f->body_count > NL_CHECKED_MAX_BODY_CALLS)
+        f->body_count > NL_QUANTITY_MAX_BODY_CALLS)
         return false;
     if (guarded_unit_plan(f, c, fn, function, out))
         return true;
@@ -5719,7 +5720,7 @@ static bool literal_divisor_body_at(const NLCheckedFragment *f,
                                     NLDivisionUsizePlan *out)
 {
     if (!f || !c || !out || !function || function > c->function_count ||
-        f->body_count > NL_CHECKED_MAX_BODY_CALLS ||
+        f->body_count > NL_QUANTITY_MAX_BODY_CALLS ||
         (f->body_count && !f->body_calls))
         return false;
     const NLFunctionEntry *fn = &c->functions[function - 1];

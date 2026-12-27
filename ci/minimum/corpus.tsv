@@ -2297,6 +2297,14 @@ tests/p2476/specialized/made/p2193-retained-relay-1.nl	0	-
 tests/p2476/specialized/made/p2193-retained-relay-2.nl	0	-
 tests/p2476/specialized/made/p2193-tail-relay-1.nl	0	-
 tests/p2476/specialized/made/p2193-tail-relay-2.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-false-entry-exit-rebinds.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-false-entry-rebind.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-false-interleaved-rebinds.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-false-one-rebind.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-true-entry-exit-rebinds.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-true-entry-rebind.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-true-interleaved-rebinds.nl	0	-
+tests/p2476/specialized/made/p2199-LT-same-true-one-rebind.nl	0	-
 tests/p2476/specialized/made/p2524-unit.nl	0	-
 tests/p2476/specialized/made/retained-None-head-fact-change.nl	3	P219-POSTSTATE-PRECISION
 tests/p2476/specialized/made/retained-Some-head-fact-change.nl	3	P219-POSTSTATE-PRECISION

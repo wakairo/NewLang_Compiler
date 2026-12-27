@@ -35,10 +35,10 @@ static size_t find_if(const NLCheckedFragment *f)
 }
 static size_t anchor_bytes(const NLCopyCallAnchor *a)
 {
-    return a->place_count * sizeof(*a->places) +
-           a->value_count * sizeof(*a->values) +
-           a->scope_count * sizeof(*a->scopes) +
-           a->binding_count * sizeof(*a->bindings);
+    return a->place_count * sizeof(NLSemanticPlaceView) +
+           a->value_count * sizeof(NLSemanticValueView) +
+           a->scope_count * sizeof(NLSemanticScopeView) +
+           a->binding_count * sizeof(NLSemanticBindingView);
 }
 static bool controls(const char *file)
 {

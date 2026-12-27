@@ -111,8 +111,9 @@ static bool registration(void)
     for (size_t i = 0; i < 129; ++i)
         strcat(calls, "noop();");
     strcat(calls, "}");
-    CHECK(test_rejected(f.context, calls, TEST_SOURCE, NL_CHECK_RESOURCE_LIMIT,
-                        "P3-RESOURCE-LIMIT"));
+    TestChecked many = {0};
+    CHECK(test_run(f.context, calls, TEST_SOURCE, NL_CHECK_OK, NULL, &many));
+    test_checked_destroy(&many);
     nl_semantic_destroy(f.context);
     return true;
 }

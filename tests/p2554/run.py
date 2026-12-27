@@ -111,5 +111,21 @@ index(0, f"{REST} let w = if (c) {{ v / usize(4) }} else {{ v / usize(2) }};", "
       "PROOF-SEARCH-LIMIT")
 index(2, f"{REST} let w = if (c) {{ v }} else {{ v / usize(2) }};", "w", "SPAN-ELEMENT-BOUNDS",
       "PROOF-SEARCH-LIMIT")
+
+# Track F found these two. Nothing enters the arm around the subtraction, because v is 0 and x is at most 1. A
+# search that finds a contradiction only in the facts that are known would accept it. With the comparison the
+# other way the arm is entered and right.
+def joined(more, condition, result):
+    return (f"fn f(m: usize, k: usize, c: bool, d: bool, b: u8) -> usize {{ let v = if (c) {{ usize(0) }} else {{ "
+            f"let q = m / usize(2); if (m <= usize(1)) {{ q }} else {{ return usize(0); }} }}; {more} let q0 = usize(b); "
+            f"let w = loan_read(q0) {{ |z| read(z) }}; if ({condition}) {{ if (k <= w) {{ {result} }} else {{ "
+            "usize(0) } } else { usize(0) } }\nfn main() -> unit { unit }\n")
+
+
+SECOND = "let x = if (d) { let z = v; z } else { usize(1) };"
+for what, more, never, always in (("a contradiction", "", "usize(1) <= v", "v < usize(1)"),
+                                  ("a proof", SECOND, "usize(2) < x", "x < usize(2)")):
+    expect(f"{what}, never", joined(more, never, "usize(255) - k"), "USIZE-SUBTRACTION-PRECISION", "PROOF-SEARCH-LIMIT")
+    expect(f"{what}, always", joined(more, always, "usize(255) - k"), "accepted")
 print("FAIL" if failed else "PASS")
 sys.exit(failed != 0)

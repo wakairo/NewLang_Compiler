@@ -18,9 +18,12 @@ typedef struct {
     size_t owners, values;
     NLValueFactId facts;
 } Origin;
+/* Nothing changes the context of a state that an exit has taken, so every set
+ * that names the exit shares it. */
 struct NLControlState {
     Origin *origin;
     NLSemanticContext *context;
+    size_t owners;
 };
 /* Issuance and destruction use private records, never challenged views.
  * Union carries this source binding forward, while cloning its owned state.
@@ -119,7 +122,7 @@ NLCheckStatus nl_control_state_create(const NLSemanticContext *c,
     NLControlState *s = malloc(sizeof(*s));
     if (s == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *s = (NLControlState){0};
+    *s = (NLControlState){.owners = 1};
     s->origin = malloc(sizeof(*s->origin));
     if (s->origin == NULL) {
         free(s);
@@ -145,7 +148,7 @@ NLCheckStatus nl_control_state_fork(const NLControlState *s,
     NLControlState *next = malloc(sizeof(*next));
     if (next == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *next = (NLControlState){.origin = s->origin};
+    *next = (NLControlState){.owners = 1, .origin = s->origin};
     ++next->origin->owners;
     NLCheckStatus status = nl_sem_clone(s->context, &next->context);
     if (status != NL_CHECK_OK) {
@@ -168,7 +171,7 @@ NLCheckStatus nl_control_state_capture(const NLControlState *entry,
     NLControlState *s = malloc(sizeof(*s));
     if (s == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *s = (NLControlState){.origin = entry->origin};
+    *s = (NLControlState){.owners = 1, .origin = entry->origin};
     ++s->origin->owners;
     NLCheckStatus status = nl_sem_clone(c, &s->context);
     if (status != NL_CHECK_OK) {
@@ -239,7 +242,7 @@ NLSemanticContext *nl_control_state_context(NLControlState *s)
 }
 void nl_control_state_destroy(NLControlState *s)
 {
-    if (s != NULL) {
+    if (s != NULL && --s->owners == 0) {
         nl_semantic_destroy(s->context);
         if (--s->origin->owners == 0)
             free(s->origin);
@@ -318,10 +321,11 @@ void nl_control_exits_destroy(NLControlExits *s)
 }
 static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
                             NLControlTarget *target,
-                            const NLControlState *state,
+                            const NLControlState *issuer,
                             const NLCheckedResult *values, size_t count,
                             const SourceBreak *source)
 {
+    NLControlState *const state = (NLControlState *)issuer; /* one more owner */
     if (count > NL_CONTROL_MAX_SLOTS)
         return NL_CHECK_RESOURCE_LIMIT;
     if (out == NULL || state == NULL || target == NULL ||
@@ -356,21 +360,18 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
     }
     if (nl_control_exits_count(*out) >= NL_CONTROL_MAX_EXITS)
         return NL_CHECK_RESOURCE_LIMIT;
-    NLControlState *copy = NULL;
-    NLCheckStatus status = nl_control_state_fork(state, &copy);
+    if (state->owners == SIZE_MAX)
+        return NL_CHECK_RESOURCE_LIMIT;
+    const NLCheckStatus status = retain_target(target);
     if (status != NL_CHECK_OK)
         return status;
-    status = retain_target(target);
-    if (status != NL_CHECK_OK) {
-        nl_control_state_destroy(copy);
-        return status;
-    }
+    ++state->owners;
     SourceBreak issued = source ? *source : (SourceBreak){0};
     if (source && source->count > 1) {
         const size_t bytes = (source->count - 1) * sizeof(*source->remaining);
         issued.remaining = malloc(bytes);
         if (!issued.remaining) {
-            nl_control_state_destroy(copy);
+            nl_control_state_destroy(state);
             nl_control_target_destroy(target);
             return NL_CHECK_OUT_OF_MEMORY;
         }
@@ -390,13 +391,13 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         if (fresh)
             free(set);
         free(issued.remaining);
-        nl_control_state_destroy(copy);
+        nl_control_state_destroy(state);
         nl_control_target_destroy(target);
         return NL_CHECK_OUT_OF_MEMORY;
     }
     set->edges = edges;
     NLControlExitView edge = {
-        .kind = kind, .target = target, .state = copy, .count = count};
+        .kind = kind, .target = target, .state = state, .count = count};
     if (count != 0)
         memcpy(edge.values, values, count * sizeof(*values));
     if (source != NULL) {
@@ -404,8 +405,8 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         edge.source_node = source->node;
         edge.source_target = target;
     }
-    set->edges[set->count++] =
-        (Exit){.view = edge, .target = target, .state = copy, .source = issued};
+    set->edges[set->count++] = (Exit){
+        .view = edge, .target = target, .state = state, .source = issued};
     *out = set;
     return NL_CHECK_OK;
 }
@@ -430,7 +431,7 @@ NLCheckStatus nl_control_exits_union(NLControlExits **out,
             }
             NLCheckStatus status =
                 append(&candidate, e->kind, (NLControlTarget *)e->target,
-                       e->state, e->values, e->count,
+                       record->state, e->values, e->count,
                        record->source.owner ? &record->source : NULL);
             if (status != NL_CHECK_OK) {
                 nl_control_exits_destroy(candidate);
@@ -1031,13 +1032,6 @@ static bool flat(const NLSemanticContext *c, NLTypeId id)
             t.kind == NL_TYPE_BOOL || t.kind == NL_TYPE_BYTE ||
             nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
-static bool same_ref(NLReferenceFacts a, NLReferenceFacts b)
-{
-    return a.place == b.place && a.incarnation == b.incarnation &&
-           a.scope == b.scope && a.provenance == b.provenance &&
-           a.readable == b.readable && a.writable == b.writable &&
-           a.occurrence_dependency == b.occurrence_dependency;
-}
 static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
 {
     if (a.type != b.type || a.carrier != b.carrier ||
@@ -1045,7 +1039,7 @@ static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
         a.reference_count != b.reference_count)
         return false;
     for (size_t i = 0; i < nl_sem_ref_count(a); ++i)
-        if (!same_ref(nl_sem_ref_fact(a, i), nl_sem_ref_fact(b, i)))
+        if (!nl_same_reference(nl_sem_ref_fact(a, i), nl_sem_ref_fact(b, i)))
             return false;
     return true;
 }
@@ -1055,6 +1049,29 @@ bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
 {
     return nl_ordinary_copy_loose_product(c, type, value) ||
            nl_ordinary_sum_package(c, type, value);
+}
+/* An owner is carried when every Continue hands on the value that its
+ * iteration received (section 27.5). Its responsibility then stays one, and
+ * the frame around the loop shows that nothing it owns has changed. */
+static bool carried_owner(const NLSemanticContext *c, NLTypeId type)
+{
+    const NLSemanticTypeKind kind = c->types[type - 1].view.kind;
+    return kind == NL_TYPE_ALLOCATION || kind == NL_TYPE_STORAGE ||
+           kind == NL_TYPE_SLOT || type == nl_semantic_domain_type(c) ||
+           nl_owner_product_type(c, type);
+}
+/* The two worlds agree on an owner down to its members. */
+static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
+                       NLValueId id, size_t depth)
+{
+    if (!id || id > a->value_count || id > b->value_count ||
+        depth >= NL_SEMANTIC_MAX_DEPTH ||
+        !nl_node_value_same(a->values[id - 1], b->values[id - 1]))
+        return false;
+    for (size_t i = 0; i < a->values[id - 1].field_count; ++i)
+        if (!same_owner(a, b, a->values[id - 1].fields[i], depth + 1))
+            return false;
+    return true;
 }
 static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
                            size_t count)
@@ -1070,7 +1087,7 @@ static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
         if (v.carrier != NL_CARRIER_LOOSE)
             return NL_CHECK_SEMANTIC_ERROR;
         if (v.dependencies != NL_DEPENDENCY_FREE ||
-            (!flat(s->context, v.type) &&
+            (!flat(s->context, v.type) && !carried_owner(s->context, v.type) &&
              !nl_control_carried_package(s->context, v.type, ids[i])))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         if (!s->context->types[v.type - 1].view.is_copy)
@@ -1190,7 +1207,8 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         if (a->reference_count != b->reference_count)
             return false;
         for (size_t i = 0; i < nl_sem_ref_count(*a); ++i)
-            if (!same_ref(nl_sem_ref_fact(*a, i), nl_sem_ref_fact(*b, i)))
+            if (!nl_same_reference(nl_sem_ref_fact(*a, i),
+                                   nl_sem_ref_fact(*b, i)))
                 return false;
     }
     if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {
@@ -1212,15 +1230,16 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
                (!a->sum_payload || package_includes(h, a->sum_payload, c,
                                                     b->sum_payload, depth + 1));
     for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
-        const NLValueId bounds = a->payload_bounds[v - 1];
+        const NLValueId bounds = nl_sem_payload_bounds(a, v);
         if (absent_variant(b, v)) {
             continue;
         }
         if (absent_variant(a, v) ||
-            (bounds && !package_includes(h, bounds, c,
-                                         b->variant ? b->sum_payload
-                                                    : b->payload_bounds[v - 1],
-                                         depth + 1)))
+            (bounds &&
+             !package_includes(h, bounds, c,
+                               b->variant ? b->sum_payload
+                                          : nl_sem_payload_bounds(b, v),
+                               depth + 1)))
             return false;
     }
     return true;
@@ -1285,7 +1304,8 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (x.type != y.type)
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy) {
-            if (h->slots[i] != ids[i] || ids[i] > o->values)
+            if (h->slots[i] != ids[i] || ids[i] > o->values ||
+                !same_owner(a, b, ids[i], 0))
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         } else if (!h->wide && x.scalar_known && y.scalar_known &&
                    x.scalar_value != y.scalar_value) {
@@ -1306,10 +1326,10 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             status = NL_CHECK_OK;
         return status;
     }
+    NLValueId assumed = o->values;
     for (size_t i = 0; i < count; ++i)
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
-            !package_includes(h->iteration->context, o->values + i + 1, b,
-                              ids[i], 0))
+            !package_includes(h->iteration->context, ++assumed, b, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (!h->change_count) {
         status = loop_header_frame(h, state);
@@ -1490,9 +1510,11 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
     for (size_t i = 0; i < header->count; ++i) {
         const NLTypeId slot = entry->values[header->slots[i] - 1].type;
         const NLSemanticTypeView type = entry->types[slot - 1].view;
+        if (carried_owner(entry, slot))
+            continue;
         if (!type.is_copy ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
-             type.kind != NL_TYPE_BYTE &&
+             type.kind != NL_TYPE_BYTE && type.kind != NL_TYPE_ADDR &&
              !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }
@@ -1532,10 +1554,13 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         body->branch_value_prefix > owner->context->value_count)
         return false;
     NLCheckedNodeId arg = loop->first_argument, previous = 0;
+    NLValueId fresh = body->branch_value_prefix;
     for (size_t i = 0; i < header->count; ++i) {
         const NLCheckedNodeView *input = nl_checked_node_view(owner, arg);
         const NLValueId initial = header->slots[i];
         const NLTypeId type = entry->values[initial - 1].type;
+        /* An owner enters each iteration as itself. */
+        const bool owned = carried_owner(entry, type);
         NLSemanticBindingView binding;
         NLSemanticValueView value;
         if (!input || arg <= previous || arg >= id || input->type != type ||
@@ -1543,8 +1568,8 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
             input->results[0].value != initial ||
             !nl_semantic_binding_view(start, parameter + i, &binding) ||
             binding.type != type ||
-            binding.value != body->branch_value_prefix + i + 1 ||
-            (!nl_control_carried_package(entry, type, initial) &&
+            binding.value != (owned ? initial : ++fresh) ||
+            (!owned && !nl_control_carried_package(entry, type, initial) &&
              (!nl_guard_scalar_value(start, binding.value, type, &value) ||
               value.scalar_known)))
             return false;

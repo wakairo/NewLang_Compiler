@@ -48,7 +48,8 @@ bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
 static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
 {
     return nl_integer_representation(nl_integer_kind(kind)) ||
-           kind == NL_TYPE_BYTE || kind == NL_TYPE_BOOL || kind == NL_TYPE_UNIT;
+           kind == NL_TYPE_BYTE || kind == NL_TYPE_BOOL ||
+           kind == NL_TYPE_ADDR || kind == NL_TYPE_UNIT;
 }
 
 /* A link is Option<ptr<T>> for an ordinary product T. It carries the identity
@@ -424,9 +425,9 @@ bool nl_fixed_live(const NLSemanticContext *c, NLPlaceId id)
 NLCheckStatus nl_fixed_dependencies(const NLSemanticContext *c)
 {
     for (size_t i = 0; i < c->value_count; ++i) {
-        const NLSemanticValueView v = c->values[i];
-        if (v.carrier == NL_CARRIER_ENDED)
+        if (c->values[i].carrier == NL_CARRIER_ENDED)
             continue;
+        const NLSemanticValueView v = c->values[i];
         if (v.dependencies == NL_HIDDEN_DEPENDENCIES ||
             v.dependencies == NL_DEPENDENCIES_UNKNOWN)
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
@@ -457,9 +458,9 @@ NLCheckStatus nl_fixed_change_dependencies(const NLSemanticContext *c,
     if (status != NL_CHECK_OK)
         return status;
     for (size_t i = 0; i < c->value_count; ++i) {
-        const NLSemanticValueView v = c->values[i];
-        if (v.carrier == NL_CARRIER_ENDED || i + 1 == discarded)
+        if (c->values[i].carrier == NL_CARRIER_ENDED || i + 1 == discarded)
             continue;
+        const NLSemanticValueView v = c->values[i];
         for (size_t j = 0; j < v.value_dependency_count; ++j)
             if (nl_fixed_overlap(c, place, v.value_dependencies[j].place))
                 return NL_CHECK_SEMANTIC_ERROR;
@@ -471,9 +472,10 @@ NLCheckStatus nl_fixed_end_dependencies(const NLSemanticContext *c,
                                         NLPlaceId place, size_t floor)
 {
     for (size_t i = 0; i < c->value_count; ++i) {
-        const NLSemanticValueView v = c->values[i];
-        if (v.carrier == NL_CARRIER_ENDED)
+        if (c->values[i].carrier == NL_CARRIER_ENDED ||
+            !c->values[i].value_dependency_count)
             continue;
+        const NLSemanticValueView v = c->values[i];
         NLValueId owner = i + 1;
         for (size_t n = 0;
              c->values[owner - 1].aggregate_owner != 0 && n < c->value_count;

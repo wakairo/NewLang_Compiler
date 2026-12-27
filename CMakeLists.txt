@@ -104,7 +104,7 @@ add_library(newlang_parser STATIC src/parser.c)
 target_link_libraries(newlang_parser PUBLIC newlang_syntax newlang_lexer newlang_diagnostic)
 add_library(newlang_checked STATIC src/checked.c)
 target_link_libraries(newlang_checked PUBLIC newlang_syntax)
-add_library(newlang_semantic STATIC src/copy_body.c src/if_field.c src/array4.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/value_lists.c src/linear_facts.c src/semantic_check.c src/unchecked_ref_internal.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/allocated_join.c src/captured_closure.c src/node_join.c src/node_links.c src/packet_fork.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/custody.c src/control.c)
+add_library(newlang_semantic STATIC src/copy_body.c src/if_field.c src/array4.c src/integer_guard.c src/usize_addition.c src/semantic.c src/same_continuation.c src/value_lists.c src/frozen_copy.c src/linear_facts.c src/semantic_check.c src/unchecked_ref_internal.c src/h_origin_internal.c src/recursive_type.c src/allocated_node.c src/allocated_join.c src/captured_closure.c src/node_join.c src/node_links.c src/packet_fork.c src/fixed_field.c src/sum.c src/raw_storage.c src/function_body.c src/typed_owner.c src/custody.c src/control.c)
 target_link_libraries(newlang_semantic PUBLIC newlang_checked newlang_diagnostic newlang_parser)
 add_library(newlang_checked_c_node STATIC src/checked_c_node.c src/checked_c_five.c
     src/readonly_u8_consumer_internal.c src/c17_division_usize.c)
@@ -933,9 +933,18 @@ include(tests/p1455/CMakeLists.txt)
     foreach(group type value_use domain transition loan failure)
         add_test(NAME semantic_${group}.unit COMMAND semantic_test ${group})
     endforeach()
+    add_executable(p2476_references_test tests/p2476/references/test.c)
+    target_link_libraries(p2476_references_test PRIVATE newlang_semantic newlang_parser)
+    add_test(NAME p2476_references.unit COMMAND p2476_references_test)
     add_executable(semantic_frontend_test tests/integration/semantic_frontend_test.c)
     target_link_libraries(semantic_frontend_test PRIVATE newlang_semantic newlang_parser)
     add_test(NAME source_semantic.integration COMMAND semantic_frontend_test)
+
+    add_executable(p2567_frozen_test tests/p2567/frozen_test.c)
+    target_link_libraries(p2567_frozen_test PRIVATE newlang_semantic newlang_parser)
+    target_link_options(p2567_frozen_test PRIVATE -Wl,--wrap=malloc -Wl,--wrap=calloc
+        -Wl,--wrap=realloc -Wl,--wrap=free)
+    add_test(NAME p2567_frozen.unit COMMAND p2567_frozen_test)
 
     add_executable(raw_storage_test tests/unit/raw_storage_test.c)
     target_link_libraries(raw_storage_test PRIVATE newlang_semantic newlang_parser)
@@ -1886,7 +1895,7 @@ include(tests/p1455/CMakeLists.txt)
         elseif(target STREQUAL "p1193_challenges")
             set(p1193_source tests/p1193/production/challenges.c)
         elseif(target STREQUAL "p1193_census")
-            set(p1193_source tests/p1193/production/census.c)
+            set(p1193_source tests/p2567/p1193_census.c)
         else()
             set(p1193_source tests/p1193/production/observe.c)
         endif()
@@ -3031,6 +3040,15 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2557_names.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/names.py"
         "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2567_calls.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/calls.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
+    add_test(NAME p2557_leaves.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/leaves.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2557_address.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/address.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2567_long.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/long.py"
         "$<TARGET_FILE:newlangc>")
@@ -3054,6 +3072,9 @@ include(tests/p1455/CMakeLists.txt)
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2476_pointer_loans.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/loans.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_same_owner.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/same_owner.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2476_unchecked.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/unchecked.py"
@@ -3614,6 +3635,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2557_integers.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
     set_tests_properties(p2557_messages.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2557_names.integration PROPERTIES TIMEOUT 180)
+    set_tests_properties(p2557_address.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
     set_tests_properties(p2543_unused_types.integration PROPERTIES TIMEOUT 120)
     set_tests_properties(p2543_old_value.integration PROPERTIES TIMEOUT 240)
     set_tests_properties(p2543_operands.integration PROPERTIES TIMEOUT 120)
@@ -3621,6 +3643,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2476_specialized_programs.integration PROPERTIES
         TIMEOUT 240 PROCESSORS 2)
     set_tests_properties(p2476_pointer_loans.integration p2476_unchecked.integration
+        p2476_same_owner.integration
         PROPERTIES TIMEOUT 180)
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
