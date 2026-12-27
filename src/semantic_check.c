@@ -3445,15 +3445,16 @@ static bool range_on_path_in_world(Check *check,
                                    NLIntegerRange *range)
 {
     const NLIntegerRange before = *range;
-    /* Facts that contradict each other prove nothing here. The evaluated
-     * Copy alone can still satisfy the obligation. */
-    for (int copies_only = 0; copies_only < 2; ++copies_only) {
+    /* Facts that contradict each other prove nothing here. Fewer of them can
+     * still satisfy the obligation. */
+    for (NLRangeAttempt attempt = NL_RANGE_EVERY_FACT;
+         attempt < NL_RANGE_ATTEMPTS; ++attempt) {
         *range = before;
         for (const IntegerGuardPath *p = check->integer_guard_path; p;
              p = p->outer)
             if (!nl_integer_guard_span_range(&p->guard, p->world, operand_owner,
-                                             operand_world, operand,
-                                             copies_only, span_bounds, range))
+                                             operand_world, operand, attempt,
+                                             span_bounds, range))
                 return host(check, NL_CHECK_OUT_OF_MEMORY, operand->span);
         if (!nl_integer_range_empty(*range))
             break;
