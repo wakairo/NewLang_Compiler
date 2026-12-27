@@ -3052,6 +3052,9 @@ include(tests/p1455/CMakeLists.txt)
     add_test(NAME p2476_pointer_loans.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/loans.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2476_same_owner.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/same_owner.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2476_unchecked.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/unchecked.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3617,6 +3620,7 @@ include(tests/p1455/CMakeLists.txt)
     set_tests_properties(p2476_specialized_programs.integration PROPERTIES
         TIMEOUT 240 PROCESSORS 2)
     set_tests_properties(p2476_pointer_loans.integration p2476_unchecked.integration
+        p2476_same_owner.integration
         PROPERTIES TIMEOUT 180)
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
