@@ -115,11 +115,13 @@ fn main() -> unit {
                 assert p.returncode == 3 and not p.stdout and error in p.stderr, p
             assert_preserved(raw, compiler, source, ("--contracts=assume",), 3, error)
 
-        # Arithmetic remains an ordinary expression, never a §8.4 predicate
-        # operand, including on a lazy edge that cannot execute at runtime.
-        for name, operator in (("add", "+"), ("subtract", "-"),
-                               ("multiply", "*"), ("divide", "/"),
-                               ("remainder", "%")):
+        # An assert can compute (#2560). What it computes needs a proof that
+        # does not come from the assert itself, in both modes.
+        for name, operator, error in (("add", "+", b"USIZE-ADDITION-PRECISION"),
+                                      ("subtract", "-", b"USIZE-SUBTRACTION-PRECISION"),
+                                      ("multiply", "*", b"USIZE-MULTIPLICATION-PRECISION"),
+                                      ("divide", "/", b"USIZE-DIVISION-NONZERO"),
+                                      ("remainder", "%", b"USIZE-DIVISION-NONZERO")):
             raw = root / ("predicate-" + name)
             raw.mkdir()
             source = raw / "source.pank"
@@ -129,8 +131,7 @@ fn main() -> unit {
                                 ("assume", ("--contracts=assume",))):
                 slot = raw / mode
                 slot.mkdir()
-                assert_preserved(slot, compiler, source, flags, 3,
-                                 b"ASSERT-CONDITION-PROFILE")
+                assert_preserved(slot, compiler, source, flags, 3, error)
         raw = root / "predicate-lazy"
         raw.mkdir()
         source = raw / "source.pank"
@@ -141,7 +142,7 @@ fn main() -> unit {
             slot = raw / mode
             slot.mkdir()
             assert_preserved(slot, compiler, source, flags, 3,
-                             b"ASSERT-CONDITION-PROFILE")
+                             b"USIZE-DIVISION-NONZERO")
 
         raw = root / "false-check"
         raw.mkdir()

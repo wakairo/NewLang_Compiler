@@ -46,6 +46,11 @@ def main():
     for name, case in json.loads((root / 'mixed-frozen.json').read_text())['cases'].items():
         source = root / name
         assert hashlib.sha256(source.read_bytes()).hexdigest() == case['sha256']
+        # A computation binds before a comparison (#2560).
+        if name in ('minus_then_less.nl', 'less_then_minus.nl'):
+            result = helper.run([compiler, '--check', str(source)])
+            helper.require(result.returncode == 0 and not result.stderr, f'refused: {result}')
+            continue
         for args in (['--check'], []):
             result = helper.run([compiler, *args, str(source)])
             helper.require(result.returncode == 3 and not result.stdout and

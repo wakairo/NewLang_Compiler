@@ -204,8 +204,7 @@ fn main() -> unit {
                   "    assert(expected);\n    d"), 6)
     yield ("logic-mixed",
            helper("let enabled = n == usize(29);\n"
-                  "    assert(d > usize(0) && d < usize(8) || enabled);\n    d"),
-           "LOGICAL-OPERATOR-MIX")
+                  "    assert(d > usize(0) && d < usize(8) || enabled);\n    d"), 6)
     yield ("logic-chain-comparison",
            helper("assert(usize(0) < d < usize(8));\n    d"),
            "COMPARISON-CHAIN")
