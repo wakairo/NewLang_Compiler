@@ -18,9 +18,12 @@ typedef struct {
     size_t owners, values;
     NLValueFactId facts;
 } Origin;
+/* Nothing changes the context of a state that an exit has taken, so every set
+ * that names the exit shares it. */
 struct NLControlState {
     Origin *origin;
     NLSemanticContext *context;
+    size_t owners;
 };
 /* Issuance and destruction use private records, never challenged views.
  * Union carries this source binding forward, while cloning its owned state.
@@ -119,7 +122,7 @@ NLCheckStatus nl_control_state_create(const NLSemanticContext *c,
     NLControlState *s = malloc(sizeof(*s));
     if (s == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *s = (NLControlState){0};
+    *s = (NLControlState){.owners = 1};
     s->origin = malloc(sizeof(*s->origin));
     if (s->origin == NULL) {
         free(s);
@@ -145,7 +148,7 @@ NLCheckStatus nl_control_state_fork(const NLControlState *s,
     NLControlState *next = malloc(sizeof(*next));
     if (next == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *next = (NLControlState){.origin = s->origin};
+    *next = (NLControlState){.owners = 1, .origin = s->origin};
     ++next->origin->owners;
     NLCheckStatus status = nl_sem_clone(s->context, &next->context);
     if (status != NL_CHECK_OK) {
@@ -168,7 +171,7 @@ NLCheckStatus nl_control_state_capture(const NLControlState *entry,
     NLControlState *s = malloc(sizeof(*s));
     if (s == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *s = (NLControlState){.origin = entry->origin};
+    *s = (NLControlState){.owners = 1, .origin = entry->origin};
     ++s->origin->owners;
     NLCheckStatus status = nl_sem_clone(c, &s->context);
     if (status != NL_CHECK_OK) {
@@ -239,7 +242,7 @@ NLSemanticContext *nl_control_state_context(NLControlState *s)
 }
 void nl_control_state_destroy(NLControlState *s)
 {
-    if (s != NULL) {
+    if (s != NULL && --s->owners == 0) {
         nl_semantic_destroy(s->context);
         if (--s->origin->owners == 0)
             free(s->origin);
@@ -318,10 +321,11 @@ void nl_control_exits_destroy(NLControlExits *s)
 }
 static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
                             NLControlTarget *target,
-                            const NLControlState *state,
+                            const NLControlState *issuer,
                             const NLCheckedResult *values, size_t count,
                             const SourceBreak *source)
 {
+    NLControlState *const state = (NLControlState *)issuer; /* one more owner */
     if (count > NL_CONTROL_MAX_SLOTS)
         return NL_CHECK_RESOURCE_LIMIT;
     if (out == NULL || state == NULL || target == NULL ||
@@ -356,21 +360,18 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
     }
     if (nl_control_exits_count(*out) >= NL_CONTROL_MAX_EXITS)
         return NL_CHECK_RESOURCE_LIMIT;
-    NLControlState *copy = NULL;
-    NLCheckStatus status = nl_control_state_fork(state, &copy);
+    if (state->owners == SIZE_MAX)
+        return NL_CHECK_RESOURCE_LIMIT;
+    const NLCheckStatus status = retain_target(target);
     if (status != NL_CHECK_OK)
         return status;
-    status = retain_target(target);
-    if (status != NL_CHECK_OK) {
-        nl_control_state_destroy(copy);
-        return status;
-    }
+    ++state->owners;
     SourceBreak issued = source ? *source : (SourceBreak){0};
     if (source && source->count > 1) {
         const size_t bytes = (source->count - 1) * sizeof(*source->remaining);
         issued.remaining = malloc(bytes);
         if (!issued.remaining) {
-            nl_control_state_destroy(copy);
+            nl_control_state_destroy(state);
             nl_control_target_destroy(target);
             return NL_CHECK_OUT_OF_MEMORY;
         }
@@ -390,13 +391,13 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         if (fresh)
             free(set);
         free(issued.remaining);
-        nl_control_state_destroy(copy);
+        nl_control_state_destroy(state);
         nl_control_target_destroy(target);
         return NL_CHECK_OUT_OF_MEMORY;
     }
     set->edges = edges;
     NLControlExitView edge = {
-        .kind = kind, .target = target, .state = copy, .count = count};
+        .kind = kind, .target = target, .state = state, .count = count};
     if (count != 0)
         memcpy(edge.values, values, count * sizeof(*values));
     if (source != NULL) {
@@ -404,8 +405,8 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         edge.source_node = source->node;
         edge.source_target = target;
     }
-    set->edges[set->count++] =
-        (Exit){.view = edge, .target = target, .state = copy, .source = issued};
+    set->edges[set->count++] = (Exit){
+        .view = edge, .target = target, .state = state, .source = issued};
     *out = set;
     return NL_CHECK_OK;
 }
@@ -430,7 +431,7 @@ NLCheckStatus nl_control_exits_union(NLControlExits **out,
             }
             NLCheckStatus status =
                 append(&candidate, e->kind, (NLControlTarget *)e->target,
-                       e->state, e->values, e->count,
+                       record->state, e->values, e->count,
                        record->source.owner ? &record->source : NULL);
             if (status != NL_CHECK_OK) {
                 nl_control_exits_destroy(candidate);
