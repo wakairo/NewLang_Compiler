@@ -4499,6 +4499,15 @@ static void ask_without(NLLinearForm questions[LOOP_QUESTIONS], size_t *count,
         questions[(*count)++] = rest;
 }
 
+static bool shares_atom(const NLLinearForm *a, const NLLinearForm *b)
+{
+    for (size_t i = 0; i < a->count; ++i)
+        for (size_t j = 0; j < b->count; ++j)
+            if (a->terms[i].atom == b->terms[j].atom)
+                return true;
+    return false;
+}
+
 /* What would answer the question together with at most two known facts. The
  * facts of its own values come first. */
 static size_t
@@ -4541,6 +4550,14 @@ loop_questions(const NLIntegerLinear *l,
     /* Or nothing gets here, because the loop keeps the opposite of what the
      * path says. */
     const size_t opposites = count + LOOP_OPPOSITES;
+    /* A loop that ends where its count equals something stays on one side. */
+    for (const NLLinearFact *f = l->known; f; f = f->next)
+        for (int sign = 1; f->unequal && sign >= -1; sign -= 2) {
+            NLLinearForm side = {0};
+            if (count < opposites && shares_atom(&f->form, &l->goal) &&
+                nl_linear_add(&side, &f->form, sign))
+                questions[count++] = side;
+        }
     for (const NLLinearFact *f = l->known; f; f = f->next) {
         NLLinearForm opposite = {.constant = 1};
         if (!f->unequal && count < opposites && f->form.count &&
