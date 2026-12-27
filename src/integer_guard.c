@@ -5520,14 +5520,19 @@ static size_t loop_questions(const NLIntegerLinear *l,
 }
 
 static void add_question(NLLinearForm *questions, size_t *count, size_t most,
-                         const NLLinearForm *question)
+                         const NLLinearForm *form)
 {
-    if (!question->count || *count == most)
-        return;
-    for (size_t i = 0; i < *count; ++i)
-        if (nl_linear_same(&questions[i], question))
+    size_t near = 0;
+    for (size_t i = 0; i < *count; ++i) {
+        NLLinearForm apart = *form;
+        if (!nl_linear_add(&apart, &questions[i], -1) || apart.count)
+            continue;
+        if (!apart.constant)
             return;
-    questions[(*count)++] = *question;
+        near += apart.constant > -LOOP_DRIFT && apart.constant < LOOP_DRIFT;
+    }
+    if (*count < most && form->count && near < LOOP_NEAR)
+        questions[(*count)++] = *form;
 }
 
 /* A value of one iteration cannot be in a relation of the loop. The facts say
