@@ -163,6 +163,13 @@ static bool observe_call(Observation *o, Frame *frame, NLCheckedNodeId id,
 {
     const NLCheckedFragment *f = frame->fragment;
     const NLSemanticContext *c = nl_checked_context(f);
+    /* The body of an earlier call answers this one. */
+    if (call->answered) {
+        for (NLCheckedNodeId arg = call->first_argument; arg;
+             arg = nl_checked_node_view(f, arg)->next_argument)
+            CHECK(observe_node(o, frame, arg));
+        return true;
+    }
     const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
     CHECK(body && body == nl_checked_call_body(f, id) &&
           body->h_origin == f->h_origin && c == nl_checked_context(body) &&

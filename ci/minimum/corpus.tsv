@@ -2362,6 +2362,15 @@ tests/p2507/bi_flush.nl	0	-
 tests/p2507/inflate_dictionary.nl	0	-
 tests/p2514/library.nl	0	-
 tests/p2531/library.nl	4	EXTERN-HEADER
+tests/p2567/shared/p1945-rr-named-eq-high-right-first-forward-known-shared.nl	0	-
+tests/p2567/shared/p1945-rr-named-eq-low-left-first-swapped-known.nl	0	-
+tests/p2567/shared/p1951-scalar-rr-named-high-right-first-known-shared.nl	0	-
+tests/p2567/shared/p1951-unit-rr-named-high-right-first-known-shared.nl	0	-
+tests/p2567/shared/p2014-direct-early-equal-current-3-index1.nl	0	-
+tests/p2567/shared/p2014-direct-early-less-current-5-index1.nl	0	-
+tests/p2567/shared/p2014-direct-late-less-current-3-index1.nl	0	-
+tests/p2567/shared/p2014-inline-late-less-current-3-index0.nl	0	-
+tests/p2567/shared/p2014-named-late-equal-current-5-index1.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-

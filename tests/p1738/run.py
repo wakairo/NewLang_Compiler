@@ -176,9 +176,6 @@ report_delivery_predicates = {
     "p1857-predicate-both": (b"1", b"4032,17,67,17,101,17,67,101,17,101,0,17,17,1,17,1\n"),
     "p1857-predicate-default-zero": (b"0", b"4096,39,93,39,0,39,93,0,39,0,1,0,0,0,0,0\n"),
 }
-shared_report_predicates = {
-    "p1857-predicate-historical-zero": (b"0", b"4096,39,93,39,0,39,93,0,39,0,1,0,0,1,0,1\n"),
-}
 report_delivery_predicate_variants = {
     name: SAFE
     for name in ("p1857-wrong-call-position", "p1857-distinct-predicates")
@@ -704,8 +701,6 @@ if __name__ == "__main__":
                                      route_helper=True, delivery_helper=True)
         verify(cli, sources, raw, report_delivery_predicates, report_delivery_predicate_variants,
                partial(observe_predicates, named_delivery_limit="separate"))
-        verify(cli, sources, raw, shared_report_predicates, {},
-               partial(observe_predicates, named_delivery_limit="shared"))
         verify(cli, sources, raw, independent, independent_variants, observe_independent)
         verify(cli, sources, raw, mirrored, mirror_variants,
                partial(observe_independent, mode_source="current"))

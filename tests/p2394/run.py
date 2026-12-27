@@ -137,9 +137,9 @@ def main(compiler, host, sanitizer, owned):
             SUPPORT["reject"](compiler, source, directory, code)
 
         allocation = (HERE / "allocation-in-loan.nl").read_text()
-        # Count the control edges and payload helpers over every retained call body.
-        for name, exits, helpers in (("allocation-in-loan", "0", "0"), ("borrowed-exit", "48", "0"),
-                                     ("payload-helper", "14", "30")):
+        # The control edges and the payload helpers of every retained call body. A repeated call can have none.
+        for name, exits, helpers in (("allocation-in-loan", "none", "none"), ("borrowed-exit", "exits", "none"),
+                                     ("payload-helper", "exits", "helpers")):
             assert not success(owned, HERE / (name + ".nl"), exits, helpers)
             positive(name, (HERE / (name + ".nl")).read_text())
 

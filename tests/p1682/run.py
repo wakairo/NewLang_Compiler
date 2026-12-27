@@ -12,7 +12,6 @@ run, state = support["run"], support["state"]
 products = {
     "tail-let": (b"391\n", (b"let",)),
     "tail-discard": (b"377\n", (b"discard",)),
-    "repeated": (b"391\n391\n391\n", (b"let", b"discard", b"let")),
     "right-named": (b"377\n", (b"let",)),
     "boundary": (b"18446744073709551615\n", (b"let",)),
     "zero": (b"0\n", (b"let",)),

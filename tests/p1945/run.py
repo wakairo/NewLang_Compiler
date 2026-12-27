@@ -21,6 +21,10 @@ finally:
 observe, run, state = (tests[name] for name in ("observe", "run", "state"))
 
 
+# These call one function twice alike. tests/p2567/values.py runs them.
+SHARED = ("rr-named-eq-high-right-first-forward-known-shared", "rr-named-eq-low-left-first-swapped-known")
+
+
 def with_callee_trace(data, has_call):
     helpers = list(re.finditer(
         rb"^static size_t nl_fn_\d+\(uint8_t (nl_local_\d+)\)\n\{\n(.*?)^\}",
@@ -86,6 +90,8 @@ def negative(directory, source, status, compiler):
 def suite(args, root):
     accepted = taken = rejected = 0
     for name, text, oracle in positives():
+        if name in SHARED:
+            continue
         directory = root / name
         directory.mkdir()
         source = directory / (name + ".nl")
@@ -103,7 +109,7 @@ def suite(args, root):
         else:
             negative(directory, source, status, args.compiler)
             rejected += 1
-    assert accepted == 104 and taken + rejected == 12
+    assert accepted == 102 and taken + rejected == 12
     print(f"{accepted} positive sources, {taken} taken by the ordinary emitter and {rejected} output-preserving refusals")
 
 

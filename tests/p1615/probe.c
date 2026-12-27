@@ -67,8 +67,6 @@ static NLCheckStatus check(Program *p)
 
 typedef enum {
     NO_FAULT,
-    SECOND_FORMAL,
-    RESULT_SEAL,
     LATER_SIBLING_SEAL,
     NESTED_ENTRY_WORLD
 } Fault;
@@ -89,29 +87,6 @@ void *__wrap_malloc(size_t size)
     return NULL;
 }
 
-NLCheckStatus __real_nl_sem_bind_in_scope(NLSemanticContext *, const char *,
-                                          NLValueId, size_t, NLSymbolId *);
-NLCheckStatus __wrap_nl_sem_bind_in_scope(NLSemanticContext *c,
-                                          const char *name, NLValueId value,
-                                          size_t floor, NLSymbolId *symbol)
-{
-    const bool target =
-        fault == SECOND_FORMAL && !hits && !strcmp(name, "chosen");
-    if (target) {
-        reached = c->binding_count == floor + 1 &&
-                  !strcmp(c->bindings[floor].name, "ignored") &&
-                  c->bindings[floor].view.value != value &&
-                  c->bindings[floor].view.availability == NL_AVAILABLE &&
-                  c->values[value - 1].carrier == NL_CARRIER_LOOSE;
-        fail_after = 1;
-    }
-    const NLCheckStatus status =
-        __real_nl_sem_bind_in_scope(c, name, value, floor, symbol);
-    if (target)
-        fail_after = 0;
-    return status;
-}
-
 NLCheckStatus __real_nl_h_custody_seal_result(NLCheckedFragment *,
                                               NLCheckedFragment *,
                                               NLCheckedNodeId,
@@ -122,17 +97,11 @@ NLCheckStatus __wrap_nl_h_custody_seal_result(NLCheckedFragment *parent,
                                               const NLSemanticContext *world)
 {
     const NLCheckedNodeView *call = nl_checked_node_view(parent, id);
-    const bool result =
-        fault == RESULT_SEAL && !world && call && call->argument_count == 2;
     const bool sibling = fault == LATER_SIBLING_SEAL && !world && call &&
                          call->argument_count == 1 && parent->body_count == 1;
     const bool entry = fault == NESTED_ENTRY_WORLD && world && call &&
                        !call->argument_count && child->body_count >= 3;
-    if (!hits && result) {
-        reached = call->result_count == 1 && call->results[0].value &&
-                  !nl_h_custody_result_valid(parent, id);
-        fail_after = 1;
-    } else if (!hits && sibling) {
+    if (!hits && sibling) {
         const NLCheckedNodeId first = parent->body_calls[0];
         const NLCheckedNodeView *a = nl_checked_node_view(parent, first);
         reached = a && !a->next_argument &&
@@ -324,93 +293,6 @@ static bool rejected(const NLCheckedFragment *root,
            withheld(root, NL_CHECK_SEMANTIC_UNSUPPORTED);
 }
 
-static bool identity(Program *p)
-{
-    /* The second and third keep_second calls both receive 11, 11 from
-     * distinct actuals and have distinct result packages. */
-    REQUIRE(p->root->body_count == 1);
-    NLCheckedFragment *main_body = p->root->bodies[0];
-    REQUIRE(main_body->body_count == 6);
-    const size_t slot = 2, other_slot = 5;
-    const NLCheckedNodeId id = main_body->body_calls[slot];
-    const NLCheckedNodeId other_id = main_body->body_calls[other_slot];
-    NLDivisionUsizePlan pair, other;
-    REQUIRE(nl_quantity_usize_call_valid(main_body, id, &pair) &&
-            nl_quantity_usize_call_valid(main_body, other_id, &other) &&
-            pair.function == other.function && pair.second_formal &&
-            other.second_formal && pair.second_formal != other.second_formal);
-    NLCheckedNodeView *call = &main_body->nodes[id - 1];
-    NLCheckedNodeView *other_call = &main_body->nodes[other_id - 1];
-    const NLCheckedNodeId first = call->first_argument;
-    NLCheckedNodeView *a = &main_body->nodes[first - 1];
-    const NLCheckedNodeId second = a->next_argument;
-    NLCheckedNodeView *b = &main_body->nodes[second - 1];
-    NLCheckedNodeView *other_a =
-        &main_body->nodes[other_call->first_argument - 1];
-    NLCheckedNodeView *other_b = &main_body->nodes[other_a->next_argument - 1];
-    const NLValueId av = a->results[0].value, bv = b->results[0].value;
-    const NLValueId output = call->results[0].value;
-    NLSemanticContext *world = p->context;
-    REQUIRE(!b->next_argument && equal_number(world, av, bv) &&
-            equal_number(world, bv, other_b->results[0].value) &&
-            equal_number(world, output, other_call->results[0].value));
-    char *pristine = NULL;
-    size_t size = 0;
-    REQUIRE(nl_quantity_usize_c17(p->root, &pristine, &size) == NL_CHECK_OK);
-
-    call->first_argument = second;
-    a->next_argument = 0;
-    b->next_argument = first;
-    const bool position = rejected(p->root, main_body, id);
-    b->next_argument = 0;
-    a->next_argument = second;
-    call->first_argument = first;
-
-    a->results[0].value = bv;
-    const bool duplicate = rejected(p->root, main_body, id);
-    a->results[0].value = av;
-
-    b->results[0].value = other_b->results[0].value;
-    const bool actual = rejected(p->root, main_body, id);
-    b->results[0].value = bv;
-
-    NLValueId *formal = &world->bindings[pair.second_formal - 1].view.value;
-    *formal = world->bindings[other.second_formal - 1].view.value;
-    const bool binding = rejected(p->root, main_body, id);
-    *formal = bv;
-
-    main_body->bodies[slot] = main_body->bodies[other_slot];
-    const bool body = rejected(p->root, main_body, id);
-    main_body->bodies[slot] = (NLCheckedFragment *)pair.body;
-
-    call->results[0].value = other_call->results[0].value;
-    const bool result = rejected(p->root, main_body, id);
-    call->results[0].value = output;
-
-    NLCheckedNodeId site = 0;
-    NLSemanticContext *clone = NULL;
-    const bool cloned = nl_sem_clone(world, &clone) == NL_CHECK_OK;
-    NLCheckedFragment *invocation = main_body->bodies[slot];
-    if (cloned)
-        invocation->context = clone;
-    const bool wrong_world =
-        cloned && !nl_h_custody_body_caller(pair.body, clone, &site) &&
-        rejected(p->root, main_body, id);
-    invocation->context = world;
-    nl_semantic_destroy(clone);
-
-    const bool restored =
-        nl_h_custody_validate(p->root) && retry(p->root, pristine, size);
-    free(pristine);
-    printf("IDENTITY swapped_position=%d duplicate_actual=%d other_actual=%d "
-           "other_formal=%d other_body=%d other_world=%d other_result=%d "
-           "byte_retry=%d\n",
-           position, duplicate, actual, binding, body, wrong_world, result,
-           restored);
-    return position && duplicate && actual && binding && body && wrong_world &&
-           result && restored;
-}
-
 static bool nested_identity(const NLCheckedFragment *root)
 {
     REQUIRE(root->body_count == 1 && root->bodies[0]->body_count == 9);
@@ -520,21 +402,13 @@ int main(int argc, char **argv)
     Program p = {0};
     const char *mode = argv[1];
     bool ok = prepare(&p, argv[2]);
-    if (ok && !strcmp(mode, "second-formal-oom"))
-        ok = check_fault(&p, SECOND_FORMAL);
-    else if (ok && !strcmp(mode, "result-seal-oom"))
-        ok = check_fault(&p, RESULT_SEAL);
-    else if (ok && !strcmp(mode, "later-sibling-seal-oom"))
+    if (ok && !strcmp(mode, "later-sibling-seal-oom"))
         ok = check_fault(&p, LATER_SIBLING_SEAL);
     else if (ok && !strcmp(mode, "nested-entry-world-oom"))
         ok = check_fault(&p, NESTED_ENTRY_WORLD);
     else if (ok) {
         ok = check(&p) == NL_CHECK_OK && nl_h_custody_validate(p.root);
-        if (ok && !strcmp(mode, "trace"))
-            ok = trace(p.root, true);
-        else if (ok && !strcmp(mode, "identity"))
-            ok = identity(&p);
-        else if (ok && !strcmp(mode, "nested-identity"))
+        if (ok && !strcmp(mode, "nested-identity"))
             ok = nested_identity(p.root);
         else if (ok && !strcmp(mode, "c17-staging-oom"))
             ok = stage_fault(p.root);

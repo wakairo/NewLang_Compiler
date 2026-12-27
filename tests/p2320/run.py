@@ -79,7 +79,8 @@ def positive(compiler, probe, host, sanitizer, source, root, expected):
     native(root, host, sanitizer, "plain", c, [])
     if "observer_arms" in expected:
         values = expected["native"]
-        functions = [int(i) for i in success(probe, source, str(values[0])).split()]
+        functions = [int(i) for i in success(
+            probe, "observe", source, "payload", "forward", "observe", "witness").split()]
         assert len(functions) == 4 and len(set(functions)) == 4 and all(functions)
         trace = [f"payload {values[0]}"] * expected["payload_calls"]
         trace.extend(f"forward {tag}" + ("" if val is None else f" {val}")
@@ -87,7 +88,7 @@ def positive(compiler, probe, host, sanitizer, source, root, expected):
         for tag, value in zip(expected["observer_arms"], values, strict=True):
             trace.extend((f"match {tag}", f"arm {value}"))
         native(root, host, sanitizer, "observed", instrument(c.decode(), functions), trace)
-        print(source.stem, "owned and strict O0/O2", trace, flush=True)
+        print(source.stem, "strict O0/O2 with calls", trace, flush=True)
     else:
         print(source.stem, "strict O0/O2 with source assertions", flush=True)
 
