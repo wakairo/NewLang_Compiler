@@ -108,8 +108,8 @@ operating system, so these points are yours to check:
 - Each thread, each call from C and each new entry into a cycle starts to count
   again. A cycle that leads through a C function and back into an `export(c)`
   function is not counted as one.
-- The number of calls that fit depends on the compiler and its options. If it
-  makes a loop of the calls, they need no stack and do not stop.
+- The number of calls that fit depends on the compiler and its options. A build
+  without optimization or with sanitizers stops earlier. If the compiler makes a loop of the calls, they need no stack and do not stop.
 - The C stops with an error, instead of running unchecked, where GCC or Clang is
   missing or the processor is not one whose stack is known to grow down.
 

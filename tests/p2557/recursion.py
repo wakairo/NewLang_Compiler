@@ -239,6 +239,10 @@ ENDLESS = {
     "main": "fn main() -> unit { let r = go(usize(3)); unit }\nfn go(n: usize) -> usize { main(); n }\n",
     "nested_u8": "fn echo(x:u8)->u8{echo(x)} fn main()->unit{echo(u8(9));unit}\n",
 }
+# It never returns, whatever an optimizer makes of it. A failed assertion would show that it did.
+SPIN = """fn spin(n: usize) -> usize { let r = spin(n); r }
+fn main() -> unit { let r = spin(usize(3)); assert(r < usize(0)); unit }
+"""
 
 
 def main():
@@ -247,7 +251,7 @@ def main():
     if sanitizer != "none":
         flags += [f"-fsanitize={sanitizer}", "-Wno-tautological-compare"]
 
-    def run(root, name, text, defines=(), driver=None):
+    def run(root, name, text, defines=(), driver=None, seconds=60):
         source, c, program = (root / f"{name}{suffix}" for suffix in (".nl", ".c", ""))
         source.write_text(text)
         check = subprocess.run([compiler, "--check", source], capture_output=True, text=True, timeout=60)
@@ -261,7 +265,7 @@ def main():
             subprocess.run([host, *flags, driver, part, "-pthread", "-o", program], check=True, timeout=120)
         else:
             subprocess.run([host, *flags, *defines, c, "-o", program], check=True, timeout=120)
-        return subprocess.run([program], capture_output=True, text=True, timeout=60)
+        return subprocess.run([program], capture_output=True, text=True, timeout=seconds)
 
     def right(case):
         done = run(root, *case)
@@ -314,13 +318,21 @@ def main():
         for depth, expected in ((100, False), (10000000, True)):
             stops(f"library {depth}", subprocess.run([root / "use", str(depth)], capture_output=True, text=True,
                                                      timeout=60), expected)
+        for level in ("-O0", "-O1", "-O2", "-O3"):
+            try:
+                done = run(root, "spin", SPIN, [level, "-Wno-infinite-recursion"], seconds=2)
+            except subprocess.TimeoutExpired as spinning:
+                if spinning.cmd != [root / "spin"]:
+                    raise
+            else:
+                stops(f"spin {level}", done, True)
         for case in ENDLESS.items():
             done = run(root, *case, ["-O0", "-Wno-infinite-recursion"])
             if isinstance(done, str) or done.returncode == 0 or "recursion limit" not in done.stderr:
                 failures.append(f"{case[0]}: {done}")
     if failures:
         raise SystemExit("\n".join(failures))
-    print(f"RECURSION right={len(RIGHT) + len(SAFE)} wrong={len(WRONG)} deep={3 * len(DEEP) + 11} endless={len(ENDLESS)}")
+    print(f"RECURSION right={len(RIGHT) + len(SAFE)} wrong={len(WRONG)} deep={3 * len(DEEP) + 11} endless={len(ENDLESS) + 1}")
 
 
 if __name__ == "__main__":
