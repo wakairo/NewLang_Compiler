@@ -26,7 +26,7 @@ typedef struct {
     size_t count, entry_function;
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
-    NLTypeId unit, u8, u16, byte, usize, boolean;
+    NLTypeId unit, u8, u16, byte, usize, boolean, address;
     const NLCheckedFragment *entry;
     bool uses_usize, uses_product, uses_sum, uses_array, uses_bool_layout;
     bool uses_heap, tries_heap, releases_heap;
@@ -149,8 +149,9 @@ static const NLIntegerType *copy_call_integer_type(const NLSemanticContext *c,
 static bool copy_call_scalar(const CopyCallPlan *plan,
                              const NLSemanticContext *context, NLTypeId type)
 {
-    return type && (type == plan->byte || type == plan->boolean ||
-                    copy_call_integer_type(context, type));
+    return type &&
+           (type == plan->byte || type == plan->boolean ||
+            type == plan->address || copy_call_integer_type(context, type));
 }
 
 static bool copy_grant_bundle(const NLSemanticContext *c, NLTypeId type)
@@ -1870,8 +1871,7 @@ static bool copy_call_scalar_loop(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *f = frame->fragment;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     NLScalarLoopView loop;
-    if (!plan->world_sealed || frame->loop ||
-        !nl_ordinary_loop_result(f->context, node) ||
+    if (!plan->world_sealed || !nl_ordinary_loop_result(f->context, node) ||
         !nl_control_scalar_loop(f, id, &loop) ||
         loop.count > NL_SEMANTIC_MAX_ENTRIES - plan->visible_count)
         return false;
@@ -3134,6 +3134,42 @@ static bool copy_call_pointer_from_ref(CopyCallPlan *plan, CopyCallFrame *frame,
            copy_call_reference_copy(expected, pointer);
 }
 
+static bool copy_call_address_comparison(NLCheckedKind kind)
+{
+    return kind == NL_CHECKED_ADDR_EQUALITY ||
+           kind == NL_CHECKED_ADDR_INEQUALITY;
+}
+
+/* An observed address and a comparison of two of them are values that nobody
+ * knows. Neither may keep anything of the pointer. */
+static bool copy_call_address(CopyCallPlan *plan, CopyCallFrame *frame,
+                              NLCheckedNodeId id, size_t depth)
+{
+    const NLCheckedFragment *f = frame->fragment;
+    const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedNodeView *a = nl_checked_node_view(f, node->first_argument);
+    NLSemanticValueView value;
+    if (!plan->world_sealed || !a || node->first_argument >= id ||
+        !copy_call_scalar_value(f, node, &value) || value.scalar_known ||
+        value.scalar_value || !node->has_scalar_result ||
+        !copy_call_expression(plan, frame, node->first_argument, depth + 1))
+        return false;
+    if (node->kind == NL_CHECKED_ADDR_FROM_PTR)
+        return node->type == plan->address && node->argument_count == 1 &&
+               !a->next_argument && a->result_count == 1 &&
+               a->results[0].type == a->type &&
+               f->context->types[a->type - 1].view.kind == NL_TYPE_PTR;
+    const NLCheckedNodeView *b = nl_checked_node_view(f, a->next_argument);
+    const NLScalarComparison op = nl_comparison_read(f->source, node->name);
+    return node->type == plan->boolean && node->argument_count == 2 && b &&
+           a->next_argument < id && !b->next_argument &&
+           a->type == plan->address && b->type == plan->address &&
+           op == (node->kind == NL_CHECKED_ADDR_EQUALITY
+                      ? NL_COMPARE_EQUAL
+                      : NL_COMPARE_UNEQUAL) &&
+           copy_call_expression(plan, frame, a->next_argument, depth + 1);
+}
+
 /* Replay the range proof of the element that a ref names. What a parameter
  * names was proved where the caller issued the ref. */
 static bool copy_call_selected_point(CopyCallPlan *plan,
@@ -3903,6 +3939,10 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                node->first_argument < id && node->argument_count == 1 &&
                copy_call_expression(plan, frame, node->first_argument,
                                     depth + 1);
+    case NL_CHECKED_ADDR_FROM_PTR:
+    case NL_CHECKED_ADDR_EQUALITY:
+    case NL_CHECKED_ADDR_INEQUALITY:
+        return copy_call_address(plan, frame, id, depth);
     case NL_CHECKED_USIZE_EQUALITY:
     case NL_CHECKED_USIZE_LESS_THAN:
     case NL_CHECKED_USIZE_COMPARISON:
@@ -3929,6 +3969,20 @@ static bool copy_call_emit_integer_literal(FILE *stream,
     }
     return fprintf(stream, "((%s)UINTMAX_C(%ju))", integer->c_type,
                    (uintmax_t)bits) >= 0;
+}
+
+/* Each body numbers its own nodes, so a loop inside a loop can have the number
+ * of the outer one, and its variables are in scope at a Break of the outer. */
+static bool copy_call_emit_loop_name(FILE *stream, const char *name,
+                                     const NLCheckedFragment *owner,
+                                     NLCheckedNodeId site)
+{
+    size_t outer = 0;
+    for (const NLCheckedFragment *f = copy_call_iteration(owner); f;
+         f = copy_call_iteration(f->scalar_loop_owner))
+        ++outer;
+    return fprintf(stream, "nl_loop_%s_%zu", name, site) >= 0 &&
+           (!outer || fprintf(stream, "_in%zu", outer) >= 0);
 }
 
 static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
@@ -3959,7 +4013,7 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     if (node->kind == NL_CHECKED_MATCH)
         return fprintf(stream, "nl_match_value_%zu_%zu", depth, id) >= 0;
     if (node->kind == NL_CHECKED_LOOP)
-        return fprintf(stream, "nl_loop_value_%zu", id) >= 0;
+        return copy_call_emit_loop_name(stream, "value", f, id);
     if (node->kind == NL_CHECKED_SUM_CONSTRUCTOR ||
         node->kind == NL_CHECKED_TRY_HEAP_ARRAY)
         return fprintf(stream, "nl_result_%zu", id) >= 0;
@@ -4008,11 +4062,15 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "nl_replace_old_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_LINK_READ)
         return fprintf(stream, "nl_read_%zu", id) >= 0;
+    /* A pointer is carried as its address value. */
+    if (node->kind == NL_CHECKED_ADDR_FROM_PTR)
+        return copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_PTR_FROM_REF)
         return fputs("(uintptr_t)", stream) >= 0 &&
                copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_INTEGER_BINARY ||
         node->kind == NL_CHECKED_INTEGER_NEGATION ||
+        copy_call_address_comparison(node->kind) ||
         nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
     return v1_emit_scalar(stream, node);
@@ -4063,6 +4121,8 @@ static bool copy_call_emit_type(FILE *stream, const NLSemanticContext *c,
     switch (scalar.kind) {
     case NL_TYPE_BOOL:
         return fputs("_Bool", stream) >= 0;
+    case NL_TYPE_ADDR:
+        return fputs("uintptr_t", stream) >= 0;
     case NL_TYPE_U8:
     case NL_TYPE_BYTE:
     case NL_TYPE_UNIT:
@@ -4187,10 +4247,10 @@ static bool copy_call_emit_block(FILE *, const NLCheckedFragment *,
                                  const NLCheckedNodeView *, size_t,
                                  const CopyCallPlan *);
 
-static bool copy_call_emit_carry(FILE *stream, NLCheckedNodeId site,
-                                 size_t slot)
+static bool copy_call_emit_carry(FILE *stream, const NLCheckedFragment *owner,
+                                 NLCheckedNodeId site, size_t slot)
 {
-    return fprintf(stream, "nl_loop_carry_%zu", site) >= 0 &&
+    return copy_call_emit_loop_name(stream, "carry", owner, site) &&
            (!slot || fprintf(stream, "_%zu", slot) >= 0);
 }
 
@@ -4206,7 +4266,9 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
     if (loop->result_count && loop->type != plan->unit &&
         (!v0_indent(stream, depth) ||
          !copy_call_emit_type(stream, f->context, loop->type) ||
-         fprintf(stream, " nl_loop_value_%zu;\n", id) < 0))
+         fputc(' ', stream) == EOF ||
+         !copy_call_emit_loop_name(stream, "value", f, id) ||
+         fputs(";\n", stream) < 0))
         return false;
     NLCheckedNodeId arg = loop->first_argument;
     for (size_t i = 0; i < loop->argument_count; ++i) {
@@ -4214,7 +4276,8 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
         if (!copy_call_emit_expression(stream, f, arg, depth, plan) ||
             !v0_indent(stream, depth) ||
             !copy_call_emit_type(stream, f->context, input->type) ||
-            fputc(' ', stream) == EOF || !copy_call_emit_carry(stream, id, i) ||
+            fputc(' ', stream) == EOF ||
+            !copy_call_emit_carry(stream, f, id, i) ||
             fputs(" = ", stream) < 0 ||
             !copy_call_emit_value(stream, f, arg, depth) ||
             fputs(";\n", stream) < 0)
@@ -4231,8 +4294,8 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
             !copy_call_emit_declaration(stream, iteration->context, type,
                                         copy_call_written(iteration, symbol)) ||
             fprintf(stream, " nl_local_%zu = ", symbol) < 0 ||
-            !copy_call_emit_carry(stream, id, i) || fputs(";\n", stream) < 0 ||
-            !v0_indent(stream, depth + 1) ||
+            !copy_call_emit_carry(stream, f, id, i) ||
+            fputs(";\n", stream) < 0 || !v0_indent(stream, depth + 1) ||
             fprintf(stream, "(void)nl_local_%zu;\n", symbol) < 0)
             return false;
     }
@@ -4246,6 +4309,7 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
 {
     const NLCheckedFragment *iteration = copy_call_iteration(f);
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
+    const NLCheckedFragment *owner = iteration->scalar_loop_owner;
     const size_t loop = iteration->scalar_loop_site;
     NLCheckedNodeId arg = node->initializer;
     if (node->kind == NL_CHECKED_BREAK) {
@@ -4253,7 +4317,8 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
         return copy_call_emit_expression(stream, f, arg, depth, plan) &&
                (value->type == plan->unit ||
                 (v0_indent(stream, depth) &&
-                 fprintf(stream, "nl_loop_value_%zu = ", loop) >= 0 &&
+                 copy_call_emit_loop_name(stream, "value", owner, loop) &&
+                 fputs(" = ", stream) >= 0 &&
                  copy_call_emit_value(stream, f, arg, depth) &&
                  fputs(";\n", stream) >= 0)) &&
                v0_indent(stream, depth) && fputs("break;\n", stream) >= 0;
@@ -4273,7 +4338,7 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
     }
     for (size_t i = 0; i < node->argument_count; ++i)
         if (!v0_indent(stream, depth) ||
-            !copy_call_emit_carry(stream, loop, i) ||
+            !copy_call_emit_carry(stream, owner, loop, i) ||
             fprintf(stream, " = nl_loop_next_%zu_%zu;\n", id, i) < 0)
             return false;
     return v0_indent(stream, depth) && fputs("continue;\n", stream) >= 0;
@@ -4684,6 +4749,12 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const char *op;
     switch (node->kind) {
+    case NL_CHECKED_ADDR_EQUALITY:
+        op = "==";
+        break;
+    case NL_CHECKED_ADDR_INEQUALITY:
+        op = "!=";
+        break;
     case NL_CHECKED_USIZE_ADDITION:
         op = "+";
         break;
@@ -5234,7 +5305,7 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                (node->type != plan->unit ||
                 (v0_indent(stream, depth) &&
                  fprintf(stream, "(void)nl_read_%zu;\n", id) >= 0));
-    if (kind == NL_CHECKED_PTR_FROM_REF)
+    if (kind == NL_CHECKED_PTR_FROM_REF || kind == NL_CHECKED_ADDR_FROM_PTR)
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
                                          plan);
     if (kind == NL_CHECKED_REPLACE || kind == NL_CHECKED_STORE)
@@ -5260,7 +5331,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                fputs(")(UINTMAX_C(0) - (uintmax_t)", stream) >= 0 &&
                copy_call_emit_value(stream, f, node->first_argument, depth) &&
                fputs(");\n", stream) >= 0;
-    if (nl_if_field_scalar_operation(kind))
+    if (nl_if_field_scalar_operation(kind) ||
+        copy_call_address_comparison(kind))
         return copy_call_emit_binary(stream, f, id, depth, plan);
     return true;
 }
@@ -5635,6 +5707,7 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     plan->byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
     plan->usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
     plan->boolean = nl_semantic_core_type(c, NL_TYPE_BOOL);
+    plan->address = nl_semantic_core_type(c, NL_TYPE_ADDR);
     NLSemanticTypeView u16;
     if (plan->u16 &&
         (!nl_semantic_type_view(c, plan->u16, &u16) || !u16.layout_known ||

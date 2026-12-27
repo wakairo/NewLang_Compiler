@@ -770,7 +770,7 @@ static bool span_parameter_element(const NLSemanticContext *c, NLTypeId type,
 {
     const NLTypeEntry *const t = &c->types[type - 1];
     if (nl_integer_kind(t->view.kind) || t->view.kind == NL_TYPE_BOOL ||
-        t->view.kind == NL_TYPE_BYTE)
+        t->view.kind == NL_TYPE_BYTE || t->view.kind == NL_TYPE_ADDR)
         return true;
     if (depth >= NL_SEMANTIC_MAX_DEPTH)
         return false;
@@ -1291,6 +1291,7 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                 type.is_copy &&
                         (type.kind == NL_TYPE_BOOL ||
                          type.kind == NL_TYPE_BYTE ||
+                         type.kind == NL_TYPE_ADDR ||
                          type.kind == NL_TYPE_ARRAY ||
                          type.kind == NL_TYPE_SPAN || array_point_copy ||
                          joined_link_copy || nl_integer_kind(type.kind) ||
@@ -3328,14 +3329,49 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
 static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
-    return entry && !loop->parent && !entry->loan_in_loop &&
-           !entry->recursive_grant &&
+    return entry && !entry->loan_in_loop && !entry->recursive_grant &&
            nl_control_ordinary_loop_header(loop->header);
 }
 
 static bool ordinary_loop_entry(const LoopControl *loop)
 {
     return loop && loop->count && ordinary_loop_control(loop);
+}
+
+/* addr(p) observes the address that p holds (section 10). It reads nothing
+ * through p. The result is a plain value that nobody knows: it keeps no
+ * provenance, no authority and no relation to p. */
+static NLCheckedNodeId ordinary_address(Check *check, const NLSyntaxView *call)
+{
+    if (call->data.call.argument_count != 1) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, call->data.call.callee, "P3-ARITY",
+             "addr requires one operand");
+        return 0;
+    }
+    const NLSourceSpan span =
+        nl_syntax_node_view(call->data.call.arguments)->span;
+    const NLCheckedNodeId arg = expression(check, call->data.call.arguments);
+    if (!arg || check->terminated)
+        return arg;
+    const NLValueId input = one_result(check, arg);
+    if (!input)
+        return 0;
+    const NLSemanticContext *c = check->context;
+    if (c->types[c->values[input - 1].type - 1].view.kind != NL_TYPE_PTR) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "ADDR-PTR-TYPE",
+             "addr requires a pointer operand");
+        return 0;
+    }
+    /* A pointer that nobody knows still holds an address. One that is known to
+     * have ended is refused as elsewhere. */
+    const NLSemanticValueView pointer = c->values[input - 1];
+    if ((pointer.reference_count ||
+         pointer.reference.provenance != NL_PROVENANCE_UNKNOWN) &&
+        !reference_live(check, input, span))
+        return 0;
+    return local_scalar_result(
+        check, call->span, arg, 0, NL_CHECKED_ADDR_FROM_PTR,
+        (NLScalarValue){nl_semantic_core_type(c, NL_TYPE_ADDR), false, 0});
 }
 
 static NLCheckedNodeId ordinary_integer_conversion(Check *check,
@@ -3518,35 +3554,23 @@ static NLCheckedNodeId local_address(Check *check, const NLSyntaxView *syntax,
                                  (NLScalarValue){result, ptr.scalar_known,
                                                  ptr.scalar_value});
     }
-    if (!to_address) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, operand->span,
-             "UINTPTR-CONVERSION-TYPE",
-             "uintptr requires nominal addr or a representable usize");
-        return 0;
-    }
-    if (type.kind != NL_TYPE_PTR) {
-        fail(check, NL_CHECK_SEMANTIC_ERROR, operand->span, "ADDR-PTR-TYPE",
-             "addr requires a pointer operand");
-        return 0;
-    }
-    if (!concrete_ref(check, input, operand->span) ||
-        !reference_live(check, input, operand->span))
-        return 0;
-    const NLSemanticPlaceView root = c->places[ptr.reference.place - 1];
-    if (type.target != nl_semantic_core_type(c, NL_TYPE_U8) ||
-        !root.implicit_local || !root.independent_root ||
-        root.placement.region != 0 || root.governing_domain != 0 ||
-        ptr.reference.scope != 0 || ptr.dependencies != NL_DEPENDENCY_FREE ||
-        ptr.value_dependency_count != 0) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operand->span,
-             "ADDR-LOCAL-PROFILE", "addr requires a live lexical u8 root");
-        return 0;
-    }
-    /* The runtime coordinate is unknown. Do not carry the pointer's
-     * provenance, authority or relationships into the scalar package. */
-    return local_scalar_result(check, syntax->span, arg, 0,
-                               NL_CHECKED_ADDR_FROM_PTR,
-                               (NLScalarValue){address, false, 0});
+    fail(check, NL_CHECK_SEMANTIC_ERROR, operand->span,
+         "UINTPTR-CONVERSION-TYPE",
+         "uintptr requires nominal addr or a representable usize");
+    return 0;
+}
+
+/* The data profile of main keeps its conversion from uintptr. */
+static bool local_coordinate_operand(Check *check, const NLSyntaxView *call)
+{
+    const NLSyntaxView *const operand =
+        nl_syntax_node_view(call->data.call.arguments);
+    if (call->data.call.argument_count != 1 || !operand ||
+        operand->kind != NL_SYNTAX_EXPR_NAME || !local_address_context(check))
+        return false;
+    const NLSymbolId symbol = lexical_binding(check, operand->data.name);
+    return symbol && check->context->bindings[symbol - 1].view.type ==
+                         nl_semantic_core_type(check->context, NL_TYPE_UINTPTR);
 }
 
 static bool unshadowed_call_name(Check *check, NLSourceSpan name)
@@ -4125,8 +4149,12 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
             return local_conversion_result(check, syntax->span, arg,
                                            NL_TYPE_BYTE, true);
         }
-        if ((to_address || to_coordinate) && local_address_context(check))
-            return local_address(check, syntax, to_address);
+        if (to_address)
+            return local_coordinate_operand(check, syntax)
+                       ? local_address(check, syntax, true)
+                       : ordinary_address(check, syntax);
+        if (to_coordinate && local_address_context(check))
+            return local_address(check, syntax, false);
         if (nl_integer_representation(integer))
             return ordinary_integer_conversion(check, syntax, integer);
         fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
@@ -5588,9 +5616,10 @@ static NLCheckedNodeId scalar_comparison(Check *check,
                      : "comparison requires two exact core usize operands");
         return 0;
     }
-    if ((address || point) && !local_address_context(check)) {
+    if (point && !local_address_context(check)) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
-             "ADDR-LOCAL-PROFILE", "address comparison requires lexical main");
+             "ADDR-LOCAL-PROFILE",
+             "coordinate comparison requires lexical main");
         return 0;
     }
     const NLSemanticValueView a = c->values[lhs.results[0].value - 1];
@@ -13038,6 +13067,27 @@ static bool close_returned_frame(Check *check, NLSourceSpan span)
     return end_bindings(check, check->function_binding_floor, span);
 }
 
+/* A domain that every Return has ended, or left before it began, has ended for
+ * the caller. Only this frame, which no path reaches, still has it live. */
+static void end_returned_domains(Check *check)
+{
+    NLSemanticContext *const c = check->context;
+    const NLControlExits *const exits = check->artifact->exits;
+    for (size_t j = 0; j < c->domain_count; ++j) {
+        bool ended = nl_control_exits_count(exits) != 0;
+        for (size_t k = 0; ended && k < nl_control_exits_count(exits); ++k) {
+            const NLSemanticContext *const b = nl_control_state_context(
+                (NLControlState *)nl_control_exit_view(exits, k)->state);
+            ended = b && (j >= b->domain_count || !b->domains[j].live);
+        }
+        for (size_t i = 0; ended && i < c->place_count; ++i)
+            ended =
+                !c->places[i].live || c->places[i].governing_domain != j + 1;
+        if (ended)
+            c->domains[j].live = false;
+    }
+}
+
 static bool zero_normal_returns(Check *check, NLTypeId declared,
                                 NLCheckedNodeId body, NLSourceSpan span)
 {
@@ -13047,6 +13097,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     if (!product && !flat_copy(c, declared) &&
         !nl_ordinary_copy_sum_type(c, declared) && !pointer)
         goto precision;
+    end_returned_domains(check);
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
          ++k) {
         const NLControlExitView *e =
@@ -13082,13 +13133,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
         for (size_t j = 0; j < check->function_scope_floor; ++j)
             if (!same_scope(c->scopes[j], b->scopes[j]))
                 goto precision;
-        if (c->domain_count > b->domain_count)
-            goto precision;
-        for (size_t j = 0; j < c->domain_count; ++j)
-            if (c->domains[j].live != b->domains[j].live)
-                goto precision;
-        for (size_t j = c->domain_count; j < b->domain_count; ++j)
-            if (b->domains[j].live)
+        for (size_t j = 0; j < c->domain_count || j < b->domain_count; ++j)
+            if ((j < c->domain_count && c->domains[j].live) !=
+                (j < b->domain_count && b->domains[j].live))
                 goto precision;
         for (size_t j = 0; j < c->region_count || j < b->region_count; ++j)
             if ((j < c->region_count && c->regions[j].view.live) !=

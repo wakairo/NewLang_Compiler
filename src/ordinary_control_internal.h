@@ -15,7 +15,7 @@
 typedef struct {
     bool selection, predicate_call, scalar_operation, value_expression,
         product_value, result_value, scoped_loan, root_loan, retained_loan,
-        assertion, dedicated, retained_scalar_loop;
+        assertion, dedicated, retained_scalar_loop, address;
     /* A guarded usize formal has its own consumers. When it is the only such
      * operation, the ordinary emitter takes the shapes that they decline. */
     bool guarded_formal;
@@ -30,13 +30,15 @@ static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
            nl_integer_representation(nl_integer_kind(view.kind));
 }
 
-/* What a ref from C can point to. A local bool or byte cannot be lent yet. */
+/* What a scalar ref parameter can point to. A local bool, byte or addr cannot
+ * be lent yet. */
 static inline bool nl_ordinary_scalar_loan_type(const NLSemanticContext *c,
                                                 NLTypeId type)
 {
     return nl_ordinary_integer_loan_type(c, type) ||
            type == nl_semantic_core_type(c, NL_TYPE_BOOL) ||
-           type == nl_semantic_core_type(c, NL_TYPE_BYTE);
+           type == nl_semantic_core_type(c, NL_TYPE_BYTE) ||
+           type == nl_semantic_core_type(c, NL_TYPE_ADDR);
 }
 
 static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
@@ -48,8 +50,12 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
            nl_ordinary_copy_product_type(c, loop->type) ||
            nl_ordinary_copy_sum_type(c, loop->type) ||
            nl_heap_array_type(c, loop->type) ||
+           nl_owner_product_type(c, loop->type) ||
+           loop->type == nl_semantic_domain_type(c) ||
            (nl_semantic_type_view(c, loop->type, &type) &&
-            nl_integer_kind(type.kind));
+            (nl_integer_kind(type.kind) || type.kind == NL_TYPE_BYTE ||
+             type.kind == NL_TYPE_ADDR || type.kind == NL_TYPE_ALLOCATION ||
+             type.kind == NL_TYPE_STORAGE || type.kind == NL_TYPE_SLOT));
 }
 
 /* Inspect the whole owned input before selecting a specialized emitter. The
@@ -126,6 +132,7 @@ static inline NLCheckStatus nl_control_profile_tree(
         profile->retained_scalar_loop |=
             scalar_loop && nl_linear_break_scalar_cycle(f, i + 1);
         profile->assertion |= node->kind == NL_CHECKED_ASSERT;
+        profile->address |= node->kind == NL_CHECKED_ADDR_FROM_PTR;
         profile->scalar_operation |= nl_if_field_scalar_operation(node->kind);
         profile->value_expression |=
             scalar_loop || integer_conversion ||
@@ -177,7 +184,6 @@ static inline NLCheckStatus nl_control_profile_tree(
             (node->kind == NL_CHECKED_LOOP && !scalar_loop) ||
             (node->kind == NL_CHECKED_MATCH && !result_match) ||
             node->kind == NL_CHECKED_ARRAY4_CONSTRUCTOR ||
-            node->kind == NL_CHECKED_ADDR_FROM_PTR ||
             node->kind == NL_CHECKED_ADDRESS_DATA_CONVERSION ||
             (node->kind == NL_CHECKED_NUMERIC_CONVERSION &&
              !integer_conversion);
