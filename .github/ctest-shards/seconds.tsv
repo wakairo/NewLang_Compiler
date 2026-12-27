@@ -448,6 +448,10 @@ p2443_supported_gcc.integration	62.87	17.39	12.97
 p2447_unknown_index.integration	138.3	27.13	46.77
 p2447_unknown_index_named_output.unit	2.14	0.9	1.78
 p2447_unknown_index_rollback.unit	2.94	2.66	2.77
+p2557_packed_0.integration	17.34	30.84	27.45
+p2557_packed_1.integration	17.34	30.84	27.45
+p2557_packed_2.integration	17.34	30.84	27.45
+p2557_packed_3.integration	17.34	30.84	27.45
 p490_postjoin_frontier.integration	1.44	0.69	0.8
 p497_usize_native.integration	1.13	0.68	0.91
 p504_equality_native.integration	8.9	3.69	4.94

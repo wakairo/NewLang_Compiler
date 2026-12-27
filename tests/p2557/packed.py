@@ -1,9 +1,10 @@
 """A value that is built from an operation becomes C wherever it is built (#2557, G7).
 
-usage: packed.py NEWLANGC CC SANITIZER
+usage: packed.py NEWLANGC CC SANITIZER PART
 
 Each program puts one operation into a package, at every place of a function that can give a value, and reads
-the number back. Its twin expects another number at one place, so the C program has to end at an assertion."""
+the number back. Its twin expects another number at one place, so the C program has to end at an assertion.
+The four parts, 0 to 3, share the programs. Part 0 also has the conversions that are refused."""
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from itertools import product
 from pathlib import Path
 
 newlangc, cc, sanitizer = sys.argv[1:4]
+PARTS = 4
 
 # The value of x is 7. Each operation gives 7 as a T.
 INNER = {
@@ -113,12 +115,14 @@ def refused(package, place):
 
 
 if __name__ == "__main__":
-    cases = list(product(INNER, PACKAGE, ("usize", "u32")))
+    part = int(sys.argv[4])
+    assert 0 <= part < PARTS
+    cases = list(enumerate(product(INNER, PACKAGE, ("usize", "u32"))))[part::PARTS]
     with ThreadPoolExecutor(2) as pool:
-        failed = [(case, why) for case, why in pool.map(check, enumerate(cases)) if why]
+        failed = [(case, why) for case, why in pool.map(check, cases) if why]
     for case, why in failed:
         print("FAIL", *case, "|", why, sep=" ; ")
-    for case in product(PACKAGE, PLACE):
+    for case in product(PACKAGE, PLACE) if part == 0 else ():
         if refused(*case) is not True:
             failed.append(case)
             print("FAIL", *case, "|", refused(*case), sep=" ; ")
