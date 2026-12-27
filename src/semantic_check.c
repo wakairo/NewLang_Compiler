@@ -21600,6 +21600,7 @@ static void clear_definition_state(NLSemanticContext *c)
     *c = (NLSemanticContext){.types = types,
                              .type_count = type_count,
                              .lists = c->lists,
+                             .frozen = c->frozen,
                              .functions = functions,
                              .function_count = function_count,
                              .nominal_family = c->nominal_family,

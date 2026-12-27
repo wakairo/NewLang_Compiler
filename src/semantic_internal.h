@@ -3,6 +3,7 @@
 
 #include "captured_trace_internal.h"
 #include "control.h"
+#include "frozen_copy_internal.h"
 #include "newlang/captured_closure.h"
 #include "newlang/checked.h"
 #include "newlang/node_join.h"
@@ -169,6 +170,7 @@ typedef struct {
 } NLFunctionEntry;
 struct NLSemanticContext {
     NLValueLists *lists;
+    NLFrozenParts *frozen; /* for the copies made of this world */
     NLSemanticOccurrenceView *occurrences;
     size_t occurrence_count;
     NLTypeEntry *types;

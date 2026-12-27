@@ -29,7 +29,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
                                        sizeof(NLRawRegionEntry) == 64 &&
-                                       sizeof(NLSemanticContext) == 208),
+                                       sizeof(NLSemanticContext) == 216),
                "compare the new member of a semantic view");
 
 static bool same_id(size_t entry, size_t a, size_t b)
