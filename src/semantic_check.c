@@ -9719,9 +9719,11 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
                               const NLCheckedNodeId *arguments)
 {
     const NLSemanticContext *const c = caller->context;
-    if (!caller->answers || caller->paths || caller->unreached ||
-        caller->allocated_slice || caller->symbolic_domains ||
-        f->body->foreign || !plain_data(c, f->result, 0))
+    /* 0 walks every body again, to compare with (NEWLANG_REUSE_ANSWERS). */
+    if (!NL_REUSE_ANSWERS || !caller->answers || caller->paths ||
+        caller->unreached || caller->allocated_slice ||
+        caller->symbolic_domains || f->body->foreign ||
+        !plain_data(c, f->result, 0))
         return NULL;
     for (size_t i = 0; i < f->count; ++i) {
         const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
