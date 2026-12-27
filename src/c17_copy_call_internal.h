@@ -1627,6 +1627,23 @@ static bool copy_call_stand_in(const NLSemanticContext *c, NLTypeId formal,
            (!value.reference.writable || nl_sem_ref_fact(given, 0).writable);
 }
 
+/* The span that a formal holds leads to what the caller lends, or, for an empty
+ * array or a None, to a root that the call made up in the world of the body. */
+static bool copy_call_bound_span(const CopyCallFrame *frame,
+                                 const NLSemanticContext *world,
+                                 const NLReferenceFacts *given,
+                                 const NLReferenceFacts *bound)
+{
+    NLSemanticPlaceView root;
+    if (world == frame->fragment->context ||
+        (given && given->place == bound->place))
+        return copy_call_array_loan(frame, bound);
+    return nl_semantic_place_view(world, bound->place, &root) &&
+           root.independent_root && nl_fixed_array_type(world, root.type) &&
+           world->types[root.type - 1].view.unknown_extent &&
+           root.incarnation == bound->incarnation;
+}
+
 static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                                  NLCheckedNodeId id, size_t depth)
 {
@@ -1644,10 +1661,14 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         body && decl->summary && body->body_owner == decl->summary;
     const NLFunctionBody *const owner = summary ? decl->summary : decl->body;
     NLSemanticTypeView pointer;
-    if ((call->answered
-             ? body || !plan->world_sealed || decl->summary
-             : !body || body->context != c || body->h_origin != f->h_origin ||
-                   !owner || body->body_owner != owner ||
+    /* A body with a world of its own: the call has its answer. */
+    const bool apart = call->answered && body;
+    const NLSemanticContext *const w = apart ? body->context : c;
+    if ((call->answered && !body
+             ? !plan->world_sealed || decl->summary
+             : !body || (body->context != c) != apart || (apart && summary) ||
+                   body->h_origin != f->h_origin || !owner ||
+                   body->body_owner != owner ||
                    body->source != owner->source) ||
         !decl->body || !decl->body->syntax ||
         nl_syntax_tree_source(decl->body->syntax) != decl->body->source ||
@@ -1717,55 +1738,61 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
         } else if (!copy_call_expression(plan, frame, arg, depth + 1)) {
             return false;
         }
-        if (call->answered) {
+        if (call->answered && !apart) {
             arg = actual->next_argument;
             continue;
         }
-        if (!first || first + i > c->binding_count)
+        if (!first || first + i > w->binding_count)
             return false;
-        const NLBindingEntry *formal = &c->bindings[first + i - 1];
+        const NLBindingEntry *formal = &w->bindings[first + i - 1];
         if (!formal->hidden || !formal->name ||
             strcmp(formal->name, decl->body->parameter_names[i]) != 0 ||
             formal->view.type != decl->parameters[i])
             return false;
-        if (nl_span_option_type(c, actual->type)) {
+        if (nl_span_option_type(w, actual->type)) {
             NLSemanticValueView given, bound, part;
-            if (!copy_call_package(c, actual->type, actual->results[0].value, 0,
+            if (!copy_call_package(w, actual->type, actual->results[0].value, 0,
                                    &given) ||
-                !copy_call_package(c, formal->view.type, formal->view.value, 0,
+                !copy_call_package(w, formal->view.type, formal->view.value, 0,
                                    &bound) ||
                 given.variant != bound.variant ||
-                !nl_semantic_value_view(c, nl_span_option_payload(bound),
+                !nl_semantic_value_view(w, nl_span_option_payload(bound),
                                         &part) ||
-                !nl_span_package(c, part) ||
-                !copy_call_array_loan(frame, &part.reference))
+                !nl_span_package(w, part))
                 return false;
-            if (given.sum_payload) {
-                if (!nl_semantic_value_view(c, given.sum_payload, &capability))
-                    return false;
+            const NLSemanticValueView *const some =
+                given.sum_payload ? &capability : NULL;
+            if (some &&
+                !nl_semantic_value_view(w, given.sum_payload, &capability))
+                return false;
+            if (!copy_call_bound_span(frame, w, some ? &some->reference : NULL,
+                                      &part.reference))
+                return false;
+            if (some) {
                 if (!copy_call_array_loan(frame, &capability.reference) ||
-                    !copy_call_formal_span(c, capability, part))
+                    !copy_call_formal_span(w, capability, part))
                     return false;
             }
         } else if (span) {
             NLSemanticValueView bound;
-            if (!nl_semantic_value_view(c, actual->results[0].value,
+            if (!nl_semantic_value_view(w, actual->results[0].value,
                                         &capability) ||
                 !copy_call_array_loan(frame, &capability.reference) ||
-                !nl_semantic_value_view(c, formal->view.value, &bound))
+                !nl_semantic_value_view(w, formal->view.value, &bound))
                 return false;
             capability.type = formal->view.type;
-            if (!copy_call_formal_span(c, capability, bound) ||
-                !copy_call_array_loan(frame, &bound.reference))
+            if (!copy_call_formal_span(w, capability, bound) ||
+                !copy_call_bound_span(frame, w, &capability.reference,
+                                      &bound.reference))
                 return false;
         } else if ((aggregate_ref || element) &&
-                   copy_call_stand_in(c, formal->view.type, formal->view.value,
+                   copy_call_stand_in(w, formal->view.type, formal->view.value,
                                       capability)) {
             /* CHECK gives what the body wrote back to every candidate. */
         } else if (adapts) {
             NLSemanticValueView bound;
             capability.type = formal->view.type;
-            if (!nl_semantic_value_view(c, formal->view.value, &bound) ||
+            if (!nl_semantic_value_view(w, formal->view.value, &bound) ||
                 !copy_call_reference_copy(capability, bound))
                 return false;
         } else if (materialized_unit) {
@@ -1773,7 +1800,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
              * materialization. The actual has no value ID to compare. */
             NLSemanticValueView package;
             if (!plan->world_sealed ||
-                !copy_call_package(c, plan->unit, formal->view.value, 0,
+                !copy_call_package(w, plan->unit, formal->view.value, 0,
                                    &package) ||
                 package.scalar_known || package.scalar_value)
                 return false;
@@ -1783,16 +1810,16 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
         } else if (formal->view.value != actual->results[0].value) {
             NLSemanticPlaceView root;
-            if ((!nl_ordinary_copy_product_type(c, actual->type) &&
-                 !nl_fixed_array_type(c, actual->type) &&
-                 !copy_call_sum_local(c, formal->view.place, actual->type,
+            if ((!nl_ordinary_copy_product_type(w, actual->type) &&
+                 !nl_fixed_array_type(w, actual->type) &&
+                 !copy_call_sum_local(w, formal->view.place, actual->type,
                                       &root)) ||
                 !copy_call_written(body, first + i))
                 return false;
         }
         arg = actual->next_argument;
     }
-    if (call->answered) {
+    if (call->answered && !apart) {
         plan->awaited[call->function - 1] = true;
         return !arg;
     }
@@ -1809,7 +1836,15 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     CopyCallFunction fn = {
         .id = call->function, .body = body, .first_formal = first};
     entered.function = &fn;
-    if (!copy_call_body(plan, &entered, call, depth + 1))
+    NLCheckedNodeView left = *call;
+    const NLCheckedNodeView *const last =
+        nl_checked_node_view(body, body->root);
+    if (apart && last && call->result_count) {
+        left.results[0] = last->terminates ? last->returned : last->results[0];
+        if (left.results[0].type != call->results[0].type)
+            return false;
+    }
+    if (!copy_call_body(plan, &entered, &left, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
     if (decl->summary)

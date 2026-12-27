@@ -113,7 +113,8 @@ typedef struct BorrowedArm {
 typedef struct CallAnswers CallAnswers;
 typedef struct {
     bool ordinary_only, shaped;
-    CallAnswers *answers; /* of the calls of one entry, or NULL */
+    CallAnswers *answers;          /* of the calls of one entry, or NULL */
+    const NLFunctionBody *refused; /* has the place of the last refusal */
 } LoopRoutes;
 
 typedef struct {
@@ -9567,12 +9568,24 @@ struct CallAnswers {
     CallAnswer *first[256];
     CallAnswer *of[NL_SEMANTIC_MAX_ENTRIES + 1]; /* each function */
     size_t used; /* how often an answer stood for a body */
+    size_t noted;
     bool out_of_memory;
     size_t spared; /* work that answers stood for */
+    size_t walked; /* bodies of calls, also those that left no answer */
     /* A body learns nothing of the arguments that are passed by value, and a
      * caller nothing of the numbers that a call writes. So the calls of one
      * function that lend alike share one answer, whatever they pass. */
     bool without_numbers;
+    /* The world of a call goes when the call has an answer, and with it the
+     * relations between the numbers that the body found. */
+    bool dropping;
+    /* Stops where one world for all bodies would soon cost more than a world
+     * for each function. */
+    bool small;
+    /* The functions that leave more than an answer says. */
+    bool together[NL_SEMANTIC_MAX_ENTRIES + 1];
+    /* The functions whose own proofs need these relations. */
+    bool whole[NL_SEMANTIC_MAX_ENTRIES + 1];
 };
 
 static bool without_numbers(const Check *check)
@@ -10139,8 +10152,13 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                walk_body(caller, call_id, function, arguments,
                          expected_parameter, false);
     const size_t bucket = answer_bucket(key);
+    const bool whole = answers->whole[caller->body_function];
+    const size_t function_id = key->function;
+    const bool terminated = caller->terminated;
+    const NLCheckedResult returned = caller->returned;
     const CallAnswer *found =
-        caller->definition || answer_has_body(answers, key->function)
+        !whole &&
+                (caller->definition || answer_has_body(answers, key->function))
             ? answers->first[bucket]
             : NULL;
     while (found && !answer_covers(found, key))
@@ -10168,8 +10186,35 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     for (size_t i = 0; i < places; ++i)
         before[i] = (PlaceBefore){c->places[i].current_value,
                                   c->places[i].current_fact, c->places[i].live};
-    bool ok = walk_body(caller, call_id, function, arguments,
-                        expected_parameter, answers->without_numbers);
+    /* The body is checked in a world of its own, and the caller gets what the
+     * answer says. The world goes with the evidence of the body, which only
+     * the entries need, to write C. */
+    NLSemanticContext *own = NULL;
+    const NLCheckedNodeView call_before = *view(caller, call_id);
+    const NLHCustodyMark mark = nl_h_custody_mark(caller->artifact);
+    const bool apart =
+        answers->dropping && !whole && !answers->together[key->function] &&
+        (caller->definition || caller->artifact != caller->origin_root);
+    if (apart && !host(caller, nl_sem_clone(c, &own), span)) {
+        free(before);
+        answer_free(key);
+        return false;
+    }
+    NLSemanticContext *const world = caller->context;
+    NLHLentWorld lent = {0};
+    bool ok;
+    if (apart) {
+        Check inner = *caller;
+        inner.context = own;
+        lent = nl_h_custody_lend_world(caller->artifact,
+                                       &(NLHLentWorld){own, own, own});
+        ok = walk_body(&inner, call_id, function, arguments, expected_parameter,
+                       answers->without_numbers);
+        *caller = inner;
+    } else {
+        ok = walk_body(caller, call_id, function, arguments, expected_parameter,
+                       answers->without_numbers);
+    }
     key->work =
         *caller->body_budget + *caller->branch_budget + answers->spared - work;
     const NLCheckedFragment *const artifact = caller->artifact;
@@ -10177,11 +10222,45 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         ok && artifact->body_count &&
         artifact->body_calls[artifact->body_count - 1] == call_id &&
         !artifact->bodies[artifact->body_count - 1]->asked_caller &&
+        !(apart && view(caller, call_id)->terminates) &&
         answer_note(caller, key, call_id, arguments, before, places, domains,
                     regions);
     free(before);
+    if (apart) {
+        const NLSemanticContext *const used = caller->context;
+        caller->context = world;
+        (void)nl_h_custody_lend_world(caller->artifact, &lent);
+        /* One body tells how to write the C of its function. */
+        const bool evidence = noted && !caller->definition &&
+                              !answer_has_body(answers, key->function);
+        if (ok && !evidence)
+            nl_h_custody_drop_body(caller->artifact, &mark);
+        if (ok && evidence) {
+            NLCheckedFragment *const body =
+                artifact->bodies[artifact->body_count - 1];
+            key->evidence = body;
+            body->answer = &key->evidence;
+            body->destroy_context = nl_semantic_destroy;
+            own = NULL;
+        }
+        if (ok)
+            ok = host(caller, nl_sem_extend_types(world, used), span);
+        nl_semantic_destroy(own);
+    }
+    if (ok && apart && !noted) {
+        /* What this function leaves cannot be said by an answer. */
+        answer_free(key);
+        answers->together[function_id] = true;
+        *view(caller, call_id) = call_before;
+        caller->terminated = terminated;
+        caller->returned = returned;
+        return (!answers->out_of_memory ||
+                host(caller, NL_CHECK_OUT_OF_MEMORY, span)) &&
+               run_body(caller, call_id, function, arguments,
+                        expected_parameter);
+    }
     if (noted) {
-        if (!caller->definition) {
+        if (!caller->definition && !apart) {
             NLCheckedFragment *const body =
                 artifact->bodies[artifact->body_count - 1];
             key->evidence = body;
@@ -10191,10 +10270,16 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         answers->of[key->function] = key;
         key->next = answers->first[bucket];
         answers->first[bucket] = key;
+        ++answers->noted;
         /* Nothing follows the call that an entry is, and its world is sealed.
          */
-        if (answers->without_numbers &&
-            (caller->definition || caller->artifact != caller->origin_root))
+        if (apart) {
+            *view(caller, call_id) = call_before;
+            view(caller, call_id)->answered = true;
+            ok = answer_apply(caller, key, call_id, function, arguments);
+        } else if (answers->without_numbers &&
+                   (caller->definition ||
+                    caller->artifact != caller->origin_root))
             ok = answer_write(caller, key, call_id, arguments);
     } else {
         answer_free(key);
@@ -10213,13 +10298,25 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         caller->branch_budget = &caller->branch_steps;
     if (caller->body_budget == NULL)
         caller->body_budget = &caller->body_steps;
-    if (*caller->body_budget >= NL_SEMANTIC_MAX_ENTRIES) {
+    /* Calls that pass that many different numbers are soon checked without
+     * them, see CallAnswers. */
+    const size_t most = caller->answers && caller->answers->dropping &&
+                                !caller->answers->without_numbers
+                            ? NL_SEMANTIC_MAX_ENTRIES / 4
+                            : NL_SEMANTIC_MAX_ENTRIES;
+    if (*caller->body_budget >= most) {
         fail(caller, NL_CHECK_RESOURCE_LIMIT, view(caller, call_id)->span,
              "P11-BODY-WORK-LIMIT", "bounded body-call work budget exceeded");
         return false;
     }
     ++*caller->body_budget;
+    if (caller->answers)
+        ++caller->answers->walked;
     NLSemanticContext *c = caller->context;
+    if (caller->answers && caller->answers->small &&
+        c->value_count > NL_SEMANTIC_MAX_ENTRIES / 4)
+        return host(caller, NL_CHECK_RESOURCE_LIMIT,
+                    view(caller, call_id)->span);
     const NLFunctionBody *const source = function->body;
     NLValueId spans[NL_SEMANTIC_MAX_PARAMETERS] = {0};
     bool fresh[NL_SEMANTIC_MAX_PARAMETERS] = {false};
@@ -20907,6 +21004,9 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
     *out = check.artifact;
     return NL_CHECK_OK;
 failure:
+    routes->refused = check.diagnostic_path.count
+                          ? check.diagnostic_path.steps[0].body
+                          : NULL;
     nl_semantic_destroy(check.context);
     nl_checked_destroy(check.artifact);
     /* A nested transactional failure can preserve the exact OOM status
@@ -21041,6 +21141,97 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
     return walk.status;
 }
 
+/* Checks an entry with a world for each function. A function whose own proofs
+ * need what the bodies it calls found is named by its refusal, and keeps
+ * theirs in the next round. */
+static NLCheckStatus check_entry_apart(NLSemanticContext *context,
+                                       const NLSyntaxTree *tree,
+                                       NLCheckedFragment **out,
+                                       NLCheckDiagnostic *diagnostic,
+                                       bool without_numbers)
+{
+    bool whole[NL_SEMANTIC_MAX_ENTRIES + 1] = {false};
+    for (;;) {
+        CallAnswers answers = {.dropping = true,
+                               .without_numbers = without_numbers};
+        memcpy(answers.whole, whole, sizeof(whole));
+        LoopRoutes routes = {.answers = &answers};
+        *diagnostic = (NLCheckDiagnostic){0};
+        const NLCheckStatus status = check_fragment_by(
+            &routes, NULL, context, tree, out, diagnostic, CHECK_EXPRESSION);
+        answers_free(&answers);
+        size_t faulty = 0;
+        for (size_t i = 0; routes.refused && i < context->function_count; ++i)
+            if (context->functions[i].body == routes.refused)
+                faulty = i + 1;
+        if (status == NL_CHECK_OK || status == NL_CHECK_OUT_OF_MEMORY ||
+            status == NL_CHECK_RESOURCE_LIMIT || !faulty || whole[faulty])
+            return status;
+        whole[faulty] = true;
+    }
+}
+
+/* Checks an entry in one world, with answers for the calls that repeat. */
+static NLCheckStatus
+check_entry_kept(LoopRoutes *routes, NLSemanticContext *context,
+                 const NLSyntaxTree *tree, NLCheckedFragment **out,
+                 NLCheckDiagnostic *diagnostic, bool small, bool *used)
+{
+    CallAnswers answers = {.small = small};
+    *routes = (LoopRoutes){.answers = &answers};
+    *diagnostic = (NLCheckDiagnostic){0};
+    const NLCheckStatus status = check_fragment_by(
+        routes, NULL, context, tree, out, diagnostic, CHECK_EXPRESSION);
+    routes->answers = NULL;
+    *used = answers.used != 0;
+    answers_free(&answers);
+    return status;
+}
+
+/* An entry that is too large for one world gets one for each function. */
+static NLCheckStatus
+check_large_entry(LoopRoutes *routes, NLSemanticContext *context,
+                  const NLSyntaxTree *tree, NLCheckedFragment **out,
+                  NLCheckDiagnostic *diagnostic, bool *used)
+{
+    NLCheckStatus status =
+        check_entry_apart(context, tree, out, diagnostic, false);
+    if (status == NL_CHECK_RESOURCE_LIMIT)
+        status = check_entry_apart(context, tree, out, diagnostic, true);
+    if (status == NL_CHECK_OK || status == NL_CHECK_OUT_OF_MEMORY)
+        return status;
+    const NLCheckDiagnostic reason = *diagnostic;
+    const NLCheckStatus kept =
+        check_entry_kept(routes, context, tree, out, diagnostic, false, used);
+    if (kept != NL_CHECK_RESOURCE_LIMIT)
+        return kept;
+    /* That there are too many calls to check each says less. */
+    *used = false;
+    if (status != NL_CHECK_RESOURCE_LIMIT)
+        *diagnostic = reason;
+    return status;
+}
+
+/* A main that returns a number is written by a route of its own, which reads
+ * every body in the world of the entry. */
+static bool ends_with_unit(const NLSemanticContext *c, const NLSyntaxTree *tree)
+{
+    const NLSyntaxView *const call =
+        nl_syntax_node_view(nl_syntax_tree_root(tree));
+    if (!call || c->external_arguments || call->kind != NL_SYNTAX_EXPR_CALL)
+        return true;
+    NLSourceView name;
+    if (!nl_source_view(nl_syntax_tree_source(tree), call->data.call.callee,
+                        &name))
+        return true;
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (strlen(c->functions[i].name) == name.length &&
+            !memcmp(c->functions[i].name, name.bytes, name.length))
+            return c->types[c->functions[i].result - 1].view.kind ==
+                   NL_TYPE_UNIT;
+    return true;
+}
+
 static NLCheckStatus check_fragment(NLSemanticContext *context,
                                     const NLSyntaxTree *tree,
                                     NLCheckedFragment **out,
@@ -21049,26 +21240,24 @@ static NLCheckStatus check_fragment(NLSemanticContext *context,
     NLCheckDiagnostic unread = {0};
     if (!diagnostic)
         diagnostic = &unread;
-    CallAnswers answers = {0};
-    LoopRoutes routes = {.answers =
-                             entry == CHECK_EXPRESSION ? &answers : NULL};
-    NLCheckStatus status =
-        check_fragment_by(&routes, NULL, context, tree, out, diagnostic, entry);
-    answers_free(&answers);
-    if (entry == CHECK_EXPRESSION && status == NL_CHECK_RESOURCE_LIMIT) {
-        answers = (CallAnswers){.without_numbers = true};
-        routes = (LoopRoutes){.answers = &answers};
-        *diagnostic = (NLCheckDiagnostic){0};
+    LoopRoutes routes = {0};
+    NLCheckStatus status;
+    bool used = false;
+    if (entry == CHECK_EXPRESSION && context && tree && out && !*out) {
+        const bool divisible = ends_with_unit(context, tree);
+        status = check_entry_kept(&routes, context, tree, out, diagnostic,
+                                  divisible, &used);
+        if (status == NL_CHECK_RESOURCE_LIMIT)
+            status = check_large_entry(&routes, context, tree, out, diagnostic,
+                                       &used);
+    } else {
         status = check_fragment_by(&routes, NULL, context, tree, out,
                                    diagnostic, entry);
-        answers_free(&answers);
-        return status;
     }
-    routes.answers = NULL;
     /* An answer can say less than the body does, so only a check without them
      * refuses. */
-    if (answers.used && status != NL_CHECK_OK &&
-        status != NL_CHECK_OUT_OF_MEMORY) {
+    if (used && status != NL_CHECK_OK && status != NL_CHECK_OUT_OF_MEMORY &&
+        status != NL_CHECK_RESOURCE_LIMIT) {
         const NLCheckStatus refused = status;
         const NLCheckDiagnostic reason = *diagnostic;
         routes = (LoopRoutes){0};
@@ -21982,6 +22171,34 @@ failure:
     return status;
 }
 
+/* The function whose body has the place of the refusal, or 0. */
+static size_t refused_in(const Check *registration, size_t function_id)
+{
+    const NLSemanticContext *const c = registration->context;
+    const BodyDiagnosticPath *const path = &registration->diagnostic_path;
+    if (!path->count)
+        return function_id;
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (c->functions[i].body == path->steps[0].body)
+            return i + 1;
+    return 0;
+}
+
+static bool check_definition_with(Check *registration, const Check *before,
+                                  CallAnswers answers, size_t function_id,
+                                  bool owner_selector, size_t arm,
+                                  const CyclePart *parts)
+{
+    CallAnswers *const kept = before->answers;
+    *registration = *before;
+    registration->answers = &answers;
+    const bool ok = check_definition_path(registration, function_id,
+                                          owner_selector, arm, parts);
+    answers_free(&answers);
+    registration->answers = kept;
+    return ok;
+}
+
 static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm,
                                    const CyclePart *parts)
@@ -21989,37 +22206,61 @@ static bool check_definition_paths(Check *registration, size_t function_id,
     CallAnswers *const answers = registration->answers;
     if (answers) {
         const Check before = *registration;
-        const size_t used = answers->used;
-        if (check_definition_path(registration, function_id, owner_selector,
-                                  arm, parts))
-            return true;
-        if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
-            /* Too much to check with every number that the calls pass. */
-            CallAnswers fewer = {.without_numbers = true};
+        const size_t used = answers->used, walked = answers->walked;
+        memset(answers->whole, 0, sizeof(answers->whole));
+        for (;;) {
+            if (check_definition_path(registration, function_id, owner_selector,
+                                      arm, parts))
+                return true;
+            const size_t faulty = refused_in(registration, function_id);
+            if ((answers->used == used && answers->walked == walked) ||
+                registration->status == NL_CHECK_RESOURCE_LIMIT ||
+                registration->status == NL_CHECK_OUT_OF_MEMORY || !faulty ||
+                answers->whole[faulty])
+                break;
+            answers->whole[faulty] = true;
             *registration = before;
-            registration->answers = &fewer;
-            const bool ok = check_definition_path(registration, function_id,
-                                                  owner_selector, arm, parts);
-            answers_free(&fewer);
-            registration->answers = answers;
-            return ok;
         }
-        if (answers->used != used &&
-            registration->status != NL_CHECK_OUT_OF_MEMORY) {
-            const Check refused = *registration;
+        /* Nothing below helps a body that calls no other. */
+        if (registration->status == NL_CHECK_OUT_OF_MEMORY ||
+            (answers->used == used && answers->walked == walked))
+            goto refused;
+        Check reason = *registration;
+        const CallAnswers fewer = {.without_numbers = true, .dropping = true};
+        const bool crowded = reason.status == NL_CHECK_RESOURCE_LIMIT;
+        /* Too much to check with every number that the calls pass. */
+        if (crowded) {
+            if (check_definition_with(registration, &before, fewer, function_id,
+                                      owner_selector, arm, parts))
+                return true;
+            reason = *registration;
+        }
+        /* What the body of a call tells may be missing. */
+        if (check_definition_with(registration, &before, (CallAnswers){0},
+                                  function_id, owner_selector, arm, parts))
+            return true;
+        const bool full = registration->status == NL_CHECK_RESOURCE_LIMIT;
+        if (full && !crowded &&
+            check_definition_with(registration, &before, fewer, function_id,
+                                  owner_selector, arm, parts))
+            return true;
+        if (!full) {
             *registration = before;
             registration->answers = NULL;
             const bool ok = check_definition_paths(registration, function_id,
                                                    owner_selector, arm, parts);
-            if (registration->status == NL_CHECK_RESOURCE_LIMIT)
-                inherit_check_diagnostic(registration, &refused);
             registration->answers = answers;
-            return ok;
+            if (registration->status != NL_CHECK_RESOURCE_LIMIT)
+                return ok;
         }
+        /* That there are too many calls to check each says less. */
+        inherit_check_diagnostic(registration, &reason);
+        return false;
     } else if (check_definition_path(registration, function_id, owner_selector,
                                      arm, parts)) {
         return true;
     }
+refused:
     if (!paths_may_differ(registration->status, &registration->diagnostic))
         return false;
     const Check joined = *registration;
@@ -23584,7 +23825,7 @@ register_function_unit(NLSemanticContext *context,
     /* Symbolic obligations are checked before any ordinary definition walks a
      * known call, independent of declaration/name order or favorable callers.
      */
-    CallAnswers answers = {0};
+    CallAnswers answers = {.dropping = true};
     check.answers = &answers;
     check.answer_types = check.context->type_count;
     for (size_t pass = 0; pass < 2; ++pass)
