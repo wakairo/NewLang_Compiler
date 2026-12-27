@@ -7352,7 +7352,13 @@ static void show_more(const NLSource *source, const NLRefusal *refusal,
     fflush(NULL);
     const pid_t child = fork();
     if (child == 0) {
+        /* The caller may have started the compiler with the signal ignored or
+         * blocked. */
+        sigset_t alarms;
+        (void)sigemptyset(&alarms);
+        (void)sigaddset(&alarms, SIGALRM);
         (void)signal(SIGALRM, SIG_DFL);
+        (void)sigprocmask(SIG_UNBLOCK, &alarms, NULL);
         alarm(SECONDS);
         nl_diagnose_more(stderr, source, refusal, findings, check_copy, check);
         fflush(stderr);
