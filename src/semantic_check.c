@@ -9401,7 +9401,8 @@ static bool lent_data(const NLSemanticContext *c, NLTypeId type, size_t depth)
 typedef struct {
     const NLSemanticContext *c;
     CallAnswer *answer;
-    size_t *values, *places, value_order, place_order, types;
+    size_t *values, order; /* numbers of the values met */
+    bool *places;          /* those met */
     bool failed;
 } KeyWriter;
 
@@ -9414,48 +9415,25 @@ static void key_add(KeyWriter *w, uint64_t word)
         w->answer->key[w->answer->key_count - 1] = word;
 }
 
-/* What a place can hold. A world numbers the arrays that it meets in its own
- * order, so their shape stands for them. */
-static void key_type(KeyWriter *w, NLTypeId type)
-{
-    const NLSemanticTypeView *const t = &w->c->types[type - 1].view;
-    key_add(w, type <= w->types ? type : 0);
-    if (type <= w->types)
-        return;
-    if (t->kind != NL_TYPE_ARRAY) {
-        w->failed = true;
-        return;
-    }
-    key_add(w, t->field_count);
-    key_add(w, (uint64_t)t->unknown_extent | (uint64_t)t->owns_heap << 1);
-    key_type(w, t->target);
-}
-
 static void key_value(KeyWriter *, NLValueId);
-/* The order in which the arguments reach the places names them, so the key
- * tells which arguments lend the same place, or a part of it. */
+/* No two places have the same value, and a value lists its parts, so the
+ * numbers of the values tell which arguments lend the same place, or a part of
+ * it. The type of a parameter gives the type of what it lends. */
 static void key_place(KeyWriter *w, NLPlaceId id)
 {
-    if (!id || w->places[id]) {
-        key_add(w, id ? w->places[id] : 0);
-        return;
-    }
-    w->places[id] = ++w->place_order;
     const NLSemanticPlaceView *const p = &w->c->places[id - 1];
-    if (!p->live || p->unreached || p->payload_occurrence ||
-        p->governing_domain || p->placement.region) {
+    if (!p->live || p->unreached || !p->current_value ||
+        p->payload_occurrence || p->governing_domain || p->placement.region) {
         w->failed = true;
         return;
     }
-    key_add(w, w->place_order);
-    key_type(w, p->type);
+    w->places[id] = true;
     key_add(w, (uint64_t)p->independent_root |
                    (uint64_t)p->implicit_local << 1 |
-                   (uint64_t)p->stand_in << 2);
-    key_add(w, p->parent_field_index);
+                   (uint64_t)p->stand_in << 2 |
+                   (uint64_t)(p->parent_aggregate != 0) << 3 |
+                   (uint64_t)(p->parent_sum != 0) << 4);
     key_value(w, p->current_value);
-    key_place(w, p->parent_aggregate);
-    key_place(w, p->parent_sum);
 }
 
 /* Only a ref that is known to be good, and lends one place, has an answer. */
@@ -9470,7 +9448,6 @@ static void key_reference(KeyWriter *w, const NLSemanticValueView *v)
         w->failed = true;
         return;
     }
-    key_add(w, (uint64_t)r->readable | (uint64_t)r->writable << 1);
     key_place(w, r->place);
     key_add(w, v->span_start);
     key_add(w, v->span_length);
@@ -9486,7 +9463,7 @@ static void key_value(KeyWriter *w, NLValueId id)
         key_add(w, id ? w->values[id] : 0);
         return;
     }
-    w->values[id] = ++w->value_order;
+    w->values[id] = ++w->order;
     const NLSemanticValueView *const v = &w->c->values[id - 1];
     const NLSemanticTypeKind kind = w->c->types[v->type - 1].view.kind;
     if (v->dependencies != NL_DEPENDENCY_FREE || v->value_dependency_count ||
@@ -9495,7 +9472,7 @@ static void key_value(KeyWriter *w, NLValueId id)
         w->failed = true;
         return;
     }
-    key_add(w, w->value_order);
+    key_add(w, w->order);
     if (kind == NL_TYPE_REF || kind == NL_TYPE_SPAN)
         key_reference(w, v);
     if (!w->failed && !grow(&w->answer->facts, &w->answer->fact_count,
@@ -9505,13 +9482,16 @@ static void key_value(KeyWriter *w, NLValueId id)
         w->answer->facts[w->answer->fact_count - 1] =
             (NumberFacts){v->scalar_bounds, v->scalar_value,
                           nl_integer_kind(kind), v->scalar_known};
+    key_add(w, v->field_count);
     for (size_t i = 0; i < v->field_count; ++i)
         key_value(w, v->fields[i]);
+    if (kind != NL_TYPE_SUM)
+        return;
     key_add(w, v->variant);
     key_add(w, v->absent_variants);
     key_value(w, v->sum_payload);
-    for (size_t i = 0; v->payload_bounds && i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        key_value(w, v->payload_bounds[i]);
+    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+        key_value(w, v->payload_bounds ? v->payload_bounds[i] : 0);
 }
 
 /* A body refuses what conflicts with a live capability of its callers. An
@@ -9563,10 +9543,9 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
             return NULL;
     }
     KeyWriter w = {.c = c,
-                   .types = caller->answer_types,
                    .answer = calloc(1, sizeof(CallAnswer)),
                    .values = calloc(c->value_count + 1, sizeof(size_t)),
-                   .places = calloc(c->place_count + 1, sizeof(size_t))};
+                   .places = calloc(c->place_count + 1, sizeof(bool))};
     w.failed = !w.answer || !w.values || !w.places;
     if (w.failed)
         caller->answers->out_of_memory = true;
@@ -9579,7 +9558,7 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
             nl_checked_node_view(caller->artifact, arguments[i]);
         key_value(&w, a->result_count == 1 ? a->results[0].value : 0);
     }
-    if (!w.failed && w.place_order && !lent_apart(&w))
+    if (!w.failed && !lent_apart(&w))
         w.failed = true;
     free(w.values);
     free(w.places);
