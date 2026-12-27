@@ -2705,6 +2705,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2567_reuse.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/reuse.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
+    foreach(p2567_part levels pairs-1 pairs-2 notes)
+        add_test(NAME p2567_deep_${p2567_part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/deep.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" ${p2567_part})
+    endforeach()
     add_test(NAME p2557_leaves.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/leaves.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -3215,6 +3220,9 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     set_tests_properties(p2554_proof_limit.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2545_linear_answers.unit PROPERTIES TIMEOUT 300 PROCESSORS 2)
     set_tests_properties(p2567_facts.integration PROPERTIES TIMEOUT 240 PROCESSORS 2)
+    # A program that reaches the limit once takes 1 s, and 9 s under ASan.
+    set_tests_properties(p2567_deep_levels.integration p2567_deep_pairs-1.integration
+        p2567_deep_pairs-2.integration p2567_deep_notes.integration PROPERTIES TIMEOUT 300)
     set_tests_properties(p2569_kept_fields.integration PROPERTIES TIMEOUT 240)
     foreach(part 0 1 2 3)
         set_tests_properties(p2557_packed_${part}.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
