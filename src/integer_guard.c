@@ -3416,9 +3416,9 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     }
     if (l->failed)
         return false;
-    /* An iteration that starts with what the loop keeps never takes this exit.
-     */
-    if (wanted->exit && linear_contradicts(l, facts) == NL_LINEAR_YES)
+    /* Every fact holds in every execution that comes here. Where they
+     * contradict each other, none does. */
+    if (linear_contradicts(l, facts) == NL_LINEAR_YES)
         return true;
     if (proves == NL_LINEAR_YES) {
         /* Contradictory facts prove nothing of this edge. A proof whose own
@@ -3451,6 +3451,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         l->incomplete || l->doubts || linear_limited(l, carried, proves);
     if (proves != NL_LINEAR_YES)
         return false;
+    if (linear_contradicts(l, carried) == NL_LINEAR_YES)
+        return true;
     if (linear_contradicts(l, carried) != NL_LINEAR_NO) {
         carried = facts;
         for (size_t i = 0; i < l->atom_count; ++i) {
@@ -4143,7 +4145,8 @@ static bool keep_relation(const NLCheckedFragment *body,
 }
 
 enum {
-    LOOP_QUESTIONS = 24
+    LOOP_QUESTIONS = 24,
+    LOOP_OPPOSITES = 8
 };
 
 /* The question without what this fact answers of it. */
@@ -4168,8 +4171,9 @@ static void ask_without(NLLinearForm questions[LOOP_QUESTIONS], size_t *count,
 
 /* What would answer the question together with at most two known facts. The
  * facts of its own values come first. */
-static size_t loop_questions(const NLIntegerLinear *l,
-                             NLLinearForm questions[LOOP_QUESTIONS])
+static size_t
+loop_questions(const NLIntegerLinear *l,
+               NLLinearForm questions[LOOP_QUESTIONS + LOOP_OPPOSITES])
 {
     size_t count = 1;
     questions[0] = l->goal;
@@ -4194,6 +4198,15 @@ static size_t loop_questions(const NLIntegerLinear *l,
     for (size_t from = 1; from < direct; ++from)
         for (const NLLinearFact *f = l->known; f; f = f->next)
             ask_without(questions, &count, from, f, true);
+    /* Or nothing gets here, because the loop keeps the opposite of what the
+     * path says. */
+    const size_t opposites = count + LOOP_OPPOSITES;
+    for (const NLLinearFact *f = l->known; f; f = f->next) {
+        NLLinearForm opposite = {.constant = 1};
+        if (!f->unequal && count < opposites && f->form.count &&
+            nl_linear_add(&opposite, &f->form, -1))
+            questions[count++] = opposite;
+    }
     return count;
 }
 
@@ -4204,7 +4217,7 @@ static bool find_relation(const NLIntegerLinear *l, const LinearGoal *goal,
 {
     NLIntegerPath again = path;
     again.finds = false;
-    NLLinearForm questions[LOOP_QUESTIONS];
+    NLLinearForm questions[LOOP_QUESTIONS + LOOP_OPPOSITES];
     size_t count = 0;
     /* The loop around the question, or the one that issued a value in it. */
     const NLCheckedFragment *around = goal->fragment;
