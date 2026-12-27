@@ -11864,11 +11864,23 @@ static void keep_heap_lengths(NLSemanticContext *c, NLValueId before,
         keep_heap_lengths(c, old->fields[i], value->fields[i]);
 }
 
+/* The last value and value fact from before the edges of a join parted. Newer
+ * ones can have one number on each edge, and what is known of a newer value
+ * can depend on the edge. */
+typedef struct {
+    NLValueId value;
+    NLValueFactId fact;
+} EdgesParted;
+
 /* Whether no edge changed the contents of this place. */
 static bool same_on_edges(const NLSemanticContext *c, NLPlaceId place,
-                          const CopyIncoming *incoming, size_t count)
+                          const CopyIncoming *incoming, size_t count,
+                          EdgesParted parted)
 {
     const NLSemanticPlaceView before = c->places[place - 1];
+    if (before.current_value > parted.value ||
+        nl_sem_contents_fact(c, place) > parted.fact)
+        return false;
     for (size_t edge = 0; edge < count; ++edge) {
         const NLSemanticContext *const world = incoming[edge].world;
         const NLSemanticPlaceView after = world->places[place - 1];
@@ -11883,26 +11895,28 @@ static bool same_on_edges(const NLSemanticContext *c, NLPlaceId place,
 
 /* The same for some part of it. */
 static bool part_same_on_edges(const NLSemanticContext *c, NLPlaceId place,
-                               const CopyIncoming *incoming, size_t count)
+                               const CopyIncoming *incoming, size_t count,
+                               EdgesParted parted)
 {
-    if (same_on_edges(c, place, incoming, count))
+    if (same_on_edges(c, place, incoming, count, parted))
         return true;
     const NLSemanticPlaceView whole = c->places[place - 1];
     for (size_t i = 0; i < whole.fixed_field_count; ++i)
-        if (part_same_on_edges(c, whole.fixed_fields[i], incoming, count))
+        if (part_same_on_edges(c, whole.fixed_fields[i], incoming, count,
+                               parted))
             return true;
     return false;
 }
 
 static bool join_copy_place(Check *check, NLPlaceId place,
                             const CopyIncoming *incoming, size_t count,
-                            NLSourceSpan span)
+                            EdgesParted parted, NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
     /* A part that every edge left alone still holds what it did. */
-    if (same_on_edges(c, place, incoming, count))
+    if (same_on_edges(c, place, incoming, count, parted))
         return true;
-    if (part_same_on_edges(c, place, incoming, count)) {
+    if (part_same_on_edges(c, place, incoming, count, parted)) {
         const NLSemanticPlaceView whole = c->places[place - 1];
         for (size_t i = 0; i < whole.fixed_field_count; ++i) {
             const NLPlaceId field = whole.fixed_fields[i];
@@ -11911,7 +11925,7 @@ static bool join_copy_place(Check *check, NLPlaceId place,
                 fields[edge] = (CopyIncoming){
                     incoming[edge].world,
                     incoming[edge].world->places[field - 1].current_value};
-            if (!join_copy_place(check, field, fields, count, span))
+            if (!join_copy_place(check, field, fields, count, parted, span))
                 return false;
         }
         return true;
@@ -11935,11 +11949,10 @@ static bool join_copy_place(Check *check, NLPlaceId place,
     return true;
 }
 
-static bool join_copy_changes(Check *check,
-                              const NLSemanticContext *const *post,
-                              size_t count,
-                              const NLSemanticContext *selected_array_edge,
-                              const bool *updates, NLSourceSpan span)
+static bool
+join_copy_changes(Check *check, const NLSemanticContext *const *post,
+                  size_t count, const NLSemanticContext *selected_array_edge,
+                  const bool *updates, EdgesParted parted, NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
     for (size_t i = 0; i < c->place_count; ++i) {
@@ -11956,7 +11969,7 @@ static bool join_copy_changes(Check *check,
             incoming[edge] =
                 (CopyIncoming){world, world->places[i].current_value};
         }
-        if (!join_copy_place(check, i + 1, incoming, count, span))
+        if (!join_copy_place(check, i + 1, incoming, count, parted, span))
             return false;
     }
     return true;
@@ -13082,8 +13095,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                 retained_array_skip[observed.scalar_value ? 1 : 0]
             ? post[observed.scalar_value ? 0 : 1]
             : NULL;
-    if (ordinary && !join_copy_changes(check, post, 2, selected_array_edge,
-                                       updates, syntax->span))
+    if (ordinary &&
+        !join_copy_changes(check, post, 2, selected_array_edge, updates,
+                           (EdgesParted){c->value_count, c->last_value_fact},
+                           syntax->span))
         return 0;
     if (field_join_root) {
         if (!host(check, nl_if_field_commit(check->artifact, id, c),
@@ -13476,7 +13491,10 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
                       x.current_fact > check->function_fact_prefix ||
                       x.current_value > check->function_value_prefix);
     }
-    if (!join_copy_changes(check, &edge.world, 1, NULL, updates, span))
+    if (!join_copy_changes(check, &edge.world, 1, NULL, updates,
+                           (EdgesParted){check->function_value_prefix,
+                                         check->function_fact_prefix},
+                           span))
         return false;
     if (final.value) {
         const NLValueId old = final.value;
@@ -13575,7 +13593,10 @@ static bool join_if_function_exits(Check *check)
         }
         const NLSemanticContext *post[2] = {
             check->terminated && i == 0 ? edge : check->context, edge};
-        if (!join_copy_changes(check, post, 2, NULL, fields, root.span))
+        if (!join_copy_changes(check, post, 2, NULL, fields,
+                               (EdgesParted){check->function_value_prefix,
+                                             check->function_fact_prefix},
+                               root.span))
             return false;
     }
     if (member_package_type(check->context, final.type)) {
@@ -15485,7 +15506,8 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
     if (!previous)
         return true;
     const NLValueFactId before = c->last_value_fact;
-    if (!join_copy_changes(body, posts, count, NULL, changes, span))
+    if (!join_copy_changes(body, posts, count, NULL, changes,
+                           (EdgesParted){c->value_count, before}, span))
         return false;
     for (size_t i = 0; i < loop->places; ++i)
         if (changes[i])
@@ -15969,8 +15991,10 @@ check_body:
                                    body.artifact->exits, NL_EXIT_BREAK, j + 1,
                                    syntax->span)))
                 goto cleanup;
-        if (copy_frame && !join_copy_changes(check, posts, post_count, NULL,
-                                             updates, syntax->span))
+        if (copy_frame && !join_copy_changes(
+                              check, posts, post_count, NULL, updates,
+                              (EdgesParted){c->value_count, c->last_value_fact},
+                              syntax->span))
             goto cleanup;
         /* End consumed public-prefix affine packages only when every normal
          * Break certificate proves that ending. Never duplicate a body owner.
@@ -17216,7 +17240,9 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         edges = 1;
     }
     changed |= target != 0;
-    if (!join_copy_changes(check, post, edges, NULL, updates, span))
+    if (!join_copy_changes(check, post, edges, NULL, updates,
+                           (EdgesParted){c->value_count, c->last_value_fact},
+                           span))
         return false;
     CopyIncoming incoming[COPY_JOIN_EDGES];
     NLValueId joined = 0;

@@ -118,7 +118,29 @@ SPANS = (DECLARATIONS + "fn f(s: span<write,P>, t: span<write,P>, i: usize, n: u
          "    if (old != usize(0)) { %s; let z = usize(20) / now; unit }\n"
          "    else { unit } } else { unit } } else { unit } } else { unit }\n}\n"
          "fn g(t: span<write,P>, i: usize, n: usize) -> unit { f(t, t, i, n) }\nfn main() -> unit { unit }\n")
+# One way out of a function, or of a loop, can know or write what another does not.
+OUT = (DECLARATIONS + "fn h(p: ref<write,P>, n: usize) -> unit { %s }\n"
+       "fn f(p: ref<write,P>, n: usize) -> unit { h(p, n); let now = read(p@a); let z = usize(20) / now; unit }\n"
+       "fn main() -> unit { unit }\n")
+OUT_OPTION = OUT.replace("h(p: ref<write,P>, n: usize) -> unit", "h(p: ref<write,P>, n: usize) -> Option<usize>").replace(
+    "h(p, n);", "let g = h(p, n);")
+BACK = "let k = read(p); let P { a, b, in } = k; store(p, P { a: a, b: n, in: in })"
 CASES = [
+    (True, "ways-out-both-nonzero", OUT % "if (n > usize(1)) { store(p@a, usize(3)); return unit; } "
+     "else { store(p@a, n + usize(1)); return unit; }"),
+    (False, "ways-out-return-return", OUT % "if (n > usize(1)) { store(p@a, usize(3)); return unit; } "
+     "else { store(p@a, usize(0)); return unit; }"),
+    (False, "ways-out-return-end", OUT % "if (n > usize(1)) { store(p@a, usize(0)); return unit; } "
+     "else { unit }; store(p@a, usize(3))"),
+    (False, "ways-out-end-return", OUT % "if (n > usize(1)) { store(p@a, usize(3)); return unit; } "
+     "else { unit }; store(p@a, usize(0))"),
+    (False, "ways-out-option", OUT_OPTION % "if (n > usize(1)) { store(p@a, usize(3)); return Option<usize>::Some(n); } "
+     "else { store(p@a, usize(0)); return Option<usize>::None; }"),
+    (False, "ways-out-known-on-one", OUT % (
+        "let v = read(p@a); if (v != usize(0)) { unit } else { store(p@b, n); return unit; }; " + BACK)),
+    (False, "ways-out-of-loop", OUT % (
+        "let v = read(p@a); loop (m = usize(0)) { if (m < n) { if (v != usize(0)) { unit } "
+        "else { store(p@b, n); break unit; }; " + BACK + "; continue(m + usize(1)); } else { break unit; } }")),
     (True, "spans-other-field", SPANS % "let p = element(s, i); store(p@a, n); let now = read(q@b)"),
     (False, "spans-same-field", SPANS % "let p = element(s, i); store(p@b, n); let now = read(q@b)"),
     (True, "same-index", SPANS % "let p = element(t, i); let now = read(p@b)"),
