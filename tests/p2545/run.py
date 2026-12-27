@@ -30,7 +30,7 @@ WRONG = {
     "the values that an example lacks": ("if (v == example->count ||", "if (v == example->count) continue; if ("),
     "a last look at an example": ("return example_holds(&example, search, goal ? &wrong : NULL)", "return true"),
     "the unequal facts in an example": ("(f->unequal ? !sum : sum > 0)", "(!f->unequal && sum > 0)"),
-    "the exact decision": ("NL_LINEAR_NO : decide(search, goal)", "NL_LINEAR_NO : NL_LINEAR_LIMIT"),
+    "the exact decision": ("exact = decide(search, goal);", "exact = NL_LINEAR_LIMIT;"),
     "whether the facts of a decision agree": ("if (decide(&agree, NULL) != NL_LINEAR_NO)", "if (false)"),
     "the facts of a decision": ("        if (holds && !wrong && used)\n", "        if (false)\n"),
     "the signs in a proof": ("        holds = factor >= 0;\n", ""),
