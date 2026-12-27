@@ -35,13 +35,12 @@ def long(n):
     return "".join(f"fn f{i}() -> unit {{ " + many(200, "let v{0} = u32(1);") + " unit }\n" for i in range(n)) + MAIN
 
 
-# A call of this function adds about 120 values to its caller.
-LONG = "fn f(a0: u32) -> u32 { " + " ".join(
-    f"let a{i + 1} = if (a{i} < u32(1000)) {{ a{i} + u32(1) }} else {{ a{i} }};" for i in range(30)) + " a30 }\n"
+# A call of this function adds 17 values to its caller.
+WIDE = ("struct W { " + many(16, "f{0}: u32,") + " }\nfn f(x: u32) -> W { W { " + many(16, "f{0}: x,") + " } }\n")
 
 
-def calls(n):
-    return LONG + "fn main() -> unit { " + many(n, "let r{0} = f(u32({0}));") + " unit }\n"
+def calls(n, name="main"):
+    return f"fn {name}() -> unit {{ " + many(n, "let r{0} = f(u32({0}));") + " unit }\n"
 
 
 PAIR = "struct P { a: u32, b: u32 }\n"
@@ -71,11 +70,10 @@ LIMITS = {
              arms(32) + "fn g(a: u32) -> u32 { if (a < u32(40)) { f(a) } else { a } }\n"),
     "calls in a loop": (None, None, 0, "fn f(a: u32) -> u32 { a }\nfn main() -> unit { loop (i = u32(0)) { "
                         "if (i < u32(200)) { let r = f(i); continue(i + u32(1)); } else { break unit; } } }\n", None),
-    "values": ("one entry and all of its calls have more than 4096 values, and each call checks the body of its "
-               "function again; make the calls in a loop, or make fewer of them",
-               calls(40), 1, calls(20),
-               LONG + "fn main() -> unit { loop (i = u32(0)) { if (i < u32(40)) { let r = f(i); "
-               "continue(i + u32(1)); } else { break unit; } } }\n"),
+    "values": ("one entry and all of its calls have more than 4096 values; make the calls in a loop, or move some of "
+               "them to another function",
+               WIDE + calls(400), 3, WIDE + calls(100),
+               WIDE + calls(100, "a") + calls(100, "b") + "fn main() -> unit { a(); b(); a(); b(); unit }\n"),
     # Each let has three operations and three syntax nodes.
     "operations": ("one body has more than 4096 operations; move some of them to another function",
                    lets(1500), 1, lets(1300), lets(1300) + lets(1300, "g")),
