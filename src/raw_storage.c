@@ -320,6 +320,16 @@ NLCheckStatus nl_raw_end_root(NLSemanticContext *c, NLBackingRange range,
     return NL_CHECK_OK;
 }
 
+void nl_raw_end_region(NLSemanticContext *c, NLBackingRegionId region)
+{
+    NLRawRegionEntry *const r = &c->regions[region - 1];
+    r->view.live = false;
+    c->raw_interval_count -= r->count;
+    free(r->intervals);
+    r->intervals = NULL;
+    r->count = r->written_count = 0;
+}
+
 bool nl_raw_same_backing(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
 {
     const NLSemanticBackingView x = a->view, y = b->view;
@@ -715,12 +725,7 @@ void nl_raw_forget_root(NLSemanticContext *c, NLPlaceId place)
     for (size_t i = 0; i < c->value_count; ++i)
         if (c->values[i].allocation_region == region)
             end_value(c, i + 1);
-    NLRawRegionEntry *const r = &c->regions[region - 1];
-    r->view.live = false;
-    c->raw_interval_count -= r->count;
-    free(r->intervals);
-    r->intervals = NULL;
-    r->count = 0;
+    nl_raw_end_region(c, region);
 }
 
 typedef struct {
@@ -972,11 +977,7 @@ NLCheckStatus nl_raw_apply(NLSemanticContext *c, const NLRawOperation *op,
         }
         end_value(c, inputs[0]);
         end_value(c, inputs[1]);
-        r->view.live = false;
-        c->raw_interval_count -= r->count;
-        free(r->intervals);
-        r->intervals = NULL;
-        r->count = 0;
+        nl_raw_end_region(c, range.region);
         return NL_CHECK_OK;
     }
     if (op->kind == NL_RAW_SPLIT || op->kind == NL_RAW_MERGE ||

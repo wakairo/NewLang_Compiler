@@ -626,6 +626,8 @@ NLCheckStatus nl_raw_copy_at(NLSemanticContext *, NLBackingRange destination,
                              NLBackingRange source,
                              NLRawSelection source_offset,
                              NLRawSelection count);
+/* An ended region has no byte facts. */
+void nl_raw_end_region(NLSemanticContext *, NLBackingRegionId);
 /* Two regions with one identity and access, whatever their bytes are. */
 bool nl_raw_same_backing(const NLRawRegionEntry *, const NLRawRegionEntry *);
 bool nl_raw_same_bytes(const NLRawRegionEntry *, const NLRawRegionEntry *);

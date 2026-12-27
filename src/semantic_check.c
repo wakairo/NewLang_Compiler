@@ -11993,14 +11993,9 @@ static bool end_common_originals(Check *check,
         size_t ended = 0;
         while (ended < count && !post[ended]->regions[i].view.live)
             ++ended;
-        NLRawRegionEntry *region = &c->regions[i];
-        if (!region->view.live || ended != count)
+        if (!c->regions[i].view.live || ended != count)
             continue;
-        region->view.live = false;
-        c->raw_interval_count -= region->count;
-        free(region->intervals);
-        region->intervals = NULL;
-        region->count = 0;
+        nl_raw_end_region(c, i + 1);
         *changed = true;
     }
     return true;
@@ -14111,26 +14106,9 @@ static bool linear_break_frame_changes(const NLSemanticContext *a,
         if (a->domains[i].live != b->domains[i].live ||
             a->domains[i].value != b->domains[i].value)
             return false;
-    for (size_t i = 0; i < a->region_count; ++i) {
-        const NLRawRegionEntry *x = &a->regions[i], *y = &b->regions[i];
-        /* Compare semantic members, not C struct padding copied by value. */
-        if (x->view.live != y->view.live || x->view.size != y->view.size ||
-            x->view.alignment != y->view.alignment ||
-            x->view.ordinary_read != y->view.ordinary_read ||
-            x->view.ordinary_write != y->view.ordinary_write ||
-            x->view.address_known != y->view.address_known ||
-            x->view.address != y->view.address || x->count != y->count)
+    for (size_t i = 0; i < a->region_count; ++i)
+        if (!same_region(&a->regions[i], &b->regions[i]))
             return false;
-        for (size_t j = 0; j < x->count; ++j)
-            if (x->intervals[j].start != y->intervals[j].start ||
-                x->intervals[j].length != y->intervals[j].length ||
-                x->intervals[j].state.validity !=
-                    y->intervals[j].state.validity ||
-                x->intervals[j].state.value_known !=
-                    y->intervals[j].state.value_known ||
-                x->intervals[j].state.value != y->intervals[j].state.value)
-                return false;
-    }
     for (size_t i = a->binding_count; i < b->binding_count; ++i)
         if (!b->bindings[i].hidden ||
             b->bindings[i].view.availability != NL_CONSUMED)
@@ -18867,11 +18845,7 @@ static bool custody_final_target(Check *check, size_t floor, NLSourceSpan span)
     post->places[head - 1].governing_domain = 0;
     post->places[head - 1].placement = (NLBackingRange){0};
     post->domains[domain - 1].live = false;
-    post->regions[region - 1].view.live = false;
-    post->raw_interval_count -= post->regions[region - 1].count;
-    free(post->regions[region - 1].intervals);
-    post->regions[region - 1].intervals = NULL;
-    post->regions[region - 1].count = 0;
+    nl_raw_end_region(post, region);
     for (size_t i = 0; i < post->binding_count; ++i) {
         NLSemanticBindingView *b = &post->bindings[i].view;
         const NLSemanticValueView v = post->values[b->value - 1];

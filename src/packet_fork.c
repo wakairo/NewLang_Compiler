@@ -217,12 +217,7 @@ NLCheckStatus nl_packet_closed(const NLCheckedFragment *f, NLCheckedNodeId id,
             place->placement = (NLBackingRange){0};
     }
     c->domains[p->producer.domain - 1].live = false;
-    NLRawRegionEntry *r = &c->regions[p->producer.range.region - 1];
-    r->view.live = false;
-    c->raw_interval_count -= r->count;
-    free(r->intervals);
-    r->intervals = NULL;
-    r->count = 0;
+    nl_raw_end_region(c, p->producer.range.region);
     s = nl_sem_validate(c);
     if (s == NL_CHECK_OK)
         s = nl_raw_validate(c);

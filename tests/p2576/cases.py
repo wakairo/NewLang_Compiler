@@ -125,6 +125,11 @@ RIGHT = {
                           f"None => {{ {put('usize(2)', 5)} unit }}, "
                           "Some(got) => { storage_write_byte(s, usize(2), byte(got)); unit }, }; "
                           + same("usize(2)", 3)), before=SOME),
+    # What one arm wrote is gone with the backing.
+    "written-and-released-in-arms": program("assert(k < usize(4)); "
+                                            + choose(lent(put("k", 7)) + END, END), ""),
+    "written-released-and-returned": program("assert(k < usize(4)); if (c) { " + lent(put("k", 7)) + END
+                                             + " return unit; } else { " + END + " return unit; };", ""),
     "loop-read": program(lent(each([1, 2, 3, 4]) + ADD + "assert(total == u32(10));")),
     "loop-write": program(lent(loop(put("i", 3) + same("i", 3)))),
     "loop-overwrite": program(lent(each([1, 2, 3, 4]) + loop(put("i", 3)) + ADD + "assert(total == u32(12));")),
