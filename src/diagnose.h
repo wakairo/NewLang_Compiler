@@ -69,9 +69,10 @@ typedef struct {
 } NLRefusal;
 
 /* Fills an empty repair and returns true, or returns false when there is no
- * candidate with this number. Candidates are asked for in order, from 0. A
- * candidate is dropped when the copy is still refused at the same place, or
- * inside a text that it inserted. */
+ * candidate with this number. A candidate can have only something to show.
+ * Candidates are asked for in order, from 0. A candidate is dropped when the
+ * copy is still refused at the same place, or inside a text that it inserted.
+ */
 typedef bool NLRepairer(const NLRefusal *refusal, unsigned attempt,
                         NLRepair *out);
 NLRepairer nl_diagnose_syntax; /* spelling, names and types */
