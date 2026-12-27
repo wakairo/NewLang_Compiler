@@ -1814,6 +1814,7 @@ bool nl_diagnose_syntax(const NLRefusal *refusal, unsigned attempt,
     bool found = true;
     if (attempt) {
         found = without_body(&r, out, i);
+        out->leaves = found;
     } else if (repair(&r, i, at, code) && !r.failed) {
         tell(&r, out);
         for (size_t k = 0; k < draft.count; ++k)

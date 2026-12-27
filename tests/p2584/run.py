@@ -31,7 +31,17 @@ CASES = {
         "    let b = read(element(s, i));\n"
         "    if (a < b) { a } else { b }\n}\n",
         [(2, AT)],
-        ["i must be below len(s)", "let count = len(s); assert(i < count);"],
+        ["i must be below len(s)", "assert(i < len(s));"],
+    ),
+    # The copy has more text by then. Only what the author wrote is shown.
+    "the words of the source": (
+        "fn f(a: u8, b: u8, c: u8) -> u8 { a % { b / c } - a / b }\n"
+        "fn g(a: u64, s: usize) -> u8 { u8(a << s) }\n",
+        [(1, NUM), (1, NUM), (1, NUM), (1, NUM),
+         (2, "INTEGER-SHIFT-PRECISION"), (2, FIT)],
+        ["{ b / c } must not be 0", "assert({ b / c } != u8(0));",
+         "a / b must be at most a % { b / c }", "assert(s < usize(64));",
+         "let part = a << s; assert(part <= u64(255));"],
     ),
     "the next function": (
         "fn f(a: usize, b: usize) -> usize { a / b }\n"
