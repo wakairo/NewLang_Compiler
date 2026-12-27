@@ -104,6 +104,7 @@ typedef struct BorrowedArm {
     size_t variant;
     NLScopeId scope; /* payload loan, if the arm binds one */
     NLValueId input; /* matched ref, held until the arm is left */
+    bool made_up;    /* the root stands for an element in this match only */
 } BorrowedArm;
 
 /* A few whole-source loop relations are recognised by their shape and keep a
@@ -239,6 +240,7 @@ typedef struct Check {
                      * another variant, so no execution enters this arm. Its
                      * types, names and duties are still checked. */
     const BorrowedArm *borrowed_arm; /* borrowed through this function body */
+    NLValueId element_match;   /* the stand-in that the current match reads */
     bool allocation_some_path; /* nearest trial outcome, not ancestor success */
     bool closure_probe;   /* isolated #244 certificate integration, never CLI */
     bool recursive_grant; /* a trial of a recursive target is around this */
@@ -1966,13 +1968,18 @@ static bool leave_borrowed_arm(Check *check, const BorrowedArm *arm)
     return false;
 }
 
+static void end_unknown_span(NLSemanticContext *, NLValueId);
+
 /* A terminating edge leaves every borrowed arm between it and its target. */
 static void leave_borrowed_arms(Check *check, const BorrowedArm *target)
 {
     for (const BorrowedArm *arm = check->borrowed_arm; arm && arm != target;
          arm = arm->outer) {
         (void)leave_borrowed_arm(check, arm);
-        end_temporary(check, arm->input);
+        if (arm->made_up)
+            end_unknown_span(check->context, arm->input);
+        else
+            end_temporary(check, arm->input);
     }
 }
 
@@ -2199,6 +2206,8 @@ static bool keeps_part(Check *check, ElementWrite *write, NLValueId now,
     if (depth >= NL_SEMANTIC_MAX_DEPTH ||
         (!before && nl_fixed_array_type(c, v.type)))
         return false;
+    if (nl_ordinary_copy_sum_type(c, v.type))
+        return false;
     if (!v.field_count) {
         if (!before)
             before = earlier_read(check, write->reads, write->fields, depth);
@@ -2259,6 +2268,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
     if (!root || type.kind != NL_TYPE_REF || type.access != NL_ACCESS_WRITE ||
         type.is_exclusive ||
         !(nl_ordinary_copy_member_type(c, type.target) ||
+          nl_ordinary_copy_sum_type(c, type.target) ||
           nl_fixed_array_type(c, type.target)) ||
         !nl_ordinary_copy_package(c, type.target, incoming, 0, 0))
         return write_ref(check, ref, span);
@@ -4909,7 +4919,7 @@ static NLPlaceId ordinary_sum_loan_root(const Check *check,
     if (!nl_ordinary_sum_loan_origin(c, ref, &origin))
         return 0;
     const NLSemanticPlaceView root = c->places[origin.place - 1];
-    if ((root.implicit_local && check->in_source_loan) ||
+    if ((root.implicit_local && (check->in_source_loan || root.stand_in)) ||
         payload_formal_loan(check, ref, access))
         return origin.place;
     return (root.implicit_local || check->definition) &&
@@ -11207,7 +11217,7 @@ static bool ordinary_copy_arm_post(const Check *check,
         const NLSemanticPlaceView before = entry->places[i];
         holds[i] = held[i];
         if (held[i] || !before.live || !before.parent_aggregate ||
-            !nl_link_type(entry, before.type) ||
+            !nl_ordinary_copy_sum_type(entry, before.type) ||
             same_current_place(before, edge->places[i]))
             continue;
         const NLValueId payload =
@@ -17416,7 +17426,8 @@ static BorrowedArm borrowed_arm_entry(const Check *arm,
         .fact = c->places[root - 1].current_fact,
         .variant = c->values[c->places[root - 1].current_value - 1].variant,
         .scope = scope,
-        .input = input};
+        .input = input,
+        .made_up = input == arm->element_match};
 }
 
 /* Recheck the deciding arm in the caller's ID space. Its exits stay owned by
@@ -17572,7 +17583,12 @@ static NLCheckedNodeId element_match(Check *check, const NLSyntaxView *syntax,
     if (!new_stand_in(check, ref.type, syntax->span, &stand_in) ||
         !host(check, nl_sem_clone(c, &before), syntax->span))
         return 0;
+    /* Every edge out of an arm leaves without it. */
+    end_temporary(check, given);
+    const NLValueId outer = check->element_match;
+    check->element_match = stand_in;
     const NLCheckedNodeId id = checked_match(check, syntax, init, stand_in);
+    check->element_match = outer;
     bool kept = true;
     if (id) {
         view(check, id)->element_match = stand_in;

@@ -3242,6 +3242,7 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     NLSemanticValueView package;
     if (!frame->function || !root ||
         !(nl_ordinary_copy_member_type(f->context, incoming->type) ||
+          nl_ordinary_copy_sum_type(f->context, incoming->type) ||
           nl_fixed_array_type(f->context, incoming->type)) ||
         !copy_call_package(f->context, incoming->type,
                            incoming->results[0].value, 0, &package))
