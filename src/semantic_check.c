@@ -21227,8 +21227,9 @@ static bool ends_with_unit(const NLSemanticContext *c, const NLSyntaxTree *tree)
     for (size_t i = 0; i < c->function_count; ++i)
         if (strlen(c->functions[i].name) == name.length &&
             !memcmp(c->functions[i].name, name.bytes, name.length))
-            return c->types[c->functions[i].result - 1].view.kind ==
-                   NL_TYPE_UNIT;
+            return !c->functions[i].result ||
+                   c->types[c->functions[i].result - 1].view.kind ==
+                       NL_TYPE_UNIT;
     return true;
 }
 
