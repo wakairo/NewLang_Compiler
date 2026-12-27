@@ -15206,6 +15206,12 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
             routes->shaped |= stuttering || changing || leaving;
         if (check->context->specialized)
             *check->context->specialized |= stuttering || changing || leaving;
+        /* These two have one parameter, and bind it without this question. */
+        if ((stuttering || changing) &&
+            !lexical_source_name(
+                check, nl_syntax_node_view(syntax->data.loop.parameters)
+                           ->data.binding.name))
+            return 0;
         if (stuttering)
             return source_stutter_loop(check, syntax);
         if (changing)
