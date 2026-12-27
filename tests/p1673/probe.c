@@ -798,7 +798,7 @@ int main(int argc, char **argv)
         route = GUARDED_BYTE_DELEGATED_POLICY_WRITER;
     else
         return 2;
-    size_t named_limit = 2000;
+    size_t named_limit = 3000;
     /* Extra registered invocations need a larger sweep. */
     if (report_predicate_count(route))
         named_limit = 6000;

@@ -1,5 +1,6 @@
 #ifndef NEWLANG_H_RESULT_STATE_INTERNAL_H
 #define NEWLANG_H_RESULT_STATE_INTERNAL_H
+#include "function_body_internal.h"
 #include "newlang/array4.h"
 #include "source_internal.h"
 #include "syntax_internal.h"
@@ -10,47 +11,68 @@
  * following their original pointed storage. No mutable string is strlen'd
  * during validation. Shared plan reference counts are deliberately excluded. */
 typedef struct {
-    unsigned char *bytes;
-    size_t size, used;
-    bool compare;
+    NLFrozenCopy *out; /* written, or NULL where `in` is compared */
+    NLFrozenReader in;
+    struct HResultPlans *plans; /* notes each plan of a world read, or NULL */
+    NLCheckStatus status;       /* reported if a write fails */
+    size_t held;                /* of the next part to write */
+    unsigned char part[NL_FROZEN_PART];
 } HResultBytes;
 
-static bool result_bytes(HResultBytes *s, const void *data, size_t size)
+static bool result_add(HResultBytes *s, const void *data, size_t count,
+                       size_t width)
 {
-    if (size > SIZE_MAX - s->used)
-        return false;
-    if (s->bytes) {
-        if (s->used > s->size || size > s->size - s->used || (size && !data))
-            return false;
-        if (size) {
-            if (s->compare) {
-                if (memcmp(s->bytes + s->used, data, size))
-                    return false;
-            } else {
-                memcpy(s->bytes + s->used, data, size);
-            }
-        }
-    }
-    s->used += size;
-    return true;
+    const NLCheckStatus status = nl_frozen_add(s->out, data, count, width);
+    if (status == NL_CHECK_OK)
+        return true;
+    s->status = status;
+    return false;
 }
-
+static bool result_flush(HResultBytes *s)
+{
+    const size_t held = s->held;
+    s->held = 0;
+    return result_add(s, s->part, held, 1);
+}
 static bool result_array(HResultBytes *s, const void *data, size_t count,
                          size_t width)
 {
-    return (!count || width <= SIZE_MAX / count) &&
-           result_bytes(s, data, count * width);
+    if (width && count > SIZE_MAX / width) {
+        s->status = NL_CHECK_RESOURCE_LIMIT;
+        return false;
+    }
+    const size_t size = count * width;
+    if (!size)
+        return true;
+    if (!s->out)
+        return nl_frozen_match(&s->in, data, size);
+    if (!data)
+        return false;
+    if (size > sizeof(s->part) - s->held && !result_flush(s))
+        return false;
+    /* A long array begins a part, so that worlds have its parts in common. */
+    if (size > sizeof(s->part))
+        return result_add(s, data, count, width);
+    memcpy(s->part + s->held, data, size);
+    s->held += size;
+    return true;
+}
+static bool result_bytes(HResultBytes *s, const void *data, size_t size)
+{
+    return result_array(s, data, 1, size);
+}
+/* Whether everything was written, or compared. */
+static bool result_end(HResultBytes *s)
+{
+    return s->out ? result_flush(s) : nl_frozen_at_end(&s->in);
 }
 
 static bool result_string(HResultBytes *s, const char *text)
 {
     size_t size = 0;
-    if (s->compare) {
-        if (s->used > s->size || sizeof(size) > s->size - s->used)
-            return false;
-        memcpy(&size, s->bytes + s->used, sizeof(size));
-        s->used += sizeof(size);
-        if ((size == 0) != (text == NULL))
+    if (!s->out) {
+        if (!nl_frozen_read(&s->in, &size, sizeof(size)) ||
+            (size == 0) != (text == NULL))
             return false;
     } else {
         if (text)
@@ -89,6 +111,99 @@ static bool result_syntax(HResultBytes *s, const NLSyntaxTree *tree)
     return n == NULL;
 }
 
+/* What a plan consists of. It never changes, and every world of a CHECK names
+ * the same plans, so one copy stands for all of them. */
+static bool result_plan_bytes(HResultBytes *s, const NLFunctionBody *body)
+{
+    const size_t start = offsetof(NLFunctionBody, source);
+    if (!result_bytes(s, (const unsigned char *)body + start,
+                      sizeof(*body) - start) ||
+        !result_source(s, body->source) || !result_syntax(s, body->syntax))
+        return false;
+    for (size_t j = 0; j < NL_SEMANTIC_MAX_PARAMETERS; ++j)
+        if (!result_string(s, body->parameter_names[j]))
+            return false;
+    return true;
+}
+typedef struct {
+    NLFunctionBody *body; /* retained, so that its address stays its own */
+    NLFrozenCopy copy;
+} HResultPlan;
+typedef struct HResultPlans {
+    HResultPlan *items;
+    size_t count, capacity;
+} HResultPlans;
+static NLCheckStatus result_plan_add(HResultPlans *plans, NLFrozenParts *parts,
+                                     NLFunctionBody *body)
+{
+    if (plans->count == plans->capacity) {
+        const size_t capacity = plans->capacity ? 2 * plans->capacity : 8;
+        HResultPlan *const items =
+            realloc(plans->items, capacity * sizeof(*items));
+        if (!items)
+            return NL_CHECK_OUT_OF_MEMORY;
+        plans->items = items;
+        plans->capacity = capacity;
+    }
+    NLFrozenCopy copy;
+    NLCheckStatus status = nl_frozen_begin(&copy, parts);
+    if (status == NL_CHECK_OK) {
+        HResultBytes state = {.out = &copy, .status = NL_CHECK_INTERNAL_ERROR};
+        if (!result_plan_bytes(&state, body) || !result_end(&state))
+            status = state.status;
+    }
+    if (status == NL_CHECK_OK)
+        status = nl_body_retain(body);
+    if (status != NL_CHECK_OK) {
+        nl_frozen_release(&copy);
+        return status;
+    }
+    plans->items[plans->count++] = (HResultPlan){body, copy};
+    return NL_CHECK_OK;
+}
+static bool result_plan(HResultBytes *s, NLFrozenParts *parts,
+                        NLFunctionBody *body)
+{
+    if (!s->plans)
+        return true;
+    for (size_t i = 0; i < s->plans->count; ++i)
+        if (s->plans->items[i].body == body)
+            return true;
+    const NLCheckStatus status = result_plan_add(s->plans, parts, body);
+    if (status == NL_CHECK_OK)
+        return true;
+    s->status = status;
+    return false;
+}
+/* Every world that is compared names only these plans. */
+static bool result_plans_valid(const HResultPlans *plans)
+{
+    for (size_t i = 0; i < plans->count; ++i) {
+        HResultBytes state = {.in = {.copy = &plans->items[i].copy}};
+        if (!result_plan_bytes(&state, plans->items[i].body) ||
+            !result_end(&state))
+            return false;
+    }
+    return true;
+}
+static void result_plans_release(HResultPlans *plans)
+{
+    for (size_t i = 0; i < plans->count; ++i) {
+        nl_body_release(plans->items[i].body);
+        nl_frozen_release(&plans->items[i].copy);
+    }
+    free(plans->items);
+    *plans = (HResultPlans){0};
+}
+/* The world above names the plan that this source belongs to. */
+static bool result_planned_source(const NLSemanticContext *c,
+                                  const NLSource *source)
+{
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (c->functions[i].body && c->functions[i].body->source == source)
+            return true;
+    return false;
+}
 static bool result_world(HResultBytes *s, const NLSemanticContext *c)
 {
     if (!c || !result_bytes(s, c, sizeof(*c)))
@@ -146,19 +261,9 @@ static bool result_world(HResultBytes *s, const NLSemanticContext *c)
             (fn->parameters && !result_array(s, fn->parameters, fn->count,
                                              sizeof(*fn->parameters))))
             return false;
-        if (fn->body) {
-            const NLFunctionBody *body = fn->body;
-            const size_t start = offsetof(NLFunctionBody, source);
-            if (!result_bytes(s, (const unsigned char *)body + start,
-                              sizeof(*body) - start))
-                return false;
-            if (!result_source(s, body->source) ||
-                !result_syntax(s, body->syntax))
-                return false;
-            for (size_t j = 0; j < NL_SEMANTIC_MAX_PARAMETERS; ++j)
-                if (!result_string(s, body->parameter_names[j]))
-                    return false;
-        }
+        /* The function entry above holds the address of the plan. */
+        if (fn->body && !result_plan(s, c->frozen, fn->body))
+            return false;
     }
     return true;
 }
@@ -198,8 +303,9 @@ static bool result_transport_state(HResultBytes *s, const NLCheckedFragment *f,
     return true;
 }
 
-static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
-                         const NLSemanticContext *c)
+/* What a fragment adds to the world `c` that the caller has read before it. */
+static bool result_fragment(HResultBytes *s, const NLCheckedFragment *f,
+                            const NLSemanticContext *c)
 {
 #define PART(x)                                                                \
     do {                                                                       \
@@ -226,7 +332,9 @@ static bool result_state(HResultBytes *s, const NLCheckedFragment *f,
     PART(f->array4_read);
     PART(f->array4_read_world);
 #undef PART
-    return result_source(s, f->source) && result_world(s, c) &&
+    return (result_planned_source(c, f->source)
+                ? result_bytes(s, &f->source, sizeof(f->source))
+                : result_source(s, f->source)) &&
            result_transport_state(s, f, c) &&
            (!f->array4_issued ||
             result_bytes(s, f->array4_issued, sizeof(*f->array4_issued))) &&

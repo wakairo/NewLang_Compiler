@@ -19,7 +19,7 @@ typedef struct {
 
 /* A member that is added to these views has to be compared below. The reading
  * of the unit (ordinary_only, specialized) is the same in all its worlds. */
-_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 440 &&
+_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
                                        sizeof(NLSemanticPlaceView) == 128 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
@@ -29,7 +29,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 440 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
                                        sizeof(NLRawRegionEntry) == 64 &&
-                                       sizeof(NLSemanticContext) == 208),
+                                       sizeof(NLSemanticContext) == 216),
                "compare the new member of a semantic view");
 
 static bool same_id(size_t entry, size_t a, size_t b)
@@ -61,7 +61,7 @@ static bool same_reference(const Pairing *p, NLReferenceFacts a,
            a.incarnation == b.incarnation &&
            same_id(p->entry->scope_count, a.scope, b.scope) &&
            a.provenance == b.provenance && a.readable == b.readable &&
-           a.writable == b.writable &&
+           a.writable == b.writable && a.assumed == b.assumed &&
            same_id(p->entry->occurrence_count, a.occurrence_dependency,
                    b.occurrence_dependency);
 }
@@ -144,7 +144,8 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
         if (!same_content(p, a->fields[i], b->fields[i]))
             return false;
     for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        if (!same_bound(p, a->payload_bounds[i], b->payload_bounds[i]))
+        if (!same_bound(p, nl_sem_payload_bounds(a, i + 1),
+                        nl_sem_payload_bounds(b, i + 1)))
             return false;
     return same_value(p, a->aggregate_owner, b->aggregate_owner) &&
            same_content(p, a->sum_payload, b->sum_payload) &&

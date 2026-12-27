@@ -93,15 +93,7 @@ static uint64_t reference_hash(uint64_t hash, NLReferenceFacts r)
 {
     hash = mix(mix(mix(hash, r.place), r.incarnation), r.scope);
     hash = mix(hash, (uint64_t)r.provenance * 4 + r.readable * 2 + r.writable);
-    return mix(hash, r.occurrence_dependency);
-}
-
-static bool same_reference(NLReferenceFacts a, NLReferenceFacts b)
-{
-    return a.place == b.place && a.incarnation == b.incarnation &&
-           a.scope == b.scope && a.provenance == b.provenance &&
-           a.readable == b.readable && a.writable == b.writable &&
-           a.occurrence_dependency == b.occurrence_dependency;
+    return mix(mix(hash, r.occurrence_dependency), r.assumed);
 }
 
 static bool grow(NLValueLists *lists)
@@ -205,7 +197,7 @@ NLCheckStatus nl_list_references(NLSemanticContext *c,
         const NLReferenceFacts *const known =
             (const NLReferenceFacts *)(block + 1);
         size_t same = 0;
-        while (same < count && same_reference(known[same], references[same]))
+        while (same < count && nl_same_reference(known[same], references[same]))
             ++same;
         if (same == count)
             break;

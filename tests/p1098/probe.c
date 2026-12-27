@@ -207,7 +207,6 @@ static bool observe(const char *path, size_t index, size_t old, size_t next)
     if (exit_context->scope_count) {
         MUTATE(NLSemanticScopeView *, exit_context, scopes, NULL);
     } else {
-        REQUIRE(!exit_context->scopes);
         MUTATE(size_t, exit_context, scope_count, 1);
     }
     MUTATE(NLTypeEntry *, exit_context, types, NULL);

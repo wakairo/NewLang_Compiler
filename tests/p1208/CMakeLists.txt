@@ -1,7 +1,7 @@
 foreach(target roles safety oom)
     if(target STREQUAL "oom")
         add_executable(p1208_oom tests/p1208/c266/oom_host.c
-            tests/p1208/c266/oom_owned.c)
+            tests/p2567/p1208_oom_owned.c)
     else()
         add_executable(p1208_${target} tests/p1208/${target}.c)
     endif()
