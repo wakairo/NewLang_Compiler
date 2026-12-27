@@ -431,10 +431,10 @@ class Source:
     def outer(self, type_, value, body):
         n = next(self.count)
         return f"""match try_allocate_one<{type_}>() {{ None => {{ unit }}, Some(g) => {{
-let OneBacking {{ allocation, raw }} = g; let o{n} = allocation; let u{n} = into_slot<{type_}>(raw);
-let m{n} = lifetime_domain(); let w{n} = loan_read(m{n}) {{ |s| initialize(u{n}, {value}, s) }};
-{body}let y{n} = loan_exclusive_read(m{n}) {{ |z| destroy(w{n}, z) }}; let z{n} = erase_slot<{type_}>(y{n});
-deallocate(o{n}, z{n}); finalize_domain(m{n}); unit }}, }};
+let OneBacking {{ allocation, raw }} = g; let o{n} = allocation; let slot{n} = into_slot<{type_}>(raw);
+let life{n} = lifetime_domain(); let w{n} = loan_read(life{n}) {{ |s| initialize(slot{n}, {value}, s) }};
+{body}let y{n} = loan_exclusive_read(life{n}) {{ |z| destroy(w{n}, z) }}; let z{n} = erase_slot<{type_}>(y{n});
+deallocate(o{n}, z{n}); finalize_domain(life{n}); unit }}, }};
 """
 
     def domains(self, steps):

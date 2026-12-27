@@ -2326,6 +2326,7 @@ static bool copy_call_integer_shift(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedNodeView *const rhs = nl_checked_node_view(f, right);
     const NLIntegerType *const integer =
         copy_call_integer_type(f->context, node->type);
+    const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
     NLSemanticValueView a, b, result;
     if (!plan->world_sealed || !integer || node->argument_count != 2 || !lhs ||
         !rhs || left >= right || right >= id || rhs->next_argument ||
@@ -2339,7 +2340,7 @@ static bool copy_call_integer_shift(CopyCallPlan *plan, CopyCallFrame *frame,
     bool known = false;
     size_t bits = 0;
     const NLIntegerEvaluation evaluation =
-        nl_integer_shift_eval(integer, a, b, &known, &bits);
+        nl_integer_shift_eval(integer, op, a, b, &known, &bits);
     if (evaluation == NL_INTEGER_FORBIDDEN)
         return false;
     if (evaluation != NL_INTEGER_PROVEN) {
@@ -2347,9 +2348,8 @@ static bool copy_call_integer_shift(CopyCallPlan *plan, CopyCallFrame *frame,
             frame->function ? frame->function->body : NULL;
         bool fits = nl_integer_unentered(a) || nl_integer_unentered(b) ||
                     nl_integer_replay_unentered(f, id, body);
-        if (!fits &&
-            !nl_integer_replay_linear(f, id, body, integer, NL_INTEGER_SHR,
-                                      left, right, &fits)) {
+        if (!fits && !nl_integer_replay_linear(f, id, body, integer, op, left,
+                                               right, &fits)) {
             plan->range_oom = true;
             return false;
         }
@@ -3709,9 +3709,29 @@ static bool copy_call_expression(CopyCallPlan *plan, CopyCallFrame *frame,
                node->scalar_result.value <= nl_integer_mask(integer);
     }
     case NL_CHECKED_INTEGER_BINARY:
-        return nl_integer_read_op(f->source, node->name) == NL_INTEGER_SHR
+        return nl_integer_shift(nl_integer_read_op(f->source, node->name))
                    ? copy_call_integer_shift(plan, frame, id, depth)
                    : copy_call_integer_binary(plan, frame, id, depth);
+    case NL_CHECKED_INTEGER_NEGATION: {
+        const NLIntegerType *const integer =
+            copy_call_integer_type(f->context, node->type);
+        const NLCheckedNodeView *const operand =
+            nl_checked_node_view(f, node->first_argument);
+        NLSemanticValueView value;
+        return plan->world_sealed && integer &&
+               integer->family == NL_INTEGER_MODULAR &&
+               node->argument_count == 1 && node->first_argument < id &&
+               operand && !operand->next_argument &&
+               operand->type == node->type &&
+               copy_call_expression(plan, frame, node->first_argument,
+                                    depth + 1) &&
+               copy_call_scalar_value(f, operand, &value) &&
+               node->has_scalar_result &&
+               node->scalar_result.type == node->type &&
+               node->scalar_result.known == value.scalar_known &&
+               node->scalar_result.value ==
+                   nl_integer_negated(integer, value.scalar_value);
+    }
     case NL_CHECKED_U8_LITERAL:
         return node->type == plan->u8 && node->has_scalar_result &&
                node->scalar_result.known &&
@@ -3855,6 +3875,7 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fputs("(uintptr_t)", stream) >= 0 &&
                copy_call_emit_value(stream, f, node->first_argument, depth);
     if (node->kind == NL_CHECKED_INTEGER_BINARY ||
+        node->kind == NL_CHECKED_INTEGER_NEGATION ||
         nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
     return v1_emit_scalar(stream, node);
@@ -4424,7 +4445,7 @@ static bool copy_call_emit_integer_binary(FILE *stream,
     const NLIntegerType *integer =
         copy_call_integer_type(f->context, lhs->type);
     const NLIntegerOp op = nl_integer_read_op(f->source, node->name);
-    const bool shift = op == NL_INTEGER_SHR;
+    const bool shift = nl_integer_shift(op);
     const NLCheckedNodeId actuals[] = {left, right};
     for (size_t i = 0; i < 2; ++i)
         if (!copy_call_emit_expression(stream, f, actuals[i], depth, plan) ||
@@ -5051,6 +5072,16 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                    : copy_call_emit_match(stream, f, id, depth, plan);
     if (kind == NL_CHECKED_INTEGER_BINARY)
         return copy_call_emit_integer_binary(stream, f, id, depth, plan);
+    if (kind == NL_CHECKED_INTEGER_NEGATION)
+        return copy_call_emit_expression(stream, f, node->first_argument, depth,
+                                         plan) &&
+               v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
+               copy_call_emit_type(stream, f->context, node->type) &&
+               fprintf(stream, " nl_binary_%zu = (", id) >= 0 &&
+               copy_call_emit_type(stream, f->context, node->type) &&
+               fputs(")(UINTMAX_C(0) - (uintmax_t)", stream) >= 0 &&
+               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               fputs(");\n", stream) >= 0;
     if (nl_if_field_scalar_operation(kind))
         return copy_call_emit_binary(stream, f, id, depth, plan);
     return true;

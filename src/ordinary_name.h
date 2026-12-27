@@ -10,6 +10,7 @@ typedef enum {
     NL_NAME_ADMISSIBLE,
     NL_NAME_CORE_UNIT,
     NL_NAME_CORE_BOOL,
+    NL_NAME_CORE_NUMBER,
     NL_NAME_RESERVED_STRUCTURAL
 } NLOrdinaryNameClass;
 
@@ -21,6 +22,12 @@ static inline NLOrdinaryNameClass nl_ordinary_name_class(const void *bytes,
     if ((length == 4 && memcmp(bytes, "true", 4) == 0) ||
         (length == 5 && memcmp(bytes, "false", 5) == 0))
         return NL_NAME_CORE_BOOL;
+    static const char numbers[][6] = {"i8",  "i16", "i32",   "i64", "u8",
+                                      "u16", "u32", "u64",   "m8",  "m16",
+                                      "m32", "m64", "usize", "byte"};
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(*numbers); ++i)
+        if (strlen(numbers[i]) == length && !memcmp(bytes, numbers[i], length))
+            return NL_NAME_CORE_NUMBER;
     if ((length == 2 && memcmp(bytes, "fn", 2) == 0) ||
         (length == 3 && memcmp(bytes, "let", 3) == 0) ||
         (length == 6 && memcmp(bytes, "return", 6) == 0) ||
@@ -46,6 +53,9 @@ static inline const char *nl_ordinary_name_message(NLOrdinaryNameClass kind)
         return "unit is a core spelling and cannot be an ordinary lexical name";
     if (kind == NL_NAME_CORE_BOOL)
         return "true and false are core bool literal spellings and cannot be "
+               "ordinary lexical names";
+    if (kind == NL_NAME_CORE_NUMBER)
+        return "integer types and byte are core spellings and cannot be "
                "ordinary lexical names";
     return "structural spelling is reserved from the ordinary lexical "
            "namespace";

@@ -28,6 +28,16 @@ def cases():
     unit
 }
 """
+    yield "shadowed-conversion", """fn narrow(n: u8) -> u16 { u16(n) }
+
+fn main() -> unit {
+    let n = u8(8);
+    let narrow = u8(9);
+    let observed = narrow(n);
+    observed;
+    unit
+}
+"""
     yield "typed-carry-boundary", """fn main() -> unit {
     let observed = loop (phase = u16(1)) {
         if (phase < u16(2)) {

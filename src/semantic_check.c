@@ -315,6 +315,36 @@ static void unproved(Check *check, NLSourceSpan span, const char *code,
                  : message);
 }
 
+#define NUMBER_TEXT(number) #number
+#define LIMIT_TEXT(number) NUMBER_TEXT(number)
+
+/* Every table of the context has the same limit. */
+static const char *full_table(const NLSemanticContext *c)
+{
+    if (c->value_count == NL_SEMANTIC_MAX_ENTRIES)
+        return "one entry and all of its calls have more than " LIMIT_TEXT(
+            NL_SEMANTIC_MAX_ENTRIES) " values, and each call checks the body "
+                                     "of its function again; make the calls "
+                                     "in a loop, or make fewer of them";
+    if (c->binding_count == NL_SEMANTIC_MAX_ENTRIES ||
+        c->place_count == NL_SEMANTIC_MAX_ENTRIES)
+        return "one entry and all of its calls have more than " LIMIT_TEXT(
+            NL_SEMANTIC_MAX_ENTRIES) " names and places, and each call checks "
+                                     "the body of its function again; make "
+                                     "the calls in a loop, or make fewer of "
+                                     "them";
+    return "P3 implementation resource budget exceeded";
+}
+
+static const char many_fields[] = "a struct has more than " LIMIT_TEXT(
+    NL_SEMANTIC_MAX_FIELDS) " fields; put some of them into another struct";
+
+/* The program is not wrong. It is larger than this compiler accepts. */
+static void too_many(Check *check, NLSourceSpan span, const char *message)
+{
+    fail(check, NL_CHECK_RESOURCE_LIMIT, span, "P3-RESOURCE-LIMIT", message);
+}
+
 static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
 {
     if (status == NL_CHECK_OK) {
@@ -326,9 +356,8 @@ static bool host(Check *check, NLCheckStatus status, NLSourceSpan span)
                                              : "P3-INTERNAL",
          status == NL_CHECK_OUT_OF_MEMORY
              ? "host allocation failed during semantic checking"
-         : status == NL_CHECK_RESOURCE_LIMIT
-             ? "P3 implementation resource budget exceeded"
-             : "invalid semantic module state");
+         : status == NL_CHECK_RESOURCE_LIMIT ? full_table(check->context)
+                                             : "invalid semantic module state");
     return false;
 }
 
@@ -390,6 +419,14 @@ static bool lexical_source_name(Check *check, NLSourceSpan span)
     return lexical_name(check, bytes.bytes, bytes.length, span);
 }
 
+/* The number types are established names. So a declaration of one conflicts
+ * with it, and the registration says so. */
+static bool type_source_name(Check *check, NLSourceSpan span)
+{
+    return nl_integer_type_name(check->source, span) ||
+           equal_name(check, span, "byte") || lexical_source_name(check, span);
+}
+
 static NLSymbolId lexical_binding(Check *check, NLSourceSpan span)
 {
     for (size_t i = check->context->binding_count; i > check->namespace_floor;
@@ -419,7 +456,14 @@ static NLCheckedNodeView *view(Check *check, NLCheckedNodeId id)
 static NLCheckedNodeId add(Check *check, NLCheckedNodeView node)
 {
     NLCheckedNodeId id = 0;
-    (void)host(check, nl_checked_add(check->artifact, node, &id), node.span);
+    const NLCheckStatus status = nl_checked_add(check->artifact, node, &id);
+    if (status == NL_CHECK_RESOURCE_LIMIT)
+        too_many(check, node.span,
+                 "one body has more than " LIMIT_TEXT(
+                     NL_SEMANTIC_MAX_ENTRIES) " operations; move some of them "
+                                              "to another function");
+    else
+        (void)host(check, status, node.span);
     return id;
 }
 
@@ -3532,7 +3576,14 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
              "explicit conversion requires distinct integer types");
         return 0;
     }
-    if (!nl_integer_conversion_type(source) ||
+    if (nl_integer_representation(source) &&
+        !nl_integer_conversion_pair(source, target)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
+             "NUMERIC-CONVERSION-TYPE",
+             "a modular integer converts only from a usize and to a usize");
+        return 0;
+    }
+    if (!nl_integer_conversion_pair(source, target) ||
         !nl_integer_operand_bits_fit(source, input)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
              "NUMERIC-CONVERSION-TYPE", "expected an ordinary integer operand");
@@ -4360,7 +4411,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
         }
         if ((to_address || to_coordinate) && local_address_context(check))
             return local_address(check, syntax, to_address);
-        if (nl_integer_conversion_type(integer))
+        if (nl_integer_representation(integer))
             return ordinary_integer_conversion(check, syntax, integer);
         fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->data.call.callee,
              "P3-UNKNOWN-CALLEE", "unknown semantic callee");
@@ -5650,6 +5701,7 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
 static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
 {
     const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLIntegerOp op = nl_integer_read_op(check->source, operator);
     const NLCheckedNodeId left = expression(check, syntax->data.equality.left);
     const NLCheckedNodeId right =
         left ? expression(check, syntax->data.equality.right) : 0;
@@ -5680,13 +5732,13 @@ static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
     size_t bits = 0;
     check->proof_limited = false;
     const NLIntegerEvaluation result =
-        nl_integer_shift_eval(type, a, b, &known, &bits);
+        nl_integer_shift_eval(type, op, a, b, &known, &bits);
     if (result != NL_INTEGER_PROVEN) {
         bool fits = nl_integer_unentered(a) || nl_integer_unentered(b) ||
                     logical_right_not_evaluated(check);
-        if (!fits && !nl_integer_linear_arithmetic(
-                         check->artifact, c, type, NL_INTEGER_SHR, left, right,
-                         checked_path(check), &fits)) {
+        if (!fits &&
+            !nl_integer_linear_arithmetic(check->artifact, c, type, op, left,
+                                          right, checked_path(check), &fits)) {
             (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
             return 0;
         }
@@ -5703,6 +5755,43 @@ static NLCheckedNodeId integer_shift(Check *check, const NLSyntaxView *syntax)
     }
     return integer_binary_result(check, syntax, left, right, lhs.type, known,
                                  bits);
+}
+
+/* Section 5.3: zero minus the operand, modulo the width. */
+static NLCheckedNodeId integer_negation(Check *check,
+                                        const NLSyntaxView *syntax)
+{
+    const NLSourceSpan operator= syntax->data.equality.operator_span;
+    const NLCheckedNodeId id = expression(check, syntax->data.equality.right);
+    if (!id || check->terminated)
+        return id;
+    const NLValueId operand = one_result(check, id);
+    if (!operand)
+        return 0;
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticValueView value = c->values[operand - 1];
+    const NLIntegerType *const type = checked_integer(c, value.type);
+    if (!type || type->family != NL_INTEGER_MODULAR) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operator,
+             "P5-EXPECTED-EXPRESSION",
+             "unary - takes an m8, m16, m32 or m64; subtract from zero for "
+             "another integer type");
+        return 0;
+    }
+    if (value.dependencies != NL_DEPENDENCY_FREE ||
+        value.value_dependency_count) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, operator,
+             "INTEGER-DEPENDENCY-PRECISION",
+             "integer operands need dependency-free values");
+        return 0;
+    }
+    const NLCheckedNodeId result = local_scalar_result(
+        check, syntax->span, id, 0, NL_CHECKED_INTEGER_NEGATION,
+        (NLScalarValue){value.type, value.scalar_known,
+                        nl_integer_negated(type, value.scalar_value)});
+    if (result)
+        view(check, result)->name = operator;
+    return result;
 }
 
 /* Numeric comparison never proves root identity or memory access. Unknown
@@ -7181,7 +7270,7 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         node->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
         node->kind != NL_SYNTAX_USIZE_DIVISION &&
         node->kind != NL_SYNTAX_USIZE_REMAINDER &&
-        node->kind != NL_SYNTAX_SHIFT &&
+        node->kind != NL_SYNTAX_SHIFT && node->kind != NL_SYNTAX_NEGATION &&
         node->kind != NL_SYNTAX_ARRAY4_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_FIXED_ARRAY_CONSTRUCTOR &&
         node->kind != NL_SYNTAX_AGGREGATE &&
@@ -7233,6 +7322,8 @@ static NLCheckedNodeId evaluated_expression(Check *check,
         result = usize_arithmetic(check, syntax);
     } else if (node->kind == NL_SYNTAX_SHIFT) {
         result = integer_shift(check, node);
+    } else if (node->kind == NL_SYNTAX_NEGATION) {
+        result = integer_negation(check, node);
     } else if (node->kind == NL_SYNTAX_U8_LITERAL ||
                node->kind == NL_SYNTAX_U16_LITERAL ||
                node->kind == NL_SYNTAX_INTEGER_LITERAL ||
@@ -9902,7 +9993,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     /* Save owned checked body evidence; no source expansion into caller nodes.
      */
     if (caller->artifact->body_count == NL_CHECKED_MAX_BODY_CALLS) {
-        (void)host(&body, NL_CHECK_RESOURCE_LIMIT, (NLSourceSpan){0});
+        too_many(caller, view(caller, call_id)->span,
+                 "one body has more than 128 calls; move some of them to "
+                 "another function, or make them in a loop");
         goto failure;
     }
     const size_t count = caller->artifact->body_count;
@@ -10486,11 +10579,16 @@ static bool arm_frame(Check *check, const NLSemanticContext *before,
                                 changed, span, 0);
 }
 
+#define MAX_ARMS 64
+
 static bool save_arm(Check *check, NLCheckedNodeId match,
                      NLCheckedFragment *arm, NLSourceSpan span)
 {
-    if (check->artifact->arm_count == 64) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, span);
+    if (check->artifact->arm_count == MAX_ARMS) {
+        too_many(check, span,
+                 "one body has more than " LIMIT_TEXT(
+                     MAX_ARMS) " arms of if and match; move some of them to "
+                               "another function");
         return false;
     }
     const size_t slot = check->artifact->arm_count;
@@ -15184,7 +15282,10 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     }
     const size_t count = syntax->data.loop.count;
     if (count > NL_CONTROL_MAX_SLOTS) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, syntax->span);
+        too_many(check, syntax->span,
+                 "a loop has more than " LIMIT_TEXT(
+                     NL_CONTROL_MAX_SLOTS) " parameters; put some of them "
+                                           "into a struct");
         return 0;
     }
     NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS] = {0};
@@ -20923,7 +21024,7 @@ check_fragment_by(LoopRoutes *routes, Paths *paths, NLSemanticContext *context,
          root->kind != NL_SYNTAX_USIZE_MULTIPLICATION &&
          root->kind != NL_SYNTAX_USIZE_DIVISION &&
          root->kind != NL_SYNTAX_USIZE_REMAINDER &&
-         root->kind != NL_SYNTAX_SHIFT &&
+         root->kind != NL_SYNTAX_SHIFT && root->kind != NL_SYNTAX_NEGATION &&
          root->kind != NL_SYNTAX_LOCAL_READ_LOAN &&
          root->kind != NL_SYNTAX_LOCAL_WRITE_LOAN &&
          root->kind != NL_SYNTAX_ALLOCATED_TRY &&
@@ -22242,8 +22343,10 @@ static bool register_nominal_family(Check *check, const NLSyntaxView *decl)
     }
     if (c->nominal_family || nl_syntax_next_argument(formals) != NULL)
         goto profile;
-    if (decl->data.avs_struct.count > NL_SEMANTIC_MAX_FIELDS)
-        return host(check, NL_CHECK_RESOURCE_LIMIT, decl->span);
+    if (decl->data.avs_struct.count > NL_SEMANTIC_MAX_FIELDS) {
+        too_many(check, decl->span, many_fields);
+        return false;
+    }
     const NLSourceSpan name = decl->data.avs_struct.name;
     if (!lexical_source_name(check, name))
         return false;
@@ -22477,7 +22580,7 @@ profile:
 /* Bounded source plumbing into the existing transactional registry. */
 static bool register_avs(Check *check, const NLSyntaxView *s)
 {
-    if (!lexical_source_name(check, s->data.avs_struct.name))
+    if (!type_source_name(check, s->data.avs_struct.name))
         return false;
     char *name = source_name_copy(check, s->data.avs_struct.name);
     char *labels[2] = {NULL, NULL};
@@ -22603,7 +22706,7 @@ static NLTypeId complete_copy_product(Check *check, UnitTypeDeclaration *d)
     const size_t members = s->data.avs_struct.count;
     NLAggregateField fields[NL_SEMANTIC_MAX_FIELDS] = {0};
     if (!members || members > NL_SEMANTIC_MAX_FIELDS) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, s->span);
+        too_many(check, s->span, many_fields);
         return 0;
     }
     bool owning = false;
@@ -22668,7 +22771,9 @@ static NLTypeId complete_copy_sum(Check *check, const UnitTypeDeclaration *d)
     const char *const code = "SUM-PAYLOAD-PROFILE";
     const size_t count = s->data.sum_declaration.count;
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS) {
-        (void)host(check, NL_CHECK_RESOURCE_LIMIT, s->span);
+        too_many(check, s->span,
+                 "a sum has more than " LIMIT_TEXT(
+                     NL_SEMANTIC_MAX_VARIANTS) " variants");
         return 0;
     }
     NLSumVariant variants[NL_SEMANTIC_MAX_VARIANTS] = {0};
@@ -22768,7 +22873,7 @@ static bool complete_nominal_applications(Check *check,
 static bool register_recursive(Check *check, const NLSyntaxView *s,
                                NLTypeId *registered)
 {
-    if (!lexical_source_name(check, s->data.avs_struct.name))
+    if (!type_source_name(check, s->data.avs_struct.name))
         return false;
     char *name = source_name_copy(check, s->data.avs_struct.name);
     char *labels[4] = {0};
@@ -23022,7 +23127,10 @@ register_function_unit(NLSemanticContext *context,
                 continue;
             }
             if (total == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS) {
-                (void)host(&check, NL_CHECK_RESOURCE_LIMIT, s->span);
+                too_many(&check, s->span,
+                         "a unit has more than " LIMIT_TEXT(
+                             NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS) " functio"
+                                                                    "ns");
                 goto failure;
             }
             if (!lexical_source_name(&check, s->data.function.name))
@@ -23094,7 +23202,7 @@ register_function_unit(NLSemanticContext *context,
             const NLSourceSpan name = sum ? d->syntax->data.sum_declaration.name
                                           : d->syntax->data.avs_struct.name;
             check.type_failure_source = d->source;
-            if (!lexical_source_name(&check, name))
+            if (!type_source_name(&check, name))
                 goto failure;
             d->name = source_name_copy(&check, name);
             if (!d->name)
@@ -23229,7 +23337,10 @@ register_function_unit(NLSemanticContext *context,
                 goto duplicate;
         }
         if (s->data.function.count > NL_SEMANTIC_MAX_PARAMETERS) {
-            (void)host(&check, NL_CHECK_RESOURCE_LIMIT, s->span);
+            too_many(&check, s->span,
+                     "a function has more than " LIMIT_TEXT(
+                         NL_SEMANTIC_MAX_PARAMETERS) " parameters; put some "
+                                                     "of them into a struct");
             goto failure;
         }
         NLTypeId types[NL_SEMANTIC_MAX_PARAMETERS] = {0};

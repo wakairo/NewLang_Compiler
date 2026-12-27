@@ -477,7 +477,7 @@ NLCheckStatus nl_semantic_register_function_body(NLSemanticContext *,
  * two-u8-field nominal declaration in one input; it is registered in the same
  * candidate before body checking, not a general type declaration model.
  * Names are collected in deterministic spelling order; IDs are not file IDs. */
-#define NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS 128
+#define NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS 1024
 typedef struct {
     size_t input_index;
     NLCheckDiagnostic diagnostic;

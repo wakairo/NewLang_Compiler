@@ -6686,6 +6686,41 @@ typedef struct {
     NLCheckStatus status;   /* output: why CHECK or C17 refused the unit */
 } UnitReading;
 
+/* An accepted unit that does not become C. A main with another result is one of
+ * its functions, and only not the entry of a program (section 31). */
+static int report_unsupported(const NLSource *source, const NLSyntaxTree *unit,
+                              const NLSemanticContext *context,
+                              const char *message, const char *path)
+{
+    const NLSyntaxView *const root =
+        nl_syntax_node_view(nl_syntax_tree_root(unit));
+    for (const NLSyntaxNode *n = root->data.function_unit.declarations; n;
+         n = nl_syntax_next_argument(n)) {
+        const NLSyntaxView *const declaration = nl_syntax_node_view(n);
+        if (declaration->kind != NL_SYNTAX_FUNCTION ||
+            !nl_array4_word(source, declaration->data.function.name, "main"))
+            continue;
+        for (size_t i = 0; i < context->function_count; ++i)
+            if (!strcmp(context->functions[i].name, "main") &&
+                context->functions[i].result !=
+                    nl_semantic_unit_type(context)) {
+                const NLCheckDiagnostic entry = {
+                    .diagnostic = {.severity = NL_DIAG_ERROR,
+                                   .category = "unsupported",
+                                   .code = "V1-BACKEND-UNSUPPORTED",
+                                   .message =
+                                       "a program starts at fn main() -> unit, "
+                                       "and this main returns another type"},
+                    .span = declaration->data.function.name};
+                return render_check_failure(source, &entry,
+                                            &(NLDiagnosticPath){0}) == 3
+                           ? 4
+                           : 1;
+            }
+    }
+    return report_error("V1-BACKEND-UNSUPPORTED", message, path, 4);
+}
+
 static int compile_v0_reading(const char *path, bool check_only,
                               const char *export_name, FILE *output,
                               const ExportLibrary *library,
@@ -6884,9 +6919,9 @@ static int compile_v0_reading(const char *path, bool check_only,
     if (needs_copy_emitter &&
         (export_name || !root_view ||
          root_view->type != nl_semantic_unit_type(context))) {
-        result = report_error(
-            "V1-BACKEND-UNSUPPORTED",
-            "checked control needs the ordinary unit entry emitter", path, 4);
+        result = report_unsupported(
+            source, unit, context,
+            "checked control needs the ordinary unit entry emitter", path);
         goto cleanup;
     }
 
@@ -6913,10 +6948,10 @@ static int compile_v0_reading(const char *path, bool check_only,
                 report_error("NODE-C-RESOURCE",
                              "qualified emission resource failure", path, 1);
         } else {
-            result = report_error("V1-BACKEND-UNSUPPORTED",
-                                  "local author-premise evidence has no "
-                                  "qualified C17 consumer",
-                                  path, 4);
+            result = report_unsupported(source, unit, context,
+                                        "local author-premise evidence has no "
+                                        "qualified C17 consumer",
+                                        path);
         }
         free(qualified_c);
         goto cleanup;
@@ -6963,9 +6998,9 @@ static int compile_v0_reading(const char *path, bool check_only,
                                   "bounded mixed emission resource failure",
                                   path, 1);
         } else {
-            result = report_error(
-                "V1-BACKEND-UNSUPPORTED",
-                "mixed H plus T has no dual-carrier C17 proof", path, 4);
+            result = report_unsupported(
+                source, unit, context,
+                "mixed H plus T has no dual-carrier C17 proof", path);
         }
         free(mixed_c);
         goto cleanup;
@@ -6990,21 +7025,23 @@ static int compile_v0_reading(const char *path, bool check_only,
                 "NODE-C-RESOURCE",
                 "ownership transport emission resource failure", path, 1);
         else
-            result = report_error(
-                "V1-BACKEND-UNSUPPORTED",
+            result = report_unsupported(
+                source, unit, context,
                 "checked ownership transport has no qualified C17 consumer",
-                path, 4);
+                path);
         free(transport_c);
         goto cleanup;
     }
     if (!export_name && root_view &&
         root_view->type == nl_semantic_core_type(context, NL_TYPE_USIZE)) {
-        result = guarded_usize_emit(output, entry) && fflush(output) == 0
-                     ? 0
-                     : report_error("V1-BACKEND-UNSUPPORTED",
-                                    "usize result has no authenticated guarded "
-                                    "quantity C17 plan",
-                                    path, ferror(output) ? 1 : 4);
+        result = guarded_usize_emit(output, entry) && fflush(output) == 0 ? 0
+                 : ferror(output)
+                     ? report_error("V0-C-OUTPUT", "failed to emit Checked-C",
+                                    path, 1)
+                     : report_unsupported(source, unit, context,
+                                          "usize result has no authenticated "
+                                          "guarded quantity C17 plan",
+                                          path);
         goto cleanup;
     }
     V0Program program = {.unit = nl_semantic_unit_type(context),
@@ -7122,9 +7159,9 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
     if (context->nominal_family && context->nominal_family->function) {
         if (!nominal_c17_main(entry, root, &program)) {
-            result =
-                report_error("V1-BACKEND-UNSUPPORTED",
-                             "nominal main has no qualified C17 body", path, 4);
+            result = report_unsupported(
+                source, unit, context, "nominal main has no qualified C17 body",
+                path);
             goto cleanup;
         }
         goto emit;
@@ -7224,18 +7261,19 @@ copy_call:
                      : report_error("V0-C-OUTPUT", "failed to emit Checked-C",
                                     path, 1);
     } else {
-        result = report_error("V1-BACKEND-UNSUPPORTED",
-                              "accepted program uses a construct outside the "
-                              "V0/V1 Checked-C spine",
-                              path, 4);
+        result =
+            report_unsupported(source, unit, context,
+                               "accepted program uses a construct outside the "
+                               "V0/V1 Checked-C spine",
+                               path);
     }
     goto cleanup;
 
 unsupported_contracts:
-    result = report_error("V1-BACKEND-UNSUPPORTED",
-                          "contracts=assume needs qualified ordinary C17 "
-                          "assertion lowering",
-                          path, 4);
+    result = report_unsupported(source, unit, context,
+                                "contracts=assume needs qualified ordinary C17 "
+                                "assertion lowering",
+                                path);
     goto cleanup;
 
 invalid_evidence:
