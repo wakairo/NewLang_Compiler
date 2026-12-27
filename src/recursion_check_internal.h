@@ -322,6 +322,10 @@ static NLCheckStatus cycle_mark(NLSemanticContext *c)
         for (size_t j = 0; j < count && !c->functions[i].cycle; ++j)
             if (reach[i * count + j] && reach[j * count + i])
                 c->functions[i].cycle = j + 1;
+    for (size_t i = 0; i < count; ++i)
+        for (size_t j = 0; j < count; ++j)
+            c->functions[i].enters_cycle |=
+                reach[i * count + j] && c->functions[j].cycle;
 done:
     free(reach);
     free(stack);

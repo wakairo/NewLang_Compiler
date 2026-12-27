@@ -182,6 +182,7 @@ typedef struct {
      * as far as the signature tells, and the first function of its cycle. */
     NLFunctionBody *summary;
     size_t cycle;
+    bool enters_cycle; /* it is in a cycle, or its calls lead to one */
 } NLFunctionEntry;
 /* The conditions that nothing gets past, where an operation behind them was
  * accepted for that reason alone. */

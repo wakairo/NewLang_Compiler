@@ -103,13 +103,14 @@ use 1 MiB of stack. Set another size in bytes when you compile the generated C:
 operating system, so these points are yours to check:
 
 - The real stack must be larger than the limit. It also holds one more call of
-  such a function, and the calls that leave the cycle. Lower the limit for
-  threads with a small stack.
-- Each thread, each call from C and each new entry into a cycle starts to count
-  again. A cycle that leads through a C function and back into an `export(c)`
-  function is not counted as one.
+  such a function, and the calls that lead to no such function. Lower the limit
+  for threads with a small stack.
+- Each thread and each call from C starts to count again. A cycle that leads
+  through a C function and back into an `export(c)` function is not counted as
+  one.
 - The number of calls that fit depends on the compiler and its options. A build
-  without optimization or with sanitizers stops earlier. If the compiler makes a loop of the calls, they need no stack and do not stop.
+  without optimization or with sanitizers stops earlier. If the compiler makes a
+  loop of the calls, they need no stack and do not stop.
 - The C stops with an error, instead of running unchecked, where GCC or Clang is
   missing or the processor is not one whose stack is known to grow down.
 

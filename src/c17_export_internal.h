@@ -651,7 +651,7 @@ static bool export_emit_definition(FILE *stream, const NLSemanticContext *c,
     if (fprintf(stream, "    %snl_fn_%zu(",
                 function->result == nl_semantic_unit_type(c) ? "" : "return ",
                 call->function) < 0 ||
-        (function->summary &&
+        (function->enters_cycle &&
          fprintf(stream, "nl_stack_end()%s", function->count ? ", " : "") < 0))
         return false;
     for (size_t i = 0; i < function->count; ++i) {

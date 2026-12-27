@@ -228,6 +228,16 @@ int main(void)
     return 0;
 }
 """
+# Ordinary functions lead from each cycle to the next one. All of them together have one limit.
+CHAIN = "".join(
+    f"fn f{i}(n: usize) -> m32 {{ if (n == usize(0)) {{ let r = {f'p{i + 1}()' if i < 11 else 'm32(0)'}; r }} else {{ "
+    f"let s = f{i}(n - usize(1)); s + m32(1) }} }}\nfn p{i}() -> m32 {{ let r = f{i}(usize(DEPTH)); r }}\n"
+    for i in range(12)) + "fn main() -> unit { let r = p0(); assert(r == m32(TOTAL)); unit }\n"
+# The call of the cycle is in an arm that is never entered.
+UNUSED = """fn f(n: usize) -> usize { if (n == usize(0)) { n } else { let r = f(n - usize(1)); r } }
+fn once(a: bool) -> usize { if (a) { f(usize(3)) } else { usize(1) } }
+fn main() -> unit { let r = once(false); assert(r == usize(1)); unit }
+"""
 LIBRARY = """#include <stdlib.h>
 #include "deep.h"
 int main(int count, char **words) { (void)count; return again(strtoull(words[1], 0, 10)) != 7; }
@@ -301,6 +311,11 @@ def main():
                       run(root, "wide", WIDE.replace("DEPTH", str(depth)),
                           [level, f"-DNEWLANG_RECURSION_STACK={limit}"]),
                       None if expected and level == "-O2" else expected)
+        for depth, limit, expected in ((20, None, False), (100, 32768, True), (3000, None, True)):
+            defines = ["-O0", *([f"-DNEWLANG_RECURSION_STACK={limit}"] if limit else [])]
+            text = CHAIN.replace("DEPTH", str(depth)).replace("TOTAL", str(12 * depth))
+            stops(f"chain {depth} {limit}", run(root, "chain", text, defines), expected)
+        stops("unused", run(root, "unused", UNUSED), False)
         stops("large", run(root, "large", LARGE), False)
         driver = root / "threads.c"
         driver.write_text(THREADS)
@@ -332,7 +347,7 @@ def main():
                 failures.append(f"{case[0]}: {done}")
     if failures:
         raise SystemExit("\n".join(failures))
-    print(f"RECURSION right={len(RIGHT) + len(SAFE)} wrong={len(WRONG)} deep={3 * len(DEEP) + 11} endless={len(ENDLESS) + 1}")
+    print(f"RECURSION right={len(RIGHT) + len(SAFE)} wrong={len(WRONG)} deep={3 * len(DEEP) + 15} endless={len(ENDLESS) + 1}")
 
 
 if __name__ == "__main__":
