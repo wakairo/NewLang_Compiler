@@ -1,0 +1,170 @@
+"""A call uses the answer of an earlier call of the same function only when both are alike (#2567).
+
+usage: reuse.py NEWLANGC CC
+
+Each pair has two uses of one function. The first is right, and the second is wrong for a reason that only its
+arguments tell. The wrong one is refused alone, before the right one and after it. The last program would walk more
+bodies than the limit allows if each call walked one."""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+newlangc, cc = sys.argv[1:]
+ARRAY = "let g = Array<u8,8>{%s}; " % ", ".join(["u8(0)"] * 8)
+AT_R = " let q = loan_read(g) { |z| read(element(array_span(z), r)) };"
+BYTES = "let c = Array<u8,3>{u8(1), u8(1), u8(1)}; "
+SECOND = "let r = usize(loan_read(c) { |z| read(element(array_span(z), usize(1))) });" + AT_R
+W = "struct W { size: usize, other: usize }\n"
+ONE_W = "let a = W { size: usize(1), other: usize(1) }; "
+SUM = "sum E { A(usize), B(usize) }\n"
+STORE_SECOND = """fn h(a: span<write,u8>) -> unit {
+    if (usize(1) < len(a)) { store(element(a, usize(1)), u8(9)) } else { unit }
+}"""
+STORE_FIRST = """fn h(a: span<write,u8>) -> unit {
+    if (usize(0) < len(a)) { store(element(a, usize(0)), u8(9)) } else { unit }
+}"""
+TWO_REFS = """fn h(p: ref<write,usize>, q: ref<write,usize>) -> usize {
+    store(p, usize(3)); store(q, usize(9)); read(p)
+}"""
+OPTION = "fn opt(n: usize) -> Option<usize> { if (n < usize(5)) { Option<usize>::Some(n) } else { Option<usize>::None } }\n"
+
+
+def large(kind):
+    """A body with enough branches that a call which knows more uses the answer of one that knows less."""
+    arms = " ".join(f"if (m == usize({i})) {{ return x; }} else {{ unit }};" for i in range(20))
+    return f"fn h(x: {kind}, m: usize) -> {kind} {{ {arms} x }}"
+
+
+def lend(name, ref, body):
+    return f"loan_write({name}) {{ |{ref}| {body} }}"
+
+
+def when(condition, body):
+    return f"if ({condition}) {{ {body} unit }} else {{ unit }};"
+
+
+SMALL = "let k = i32(n % usize(9)) - i32(4); "
+SPAN_REF = """fn h(s: span<write,usize>, e: ref<write,usize>) -> usize {
+    if (usize(0) < len(s)) { store(e, usize(3)); store(element(s, usize(0)), usize(9)); read(e) } else { usize(3) }
+}"""
+ARRAYS = "let a = Array<usize,2>{usize(1), usize(1)}; let b = Array<usize,2>{usize(1), usize(1)}; "
+PAIRS = {
+    "known value": ("fn h(x: usize) -> usize { x }", "let r = h(usize(3));" + AT_R, "let r = h(usize(9));" + AT_R),
+    "upper bound": (large("usize"), when("n < usize(3)", "let r = h(n, m);" + AT_R),
+                    when("n < usize(30)", "let r = h(n, m);" + AT_R)),
+    "lower bound": (large("usize"), when("usize(5) <= n && n < usize(30)", "let r = h(n, m); let q = r - usize(5);"),
+                    when("usize(2) <= n && n < usize(30)", "let r = h(n, m); let q = r - usize(5);")),
+    "not zero": (large("i32"), SMALL + when("k != i32(0)", "let r = h(k, m); let q = i32(9) / r;"),
+                 SMALL + "let r = h(k, m); let q = i32(9) / r;"),
+    "not all ones": (large("i32"), SMALL + when("k != i32(0)", when(
+        "k != i32(-1)", "let r = h(k, m); let q = i32(-2147483648) / r;")),
+        SMALL + when("k != i32(0)", "let r = h(k, m); let q = i32(-2147483648) / r;")),
+    "variant": (SUM + "fn h(e: E) -> usize { match e { A(v) => { usize(3) }, B(v) => { usize(9) }, } }",
+                "let r = h(E::A(usize(1)));" + AT_R, "let r = h(E::B(usize(1)));" + AT_R),
+    "variant or either": (OPTION + "fn h(o: Option<usize>) -> usize { match o { None => { usize(9) }, Some(v) => { usize(3) }, } }",
+                          "match opt(n) { None => { unit }, Some(v) => { let r = h(Option<usize>::Some(v));" + AT_R + " unit }, };",
+                          "let r = h(opt(n));" + AT_R),
+    "payload": (SUM + "fn h(e: E) -> usize { match e { A(v) => { v }, B(v) => { v }, } }",
+                "let r = h(E::A(usize(3)));" + AT_R, "let r = h(E::A(usize(9)));" + AT_R),
+    "payload of a joined sum": (
+        "fn h(o: Option<usize>) -> usize { match o { None => { usize(1) }, Some(v) => { v }, } }",
+        "let o = if (n < usize(3)) { Option<usize>::Some(n) } else { Option<usize>::None }; let r = h(o);" + AT_R,
+        "let o = if (n < usize(30)) { Option<usize>::Some(n) } else { Option<usize>::None }; let r = h(o);" + AT_R),
+    "what a ref lends": (
+        "fn h(a: ref<read,Array<usize,2>>) -> usize { read(element(array_span(a), usize(0))) }",
+        "let c = Array<usize,2>{usize(1), usize(1)}; let r = loan_read(c) { |z| h(z) };" + AT_R,
+        "let c = Array<usize,2>{usize(9), usize(9)}; let r = loan_read(c) { |z| h(z) };" + AT_R),
+    "variant that a ref lends": (
+        SUM + "fn h(p: ref<read,E>) -> usize { match p { A(v) => { usize(3) }, B(v) => { usize(9) }, } }",
+        "let e = E::A(usize(1)); let r = loan_read(e) { |x| h(x) };" + AT_R,
+        "let e = E::B(usize(1)); let r = loan_read(e) { |x| h(x) };" + AT_R),
+    "start of a span": (
+        STORE_FIRST, BYTES + lend("c", "z", "h(subspan(array_span(z), usize(2), usize(1)))") + "; " + SECOND,
+        BYTES + lend("c", "z", "h(subspan(array_span(z), usize(1), usize(1)))") + "; " + SECOND),
+    "length of a span": (
+        STORE_SECOND, BYTES + lend("c", "z", "h(subspan(array_span(z), usize(0), usize(1)))") + "; " + SECOND,
+        BYTES + lend("c", "z", "h(subspan(array_span(z), usize(0), usize(2)))") + "; " + SECOND),
+    "length of a span, two calls deep": (
+        STORE_SECOND + "\nfn k(b: span<write,u8>) -> unit { h(b) }",
+        BYTES + lend("c", "z", "k(subspan(array_span(z), usize(0), usize(1)))") + "; " + SECOND,
+        BYTES + lend("c", "z", "k(array_span(z))") + "; " + SECOND),
+    "one place twice": (
+        TWO_REFS, "let a = usize(1); let b = usize(1); let r = "
+        + lend("a", "x", lend("b", "y", "h(x, y)")) + ";" + AT_R,
+        "let a = usize(1); let r = " + lend("a", "x", "h(x, x)") + ";" + AT_R),
+    "a place and its other field": (
+        W + "fn h(p: ref<write,W>, f: ref<write,usize>) -> usize { store(p@size, usize(3)); store(f, usize(9)); read(p@size) }",
+        ONE_W + "let r = " + lend("a", "x", "h(x, x@other)") + ";" + AT_R,
+        ONE_W + "let r = " + lend("a", "x", "h(x, x@size)") + ";" + AT_R),
+    "a span and its element": (
+        SPAN_REF, ARRAYS + "let r = " + lend("a", "x", lend(
+            "b", "y", "h(array_span(x), element(array_span(y), usize(0)))")) + ";" + AT_R,
+        ARRAYS + "let r = " + lend("a", "x", "let s = array_span(x); h(s, element(s, usize(0)))") + ";" + AT_R),
+    "two elements": (
+        TWO_REFS, ARRAYS + "let r = " + lend(
+            "a", "x", "let s = array_span(x); h(element(s, usize(0)), element(s, usize(1)))") + ";" + AT_R,
+        ARRAYS + "let r = " + lend(
+            "a", "x", "let s = array_span(x); h(element(s, usize(0)), element(s, usize(0)))") + ";" + AT_R),
+    "a sum while its payload is held": (
+        SUM + "fn h(p: ref<write,E>) -> unit { store(p, E::B(usize(1))) }",
+        "let e = E::A(usize(1)); " + lend("e", "x", "h(x)") + ";",
+        "let e = E::A(usize(1)); " + lend(
+            "e", "x", "match x { A(w) => { h(x); let q = read(w); unit }, B(w) => { unit }, }") + ";"),
+    "a payload that ended": (
+        SUM + "fn h(p: ref<write,usize>) -> unit { store(p, usize(9)) }",
+        "let e = E::A(usize(1)); " + lend("e", "x", "match x { A(w) => { h(w) }, B(w) => { unit }, }") + ";",
+        "let e = E::A(usize(1)); " + lend(
+            "e", "x", "match x { A(w) => { store(x, E::B(usize(1))); h(w) }, B(w) => { unit }, }") + ";"),
+}
+DEPTH, WIDTH = 9, 3
+DEEP = "fn f0(x: u32) -> u32 { if (x < u32(1000)) { x + u32(1) } else { x } }\n" + "".join(
+    f"fn f{i}(x: u32) -> u32 {{ " + " ".join(
+        f"let v{k + 1} = f{i - 1}({f'v{k}' if k else 'x'});" for k in range(WIDTH)) + f" v{WIDTH} }}\n"
+    for i in range(1, DEPTH + 1)) + f"""fn main() -> unit {{
+    let a = f{DEPTH}(u32(999));
+    assert(a == u32(1000));
+    let b = f2(u32(5));
+    assert(b == u32(14));
+}}
+"""
+
+
+def run(*command):
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=120)
+    return done.returncode, done.stderr
+
+
+def main():
+    failures = []
+    with tempfile.TemporaryDirectory() as name:
+        source = Path(name) / "reuse.nl"
+
+        def check(declarations, *uses):
+            blocks = "\n".join("{ " + use + " unit };" for use in uses)
+            source.write_text(f"{declarations}\nfn t(n: usize, m: usize) -> unit {{\n{ARRAY}\n{blocks}\nunit }}\n"
+                              "fn main() -> unit { unit }\n")
+            return run(newlangc, "--check", source)
+
+        for label, (declarations, right, wrong) in PAIRS.items():
+            code, stderr = check(declarations, right, right)
+            if code:
+                failures.append(f"{label}: the right use is refused: {stderr[:300]}")
+            for order in ((wrong,), (right, wrong), (wrong, right)):
+                code, stderr = check(declarations, *order)
+                if code != 3 or "LIMIT]" in stderr:
+                    failures.append(f"{label}: the wrong use of {len(order)}: {code} {stderr[:300]}")
+        source.write_text(DEEP)
+        output, program = Path(name) / "deep.c", Path(name) / "deep"
+        for command in ((newlangc, "--emit-c17-to", output, source),
+                        (cc, "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", output, "-o", program), (program,)):
+            code, stderr = run(*command)
+            if code or stderr:
+                failures.append(f"{command[0]}: {code}: {stderr[:1000]}")
+                break
+    return failures
+
+
+found = main()
+print("\n".join(found) or f"{len(PAIRS)} pairs, and {WIDTH**DEPTH} calls deep")
+sys.exit(bool(found))
