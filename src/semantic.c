@@ -98,6 +98,59 @@ void nl_semantic_destroy(NLSemanticContext *context)
     free(context);
 }
 
+/* Adds the types that only the other context has. The ones before them have to
+ * be the same in both. */
+NLCheckStatus nl_sem_extend_types(NLSemanticContext *copy,
+                                  const NLSemanticContext *source)
+{
+    if (source->type_count <= copy->type_count)
+        return NL_CHECK_OK;
+    void *const types =
+        realloc(copy->types, source->type_count * sizeof(*copy->types));
+    if (types == NULL)
+        return NL_CHECK_OUT_OF_MEMORY;
+    copy->types = types;
+    NLCheckStatus status;
+    for (size_t i = copy->type_count; i < source->type_count; ++i) {
+        copy->types[i] = (NLTypeEntry){
+            .view = source->types[i].view,
+            .nominal_family = source->types[i].nominal_family,
+            .nominal_argument = source->types[i].nominal_argument,
+            .incomplete = source->types[i].incomplete,
+            .recursive_header = source->types[i].recursive_header,
+            .linked = source->types[i].linked,
+            .foreign = source->types[i].foreign,
+            .ordinary_result = source->types[i].ordinary_result,
+            .ordinary_sum_depth = source->types[i].ordinary_sum_depth,
+            .option_target = source->types[i].option_target,
+            .allocated_target = source->types[i].allocated_target,
+            .one_backing_target = source->types[i].one_backing_target};
+        copy->types[i].field_types = source->types[i].field_types;
+        memcpy(copy->types[i].variant_types, source->types[i].variant_types,
+               sizeof(copy->types[i].variant_types));
+        ++copy->type_count;
+        for (size_t v = 0; v < source->types[i].view.variant_count; ++v) {
+            status = copy_name(source->types[i].variant_names[v],
+                               &copy->types[i].variant_names[v]);
+            if (status != NL_CHECK_OK)
+                return status;
+        }
+        const size_t names = nl_type_label_count(&source->types[i]);
+        for (size_t f = 0; f < names; ++f) {
+            status = copy_name(source->types[i].field_names[f],
+                               &copy->types[i].field_names[f]);
+            if (status != NL_CHECK_OK)
+                return status;
+        }
+        if (source->types[i].name != NULL &&
+            (status = copy_name(source->types[i].name, &copy->types[i].name)) !=
+                NL_CHECK_OK) {
+            return status;
+        }
+    }
+    return NL_CHECK_OK;
+}
+
 NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                            NLSemanticContext **out)
 {
@@ -129,50 +182,8 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         ++source->nominal_family->owners;
         copy->nominal_family = source->nominal_family;
     }
-    if (source->type_count != 0) {
-        copy->types = malloc(source->type_count * sizeof(*copy->types));
-        if (copy->types == NULL) {
-            status = NL_CHECK_OUT_OF_MEMORY;
-            goto failure;
-        }
-        for (size_t i = 0; i < source->type_count; ++i) {
-            copy->types[i] = (NLTypeEntry){
-                .view = source->types[i].view,
-                .nominal_family = source->types[i].nominal_family,
-                .nominal_argument = source->types[i].nominal_argument,
-                .incomplete = source->types[i].incomplete,
-                .recursive_header = source->types[i].recursive_header,
-                .linked = source->types[i].linked,
-                .foreign = source->types[i].foreign,
-                .ordinary_result = source->types[i].ordinary_result,
-                .ordinary_sum_depth = source->types[i].ordinary_sum_depth,
-                .option_target = source->types[i].option_target,
-                .allocated_target = source->types[i].allocated_target,
-                .one_backing_target = source->types[i].one_backing_target};
-            copy->types[i].field_types = source->types[i].field_types;
-            memcpy(copy->types[i].variant_types, source->types[i].variant_types,
-                   sizeof(copy->types[i].variant_types));
-            ++copy->type_count;
-            for (size_t v = 0; v < source->types[i].view.variant_count; ++v) {
-                status = copy_name(source->types[i].variant_names[v],
-                                   &copy->types[i].variant_names[v]);
-                if (status != NL_CHECK_OK)
-                    goto failure;
-            }
-            const size_t names = nl_type_label_count(&source->types[i]);
-            for (size_t f = 0; f < names; ++f) {
-                status = copy_name(source->types[i].field_names[f],
-                                   &copy->types[i].field_names[f]);
-                if (status != NL_CHECK_OK)
-                    goto failure;
-            }
-            if (source->types[i].name != NULL &&
-                (status = copy_name(source->types[i].name,
-                                    &copy->types[i].name)) != NL_CHECK_OK) {
-                goto failure;
-            }
-        }
-    }
+    if ((status = nl_sem_extend_types(copy, source)) != NL_CHECK_OK)
+        goto failure;
     if (source->binding_count != 0) {
         copy->bindings =
             malloc(source->binding_count * sizeof(*copy->bindings));

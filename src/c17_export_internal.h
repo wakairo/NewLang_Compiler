@@ -24,6 +24,7 @@ typedef struct {
     NLParser *parser;
     NLSyntaxTree *tree;
     NLCheckedFragment *entry;
+    NLSemanticContext *alone; /* its own context, or NULL */
 } ExportCall;
 
 static void export_calls_destroy(ExportCall *calls, size_t count)
@@ -34,6 +35,7 @@ static void export_calls_destroy(ExportCall *calls, size_t count)
         nl_syntax_tree_destroy(calls[i].tree);
         nl_parser_destroy(calls[i].parser);
         nl_source_destroy(calls[i].source);
+        nl_semantic_destroy(calls[i].alone);
     }
     free(calls);
 }
@@ -79,7 +81,10 @@ static NLCheckStatus export_call_check(ExportCall *call, NLSemanticContext *c,
 }
 
 /* Plans the body of each function that a call saw only as its signature. The
- * calls live as long as the plan. */
+ * calls live as long as the plan. Each has the values of its own body, as in
+ * the check of the definition. Only the types are common, as the plan numbers
+ * them.
+ */
 static CopyCallAdmission export_cycles(CopyCallPlan *plan, NLSemanticContext *c,
                                        ExportCall **calls, size_t *count)
 {
@@ -98,7 +103,11 @@ static CopyCallAdmission export_cycles(CopyCallPlan *plan, NLSemanticContext *c,
         ExportCall *const call = &more[(*count)++];
         *call = (ExportCall){.function = function + 1};
         NLCheckDiagnostic ignored = {0};
-        const NLCheckStatus status = export_call_check(call, c, &ignored);
+        NLCheckStatus status = nl_sem_clone(c, &call->alone);
+        if (status == NL_CHECK_OK)
+            status = export_call_check(call, call->alone, &ignored);
+        if (status == NL_CHECK_OK)
+            status = nl_sem_extend_types(c, call->alone);
         if (status != NL_CHECK_OK)
             return status == NL_CHECK_OUT_OF_MEMORY ? COPY_CALL_RESOURCE
                                                     : COPY_CALL_UNSUPPORTED;
@@ -642,7 +651,8 @@ static bool export_emit_definition(FILE *stream, const NLSemanticContext *c,
     if (fprintf(stream, "    %snl_fn_%zu(",
                 function->result == nl_semantic_unit_type(c) ? "" : "return ",
                 call->function) < 0 ||
-        (function->summary && fputs(function->count ? "1, " : "1", stream) < 0))
+        (function->summary &&
+         fprintf(stream, "nl_stack_end()%s", function->count ? ", " : "") < 0))
         return false;
     for (size_t i = 0; i < function->count; ++i) {
         const NLExportParameter *const p = &forms[i];

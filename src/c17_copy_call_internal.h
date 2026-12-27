@@ -37,7 +37,8 @@ typedef struct {
     bool calls_foreign;                      /* section 31.2 */
     bool recursive[NL_SEMANTIC_MAX_ENTRIES]; /* called, by function */
     bool recurses;
-    const char *library; /* the leaf name of the C library, or NULL */
+    bool within_recursion; /* of the function that is emitted */
+    const char *library;   /* the leaf name of the C library, or NULL */
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -4244,11 +4245,10 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
                     fprintf(stream, " nl_call_%zu = ", id) < 0)) ||
         fprintf(stream, "nl_fn_%zu(", call->function) < 0)
         return false;
-    /* In a function of the same cycle this names the parameter. */
-    const NLFunctionEntry *const callee =
-        &f->context->functions[call->function - 1];
-    if (callee->summary && fprintf(stream, "nl_depth_%zu + 1%s", callee->cycle,
-                                   call->argument_count ? ", " : "") < 0)
+    if (f->context->functions[call->function - 1].summary &&
+        fprintf(stream, "%s%s",
+                plan->within_recursion ? "nl_stack" : "nl_stack_end()",
+                call->argument_count ? ", " : "") < 0)
         return false;
     NLCheckedNodeId arg = call->first_argument;
     for (size_t i = 0; i < call->argument_count; ++i) {
@@ -5425,8 +5425,8 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
              : !copy_call_emit_declaration(stream, f->context, decl->result,
                                            true)) ||
         fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
-        (decl->summary ? fprintf(stream, "const unsigned nl_depth_%zu%s",
-                                 decl->cycle, decl->count ? ", " : "") < 0
+        (decl->summary ? fprintf(stream, "const uintptr_t nl_stack%s",
+                                 decl->count ? ", " : "") < 0
                        : !decl->count && fputs("void", stream) < 0))
         return false;
     for (size_t i = 0; i < decl->count; ++i)
@@ -5445,15 +5445,16 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
             0)
             return false;
     if (decl->summary &&
-        fprintf(stream,
-                "    if (nl_depth_%zu > NEWLANG_RECURSION_LIMIT)\n"
-                "        nl_recursion_limit();\n",
-                decl->cycle) < 0)
+        fputs("    if ((uintptr_t)__builtin_frame_address(0) < nl_stack)\n"
+              "        nl_recursion_limit();\n",
+              stream) < 0)
         return false;
     if (decl->body->foreign)
         return copy_call_emit_foreign(stream, f->context, fn, decl, plan);
     const NLCheckedNodeView *root = nl_checked_node_view(f, f->root);
-    if (!copy_call_emit_block(stream, f, root, 1, plan))
+    CopyCallPlan own = *plan;
+    own.within_recursion = decl->summary != NULL;
+    if (!copy_call_emit_block(stream, f, root, 1, &own))
         return false;
     if (!root->terminates &&
         !copy_call_emit_return(stream, f, root->tail, 1, plan->unit))
@@ -5580,34 +5581,41 @@ static bool copy_call_emit_product_carrier(FILE *stream,
                                 t->view.field_count, &layout);
 }
 
-/* Functions that can enter each other again count the calls that lead from one
- * to the next (section 29). A call from outside is the first: there the name of
- * the count is this constant, which each of them hides with its parameter. */
-static bool copy_call_emit_depth(FILE *stream, const CopyCallPlan *plan)
+/* Functions that can enter each other again get the end of the stack that they
+ * may use (section 29), and look at it before their body begins. No number of
+ * calls serves both small frames and large ones. A call from a function that
+ * has no such end sets it, so each thread and each entry from C has its own.
+ * The frame address is of the real stack, also where ASan keeps locals in
+ * another place. The stack has to hold this size, one more frame and the calls
+ * that leave the cycle. */
+static bool copy_call_emit_stack(FILE *stream)
 {
-    if (fputs("#ifndef NEWLANG_RECURSION_LIMIT\n"
-              "#define NEWLANG_RECURSION_LIMIT 1000\n"
-              "#endif\n"
-              "static _Noreturn void nl_recursion_limit(void)\n"
-              "{\n"
-              "    fputs(\"NewLang: recursion limit reached; "
-              "NEWLANG_RECURSION_LIMIT sets it\\n\", stderr);\n"
-              "    abort();\n"
-              "}\n",
-              stream) < 0)
-        return false;
-    for (size_t i = 0; i < plan->count; ++i) {
-        const NLFunctionEntry *const f =
-            copy_call_declaration(&plan->functions[i]);
-        bool first = f->summary != NULL;
-        for (size_t j = 0; j < i; ++j)
-            first &=
-                copy_call_declaration(&plan->functions[j])->cycle != f->cycle;
-        if (first &&
-            fprintf(stream, "enum { nl_depth_%zu = 0 };\n", f->cycle) < 0)
-            return false;
-    }
-    return true;
+    /* On a stack that grows up, no call would ever stop. */
+    return fputs("#if !(defined(__GNUC__) || defined(__clang__)) || "
+                 "!(defined(__x86_64__) || defined(__i386__) || "
+                 "defined(__aarch64__) || defined(__arm__) || "
+                 "defined(__riscv) || defined(__powerpc__) || "
+                 "defined(__s390x__) || defined(__loongarch__))\n"
+                 "#error \"NewLang recursion needs GCC or Clang, and a "
+                 "processor whose stack is known to grow down\"\n"
+                 "#endif\n"
+                 "#ifndef NEWLANG_RECURSION_STACK\n"
+                 "#define NEWLANG_RECURSION_STACK 1048576\n"
+                 "#endif\n"
+                 "_Static_assert((NEWLANG_RECURSION_STACK) > 0, "
+                 "\"NEWLANG_RECURSION_STACK is a number of bytes\");\n"
+                 "static inline uintptr_t nl_stack_end(void)\n"
+                 "{\n"
+                 "    return (uintptr_t)__builtin_frame_address(0) - "
+                 "(NEWLANG_RECURSION_STACK);\n"
+                 "}\n"
+                 "static _Noreturn void nl_recursion_limit(void)\n"
+                 "{\n"
+                 "    fputs(\"NewLang: recursion limit reached; "
+                 "NEWLANG_RECURSION_STACK sets it in bytes\\n\", stderr);\n"
+                 "    abort();\n"
+                 "}\n",
+                 stream) >= 0;
 }
 
 static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
@@ -5729,7 +5737,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     }
     if (plan->calls_foreign && !foreign_emit_checks(stream))
         return false;
-    if (plan->recurses && !copy_call_emit_depth(stream, plan))
+    if (plan->recurses && !copy_call_emit_stack(stream))
         return false;
     for (size_t i = 0; i < plan->count; ++i) {
         const CopyCallFunction *const fn = &plan->functions[i];
@@ -5755,7 +5763,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
     return !entry_function ||
            fprintf(stream,
                    "int main(void)\n{\n    nl_fn_%zu(%s);\n    return 0;\n}\n",
-                   entry_function, recursive ? "1" : "") >= 0;
+                   entry_function, recursive ? "nl_stack_end()" : "") >= 0;
 }
 
 typedef enum {

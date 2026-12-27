@@ -472,6 +472,8 @@ NLCheckStatus nl_sem_function_exit(const NLSemanticContext *,
                                    size_t scope_floor, size_t place_floor);
 
 /* Concrete candidate state helpers; no general allocator/transaction DSL. */
+NLCheckStatus nl_sem_extend_types(NLSemanticContext *,
+                                  const NLSemanticContext *);
 NLCheckStatus nl_sem_clone(const NLSemanticContext *, NLSemanticContext **);
 void nl_sem_commit(NLSemanticContext *, NLSemanticContext *);
 /* Do two worlds that one expression left behind from the same entry, each with

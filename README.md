@@ -96,6 +96,23 @@ correct program at `-O2`, `-O3` or `-Os`. On Ubuntu 24.04 the default `gcc` is
 a directory where `gcc` links to `gcc-14` first in `PATH` before running the full
 suite.
 
+**Recursive functions have a stack limit.** Functions that can call each other
+again stop the program with `NewLang: recursion limit reached` once their calls
+use 1 MiB of stack. Set another size in bytes when you compile the generated C:
+`-DNEWLANG_RECURSION_STACK=4194304`. The generated C decides this without the
+operating system, so these points are yours to check:
+
+- The real stack must be larger than the limit. It also holds one more call of
+  such a function, and the calls that leave the cycle. Lower the limit for
+  threads with a small stack.
+- Each thread, each call from C and each new entry into a cycle starts to count
+  again. A cycle that leads through a C function and back into an `export(c)`
+  function is not counted as one.
+- The number of calls that fit depends on the compiler and its options. If it
+  makes a loop of the calls, they need no stack and do not stop.
+- The C stops with an error, instead of running unchecked, where GCC or Clang is
+  missing or the processor is not one whose stack is known to grow down.
+
 | Role / environment | Verified or reported scope | Evidence and limits |
 | --- | --- | --- |
 | **Compiler development: Debian GNU/Linux 13 x86_64**, existing Codex P environment | P reports GCC **13.3.0 (Ubuntu package)**, SDK Clang **23.1.3**, CMake/CTest **3.31.10**, Python **3.12.14**; frontend-only Debug/strict C17, O0/O2 native and targeted sanitizers. | [P1158 environment card](https://github.com/wakairo/NewLang_Compiler/issues/1158#issuecomment-6632171039), [local result](https://github.com/wakairo/NewLang_Compiler/issues/1158#issuecomment-6630010102), candidate `900533803a2690fa35083e43908123e504b26627`. P-reported, not an independent host audit. **Local LLVM smoke was not tested**; this is not a clean-bootstrap or Debian full-SDK result. |

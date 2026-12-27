@@ -1,4 +1,4 @@
-"""Functions that call each other again are checked by their signatures, and the depth of the calls has a limit (#2557).
+"""Functions that call each other again are checked by their signatures, and their stack has a limit (#2557).
 
 usage: recursion.py NEWLANGC HOST SANITIZER
 
@@ -184,13 +184,59 @@ fn main() -> unit { let o = Option<usize>::Some(usize(4)); let r = loan_write(o)
 """),
 }
 SAFE = ("alias_field", "alias_field_rev", "alias_ref", "alias_rw", "alias_sums", "alias_two_read")
-DEEP = """fn down(n: usize) -> usize { if (n == usize(1)) { usize(0) } else { if (n == usize(0)) { usize(0) } else { other(n - usize(1)) } } }
-fn other(n: usize) -> usize { if (n < usize(2)) { usize(0) } else { down(n - usize(1)) } }
-fn main() -> unit { let r = down(usize(DEPTH)); assert(r == usize(0)); unit }
+# Each program calls itself DEPTH times, and keeps something to do after the call. The call stands in other places too:
+# what passes the end of the stack has to find it there. An optimizer may make a loop of some of them. A loop needs no
+# more stack and never stops here, so these are built with -O0.
+DEEP = {
+    "plain": "fn f(n: usize) -> m32 { if (n == usize(0)) { m32(0) } else { let r = g(n - usize(1)); r + m32(1) } }\n"
+             "fn g(n: usize) -> m32 { if (n == usize(0)) { m32(0) } else { let r = f(n - usize(1)); r + m32(1) } }\n",
+    "match": "fn f(n: usize) -> m32 { let w = if (n == usize(0)) { Option<usize>::None } else { "
+             "Option<usize>::Some(n - usize(1)) }; let r = match w { None => { m32(0) }, Some(k) => { let s = f(k); "
+             "s + m32(1) }, }; r }\n",
+    "loan": "fn f(n: usize) -> m32 { let x = m32(1); if (n == usize(0)) { return m32(0); } else { unit }; "
+            "loan_write(x) { |p| let r = f(n - usize(1)); store(p, r + m32(1)); unit }; x }\n",
+    "loop": "fn f(n: usize) -> m32 { if (n == usize(0)) { return m32(0); } else { unit }; let m = n - usize(1); "
+            "let r = loop (i = usize(0)) { if (i < usize(1)) { let s = f(m); if (s == m32(0)) { break m32(1); } else { "
+            "break s + m32(1); } } else { break m32(9); } }; r }\n",
+}
+MAIN = "fn main() -> unit { let r = f(usize(DEPTH)); assert(r == m32(DEPTH)); unit }\n"
+# One call takes 16 KiB, twice the limit of its test. An optimizer may do without the arrays.
+WIDE = ("fn block(n: usize) -> Array<usize,512> { Array<usize,512>{" + ", ".join(["n"] * 512) + "} }\n"
+        "fn f(n: usize) -> m32 { " + "".join(f"let a{i} = block(n); " for i in range(4)) +
+        "let r = if (n == usize(0)) { m32(0) } else { let s = f(n - usize(1)); s + m32(1) }; " +
+        "".join(f"let v{i} = loan_read(a{i}) {{ |z| read(element(array_span(z), usize(511))) }}; assert(v{i} == n); "
+                for i in range(4)) + "r }\n" + MAIN)
+# All bodies together have more values than one entry may have.
+LARGE = "".join(f"fn f{i}(n: usize) -> m32 {{ let a0 = m32({i}); " +
+                "".join(f"let a{j} = a{j - 1} + m32(1); " for j in range(1, 300)) +
+                f"if (n == usize(0)) {{ a299 }} else {{ f{(i + 1) % 20}(n - usize(1)) }} }}\n" for i in range(20)
+                ) + "fn main() -> unit { let r = f0(usize(3)); assert(r == m32(302)); unit }\n"
+THREADS = """#include <pthread.h>
+int nl_main(void);
+static void *work(void *p) { (void)p; (void)nl_main(); return 0; }
+int main(void)
+{
+    pthread_t t[4];
+    pthread_attr_t a;
+    if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, 2u << 20))
+        return 2;
+    for (int i = 0; i < 4; ++i)
+        if (pthread_create(&t[i], &a, work, 0))
+            return 2;
+    for (int i = 0; i < 4; ++i)
+        pthread_join(t[i], 0);
+    return 0;
+}
 """
-# Earlier tests expected these two to be refused. They never return, so they stop at the limit.
+LIBRARY = """#include <stdlib.h>
+#include "deep.h"
+int main(int count, char **words) { (void)count; return again(strtoull(words[1], 0, 10)) != 7; }
+"""
+
+# These never return, so they stop at the limit. Earlier tests expected p1579 and nested_u8 to be refused.
 ENDLESS = {
     "p1579": (Path(__file__).resolve().parents[1] / "p1579/source/recursive-call.nl").read_text(),
+    "main": "fn main() -> unit { let r = go(usize(3)); unit }\nfn go(n: usize) -> usize { main(); n }\n",
     "nested_u8": "fn echo(x:u8)->u8{echo(x)} fn main()->unit{echo(u8(9));unit}\n",
 }
 
@@ -201,7 +247,7 @@ def main():
     if sanitizer != "none":
         flags += [f"-fsanitize={sanitizer}", "-Wno-tautological-compare"]
 
-    def run(root, name, text, defines=()):
+    def run(root, name, text, defines=(), driver=None):
         source, c, program = (root / f"{name}{suffix}" for suffix in (".nl", ".c", ""))
         source.write_text(text)
         check = subprocess.run([compiler, "--check", source], capture_output=True, text=True, timeout=60)
@@ -209,7 +255,12 @@ def main():
         if check.returncode or made.returncode:
             return f"{name}: refused {check.returncode} {made.returncode} {check.stderr}{made.stderr}"
         c.write_text(made.stdout)
-        subprocess.run([host, *flags, *defines, c, "-o", program], check=True, timeout=120)
+        if driver:
+            part = root / f"{name}.o"
+            subprocess.run([host, *flags, *defines, c, "-o", part], check=True, timeout=120)
+            subprocess.run([host, *flags, driver, part, "-pthread", "-o", program], check=True, timeout=120)
+        else:
+            subprocess.run([host, *flags, *defines, c, "-o", program], check=True, timeout=120)
         return subprocess.run([program], capture_output=True, text=True, timeout=60)
 
     def right(case):
@@ -228,19 +279,48 @@ def main():
         root = Path(temporary)
         safe = [(f"safe-{name}", WRONG[name][1].replace("usize(99)", "usize(0)")) for name in SAFE]
         failures = [f for f in (*pool.map(right, [*RIGHT.items(), *safe]), *pool.map(wrong, WRONG.items())) if f]
-        # The limit counts the calls of the whole cycle, and stops before the body begins.
-        for depth, limit, stops in ((1000, None, False), (1001, None, True), (7, 7, False), (8, 7, True)):
-            defines = [f"-DNEWLANG_RECURSION_LIMIT={limit}"] if limit else []
-            done = run(root, f"deep-{depth}", DEEP.replace("DEPTH", str(depth)), defines)
-            if isinstance(done, str) or (done.returncode != 0) != stops or ("recursion limit" in done.stderr) != stops:
-                failures.append(f"depth {depth}, limit {limit}: {done}")
+        def stops(name, done, expected):
+            if expected is None and not isinstance(done, str):  # both are right, but a crash is not
+                expected = done.returncode != 0
+            if isinstance(done, str) or (done.returncode != 0) != expected or (
+                    "recursion limit" in done.stderr) != expected:
+                failures.append(f"{name}: {done}")
+
+        for name, text in DEEP.items():
+            for depth, limit, expected in ((100, None, False), (10000000, None, True), (100, 256, True)):
+                defines = ["-O0", *([f"-DNEWLANG_RECURSION_STACK={limit}"] if limit else [])]
+                stops(f"{name} {depth} {limit}", run(root, name, (text + MAIN).replace("DEPTH", str(depth)), defines),
+                      expected)
+        for level in ("-O0", "-O2"):
+            for depth, limit, expected in ((20, 1048576, False), (1, 8192, True), (10000, 1048576, True)):
+                stops(f"wide {level} {depth} {limit}",
+                      run(root, "wide", WIDE.replace("DEPTH", str(depth)),
+                          [level, f"-DNEWLANG_RECURSION_STACK={limit}"]),
+                      None if expected and level == "-O2" else expected)
+        stops("large", run(root, "large", LARGE), False)
+        driver = root / "threads.c"
+        driver.write_text(THREADS)
+        for depth, expected in ((100, False), (10000000, True)):
+            text = (DEEP["plain"] + MAIN).replace("DEPTH", str(depth))
+            stops(f"threads {depth}", run(root, "threaded", text, ["-O0", "-Dmain=nl_main", "-c"], driver), expected)
+        (root / "deep.nl").write_text(
+            "export(c) fn again(n: usize) -> usize { if (n == usize(0)) { usize(7) } else { let r = again(n - usize(1)); "
+            "if (r == usize(7)) { r } else { usize(8) } } }\n")
+        (root / "use.c").write_text(LIBRARY)
+        subprocess.run([compiler, "--emit-c-library", root / "deep", root / "deep.nl"], check=True, timeout=60)
+        subprocess.run([host, *flags, "-O0", root / "deep.c", root / "use.c", "-o", root / "use"], check=True, timeout=120)
+        if "stack" in (root / "deep.h").read_text().lower():
+            failures.append("the header shows the limit")
+        for depth, expected in ((100, False), (10000000, True)):
+            stops(f"library {depth}", subprocess.run([root / "use", str(depth)], capture_output=True, text=True,
+                                                     timeout=60), expected)
         for case in ENDLESS.items():
-            done = run(root, *case, ["-Wno-infinite-recursion"])
+            done = run(root, *case, ["-O0", "-Wno-infinite-recursion"])
             if isinstance(done, str) or done.returncode == 0 or "recursion limit" not in done.stderr:
                 failures.append(f"{case[0]}: {done}")
     if failures:
         raise SystemExit("\n".join(failures))
-    print(f"RECURSION right={len(RIGHT) + len(SAFE)} wrong={len(WRONG)} depth=4 endless={len(ENDLESS)}")
+    print(f"RECURSION right={len(RIGHT) + len(SAFE)} wrong={len(WRONG)} deep={3 * len(DEEP) + 11} endless={len(ENDLESS)}")
 
 
 if __name__ == "__main__":
