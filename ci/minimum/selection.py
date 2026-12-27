@@ -10,7 +10,7 @@ from matrix import inventory
 
 TIMINGS = Path(__file__).with_name("seconds.tsv")
 SMOKE = {
-    "Production": {"cli.check_source", "nested_u8_checked_c.integration"},
+    "Production": {"cli.check_source", "p2567_values.integration"},
     "Clang": {"cli.check_source", "llvm.c_api"},
     "GCC Release": {"cli.check_source", "llvm.c_api"},
 }

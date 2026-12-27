@@ -101,8 +101,8 @@ jobs:
           required = (
               "cli.check_source",
               "frontend_build_policy.integration",
-              "nested_u8_checked_c.integration",
-              "u8_call_checked_c.integration",
+              "p2567_values.integration",
+              "p2567_reuse.integration",
               "north_star_v0_checked_c.integration",
               "node_join_same_locator_public_proof.unit",
               "node_two_normal_join_public_proof.unit",

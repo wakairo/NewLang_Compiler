@@ -9787,7 +9787,9 @@ static bool answer_covers(const CallAnswer *a, const CallAnswer *call)
 {
     if (a->function != call->function || a->key_count != call->key_count ||
         a->fact_count != call->fact_count ||
-        memcmp(a->key, call->key, a->key_count * sizeof(*a->key)) != 0)
+        /* A call without arguments has no key at all. */
+        (a->key_count &&
+         memcmp(a->key, call->key, a->key_count * sizeof(*a->key)) != 0))
         return false;
     for (size_t i = 0; i < a->fact_count; ++i)
         if (!number_covers(&a->facts[i], &call->facts[i]) ||

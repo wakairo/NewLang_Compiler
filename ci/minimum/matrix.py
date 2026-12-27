@@ -45,6 +45,8 @@ def project(group, values):
 
 # These looked only at the C17 route for one compiler-known type, removed by #2476.
 RETIRED = {"p1217_source.unit", "p990_new_native.integration", "two_heap_source.integration"}
+# The programs of a removed test and their expected refusals or values are in its successor (#2567).
+SUCCESSOR = {"u8_call_checked_c.integration": "p2567_values.integration"}
 
 
 def history(archive=None):
@@ -119,7 +121,7 @@ def plan():
               "reject duplicate use, invalid recovery and missing release")
     rectangle("payload", "p2327_copy_sum_transport.integration",
               "old tag and payload survive subsequent whole replacement")
-    rectangle("displaced", "p1335_native.integration",
+    rectangle("displaced", "p2567_values.integration",
               "observe replaced field and sibling across two calls for either field order")
     rectangle("coordinate", "p1878_address_data.integration",
               "address coordinates preserve units and arithmetic bounds")
@@ -158,7 +160,7 @@ def plan():
 
     for e in history():
         independent, retired = e["test"].startswith("r"), e["test"] in RETIRED
-        add(e["test"], "historical R enrollment only" if independent else
+        add(SUCCESSOR.get(e["test"], e["test"]), "historical R enrollment only" if independent else
             "historical failure, retired with its route" if retired else "historical failure",
             {"head:" + e["head"]}, "archive" if independent or retired else e["config"])
 
