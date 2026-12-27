@@ -1500,6 +1500,43 @@ void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
     o->aborted = mark->aborted;
 }
 
+/* A body is checked in a copy of the world of its caller, which the caller
+ * gets back afterwards. */
+NLHLentWorld nl_h_custody_lend_world(NLCheckedFragment *f,
+                                     const NLHLentWorld *given)
+{
+    CustodyParent *const p = custody_parent(f->h_origin, f);
+    const CustodyParent *parent = NULL;
+    CustodyEdge *const e =
+        p ? (CustodyEdge *)(uintptr_t)incoming_edge(p, &parent) : NULL;
+    const NLHLentWorld before = {f->context, p ? p->world : NULL,
+                                 e ? e->world : NULL};
+    f->context = given->fragment;
+    if (p)
+        p->world = given->member;
+    if (e)
+        e->world = given->edge;
+    return before;
+}
+
+/* Takes the last body back out of its caller and releases it. */
+void nl_h_custody_drop_body(NLCheckedFragment *parent,
+                            const NLHCustodyMark *mark)
+{
+    CustodyParent *p = custody_parent(parent->h_origin, parent);
+    NLCheckedFragment *const child = p->bodies[p->body_count - 1];
+    CustodyEdge **link = &p->edges;
+    while (*link && (*link)->child != child)
+        link = &(*link)->next;
+    if (*link) {
+        CustodyEdge *const e = *link;
+        *link = e->next;
+        free(e);
+    }
+    parent->body_count = --p->body_count;
+    nl_h_custody_discard(parent, child, mark);
+}
+
 NLCheckStatus nl_h_unchecked_prepare(NLCheckedFragment *f)
 {
     CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;

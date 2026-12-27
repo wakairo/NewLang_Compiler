@@ -2362,6 +2362,7 @@ tests/p2507/bi_flush.nl	0	-
 tests/p2507/inflate_dictionary.nl	0	-
 tests/p2514/library.nl	0	-
 tests/p2531/library.nl	4	EXTERN-HEADER
+tests/p2567/crowded.nl	0	-
 tests/p2567/fan_out.nl	0	-
 tests/p2567/shared/p1945-rr-named-eq-high-right-first-forward-known-shared.nl	0	-
 tests/p2567/shared/p1945-rr-named-eq-low-left-first-swapped-known.nl	0	-

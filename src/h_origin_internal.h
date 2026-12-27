@@ -26,6 +26,11 @@ typedef struct {
 NLHCustodyMark nl_h_custody_mark(const NLCheckedFragment *parent);
 void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
                           const NLHCustodyMark *);
+typedef struct {
+    const NLSemanticContext *fragment, *member, *edge;
+} NLHLentWorld;
+NLHLentWorld nl_h_custody_lend_world(NLCheckedFragment *, const NLHLentWorld *);
+void nl_h_custody_drop_body(NLCheckedFragment *, const NLHCustodyMark *);
 /* Two CHECK replays of one issued allocation success. The alternate owns a
  * distinct world and borrows the already issued original grants. */
 const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);
