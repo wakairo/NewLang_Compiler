@@ -766,3 +766,26 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **新しい条件を足さない：** 「現在の variant の責務を、そのまま運ぶ」の一文と、既存の消費、合流、退出の規則だけで決める。持ち主の種類は、§26.26a の「持ち主の値」の一か所で数える。後で種類を足す時は、そこに加える。
 - **`Allocation` などの権限：** §26.1 が前から payload に挙げている。元の領域との対応を腕ごとに保つ別の検査（§§18.1d–e）が要るので、この決定では広げない。
 - **DEFER：** 貸出しと borrowed match、参照越しの置換、field、loop parameter、固定 Array の要素、generic、直和の入れ子、`Result`。
+
+<a id="di-059"></a>
+
+### DI-059 — `HeapArray` の持ち主の入替え（Issue #2560）
+
+- **決定：** オーナー、2026-12-27。くり返しの中で伸びる配列を書けるように、`ref<write,HeapArray<T>>` 越しの `replace` を選ぶ。将来の `realloc`／`resize` を妨げないことを条件とする。 [決定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) · [2案の比較](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8096085388) · [文と確かめたこと](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8110554015)
+- **旧規則との関係：** 旧 Draft 17.49 §15.2 は、伸長の途中で失敗したら、古い状態へ戻すか、新しい状態を確定することを求める。§3.2c の「起きなかった経路」は、同じ向きである。
+- **KEEP：** 黙った解放は無い。範囲は持ち主ではない（DI-040、049）。関数を越える効果は、呼出しごとに実際の place へ当てはめる（§13.5b）。
+- **INTENTIONALLY REPLACE：** DI-050 は、借りた範囲が残っていないことを示す検査が無いので、`replace` を外した。その検査の条件を §3.2c に書き、`HeapArray` そのものの place についてだけ開く。
+- **操作の名前に掛けない：** 規則は「入替えを起こしうる操作」に掛ける。写すことも、別の番地も求めない。同じ番地のまま伸縮する操作は、成功すれば同じ失効、失敗すれば元のまま、として表に1行足せる。
+- **選ばなかった案：** くり返しの変数で持ち主を回す形。検査は小さいが、`ref` で受けた配列を伸ばす関数を書けない。
+- **DEFER：** 伸長と再確保、`store`、`swap`、`HeapArray` を内包する型の入替え、直接の ref の仮引数、loop parameter。
+
+<a id="di-060"></a>
+
+### DI-060 — Copy な直和への `ref` を受ける普通の関数（Issue #2560）
+
+- **決定：** オーナー、2026-12-27。審査ずみの範囲で §26.14a に選ぶ。 [決定](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) · [審査](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8096144896)
+- **旧規則との関係：** 旧 Draft 17.49 §13.5c は、`ref<write,Option<T>>` の仮引数へ実際の place を当てはめる例を持つ。その形を、Copy の直和に限って source に選ぶ。
+- **KEEP：** borrowed match と payload の失効（§§26.14–18）。`ref` は排他を意味しない。旧値を返す保管先（§18.1c）と、持ち主を運ぶ直和（DI-058）は変えない。
+- **重なりを仮定しない：** 型が違っても、一方が他方の payload の中を指しうる。同じ場所か分からない呼出しは、同じ場合と違う場合の両方で安全な時だけ通す。
+- **payload の `ref`：** 腕の終わりまで live と扱ってよい（§13.5a）。後で短くしても、書けていたプログラムは変わらない。
+- **DEFER：** non-Copy の直和、範囲、`ref`、`ptr<T>`、固定 Array を運ぶ直和、generic 関数、C との境目。
