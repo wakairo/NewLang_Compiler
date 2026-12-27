@@ -5064,7 +5064,10 @@ static const char *v1_c_scalar_type(const NLSemanticContext *c, NLTypeId type)
     const NLIntegerType *integer = nl_semantic_type_view(c, type, &view)
                                        ? nl_integer_kind(view.kind)
                                        : NULL;
-    return integer ? integer->c_type : "uint8_t";
+    if (integer)
+        return integer->c_type;
+    return type == nl_semantic_core_type(c, NL_TYPE_ADDR) ? "uintptr_t"
+                                                          : "uint8_t";
 }
 
 static bool v1_emit_call(FILE *stream, const NLCheckedFragment *f,
@@ -7097,12 +7100,13 @@ static int compile_v0_reading(const char *path, bool check_only,
         }
         if (profile_status != NL_CHECK_OK)
             goto invalid_evidence;
-        /* The retained scalar-loop cohort has existing native observers.
-         * Prefer that complete plan where it applies. Assertions and other
-         * ordinary compositions still require authenticated ordinary lowering.
+        /* The retained scalar loops and addresses have existing native
+         * observers. Prefer that complete plan where it applies. Assertions and
+         * other ordinary compositions still require authenticated ordinary
+         * lowering.
          */
         if (!profile.dedicated && !needs_copy_emitter &&
-            (profile.retained_scalar_loop ||
+            (profile.retained_scalar_loop || profile.address ||
              (!profile.scoped_loan && !profile.product_value &&
               !profile.result_value &&
               retained_scalar_comparison(body, &program)))) {

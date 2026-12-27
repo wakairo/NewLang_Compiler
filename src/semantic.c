@@ -413,7 +413,7 @@ bool nl_nominal_layout(const NLSemanticContext *c, const NLTypeId *fields,
             field.size = sizeof(uintptr_t);
             field.alignment = _Alignof(uintptr_t);
             field.layout_known = true;
-        } else if (field.kind == NL_TYPE_PTR ||
+        } else if (field.kind == NL_TYPE_PTR || field.kind == NL_TYPE_ADDR ||
                    field.kind == NL_TYPE_ALLOCATION ||
                    field.kind == NL_TYPE_STORAGE) {
             /* The parts of one allocation travel as the same address. */

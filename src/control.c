@@ -1488,7 +1488,7 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
         const NLSemanticTypeView type = entry->types[slot - 1].view;
         if (!type.is_copy ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
-             type.kind != NL_TYPE_BYTE &&
+             type.kind != NL_TYPE_BYTE && type.kind != NL_TYPE_ADDR &&
              !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }

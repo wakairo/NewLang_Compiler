@@ -94,6 +94,30 @@ POINTER_MAIN = """fn main() -> unit {
 """
 
 
+# An addr is a Copy value that is compared with == and != (sections 4.4 and 9.1), so an ordinary function takes one.
+ADDRESS_MAIN = """fn main() -> unit {
+    match try_allocate_one<u8>() {
+        None => { unit },
+        Some(bundle) => {
+            let life = lifetime_domain();
+            let OneBacking { allocation, raw } = bundle;
+            let slot = into_slot<u8>(raw);
+            let source = loan_read(life) { |stable| initialize(slot, u8(29), stable) };
+            let seen = addr(source);
+            let code = tag(seen, Message { code: u8(47) });
+            assert(code == u8(47));
+            let again = addr(source);
+            assert(seen == again);
+            let empty = loan_exclusive_read(life) { |ending| destroy(source, ending) };
+            deallocate(allocation, erase_slot<u8>(empty));
+            finalize_domain(life);
+            unit
+        },
+    }
+}
+"""
+
+
 def trace_change(code, member):
     pointers = dict(re.findall(
         rb"(?:uint8_t|size_t|nl_type_\d+) \*const (nl_local_\d+) = &nl_local_\d+\.f(\d+);",
@@ -156,13 +180,17 @@ def main(compiler, owned, host, sanitizer):
                     + definitions["return"].replace("struct Message { code: u8 }\n", "")
                                            .partition("fn main()")[0] + POINTER_MAIN, True), b"")
 
+        address = root / "product-addr"
+        address.mkdir()
+        native(address, host, sanitizer,
+               emit(compiler, address, (here / "source/product-addr.nl").read_text() + ADDRESS_MAIN, True), b"")
+
         for name, diagnostic in (
             ("wrong-actual", "P3-TYPE-MISMATCH"),
             ("wrong-return", "P9-RETURN-TYPE"),
             ("escaping-loan", "P8-EXIT-DEPENDENCY"),
             ("unused-cycle", "PRODUCT-CONTAINMENT-CYCLE"),
             ("authority-member", "PRODUCT-MEMBER-TYPE"),
-            ("product-addr", "P8-SIGNATURE-PRECISION"),
         ):
             folder = root / name
             folder.mkdir()

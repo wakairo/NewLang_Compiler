@@ -48,7 +48,8 @@ bool nl_semantic_recursive_link_types(const NLSemanticContext *c, NLTypeId type,
 static bool ordinary_copy_scalar(NLSemanticTypeKind kind)
 {
     return nl_integer_representation(nl_integer_kind(kind)) ||
-           kind == NL_TYPE_BYTE || kind == NL_TYPE_BOOL || kind == NL_TYPE_UNIT;
+           kind == NL_TYPE_BYTE || kind == NL_TYPE_BOOL ||
+           kind == NL_TYPE_ADDR || kind == NL_TYPE_UNIT;
 }
 
 /* A link is Option<ptr<T>> for an ordinary product T. It carries the identity
