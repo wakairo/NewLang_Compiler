@@ -460,14 +460,6 @@ static bool domain_ref(const NLSemanticContext *world,
     return false;
 }
 
-static bool same_ref(NLReferenceFacts a, NLReferenceFacts b)
-{
-    return a.place == b.place && a.incarnation == b.incarnation &&
-           a.scope == b.scope && a.provenance == b.provenance &&
-           a.readable == b.readable && a.writable == b.writable &&
-           a.occurrence_dependency == b.occurrence_dependency;
-}
-
 /* Draft17.40 §3.2b.9 uses H's already registered fixed prev type. This
  * signature classifies the selected body; it gives no access to a root. */
 bool nl_five_tail_writer_signature(const NLSemanticContext *c,
@@ -526,7 +518,7 @@ static bool writer_copy(const NLSemanticContext *before,
            v.dependencies == NL_DEPENDENCY_FREE &&
            p.dependencies == NL_DEPENDENCY_FREE && !v.value_dependency_count &&
            !p.value_dependency_count && !v.reference_count &&
-           !p.reference_count && same_ref(v.reference, p.reference);
+           !p.reference_count && nl_same_reference(v.reference, p.reference);
 }
 
 /* Borrow an actual call's one Change from its existing BODY result seal.
@@ -580,8 +572,8 @@ static bool writer_call(const NLCheckedFragment *f, NLCheckedNodeId id,
         !writer_copy(b, head, replace->field.base, fn->parameters[0]) ||
         !writer_copy(b, tail, payload->symbol, fn->parameters[1]) ||
         b->values[ptr - 1].type != fn->parameters[1] ||
-        !same_ref(b->values[ptr - 1].reference,
-                  b->values[tail->results[0].value - 1].reference))
+        !nl_same_reference(b->values[ptr - 1].reference,
+                           b->values[tail->results[0].value - 1].reference))
         return false;
     const NLValueId incoming = replace->field.new_value;
     if (incoming == 0 || incoming > b->value_count ||
@@ -694,7 +686,8 @@ static NLCheckStatus access_validate(const NLCheckedFragment *f,
         projected->type != projection->type ||
         projected->reference.place != e.child ||
         projected->reference.incarnation != e.child_incarnation ||
-        !same_ref(projected->reference, projection->reference_result) ||
+        !nl_same_reference(projected->reference,
+                           projection->reference_result) ||
         (!read && incoming->type != e.type) || v->result_count != 1 ||
         (!read && v->results[0].value != e.old_value) ||
         v->results[0].type != e.type || v->results[0].value == 0 ||
@@ -704,7 +697,7 @@ static NLCheckStatus access_validate(const NLCheckedFragment *f,
     const NLSemanticValueView saved_incoming =
         read ? (NLSemanticValueView){0} : b->values[input_id(f, v, 1) - 1];
     if (saved_ref.type != projected->type ||
-        !same_ref(saved_ref.reference, projected->reference) ||
+        !nl_same_reference(saved_ref.reference, projected->reference) ||
         (!read && (saved_incoming.type != incoming->type ||
                    saved_incoming.variant != incoming->variant ||
                    saved_incoming.sum_payload != incoming->sum_payload)))
@@ -719,7 +712,7 @@ static NLCheckStatus access_validate(const NLCheckedFragment *f,
         b->bindings[e.base - 1].view.availability != NL_AVAILABLE ||
         root_operand == NULL || root_operand->symbol != e.base ||
         copied_root == NULL || copied_root->type != root_ref.type ||
-        !same_ref(copied_root->reference, root_ref.reference) ||
+        !nl_same_reference(copied_root->reference, root_ref.reference) ||
         root_operand->value_use != NL_VALUE_COPIED)
         return INVALID;
     const NLSemanticTypeView rt = b->types[root_ref.type - 1].view;
@@ -738,9 +731,9 @@ static NLCheckStatus access_validate(const NLCheckedFragment *f,
     derived.place = e.child;
     derived.incarnation = e.child_incarnation;
     const NLSemanticTypeView pt = b->types[projected->type - 1].view;
-    if (!same_ref(derived, projected->reference) || pt.kind != NL_TYPE_REF ||
-        pt.target != e.type || pt.is_exclusive || pt.access != rt.access ||
-        projected->reference_count != 0 ||
+    if (!nl_same_reference(derived, projected->reference) ||
+        pt.kind != NL_TYPE_REF || pt.target != e.type || pt.is_exclusive ||
+        pt.access != rt.access || projected->reference_count != 0 ||
         projected->dependencies != NL_DEPENDENCY_FREE)
         return INVALID;
     const NLCheckedFragment *owner = writer ? caller : f;
@@ -768,7 +761,7 @@ static NLCheckStatus access_validate(const NLCheckedFragment *f,
     if (acquired->argument_count != 2 || acquired->type != root_ref.type ||
         acquired->results[0].type != root_ref.type ||
         !acquired->has_reference_result ||
-        !same_ref(acquired->reference_result, root_ref.reference) ||
+        !nl_same_reference(acquired->reference_result, root_ref.reference) ||
         acquired->lifetime_place != e.parent ||
         acquired->lifetime_incarnation != e.parent_incarnation ||
         acquired->lifetime_domain != root.governing_domain ||
@@ -805,8 +798,9 @@ static NLCheckStatus access_validate(const NLCheckedFragment *f,
             pointer->dependencies != NL_DEPENDENCY_FREE ||
             pointer->value_dependency_count != 0 ||
             stable->value_dependency_count != 0 ||
-            !same_ref(pointer->reference, b->values[p - 1].reference) ||
-            !same_ref(stable->reference, b->values[d - 1].reference))
+            !nl_same_reference(pointer->reference,
+                               b->values[p - 1].reference) ||
+            !nl_same_reference(stable->reference, b->values[d - 1].reference))
             return INVALID;
     }
     const NLCheckedNodeView *loan = NULL;

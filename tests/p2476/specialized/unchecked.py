@@ -131,6 +131,27 @@ for name, (text, x) in READS.items():
     # The compiler proves this pointer itself, so it knows the value.
     RUNS["divides by " + name + ", proved"] = two(
         text.replace(", p, s", ", a, s") + divide + f"assert({x} == u8({7 if x == 'x' else 1})); ") + HELPERS
+
+
+def three(body):
+    """`body` with a (7) and c (3) in one Domain, and b (0) in another."""
+    c_ends = end("c").replace("finalize_domain(c_life); ", "")
+    c = node("c", 3, node("b", 0, body + end("b") + c_ends + end("a"), c_ends + end("a")) + ";", end("a"))
+    return (TYPES + "fn work(n: usize) -> unit {\n"
+            + node("a", 7, c.replace("let c_life = lifetime_domain();", "").replace("c_life", "a_life") + ";")
+            + "\n}\nfn main() -> unit { work(usize(1)); unit }\n")
+
+
+# A checked ref with the same targets, in the same loan, does not turn the
+# promise into a proof. Nor does the promise weaken what the checked ref proves.
+BESIDE = ("let p = if (n < usize(2)) { a } else { c }; let q = if (n < usize(3)) { p } else { b }; let x = "
+          + lend("a", "read(r@payload)", "q").replace(
+              "|s|", "|s| let known = ref_from_ptr(read, p, s); let y = read(known@payload); ") + "; ")
+STOPS["divides by a field, beside a checked ref"] = (
+    "INTEGER-ARITHMETIC-PRECISION", three(BESIDE + "let d = u8(14) / x; "))
+RUNS["checks a field, beside a checked ref"] = three(
+    BESIDE.replace("payload); ", "payload); let e = u8(14) / y; ", 1)
+    + "assert(x != u8(0)); let d = u8(14) / x; assert(x == u8(7)); ")
 ORIGINALS = [ROOT / "tests/p1420/U.nl", ROOT / "tests/p1420/Alias.nl", ROOT / "tests/p1426/False.nl"]
 
 

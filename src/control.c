@@ -1031,13 +1031,6 @@ static bool flat(const NLSemanticContext *c, NLTypeId id)
             t.kind == NL_TYPE_BOOL || t.kind == NL_TYPE_BYTE ||
             nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
-static bool same_ref(NLReferenceFacts a, NLReferenceFacts b)
-{
-    return a.place == b.place && a.incarnation == b.incarnation &&
-           a.scope == b.scope && a.provenance == b.provenance &&
-           a.readable == b.readable && a.writable == b.writable &&
-           a.occurrence_dependency == b.occurrence_dependency;
-}
 static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
 {
     if (a.type != b.type || a.carrier != b.carrier ||
@@ -1045,7 +1038,7 @@ static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
         a.reference_count != b.reference_count)
         return false;
     for (size_t i = 0; i < nl_sem_ref_count(a); ++i)
-        if (!same_ref(nl_sem_ref_fact(a, i), nl_sem_ref_fact(b, i)))
+        if (!nl_same_reference(nl_sem_ref_fact(a, i), nl_sem_ref_fact(b, i)))
             return false;
     return true;
 }
@@ -1190,7 +1183,8 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         if (a->reference_count != b->reference_count)
             return false;
         for (size_t i = 0; i < nl_sem_ref_count(*a); ++i)
-            if (!same_ref(nl_sem_ref_fact(*a, i), nl_sem_ref_fact(*b, i)))
+            if (!nl_same_reference(nl_sem_ref_fact(*a, i),
+                                   nl_sem_ref_fact(*b, i)))
                 return false;
     }
     if (a->scalar_bounds.present && !nl_integer_unentered(*b)) {

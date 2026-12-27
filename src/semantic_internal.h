@@ -25,6 +25,24 @@ typedef struct {
     NLValueId definition_allocation; /* temporary definition model */
 } NLRawRegionEntry;
 
+/* The record has no padding, so a new member makes this size wrong. Then add it
+ * to both comparisons, below and in same_continuation.c, and to the hash of a
+ * list. */
+_Static_assert(sizeof(NLReferenceFacts) ==
+                   sizeof(NLPlaceId) + sizeof(NLIncarnationId) +
+                       sizeof(NLScopeId) + sizeof(NLProvenance) +
+                       2 * sizeof(bool) + sizeof(uint16_t) +
+                       sizeof(NLOccurrenceId),
+               "compare each member of a reference");
+static inline bool nl_same_reference(NLReferenceFacts a, NLReferenceFacts b)
+{
+    return a.place == b.place && a.incarnation == b.incarnation &&
+           a.scope == b.scope && a.provenance == b.provenance &&
+           a.readable == b.readable && a.writable == b.writable &&
+           a.occurrence_dependency == b.occurrence_dependency &&
+           a.assumed == b.assumed;
+}
+
 /* The members of a value, the parts of a place and the alternatives of a
  * reference can be as many as an Array has elements. A context and its clones
  * keep one immutable copy of each such list. Two lists of one family are the

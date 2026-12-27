@@ -61,7 +61,7 @@ static bool same_reference(const Pairing *p, NLReferenceFacts a,
            a.incarnation == b.incarnation &&
            same_id(p->entry->scope_count, a.scope, b.scope) &&
            a.provenance == b.provenance && a.readable == b.readable &&
-           a.writable == b.writable &&
+           a.writable == b.writable && a.assumed == b.assumed &&
            same_id(p->entry->occurrence_count, a.occurrence_dependency,
                    b.occurrence_dependency);
 }
