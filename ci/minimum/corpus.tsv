@@ -315,7 +315,7 @@ tests/generated/p2356/996f3cb5a41f.nl	3	P3-USE-AFTER-CONSUME
 tests/generated/p2362/ec3c991b7c36.nl	3	INTEGER-ARITHMETIC-PRECISION
 tests/generated/p2362/f625110d48bb.nl	3	P3-ARITY
 tests/generated/p2363/80d6a24f3af3.nl	3	SPAN-ELEMENT-BOUNDS
-tests/generated/p2363/9ee363ebbca1.nl	3	P14-LOOP-NESTED
+tests/generated/p2363/9ee363ebbca1.nl	0	-
 tests/generated/p2363/ba7429e4b4f4.nl	3	P3-WRITE-REF-REQUIRED
 tests/generated/p2367/cc3e8e64d5e6.nl	3	SPAN-ELEMENT-BOUNDS
 tests/generated/p2373/398f16d134ed.nl	3	P4-ALLOCATION-MISMATCH
@@ -405,8 +405,8 @@ tests/generated/p2437/13219d24971b.nl	3	P14-ITERATION-ESCAPE
 tests/generated/p2437/6cb894bca829.nl	3	P3-UNKNOWN-PROVENANCE
 tests/generated/p2437/7223d1eb20c1.nl	3	SPAN-ELEMENT-BOUNDS
 tests/generated/p2437/9d1fa5fd1ef6.nl	3	INTEGER-ARITHMETIC-PRECISION
-tests/generated/p2437/db5be3864fb6.nl	3	P14-LOOP-CARRY
-tests/generated/p2437/e38f4e7d1292.nl	3	P14-LOOP-NESTED
+tests/generated/p2437/db5be3864fb6.nl	0	-
+tests/generated/p2437/e38f4e7d1292.nl	0	-
 tests/generated/p2443/0f5096a5c93f.nl	3	P4-ALLOCATION-MISMATCH
 tests/generated/p2443/3169af23e5f4.nl	3	ALLOCATED-DOMAIN-MISMATCH
 tests/generated/p2443/3c832380c378.nl	3	P5-AGGREGATE-FIELD-COUNT
@@ -2138,7 +2138,7 @@ tests/p2338/wrong-continue-guard.nl	3	INTEGER-ARITHMETIC-PRECISION
 tests/p2343/carry-rotation.nl	0	-
 tests/p2343/changing-backedge-called.nl	0	-
 tests/p2343/changing-backedge.nl	0	-
-tests/p2343/nested-through-loan.nl	3	P14-LOOP-NESTED
+tests/p2343/nested-through-loan.nl	0	-
 tests/p2343/scan-fault.nl	0	-
 tests/p2343/scan-per-iteration-loan.nl	0	-
 tests/p2343/scan.nl	0	-

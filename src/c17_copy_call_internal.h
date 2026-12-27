@@ -2033,6 +2033,23 @@ static bool copy_call_sum_value_binder(const NLCheckedFragment *arm,
            copy_call_package(c, type, binding.value, 0, &current);
 }
 
+/* The arms were checked with a local that stands for the element. */
+static bool copy_call_matched_element(CopyCallPlan *plan, CopyCallFrame *frame,
+                                      const NLCheckedNodeView *match,
+                                      NLSemanticValueView *out, size_t depth)
+{
+    const NLSemanticContext *const c = frame->fragment->context;
+    const NLCheckedNodeView *const input =
+        nl_checked_node_view(frame->fragment, match->initializer);
+    NLSemanticValueView given;
+    return copy_call_element_actual(plan, frame, input, &given) &&
+           (input->kind != NL_CHECKED_SPAN_ELEMENT ||
+            copy_call_span_operation(plan, frame, match->initializer,
+                                     depth + 1)) &&
+           copy_call_stand_in(c, input->type, match->element_match, given) &&
+           nl_semantic_value_view(c, match->element_match, out);
+}
+
 static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                 NLCheckedNodeId id, size_t depth)
 {
@@ -2053,9 +2070,11 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     bool owned_replay = false;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||
-            !copy_call_reference(plan, frame, input, &value) ||
-            !(copy_call_root_loan(frame, &value.reference) ||
-              copy_call_borrowed_payload(frame, value.reference)) ||
+            !(match->element_match
+                  ? copy_call_matched_element(plan, frame, match, &value, depth)
+                  : copy_call_reference(plan, frame, input, &value) &&
+                        (copy_call_root_loan(frame, &value.reference) ||
+                         copy_call_borrowed_payload(frame, value.reference))) ||
             match->tail ||
             (match->terminates && (match->type || match->result_count)))
             return false;
@@ -3223,6 +3242,7 @@ static bool copy_call_retained_array_change(CopyCallPlan *plan,
     NLSemanticValueView package;
     if (!frame->function || !root ||
         !(nl_ordinary_copy_member_type(f->context, incoming->type) ||
+          nl_ordinary_copy_sum_type(f->context, incoming->type) ||
           nl_fixed_array_type(f->context, incoming->type)) ||
         !copy_call_package(f->context, incoming->type,
                            incoming->results[0].value, 0, &package))

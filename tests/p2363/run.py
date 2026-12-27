@@ -84,6 +84,7 @@ def main(compiler, host, sanitizer):
             ("different-span-same-length", change(other, "i < len(view)", "i < len(other)")),
             ("read-only-body", (HERE / "read-only-write-loan.nl").read_text()),
             ("two-owners", (HERE / "two-owners.nl").read_text()),
+            ("nested-loop", nested),
         ):
             directory = root / name
             directory.mkdir()
@@ -101,7 +102,6 @@ def main(compiler, host, sanitizer):
             ("closed-scope", (HERE / "reject-scope.nl").read_text(), "P8-EXIT-DEPENDENCY"),
             ("recurrence", (HERE / "reject-recurrence.nl").read_text(),
              "USIZE-DIVISION-NONZERO"),
-            ("nested-loop", nested, "P14-LOOP-NESTED"),
         ):
             directory = root / name
             directory.mkdir()

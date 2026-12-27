@@ -45,6 +45,21 @@ def cases():
             program(kind, "abc", f"if ({zero} <= b && {zero} <= c && b <= c && a <= {zero}) {{ let d = a + c; d - b }} "
                     f"else {{ {zero} }}", [((least, 0, most), -1), ((least, most, most), least), ((0, 0, most), most)]),
             [("order", " && b <= c", ""), ("sign", f" && a <= {zero}", "")])
+        # A quotient bounds a product if neither its dividend nor the compared factor is negative. The divisor can be.
+        out[f"quotient-{kind}"] = (
+            program(kind, "axy", f"if ({zero} <= x && {zero} <= a && y != {zero}) {{ let q = a / y; "
+                    f"if (x <= q) {{ let p = x * y; a - p }} else {{ {zero} }} }} else {{ {zero} }}",
+                    [((most, most, 1), 0), ((most, 1, most), 0), ((most, 0, -1), 0), ((5, 0, least), 5),
+                     ((-1, 0, 2), 0), ((0, least, 1), 0), ((5, 1, -1), 0), ((least, 0, -1), 0)]),
+            [("dividend", f" && {zero} <= a", ""), ("factor", f"{zero} <= x && ", ""),
+             ("compared", "x <= q", "q <= x"), ("divided", "a / y", "a / x"), ("nonzero", f" && y != {zero}", "")])
+        out[f"limit-{kind}"] = (
+            program(kind, "xy", f"if (x < {zero}) {{ return {zero}; }} else {{ unit }}; "
+                    f"if ({zero} < y) {{ let q = {kind}({most}) / y; if (x > q) {{ return {zero}; }} else {{ unit }}; unit }} "
+                    f"else {{ return {zero}; }}; x * y",
+                    [((most, 1), most), ((1, most), most), ((2, most), 0), ((least, 1), 0), ((1, -1), 0)]),
+            [("factor", f"if (x < {zero})", f"if (y < {zero})"), ("compared", "x > q", "x < q"),
+             ("smaller", "x * y", f"let z = y + {kind}(1); x * z")])
     for kind, bits in UNSIGNED.items():
         most, zero = (1 << bits) - 1, f"{kind}(0)"
         # A row before the last one and its side.

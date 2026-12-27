@@ -97,6 +97,9 @@ static inline bool nl_integer_carried_exclusion(const NLIntegerType *type,
 }
 
 /* The bounds that hold on every one of the joined edges. */
+/* Two values that copy one evaluated value. */
+bool nl_integer_same_origin(const NLCheckedFragment *,
+                            const NLSemanticContext *, NLValueId, NLValueId);
 NLScalarBounds nl_integer_join_bounds(const NLIntegerType *,
                                       NLSemanticValueView, NLSemanticValueView);
 bool nl_integer_guard_at(const NLCheckedFragment *, const NLSemanticContext *,
