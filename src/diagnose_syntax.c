@@ -15,9 +15,7 @@ typedef enum {
     WORD,
     NUMBER,
     PUNCTUATION,
-    CHARACTER,
-    STRING,
-    COMMENT,
+    QUOTED, /* text, a character, or a comment inside a line */
     END
 } TokenKind;
 
@@ -36,7 +34,6 @@ typedef struct {
     size_t count;
     NLSourceSpan whole; /* what a reader should see changed as one */
     NLFixTrust trust;
-    const char *kind;
     const char *hint; /* words of its own, or NULL */
     bool removes;     /* it leaves something out, so facts may miss later */
 } Draft;
@@ -102,10 +99,10 @@ static bool read_tokens(Repairer *r)
             while (i < n && (letter(s[i]) || digit(s[i])))
                 ++i;
         } else if (s[i] == '\'' || s[i] == '"') {
-            t.kind = s[i] == '"' ? STRING : CHARACTER;
+            t.kind = QUOTED;
             i = quoted(s, n, i);
         } else if (s[i] == '/' && i + 1 < n && s[i + 1] == '*') {
-            t.kind = COMMENT;
+            t.kind = QUOTED;
             for (i += 2;
                  i < n && !(s[i - 1] == '*' && s[i] == '/' && i > t.start + 2);)
                 ++i;
@@ -218,26 +215,16 @@ static void edit(Repairer *r, size_t start, size_t end, const char *format, ...)
     out->edits[out->count++] = (NLEdit){{start, end}, text};
 }
 
-static bool done(Repairer *r, NLFixTrust trust, const char *kind)
+static bool done(Repairer *r, NLFixTrust trust)
 {
     Draft *const out = r->out;
     if (r->failed || !out->count)
         return false;
     out->trust = trust;
-    out->kind = kind;
     if (!out->whole.end_byte)
         out->whole = (NLSourceSpan){out->edits[0].at.start_byte,
                                     out->edits[out->count - 1].at.end_byte};
     return true;
-}
-
-static bool leave_out(Repairer *r, size_t first, size_t last, const char *kind,
-                      const char *hint)
-{
-    edit(r, r->tokens[first].start, r->tokens[last].end, "%s", "");
-    r->out->hint = hint;
-    r->out->removes = true;
-    return done(r, NL_FIX_PERSON, kind);
 }
 
 #define TEXT(r, a, b)                                                          \
@@ -339,8 +326,7 @@ static size_t operand_end(const Repairer *r, size_t i)
                    !(i && is(r, i - 1, "match"))) {
             end = r->tokens[end + 1].match;
         }
-    } else if (r->tokens[i].kind == PUNCTUATION ||
-               r->tokens[i].kind == COMMENT) {
+    } else if (r->tokens[i].kind == PUNCTUATION) {
         return NONE;
     }
     while (end != NONE) {
@@ -581,10 +567,10 @@ static bool groups(Repairer *r, size_t token)
             end = operand_end(r, i + 3);
     }
     r->out->whole = (NLSourceSpan){r->tokens[token].start, r->tokens[end].end};
-    return done(r, NL_FIX_SAFE, "grouping");
+    return done(r, NL_FIX_SAFE);
 }
 
-/* a == true, and the like */
+/* a == true and a != false, and the like */
 static bool compared_bool(Repairer *r, size_t op)
 {
     const bool block = op > 1 && is(r, op - 1, "}") &&
@@ -594,102 +580,21 @@ static bool compared_bool(Repairer *r, size_t op)
                         : op  ? receiver_start(r, op - 1)
                               : NONE;
     const size_t right = op + 2;
-    const bool after = is(r, right, "true") || is(r, right, "false");
-    const bool before = op && (is(r, op - 1, "true") || is(r, op - 1, "false"));
-    if (left == NONE || (!after && !before))
+    const bool yes = is(r, right, "true");
+    if (left == NONE || (!yes && !is(r, right, "false")))
         return false;
-    const bool turned =
-        is(r, after ? right : op - 1, "true") != pair(r, op, "==");
-    if (after) {
-        const size_t end = r->tokens[op - 1].end;
-        if (turned)
-            edit(r, r->tokens[left].start, r->tokens[left].start, "!");
-        edit(r, end, r->tokens[right].end, "%s", "");
-        r->out->whole =
-            (NLSourceSpan){r->tokens[left].start, r->tokens[right].end};
-    } else {
-        const size_t end = operand_end(r, right);
-        if (end == NONE)
-            return false;
-        edit(r, r->tokens[op - 1].start, r->tokens[right].start, "%s",
-             turned ? "!" : "");
-        r->out->whole =
-            (NLSourceSpan){r->tokens[op - 1].start, r->tokens[end].end};
-    }
-    return done(r, NL_FIX_SAFE, "bool-comparison");
-}
-
-/* a < b < c */
-static bool chain(Repairer *r, size_t op)
-{
-    size_t length;
-    const size_t middle = op ? receiver_start(r, op - 1) : NONE;
-    if (middle == NONE || operator_rank(r, op, &length) != RANK_ORDER ||
-        rank_before(r, middle) != RANK_ORDER || pair(r, op, "==") ||
-        pair(r, op, "!=") || pair(r, middle - 2, "==") ||
-        pair(r, middle - 2, "!="))
-        return false;
-    edit(r, r->tokens[op].start, r->tokens[op].start, "&& %.*s ",
-         TEXT(r, middle, op - 1));
-    /* The reader sees both comparisons. */
-    size_t first = middle - (r->tokens[middle - 1].kind == PUNCTUATION);
-    while (first && operator_rank(r, first - 1, &length) == RANK_ORDER)
-        --first;
-    (void)operator_rank(r, op, &length);
-    const size_t left = first ? receiver_start(r, first - 1) : NONE;
-    const size_t right = operand_end(r, op + length);
-    if (left != NONE && right != NONE)
-        r->out->whole =
-            (NLSourceSpan){r->tokens[left].start, r->tokens[right].end};
-    return done(r, NL_FIX_LIKELY, "comparison-chain");
+    if (yes != pair(r, op, "=="))
+        edit(r, r->tokens[left].start, r->tokens[left].start, "!");
+    edit(r, r->tokens[op - 1].end, r->tokens[right].end, "%s", "");
+    r->out->whole = (NLSourceSpan){r->tokens[left].start, r->tokens[right].end};
+    return done(r, NL_FIX_SAFE);
 }
 
 /* ------------------------------------------------------------------------- */
 /* Names. */
 
-static size_t spelling_distance(const char *a, size_t n, const char *b,
-                                size_t m)
-{
-    enum {
-        MAX = 40
-    };
-    size_t rows[3][MAX + 1];
-    if (n > MAX || m > MAX)
-        return MAX;
-    for (size_t j = 0; j <= m; ++j)
-        rows[0][j] = j;
-    for (size_t i = 1; i <= n; ++i) {
-        size_t *const row = rows[i % 3], *const up = rows[(i + 2) % 3],
-                      *const upper_row = rows[(i + 1) % 3];
-        row[0] = i;
-        for (size_t j = 1; j <= m; ++j) {
-            const char c = a[i - 1], d = b[j - 1];
-            size_t best = up[j - 1] + (c != d);
-            if (up[j] + 1 < best)
-                best = up[j] + 1;
-            if (row[j - 1] + 1 < best)
-                best = row[j - 1] + 1;
-            /* Two letters in the wrong order are one slip. */
-            if (i > 1 && j > 1 && c == b[j - 2] && d == a[i - 2] &&
-                upper_row[j - 2] + 1 < best)
-                best = upper_row[j - 2] + 1;
-            row[j] = best;
-        }
-    }
-    return rows[n % 3][m];
-}
-
-static size_t distance(const Repairer *r, size_t a, size_t b)
-{
-    const Token x = r->tokens[a], y = r->tokens[b];
-    return spelling_distance(r->text + x.start, x.end - x.start,
-                             r->text + y.start, y.end - y.start);
-}
-
 typedef enum {
     A_VALUE,
-    A_FUNCTION,
-    A_TYPE,
     A_FIELD,
     A_VARIANT
 } NameKind;
@@ -709,10 +614,6 @@ static bool declares(const Repairer *r, size_t i, NameKind kind)
                 (is(r, i - 1, "(") || is(r, i - 1, ","))) ||
                (is(r, i - 1, "|") && is(r, i + 1, "|")) ||
                (is(r, i - 1, "(") && is(r, i + 1, ")") && pair(r, i + 2, "=>"));
-    case A_FUNCTION:
-        return is(r, i - 1, "fn");
-    case A_TYPE:
-        return is(r, i - 1, "struct") || is(r, i - 1, "sum");
     case A_FIELD:
         return is(r, i + 1, ":") && !is(r, i + 2, ":") &&
                (is(r, i - 1, "{") || is(r, i - 1, ","));
@@ -721,77 +622,9 @@ static bool declares(const Repairer *r, size_t i, NameKind kind)
     }
 }
 
-static const char *const operations[] = {"read",         "store",
-                                         "replace",      "swap",
-                                         "take",         "len",
-                                         "element",      "subspan",
-                                         "array_span",   "loan_read",
-                                         "loan_write",   "copy_elements",
-                                         "release_heap", "try_heap_array",
-                                         "assert",       NULL};
-
-/* The only declared name that is a slip away; NONE if there is none, or if two
- * are equally near. */
-static size_t near_name(const Repairer *r, size_t token, NameKind kind)
-{
-    const size_t length = r->tokens[token].end - r->tokens[token].start;
-    size_t limit = length < 3 ? 0 : length < 8 ? 1 : 2, found = NONE;
-    size_t first = 0, last = r->count;
-    if (kind == A_VALUE) {
-        first = function_start(r, token);
-        last = token;
-        if (first == NONE)
-            return NONE;
-    }
-    for (size_t i = first; i < last; ++i) {
-        if (i == token || !declares(r, i, kind) ||
-            (found != NONE && same(r, i, found)))
-            continue;
-        const size_t d = distance(r, token, i);
-        if (d == 0 || d > limit)
-            continue;
-        if (found != NONE && distance(r, token, found) == d)
-            return NONE;
-        found = i;
-        limit = d;
-    }
-    return found;
-}
-
-static bool rename_to_near(Repairer *r, size_t token, NameKind kind)
-{
-    const size_t found = near_name(r, token, kind);
-    if (found == NONE) {
-        const Token t = r->tokens[token];
-        for (size_t i = 0; kind == A_FUNCTION && operations[i]; ++i)
-            if (t.end - t.start > 3 &&
-                spelling_distance(r->text + t.start, t.end - t.start,
-                                  operations[i], strlen(operations[i])) == 1) {
-                edit(r, t.start, t.end, "%s", operations[i]);
-                return done(r, NL_FIX_LIKELY, "near-name");
-            }
-        return false;
-    }
-    edit(r, r->tokens[token].start, r->tokens[token].end, "%.*s",
-         TEXT(r, found, found));
-    return done(r, NL_FIX_LIKELY, "near-name");
-}
-
+/* Bool and U8 */
 static bool type_name(Repairer *r, size_t token)
 {
-    static const char *const names[][2] = {
-        {"int", "i32"},      {"int8_t", "i8"},    {"int16_t", "i16"},
-        {"int32_t", "i32"},  {"int64_t", "i64"},  {"uint8_t", "u8"},
-        {"uint16_t", "u16"}, {"uint32_t", "u32"}, {"uint64_t", "u64"},
-        {"size_t", "usize"}, {"char", "u8"},      {"void", "unit"},
-        {"unsigned", "u32"}, {"long", "i64"},     {"short", "i16"},
-        {"boolean", "bool"}, {"Unit", "unit"},    {"uint", "u32"}};
-    for (size_t i = 0; i < sizeof(names) / sizeof(*names); ++i)
-        if (is(r, token, names[i][0])) {
-            edit(r, r->tokens[token].start, r->tokens[token].end, "%s",
-                 names[i][1]);
-            return done(r, NL_FIX_LIKELY, "type-name");
-        }
     static const char *const core[] = {"bool", "byte", "u8",   "u16",
                                        "u32",  "u64",  "i8",   "i16",
                                        "i32",  "i64",  "unit", "usize"};
@@ -803,97 +636,33 @@ static bool type_name(Repairer *r, size_t token)
             ++k;
         if (!core[i][k] && t.start + k == t.end) {
             edit(r, t.start, t.end, "%s", core[i]);
-            return done(r, NL_FIX_LIKELY, "type-name");
+            return done(r, NL_FIX_LIKELY);
         }
     }
-    return rename_to_near(r, token, A_TYPE);
-}
-
-/* None, Some, Ok and Err need their type; the result of the function often
- * has it. */
-static bool constructor(Repairer *r, size_t token)
-{
-    const bool option = is(r, token, "None") || is(r, token, "Some");
-    const bool outcome = is(r, token, "Ok") || is(r, token, "Err");
-    size_t first, last;
-    if ((!option && !outcome) || !result_type(r, token, &first, &last) ||
-        !is(r, first, option ? "Option" : "Result"))
-        return false;
-    edit(r, r->tokens[token].start, r->tokens[token].start,
-         "%.*s::", TEXT(r, first, last));
-    return done(r, NL_FIX_LIKELY, "constructor-type");
+    return false;
 }
 
 /* ------------------------------------------------------------------------- */
 /* Numbers. */
 
-/* The word fn before the declaration of a function with the name at i. */
-static size_t declared_function(const Repairer *r, size_t name)
-{
-    for (size_t i = 0; i + 2 < r->count; ++i)
-        if (is(r, i, "fn") && same(r, i + 1, name) && is(r, i + 2, "(") &&
-            r->tokens[i + 2].match != NONE)
-            return i;
-    return NONE;
-}
-
-/* The number type of the parameter that takes the argument at the token. */
-static size_t argument_type(const Repairer *r, size_t token)
-{
-    size_t commas = 0, i = token;
-    while (i-- && !is(r, i, "(")) {
-        commas += is(r, i, ",");
-        if (is(r, i, ";") || is(r, i, "{"))
-            return NONE;
-        if (r->tokens[i].match != NONE && r->tokens[i].match < i)
-            i = r->tokens[i].match;
-    }
-    if (i == NONE || !i || !word(r, i - 1) || !is(r, i, "("))
-        return NONE;
-    const size_t function = declared_function(r, i - 1);
-    if (function == NONE)
-        return NONE;
-    size_t angles = 0;
-    for (i = function + 3; i < r->tokens[function + 2].match; ++i) {
-        if (!angles && !commas && is(r, i, ":"))
-            return any(r, i + 1, numbers) ? i + 1 : NONE;
-        angles += is(r, i, "<");
-        angles -= angles && is(r, i, ">");
-        commas -= !angles && commas && is(r, i, ",");
-    }
-    return NONE;
-}
-
 /* The type of a name, from its declaration above. */
 static size_t number_type(const Repairer *r, size_t name)
 {
     const size_t function = function_start(r, name);
-    size_t first, last;
     if (any(r, name, numbers))
         return name;
-    if (is(r, name + 1, "(")) {
-        const size_t callee = declared_function(r, name);
-        return callee != NONE && result_type(r, callee, &first, &last) &&
-                       any(r, first, numbers)
-                   ? first
-                   : NONE;
-    }
     if (function == NONE)
         return NONE;
     const bool field = name && is(r, name - 1, "@");
     for (size_t i = field ? r->count : name; i-- > (field ? 0 : function);) {
         if (!same(r, i, name) || !declares(r, i, field ? A_FIELD : A_VALUE))
             continue;
-        const size_t next = i + 2;
-        if (any(r, next, numbers))
-            return next;
-        if (is(r, i + 1, "=") && word(r, next) && !same(r, next, name))
-            return number_type(r, next);
-        return NONE;
+        return any(r, i + 2, numbers) ? i + 2 : NONE;
     }
     return NONE;
 }
 
+/* The type of the other side of the operator. */
 static const char *guessed_type(const Repairer *r, size_t token, char name[16])
 {
     static const char *const marks[] = {"<", ">", "=", "!", "+",
@@ -918,245 +687,83 @@ static const char *guessed_type(const Repairer *r, size_t token, char name[16])
         }
     }
     if (type == NONE)
-        type = argument_type(r, token);
-    /* let n = 1; with a use of n as an argument */
-    if (type == NONE && token > 2 && is(r, token - 1, "=") &&
-        is(r, token - 3, "let"))
-        for (i = token + 1; i < r->count && !is(r, i, "fn") && type == NONE;
-             ++i)
-            if (same(r, i, token - 2))
-                type = argument_type(r, i);
-    if (type == NONE)
         return "usize";
     (void)snprintf(name, 16, "%.*s", TEXT(r, type, type));
     return name;
 }
 
-/* 0x1F, 1_000 and 10u8 in the only form that there is. */
-static bool plain_number(const Repairer *r, size_t token, uint64_t *value,
-                         size_t *suffix)
-{
-    const Token t = r->tokens[token];
-    size_t i = t.start;
-    unsigned base = 10;
-    if (r->text[i] == '0' && i + 2 < t.end &&
-        (r->text[i + 1] == 'x' || r->text[i + 1] == 'X' ||
-         r->text[i + 1] == 'b' || r->text[i + 1] == 'B')) {
-        base = r->text[i + 1] == 'x' || r->text[i + 1] == 'X' ? 16 : 2;
-        i += 2;
-    }
-    *value = 0;
-    for (; i < t.end; ++i) {
-        const char c = r->text[i];
-        if (c == '_')
-            continue;
-        const unsigned d = digit(c)               ? (unsigned)(c - '0')
-                           : c >= 'a' && c <= 'f' ? (unsigned)(c - 'a') + 10
-                           : c >= 'A' && c <= 'F' ? (unsigned)(c - 'A') + 10
-                                                  : 99;
-        if (d >= base)
-            break;
-        if (*value > (UINT64_MAX - d) / base)
-            return false;
-        *value = *value * base + d;
-    }
-    *suffix = i;
-    return true;
-}
-
 static bool number(Repairer *r, size_t token)
 {
     const Token t = r->tokens[token];
-    uint64_t value;
-    size_t suffix;
     char name[16];
-    if (!plain_number(r, token, &value, &suffix))
+    for (size_t i = t.start; i < t.end; ++i)
+        if (!digit(r->text[i]))
+            return false;
+    if (token >= 2 && is(r, token - 1, "(") && any(r, token - 2, numbers))
         return false;
-    const bool typed =
-        token >= 2 && is(r, token - 1, "(") && any(r, token - 2, numbers);
-    for (size_t i = 0; suffix < t.end && numbers[i]; ++i)
-        if (strlen(numbers[i]) == t.end - suffix &&
-            memcmp(numbers[i], r->text + suffix, t.end - suffix) == 0 &&
-            !typed) {
-            edit(r, t.start, t.end, "%s(%llu)", numbers[i],
-                 (unsigned long long)value);
-            return done(r, NL_FIX_SAFE, "number");
-        }
-    if (suffix < t.end && r->text[suffix] != 'u' && r->text[suffix] != 'U' &&
-        r->text[suffix] != 'l' && r->text[suffix] != 'L')
-        return false;
-    if (typed) {
-        edit(r, t.start, t.end, "%llu", (unsigned long long)value);
-        return done(r, NL_FIX_SAFE, "number");
-    }
-    edit(r, t.start, t.end, "%s(%llu)", guessed_type(r, token, name),
-         (unsigned long long)value);
-    return done(r, NL_FIX_LIKELY, "number");
-}
-
-static bool character(Repairer *r, size_t token)
-{
-    static const char escapes[] = "n\nt\tr\r0\0\\\\''\"\"";
-    const Token t = r->tokens[token];
-    const char *const s = r->text + t.start;
-    unsigned value = 256;
-    if (t.end - t.start == 3 && s[1] != '\\' && (unsigned char)s[1] < 128)
-        value = (unsigned char)s[1];
-    else if (t.end - t.start == 4 && s[1] == '\\')
-        for (size_t i = 0; i + 1 < sizeof(escapes); i += 2)
-            if (escapes[i] == s[2])
-                value = (unsigned char)escapes[i + 1];
-    if (value == 256)
-        return false;
-    /* b'x' */
-    const bool prefix =
-        token && is(r, token - 1, "b") && r->tokens[token - 1].end == t.start;
-    if (token > 1 && is(r, token - 1, "(") && is(r, token - 2, "u8"))
-        edit(r, t.start, t.end, "%u", value);
-    else
-        edit(r, prefix ? t.start - 1 : t.start, t.end, "u8(%u)", value);
-    return done(r, NL_FIX_SAFE, "character");
+    edit(r, t.start, t.end, "%s(%.*s)", guessed_type(r, token, name),
+         TEXT(r, token, token));
+    return done(r, NL_FIX_LIKELY);
 }
 
 /* ------------------------------------------------------------------------- */
 /* Statements and declarations. */
 
-static bool insert(Repairer *r, size_t at, const char *text, NLFixTrust trust,
-                   const char *kind)
+static bool insert(Repairer *r, size_t at, const char *text)
 {
     edit(r, at, at, "%s", text);
-    return done(r, trust, kind);
+    return done(r, NL_FIX_SAFE);
 }
 
-static const char assignment_hint[] =
-    "a let is not assigned again; give the new value a new name, or make it a "
-    "variable of a loop and pass the next value in continue(...)";
-static const char loop_hint[] =
-    "the only loop is loop (i = usize(0)) { if (i >= n) { break unit; } else { "
-    "unit }; ... continue(i + usize(1)); }";
-
-/* s[i], also on the left of = */
-static bool element(Repairer *r, size_t open)
-{
-    const size_t start = open ? receiver_start(r, open - 1) : NONE;
-    const size_t close = r->tokens[open].match;
-    if (start == NONE || close == NONE || close == open + 1)
-        return false;
-    const bool store = is(r, close + 1, "=") && !pair(r, close + 1, "==");
-    const size_t end = store ? statement_end(r, close + 2) : NONE;
-    edit(r, r->tokens[start].start, r->tokens[start].start,
-         store ? "store(element(" : "read(element(");
-    const bool bare = close == open + 2 && r->tokens[open + 1].kind == NUMBER;
-    edit(r, r->tokens[open].start, r->tokens[open].end,
-         bare ? ", usize(" : ", ");
-    if (bare)
-        edit(r, r->tokens[close].start, r->tokens[close].start, ")");
-    if (store) {
-        edit(r, r->tokens[close].start, r->tokens[close + 1].end, "),");
-        edit(r, r->tokens[end - 1].end, r->tokens[end - 1].end, ")");
-        r->out->whole =
-            (NLSourceSpan){r->tokens[start].start, r->tokens[end - 1].end};
-    } else {
-        edit(r, r->tokens[close].start, r->tokens[close].end, "))");
-    }
-    return done(r, NL_FIX_LIKELY, "element");
-}
-
+/* p.x */
 static bool member(Repairer *r, size_t dot)
 {
-    if (!dot || !word(r, dot + 1))
+    if (!dot || !word(r, dot + 1) || is(r, dot + 2, "("))
         return false;
-    if (!is(r, dot + 2, "(")) {
-        const size_t from = receiver_start(r, dot - 1);
-        edit(r, r->tokens[dot].start, r->tokens[dot].end, "@");
-        r->out->whole = (NLSourceSpan){
-            r->tokens[from == NONE ? dot : from].start, r->tokens[dot + 1].end};
-        return done(r, NL_FIX_SAFE, "field");
-    }
-    /* s.len() */
-    const size_t start = receiver_start(r, dot - 1);
-    const size_t close = r->tokens[dot + 2].match;
-    if (start == NONE || close == NONE)
-        return false;
-    edit(r, r->tokens[start].start, r->tokens[start].start, "%.*s(",
-         TEXT(r, dot + 1, dot + 1));
-    edit(r, r->tokens[dot].start, r->tokens[dot + 2].end, "%s",
-         close == dot + 3 ? "" : ", ");
-    return done(r, NL_FIX_LIKELY, "call");
+    const size_t from = receiver_start(r, dot - 1);
+    edit(r, r->tokens[dot].start, r->tokens[dot].end, "@");
+    r->out->whole = (NLSourceSpan){r->tokens[from == NONE ? dot : from].start,
+                                   r->tokens[dot + 1].end};
+    return done(r, NL_FIX_SAFE);
 }
 
-static bool conversion(Repairer *r, size_t as)
+/* x = e; and x += e; cannot be written at all. Without the statement the rest
+ * can be read. */
+static bool assignment(Repairer *r, size_t token)
 {
-    const size_t start = as ? receiver_start(r, as - 1) : NONE;
-    if (start == NONE || !any(r, as + 1, numbers))
-        return false;
-    edit(r, r->tokens[start].start, r->tokens[start].start, "%.*s(",
-         TEXT(r, as + 1, as + 1));
-    edit(r, r->tokens[as - 1].end, r->tokens[as + 1].end, ")");
-    return done(r, NL_FIX_SAFE, "conversion");
-}
-
-/* The statement cannot be written at all. Without it the rest can be read. */
-static bool foreign_statement(Repairer *r, size_t token)
-{
-    const size_t start = statement_start(r, token);
-    const bool loop = is(r, start, "while") || is(r, start, "for");
-    if (loop) {
-        size_t i = start;
-        while (i < r->count && !is(r, i, "{"))
-            ++i;
-        if (i == r->count || r->tokens[i].match == NONE)
-            return false;
-        const size_t end = r->tokens[i].match;
-        return leave_out(r, start, is(r, end + 1, ";") ? end + 1 : end, "loop",
-                         loop_hint);
-    }
-    /* x = e; x += e; */
-    size_t i = start;
     static const char *const marks[] = {"+", "-", "*", "/", "%",
                                         "&", "|", "^", NULL};
-    while (word(r, i) && is(r, i + 1, "@"))
-        i += 2;
-    if (!word(r, i) || any(r, i, keywords))
+    const size_t start = statement_start(r, token);
+    if (!word(r, start) || any(r, start, keywords))
         return false;
-    const size_t mark = i + 1;
-    const size_t equal = any(r, mark, marks) ? mark + 1 : mark;
-    if (!is(r, equal, "=") || pair(r, equal, "=="))
-        return false;
+    const size_t equal = any(r, start + 1, marks) ? start + 2 : start + 1;
     const size_t end = statement_end(r, equal + 1);
-    if (!is(r, end, ";"))
+    if (!is(r, equal, "=") || pair(r, equal, "==") || !is(r, end, ";"))
         return false;
-    if (i != start && equal == mark) {
-        /* p@x = e; */
-        edit(r, r->tokens[start].start, r->tokens[start].start, "store(");
-        edit(r, r->tokens[i].end, r->tokens[equal].end, ",");
-        edit(r, r->tokens[end].start, r->tokens[end].start, ")");
-        r->out->whole =
-            (NLSourceSpan){r->tokens[start].start, r->tokens[end].end};
-        return done(r, NL_FIX_LIKELY, "store");
-    }
-    return leave_out(r, start, end, "assignment", assignment_hint);
+    edit(r, r->tokens[start].start, r->tokens[end].end, "%s", "");
+    r->out->hint =
+        "a let is not assigned again; give the new value a new name, "
+        "or make it a variable of a loop and pass the next value in "
+        "continue(...)";
+    r->out->removes = true;
+    return done(r, NL_FIX_PERSON);
 }
 
 static bool item_end(Repairer *r, size_t token)
 {
     if (!token)
         return false;
-    if (is(r, token, "as"))
-        return conversion(r, token);
-    if (foreign_statement(r, token))
+    if (assignment(r, token))
         return true;
-    if (r->failed || r->out->count)
+    static const char *const others[] = {"as", "fn", "struct", "sum", NULL};
+    if (r->failed || any(r, token, others))
         return false;
-    if (is(r, token, "fn") || is(r, token, "struct") || is(r, token, "sum"))
-        return insert(r, r->tokens[token - 1].end, " }", NL_FIX_LIKELY,
-                      "block-end");
     /* A word right after a word is some other statement of C or Rust. */
     const size_t start = statement_start(r, token);
     if (start + 1 == token && word(r, start) && word(r, token) &&
         any(r, start, keywords))
         return false;
-    return insert(r, r->tokens[token - 1].end, ";", NL_FIX_SAFE, "semicolon");
+    return insert(r, r->tokens[token - 1].end, ";");
 }
 
 static bool else_if(Repairer *r, size_t token)
@@ -1167,7 +774,7 @@ static bool else_if(Repairer *r, size_t token)
     edit(r, r->tokens[token].start, r->tokens[token].start, "{ ");
     edit(r, r->tokens[end].end, r->tokens[end].end, " }");
     r->out->whole = (NLSourceSpan){r->tokens[token].start, r->tokens[end].end};
-    return done(r, NL_FIX_SAFE, "else-if");
+    return done(r, NL_FIX_SAFE);
 }
 
 static bool missing_else(Repairer *r, size_t token)
@@ -1175,237 +782,41 @@ static bool missing_else(Repairer *r, size_t token)
     const bool ends = is(r, token, ";") || is(r, token, "}") ||
                       is(r, token, ")") || is(r, token, ",");
     return token && insert(r, r->tokens[token - 1].end,
-                           ends ? " else { unit }" : " else { unit };",
-                           NL_FIX_SAFE, "else");
-}
-
-static bool condition_brackets(Repairer *r, size_t token)
-{
-    size_t i = token;
-    while (i < r->count && !is(r, i, "{") && !is(r, i, ";"))
-        i = r->tokens[i].match != NONE && r->tokens[i].match > i
-                ? r->tokens[i].match + 1
-                : i + 1;
-    if (!is(r, i, "{") || i == token)
-        return false;
-    edit(r, r->tokens[token].start, r->tokens[token].start, "(");
-    edit(r, r->tokens[i - 1].end, r->tokens[i - 1].end, ")");
-    return done(r, NL_FIX_SAFE, "condition");
-}
-
-/* if (c) return x; */
-static bool arm_block(Repairer *r, size_t token)
-{
-    const size_t end = statement_end(r, token);
-    if (!is(r, end, ";"))
-        return false;
-    edit(r, r->tokens[token].start, r->tokens[token].start, "{ ");
-    edit(r, r->tokens[end].end, r->tokens[end].end,
-         is(r, end + 1, "else") ? " }" : " } else { unit };");
-    return done(r, NL_FIX_SAFE, "block");
-}
-
-static bool match_arm(Repairer *r, size_t token)
-{
-    size_t i = token;
-    while (i < r->count && !is(r, i, ",") && !is(r, i, "}"))
-        i = r->tokens[i].match != NONE && r->tokens[i].match > i
-                ? r->tokens[i].match + 1
-                : i + 1;
-    if (i == r->count || i == token)
-        return false;
-    edit(r, r->tokens[token].start, r->tokens[token].start, "{ ");
-    edit(r, r->tokens[i - 1].end, r->tokens[i - 1].end, " }");
-    r->out->whole =
-        (NLSourceSpan){r->tokens[token].start, r->tokens[i - 1].end};
-    return done(r, NL_FIX_SAFE, "block");
-}
-
-static bool annotation(Repairer *r, size_t colon)
-{
-    const size_t last = type_end(r, colon + 1);
-    if (!colon || last == NONE || !is(r, last + 1, "="))
-        return false;
-    edit(r, r->tokens[colon - 1].end, r->tokens[last].end, "%s", "");
-    const size_t value = last + 2;
-    if (value < r->count && r->tokens[value].kind == NUMBER &&
-        is(r, value + 1, ";") && any(r, colon + 1, numbers))
-        edit(r, r->tokens[value].start, r->tokens[value].end, "%.*s(%.*s)",
-             TEXT(r, colon + 1, colon + 1), TEXT(r, value, value));
-    const size_t end = statement_end(r, value);
-    r->out->whole = (NLSourceSpan){r->tokens[statement_start(r, colon)].start,
-                                   r->tokens[end < r->count ? end : value].end};
-    return done(r, NL_FIX_SAFE, "annotation");
-}
-
-/* const N: T = e; is a function without parameters. */
-static bool constant(Repairer *r, size_t token)
-{
-    const size_t name = token + 1, type = token + 3;
-    const size_t last = is(r, token + 2, ":") ? type_end(r, type) : NONE;
-    if (!word(r, name) || last == NONE || !is(r, last + 1, "="))
-        return false;
-    const size_t value = last + 2, end = statement_end(r, value);
-    if (!is(r, end, ";") || end == value)
-        return false;
-    const bool bare = end == value + 1 && r->tokens[value].kind == NUMBER;
-    /* The uses can stand on both sides of the declaration. */
-    for (size_t i = 0; i < r->count; ++i) {
-        if (i == token) {
-            edit(r, r->tokens[token].start, r->tokens[value].start,
-                 bare ? "fn %.*s() -> %.*s { %.*s("
-                      : "fn %.*s() -> %.*s { %.0s",
-                 TEXT(r, name, name), TEXT(r, type, last), TEXT(r, type, type));
-            edit(r, r->tokens[end].start, r->tokens[end].end,
-                 bare ? ") }" : " }");
-            i = end;
-        } else if (same(r, i, name) && word(r, i) && !is(r, i + 1, "(")) {
-            edit(r, r->tokens[i].end, r->tokens[i].end, "()");
-        }
-    }
-    r->out->whole = (NLSourceSpan){r->tokens[token].start, r->tokens[end].end};
-    return done(r, NL_FIX_LIKELY, "constant");
-}
-
-static bool declaration(Repairer *r, size_t token)
-{
-    static const char *const extra[] = {"pub", "static", "inline", "public",
-                                        NULL};
-    if (is(r, token, "const") ||
-        (is(r, token, "static") && is(r, token + 2, ":")))
-        return constant(r, token);
-    if (is(r, token, "enum")) {
-        edit(r, r->tokens[token].start, r->tokens[token].end, "sum");
-        return done(r, NL_FIX_LIKELY, "sum");
-    }
-    if (is(r, token, "func") || is(r, token, "function") ||
-        is(r, token, "def")) {
-        edit(r, r->tokens[token].start, r->tokens[token].end, "fn");
-        return done(r, NL_FIX_SAFE, "fn");
-    }
-    if (any(r, token, extra) && word(r, token + 1)) {
-        edit(r, r->tokens[token].start, r->tokens[token + 1].start, "%s", "");
-        return done(r, NL_FIX_SAFE, "extra-word");
-    }
-    if (is(r, token, "}") || is(r, token, ";")) {
-        edit(r, r->tokens[token].start, r->tokens[token].end, "%s", "");
-        return done(r, NL_FIX_LIKELY, "extra-mark");
-    }
-    return false;
-}
-
-/* The text of the comment stays where it is, one line at a time. */
-static bool comment(Repairer *r, size_t token)
-{
-    const Token t = r->tokens[token];
-    size_t end = t.end;
-    if (end - t.start < 4 || r->text[end - 1] != '/' || r->text[end - 2] != '*')
-        return false;
-    const bool alone =
-        end == r->length || r->text[end] == '\n' || r->text[end] == '\r';
-    if (!alone) {
-        edit(r, t.start, t.end, "%s", "");
-        return done(r, NL_FIX_SAFE, "comment");
-    }
-    edit(r, t.start, t.start + 2, "//");
-    for (size_t i = t.start + 2; i + 2 < end; ++i)
-        if (r->text[i] == '\n')
-            edit(r, i + 1, i + 1, "//");
-    edit(r, end - 2, end, "%s", "");
-    r->out->whole = (NLSourceSpan){t.start, t.end};
-    return done(r, NL_FIX_SAFE, "comment");
-}
-
-/* The value of the last statement was meant as the result. */
-static bool body_result(Repairer *r, size_t token)
-{
-    size_t first, last;
-    const size_t function = function_start(r, token);
-    if (function == NONE || !result_type(r, token, &first, &last) ||
-        is(r, first, "unit") || !is(r, last + 1, "{"))
-        return false;
-    const size_t close = r->tokens[last + 1].match;
-    if (close == NONE || !is(r, close - 1, ";"))
-        return false;
-    const size_t start = statement_start(r, close - 2);
-    if (any(r, start, keywords) || start <= last)
-        return false;
-    edit(r, r->tokens[close - 1].start, r->tokens[close - 1].end, "%s", "");
-    return done(r, NL_FIX_LIKELY, "result");
+                           ends ? " else { unit }" : " else { unit };");
 }
 
 static bool repair(Repairer *r, size_t i, NLSourceSpan at, const char *code)
 {
     const Token t = r->tokens[i];
 #define CODE(text) (strcmp(code, text) == 0)
-    if (t.kind == COMMENT)
-        return comment(r, i);
-    if (t.kind == CHARACTER)
-        return character(r, i);
+    if (t.kind == QUOTED)
+        return false;
     if (CODE("P5-EXPECTED-ITEM-END"))
         return item_end(r, i);
     if (CODE("P13-IF-ELSE-BLOCK"))
         return else_if(r, i);
     if (CODE("P13-IF-ELSE"))
         return missing_else(r, i);
-    if (CODE("P13-IF-OPEN"))
-        return condition_brackets(r, i);
-    if (CODE("P13-IF-THEN"))
-        return arm_block(r, i);
-    if (CODE("P6-ARM-BLOCK"))
-        return match_arm(r, i);
-    if (CODE("P5-ANNOTATION-UNSUPPORTED"))
-        return annotation(r, i);
     if (CODE("P5-EXPECTED-BINDING-EQUAL") && i && word(r, i) &&
         is(r, i - 1, "mut")) {
         edit(r, r->tokens[i - 1].start, t.start, "%s", "");
         r->out->whole =
             (NLSourceSpan){r->tokens[i > 1 ? i - 2 : i - 1].start, t.end};
-        return done(r, NL_FIX_LIKELY, "mut");
+        return done(r, NL_FIX_LIKELY);
     }
-    if ((CODE("P9-BARE-RETURN") || CODE("P14-BARE-BREAK")) && i)
-        return insert(r, r->tokens[i - 1].end, " unit", NL_FIX_SAFE, "unit");
-    if ((CODE("P9-RETURN-SEMICOLON") || CODE("P14-CONTROL-SEMICOLON")) && i)
-        return is(r, i, "as") ? conversion(r, i)
-                              : insert(r, r->tokens[i - 1].end, ";",
-                                       NL_FIX_SAFE, "semicolon");
+    if ((CODE("P9-RETURN-SEMICOLON") || CODE("P14-CONTROL-SEMICOLON")) && i &&
+        !is(r, i, "as"))
+        return insert(r, r->tokens[i - 1].end, ";");
     if (CODE("P11-PARAMETER-COLON") && i && is(r, i - 1, "nonnull")) {
         /* Only a function that C calls has it. */
         edit(r, r->tokens[i - 1].start, t.start, "%s", "");
         r->out->whole = (NLSourceSpan){r->tokens[i - 1].start, t.end};
-        return done(r, NL_FIX_SAFE, "nonnull");
+        return done(r, NL_FIX_SAFE);
     }
-    if (CODE("P11-RESULT-ARROW") && is(r, i, "{"))
-        return insert(r, t.start, "-> unit ", NL_FIX_LIKELY, "result-type");
-    if ((CODE("P2-TRAILING-COMMA") || CODE("P14-TRAILING-COMMA")) && i &&
-        (is(r, i, ",") || is(r, i - 1, ","))) {
-        const Token comma = r->tokens[is(r, i, ",") ? i : i - 1];
-        edit(r, comma.start, comma.end, "%s", "");
-        return done(r, NL_FIX_SAFE, "comma");
-    }
-    if (CODE("P5-EXPECTED-BLOCK-END") && t.kind == END)
-        return insert(r, r->length, "}\n", NL_FIX_LIKELY, "block-end");
-    if (CODE("P11-DECLARATION"))
-        return declaration(r, i);
     if (CODE("P3-UNKNOWN-TYPE"))
         return type_name(r, i);
-    if (CODE("P3-UNKNOWN-BINDING"))
-        return constructor(r, i) || rename_to_near(r, i, A_VALUE);
-    if (CODE("P3-UNKNOWN-CALLEE"))
-        return constructor(r, i) || rename_to_near(r, i, A_FUNCTION);
-    if (CODE("FIELD-UNKNOWN-FIELD")) {
-        while (i + 1 < r->count && r->tokens[i + 1].start < at.end_byte)
-            ++i;
-        return rename_to_near(r, i, A_FIELD);
-    }
-    if (CODE("P6-UNKNOWN-VARIANT"))
-        return rename_to_near(r, i, A_VARIANT);
-    if (CODE("P8-BODY-RESULT"))
-        return body_result(r, i);
     if (CODE("BOOL-COMPARISON-UNSUPPORTED"))
         return compared_bool(r, i);
-    if (CODE("COMPARISON-CHAIN"))
-        return chain(r, i);
     if (CODE("ASSERT-CONDITION-PROFILE")) {
         size_t end = i;
         while (end + 1 < r->count && r->tokens[end + 1].end <= at.end_byte)
@@ -1423,20 +834,16 @@ static bool repair(Repairer *r, size_t i, NLSourceSpan at, const char *code)
                                                   ? end
                                                   : r->tokens[start + 1].match]
                                         .end};
-        return done(r, NL_FIX_LIKELY, "name-assert-part");
+        return done(r, NL_FIX_LIKELY);
     }
     /* The rest is told by what stands there. */
     if (t.kind == NUMBER)
         return number(r, i);
-    if (is(r, i, "as"))
-        return conversion(r, i);
     if (is(r, i, "."))
         return member(r, i);
-    if (is(r, i, "["))
-        return element(r, i);
     if (groups(r, i))
         return true;
-    return foreign_statement(r, i);
+    return assignment(r, i);
 #undef CODE
 }
 
@@ -1653,9 +1060,9 @@ static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
          "end both arms with a value of the same type, or both with unit"},
         {"P5-DUPLICATE-BINDING", "give this let a name that is not used yet"},
         {"P2-LEXICAL-UNSUPPORTED",
-         "there is no such mark; text is a list of numbers, such as "
+         "there is no such mark; a comment starts with //, and text is a list "
+         "of numbers, such as "
          "Array<u8, 2>{u8(104), u8(105)}"}};
-    size_t first, last;
     for (size_t k = 0; k < sizeof(advice) / sizeof(*advice); ++k)
         if (strcmp(code, advice[k].code) == 0) {
             (void)nl_repair_fix(repair, NL_FIX_SPELLING, NL_FIX_PERSON, "%s",
@@ -1672,34 +1079,8 @@ static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
                                    "it is declared as");
     } else if (strcmp(code, "P5-AGGREGATE-FIELD-COUNT") == 0) {
         (void)tell_declaration(r, repair, "struct", i, "give all fields of");
-    } else if (strcmp(code, "FIELD-UNKNOWN-FIELD") == 0) {
-        /* The type is known without a checker if a parameter declares it. */
-        for (size_t k = function_start(r, i); k < i; ++k)
-            if (same(r, k, i) && declares(r, k, A_VALUE) && is(r, k + 1, ":")) {
-                const size_t type = is(r, k + 3, "<") ? k + 6 : k + 2;
-                (void)tell_declaration(r, repair, "struct", type,
-                                       "the fields are those of");
-                break;
-            }
-    } else if (strcmp(code, "P6-UNKNOWN-VARIANT") == 0) {
-        while (i && !pair(r, i, "::"))
-            --i;
-        if (i)
-            (void)tell_declaration(r, repair, "sum", i - 1,
-                                   "the variants are those of");
     } else if (strcmp(code, "P6-EXHAUSTIVENESS") == 0) {
         (void)tell_arms(r, repair, i);
-    } else if (strcmp(code, "P8-BODY-RESULT") == 0 &&
-               result_type(r, i, &first, &last)) {
-        (void)nl_repair_fix(repair, NL_FIX_SPELLING, NL_FIX_PERSON,
-                            "end the body with a value of type `%.*s`, and no "
-                            "; after it",
-                            TEXT(r, first, last));
-    } else if ((is(r, i, "&") || is(r, i, "|") || is(r, i, "^")) &&
-               !pair(r, i, "&&") && !pair(r, i, "||")) {
-        (void)nl_repair_fix(repair, NL_FIX_SPELLING, NL_FIX_PERSON, "%s",
-                            "integers have no & | ^; the low bits are "
-                            "x % u8(16), the high bits x / u8(16)");
     } else {
         const size_t length = strlen(code);
         if (length > 5 && strcmp(code + length - 5, "-TYPE") == 0 &&
@@ -1714,40 +1095,22 @@ static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
 
 /* ------------------------------------------------------------------------- */
 
-/* Whether a value of a type in this text can have to be released. */
-static bool owns(const Repairer *r, size_t first, size_t last, unsigned depth)
+/* Whether a value of these types can have to be released, as far as their words
+ * tell. */
+static bool owns(const Repairer *r, size_t first, size_t last)
 {
     static const char *const plain[] = {"bool",   "unit",  "byte",    "Option",
                                         "Result", "Array", "nonnull", NULL};
     for (size_t i = first; i <= last && i < r->count; ++i) {
-        if (is(r, i, "span") || is(r, i, "ref") || is(r, i, "ptr")) {
-            const size_t end = type_end(r, i);
-            if (end == NONE)
-                return true;
-            i = end;
-            continue;
-        }
-        if (!word(r, i) || any(r, i, plain) || any(r, i, numbers) ||
-            pair(r, i + 1, "::") || (is(r, i + 1, ":") && !is(r, i + 2, ":")))
-            continue;
-        size_t k = 1;
-        while (k < r->count && !(same(r, k, i) && (is(r, k - 1, "struct") ||
-                                                   is(r, k - 1, "sum"))))
-            ++k;
-        while (k < r->count && !is(r, k, "{"))
-            ++k;
-        if (!depth || k == r->count || r->tokens[k].match == NONE)
+        const bool view =
+            is(r, i, "span") || is(r, i, "ref") || is(r, i, "ptr");
+        const size_t end = view ? type_end(r, i) : i;
+        if (end == NONE)
             return true;
-        const bool sum = is(r, k - 2, "sum");
-        const size_t close = r->tokens[k].match;
-        for (++k; k < close; ++k) {
-            if (sum && !is(r, k, "("))
-                continue;
-            const size_t end = sum ? r->tokens[k].match : close - 1;
-            if (end == NONE || owns(r, k, end, depth - 1))
-                return true;
-            k = end;
-        }
+        if (!view && word(r, i) && !any(r, i, plain) && !any(r, i, numbers) &&
+            !(is(r, i + 1, ":") && !is(r, i + 2, ":")))
+            return true;
+        i = end;
     }
     return false;
 }
@@ -1780,9 +1143,8 @@ static bool without_body(Repairer *r, NLRepair *repair, size_t token)
     const bool plain =
         first == last && (any(r, first, numbers) || is(r, first, "bool") ||
                           is(r, first, "unit"));
-    if (!plain ||
-        (r->tokens[function + 2].match > function + 3 &&
-         owns(r, function + 3, r->tokens[function + 2].match - 1, 4))) {
+    if (!plain || (r->tokens[function + 2].match > function + 3 &&
+                   owns(r, function + 3, r->tokens[function + 2].match - 1))) {
         nl_repair_edit(repair, body, "%s",
                        "{ loop (left = usize(0)) { continue(left); } }");
     } else {
