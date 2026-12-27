@@ -74,6 +74,11 @@ static bool inside(NLSourceSpan outer, NLSourceSpan inner)
            inner.end_byte <= outer.end_byte;
 }
 
+static bool same_span(NLSourceSpan a, NLSourceSpan b)
+{
+    return a.start_byte == b.start_byte && a.end_byte == b.end_byte;
+}
+
 static bool operation(const NLSyntaxView *v)
 {
     switch (v->kind) {
@@ -279,8 +284,10 @@ typedef struct {
     size_t before;    /* where the statement starts */
     char lines[2048]; /* what to write there */
     size_t used;
-    unsigned names;
-    bool moved;    /* an operand got a name first */
+    NLSourceSpan moved[3]; /* operands that got a name first */
+    char names[3][48];
+    size_t move_count;
+    bool later;    /* the place is on the right of && or || */
     bool stricter; /* the lines ask for more than the operation needs */
 } Writer;
 
@@ -312,12 +319,18 @@ static bool operand(Writer *w, const NLSyntaxNode *n, char *name, size_t size)
             snprintf(name, size, "%.*s", width(at), bytes(&w->text, at));
         return length > 0 && (size_t)length < size;
     }
-    if (width(at) > 512)
+    if (width(at) > 512 ||
+        w->move_count == sizeof(w->moved) / sizeof(*w->moved))
         return false;
-    (void)snprintf(name, size, "part_%zu_%u", w->before, ++w->names);
+    /* The first operand is `part`, and another one `part2`. */
+    char *const kept = w->names[w->move_count];
+    (void)snprintf(kept, sizeof(w->names[0]), "part%.*s_%zu",
+                   w->move_count != 0, w->move_count == 1 ? "2" : "3",
+                   w->before);
+    (void)snprintf(name, size, "%s", kept);
     put(w, "let %s = %.*s; ", name, width(at), bytes(&w->text, at));
     nl_repair_edit(w->out, at, "%s", name);
-    w->moved = true;
+    w->moved[w->move_count++] = at;
     return true;
 }
 
@@ -352,15 +365,21 @@ static void between(Writer *w, const Number *n, const char *name,
 static bool arithmetic(Writer *w, const NLSyntaxView *v, const Number *n,
                        bool strong)
 {
-    const NLSyntaxNode *const left = v->data.equality.left, *const right =
-                                                                v->data.equality
-                                                                    .right;
+    const NLSyntaxNode *left = v->data.equality.left;
+    const NLSyntaxNode *right = v->data.equality.right;
     char a[96], b[96];
+    bool negative = false;
+    uint64_t k = 0;
+    /* The bound is about the operand that is not a constant. */
+    if (left && right && literal(&w->text, left, &negative, &k) &&
+        (v->kind == NL_SYNTAX_USIZE_ADDITION ||
+         v->kind == NL_SYNTAX_USIZE_MULTIPLICATION)) {
+        left = right;
+        right = v->data.equality.left;
+    }
     if (!left || !right || !operand(w, left, a, sizeof(a)) ||
         !operand(w, right, b, sizeof(b)))
         return false;
-    bool negative = false;
-    uint64_t k = 0;
     const bool known = literal(&w->text, right, &negative, &k);
     const char *const type = n->name;
     const uint64_t top = largest(n);
@@ -385,7 +404,8 @@ static bool arithmetic(Writer *w, const NLSyntaxView *v, const Number *n,
             return true;
         }
         between(w, n, a, root);
-        between(w, n, b, root);
+        if (strcmp(a, b))
+            between(w, n, b, root);
         return true;
     }
     default:
@@ -464,6 +484,52 @@ static bool call(Writer *w, const NLSyntaxView *v, const Number *source,
             strong ? b : c, strong ? c : b, w->before);
         return true;
     }
+    if (third && (word(t, callee, "storage_write_byte") ||
+                  word(t, callee, "copy_raw_bytes"))) {
+        /* An offset, then what is written. Or two such places and a count. */
+        const NLSyntaxNode *const from = third->argument_next;
+        const NLSyntaxNode *const count = from ? from->argument_next : NULL;
+        const NLSyntaxNode *const storage[] = {first, third},
+                                  *const offset[] = {second, from};
+        if (count)
+            written(t, count, c, sizeof(c));
+        written(t, second, b, sizeof(b));
+        (void)snprintf(needed, size,
+                       count ? "%s + %s must be at most storage_len(%s), and "
+                               "the same for the source"
+                             : "%s%.0s must be below storage_len(%s)",
+                       b, count ? c : "", a);
+        if (count && !operand(w, count, c, sizeof(c)))
+            return false;
+        for (size_t i = 0; i < (count ? 2 : 1); ++i) {
+            if (!operand(w, offset[i], b, sizeof(b)) ||
+                !operand(w, storage[i], a, sizeof(a)))
+                return false;
+            const char *const name = i ? "other" : "count";
+            if (count)
+                put(w,
+                    "let %s_%zu = storage_len(%s); assert(%s <= %s_%zu); "
+                    "let %s_%zu = %s_%zu - %s; assert(%s <= %s_%zu); ",
+                    name, w->before, a, c, name, w->before,
+                    i ? "room2" : "room", w->before, name, w->before, c, b,
+                    i ? "room2" : "room", w->before);
+            else
+                put(w,
+                    "let count_%zu = storage_len(%s); assert(%s < count_%zu); ",
+                    w->before, a, b, w->before);
+        }
+        return true;
+    }
+    if (word(t, callee, "storage_read_byte") && second) {
+        written(t, second, b, sizeof(b));
+        (void)snprintf(needed, size, "%s must be below storage_len(%s)", b, a);
+        if (!operand(w, second, b, sizeof(b)) ||
+            !operand(w, first, a, sizeof(a)))
+            return false;
+        put(w, "let count_%zu = storage_len(%s); assert(%s < count_%zu); ",
+            w->before, a, b, w->before);
+        return true;
+    }
     if (word(t, callee, "copy_elements") && second) {
         written(t, second, b, sizeof(b));
         (void)snprintf(needed, size, "len(%s) must equal len(%s)", a, b);
@@ -491,11 +557,22 @@ static bool asked(const char *code)
                                         "USIZE-MULTIPLICATION-PRECISION",
                                         "SPAN-COPY-LENGTH",
                                         "SPAN-SUBSPAN-BOUNDS",
-                                        "SPAN-ELEMENT-BOUNDS"};
+                                        "SPAN-ELEMENT-BOUNDS",
+                                        "RAW-BOUNDS"};
     for (size_t i = 0; i < sizeof(codes) / sizeof(*codes); ++i)
         if (!strcmp(code, codes[i]))
             return true;
     return false;
+}
+
+/* The parser gives the right side of && and || a block without braces. */
+static bool written_block(const NLSyntaxNode *n)
+{
+    const NLSyntaxNode *const tail =
+        n->view.kind == NL_SYNTAX_BLOCK ? n->view.data.block.tail : NULL;
+    return n->view.kind == NL_SYNTAX_BLOCK &&
+           (!tail || n->view.data.block.items ||
+            tail->view.span.start_byte > n->view.span.start_byte);
 }
 
 /* The smallest block around the place, and the item of it that has the place.
@@ -505,7 +582,7 @@ static bool statement_start(const NLSyntaxTree *tree, NLSourceSpan at,
 {
     const NLSyntaxNode *block = NULL;
     for (const NLSyntaxNode *n = tree->nodes; n; n = n->owned_next)
-        if (n->view.kind == NL_SYNTAX_BLOCK && inside(n->view.span, at) &&
+        if (written_block(n) && inside(n->view.span, at) &&
             (!block || inside(block->view.span, n->view.span)))
             block = n;
     if (!block)
@@ -523,19 +600,33 @@ static bool statement_start(const NLSyntaxTree *tree, NLSourceSpan at,
     return true;
 }
 
+static bool uses_name(const char *text, const char *name)
+{
+    static const char letters[] = "abcdefghijklmnopqrstuvwxyz"
+                                  "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_";
+    for (const char *at = text; (at = strstr(at, name)); ++at) {
+        const char after = at[strlen(name)];
+        if ((at == text || !strchr(letters, at[-1])) &&
+            (!after || !strchr(letters, after)))
+            return true;
+    }
+    return false;
+}
+
 /* The lines without the number that keeps their names apart in a copy, unless
  * the text already uses such a name. */
-static void readable(const Writer *w, char *out)
+static void readable(const Writer *w, const char *text, char *out)
 {
-    static const char *const names[] = {"room", "count", "other"};
+    static const char *const names[] = {"room", "count", "other",
+                                        "part", "part2", "part3"};
     const NLRefusal *const r = w->text.refusal;
     char suffix[32];
     bool used = false;
     size_t length = 0;
     (void)snprintf(suffix, sizeof(suffix), "_%zu", w->before);
     for (size_t k = 0; k < sizeof(names) / sizeof(*names); ++k)
-        used |= strstr(r->text, names[k]) != NULL;
-    for (const char *c = w->lines; *c;) {
+        used |= uses_name(r->text, names[k]);
+    for (const char *c = text; *c;) {
         if (!used && !strncmp(c, suffix, strlen(suffix)))
             c += strlen(suffix);
         else
@@ -549,25 +640,31 @@ static void readable(const Writer *w, char *out)
 static void advice(Writer *w, const char *needed, bool widens)
 {
     NLRepair *const out = w->out;
-    const NLSourceSpan at = {w->before, w->before};
     char lines[sizeof(w->lines)];
-    nl_repair_fix(
-        out, NL_FIX_BRANCH, NL_FIX_PERSON,
-        "needed here: %s; compare it in an if before this, and choose "
-        "what the other branch does%s",
-        needed, w->moved ? " (bind the operand with let first)" : "");
+    nl_repair_fix(out, NL_FIX_BRANCH, NL_FIX_PERSON,
+                  w->later
+                      ? "needed here: %s; the comparisons on the left do not "
+                        "say so. Add one there, or use an if of its own"
+                      : "needed here: %s; compare it in an if before this, and "
+                        "choose what the other branch does",
+                  needed);
     if (widens)
         nl_repair_fix(out, NL_FIX_TYPE, NL_FIX_PERSON,
                       "or compute in a wider type, if larger values are valid");
-    if (w->moved)
-        return;
-    readable(w, lines);
+    if (w->later)
+        return; /* before the statement, the left side is not known yet */
+    readable(w, w->lines, lines);
     nl_repair_fix(out, NL_FIX_ASSERT, NL_FIX_PERSON,
                   "or, if other values are a mistake that must stop the "
-                  "program, write before this statement: %s%s",
+                  "program, write before this statement: %s%s%s",
                   lines,
-                  w->stricter ? " (or a wider bound that is enough)" : "");
-    nl_fix_edit(out, at, "%s ", lines);
+                  w->stricter ? " (or a wider bound that is enough)" : "",
+                  w->move_count ? " and use the new name here" : "");
+    nl_fix_edit(out, (NLSourceSpan){w->before, w->before}, "%s ", lines);
+    for (size_t i = 0; i < w->move_count; ++i) {
+        readable(w, w->names[i], lines);
+        nl_fix_edit(out, w->moved[i], "%s", lines);
+    }
 }
 
 static bool repair(Writer *w, const NLSyntaxNode *place, const Number *known,
@@ -633,17 +730,36 @@ bool nl_diagnose_proof(const NLRefusal *refusal, unsigned attempt,
         nl_parser_parse_function_unit(parser, &tree, &ignored) == NL_PARSE_OK) {
         Writer w = {.text = {refusal, tree}, .out = out};
         const NLSyntaxNode *place = NULL;
+        const bool raw =
+            !strcmp(refusal->diagnostic.diagnostic.code, "RAW-BOUNDS");
         for (const NLSyntaxNode *n = tree->nodes; n && !place;
              n = n->owned_next) {
             const NLSourceSpan span =
                 operation(&n->view) ? n->view.data.equality.operator_span
                 : n->view.kind == NL_SYNTAX_EXPR_CALL ? n->view.span
                                                       : (NLSourceSpan){0};
-            if (span.end_byte && span.start_byte == at.start_byte &&
-                span.end_byte == at.end_byte)
+            if (span.end_byte && same_span(span, at))
                 place = n;
+            /* The place of a raw range is that of an offset. */
+            if (raw && n->view.kind == NL_SYNTAX_EXPR_CALL)
+                for (const NLSyntaxNode *a = n->view.data.call.arguments; a;
+                     a = a->argument_next)
+                    if (same_span(a->view.span, at) &&
+                        (word(&w.text, n->view.data.call.callee,
+                              "copy_raw_bytes") ||
+                         word(&w.text, n->view.data.call.callee,
+                              "storage_write_byte") ||
+                         word(&w.text, n->view.data.call.callee,
+                              "storage_read_byte")))
+                        place = n;
         }
         if (place && statement_start(tree, place->view.span, &w.before)) {
+            for (const NLSyntaxNode *n = tree->nodes; n; n = n->owned_next)
+                w.later |= n->view.kind == NL_SYNTAX_LOGICAL_IF &&
+                           n->view.span.start_byte >= w.before &&
+                           inside(n->view.span, place->view.span) &&
+                           n->view.data.conditional.logical_operator.end_byte <=
+                               place->view.span.start_byte;
             const NLSyntaxNode *const of =
                 place->view.kind != NL_SYNTAX_EXPR_CALL
                     ? place

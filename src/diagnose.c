@@ -230,7 +230,6 @@ typedef struct {
     NLSourceSpan name, body;      /* in the copy; the body with its braces */
     char *result;                 /* owned; the text of the result type */
     char *arguments, *parameters; /* owned */
-    bool writes;
 } Definition;
 
 static char *text_of(const NLRefusal *r, NLSourceSpan at)
@@ -310,7 +309,6 @@ static Definition definition_around(const NLRefusal *r)
             char *const type =
                 text_of(r, p->view.data.parameter.type->view.span);
             const char *const comma = *d.arguments ? ", " : "";
-            d.writes |= type && strstr(type, "write");
             d.arguments = joined(d.arguments, comma, name);
             d.parameters = joined(d.parameters, comma, name);
             d.parameters = joined(d.parameters, ": ", type);
@@ -448,7 +446,7 @@ static Step leave_function(More *more, const NLRefusal *before,
     for (int form = 0; form < 3 && step == STEP_SAME; ++form) {
         NLRepair repair = {0};
         const bool plain = form == 1;
-        if (plain && (d->writes || !*d->arguments))
+        if (plain && !*d->arguments)
             continue;
         if (form == 2) {
             nl_repair_edit(&repair, d->body, "%s",
@@ -510,7 +508,11 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             break;
         }
         more->findings[more->finding_count++] = finding;
-        hidden = function->guess && proof_code(&now);
+        /* A guess can need a proof that the source does not. The comparisons
+         * of the copy can also be what exhausts the search. */
+        hidden =
+            (function->guess && proof_code(&now)) ||
+            (function->changed && !strcmp(finding.code, "PROOF-SEARCH-LIMIT"));
         if (!shown && !hidden &&
             !show(more, &now, &finding, function->changed)) {
             definition_free(&d);
