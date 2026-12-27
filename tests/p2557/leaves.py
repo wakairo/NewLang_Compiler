@@ -107,6 +107,36 @@ GOOD["proof in an inner loop"] = number(
     "loop (i = usize(0)) { let k = loop (j = i) { if (j < usize(100)) { break j + usize(1); } else { break j; } }; "
     "if (i < n) { if (i < usize(9)) { continue(k); } else { break i; } } else { break i; } }", (0, 5))
 
+# An owner that every Continue hands on is the same owner in every iteration (section 27.5).
+CARRY = {
+    "": "loop (i = usize(0), m = @) { if (i < n) { continue(i + usize(1), m); } else { break m; } }",
+    ", in front": "loop (m = @, i = usize(0), k = u8(5)) { assert(k == u8(5)); "
+                  "if (i < n) { continue(m, i + usize(1), k); } else { break m; } }",
+    ", two Continues": "loop (i = usize(0), m = @) { if (i == usize(1)) { continue(i + usize(1), m); } else { unit }; "
+                       "if (i < n) { continue(i + usize(1), m); } else { break m; } }",
+    ", through names": "loop (i = usize(0), m = @) { let o = { m }; let p = loop () { break o; }; "
+                       "if (i < n) { continue(i + usize(1), p); } else { break p; } }",
+}
+GOOD.update({f"carried {owner}{shape}": (work(before, text.replace("@", name), after), ONCE)
+             for owner, (before, name, after) in OWNERS.items() for shape, text in CARRY.items()})
+SAME = "loop (i = usize(0), m = @) { if (i < n) { # } else { break m; } }"
+
+
+def carried(owner, again, last=None):
+    before, name, after = OWNERS[owner]
+    return work(before, SAME.replace("@", name).replace("#", again), after if last is None else last)
+
+
+GOOD["carried, written through"] = (work(CELL, SAME.replace("@", "life").replace("#", "loan_read(m) { |s| "
+                                    "let w = ref_from_ptr(write, cell, s); store(w, u8(7)) }; continue(i + usize(1), m);"),
+                                    "let v = loan_read(m) { |s| let w = ref_from_ptr(read, cell, s); read(w) }; "
+                                    "if (n == usize(0)) { assert(v == u8(2)); } else { assert(v == u8(7)); }; "
+                                    + close("m", "a")), ONCE)
+GOOD["carried, ended by a Return"] = (
+    TYPES + "fn work(n: usize) -> unit { match try_allocate_one<u8>() { None => { unit }, Some(grant) => { " + OPEN
+    + "loop (i = usize(0), m = a) { if (i < n) { continue(i + usize(1), m); } else { deallocate(m, r); return unit; } } } } }\n"
+    + MAIN, ONCE)
+
 
 def leave(result, value, body, begin="let d = lifetime_domain(); ", test=""):
     """No Break: every way out is a Return that has ended what is alive before the loop."""
@@ -142,7 +172,25 @@ GOOD["no Break, an allocation"] = (
     + "loop (i = usize(0)) { " + NEXT % ("let v = loan_read(life) { |s| let q = ref_from_ptr(read, cell, s); read(q) }; "
                                          + close("life", "a") + "return v;") + " } } } }\n"
     "fn main() -> unit { let a = work(usize(0)); let b = work(usize(3)); assert(a == u8(2)); assert(a == b); }\n", ONCE)
+TWO = (TYPES + "fn work(n: usize) -> unit { match try_allocate_one<u8>() { None => { unit }, Some(grant) => { " + OPEN
+       + "match try_allocate_one<u8>() { None => { deallocate(a, r); unit }, Some(second) => { "
+         "let OneBacking { allocation: b, raw: q } = second; loop (i = usize(0), x = a, y = b) { "
+         "if (i < n) { continue(i + usize(1), @); } else { deallocate(y, q); deallocate(x, r); break unit; } } } } } } }\n" + MAIN)
+GOOD["carried, two owners"] = (TWO.replace("@", "x, y"), "+1 +2 -2 -1 +3 +4 -4 -3 ")
 BAD = {
+    # The second iteration would release each allocation with the storage of the other.
+    "carried, the two exchanged": (TWO.replace("@", "y, x"), "P14-LOOP-PRECISION"),
+    "carried, one twice": (TWO.replace("@", "x, x"), "P3-USE-AFTER-CONSUME"),
+    "carried, ended before": (carried("Allocation", "deallocate(m, r); continue(i + usize(1), m);"), "P3-USE-AFTER-CONSUME"),
+    "carried, forgotten at the end": (carried("Allocation", "continue(i + usize(1), m);", "").replace("break m;", "break unit;"),
+                                      "P5-SCOPE-OBLIGATION"),
+    # The pointer names the first object in every iteration.
+    "carried, another object": (carried("LifetimeDomain", "let t = loan_exclusive_read(m) { |z| destroy(cell, z) }; "
+                                        "let o = loan_read(m) { |s| initialize(t, u8(3), s) }; continue(i + usize(1), m);"),
+                                "P14-LOOP-PRECISION"),
+    "carried, a fact of the first": (carried("LifetimeDomain", "let v = loan_read(m) { |s| let q = ref_from_ptr(read, cell, s); "
+                                             "read(q) }; let d = v - u8(2); loan_read(m) { |s| let w = ref_from_ptr(write, cell, s); "
+                                             "store(w, u8(0)) }; continue(i + usize(1), m);"), "INTEGER-ARITHMETIC-PRECISION"),
     "a Return that forgets": (leave("u8", "u8(1)", "loop (i = usize(0)) { if (i == usize(2)) { return u8(2); } else { unit }; "
                                     + NEXT % "finalize_domain(d); @" + " }")[0], "P5-SCOPE-OBLIGATION"),
     "a Return that ends twice": (leave("u8", "u8(1)", FINISH.replace("finalize_domain(d)", "finalize_domain(d); finalize_domain(d)"))[0],
