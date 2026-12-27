@@ -189,6 +189,7 @@ static bool integer_operation(NLCheckedKind kind)
     switch (kind) {
     case NL_CHECKED_NUMERIC_CONVERSION:
     case NL_CHECKED_SPAN_LENGTH:
+    case NL_CHECKED_STORAGE_LEN:
     case NL_CHECKED_INTEGER_LITERAL:
     case NL_CHECKED_USIZE_LITERAL:
     case NL_CHECKED_U8_LITERAL:
@@ -1649,6 +1650,7 @@ static bool range_literal(const NLCheckedNodeView *node,
     case NL_CHECKED_U16_LITERAL:
         return type->kind == NL_TYPE_U16;
     case NL_CHECKED_USIZE_LITERAL:
+    case NL_CHECKED_STORAGE_LEN: /* the size of the allocated type */
         return type->kind == NL_TYPE_USIZE;
     case NL_CHECKED_INTEGER_LITERAL:
         return true;
@@ -3378,6 +3380,27 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
     return true;
 }
 
+bool nl_integer_raw_range(const NLCheckedFragment *f,
+                          const NLSemanticContext *world,
+                          NLCheckedNodeId offset, NLCheckedNodeId count,
+                          size_t length, NLIntegerPath path, bool *fits)
+{
+    const LinearGoal goal = {.fragment = f,
+                             .world = world,
+                             .added = offset,
+                             .second = count,
+                             .constant = (count ? 0 : 1) - (NLWide)length};
+    return linear_proved(&goal, path, fits);
+}
+
+NLValueId nl_integer_value_origin(const NLCheckedFragment *f,
+                                  const NLSemanticContext *world,
+                                  NLCheckedNodeId id)
+{
+    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+    return copy_origin(&f, world, node->results[0].value, node->type);
+}
+
 bool nl_integer_same_length(const NLCheckedFragment *f,
                             const NLSemanticContext *world,
                             NLCheckedNodeId left, NLCheckedNodeId right,
@@ -4097,6 +4120,17 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
     return nl_integer_subspan(f, f->context, base, replay_path(&path), span,
                               fits);
+}
+
+bool nl_integer_replay_raw_range(const NLCheckedFragment *f,
+                                 NLCheckedNodeId site,
+                                 const NLCheckedFragment *body,
+                                 NLCheckedNodeId offset, NLCheckedNodeId count,
+                                 size_t length, bool *fits)
+{
+    ExpressionReplay path = {.fragment = f, .body = body, .site = site};
+    return nl_integer_raw_range(f, f->context, offset, count, length,
+                                replay_path(&path), fits);
 }
 
 bool nl_integer_replay_same_length(const NLCheckedFragment *f,

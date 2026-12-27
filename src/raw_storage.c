@@ -27,9 +27,12 @@ NLCheckStatus nl_raw_clone(const NLSemanticContext *source,
     }
     for (size_t i = 0; i < source->region_count; ++i) {
         const NLRawRegionEntry *const old = &source->regions[i];
-        copy->regions[i] = (NLRawRegionEntry){.view = old->view,
-                                              .definition_allocation =
-                                                  old->definition_allocation};
+        copy->regions[i] = (NLRawRegionEntry){
+            .view = old->view,
+            .definition_allocation = old->definition_allocation,
+            .written_count = old->written_count};
+        for (size_t j = 0; j < old->written_count; ++j)
+            copy->regions[i].written[j] = old->written[j];
         ++copy->region_count;
         if (old->count != 0) {
             copy->regions[i].intervals =
@@ -283,7 +286,10 @@ static NLCheckStatus unspecified(NLSemanticContext *c, NLBackingRange range)
 {
     const NLRawInterval state = {
         0, range.length, {NL_RAW_UNSPECIFIED, false, 0}};
-    return replace_range(c, range, &state, 1);
+    const NLCheckStatus status = replace_range(c, range, &state, 1);
+    if (status == NL_CHECK_OK)
+        c->regions[range.region - 1].written_count = 0;
+    return status;
 }
 
 NLCheckStatus nl_raw_start_root(NLSemanticContext *c, NLValueId slot,
@@ -312,6 +318,283 @@ NLCheckStatus nl_raw_end_root(NLSemanticContext *c, NLBackingRange range,
     }
     c->values[slot - 1].occupancy = range;
     return NL_CHECK_OK;
+}
+
+bool nl_raw_same_backing(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
+{
+    const NLSemanticBackingView x = a->view, y = b->view;
+    return a->definition_allocation == b->definition_allocation &&
+           x.live == y.live && x.size == y.size && x.alignment == y.alignment &&
+           x.ordinary_read == y.ordinary_read &&
+           x.ordinary_write == y.ordinary_write &&
+           x.address_known == y.address_known && x.address == y.address;
+}
+
+static bool written_at(const NLRawRegionEntry *r, NLValueId offset)
+{
+    for (size_t i = 0; offset && i < r->written_count; ++i)
+        if (r->written[i] == offset)
+            return true;
+    return false;
+}
+
+static void remember_written(NLRawRegionEntry *r, NLValueId offset)
+{
+    if (!offset || written_at(r, offset))
+        return;
+    if (r->written_count == NL_RAW_WRITTEN_OFFSETS) {
+        for (size_t i = 1; i < r->written_count; ++i)
+            r->written[i - 1] = r->written[i];
+        --r->written_count;
+    }
+    r->written[r->written_count++] = offset;
+}
+
+bool nl_raw_same_bytes(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
+{
+    if (a->count != b->count || a->written_count != b->written_count)
+        return false;
+    for (size_t i = 0; i < a->count; ++i)
+        if (a->intervals[i].start != b->intervals[i].start ||
+            a->intervals[i].length != b->intervals[i].length ||
+            !state_equal(a->intervals[i].state, b->intervals[i].state))
+            return false;
+    for (size_t i = 0; i < a->written_count; ++i)
+        if (!written_at(b, a->written[i]))
+            return false;
+    return true;
+}
+
+/* What two byte states both say. */
+static NLRawRepView shared_state(NLRawRepView a, NLRawRepView b)
+{
+    if (a.validity != NL_RAW_DEFINED || b.validity != NL_RAW_DEFINED)
+        return (NLRawRepView){NL_RAW_UNSPECIFIED, false, 0};
+    return state_equal(a, b) ? a : (NLRawRepView){NL_RAW_DEFINED, false, 0};
+}
+
+/* Both partitions cover one region. The result has at most the cuts of both. */
+static size_t shared_intervals(const NLRawRegionEntry *a,
+                               const NLRawRegionEntry *b, NLRawInterval *output)
+{
+    size_t count = 0, at = 0;
+    for (size_t i = 0, j = 0; i < a->count && j < b->count;) {
+        const NLRawInterval x = a->intervals[i], y = b->intervals[j];
+        const size_t left = x.start + x.length, right = y.start + y.length;
+        const size_t end = left < right ? left : right;
+        append_interval(
+            output, &count,
+            (NLRawInterval){at, end - at, shared_state(x.state, y.state)});
+        at = end;
+        i += left == end;
+        j += right == end;
+    }
+    return count;
+}
+
+bool nl_raw_includes(const NLSemanticContext *assumed,
+                     const NLSemanticContext *supplied)
+{
+    if (assumed->region_count > supplied->region_count)
+        return false;
+    for (size_t i = 0; i < assumed->region_count; ++i) {
+        const NLRawRegionEntry *const a = &assumed->regions[i];
+        const NLRawRegionEntry *const b = &supplied->regions[i];
+        if (!nl_raw_same_backing(a, b))
+            return false;
+        for (size_t j = 0; j < a->written_count; ++j)
+            if (!written_at(b, a->written[j]))
+                return false;
+        for (size_t j = 0, k = 0; j < a->count && k < b->count;) {
+            const NLRawInterval x = a->intervals[j], y = b->intervals[k];
+            const size_t left = x.start + x.length, right = y.start + y.length;
+            if (!state_equal(shared_state(x.state, y.state), x.state))
+                return false;
+            j += left <= right;
+            k += right <= left;
+        }
+    }
+    return true;
+}
+
+NLCheckStatus nl_raw_join(NLSemanticContext *c,
+                          const NLSemanticContext *const *post, size_t count,
+                          size_t shared_values)
+{
+    for (size_t i = 0; count && i < c->region_count; ++i) {
+        NLRawRegionEntry *const r = &c->regions[i];
+        if (!r->view.live)
+            continue;
+        for (size_t edge = 0; edge < count; ++edge)
+            if (post[edge]->region_count <= i ||
+                !nl_raw_same_backing(r, &post[edge]->regions[i]))
+                return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+        const NLRawRegionEntry *const first = &post[0]->regions[i];
+        NLRawRegionEntry joined = *r;
+        joined.intervals = NULL;
+        joined.count = joined.written_count = 0;
+        for (size_t j = 0; j < first->written_count; ++j) {
+            size_t edge = 0;
+            while (edge < count &&
+                   written_at(&post[edge]->regions[i], first->written[j]))
+                ++edge;
+            if (edge == count && first->written[j] <= shared_values)
+                joined.written[joined.written_count++] = first->written[j];
+        }
+        for (size_t edge = 0; edge < count; ++edge) {
+            const NLRawRegionEntry *const from = &post[edge]->regions[i];
+            const NLRawRegionEntry *const with = edge ? &joined : from;
+            NLRawInterval *const output =
+                malloc((from->count + with->count) * sizeof(*output));
+            if (output == NULL) {
+                free(joined.intervals);
+                return NL_CHECK_OUT_OF_MEMORY;
+            }
+            const size_t cuts = shared_intervals(from, with, output);
+            free(joined.intervals);
+            joined.intervals = output;
+            joined.count = cuts;
+        }
+        const size_t total = c->raw_interval_count - r->count + joined.count;
+        if (total > NL_SEMANTIC_MAX_ENTRIES) {
+            free(joined.intervals);
+            return NL_CHECK_RESOURCE_LIMIT;
+        }
+        free(r->intervals);
+        *r = joined;
+        c->raw_interval_count = total;
+    }
+    return NL_CHECK_OK;
+}
+
+static bool defined_range(const NLSemanticContext *c, NLBackingRange range)
+{
+    const NLRawRegionEntry *const r = &c->regions[range.region - 1];
+    for (size_t i = 0; i < r->count; ++i) {
+        const NLRawInterval at = r->intervals[i];
+        if (at.start < range.start + range.length &&
+            range.start < at.start + at.length &&
+            at.state.validity != NL_RAW_DEFINED)
+            return false;
+    }
+    return true;
+}
+
+bool nl_raw_defined_at(const NLSemanticContext *c, NLBackingRange claim,
+                       NLRawSelection offset)
+{
+    /* A written offset counts from the start of the region. */
+    return (claim.start == 0 &&
+            written_at(&c->regions[claim.region - 1], offset.origin)) ||
+           defined_range(c, (NLBackingRange){claim.region,
+                                             claim.start + offset.lower,
+                                             offset.upper - offset.lower + 1});
+}
+
+/* One of these bytes may have changed to a Defined one, but no one knows
+ * which. */
+static NLCheckStatus forget_values(NLSemanticContext *c, NLBackingRange range)
+{
+    const NLRawRegionEntry *const r = &c->regions[range.region - 1];
+    NLRawInterval *const kept = malloc(r->count * sizeof(*kept));
+    if (kept == NULL)
+        return NL_CHECK_OUT_OF_MEMORY;
+    const size_t end = range.start + range.length;
+    size_t count = 0;
+    for (size_t i = 0; i < r->count; ++i) {
+        const NLRawInterval old = r->intervals[i];
+        const size_t lo = old.start > range.start ? old.start : range.start;
+        const size_t hi =
+            old.start + old.length < end ? old.start + old.length : end;
+        if (lo < hi)
+            kept[count++] = (NLRawInterval){
+                lo - range.start, hi - lo, {old.state.validity, false, 0}};
+    }
+    const NLCheckStatus status = replace_range(c, range, kept, count);
+    free(kept);
+    return status;
+}
+
+NLCheckStatus nl_raw_write_at(NLSemanticContext *c, NLBackingRange claim,
+                              NLRawSelection offset, NLRawRepView state)
+{
+    const NLBackingRange range = {claim.region, claim.start + offset.lower,
+                                  offset.upper - offset.lower + 1};
+    if (offset.lower == offset.upper) {
+        const NLRawInterval byte = {0, 1, state};
+        return replace_range(c, range, &byte, 1);
+    }
+    const NLCheckStatus status = forget_values(c, range);
+    if (status == NL_CHECK_OK && claim.start == 0)
+        remember_written(&c->regions[claim.region - 1], offset.origin);
+    return status;
+}
+
+/* The first and the last byte that some selected transfer can touch. */
+static NLBackingRange reached(NLBackingRange claim, NLRawSelection offset,
+                              size_t count)
+{
+    const size_t rest = claim.length - offset.lower;
+    const size_t slack = offset.upper - offset.lower;
+    return (NLBackingRange){
+        claim.region, claim.start + offset.lower,
+        count > rest || slack > rest - count ? rest : slack + count};
+}
+
+NLCheckStatus nl_raw_copy_at(NLSemanticContext *c, NLBackingRange destination,
+                             NLRawSelection to, NLBackingRange source,
+                             NLRawSelection from, NLRawSelection count)
+{
+    if (count.upper == 0)
+        return NL_CHECK_OK;
+    if (to.lower == to.upper && from.lower == from.upper &&
+        count.lower == count.upper) {
+        const NLRawRegionEntry *const r = &c->regions[source.region - 1];
+        const size_t start = source.start + from.lower;
+        const size_t end = start + count.lower;
+        NLRawInterval *const snapshot = calloc(r->count, sizeof(*snapshot));
+        if (snapshot == NULL)
+            return NL_CHECK_OUT_OF_MEMORY;
+        size_t length = 0;
+        bool defined = true;
+        for (size_t i = 0; i < r->count; ++i) {
+            const NLRawInterval old = r->intervals[i];
+            const size_t lo = old.start > start ? old.start : start;
+            const size_t hi =
+                old.start + old.length < end ? old.start + old.length : end;
+            if (lo < hi) {
+                snapshot[length++] =
+                    (NLRawInterval){lo - start, hi - lo, old.state};
+                defined &= old.state.validity == NL_RAW_DEFINED;
+            }
+        }
+        const NLCheckStatus status = replace_range(
+            c,
+            (NLBackingRange){destination.region, destination.start + to.lower,
+                             count.lower},
+            snapshot, length);
+        free(snapshot);
+        if (status == NL_CHECK_OK && !defined)
+            c->regions[destination.region - 1].written_count = 0;
+        return status;
+    }
+    const NLBackingRange changed = reached(destination, to, count.upper);
+    const NLBackingRange read = reached(source, from, count.upper);
+    if (changed.length == 0)
+        return NL_CHECK_OK;
+    if (!defined_range(c, read))
+        return unspecified(c, changed);
+    const NLCheckStatus status = forget_values(c, changed);
+    /* Every selected transfer writes the bytes between its last start and its
+     * first end. */
+    const size_t slack = to.upper - to.lower;
+    if (status != NL_CHECK_OK || slack >= count.lower ||
+        count.lower > destination.length - to.lower)
+        return status;
+    const NLBackingRange filled = {
+        destination.region, destination.start + to.upper, count.lower - slack};
+    const NLRawInterval state = {0, filled.length, {NL_RAW_DEFINED, false, 0}};
+    return replace_range(c, filled, &state, 1);
 }
 
 static void end_value(NLSemanticContext *c, NLValueId value)
@@ -850,31 +1133,11 @@ NLCheckStatus nl_raw_apply(NLSemanticContext *c, const NLRawOperation *op,
         result->raw_offsets[0] = dst_offset;
         result->raw_offsets[1] = src_offset;
         result->raw_count = count;
-        if (count == 0) {
-            return NL_CHECK_OK;
-        }
-        const NLRawRegionEntry *const r = &c->regions[source.region - 1];
-        NLRawInterval *const snapshot = malloc(r->count * sizeof(*snapshot));
-        if (snapshot == NULL) {
-            return checked_host(&raw, NL_CHECK_OUT_OF_MEMORY);
-        }
-        const size_t start = source.start + src_offset, end = start + count;
-        size_t length = 0;
-        for (size_t i = 0; i < r->count; ++i) {
-            const NLRawInterval old = r->intervals[i];
-            const size_t lo = old.start > start ? old.start : start;
-            const size_t hi =
-                old.start + old.length < end ? old.start + old.length : end;
-            if (lo < hi) {
-                snapshot[length++] =
-                    (NLRawInterval){lo - start, hi - lo, old.state};
-            }
-        }
-        status = replace_range(
-            c, (NLBackingRange){first.region, first.start + dst_offset, count},
-            snapshot, length);
-        free(snapshot);
-        return checked_host(&raw, status);
+        return checked_host(
+            &raw, nl_raw_copy_at(
+                      c, first, (NLRawSelection){dst_offset, dst_offset, 0},
+                      source, (NLRawSelection){src_offset, src_offset, 0},
+                      (NLRawSelection){count, count, 0}));
     }
     const bool write = op->kind == NL_RAW_STORAGE_WRITE_BYTE;
     size_t offset;
@@ -892,18 +1155,14 @@ NLCheckStatus nl_raw_apply(NLSemanticContext *c, const NLRawOperation *op,
             NL_CHECK_OK) {
             return status;
         }
-        const NLRawInterval state = {
-            0,
-            1,
-            {NL_RAW_DEFINED, op->data.write.value.known,
-             op->data.write.value.known
-                 ? (unsigned char)op->data.write.value.value
-                 : 0}};
+        const NLRawRepView state = {
+            NL_RAW_DEFINED, op->data.write.value.known,
+            op->data.write.value.known
+                ? (unsigned char)op->data.write.value.value
+                : 0};
         return checked_host(
-            &raw,
-            replace_range(
-                c, (NLBackingRange){first.region, first.start + offset, 1},
-                &state, 1));
+            &raw, nl_raw_write_at(c, first, (NLRawSelection){offset, offset, 0},
+                                  state));
     }
     NLRawRepView representation;
     if (!nl_semantic_raw_rep_view(c, first.region, first.start + offset,

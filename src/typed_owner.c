@@ -951,9 +951,7 @@ nl_producer_local_return_validate(const NLCheckedFragment *f,
     for (size_t i = 0; i < b->region_count; ++i) {
         const NLRawRegionEntry *x = &b->regions[i], *y = &exit->regions[i];
         if (memcmp(&x->view, &y->view, sizeof(x->view)) ||
-            x->count != y->count ||
-            (x->count && memcmp(x->intervals, y->intervals,
-                                x->count * sizeof(*x->intervals))))
+            !nl_raw_same_bytes(x, y))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     if (!seal) {

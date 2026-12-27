@@ -1236,7 +1236,8 @@ static bool changed_loop_frame(const NLLoopHeader *h,
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(a, b, h->changes, updates))
+    if (!nl_copy_edge_changes(a, b, h->changes, updates) ||
+        !nl_raw_includes(start, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
         if (updates[i] && !h->changes[i])
@@ -1302,7 +1303,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
             copy_slots_exact_memory &&
-            nl_copy_edge_changes(a, b, NULL, updates))
+            nl_copy_edge_changes(a, b, NULL, updates) && nl_raw_includes(a, b))
             status = NL_CHECK_OK;
         return status;
     }

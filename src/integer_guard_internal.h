@@ -218,6 +218,19 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *, NLCheckedNodeId site,
                                const NLCheckedFragment *body,
                                NLCheckedNodeId base, NLSemanticValueView *span,
                                bool *fits);
+/* Prove that a range of raw bytes ends inside its Storage. Without a count it
+ * is the one byte at the offset. False signals workspace OOM. */
+bool nl_integer_raw_range(const NLCheckedFragment *, const NLSemanticContext *,
+                          NLCheckedNodeId offset, NLCheckedNodeId count,
+                          size_t length, NLIntegerPath, bool *fits);
+bool nl_integer_replay_raw_range(const NLCheckedFragment *,
+                                 NLCheckedNodeId site,
+                                 const NLCheckedFragment *body,
+                                 NLCheckedNodeId offset, NLCheckedNodeId count,
+                                 size_t length, bool *fits);
+/* The value that a chain of Copies started from, or zero. */
+NLValueId nl_integer_value_origin(const NLCheckedFragment *,
+                                  const NLSemanticContext *, NLCheckedNodeId);
 /* Prove that two spans have one length. False signals workspace OOM. */
 bool nl_integer_same_length(const NLCheckedFragment *,
                             const NLSemanticContext *, NLCheckedNodeId left,
