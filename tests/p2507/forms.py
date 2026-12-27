@@ -229,12 +229,6 @@ REFUSED = {
     # Nothing can take the array out of its place while its parts are lent.
     "swap": (main_of(A, B, "loan_write(a) { |x| loan_write(b) { |y| swap(x, y) } };",
                      "release_heap(a);", "release_heap(b);"), EXCHANGE),
-    "replace-local": (main_of(A, B, "let c = loan_write(a) { |x| replace(x, b) };",
-                              "release_heap(a);", "release_heap(c);"), EXCHANGE),
-    "replace-field-loan": (TEXT + main_of(
-        A, B, PACK, "let c = loan_write(t@data) { |x| replace(x, b) };", OPEN,
-        "release_heap(data);", "release_heap(c);"), EXCHANGE),
-    "replace-field": (through("replace(t@data, a)", f", a: {HEAP}", HEAP), EXCHANGE),
     "store-field": (through("store(t@data, a)", f", a: {HEAP}"), EXCHANGE),
     "store-struct": (through("store(t, a)", ", a: Text"), EXCHANGE),
     "read-field": (through("read(t@data)", "", HEAP), EXCHANGE),

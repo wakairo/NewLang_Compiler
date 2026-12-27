@@ -89,6 +89,10 @@ RUNS = {
            "release_heap(old)") + "; release_heap(a)") + " }\n",
     "the loan of a field": program("", new(2, "let old = loan_write(t@data) { |x| replace(x, big) }; release_heap(old);")
                                    + "; " + size("t", 2)),
+    "an owner given and returned": program(
+        "fn f(t: ref<write,Text>, v: HeapArray<u8>) -> HeapArray<u8> { replace(t@data, v) }\n",
+        new(2, "let old = loan_write(t) { |w| f(w, big) }; let n = loan_read(old) { |r| len(array_span(r)) }; "
+               "assert(n == usize(8)); release_heap(old);") + "; " + size("t", 2)),
     "the new length": program(f(new(9, PUT + " let s = array_span(t@data); store(element(s, usize(8)), u8(1));")), CALL),
     "a span that has ended": program(f("{ " + LONG.replace("@@", "t@") + LAST.replace("@@", "t@") + " }; "
                                        + new(2, PUT)), CALL + size("t", 2)),
