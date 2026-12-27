@@ -460,39 +460,18 @@ static void fresh_name(const Repairer *r, char name[32])
 }
 
 /* ------------------------------------------------------------------------- */
-/* Expressions with more operators than one. They are read with the ranks of C,
- * and the inner ones get braces. */
-
-typedef enum {
-    OPERAND,
-    GROUP, /* ( e ) */
-    NOT,
-    BINARY
-} NodeKind;
-
-typedef struct {
-    NodeKind kind;
-    size_t first, last; /* tokens */
-    size_t op;          /* of BINARY and NOT */
-    unsigned rank;
-    int left, right;
-} Node;
+/* Expressions. */
 
 enum {
-    MAX_NODES = 256,
-    RANK_OR = 1,
+    RANK_NONE,
+    RANK_OR,
     RANK_AND,
-    RANK_EQUAL,
     RANK_ORDER,
-    RANK_SHIFT,
     RANK_ADD,
-    RANK_MULTIPLY
+    RANK_MULTIPLY,
+    RANK_SHIFT, /* no order with other arithmetic */
+    RANK_ONE    /* a sign, or a single operand */
 };
-
-typedef struct {
-    Node nodes[MAX_NODES];
-    int count;
-} Tree;
 
 static unsigned operator_rank(const Repairer *r, size_t i, size_t *length)
 {
@@ -500,8 +479,8 @@ static unsigned operator_rank(const Repairer *r, size_t i, size_t *length)
         const char *spelling;
         unsigned rank;
     } operators[] = {
-        {"||", RANK_OR},      {"&&", RANK_AND},     {"==", RANK_EQUAL},
-        {"!=", RANK_EQUAL},   {"<=", RANK_ORDER},   {">=", RANK_ORDER},
+        {"||", RANK_OR},      {"&&", RANK_AND},     {"==", RANK_ORDER},
+        {"!=", RANK_ORDER},   {"<=", RANK_ORDER},   {">=", RANK_ORDER},
         {"<<", RANK_SHIFT},   {">>", RANK_SHIFT},   {"<", RANK_ORDER},
         {">", RANK_ORDER},    {"+", RANK_ADD},      {"-", RANK_ADD},
         {"*", RANK_MULTIPLY}, {"/", RANK_MULTIPLY}, {"%", RANK_MULTIPLY}};
@@ -519,378 +498,150 @@ static unsigned operator_rank(const Repairer *r, size_t i, size_t *length)
     return 0;
 }
 
-static int new_node(Tree *tree, Node node)
+/* The rank of the operator that ends before the token at i. */
+static unsigned rank_before(const Repairer *r, size_t i)
 {
-    if (tree->count == MAX_NODES)
-        return -1;
-    tree->nodes[tree->count] = node;
-    return tree->count++;
+    static const char *const ends[] = {")", "]", "}", NULL};
+    size_t length;
+    if (i > 1 && operator_rank(r, i - 2, &length) && length == 2)
+        return operator_rank(r, i - 2, &length);
+    if (!i || (!is(r, i - 1, "!") && !operator_rank(r, i - 1, &length)))
+        return RANK_NONE;
+    return is(r, i - 1, "!") ||
+                   (is(r, i - 1, "-") && i > 1 && !any(r, i - 2, ends) &&
+                    (any(r, i - 2, keywords) ||
+                     r->tokens[i - 2].kind == PUNCTUATION))
+               ? RANK_ONE
+               : operator_rank(r, i - 1, &length);
 }
 
-static int read_expression(const Repairer *r, Tree *tree, size_t i,
-                           unsigned rank);
-
-static int read_unary(const Repairer *r, Tree *tree, size_t i)
+/* The weakest operator that stands between the brackets, not deeper. */
+static unsigned weakest(const Repairer *r, size_t open)
 {
-    if (is(r, i, "!")) {
-        const int child = read_unary(r, tree, i + 1);
-        return child < 0
-                   ? -1
-                   : new_node(tree, (Node){.kind = NOT,
-                                           .first = i,
-                                           .last = tree->nodes[child].last,
-                                           .op = i,
-                                           .left = child});
+    unsigned rank = RANK_ONE;
+    for (size_t i = open + 1; i < r->tokens[open].match;) {
+        const size_t end = operand_end(r, i);
+        size_t length = 1;
+        const unsigned found =
+            end == NONE && i > open + 1 ? operator_rank(r, i, &length) : 0;
+        if (found && found < rank)
+            rank = found;
+        i = end == NONE ? i + length : end + 1;
     }
-    const size_t end = operand_end(r, i);
-    if (end == NONE || end >= r->count)
-        return -1;
-    if (is(r, i, "(") && end == r->tokens[i].match) {
-        const int child = read_expression(r, tree, i + 1, RANK_OR);
-        if (child < 0 || tree->nodes[child].last + 1 != end)
-            return -1;
-        return new_node(
-            tree,
-            (Node){.kind = GROUP, .first = i, .last = end, .left = child});
-    }
-    return new_node(tree, (Node){.kind = OPERAND, .first = i, .last = end});
+    return rank;
 }
 
-static int read_expression(const Repairer *r, Tree *tree, size_t i,
-                           unsigned rank)
+/* ( ) that only group. They can go if the order stays the same. */
+static bool grouping(const Repairer *r, size_t open, bool *needed)
 {
-    int left = read_unary(r, tree, i);
-    while (left >= 0) {
-        size_t length;
-        const size_t op = tree->nodes[left].last + 1;
-        const unsigned next = operator_rank(r, op, &length);
-        if (!next || next < rank)
-            break;
-        const int right = read_expression(r, tree, op + length, next + 1);
-        if (right < 0)
-            return -1;
-        left = new_node(tree, (Node){.kind = BINARY,
-                                     .first = tree->nodes[left].first,
-                                     .last = tree->nodes[right].last,
-                                     .op = op,
-                                     .rank = next,
-                                     .left = left,
-                                     .right = right});
-    }
-    return left;
-}
-
-/* Whether the token is written by the tree itself, not inside an operand. */
-static bool tree_has(const Tree *tree, int root, size_t token)
-{
-    for (int i = 0; i < tree->count; ++i) {
-        const Node *const n = &tree->nodes[i];
-        if ((n->kind == BINARY && (token == n->op || token == n->op + 1) &&
-             token < tree->nodes[n->right].first) ||
-            (n->kind == NOT && token == n->op) ||
-            (n->kind == GROUP && (token == n->first || token == n->last)))
-            return i <= root;
-    }
-    return false;
-}
-
-/* What the new text takes over from the old one, in order. The words between
- * two such parts are one edit. */
-typedef struct {
-    Repairer *r;
-    const Tree *tree;
-    size_t at; /* the old text is taken over up to here */
-    char added[256];
-    size_t added_length;
-    size_t hoist; /* the token assert, or NONE */
-    char *hoisted;
-    size_t hoisted_length;
-    unsigned names;
-} Writer;
-
-static void add_text(Writer *w, const char *text)
-{
-    const size_t length = strlen(text);
-    if (length >= sizeof(w->added) - w->added_length) {
-        w->r->failed = true;
-        return;
-    }
-    memcpy(w->added + w->added_length, text, length + 1);
-    w->added_length += length;
-}
-
-static void take_over(Writer *w, size_t start, size_t end)
-{
-    if (w->added_length || start != w->at) {
-        /* A comment there would be lost. */
-        for (size_t i = w->at; i + 1 < start; ++i)
-            if (w->r->text[i] == '/' && w->r->text[i + 1] == '/')
-                w->r->failed = true;
-        edit(w->r, w->at, start, "%s", w->added);
-        w->added_length = 0;
-        w->added[0] = '\0';
-    }
-    w->at = end;
-}
-
-static int inside(const Tree *tree, int n)
-{
-    while (tree->nodes[n].kind == GROUP)
-        n = tree->nodes[n].left;
-    return n;
-}
-
-/* 1: true, 0: false, -1: another operand. */
-static int truth(const Writer *w, int n)
-{
-    const Node *const node = &w->tree->nodes[inside(w->tree, n)];
-    if (node->kind != OPERAND || node->first != node->last)
-        return -1;
-    return is(w->r, node->first, "true")    ? 1
-           : is(w->r, node->first, "false") ? 0
-                                            : -1;
-}
-
-/* The node that decides the value, without ( ), !, == true and the like. Each
- * of those that turns the answer turns `negate`. */
-static int deciding(const Writer *w, int n, bool *negate)
-{
-    for (;;) {
-        n = inside(w->tree, n);
-        const Node *const node = &w->tree->nodes[n];
-        if (node->kind == NOT) {
-            *negate = !*negate;
-            n = node->left;
-            continue;
-        }
-        if (node->kind != BINARY || node->rank != RANK_EQUAL)
-            return n;
-        const int left = truth(w, node->left), right = truth(w, node->right);
-        if (left < 0 && right < 0)
-            return n;
-        const bool value = left >= 0 ? left : right;
-        *negate ^= is(w->r, node->op, "!") ^ !value;
-        n = left >= 0 ? node->right : node->left;
-    }
-}
-
-static bool compares(const Node *node)
-{
-    return node->kind == BINARY &&
-           (node->rank == RANK_EQUAL || node->rank == RANK_ORDER);
-}
-
-/* The operator with the opposite answer. */
-static const char *opposite(const Repairer *r, size_t op)
-{
-    return pair(r, op, "==")   ? "!="
-           : pair(r, op, "!=") ? "=="
-           : pair(r, op, "<=") ? ">"
-           : pair(r, op, ">=") ? "<"
-           : is(r, op, "<")    ? ">="
-                               : "<=";
-}
-
-static void write_node(Writer *w, int n, bool negate)
-{
-    const Tree *const tree = w->tree;
-    const Repairer *const r = w->r;
-    n = deciding(w, n, &negate);
-    const Node *const node = &tree->nodes[n];
-    if (negate && !compares(node)) {
-        add_text(w, "if (");
-        write_node(w, n, false);
-        add_text(w, ") { false } else { true }");
-        return;
-    }
-    if (node->kind == OPERAND) {
-        take_over(w, r->tokens[node->first].start, r->tokens[node->last].end);
-        return;
-    }
-    const bool logical = node->rank <= RANK_AND;
-    for (int k = 0; k < 2; ++k) {
-        bool turned = false;
-        const int n_side = deciding(w, k ? node->right : node->left, &turned);
-        const Node *const side = &tree->nodes[n_side];
-        const bool chain = k == 0 && !turned && logical &&
-                           side->kind == BINARY && side->rank == node->rank;
-        const bool plain = side->kind == OPERAND && !turned;
-        const bool braces = !plain && !chain && !(logical && compares(side));
-        if (braces)
-            add_text(w, "{ ");
-        write_node(w, n_side, turned);
-        if (braces)
-            add_text(w, " }");
-        if (k == 0) {
-            const size_t start = r->tokens[tree->nodes[node->left].last].end;
-            const size_t end = r->tokens[tree->nodes[node->right].first].start;
-            if (negate) {
-                add_text(w, " ");
-                add_text(w, opposite(r, node->op));
-                add_text(w, " ");
-            } else {
-                take_over(w, start, end);
-            }
-        }
-    }
-}
-
-/* assert takes comparisons of names. Everything else gets a name before it. */
-static bool simple_term(const Repairer *r, const Node *node)
-{
-    if (node->kind != OPERAND)
+    static const char *const before[] = {"return", "break", "match", NULL};
+    if (!is(r, open, "(") || r->tokens[open].match == NONE ||
+        r->tokens[open].match == open + 1 ||
+        (open && !any(r, open - 1, before) &&
+         (word(r, open - 1) || is(r, open - 1, ")") || is(r, open - 1, ">")) &&
+         !rank_before(r, open)))
         return false;
-    if (node->first == node->last)
-        return true;
-    if (any(r, node->first, numbers) && is(r, node->first + 1, "(") &&
-        node->last == node->first + 3)
-        return true;
-    for (size_t i = node->first; i <= node->last; ++i)
-        if (!word(r, i) && !is(r, i, "@"))
+    const size_t close = r->tokens[open].match;
+    for (size_t i = open + 1; i < close; ++i) {
+        if (is(r, i, ",")) /* a tuple */
             return false;
+        if (r->tokens[i].match != NONE && r->tokens[i].match > i)
+            i = r->tokens[i].match;
+    }
+    size_t length;
+    const unsigned left = rank_before(r, open);
+    const unsigned right = operator_rank(r, close + 1, &length);
+    const unsigned inner = weakest(r, open);
+    const bool shifts =
+        inner == RANK_SHIFT && (left > RANK_ORDER || right > RANK_ORDER);
+    *needed = inner <= left || inner <= right || shifts;
+    if (inner == RANK_ONE)
+        *needed = false;
     return true;
 }
 
-/* The bytes of a part of the text with the edits that rewrite it. */
-static char *rewritten(Repairer *r, const Tree *tree, int n)
+/* All of the ( ) from here to the end of the statement. */
+static bool groups(Repairer *r, size_t token)
 {
-    Draft inner = {0};
-    Repairer part = *r;
-    part.out = &inner;
-    part.capacity = 0;
-    const size_t start = r->tokens[tree->nodes[n].first].start;
-    const size_t end = r->tokens[tree->nodes[n].last].end;
-    Writer w = {.r = &part, .tree = tree, .at = start, .hoist = NONE};
-    write_node(&w, n, false);
-    take_over(&w, end, end);
-    char *text = NULL;
-    size_t length = 0;
-    FILE *const stream = part.failed ? NULL : open_memstream(&text, &length);
-    if (stream) {
-        size_t at = start;
-        for (size_t i = 0; i < inner.count; ++i) {
-            (void)fwrite(r->text + at, 1, inner.edits[i].at.start_byte - at,
-                         stream);
-            (void)fputs(inner.edits[i].text, stream);
-            at = inner.edits[i].at.end_byte;
-        }
-        (void)fwrite(r->text + at, 1, end - at, stream);
-        const bool ok = !ferror(stream);
-        if (fclose(stream) != 0 || !ok) {
-            free(text);
-            text = NULL;
-        }
+    bool needed;
+    if (!grouping(r, token, &needed))
+        return false;
+    size_t end = r->tokens[token].match;
+    for (size_t i = token; i <= end; ++i) {
+        const bool closes = is(r, i, ")");
+        if (grouping(r, closes ? r->tokens[i].match : i, &needed))
+            edit(r, r->tokens[i].start, r->tokens[i].end, "%s",
+                 !needed  ? ""
+                 : closes ? " }"
+                          : "{ ");
+        if (i == end && rank_before(r, i + 2) && operand_end(r, i + 2) != NONE)
+            end = operand_end(r, i + 2);
+        else if (i == end && rank_before(r, i + 3) &&
+                 operand_end(r, i + 3) != NONE)
+            end = operand_end(r, i + 3);
     }
-    draft_clear(&inner);
-    if (!text)
-        r->failed = true;
-    return text;
+    r->out->whole = (NLSourceSpan){r->tokens[token].start, r->tokens[end].end};
+    return done(r, NL_FIX_SAFE, "grouping");
 }
 
-/* Collects the parts of an assert that need a name, from left to right. */
-static size_t named_parts(const Repairer *r, const Tree *tree, int n,
-                          int parts[], size_t count, size_t capacity)
+/* a == true, and the like */
+static bool compared_bool(Repairer *r, size_t op)
 {
-    n = inside(tree, n);
-    const Node *const node = &tree->nodes[n];
-    if (node->kind == BINARY && node->rank <= RANK_ORDER) {
-        count = named_parts(r, tree, node->left, parts, count, capacity);
-        return named_parts(r, tree, node->right, parts, count, capacity);
+    const bool block = op > 1 && is(r, op - 1, "}") &&
+                       r->tokens[op - 1].match != NONE &&
+                       !word(r, r->tokens[op - 1].match - 1);
+    const size_t left = block ? r->tokens[op - 1].match
+                        : op  ? receiver_start(r, op - 1)
+                              : NONE;
+    const size_t right = op + 2;
+    const bool after = is(r, right, "true") || is(r, right, "false");
+    const bool before = op && (is(r, op - 1, "true") || is(r, op - 1, "false"));
+    if (left == NONE || (!after && !before))
+        return false;
+    const bool turned =
+        is(r, after ? right : op - 1, "true") != pair(r, op, "==");
+    if (after) {
+        const size_t end = r->tokens[op - 1].end;
+        if (turned)
+            edit(r, r->tokens[left].start, r->tokens[left].start, "!");
+        edit(r, end, r->tokens[right].end, "%s", "");
+        r->out->whole =
+            (NLSourceSpan){r->tokens[left].start, r->tokens[right].end};
+    } else {
+        const size_t end = operand_end(r, right);
+        if (end == NONE)
+            return false;
+        edit(r, r->tokens[op - 1].start, r->tokens[right].start, "%s",
+             turned ? "!" : "");
+        r->out->whole =
+            (NLSourceSpan){r->tokens[op - 1].start, r->tokens[end].end};
     }
-    if (!simple_term(r, node) && count < capacity)
-        parts[count++] = n;
-    return count;
+    return done(r, NL_FIX_SAFE, "bool-comparison");
 }
 
-static bool name_parts(Repairer *r, const Tree *tree, int root,
-                       size_t assertion)
+/* a < b < c */
+static bool chain(Repairer *r, size_t op)
 {
-    enum {
-        MAX_PARTS = 8
-    };
-    int parts[MAX_PARTS];
-    const size_t count = named_parts(r, tree, root, parts, 0, MAX_PARTS);
-    char names[MAX_PARTS][32];
-    char *lets = NULL;
-    size_t length = 0;
-    if (!count || statement_start(r, assertion) != assertion ||
-        r->tokens[assertion + 1].match == NONE)
+    size_t length;
+    const size_t middle = op ? receiver_start(r, op - 1) : NONE;
+    if (middle == NONE || operator_rank(r, op, &length) != RANK_ORDER ||
+        rank_before(r, middle) != RANK_ORDER || pair(r, op, "==") ||
+        pair(r, op, "!=") || pair(r, middle - 2, "==") ||
+        pair(r, middle - 2, "!="))
         return false;
-    FILE *const stream = open_memstream(&lets, &length);
-    if (!stream)
-        return false;
-    char name[32] = "";
-    fresh_name(r, name);
-    const unsigned first = (unsigned)strtoul(name + 4, NULL, 10);
-    for (size_t i = 0; i < count; ++i) {
-        (void)snprintf(names[i], sizeof(names[i]), "part%zu", first + i);
-        char *const text = rewritten(r, tree, parts[i]);
-        if (text)
-            (void)fprintf(stream, "let %s = %s; ", names[i], text);
-        free(text);
-    }
-    if (fclose(stream) != 0)
-        r->failed = true;
-    if (lets)
-        edit(r, r->tokens[assertion].start, r->tokens[assertion].start, "%s",
-             lets);
-    free(lets);
-    for (size_t i = 0; i < count; ++i) {
-        /* With the ( ) around it. */
-        size_t a = tree->nodes[parts[i]].first, b = tree->nodes[parts[i]].last;
-        while (a > assertion + 2 && is(r, a - 1, "(") &&
-               r->tokens[a - 1].match == b + 1) {
-            --a;
-            ++b;
-        }
-        edit(r, r->tokens[a].start, r->tokens[b].end, "%s", names[i]);
-    }
-    r->out->whole =
-        (NLSourceSpan){r->tokens[assertion].start,
-                       r->tokens[r->tokens[assertion + 1].match].end};
-    return done(r, NL_FIX_LIKELY, "name-assert-part");
-}
-
-/* Only one operator stands in an expression, ( ) do not group, there is no !,
- * and == does not compare bool. */
-static bool operators(Repairer *r, size_t token)
-{
-    static const char *const before[] = {"(", ",", "{",      ";",     "=", ":",
-                                         "|", "}", "return", "break", NULL};
-    const size_t function = function_start(r, token);
-    if (function == NONE)
-        return false;
-    Tree *const tree = malloc(sizeof(*tree));
-    if (!tree)
-        return false;
-    bool ok = false;
-    for (size_t i = function + 1; !ok && i <= token; ++i) {
-        if (!any(r, i - 1, before))
-            continue;
-        tree->count = 0;
-        const int root = read_expression(r, tree, i, RANK_OR);
-        if (root < 0 || tree->nodes[root].last < token ||
-            !tree_has(tree, root, token))
-            continue;
-        if (i >= 2 && is(r, i - 2, "assert") && is(r, i - 1, "(") &&
-            name_parts(r, tree, root, i - 2)) {
-            ok = true;
-            break;
-        }
-        if (r->failed)
-            break;
-        const size_t start = r->tokens[i].start;
-        const size_t end = r->tokens[tree->nodes[root].last].end;
-        Writer w = {.r = r, .tree = tree, .at = start, .hoist = NONE};
-        write_node(&w, root, false);
-        take_over(&w, end, end);
-        r->out->whole = (NLSourceSpan){start, end};
-        /* The ranks of C are what the author most likely had in mind. */
-        ok = done(r, NL_FIX_LIKELY, "one-operator");
-        break;
-    }
-    free(tree);
-    return ok;
+    edit(r, r->tokens[op].start, r->tokens[op].start, "&& %.*s ",
+         TEXT(r, middle, op - 1));
+    /* The reader sees both comparisons. */
+    size_t first = middle - (r->tokens[middle - 1].kind == PUNCTUATION);
+    while (first && operator_rank(r, first - 1, &length) == RANK_ORDER)
+        --first;
+    (void)operator_rank(r, op, &length);
+    const size_t left = first ? receiver_start(r, first - 1) : NONE;
+    const size_t right = operand_end(r, op + length);
+    if (left != NONE && right != NONE)
+        r->out->whole =
+            (NLSourceSpan){r->tokens[left].start, r->tokens[right].end};
+    return done(r, NL_FIX_LIKELY, "comparison-chain");
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1651,11 +1402,16 @@ static bool repair(Repairer *r, size_t i, NLSourceSpan at, const char *code)
         return rename_to_near(r, i, A_VARIANT);
     if (CODE("P8-BODY-RESULT"))
         return body_result(r, i);
+    if (CODE("BOOL-COMPARISON-UNSUPPORTED"))
+        return compared_bool(r, i);
+    if (CODE("COMPARISON-CHAIN"))
+        return chain(r, i);
     if (CODE("ASSERT-CONDITION-PROFILE")) {
-        const size_t end = operand_end(r, i);
+        size_t end = i;
+        while (end + 1 < r->count && r->tokens[end + 1].end <= at.end_byte)
+            ++end;
         const size_t start = statement_start(r, i);
-        if (end == NONE || r->tokens[end].end < at.end_byte ||
-            !is(r, start, "assert"))
+        if (end == i || start == NONE || !is(r, start, "assert"))
             return false;
         char name[32] = "";
         fresh_name(r, name);
@@ -1678,10 +1434,8 @@ static bool repair(Repairer *r, size_t i, NLSourceSpan at, const char *code)
         return member(r, i);
     if (is(r, i, "["))
         return element(r, i);
-    if (operators(r, i))
+    if (groups(r, i))
         return true;
-    if (r->failed || r->out->count)
-        return false;
     return foreign_statement(r, i);
 #undef CODE
 }

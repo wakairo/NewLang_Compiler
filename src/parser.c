@@ -1875,9 +1875,11 @@ static NLSyntaxNode *source_infix(NLParser *parser, InfixRank before)
             return NULL;
         }
         ++parser->deepest;
-        for (size_t end = next.span.end_byte;
-             peek(parser) && parser->token.span.end_byte <= end;)
+        consume(parser);
+        if (next.span.end_byte - next.span.start_byte == 2) {
+            (void)peek(parser);
             consume(parser);
+        }
         if (!enter(parser))
             return NULL;
         NLSyntaxNode *const right = source_infix(parser, next.rank);
