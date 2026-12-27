@@ -7,6 +7,7 @@
     "sources/08_unsupported_two_changes",
     "sources/09_reachable_continue",
     "sources/10_two_break_edges",
+    "sources/11_nested_control",
     "sources/15_return_control"
   ],
   "p1098": [

@@ -48,8 +48,11 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
            nl_ordinary_copy_product_type(c, loop->type) ||
            nl_ordinary_copy_sum_type(c, loop->type) ||
            nl_heap_array_type(c, loop->type) ||
+           nl_owner_product_type(c, loop->type) ||
+           loop->type == nl_semantic_domain_type(c) ||
            (nl_semantic_type_view(c, loop->type, &type) &&
-            nl_integer_kind(type.kind));
+            (nl_integer_kind(type.kind) || type.kind == NL_TYPE_ALLOCATION ||
+             type.kind == NL_TYPE_STORAGE || type.kind == NL_TYPE_SLOT));
 }
 
 /* Inspect the whole owned input before selecting a specialized emitter. The

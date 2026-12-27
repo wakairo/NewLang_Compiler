@@ -3521,8 +3521,7 @@ static void integer_conversion_failure(Check *check, NLSourceSpan span,
 static bool ordinary_loop_control(const LoopControl *loop)
 {
     const Check *entry = loop ? loop->source_entry : NULL;
-    return entry && !loop->parent && !entry->loan_in_loop &&
-           !entry->recursive_grant &&
+    return entry && !entry->loan_in_loop && !entry->recursive_grant &&
            nl_control_ordinary_loop_header(loop->header);
 }
 
