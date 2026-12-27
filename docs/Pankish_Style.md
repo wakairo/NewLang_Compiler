@@ -4,7 +4,7 @@
 >
 > **勧める構造の一覧ではない。** 配列、木、状態機械、計算の順番は、Cと同じように自由に選んでよい。ここにあるのは、選んだ後の書き方の対である。どの対にも、失う物を書く。
 >
-> 例は、main `a5341244` のコンパイラで確かめた。どこまで確かめたかは、例ごとに違う（終わりの「確かめ方」）。
+> 例は、main `9f7aa67a` のコンパイラで確かめた。どこまで確かめたかは、例ごとに違う（終わりの「確かめ方」）。
 
 ## 考え方
 
@@ -307,16 +307,15 @@ fn fill(out: span<write,u8>) -> Option<usize> {
 - **機械が止める誤り：** 負の数の確かめ忘れ（`NUMERIC-CONVERSION-PRECISION`）。
 - **人に残る確認：** `n > len(out)` の確かめ。**忘れても、この関数はコンパイルを通る。** ほかに、C の関数が範囲の外に触れないこと、渡した番地を覚えないこと、解放しないこと（§31.2 の作者の約束）。
 
-## 5. 確かめた値は、名前を付けて使う
+## 5. 古い値と今の値を、書き分ける
 
-名前を付ける理由は2つあり、寿命が違う。
-
-- **原則：更新の前の値を、わざと使う。** 途中で欄が変わっても、確かめた時の値で計算したい時。コンパイラが進んでも残る。
-- **回避策：読み直した値の事実が、証明に残らない。** 欄が変わっていないのに、読み直すと断られるのを避けるため。直れば要らなくなる。
+**原則：** 確かめた時の値で計算したいなら、名前を付けて使う。今の値で計算したいなら、読み直す。どちらを意図したかが、ソースに残る。
 
 **守りたい条件：** 0でないと確かめた値で割る。
 
-```pank 5
+次は、確かめた時の値で割る形である。
+
+```pank 5a
 struct Page { size: usize, used: usize }
 fn pages(p: ref<write,Page>, n: usize) -> usize {
     let size = read(p@size);
@@ -326,9 +325,22 @@ fn pages(p: ref<write,Page>, n: usize) -> usize {
 }
 ```
 
-- **機械が止める誤り：** 確かめ忘れ（`USIZE-DIVISION-NONZERO`）。確かめた後に `read(p@size)` を読み直して割る形も、同じ診断で断られる。
-- **人に残る確認：** 途中で `size` の欄を書いたなら、古い値を使ってよいか。
-- **今の実装だけの線：** 引数の `ref` では、間に書込みが無くても、読み直した値の事実は残らなかった。書いていない欄の事実を残す直しは [#2569](https://github.com/wakairo/NewLang_Compiler/issues/2569) で進んでいる。入った後は、この節の例を流し直し、要らなくなった回避策を消す。
+次は、今の値で割る形である。
+
+```pank 5b
+struct Page { size: usize, used: usize }
+fn pages_now(p: ref<write,Page>, n: usize) -> usize {
+    if (read(p@size) == usize(0)) { return usize(0); } else { unit };
+    store(p@used, n);
+    n / read(p@size)
+}
+```
+
+- **機械が止める誤り：** どちらの形も、確かめ忘れは断られる（`USIZE-DIVISION-NONZERO`）。違いは、間に `size` への書込みが入った時に出る。**読み直す形は、もう一度確かめるまで断られる。** 呼んだ関数の中で書いても同じである。名前を付けた形は、そのまま通り、古い値で割る。
+- **人に残る確認：** 名前を付けた形で、古い値を使ってよいか。
+- **選び方：** 間で変わってはいけない値なら、読み直す形が向く。変わっても古い値で計算するのが要求なら、名前を付ける。
+- **`ref` を2つ受け取る時：** `q@size` に書いた後で `p@size` を読み直す関数は、定義だけなら通る。同じ物を2つに渡す呼出し（`f(w, w, n)`）があると、`n` が0でないと分からない限り、その呼出しで断られる。
+- **回避策は要らなくなった。** main `a5341244` では、書いていない欄でも、読み直した値の事実が残らず、名前を付けるしかなかった。[#2569](https://github.com/wakairo/NewLang_Compiler/issues/2569) の直しで、書いていない欄の事実は残る。
 
 ## 6. 今は書けない形（将来の機能）
 
@@ -343,16 +355,16 @@ fn pages(p: ref<write,Page>, n: usize) -> usize {
 
 ## 確かめ方
 
-コンパイラは main `a5341244`。例ごとに、確かめた段階が違う。
+例を確かめたコンパイラは main `9f7aa67a`。例ごとに、確かめた段階が違う。3章の速さと個数は、main `a5341244` で測った。
 
 | 例 | CHECK | 変更した時の検出 | 動かした結果（GCC 14、Clang） | 2つの形の答えが同じこと |
 | --- | --- | --- | --- | --- |
 | 1a、1b、1c | 済 | 済 | 1bと1c：256個の番号を全部 | していない |
 | 2a、2b、2c | 済 | 済 | 済 | 2aと2c：6文字までの `A` と空白の並び全部。範囲の正しい2,815通りで同じ。正しくない7,472通りでは、2cは `None` |
-| 3a、3b、3c、4、4b、5 | 済 | 済 | していない | していない |
+| 3a、3b、3c、4、4b、5a、5b | 済 | 済 | していない | していない |
 
 - 「CHECK」は、空の `main` を足して `--check` を通すことである。Cの生成と実行は含まない。
-- 道具と結果：[check.py](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/doc/check.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/doc/check.txt)）、[native.py](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/doc/native.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/doc/native.txt)）。
-- 3.2の表：[run.sh](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/cursor/run.sh)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/cursor/run.txt)）と、誤りの [wrong.txt](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/cursor/wrong.txt)。
-- 3.3の表：[swap.py](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/two/swap.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/two/swap.txt)）、[count.py](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/pico/count.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/pico/count.txt)）、[speed.sh](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/pico/speed.sh)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/b229fd70825542e134b1e93b59129bd953c3f6a1/pankish/pico/speed.txt)）。
+- 道具と結果：[check.py](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/doc/check.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/doc/check.txt)）、[native.py](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/doc/native.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/doc/native.txt)）。
+- 3.2の表：[run.sh](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/cursor/run.sh)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/cursor/run.txt)）と、誤りの [wrong.txt](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/cursor/wrong.txt)。
+- 3.3の表：[swap.py](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/two/swap.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/two/swap.txt)）、[count.py](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/pico/count.py)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/pico/count.txt)）、[speed.sh](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/pico/speed.sh)（[結果](https://github.com/wakairo/NewLang_Evidence/blob/1cd7ca4657415a6243ad19f9deff9ffe4048686e/pankish/pico/speed.txt)）。
 - コンパイラを新しくしたら、流し直す。説明と違う診断が出れば、この文書の方が古い。
