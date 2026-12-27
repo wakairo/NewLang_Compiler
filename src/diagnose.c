@@ -6,11 +6,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
 enum {
     MAX_CHECKS = 256,  /* of copies, for one unit */
-    MAX_SECONDS = 20,  /* for all of them, asked before each check */
     MAX_DOUBTFUL = 64, /* names */
     MAX_FINDINGS = 128,
     MAX_SHOWN_CODE = 64
@@ -204,6 +202,36 @@ static bool original_span(const Copy *copy, NLSourceSpan at, NLSourceSpan *out)
     return true;
 }
 
+bool nl_original_byte(const NLRefusal *refusal, size_t at)
+{
+    return at < refusal->length && refusal->origin[at] < EARLIER;
+}
+
+/* `origin` has one entry more than the text: the end of the source. */
+NLSourceSpan nl_original_place(const NLRefusal *refusal, NLSourceSpan at)
+{
+    const size_t *const origin = refusal->origin;
+    NLSourceSpan place = {0, 0};
+    size_t start = at.start_byte, end = at.end_byte;
+    if (origin[start] < EARLIER) {
+        place.start_byte = origin[start];
+    } else {
+        while (start && origin[start - 1] >= EARLIER)
+            --start;
+        place.start_byte = start ? origin[start - 1] + 1 : 0;
+    }
+    if (end && origin[end - 1] < EARLIER) {
+        place.end_byte = origin[end - 1] + 1;
+    } else {
+        while (origin[end] >= EARLIER)
+            ++end;
+        place.end_byte = origin[end];
+    }
+    if (place.end_byte < place.start_byte)
+        place.end_byte = place.start_byte;
+    return place;
+}
+
 static bool last_edit(const Copy *copy, NLSourceSpan at)
 {
     for (size_t i = at.start_byte; i < at.end_byte && i < copy->length; ++i)
@@ -234,6 +262,7 @@ typedef struct {
 typedef struct {
     FILE *stream;
     const NLSource *source;
+    const char *text; /* of the source */
     size_t each, checks;
     NLRechecker *recheck;
     void *context;
@@ -247,8 +276,7 @@ typedef struct {
      * one. */
     char invented[8][64];
     size_t invented_count;
-    clock_t start;
-    bool stopped; /* too many checks, or too long */
+    bool stopped; /* too many checks */
     bool endless; /* a body never ends now, and a loan has to end */
 } More;
 
@@ -504,8 +532,7 @@ static Step try_edits(More *more, const NLRefusal *before,
                       NLRefusal *after, Finding *next)
 {
     Copy copy = {0};
-    if (more->checks == MAX_CHECKS ||
-        (clock() - more->start) / CLOCKS_PER_SEC >= MAX_SECONDS) {
+    if (more->checks == MAX_CHECKS) {
         more->stopped = true;
         return STEP_STOP;
     }
@@ -543,6 +570,8 @@ static Step try_edits(More *more, const NLRefusal *before,
     more->copy = copy;
     after->text = more->copy.text;
     after->length = more->copy.length;
+    after->origin = more->copy.origin;
+    after->source = more->text;
     return step;
 }
 
@@ -628,10 +657,10 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
         goto done;
     more->stream = stream;
     more->source = source;
+    more->text = (const char *)all.bytes;
     more->each = each;
     more->recheck = recheck;
     more->context = context;
-    more->start = clock();
     if (length)
         memcpy(more->copy.text, all.bytes, length);
     more->copy.text[length] = '\0';
@@ -641,6 +670,8 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
     NLRefusal now = *first;
     now.text = more->copy.text;
     now.length = length;
+    now.origin = more->copy.origin;
+    now.source = more->text;
     Finding finding = {.at = first->diagnostic.span,
                        .code = first->diagnostic.diagnostic.code,
                        .function = INSERTED};
@@ -671,6 +702,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
         Finding next = {.function = INSERTED};
         Step step = STEP_SAME;
         bool told = hidden, counted = hidden;
+        const bool was_left = function->left;
         for (size_t k = 0;
              !finding.stray && !function->left &&
              k < sizeof(repairers) / sizeof(*repairers) && step == STEP_SAME;
@@ -693,7 +725,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                                  repair.fixes[0].trust == NL_FIX_PERSON))
                     ++function->shown;
                 counted = true;
-                const bool guess = repair.guess;
+                const bool guess = repair.guess, leaves = repair.leaves;
                 const bool full = more->each && function->shown >= more->each;
                 if (step == STEP_SAME && !full)
                     step = try_edits(more, &now, &finding, repair.edits,
@@ -702,6 +734,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                 if (step == STEP_ACCEPTED || step == STEP_NEXT) {
                     function->assumed |= repairers[k] == nl_diagnose_proof;
                     function->guess |= guess;
+                    function->left |= leaves;
                 }
                 if (full)
                     break;
@@ -710,16 +743,13 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
             step = declare_type(more, &now, &finding, &after, &next);
         if (step == STEP_SAME && !function->left) {
             step = leave_function(more, &now, &finding, &d, &after, &next);
-            if (step == STEP_ACCEPTED || step == STEP_NEXT) {
-                function->left = true;
-                if (name.end_byte > name.start_byte &&
-                    fprintf(stream,
-                            "note: the rest of %.*s is not checked further\n",
-                            (int)(name.end_byte - name.start_byte),
-                            (const char *)all.bytes + name.start_byte) < 0)
-                    step = STEP_STOP;
-            }
+            function->left = step == STEP_ACCEPTED || step == STEP_NEXT;
         }
+        if (function->left && !was_left && name.end_byte > name.start_byte &&
+            fprintf(stream, "note: the rest of %.*s is not checked further\n",
+                    (int)(name.end_byte - name.start_byte),
+                    more->text + name.start_byte) < 0)
+            step = STEP_STOP;
         definition_free(&d);
         if (step != STEP_NEXT)
             break;
@@ -728,7 +758,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
     }
     if (more->stopped)
         (void)fputs("note: the search for more refusals stopped here, because "
-                    "it took too long\n",
+                    "there were too many checks\n",
                     stream);
 done:
     if (more)

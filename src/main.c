@@ -32,12 +32,14 @@
 #include "syntax_internal.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #define NEWLANG_VERSION "0.1.0 (P0 bootstrap)"
@@ -7338,6 +7340,34 @@ static NLRecheck check_copy(void *context, const NLSource *copy, NLRefusal *out)
                                                             : NL_RECHECK_FAILED;
 }
 
+/* The verdict is known. The search runs in a process of its own: it cannot
+ * change the verdict, and a check that takes too long can be stopped. */
+static void show_more(const NLSource *source, const NLRefusal *refusal,
+                      CopyCheck *check)
+{
+    enum {
+        SECONDS = 9
+    };
+    int status = 0;
+    fflush(NULL);
+    const pid_t child = fork();
+    if (child == 0) {
+        (void)signal(SIGALRM, SIG_DFL);
+        alarm(SECONDS);
+        nl_diagnose_more(stderr, source, refusal, findings, check_copy, check);
+        fflush(stderr);
+        _exit(0);
+    }
+    if (child > 0)
+        while (waitpid(child, &status, 0) < 0 && errno == EINTR)
+            ;
+    if (child < 0 || status != 0)
+        fprintf(stderr, "note: the search for more refusals stopped here%s\n",
+                child > 0 && WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM
+                    ? ", because it took too long"
+                    : ", because of a failure in the compiler");
+}
+
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
                                         const ExportLibrary *library,
@@ -7352,8 +7382,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
                      assume_contracts, stderr, &refusal);
     if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
         CopyCheck check = {path, assume_contracts};
-        nl_diagnose_more(stderr, source, &refusal, findings, check_copy,
-                         &check);
+        show_more(source, &refusal, &check);
     }
     nl_source_destroy(source);
     return result;

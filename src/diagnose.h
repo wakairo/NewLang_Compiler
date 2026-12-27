@@ -54,6 +54,7 @@ typedef struct {
     /* The edits may have changed what the program means. A missing proof that
      * is found later in the same function is then not reported. */
     bool guess;
+    bool leaves; /* the rest of the function is not checked any more */
     NLFix fixes[NL_REPAIR_FIXES];
     size_t fix_count;
     bool failed; /* out of host memory */
@@ -65,7 +66,9 @@ typedef struct {
     size_t length;
     NLCheckDiagnostic diagnostic;
     NLDiagnosticPath path;
-    bool parsed; /* the text is a unit; the checker refused it */
+    bool parsed;          /* the text is a unit; the checker refused it */
+    const char *source;   /* what the author wrote */
+    const size_t *origin; /* where each byte of the text is in it */
 } NLRefusal;
 
 /* Fills an empty repair and returns true, or returns false when there is no
@@ -88,6 +91,12 @@ NLFix *nl_repair_fix(NLRepair *repair, NLFixKind kind, NLFixTrust trust,
 void nl_fix_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
 void nl_repair_clear(NLRepair *repair);
+
+/* What the author wrote at this place of the copy, without the texts that were
+ * inserted, and with those that were replaced. */
+NLSourceSpan nl_original_place(const NLRefusal *refusal, NLSourceSpan at);
+/* This byte of the copy is one of the source. */
+bool nl_original_byte(const NLRefusal *refusal, size_t at);
 
 /* The word is in the text, and not only a part of a longer one. */
 bool nl_has_word(const char *text, size_t length, const char *word,
