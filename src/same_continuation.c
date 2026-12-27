@@ -28,7 +28,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
                                        sizeof(NLSemanticScopeView) == 24 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
-                                       sizeof(NLRawRegionEntry) == 64 &&
+                                       sizeof(NLRawRegionEntry) == 200 &&
                                        sizeof(NLSemanticContext) == 216),
                "compare the new member of a semantic view");
 
@@ -298,8 +298,12 @@ static bool same_region(Pairing *p, const NLRawRegionEntry *a,
         a->view.ordinary_read != b->view.ordinary_read ||
         a->view.ordinary_write != b->view.ordinary_write ||
         a->view.address_known != b->view.address_known ||
-        a->view.address != b->view.address || a->count != b->count)
+        a->view.address != b->view.address || a->count != b->count ||
+        a->written_count != b->written_count)
         return false;
+    for (size_t i = 0; i < a->written_count; ++i)
+        if (!same_value(p, a->written[i], b->written[i]))
+            return false;
     for (size_t i = 0; i < a->count; ++i) {
         const NLRawInterval *const x = &a->intervals[i], *y = &b->intervals[i];
         if (x->start != y->start || x->length != y->length ||

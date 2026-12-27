@@ -2735,6 +2735,7 @@ static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
 static NLCheckedNodeId allocated_ref(Check *, const NLSyntaxNode *);
 static NLCheckedNodeId ordinary_copy_read(Check *, const NLSyntaxView *);
 static NLCheckedNodeId copy_elements(Check *, const NLSyntaxView *);
+static NLCheckedNodeId raw_bytes(Check *, const NLSyntaxView *, NLCheckedKind);
 static NLCheckedNodeId foreign_call(Check *, const NLSyntaxView *);
 static bool foreign_arguments_apart(Check *, NLCheckedNodeId,
                                     const NLFunctionEntry *,
@@ -3891,6 +3892,19 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                 return 0;
             return copy_elements(check, syntax);
         }
+        const struct {
+            const char *name;
+            NLCheckedKind kind;
+        } raw[] = {{"storage_len", NL_CHECKED_STORAGE_LEN},
+                   {"storage_read_byte", NL_CHECKED_STORAGE_READ_BYTE},
+                   {"storage_write_byte", NL_CHECKED_STORAGE_WRITE_BYTE},
+                   {"copy_raw_bytes", NL_CHECKED_COPY_RAW_BYTES}};
+        for (size_t i = 0; i < sizeof(raw) / sizeof(*raw); ++i)
+            if (equal_name(check, syntax->data.call.callee, raw[i].name)) {
+                if (!unshadowed_call_name(check, syntax->data.call.callee))
+                    return 0;
+                return raw_bytes(check, syntax, raw[i].kind);
+            }
         if (equal_name(check, syntax->data.call.callee, "release_heap")) {
             if (!unshadowed_call_name(check, syntax->data.call.callee))
                 return 0;
@@ -5918,6 +5932,174 @@ static NLCheckedNodeId copy_elements(Check *check, const NLSyntaxView *s)
                                           .type = nl_semantic_unit_type(c),
                                           .first_argument = args[0],
                                           .argument_count = 2});
+}
+
+/* The current claim of the Storage that a ref names. */
+static bool raw_claim(Check *check, NLCheckedNodeId ref, bool writes,
+                      bool reads, NLBackingRange *claim)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSourceSpan span = view(check, ref)->span;
+    const NLValueId value = view(check, ref)->results[0].value;
+    if (!concrete_ref(check, value, span) ||
+        !reference_live(check, value, span))
+        return false;
+    const NLPlaceId place = c->values[value - 1].reference.place;
+    if (conflicts(check, place, PLACE_ACCESS, value, span))
+        return false;
+    *claim = c->values[c->places[place - 1].current_value - 1].occupancy;
+    if (!claim->region || claim->region > c->region_count ||
+        !c->regions[claim->region - 1].view.live)
+        return host(check, NL_CHECK_INTERNAL_ERROR, span);
+    const NLSemanticBackingView backing = c->regions[claim->region - 1].view;
+    if ((writes && !backing.ordinary_write) ||
+        (reads && !backing.ordinary_read)) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P4-BACKING-ACCESS",
+             "backing does not permit the requested ordinary raw access");
+        return false;
+    }
+    return true;
+}
+
+/* The values up to the limit that this path leaves to a proved operand. */
+static bool raw_selection(Check *check, NLCheckedNodeId operand, size_t limit,
+                          NLRawSelection *out)
+{
+    const NLIntegerType *const usize = nl_integer_kind(NL_TYPE_USIZE);
+    const NLIntegerPath path = checked_path(check);
+    NLIntegerRange range = nl_integer_type_range(usize);
+    if (!host(check,
+              nl_integer_expression_range(check->artifact, check->context,
+                                          operand, usize, path.refine,
+                                          path.context, &range)
+                  ? NL_CHECK_OK
+                  : NL_CHECK_OUT_OF_MEMORY,
+              view(check, operand)->span))
+        return false;
+    *out = (NLRawSelection){
+        0, limit,
+        nl_integer_value_origin(check->artifact, check->context, operand)};
+    /* Contradictory facts select nothing here, so every value stands for it. */
+    if (range.lower <= range.upper && range.lower <= limit) {
+        out->lower = (size_t)range.lower;
+        if (range.upper < limit)
+            out->upper = (size_t)range.upper;
+    }
+    return true;
+}
+
+static bool raw_bounds(Check *check, NLCheckedNodeId offset,
+                       NLCheckedNodeId count, NLBackingRange claim)
+{
+    bool fits;
+    if (!nl_integer_raw_range(check->artifact, check->context, offset, count,
+                              claim.length, checked_path(check), &fits)) {
+        (void)host(check, NL_CHECK_OUT_OF_MEMORY, view(check, offset)->span);
+        return false;
+    }
+    if (!fits)
+        unproved(check, view(check, offset)->span, "RAW-BOUNDS",
+                 count ? "copy_raw_bytes needs a proved range in each Storage"
+                       : "a raw byte needs a proved offset below storage_len");
+    return fits;
+}
+
+/* Sections 24.1, 24.1b and 24.2. No operation changes the claim or the
+ * Storage that holds it. */
+static NLCheckedNodeId raw_bytes(Check *check, const NLSyntaxView *s,
+                                 NLCheckedKind kind)
+{
+    NLSemanticContext *const c = check->context;
+    const NLTypeId storage = nl_semantic_core_type(c, NL_TYPE_STORAGE);
+    const NLTypeId usize = nl_semantic_core_type(c, NL_TYPE_USIZE);
+    const NLTypeId byte = nl_semantic_core_type(c, NL_TYPE_BYTE);
+    const bool copy = kind == NL_CHECKED_COPY_RAW_BYTES;
+    const bool write = kind == NL_CHECKED_STORAGE_WRITE_BYTE;
+    const bool read = kind == NL_CHECKED_STORAGE_READ_BYTE;
+    const size_t count = copy ? 5 : write ? 3 : read ? 2 : 1;
+    if (s->data.call.argument_count != count) {
+        fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P3-ARITY",
+             "wrong number of raw byte operands");
+        return 0;
+    }
+    const NLTypeId ref =
+        compound(check, NL_TYPE_REF, storage, NL_ACCESS_READ, false, s->span);
+    if (!ref)
+        return 0;
+    const NLTypeId types[] = {ref, usize, copy ? ref : byte, usize, usize};
+    NLCheckedNodeId args[5] = {0};
+    const NLSyntaxNode *arg = s->data.call.arguments;
+    for (size_t i = 0; i < count; ++i, arg = nl_syntax_next_argument(arg)) {
+        args[i] = argument(check, arg, types[i]);
+        if (!args[i] || check->terminated)
+            return args[i];
+        if (!one_result(check, args[i]))
+            return 0;
+        if (i)
+            view(check, args[i - 1])->next_argument = args[i];
+    }
+    NLBackingRange claim, source;
+    if (!raw_claim(check, args[0], copy || write, read, &claim) ||
+        (copy && !raw_claim(check, args[2], false, true, &source)))
+        return 0;
+    NLCheckedNodeView node = {.kind = kind,
+                              .name = s->data.call.callee,
+                              .span = s->span,
+                              .type = read ? byte
+                                      : kind == NL_CHECKED_STORAGE_LEN
+                                          ? usize
+                                          : nl_semantic_unit_type(c),
+                              .first_argument = args[0],
+                              .argument_count = count};
+    if (copy) {
+        NLRawSelection to, from, length;
+        const size_t longest =
+            claim.length < source.length ? claim.length : source.length;
+        if (!raw_bounds(check, args[1], args[4], claim) ||
+            !raw_bounds(check, args[3], args[4], source) ||
+            !raw_selection(check, args[1], claim.length, &to) ||
+            !raw_selection(check, args[3], source.length, &from) ||
+            !raw_selection(check, args[4], longest, &length) ||
+            !host(check, nl_raw_copy_at(c, claim, to, source, from, length),
+                  s->span))
+            return 0;
+    } else if (read || write) {
+        NLRawSelection offset;
+        if (!raw_bounds(check, args[1], 0, claim) ||
+            !raw_selection(check, args[1], claim.length - 1, &offset))
+            return 0;
+        if (write &&
+            !host(check,
+                  nl_raw_write_at(c, claim, offset,
+                                  (NLRawRepView){NL_RAW_DEFINED, false, 0}),
+                  s->span))
+            return 0;
+        if (read && !nl_raw_defined_at(c, claim, offset)) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, s->span, "P4-UNSPECIFIED-READ",
+                 "storage_read_byte needs a byte that is written on every path "
+                 "to it");
+            return 0;
+        }
+    }
+    if (node.type != nl_semantic_unit_type(c)) {
+        const bool known = !read;
+        const size_t length = known ? claim.length : 0;
+        const NLValueId value =
+            new_value(check,
+                      (NLSemanticValueView){.type = node.type,
+                                            .scalar_known = known,
+                                            .scalar_value = length},
+                      s->span);
+        if (!value)
+            return 0;
+        node.has_scalar_result = known;
+        node.scalar_result = (NLScalarValue){node.type, known, length};
+        node.result_count = 1;
+        node.results[0] = (NLCheckedResult){node.type, value};
+    }
+    for (size_t i = 0; i < count; ++i)
+        end_temporary(check, view(check, args[i])->results[0].value);
+    return add(check, node);
 }
 
 /* The range that an argument passes to C: elements of one Array, or a whole
@@ -9722,23 +9904,7 @@ static bool same_place_frame(NLSemanticPlaceView a, NLSemanticPlaceView b)
 
 static bool same_region(const NLRawRegionEntry *a, const NLRawRegionEntry *b)
 {
-    if (a->definition_allocation != b->definition_allocation ||
-        a->view.live != b->view.live || a->view.size != b->view.size ||
-        a->view.alignment != b->view.alignment ||
-        a->view.ordinary_read != b->view.ordinary_read ||
-        a->view.ordinary_write != b->view.ordinary_write ||
-        a->view.address_known != b->view.address_known ||
-        a->view.address != b->view.address || a->count != b->count)
-        return false;
-    for (size_t i = 0; i < a->count; ++i)
-        if (a->intervals[i].start != b->intervals[i].start ||
-            a->intervals[i].length != b->intervals[i].length ||
-            a->intervals[i].state.validity != b->intervals[i].state.validity ||
-            a->intervals[i].state.value_known !=
-                b->intervals[i].state.value_known ||
-            a->intervals[i].state.value != b->intervals[i].state.value)
-            return false;
-    return true;
+    return nl_raw_same_backing(a, b) && nl_raw_same_bytes(a, b);
 }
 
 /* An arm keeps every Domain and backing of its entry and has already ended
@@ -10701,7 +10867,7 @@ static bool ordinary_copy_arm_post(const Check *check,
             return false;
     for (size_t i = 0; i < edge->region_count; ++i)
         if (i < entry->region_count
-                ? !same_region(&entry->regions[i], &edge->regions[i])
+                ? !nl_raw_same_backing(&entry->regions[i], &edge->regions[i])
                 : edge->regions[i].view.live)
             return false;
     enum IfPrefixValue values[NL_SEMANTIC_MAX_ENTRIES] = {IF_STABLE};
@@ -10936,13 +11102,40 @@ static bool join_copy_place(Check *check, NLPlaceId place,
     return true;
 }
 
+static void if_precision(Check *check, NLSourceSpan span)
+{
+    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "P13-JOIN-PRECISION",
+         "conditional package identity or correlated state is not "
+         "representable");
+}
+
+/* Some edge has changed the bytes of a raw backing of this world. */
+static bool raw_bytes_changed(const NLSemanticContext *c,
+                              const NLSemanticContext *const *post,
+                              size_t count)
+{
+    for (size_t i = 0; i < c->region_count; ++i)
+        for (size_t edge = 0; c->regions[i].view.live && edge < count; ++edge)
+            if (!nl_raw_same_bytes(&c->regions[i], &post[edge]->regions[i]))
+                return true;
+    return false;
+}
+
+/* Each edge has its own values after the shared ones. */
 static bool join_copy_changes(Check *check,
                               const NLSemanticContext *const *post,
-                              size_t count,
+                              size_t count, size_t shared_values,
                               const NLSemanticContext *selected_array_edge,
                               const bool *updates, NLSourceSpan span)
 {
     NLSemanticContext *c = check->context;
+    const NLCheckStatus raw = nl_raw_join(c, post, count, shared_values);
+    if (raw == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
+        if_precision(check, span);
+    else
+        (void)host(check, raw, span);
+    if (raw != NL_CHECK_OK)
+        return false;
     for (size_t i = 0; i < c->place_count; ++i) {
         if (!updates[i])
             continue;
@@ -10961,13 +11154,6 @@ static bool join_copy_changes(Check *check,
             return false;
     }
     return true;
-}
-
-static void if_precision(Check *check, NLSourceSpan span)
-{
-    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "P13-JOIN-PRECISION",
-         "conditional package identity or correlated state is not "
-         "representable");
 }
 
 /* Every normal edge of an IF or a MATCH leaves the outer originals with one
@@ -11048,14 +11234,9 @@ static bool end_common_originals(Check *check,
         size_t ended = 0;
         while (ended < count && !post[ended]->regions[i].view.live)
             ++ended;
-        NLRawRegionEntry *region = &c->regions[i];
-        if (!region->view.live || ended != count)
+        if (!c->regions[i].view.live || ended != count)
             continue;
-        region->view.live = false;
-        c->raw_interval_count -= region->count;
-        free(region->intervals);
-        region->intervals = NULL;
-        region->count = 0;
+        nl_raw_end_region(c, i + 1);
         *changed = true;
     }
     return true;
@@ -11947,7 +12128,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
          joined_return_type(c, types[0]))) {
         const size_t frames =
             normal_edge_frames(check, post, results, 2, 0, updates, &updated);
-        ordinary |= frames == 2 && (updated || link_pointer);
+        ordinary |= frames == 2 &&
+                    (updated || link_pointer || raw_bytes_changed(c, post, 2));
         if ((product || owning) && frames != 2) {
             if_precision(check, syntax->span);
             return 0;
@@ -12003,8 +12185,9 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                 retained_array_skip[observed.scalar_value ? 1 : 0]
             ? post[observed.scalar_value ? 0 : 1]
             : NULL;
-    if (ordinary && !join_copy_changes(check, post, 2, selected_array_edge,
-                                       updates, syntax->span))
+    if (ordinary &&
+        !join_copy_changes(check, post, 2, evidence[0]->branch_value_prefix,
+                           selected_array_edge, updates, syntax->span))
         return 0;
     if (field_join_root) {
         if (!host(check, nl_if_field_commit(check->artifact, id, c),
@@ -12397,7 +12580,7 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
                       x.current_fact > check->function_fact_prefix ||
                       x.current_value > check->function_value_prefix);
     }
-    if (!join_copy_changes(check, &edge.world, 1, NULL, updates, span))
+    if (!join_copy_changes(check, &edge.world, 1, 0, NULL, updates, span))
         return false;
     if (final.value) {
         const NLValueId old = final.value;
@@ -12496,7 +12679,7 @@ static bool join_if_function_exits(Check *check)
         }
         const NLSemanticContext *post[2] = {
             check->terminated && i == 0 ? edge : check->context, edge};
-        if (!join_copy_changes(check, post, 2, NULL, fields, root.span))
+        if (!join_copy_changes(check, post, 2, 0, NULL, fields, root.span))
             return false;
     }
     if (member_package_type(check->context, final.type)) {
@@ -13091,26 +13274,9 @@ static bool linear_break_frame_changes(const NLSemanticContext *a,
         if (a->domains[i].live != b->domains[i].live ||
             a->domains[i].value != b->domains[i].value)
             return false;
-    for (size_t i = 0; i < a->region_count; ++i) {
-        const NLRawRegionEntry *x = &a->regions[i], *y = &b->regions[i];
-        /* Compare semantic members, not C struct padding copied by value. */
-        if (x->view.live != y->view.live || x->view.size != y->view.size ||
-            x->view.alignment != y->view.alignment ||
-            x->view.ordinary_read != y->view.ordinary_read ||
-            x->view.ordinary_write != y->view.ordinary_write ||
-            x->view.address_known != y->view.address_known ||
-            x->view.address != y->view.address || x->count != y->count)
+    for (size_t i = 0; i < a->region_count; ++i)
+        if (!same_region(&a->regions[i], &b->regions[i]))
             return false;
-        for (size_t j = 0; j < x->count; ++j)
-            if (x->intervals[j].start != y->intervals[j].start ||
-                x->intervals[j].length != y->intervals[j].length ||
-                x->intervals[j].state.validity !=
-                    y->intervals[j].state.validity ||
-                x->intervals[j].state.value_known !=
-                    y->intervals[j].state.value_known ||
-                x->intervals[j].state.value != y->intervals[j].state.value)
-                return false;
-    }
     for (size_t i = a->binding_count; i < b->binding_count; ++i)
         if (!b->bindings[i].hidden ||
             b->bindings[i].view.availability != NL_CONSUMED)
@@ -14382,7 +14548,8 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
     }
     if (!previous)
         return true;
-    if (!join_copy_changes(body, posts, count, NULL, changes, span))
+    if (!join_copy_changes(body, posts, count, entry->value_count, NULL,
+                           changes, span))
         return false;
     for (size_t i = 0; i < loop->places; ++i)
         if (changes[i])
@@ -14867,8 +15034,10 @@ check_body:
                                    body.artifact->exits, NL_EXIT_BREAK, j + 1,
                                    syntax->span)))
                 goto cleanup;
-        if (copy_frame && !join_copy_changes(check, posts, post_count, NULL,
-                                             updates, syntax->span))
+        if (copy_frame && !join_copy_changes(
+                              check, posts, post_count,
+                              nl_control_state_context(loop.entry)->value_count,
+                              NULL, updates, syntax->span))
             goto cleanup;
         /* End consumed public-prefix affine packages only when every normal
          * Break certificate proves that ending. Never duplicate a body owner.
@@ -16071,6 +16240,8 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         result[edges++] = root->results[0];
     }
     bool changed = false, updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
+    const size_t shared_values =
+        nl_checked_match_arm(check->artifact, id, 0)->branch_value_prefix;
     if (!same_outer_availability(check, post, edges, span))
         return false;
     const size_t normal = edges;
@@ -16110,7 +16281,8 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         edges = 1;
     }
     changed |= target != 0;
-    if (!join_copy_changes(check, post, edges, NULL, updates, span))
+    if (!join_copy_changes(check, post, edges, shared_values, NULL, updates,
+                           span))
         return false;
     CopyIncoming incoming[COPY_JOIN_EDGES];
     NLValueId joined = 0;
@@ -18204,17 +18376,21 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
                             array4_loan_source(check, s, source, &array_read);
     const bool fixed_array =
         !s->data.loan.from_ptr && nl_fixed_array_type(c, root.type);
+    /* Section 24. A formal has no backing whose bytes are known here. */
+    const bool raw = !write && !field && !s->data.loan.from_ptr &&
+                     type.kind == NL_TYPE_STORAGE && root.current_value &&
+                     c->values[root.current_value - 1].occupancy.region;
     const bool supported_type =
-        field || nl_ordinary_integer_loan_type(c, root.type) || fixed_array ||
-        nl_ordinary_copy_product_type(c, root.type) ||
+        field || raw || nl_ordinary_integer_loan_type(c, root.type) ||
+        fixed_array || nl_ordinary_copy_product_type(c, root.type) ||
         (!s->data.loan.from_ptr &&
          (nl_ordinary_copy_sum_type(c, root.type) ||
           (!write && nl_ordinary_sum_type(c, root.type)))) ||
         (!write && nl_recursive_local_type(c, root.type)) || array_loan;
-    if (nl_span_option_type(c, root.type) || !stability_root.implicit_local ||
-        !visible || !root.live || root.governing_domain != 0 ||
-        !stability_root.independent_root || root.parent_sum != 0 ||
-        root.placement.region != 0 || !supported_type) {
+    if (nl_span_option_type(c, root.type) ||
+        !(raw || stability_root.implicit_local) || !visible || !root.live ||
+        root.governing_domain != 0 || !stability_root.independent_root ||
+        root.parent_sum != 0 || root.placement.region != 0 || !supported_type) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
              "LOCAL-LOAN-PROFILE",
              "requires a supported current lexical root or fixed field");

@@ -2778,6 +2778,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2556/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
+    foreach(part right wrong 0 1)
+        add_test(NAME p2576_raw_bytes_${part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2576/run.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
+    endforeach()
     add_executable(p2476_release_region tests/p2476/release_region.c)
     target_link_libraries(p2476_release_region PRIVATE newlang_checked_c_node newlang_semantic)
     target_link_options(p2476_release_region PRIVATE -Wl,--wrap=nl_raw_apply)
@@ -3220,6 +3225,9 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     endforeach()
     foreach(part 0 1 2 3 nested errors)
         set_tests_properties(p2556_element_refs_${part}.integration PROPERTIES TIMEOUT 180)
+    endforeach()
+    foreach(part right wrong 0 1)
+        set_tests_properties(p2576_raw_bytes_${part}.integration PROPERTIES TIMEOUT 180)
     endforeach()
     set_tests_properties(p2475_selected_link_writes.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2475_path_limits.integration PROPERTIES TIMEOUT 180)

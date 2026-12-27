@@ -19,12 +19,25 @@ typedef struct {
     size_t start, length;
     NLRawRepView state;
 } NLRawInterval;
+enum {
+    NL_RAW_WRITTEN_OFFSETS = 16
+};
 typedef struct {
     NLSemanticBackingView view;
     NLRawInterval *intervals; /* owning full-range partition */
     size_t count;
     NLValueId definition_allocation; /* temporary definition model */
+    /* The bytes at these offsets are Defined, although no one knows which
+     * bytes they are. A full list forgets the oldest. */
+    NLValueId written[NL_RAW_WRITTEN_OFFSETS];
+    size_t written_count;
 } NLRawRegionEntry;
+
+/* The offsets, or the lengths, that one evaluated value can have. */
+typedef struct {
+    size_t lower, upper;
+    NLValueId origin; /* zero when no one knows where the value was issued */
+} NLRawSelection;
 
 /* The record has no padding, so a new member makes this size wrong. Then add it
  * to both comparisons, below and in same_continuation.c, and to the hash of a
@@ -572,6 +585,28 @@ NLCheckStatus nl_raw_model_definition_storage(NLSemanticContext *, NLValueId,
 void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);
+/* The caller has proved the bounds of every selection. */
+bool nl_raw_defined_at(const NLSemanticContext *, NLBackingRange claim,
+                       NLRawSelection offset);
+NLCheckStatus nl_raw_write_at(NLSemanticContext *, NLBackingRange claim,
+                              NLRawSelection offset, NLRawRepView);
+NLCheckStatus nl_raw_copy_at(NLSemanticContext *, NLBackingRange destination,
+                             NLRawSelection destination_offset,
+                             NLBackingRange source,
+                             NLRawSelection source_offset,
+                             NLRawSelection count);
+/* An ended region has no byte facts. */
+void nl_raw_end_region(NLSemanticContext *, NLBackingRegionId);
+/* Two regions with one identity and access, whatever their bytes are. */
+bool nl_raw_same_backing(const NLRawRegionEntry *, const NLRawRegionEntry *);
+bool nl_raw_same_bytes(const NLRawRegionEntry *, const NLRawRegionEntry *);
+/* Every byte fact of the first world holds in the second one. */
+bool nl_raw_includes(const NLSemanticContext *assumed,
+                     const NLSemanticContext *supplied);
+/* Leave in this world what holds of the bytes in each of the others. Those
+ * share only the first values with it. */
+NLCheckStatus nl_raw_join(NLSemanticContext *, const NLSemanticContext *const *,
+                          size_t count, size_t shared_values);
 NLCheckStatus nl_raw_apply(NLSemanticContext *, const NLRawOperation *,
                            const NLValueId inputs[2], NLCheckedNodeView *,
                            NLCheckDiagnostic *);
