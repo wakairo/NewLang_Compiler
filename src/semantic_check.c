@@ -9402,7 +9402,6 @@ typedef struct {
     const NLSemanticContext *c;
     CallAnswer *answer;
     size_t *values, order; /* numbers of the values met */
-    bool *places;          /* those met */
     bool failed;
 } KeyWriter;
 
@@ -9421,18 +9420,20 @@ static void key_value(KeyWriter *, NLValueId);
  * it. The type of a parameter gives the type of what it lends. */
 static void key_place(KeyWriter *w, NLPlaceId id)
 {
-    const NLSemanticPlaceView *const p = &w->c->places[id - 1];
-    if (!p->live || p->unreached || !p->current_value ||
-        p->payload_occurrence || p->governing_domain || p->placement.region) {
+    const NLSemanticContext *const c = w->c;
+    const NLSemanticPlaceView *const p = &c->places[id - 1];
+    if (!p->current_value || p->governing_domain || p->placement.region)
         w->failed = true;
+    /* A body cannot change a sum while the caller holds its payload. */
+    for (size_t i = 0; !w->failed && i < c->occurrence_count; ++i)
+        w->failed = c->occurrences[i].live &&
+                    nl_fixed_contains(c, id, c->occurrences[i].root);
+    if (w->failed)
         return;
-    }
-    w->places[id] = true;
     key_add(w, (uint64_t)p->independent_root |
                    (uint64_t)p->implicit_local << 1 |
                    (uint64_t)p->stand_in << 2 |
-                   (uint64_t)(p->parent_aggregate != 0) << 3 |
-                   (uint64_t)(p->parent_sum != 0) << 4);
+                   (uint64_t)(p->parent_aggregate != 0) << 3);
     key_value(w, p->current_value);
 }
 
@@ -9466,9 +9467,7 @@ static void key_value(KeyWriter *w, NLValueId id)
     w->values[id] = ++w->order;
     const NLSemanticValueView *const v = &w->c->values[id - 1];
     const NLSemanticTypeKind kind = w->c->types[v->type - 1].view.kind;
-    if (v->dependencies != NL_DEPENDENCY_FREE || v->value_dependency_count ||
-        v->allocation_region || v->domain || v->slot_place ||
-        v->scalar_bounds.unentered) {
+    if (v->dependencies != NL_DEPENDENCY_FREE || v->scalar_bounds.unentered) {
         w->failed = true;
         return;
     }
@@ -9494,34 +9493,6 @@ static void key_value(KeyWriter *w, NLValueId id)
         key_value(w, v->payload_bounds ? v->payload_bounds[i] : 0);
 }
 
-/* A body refuses what conflicts with a live capability of its callers. An
- * ordinary ref conflicts only with the end or an exclusive loan of its place,
- * and a body can do neither to a place of a caller. */
-static bool lent_apart(const KeyWriter *w)
-{
-    const NLSemanticContext *const c = w->c;
-    for (size_t i = 0; i < c->value_count; ++i) {
-        const NLSemanticValueView *const v = &c->values[i];
-        const NLSemanticTypeView *const t = &c->types[v->type - 1].view;
-        if (v->carrier == NL_CARRIER_ENDED ||
-            (t->kind != NL_TYPE_REF && t->kind != NL_TYPE_SPAN) ||
-            (t->is_exclusive && suspended(c, i + 1)))
-            continue;
-        for (size_t k = 0; k < nl_sem_ref_count(*v); ++k) {
-            const NLReferenceFacts r = nl_sem_ref_fact(*v, k);
-            if ((r.scope && !scope_active(c, r.scope)) ||
-                (!t->is_exclusive && !r.occurrence_dependency))
-                continue;
-            if (!r.place || !r.scope || r.occurrence_dependency)
-                return false;
-            for (size_t p = 0; p < c->place_count; ++p)
-                if (w->places[p + 1] && nl_fixed_overlap(c, r.place, p + 1))
-                    return false;
-        }
-    }
-    return true;
-}
-
 /* The key of a call, or NULL if no answer can stand for it. */
 static CallAnswer *answer_key(const Check *caller, size_t id,
                               const NLFunctionEntry *f,
@@ -9529,11 +9500,8 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
 {
     const NLSemanticContext *const c = caller->context;
     if (!caller->answers || caller->paths || caller->unreached ||
-        caller->closure_probe || caller->allocated_slice ||
-        caller->symbolic_domains || f->kind != NL_CHECKED_REGISTERED_CALL ||
-        f->body->foreign || f->caller_effects || f->hidden_dependencies ||
-        f->owner_receiver || caller->owner_choice ||
-        f->result > caller->answer_types || !plain_data(c, f->result, 0))
+        caller->allocated_slice || caller->symbolic_domains ||
+        f->body->foreign || !plain_data(c, f->result, 0))
         return NULL;
     for (size_t i = 0; i < f->count; ++i) {
         const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
@@ -9544,9 +9512,8 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
     }
     KeyWriter w = {.c = c,
                    .answer = calloc(1, sizeof(CallAnswer)),
-                   .values = calloc(c->value_count + 1, sizeof(size_t)),
-                   .places = calloc(c->place_count + 1, sizeof(bool))};
-    w.failed = !w.answer || !w.values || !w.places;
+                   .values = calloc(c->value_count + 1, sizeof(size_t))};
+    w.failed = !w.answer || !w.values;
     if (w.failed)
         caller->answers->out_of_memory = true;
     if (w.answer) {
@@ -9558,10 +9525,7 @@ static CallAnswer *answer_key(const Check *caller, size_t id,
             nl_checked_node_view(caller->artifact, arguments[i]);
         key_value(&w, a->result_count == 1 ? a->results[0].value : 0);
     }
-    if (!w.failed && !lent_apart(&w))
-        w.failed = true;
     free(w.values);
-    free(w.places);
     if (w.failed) {
         answer_free(w.answer);
         return NULL;
