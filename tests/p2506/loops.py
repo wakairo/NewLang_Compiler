@@ -207,13 +207,15 @@ def cases():
     places.append([("asked-before", program(first, asked_before), None),
                    ("asked-before-other", alone(program(changed(first, "n <= len(s)", "n <= len(t)"), asked_before)),
                     NESTED)])
-    # What only one arm keeps is not known after the arms, even where the same condition is asked again and the program
-    # would be right. A change that remembers it for that arm has to change this test.
+    # What only one arm keeps is not known after the arms, but it is where the same condition is asked again.
     one_way = ("let size = len(s); if (n > size) { return usize(99); } else { unit }; let c = len(t) < usize(2); "
                f"let k = if (c) {{ {HOLD} }} else {{ len(t) }}; ")
     places.append([("one-way", alone(program(one_way + "size - k", down)), SUBTRACT),
-                   ("one-way-asked-again", alone(program(one_way + "if (c) { size - k } else { usize(0) }", down)),
-                    SUBTRACT)])
+                   ("one-way-asked-again", program(
+                       one_way + "if (c) { size - k } else { usize(0) }",
+                       lambda s, t, n: 99 if n > len(s) else len(s) - n if len(t) < 2 else 0), None),
+                   ("one-way-other-arm", alone(program(
+                       one_way + "if (c) { usize(0) } else { size - k }", down)), SUBTRACT)])
     others.append([(name, alone(program(body, down)), ELEMENT) for name, body in CIRCULAR.items()])
     others.append([(name, alone(program(body, down)), code) for name, (body, code) in BEYOND.items()])
     return forms, places + others

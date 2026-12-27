@@ -6695,12 +6695,13 @@ done:
  * include links, a loop is an ordinary loop, and the ordinary emitter writes
  * the C. */
 typedef struct {
-    const NLSource *source; /* input: loaded once, for both readings */
-    bool ordinary;          /* input: the reading to use */
-    bool retained;          /* output: the unit has a bounded declaration */
-    bool specialized;       /* output: a specialized route took a loop */
-    bool undeclared;        /* output: it refused that declaration itself */
-    NLCheckStatus status;   /* output: why CHECK or C17 refused the unit */
+    const NLSource *source;    /* input: loaded once, for both readings */
+    bool ordinary;             /* input: the reading to use */
+    bool retained;             /* output: the unit has a bounded declaration */
+    bool specialized;          /* output: a specialized route took a loop */
+    bool undeclared;           /* output: it refused that declaration itself */
+    NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
+    NLUnenteredArms unentered; /* output: what to tell where it is accepted */
 } UnitReading;
 
 /* An accepted unit that does not become C. A main with another result is one of
@@ -6803,6 +6804,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
     context->ordinary_only = reading->ordinary;
     context->specialized = &reading->specialized;
+    context->unentered = &reading->unentered;
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
@@ -7312,6 +7314,10 @@ static int compile_unit(const char *path, const NLSource *source,
                          i == selected && results[i] ? stream : NULL))
             results[selected] = 1;
     *refusal = refusals[selected];
+    /* A changed copy has no stream, and tells nothing of its own. */
+    if (!results[selected] && stream)
+        (void)nl_unentered_arms_render(stream, source,
+                                       &readings[selected].unentered);
     return results[selected];
 }
 

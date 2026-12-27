@@ -19,7 +19,6 @@ SUBSPAN = "SPAN-SUBSPAN-BOUNDS"
 ARITHMETIC = "INTEGER-ARITHMETIC-PRECISION"
 DIFFERENCE = "USIZE-SUBTRACTION-PRECISION"
 SUM = "USIZE-ADDITION-PRECISION"
-LIMIT = "PROOF-SEARCH-LIMIT"
 RANGE = "INTEGER-ARITHMETIC-RANGE"
 SHIFT = "INTEGER-SHIFT-PRECISION"
 QUIET = {(0, False): ""}
@@ -402,16 +401,17 @@ def crossed(width, layers):
 """
 
 
-# What a table or a search can hold: programs below it and at it, and the first
-# ones over it. Reaching it is "not proved" or a host limit, never an error of
-# the program, and a bound that is wrong stays refused on both sides.
+# The first three are proofs of any size: a short search finds the small ones,
+# and an exact decision the others (#2567). A bound that is wrong stays refused.
+# The last one is what a table can hold: programs below it and at it, and the
+# first ones over it. Reaching it is a host limit, never an error of the program.
 LIMITS = (
-    ("combined-facts", (ordered(7), ordered(8)), (ordered(9), ordered(20)),
-     ("<= usize(8)", "<= usize(9)"), LIMIT),
-    ("terms", (filled(7), filled(8)), (filled(9), filled(12)),
-     ("let r0 = usize(8)", "let r0 = usize(9)"), LIMIT),
-    ("combinations", (crossed(5, 4), crossed(5, 5)), (crossed(5, 6), crossed(6, 6)),
-     ("<= usize(8)", "<= usize(9)"), LIMIT),
+    ("combined-facts", (ordered(7), ordered(8), ordered(9), ordered(20)), (),
+     ("<= usize(8)", "<= usize(9)"), None),
+    ("terms", (filled(7), filled(8), filled(9), filled(12)), (),
+     ("let r0 = usize(8)", "let r0 = usize(9)"), None),
+    ("combinations", (crossed(5, 4), crossed(5, 5), crossed(5, 6), crossed(6, 6)), (),
+     ("<= usize(8)", "<= usize(9)"), None),
     ("extent", tuple(f"fn f(a: ref<read,Array<u8,{n}>>) -> usize {{ usize(0) }}\n"
                      for n in (4000, 4093)),
      tuple(f"fn f(a: ref<read,Array<u8,{n}>>) -> usize {{ usize(0) }}\n"

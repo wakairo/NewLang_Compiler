@@ -21,8 +21,9 @@ admitted = {
     "known-product": ((), 512),
 }
 ordinary_admitted = {"decoy": 65472, "let-arm": 65472, "unit-addition": 1087}
+# Nothing enters the arm of zero-bound, so it is right since #2567. tests/p2567 runs it.
 rejected = {
-    "too-wide": 3, "zero-bound": 3, "false-arm": 3, "scalar-product": 4,
+    "too-wide": 3, "false-arm": 3, "scalar-product": 4,
 }
 
 

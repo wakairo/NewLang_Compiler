@@ -12,7 +12,11 @@ def run(command,label):
     rows.append(dict(name=label,status=r.returncode,stderr=r.stderr.decode()))
     (raw/'observations.json').write_text(json.dumps(rows,indent=2)+'\n')
     print(label,r.returncode,flush=True);return r
+# Nothing enters the arm of these, so they are right since #2567. tests/p2567 runs them.
+unentered=json.loads((p.parents[1]/'p2567/unentered.json').read_bytes())['p1133']
 for name,e in json.loads((p/'oracle.json').read_bytes()).items():
+    if 'bounds/'+name in unentered:
+        assert e['check']==3;continue
     source=p/(name+'.nl')
     r=run([compiler,'--check',source],name+'-check');assert r.returncode==e['check'] and not r.stdout
     sentinel=b'C222 bounds original named bytes\x00\xff\n';c=raw/(name+'.c');c.write_bytes(sentinel);before=c.stat()
