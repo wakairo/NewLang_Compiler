@@ -22837,6 +22837,12 @@ static CallsMade calls_made(const NLSemanticContext *c, size_t function)
     return made;
 }
 
+/* What a definition may ask about while only the summaries tell of its calls.
+ * One that asks more is checked with the bodies, which costs as much again. */
+enum {
+    TOLD_WORK = 30000
+};
+
 /* Tries one definition, with a summary or with the body for each call of it.
  * Only with the bodies is the wide search next, as where no summary is used. A
  * trial that is refused or not kept leaves nothing behind. */
@@ -22850,6 +22856,8 @@ static bool try_definition(Check *check, size_t function, bool telling,
     *trial = *check;
     trial->answers = &answers;
     all->telling = telling;
+    if (bodies_follow(check->context))
+        trial->proofs.limit = trial->proofs.used + TOLD_WORK;
     const bool passes = plain ? check_definition_searching(trial, function)
                               : check_definition(trial, NULL, function);
     all->telling = false;
