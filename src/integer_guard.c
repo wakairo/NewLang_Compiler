@@ -4425,6 +4425,11 @@ static const NLLinearFact *linear_edge(NLIntegerLinear *l,
     }
     for (size_t i = 0; i < l->atom_count && !l->failed; ++i) {
         const LinearScope *outer = scope.outer;
+        /* No more facts for a question that gets no answer now. */
+        if (l->room && !*l->room) {
+            l->incomplete = true;
+            break;
+        }
         if (l->atoms[i].asked || l->atoms[i].entered)
             continue;
         while (outer && !linear_evaluated(l, i, outer->edge))
