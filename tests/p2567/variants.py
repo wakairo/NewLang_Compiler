@@ -4,6 +4,7 @@ usage: variants.py NEWLANGC CC
 
 What a value never is takes one bit for each variant. A set of 32 bits would let variant 34 stand
 for variant 2, and a joined payload would lose the edge that brings its largest value."""
+import json
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,39 @@ def joined(low, other, first, second):
 """
 
 
+# What each definition tells of its result, for the pairs that it can return.
+PAIRS = (3, 34), (34, 3), (2, 33), (2, 34), (1, 64)
+TOLD = OP + "".join(f"""fn pick{k}(c: u32) -> Op {{
+    if (c == u32(0)) {{ Op::A{a}(u32(1)) }} else {{ Op::A{b}(u32(2)) }}
+}}
+export(c) fn first{k}() -> u32 {{
+    match pick{k}(u32(0)) {{
+{arms("p")}
+    }}
+}}
+export(c) fn second{k}() -> u32 {{
+    match pick{k}(u32(1)) {{
+{arms("p")}
+    }}
+}}
+""" for k, (a, b) in enumerate(PAIRS))
+
+
+def summaries(work):
+    """The absent variants that a summary names are right, and no call denies them."""
+    path = work / "told.nl"
+    path.write_text(TOLD)
+    ran = subprocess.run([newlangc, "--audit-summaries", path], capture_output=True, text=True)
+    assert ran.returncode == 0, (ran.returncode, ran.stderr, ran.stdout[-2000:])
+    told = {}
+    for line in map(json.loads, ran.stdout.splitlines()):
+        for relation in line.get("relations", ()):
+            if relation["place"] == "." and "absent_variants" in relation:
+                told[line["function"]] = relation["absent_variants"]
+    everything = (1 << COUNT) - 1
+    assert told == {f"pick{k}": everything & ~(1 << a - 1 | 1 << b - 1) for k, (a, b) in enumerate(PAIRS)}, told
+
+
 def check(work, name, source, code=None, line=None):
     path = work / f"{name}.nl"
     path.write_text(source)
@@ -175,6 +209,7 @@ with tempfile.TemporaryDirectory() as directory:
     expected = [str(answer) for answer in answers()]
     assert found == expected, [pair for pair in zip(found, expected) if pair[0] != pair[1]][:5]
 
+    summaries(work)
     refused = 0
     for i in (1, 2, 33, 34, 64):
         # A match without this arm, an arm that can overflow, and an arm that forgets its array.

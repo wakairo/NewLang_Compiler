@@ -196,7 +196,8 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         .external_arguments = source->external_arguments,
         .ordinary_only = source->ordinary_only,
         .specialized = source->specialized,
-        .unentered = source->unentered};
+        .unentered = source->unentered,
+        .summaries = source->summaries};
     void *storage = NULL;
     NLCheckStatus status = nl_lists_share(source, copy);
     if (status == NL_CHECK_OK)

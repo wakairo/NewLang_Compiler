@@ -6,6 +6,7 @@
 #include "copy_body_internal.h"
 #include "copy_old_result_internal.h"
 #include "division_usize_internal.h"
+#include "effect_log_internal.h"
 #include "export_internal.h"
 #include "fixed_field_internal.h"
 #include "function_body_internal.h"
@@ -25,6 +26,7 @@
 #include "syntax_internal.h"
 #include "unchecked_ref_internal.h"
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -201,6 +203,7 @@ typedef struct Check {
     OwnerChoice *owner_choice;
     size_t depth;
     size_t binding_floor, namespace_floor;
+    const NLSyntaxView *function_block; /* the whole body */
     size_t body_function, body_steps;
     size_t branch_steps;
     size_t *branch_budget; /* synchronous finite checking/replay work */
@@ -1129,6 +1132,9 @@ typedef enum {
     PLACE_CHANGE,
     PLACE_END
 } PlaceUse;
+
+/* Tells an audit of the summaries what an operation does (section 13.5b). */
+static void note_effect(Check *, NLPlaceId, EffectKind);
 
 /* Ordinary observation leaves the current occurrence intact. Change and
  * End checks also protect the dependent capabilities of its descendants. */
@@ -2334,6 +2340,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
             return write_ref(check, ref, span);
         if (!element_change_allowed(check, target.place, ref, span))
             return false;
+        note_effect(check, target.place, EFFECT_CHANGE);
     }
     if (!forget_written(check, &(ElementWrite){.ref = ref, .reads = args[0]},
                         incoming, 0, 0, span))
@@ -2357,19 +2364,17 @@ static bool shared_payload(Check *, NLValueId, NLSourceSpan);
 
 /* The array that leaves this place can be released at once. So nothing that
  * was borrowed from it may be in use, here or in a caller (section 3.2c). A
- * ref to the place itself stays good. */
-static bool heap_array_idle(Check *check, NLPlaceId place, NLSourceSpan span)
+ * ref to the place itself stays good. This gives a value that is in use. */
+static NLValueId heap_array_user(const NLSemanticContext *c, NLPlaceId place)
 {
-    const NLSemanticContext *const c = check->context;
-    /* So no other call can use what is found of a body that is open here. */
-    for (const Check *open = check; open; open = open->caller)
-        nl_asked_caller(open->artifact);
     for (size_t i = 0; i < c->value_count; ++i) {
-        NLSemanticValueView v = c->values[i];
-        if (v.carrier == NL_CARRIER_ENDED)
+        if (c->values[i].carrier == NL_CARRIER_ENDED)
             continue;
-        if (nl_span_option_type(c, v.type) && nl_span_option_payload(v))
-            v = c->values[nl_span_option_payload(v) - 1];
+        const NLValueId held = nl_span_option_type(c, c->values[i].type)
+                                   ? nl_span_option_payload(c->values[i])
+                                   : 0;
+        const NLValueId id = held ? held : i + 1;
+        const NLSemanticValueView v = c->values[id - 1];
         const NLSemanticTypeKind kind = c->types[v.type - 1].view.kind;
         if (kind != NL_TYPE_REF && kind != NL_TYPE_SPAN)
             continue;
@@ -2382,16 +2387,28 @@ static bool heap_array_idle(Check *check, NLPlaceId place, NLSourceSpan span)
                       : ref.place == place ||
                             !nl_fixed_contains(c, place, ref.place))))
                 continue;
-            fail(check,
-                 v.reference_count ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
-                                   : NL_CHECK_SEMANTIC_ERROR,
-                 span, "HEAP-ARRAY-IN-USE",
-                 "a span or an element ref of the heap array in this place is "
-                 "still in scope; end its scope before replacing the array");
-            return false;
+            return id;
         }
     }
-    return true;
+    return 0;
+}
+
+static bool heap_array_idle(Check *check, NLPlaceId place, NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    /* So no other call can use what is found of a body that is open here. */
+    for (const Check *open = check; open; open = open->caller)
+        nl_asked_caller(open->artifact);
+    const NLValueId user = heap_array_user(c, place);
+    if (!user)
+        return true;
+    fail(check,
+         c->values[user - 1].reference_count ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                                             : NL_CHECK_SEMANTIC_ERROR,
+         span, "HEAP-ARRAY-IN-USE",
+         "a span or an element ref of the heap array in this place is "
+         "still in scope; end its scope before replacing the array");
+    return false;
 }
 
 static bool primitive(Check *check, NLCheckedNodeId call,
@@ -2577,6 +2594,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             !host(check, nl_raw_start_root(c, slot, place), span)) {
             return false;
         }
+        note_effect(check, place, EFFECT_CHANGE);
         const NLTypeId type = compound(check, NL_TYPE_PTR, slot_type.target,
                                        NL_ACCESS_READ, false, span);
         if (type == 0) {
@@ -2704,6 +2722,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "surviving value depends on ending root");
             return false;
         }
+        note_effect(check, place, EFFECT_END);
         nl_sum_detach(c, place);
         nl_fixed_detach(c, place);
         if (kind == NL_CHECKED_DESTROY)
@@ -2830,6 +2849,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                      "P3-TYPE-MISMATCH", "swap referent types differ");
                 return false;
             }
+            note_effect(check, place, EFFECT_CHANGE);
+            note_effect(check, other, EFFECT_CHANGE);
             if (other != place) {
                 const NLValueId other_value =
                     c->places[other - 1].current_value;
@@ -2869,6 +2890,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                      "dependency");
                 return false;
             }
+            note_effect(check, place,
+                        heap_exchange ? EFFECT_EXCHANGE : EFFECT_CHANGE);
             if (old.parent_aggregate != 0) {
                 const NLPlaceId root = old.parent_aggregate;
                 const NLSemanticPlaceView before = c->places[root - 1];
@@ -3018,8 +3041,8 @@ static bool primitive(Check *check, NLCheckedNodeId call,
 }
 
 static NLCheckedNodeId source_block(Check *, const NLSyntaxView *);
-static bool run_body(Check *, NLCheckedNodeId, const NLFunctionEntry *,
-                     const NLCheckedNodeId *, NLTypeId);
+static bool call_body(Check *, NLCheckedNodeId, const NLFunctionEntry *,
+                      const NLCheckedNodeId *, NLTypeId);
 
 static NLCheckedNodeId allocated_raw(Check *, const NLSyntaxView *,
                                      NLRawOperationKind);
@@ -3034,6 +3057,7 @@ static bool cycle_arguments_covered(Check *, NLSourceSpan,
 static bool foreign_arguments_apart(Check *, NLCheckedNodeId,
                                     const NLFunctionEntry *,
                                     const NLCheckedNodeId *);
+static void summary_exit(Check *, NLCheckedNodeId);
 static bool names_foreign(const NLSemanticContext *, NLTypeId);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
@@ -4013,8 +4037,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
     if (function.body && function.body == function.summary &&
         !cycle_arguments_covered(check, syntax->span, &function, arguments))
         return 0;
-    if (!(function.body != NULL
-              ? run_body(check, id, &function, arguments, expected_parameter)
+    if (!(function.body
+              ? call_body(check, id, &function, arguments, expected_parameter)
               : primitive(check, id, arguments))) {
         return 0;
     }
@@ -6355,9 +6379,11 @@ static NLCheckedNodeId copy_elements(Check *check, const NLSyntaxView *s)
         if (!element_change_allowed(check, children[i], values[0],
                                     view(check, args[0])->span))
             return 0;
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < count; ++i) {
         if (!forget_element(check, children[i], target.target, s->span))
             return 0;
+        note_effect(check, children[i], EFFECT_CHANGE);
+    }
     if (count)
         refresh_bindings(check, backing);
     end_temporary(check, values[0]);
@@ -6641,6 +6667,7 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     const NLSemanticPlaceView old = c->places[place - 1];
+    note_effect(check, place, EFFECT_CHANGE);
     if (old.parent_aggregate)
         return forget_element(check, place, old.type, span);
     NLValueFactId fact;
@@ -6661,7 +6688,7 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
 }
 
 /* A function that calls itself again can exchange every heap array that it
- * can write. */
+ * can write. The log of effects takes it as done. */
 static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
 {
     const NLSemanticContext *const c = check->context;
@@ -6669,8 +6696,10 @@ static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
     if (!c->types[root.type - 1].view.owns_heap)
         return true;
     if (nl_heap_array_type(c, root.type)) {
-        if (heap_array_idle(check, place, span))
+        if (heap_array_idle(check, place, span)) {
+            note_effect(check, place, EFFECT_EXCHANGE);
             return true;
+        }
         check->diagnostic.diagnostic.message =
             "this recursive call can replace a heap array that a span or an "
             "element ref in scope names; end its scope before the call, and "
@@ -8492,6 +8521,7 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
              "return expression must exactly match the function result");
         return 0;
     }
+    summary_exit(check, expression_id);
     if (check->capture_copy_body &&
         !host(check,
               nl_copy_body_exit(check->artifact, check->context,
@@ -8905,6 +8935,8 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         memcpy(reissue(check, id)->results, result.results,
                sizeof(result.results));
     }
+    if (!check->terminated && syntax == check->function_block)
+        summary_exit(check, id);
     if (!check->terminated && check->capture_copy_body &&
         check->artifact->body_owner != NULL &&
         syntax == nl_syntax_node_view(nl_syntax_tree_root(
@@ -9026,6 +9058,7 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
     check->function_domain_floor = check->context->domain_count;
     check->function_region_floor = check->context->region_count;
     const size_t places = check->context->place_count;
+    check->function_block = syntax;
     check->artifact->root = source_block(check, syntax);
     forget_assumed(check->context, places);
     if (check->artifact->root == 0 ||
@@ -9602,6 +9635,7 @@ typedef struct CallAnswer {
     AnswerWrite *writes;
     size_t write_count;
     bool *out_of_memory;
+    EffectSet effects; /* of an audited unit, also those that were undone */
     /* For an entry: the walked body, or NULL after a trial discarded it. */
     const NLCheckedFragment *evidence;
 } CallAnswer;
@@ -9651,6 +9685,7 @@ static void answer_free(CallAnswer *a)
         free(a->parts);
         free(a->members);
         free(a->writes);
+        free(a->effects.effects);
         free(a);
     }
 }
@@ -9708,6 +9743,9 @@ static bool lent_data(const NLSemanticContext *c, NLTypeId type, size_t depth)
             return false;
     return true;
 }
+
+static bool paths_may_differ(NLCheckStatus, const NLCheckDiagnostic *);
+#include "function_summary_internal.h"
 
 typedef struct {
     const NLSemanticContext *c;
@@ -10195,6 +10233,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         ++answers->used;
         answers->spared += found->work;
         view(caller, call_id)->answered = true;
+        call_effects_again(caller, function, arguments, &found->effects);
         return answer_apply(caller, found, call_id, function, arguments);
     }
     if (!caller->branch_budget)
@@ -10213,8 +10252,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     for (size_t i = 0; i < places; ++i)
         before[i] = (PlaceBefore){c->places[i].current_value,
                                   c->places[i].current_fact, c->places[i].live};
+    CallEffects effects = call_effects_begin(caller, function, arguments);
     bool ok = walk_body(caller, call_id, function, arguments,
                         expected_parameter, answers->without_numbers);
+    call_effects_end(caller, &effects, &key->effects);
     key->work =
         *caller->body_budget + *caller->branch_budget + answers->spared - work;
     const NLCheckedFragment *const artifact = caller->artifact;
@@ -10247,6 +10288,22 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     if (ok && answers->out_of_memory)
         ok = host(caller, NL_CHECK_OUT_OF_MEMORY, span);
     return ok;
+}
+
+/* The body decides. An audit compares the summary of the function with it. */
+static bool call_body(Check *check, NLCheckedNodeId call,
+                      const NLFunctionEntry *function,
+                      const NLCheckedNodeId *arguments,
+                      NLTypeId expected_parameter)
+{
+    if (!check->context->summaries || check->context->summaries->collecting)
+        return run_body(check, call, function, arguments, expected_parameter);
+    SummaryCall audit = {0};
+    summary_call_begin(check, call, function, arguments, &audit);
+    const bool passed =
+        run_body(check, call, function, arguments, expected_parameter);
+    summary_call_end(check, call, passed, &audit);
+    return passed;
 }
 
 static bool walk_body(Check *caller, NLCheckedNodeId call_id,
@@ -10303,6 +10360,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
     }
     const size_t binding_floor = c->binding_count, scope_floor = c->scope_count,
                  place_floor = c->place_count;
+    const size_t since = c->summaries ? c->summaries->log.clock : 0;
     const NLSourceSpan call_span = view(caller, call_id)->span;
     bool structured = copy_call_aggregate_type(c, function->result);
     for (size_t i = 0; i < function->count; ++i)
@@ -10651,6 +10709,8 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
     for (size_t i = 0; i < function->count; ++i) {
         if (!fresh[i])
             continue;
+        effects_from_stand_in(&body, function->parameters[i], spans[i],
+                              one_result(caller, arguments[i]), since);
         const NLValueId now =
             entry_values[i]
                 ? c->places[c->values[spans[i] - 1].reference.place - 1]
@@ -21641,7 +21701,8 @@ static void clear_definition_state(NLSemanticContext *c)
                              .nominal_family = c->nominal_family,
                              .ordinary_only = c->ordinary_only,
                              .specialized = c->specialized,
-                             .unentered = c->unentered};
+                             .unentered = c->unentered,
+                             .summaries = c->summaries};
 }
 
 /* Type-check the sole formal projection and replacement without inventing a
@@ -21750,6 +21811,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         return false;
     }
     NLSemanticContext *owner_before = NULL;
+    SummaryDraft draft = {0};
     Check definition = {
         .answers = registration->answers,
         .answer_types = registration->answer_types,
@@ -21956,6 +22018,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     *definition.artifact =
         (NLCheckedFragment){.source = definition.source, .context = c};
     definition.origin_root = definition.artifact;
+    summary_begin(&definition, &function, values, place_floor, &draft);
     if (!host(&definition, nl_h_custody_attach(NULL, definition.artifact),
               span))
         goto failure;
@@ -21988,10 +22051,13 @@ static bool check_definition_path(Check *registration, size_t function_id,
     if (!host(&definition, nl_sem_validate(c), span) ||
         !host(&definition, nl_raw_validate(c), span))
         goto failure;
+    summary_add(&definition, function_id, values, &draft);
+    summary_end(registration->context, &draft);
     nl_checked_destroy(definition.artifact);
     nl_semantic_destroy(c);
     return true;
 failure:
+    summary_end(registration->context, &draft);
     nl_semantic_destroy(owner_before);
     inherit_check_diagnostic(registration, &definition);
     nl_checked_destroy(definition.artifact);
@@ -22208,14 +22274,17 @@ static bool check_definition(Check *registration, size_t function_id)
 {
     const NLFunctionEntry *entry =
         &registration->context->functions[function_id - 1];
-    if (entry->summary)
-        return check_cycle_definition(registration, function_id);
     const bool owner_selector = nl_owner_choice_signature(
         registration->context, entry->parameters, entry->count, entry->result);
-    return check_definition_paths(registration, function_id, owner_selector, 0,
-                                  NULL) &&
-           (!owner_selector ||
-            check_definition_paths(registration, function_id, true, 1, NULL));
+    if (!(entry->summary ? check_cycle_definition(registration, function_id)
+                         : check_definition_paths(registration, function_id,
+                                                  owner_selector, 0, NULL) &&
+                               (!owner_selector ||
+                                check_definition_paths(
+                                    registration, function_id, true, 1, NULL))))
+        return false;
+    summary_complete(registration->context, function_id);
+    return true;
 }
 
 NLCheckStatus nl_semantic_register_function_body(
@@ -22315,6 +22384,49 @@ declaration_of(const Check *check, const FunctionDeclaration *declarations,
             body)
             return &declarations[i];
     return NULL;
+}
+
+static const FunctionDeclaration *
+declared_as(const FunctionDeclaration *declarations, size_t total,
+            size_t function)
+{
+    for (size_t i = 0; i < total; ++i)
+        if (declarations[i].function == function)
+            return &declarations[i];
+    return NULL;
+}
+
+/* Checks every definition to collect its summary, before the check that
+ * decides. The answers of that one depend on the order, so they are not
+ * shared. A definition that is refused here has no summary. */
+static bool collect_summaries(Check *check,
+                              const FunctionDeclaration *declarations,
+                              size_t total)
+{
+    NLSummaries *const all = check->context->summaries;
+    if (!all)
+        return true;
+    size_t *const order = callees_first(check->context);
+    if (!order)
+        return false;
+    CallAnswers answers = {0};
+    NLUnenteredArms *const told = check->context->unentered;
+    all->collecting = true;
+    check->context->unentered = NULL;
+    for (size_t i = 0; i < check->context->function_count; ++i) {
+        const FunctionDeclaration *const d =
+            declared_as(declarations, total, order[i]);
+        Check trial = *check;
+        trial.answers = &answers;
+        if (d)
+            (void)check_definition(&trial, d->function);
+        check->context = trial.context;
+    }
+    all->collecting = false;
+    check->context->unentered = told;
+    answers_free(&answers);
+    free(order);
+    return true;
 }
 
 /* A definition that calls a faulty one is refused as well. Name the faulty
@@ -23676,8 +23788,12 @@ register_function_unit(NLSemanticContext *context,
      * known call, independent of declaration/name order or favorable callers.
      */
     CallAnswers answers = {0};
-    check.answers = &answers;
     check.answer_types = check.context->type_count;
+    if (!collect_summaries(&check, declarations, total)) {
+        (void)host(&check, NL_CHECK_OUT_OF_MEMORY, (NLSourceSpan){0});
+        goto failure;
+    }
+    check.answers = &answers;
     for (size_t pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < total; ++i) {
             const FunctionDeclaration *d = &declarations[i];

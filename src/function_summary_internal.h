@@ -1,0 +1,1401 @@
+#ifndef NEWLANG_FUNCTION_SUMMARY_INTERNAL_H
+#define NEWLANG_FUNCTION_SUMMARY_INTERNAL_H
+
+/* ---- What a definition tells of every call of it (#2596) ----
+ *
+ * A summary has three parts. The premises are what a caller has to show. The
+ * effects are what the call can do to the storage that it lends. The relations
+ * hold when the call returns. A premise that is missing would be a wrong
+ * promise, so a function has no summary unless its signature tells all of
+ * them: its refs are alive and can be used, and no two of them, of which one
+ * is written, name the same storage. Nothing is known of an effect before the
+ * whole body and all that it calls are checked. A relation that is missing is
+ * only not known.
+ *
+ * Nothing is decided with a summary yet. Where a unit is audited, every
+ * definition is first checked to collect its summary, callees before callers.
+ * Then the ordinary check decides, and each call compares the summary with
+ * what the check of the body finds. */
+
+/* What is known of one part of the result. */
+typedef struct {
+    EffectPath path; /* fields, elements and one-based variants */
+    NLIntegerRange range;
+    bool ranged;
+    size_t same; /* the one-based parameter that it is a Copy of, or zero */
+    /* The parameters that it is not above, and not below: one bit for each. */
+    uint32_t at_most, at_least;
+    size_t variant;  /* the one that the part has, or zero */
+    uint64_t absent; /* those that it never has */
+} Relation;
+typedef struct {
+    Relation *parts;
+    size_t count;
+} Relations;
+
+typedef struct {
+    const char *unused; /* why no call can use it, or NULL */
+    bool collected;     /* the definition and all that it calls are checked */
+    bool returns;
+    EffectSet effects;
+    Relations relations;
+} FunctionSummary;
+
+enum {
+    SUMMARY_RELATIONS = 256, /* parts of one result */
+    SUMMARY_REASONS = 64
+};
+typedef struct {
+    const char *reason;
+    size_t count;
+} SummaryReason;
+typedef struct {
+    SummaryReason of[SUMMARY_REASONS];
+    size_t count;
+} SummaryReasons;
+
+/* One place that an argument can name. */
+typedef struct {
+    size_t parameter;
+    NLPlaceId place, root;
+    EffectPath path;
+    /* The elements that a span can have, if it is one. */
+    bool span;
+    size_t start, end;
+    NLValueId value; /* the ref or span */
+    bool writable;
+} LentPlace;
+typedef struct {
+    LentPlace *places;
+    size_t count;
+    bool failed;
+} Lent;
+
+/* One way through a definition. */
+typedef struct {
+    Lent lent;
+    size_t since, places;
+    const NLFunctionEntry *function;
+    const NLValueId *values; /* of the parameters, at the entry */
+    /* What holds of the result at every exit so far. */
+    Relations exits;
+    bool leaves;
+} SummaryDraft;
+
+struct NLSummaries {
+    EffectLog log;
+    bool collecting;     /* no call is compared yet */
+    SummaryDraft *draft; /* of the definition that is checked, or NULL */
+    FunctionSummary *functions;
+    size_t function_count;
+    bool failed; /* no memory, or no output */
+    /* Each call is compared, or counted for the reason why it is not. */
+    size_t calls, compared, answered;
+    SummaryReasons unused;  /* the function has no summary */
+    SummaryReasons refused; /* a premise is not shown */
+    SummaryReasons stopped; /* the check of the body did not decide */
+    /* The check of the body refused. That is wrong only if the unit is refused
+     * in the end: a definition is also tried in ways that give up more. */
+    SummaryReasons denied;
+    /* Of the compared calls. */
+    size_t confirmed;
+    SummaryReasons wrong;   /* the check of the body says something else */
+    SummaryReasons open;    /* the check of the body does not know */
+    size_t spans_untouched; /* the summary keeps no fact of them (25.11) */
+    FILE *lines;            /* one JSON object in each */
+};
+
+static void summary_count(SummaryReasons *reasons, const char *reason)
+{
+    size_t i = 0;
+    while (i < reasons->count && strcmp(reasons->of[i].reason, reason) != 0)
+        ++i;
+    if (i == SUMMARY_REASONS)
+        --i;
+    else if (i == reasons->count)
+        reasons->of[reasons->count++] = (SummaryReason){.reason = reason};
+    ++reasons->of[i].count;
+}
+
+static size_t summary_total(const SummaryReasons *reasons)
+{
+    size_t total = 0;
+    for (size_t i = 0; i < reasons->count; ++i)
+        total += reasons->of[i].count;
+    return total;
+}
+
+static FunctionSummary *summary_of(NLSummaries *all, size_t function)
+{
+    if (function > all->function_count) {
+        FunctionSummary *const more =
+            realloc(all->functions, function * sizeof(*more));
+        if (!more) {
+            all->failed = true;
+            return NULL;
+        }
+        memset(more + all->function_count, 0,
+               (function - all->function_count) * sizeof(*more));
+        all->functions = more;
+        all->function_count = function;
+    }
+    return &all->functions[function - 1];
+}
+
+NLSummaries *nl_summaries_create(void)
+{
+    NLSummaries *const all = calloc(1, sizeof(*all));
+    if (all && !(all->lines = tmpfile())) {
+        free(all);
+        return NULL;
+    }
+    return all;
+}
+
+void nl_summaries_destroy(NLSummaries *all)
+{
+    if (!all)
+        return;
+    effect_log_free(&all->log);
+    for (size_t i = 0; i < all->function_count; ++i) {
+        free(all->functions[i].effects.effects);
+        free(all->functions[i].relations.parts);
+    }
+    free(all->functions);
+    fclose(all->lines);
+    free(all);
+}
+
+static void note_effect(Check *check, NLPlaceId place, EffectKind kind)
+{
+    if (check->context->summaries)
+        effect_note(&check->context->summaries->log, check->context, place,
+                    kind);
+}
+
+/* ---- The storage that a call lends ---- */
+
+/* A ref or a span, also in an Option, or zero. */
+static NLValueId lent_value(const NLSemanticContext *c, NLValueId id)
+{
+    if (id && nl_span_option_type(c, c->values[id - 1].type))
+        id = nl_span_option_payload(c->values[id - 1]);
+    if (!id)
+        return 0;
+    const NLSemanticTypeKind kind =
+        c->types[c->values[id - 1].type - 1].view.kind;
+    return kind == NL_TYPE_REF || kind == NL_TYPE_SPAN ? id : 0;
+}
+
+static Lent lent_places(const NLSemanticContext *c, const NLTypeId *parameters,
+                        const NLValueId *values, size_t count)
+{
+    Lent lent = {0};
+    for (size_t i = 0; i < count; ++i) {
+        const NLValueId id = lent_value(c, values[i]);
+        if (!id)
+            continue;
+        const NLSemanticValueView v = c->values[id - 1];
+        const NLTypeEntry *const type = &c->types[parameters[i] - 1];
+        const NLSemanticTypeView t =
+            type->view.kind == NL_TYPE_SUM
+                ? c->types[type->option_target - 1].view
+                : type->view;
+        for (size_t k = 0; k < nl_sem_ref_count(v); ++k) {
+            const NLPlaceId place = nl_sem_ref_fact(v, k).place;
+            LentPlace at = {.parameter = i,
+                            .place = place,
+                            .span = t.kind == NL_TYPE_SPAN,
+                            .end = SIZE_MAX,
+                            .value = id,
+                            .writable = t.access == NL_ACCESS_WRITE};
+            if (!place || !effect_locate(c, place, &at.root, &at.path) ||
+                !grow(&lent.places, &lent.count, sizeof(at), &lent.failed)) {
+                lent.failed = true;
+                return lent;
+            }
+            if (at.span && !v.span_open && !v.span_formal &&
+                !c->types[c->places[place - 1].type - 1].view.unknown_extent) {
+                at.start = v.span_start;
+                at.end = v.span_start + v.span_length;
+            }
+            lent.places[lent.count - 1] = at;
+        }
+    }
+    return lent;
+}
+
+/* Whether one path begins with the other. */
+static bool path_begins(const EffectPath *path, const EffectPath *with)
+{
+    return with->depth <= path->depth &&
+           !memcmp(path->steps, with->steps,
+                   with->depth * sizeof(*with->steps));
+}
+
+/* The way from a lent place to what an effect touches. An effect around the
+ * lent place touches all of it. */
+static bool path_from(const LentPlace *lent, NLPlaceId root,
+                      const EffectPath *path, EffectPath *out)
+{
+    *out = (EffectPath){0};
+    if (lent->root != root)
+        return false;
+    if (path_begins(&lent->path, path))
+        return true;
+    if (!path_begins(path, &lent->path))
+        return false;
+    out->depth = path->depth - lent->path.depth;
+    memcpy(out->steps, path->steps + lent->path.depth,
+           out->depth * sizeof(*out->steps));
+    return true;
+}
+
+static void effect_add(EffectSet *set, const SummaryEffect *effect)
+{
+    for (size_t i = 0; i < set->count; ++i)
+        if (set->effects[i].parameter == effect->parameter &&
+            set->effects[i].kind == effect->kind &&
+            effect_same_path(&set->effects[i].path, &effect->path))
+            return;
+    if (grow(&set->effects, &set->count, sizeof(*effect), &set->unknown))
+        set->effects[set->count - 1] = *effect;
+}
+
+/* Adds what was noted after `since` to what is known of the lent places. The
+ * first `places` ones existed then. */
+static void effects_add(EffectSet *set, const EffectLog *log, size_t since,
+                        const Lent *lent, size_t places)
+{
+    set->unknown |= lent->failed || log->unknown > since;
+    for (const Effect *e = log->newest; e && e->last > since; e = e->older) {
+        bool found = e->root > places;
+        /* What a ref to read names can only change through another one. */
+        for (size_t i = 0; i < lent->count; ++i) {
+            SummaryEffect effect = {.parameter = lent->places[i].parameter,
+                                    .kind = e->kind};
+            if (lent->places[i].writable &&
+                path_from(&lent->places[i], e->root, &e->path, &effect.path)) {
+                effect_add(set, &effect);
+                found = true;
+            }
+        }
+        set->unknown |= !found;
+    }
+}
+
+/* Notes effects that a call has without a walk of its body. */
+static void effects_note(EffectLog *log, const EffectSet *set, const Lent *lent)
+{
+    if (set->unknown || lent->failed)
+        log->unknown = ++log->clock;
+    for (size_t i = 0; i < set->count; ++i)
+        for (size_t j = 0; j < lent->count; ++j) {
+            const LentPlace *const at = &lent->places[j];
+            const EffectPath *const more = &set->effects[i].path;
+            if (at->parameter != set->effects[i].parameter)
+                continue;
+            EffectPath path = at->path;
+            if (path.depth + more->depth > EFFECT_DEPTH) {
+                log->unknown = ++log->clock;
+                continue;
+            }
+            memcpy(path.steps + path.depth, more->steps,
+                   more->depth * sizeof(*more->steps));
+            path.depth += more->depth;
+            effect_note_path(log, at->root, &path, set->effects[i].kind);
+        }
+}
+
+/* What a body did to a stand-in, it did to one of the places that the argument
+ * can name. */
+static void effects_from_stand_in(const Check *check, NLTypeId parameter,
+                                  NLValueId stand_in, NLValueId given,
+                                  size_t since)
+{
+    const NLSemanticContext *const c = check->context;
+    if (!c->summaries)
+        return;
+    EffectLog *const log = &c->summaries->log;
+    EffectSet set = {0};
+    Lent from = lent_places(c, &parameter, &stand_in, 1);
+    Lent to = lent_places(c, &parameter, &given, 1);
+    effects_add(&set, log, since, &from, 0);
+    effects_note(log, &set, &to);
+    free(set.effects);
+    free(from.places);
+    free(to.places);
+}
+
+/* The effects of a call whose answer can stand for others. */
+typedef struct {
+    Lent lent;
+    size_t since, places;
+} CallEffects;
+
+static Lent call_lends(Check *caller, const NLFunctionEntry *f,
+                       const NLCheckedNodeId *arguments)
+{
+    NLValueId values[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedNodeView *const a = view(caller, arguments[i]);
+        values[i] = a->result_count == 1 ? a->results[0].value : 0;
+    }
+    return lent_places(caller->context, f->parameters, values, f->count);
+}
+
+static CallEffects call_effects_begin(Check *caller, const NLFunctionEntry *f,
+                                      const NLCheckedNodeId *arguments)
+{
+    const NLSemanticContext *const c = caller->context;
+    return c->summaries ? (CallEffects){call_lends(caller, f, arguments),
+                                        c->summaries->log.clock, c->place_count}
+                        : (CallEffects){0};
+}
+
+static void call_effects_end(const Check *caller, CallEffects *call,
+                             EffectSet *out)
+{
+    if (caller->context->summaries)
+        effects_add(out, &caller->context->summaries->log, call->since,
+                    &call->lent, call->places);
+    free(call->lent.places);
+}
+
+static void call_effects_again(Check *caller, const NLFunctionEntry *f,
+                               const NLCheckedNodeId *arguments,
+                               const EffectSet *effects)
+{
+    if (!caller->context->summaries)
+        return;
+    Lent lent = call_lends(caller, f, arguments);
+    effects_note(&caller->context->summaries->log, effects, &lent);
+    free(lent.places);
+}
+
+/* ---- The parts of a summary ---- */
+
+/* Why the signature does not tell all premises, or NULL. */
+static const char *summary_unused(const NLSemanticContext *c,
+                                  const NLFunctionEntry *f)
+{
+    if (f->summary)
+        return "in a cycle of calls";
+    if (f->body->foreign)
+        return "a function of C";
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLTypeId type = f->parameters[i];
+        const NLTypeId carrier = nl_span_option_type(c, type)
+                                     ? c->types[type - 1].option_target
+                                     : type;
+        const NLSemanticTypeView t = c->types[carrier - 1].view;
+        if (plain_data(c, type, 0))
+            continue;
+        if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
+            return t.kind == NL_TYPE_PTR ? "takes a ptr"
+                   : type == nl_semantic_domain_type(c)
+                       ? "takes a LifetimeDomain"
+                   : t.owns_heap ? "takes a heap array"
+                                 : "takes another owner or link";
+        if (t.is_exclusive)
+            return "takes an exclusive ref";
+        if (!lent_data(c, t.target, 0))
+            return c->types[t.target - 1].view.owns_heap
+                       ? "lends another owner"
+                       : "lends a link or a type of C";
+    }
+    if (!plain_data(c, f->result, 0)) {
+        const NLSemanticTypeView t = c->types[f->result - 1].view;
+        return t.owns_heap             ? "returns a heap array"
+               : t.kind == NL_TYPE_PTR ? "returns a ptr"
+               : t.kind == NL_TYPE_REF || t.kind == NL_TYPE_SPAN ||
+                       nl_span_option_type(c, f->result)
+                   ? "returns a ref or a span"
+                   : "returns another owner or link";
+    }
+    return NULL;
+}
+
+static bool relation_told(const Relation *r)
+{
+    return r->ranged || r->same || r->variant || r->absent || r->at_most ||
+           r->at_least;
+}
+
+/* Lists what is known of the parts of a result. */
+static void relations_of(const Check *check, NLValueId id,
+                         const NLTypeId *parameters, const NLValueId *values,
+                         size_t count, EffectPath *path, Relations *out,
+                         bool *failed)
+{
+    const NLSemanticContext *const c = check->context;
+    if (!id || out->count >= SUMMARY_RELATIONS)
+        return;
+    const NLSemanticValueView v = c->values[id - 1];
+    const NLSemanticTypeKind kind = c->types[v.type - 1].view.kind;
+    const NLIntegerType *const integer = nl_integer_kind(kind);
+    if (nl_integer_unentered(v))
+        return;
+    Relation r = {.path = *path};
+    if (integer) {
+        const NLIntegerRange all = nl_integer_type_range(integer);
+        r.range = nl_integer_value_range(integer, v,
+                                         nl_integer_carried_range(v, all));
+        r.ranged = r.range.lower != all.lower || r.range.upper != all.upper;
+    } else if (kind == NL_TYPE_BOOL && v.scalar_known) {
+        r.range = (NLIntegerRange){v.scalar_value, v.scalar_value};
+        r.ranged = true;
+    }
+    for (size_t i = 0; (integer || kind == NL_TYPE_BOOL) && i < count; ++i)
+        if (!r.same && parameters[i] == v.type && values[i] &&
+            nl_integer_same_copy(check->artifact, c, id, values[i]))
+            r.same = i + 1;
+    if (kind == NL_TYPE_SUM) {
+        r.variant = v.variant;
+        r.absent = v.variant ? 0 : v.absent_variants;
+    }
+    if (relation_told(&r)) {
+        if (!grow(&out->parts, &out->count, sizeof(r), failed))
+            return;
+        out->parts[out->count - 1] = r;
+    }
+    if (path->depth == EFFECT_DEPTH)
+        return;
+    const size_t parts = kind == NL_TYPE_SUM
+                             ? c->types[v.type - 1].view.variant_count
+                             : v.field_count;
+    for (size_t i = 0; i < parts; ++i) {
+        const NLValueId part = kind != NL_TYPE_SUM ? v.fields[i]
+                               : v.variant
+                                   ? (v.variant == i + 1 ? v.sum_payload : 0)
+                                   : nl_sem_payload_bounds(&v, i + 1);
+        path->steps[path->depth++] = i;
+        relations_of(check, part, parameters, values, count, path, out, failed);
+        --path->depth;
+    }
+}
+
+static const Relation *relation_at(const Relations *all, const EffectPath *path)
+{
+    for (size_t i = 0; i < all->count; ++i)
+        if (effect_same_path(&all->parts[i].path, path))
+            return &all->parts[i];
+    return NULL;
+}
+
+static uint64_t variants_absent(size_t variant, uint64_t absent)
+{
+    return variant ? ~nl_sem_variant_bit(variant) : absent;
+}
+
+/* Whether the part belongs to a variant that the result never has here. */
+static bool part_absent(const Relations *all, const EffectPath *path)
+{
+    EffectPath around = *path;
+    while (around.depth) {
+        const size_t step = around.steps[--around.depth];
+        const Relation *const r = relation_at(all, &around);
+        if (r && step < NL_SEMANTIC_MAX_VARIANTS &&
+            variants_absent(r->variant, r->absent) &
+                nl_sem_variant_bit(step + 1))
+            return true;
+    }
+    return false;
+}
+
+/* What both tell of one part. The second can be missing. */
+static Relation relation_meet(Relation r, const Relation *o)
+{
+    if (!o)
+        return (Relation){.path = r.path};
+    r.ranged &= o->ranged;
+    r.range = nl_integer_range_hull(r.range, o->range);
+    if (r.same != o->same)
+        r.same = 0;
+    r.at_most &= o->at_most;
+    r.at_least &= o->at_least;
+    r.absent = variants_absent(r.variant, r.absent) &
+               variants_absent(o->variant, o->absent);
+    r.variant = r.variant == o->variant ? r.variant : 0;
+    if (r.variant)
+        r.absent = 0;
+    return r;
+}
+
+/* Keeps only what both ways through the body tell. */
+static void relations_meet(Relations *all, const Relations *other, bool *failed)
+{
+    Relations met = {0};
+    for (size_t side = 0; side < 2; ++side) {
+        const Relations *const from = side ? other : all, *const to =
+                                                              side ? all
+                                                                   : other;
+        for (size_t i = 0; i < from->count; ++i) {
+            Relation r = from->parts[i];
+            const Relation *const o = relation_at(to, &r.path);
+            if (o && side)
+                continue;
+            if (!part_absent(to, &r.path))
+                r = relation_meet(r, o);
+            if (relation_told(&r) &&
+                grow(&met.parts, &met.count, sizeof(r), failed))
+                met.parts[met.count - 1] = r;
+        }
+    }
+    free(all->parts);
+    *all = met;
+}
+
+static void summary_begin(const Check *definition, const NLFunctionEntry *f,
+                          const NLValueId *values, size_t places,
+                          SummaryDraft *draft)
+{
+    const NLSemanticContext *const c = definition->context;
+    if (!c->summaries || !c->summaries->collecting)
+        return;
+    draft->lent = lent_places(c, f->parameters, values, f->count);
+    draft->since = c->summaries->log.clock;
+    draft->places = places;
+    draft->function = f;
+    draft->values = values;
+    c->summaries->draft = draft;
+}
+
+static void summary_end(const NLSemanticContext *c, SummaryDraft *draft)
+{
+    if (c && c->summaries)
+        c->summaries->draft = NULL;
+    free(draft->lent.places);
+    free(draft->exits.parts);
+}
+
+/* Whether the first of two unsigned numbers is not above the second. */
+static bool number_at_most(const Check *check, NLCheckedNodeId low,
+                           NLCheckedNodeId high)
+{
+    Check probe = *check;
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticValueView
+        a = c->values[view(&probe, high)->results[0].value - 1],
+        b = c->values[view(&probe, low)->results[0].value - 1];
+    const NLIntegerType *const type =
+        nl_integer_kind(c->types[a.type - 1].view.kind);
+    bool known;
+    size_t bits;
+    if (!type || type->family != NL_INTEGER_UNSIGNED)
+        return false;
+    const NLIntegerEvaluation told =
+        nl_integer_eval(type, NL_INTEGER_SUB, a, b, &known, &bits);
+    return told == NL_INTEGER_PROVEN ||
+           integer_precondition_on_path(&probe, type, NL_INTEGER_SUB, told,
+                                        high, low, a, b);
+}
+
+/* The parameters that a number is not above, and not below. */
+static void number_order(const Check *check, const SummaryDraft *draft,
+                         NLCheckedResult number, Relation *out)
+{
+    const NLFunctionEntry *const f = draft->function;
+    const size_t count = check->artifact->count;
+    /* The question needs an operand that names each number. */
+    NLCheckedNodeView operand = {.kind = NL_CHECKED_IDENTIFIER,
+                                 .type = number.type,
+                                 .result_count = 1,
+                                 .results = {number}};
+    NLCheckedNodeId id, other;
+    if (!nl_integer_kind(check->context->types[number.type - 1].view.kind) ||
+        nl_checked_add(check->artifact, operand, &id) != NL_CHECK_OK)
+        return;
+    for (size_t i = 0; i < f->count && i < 32; ++i) {
+        operand.results[0].value = draft->values[i];
+        if (!draft->values[i] || f->parameters[i] != number.type ||
+            nl_checked_add(check->artifact, operand, &other) != NL_CHECK_OK)
+            continue;
+        const bool same = nl_integer_same_copy(check->artifact, check->context,
+                                               number.value, draft->values[i]);
+        if (same || number_at_most(check, id, other))
+            out->at_most |= UINT32_C(1) << i;
+        if (same || number_at_most(check, other, id))
+            out->at_least |= UINT32_C(1) << i;
+    }
+    nl_checked_drop(check->artifact, count);
+}
+
+/* Every Return and the end of the body tell what they give back. The order of
+ * two numbers can be known at an exit and not at the join behind it. */
+static void summary_exit(Check *check, NLCheckedNodeId expression)
+{
+    const NLSemanticContext *const c = check->context;
+    SummaryDraft *const draft =
+        c->summaries && !check->caller ? c->summaries->draft : NULL;
+    if (!draft || (check->paths && check->paths->impossible))
+        return;
+    const NLCheckedNodeView *const n = view(check, expression);
+    const NLCheckedResult given =
+        n->result_count == 1 ? n->results[0] : (NLCheckedResult){0};
+    if (given.value && nl_integer_unentered(c->values[given.value - 1]))
+        return;
+    bool *const failed = &c->summaries->failed;
+    Relations found = {0};
+    EffectPath path = {0};
+    relations_of(check, given.value, draft->function->parameters, draft->values,
+                 draft->function->count, &path, &found, failed);
+    Relation whole = {0};
+    if (given.value)
+        number_order(check, draft, given, &whole);
+    Relation *known = NULL;
+    for (size_t i = 0; i < found.count && !known; ++i)
+        known = found.parts[i].path.depth ? NULL : &found.parts[i];
+    if (known) {
+        known->at_most = whole.at_most;
+        known->at_least = whole.at_least;
+    } else if (relation_told(&whole) &&
+               grow(&found.parts, &found.count, sizeof(whole), failed)) {
+        found.parts[found.count - 1] = whole;
+    }
+    if (draft->leaves) {
+        relations_meet(&draft->exits, &found, failed);
+        free(found.parts);
+    } else {
+        draft->exits = found;
+    }
+    draft->leaves = true;
+}
+
+/* The one value that a body returns, or zero. */
+static NLValueId body_value(Check *body)
+{
+    if (body->terminated)
+        return body->returned.value;
+    const NLCheckedNodeView *const root = view(body, body->artifact->root);
+    return root->result_count ? root->results[0].value : 0;
+}
+
+static void summary_add(Check *definition, size_t function,
+                        const NLValueId *values, SummaryDraft *draft)
+{
+    const NLSemanticContext *const c = definition->context;
+    NLSummaries *const all = c->summaries;
+    FunctionSummary *const s =
+        all && all->collecting ? summary_of(all, function) : NULL;
+    if (!s)
+        return;
+    const NLFunctionEntry *const f = &c->functions[function - 1];
+    effects_add(&s->effects, &all->log, draft->since, &draft->lent,
+                draft->places);
+    if (definition->terminated &&
+        !nl_control_exits_count(definition->artifact->exits))
+        return;
+    Relations found = {0};
+    EffectPath path = {0};
+    relations_of(definition, body_value(definition), f->parameters, values,
+                 f->count, &path, &found, &all->failed);
+    for (size_t i = 0; draft->leaves && i < draft->exits.count; ++i) {
+        const Relation *const at = &draft->exits.parts[i];
+        Relation *known = (Relation *)relation_at(&found, &at->path);
+        if (!known &&
+            grow(&found.parts, &found.count, sizeof(*known), &all->failed)) {
+            known = &found.parts[found.count - 1];
+            *known = (Relation){.path = at->path};
+        }
+        if (!known)
+            continue;
+        known->same = known->same ? known->same : at->same;
+        known->at_most |= at->at_most;
+        known->at_least |= at->at_least;
+        if (!relation_told(known)) /* it is the last one */
+            --found.count;
+    }
+    if (s->returns) {
+        relations_meet(&s->relations, &found, &all->failed);
+        free(found.parts);
+    } else {
+        s->relations = found;
+    }
+    s->returns = true;
+}
+
+/* The definition took every two arguments for different places, except spans of
+ * one element type, which share one Array there. */
+static bool needs_apart(const NLSemanticContext *c, const NLFunctionEntry *f,
+                        size_t a, size_t b)
+{
+    const NLSemanticTypeView
+        x = c->types[foreign_carrier(c, f->parameters[a]) - 1].view,
+        y = c->types[foreign_carrier(c, f->parameters[b]) - 1].view;
+    const bool spans = x.kind == NL_TYPE_SPAN && y.kind == NL_TYPE_SPAN;
+    return a != b && (x.kind == NL_TYPE_REF || x.kind == NL_TYPE_SPAN) &&
+           (y.kind == NL_TYPE_REF || y.kind == NL_TYPE_SPAN) &&
+           (x.access == NL_ACCESS_WRITE || y.access == NL_ACCESS_WRITE) &&
+           !(spans && x.target == y.target);
+}
+
+/* Writes the way from a value of this type, such as data[] or left.used. What
+ * the present variant holds is a question mark. */
+static void place_write(FILE *out, const NLSemanticContext *c, NLTypeId type,
+                        const EffectPath *path)
+{
+    fputs("\"place\":\"", out);
+    if (!path->depth)
+        fputc('.', out);
+    for (size_t i = 0; i < path->depth; ++i) {
+        const NLTypeEntry *const t = type ? &c->types[type - 1] : NULL;
+        const size_t step = path->steps[i];
+        type = 0;
+        if (step == EFFECT_PAYLOAD) {
+            fputc('?', out);
+            for (size_t v = 0, held = 0; t && v < t->view.variant_count; ++v)
+                if (t->variant_types[v])
+                    type = held++ ? 0 : t->variant_types[v];
+        } else if (step == EFFECT_ELEMENT) {
+            fputs("[]", out);
+            type = t ? t->view.target : 0;
+        } else if (t && t->view.kind == NL_TYPE_ARRAY) {
+            fprintf(out, "[%zu]", step);
+            type = t->view.target;
+        } else if (t && t->view.kind == NL_TYPE_SUM) {
+            fprintf(out, "?%s", t->variant_names[step]);
+            type = t->variant_types[step];
+        } else if (t && step < t->view.field_count) {
+            fprintf(out, "%s%s", i ? "." : "", t->field_names[step]);
+            type = t->field_types[step];
+        } else {
+            fprintf(out, ".%zu", step);
+        }
+    }
+    fputc('"', out);
+}
+
+static void effect_write(FILE *out, const NLSemanticContext *c,
+                         const NLFunctionEntry *f, const SummaryEffect *e)
+{
+    static const char *const kinds[] = {[EFFECT_CHANGE] = "Change",
+                                        [EFFECT_EXCHANGE] = "Exchange",
+                                        [EFFECT_END] = "End"};
+    const NLTypeId lender = foreign_carrier(c, f->parameters[e->parameter]);
+    const NLSemanticTypeView t = c->types[lender - 1].view;
+    fprintf(out, "{\"kind\":\"%s\",\"parameter\":\"%s\",", kinds[e->kind],
+            f->body->parameter_names[e->parameter]);
+    place_write(out, c, t.kind == NL_TYPE_SPAN ? lender : t.target, &e->path);
+    fputc('}', out);
+}
+
+static void reason_write(FILE *out, const char *name, const char *reason)
+{
+    if (reason)
+        fprintf(out, ",\"%s\":\"%s\"", name, reason);
+    else
+        fprintf(out, ",\"%s\":null", name);
+}
+
+/* The parameters that bound a number, except the one that it is. */
+static void order_write(FILE *out, const char *name, char *const *names,
+                        uint32_t parameters, size_t same)
+{
+    if (same)
+        parameters &= ~(UINT32_C(1) << (same - 1));
+    const char *next = "";
+    if (parameters)
+        fprintf(out, ",\"%s\":[", name);
+    for (size_t i = 0; parameters >> i; ++i)
+        if (parameters >> i & 1) {
+            fprintf(out, "%s\"%s\"", next, names[i]);
+            next = ",";
+        }
+    if (parameters)
+        fputc(']', out);
+}
+
+static void summary_write(FILE *out, const NLSemanticContext *c,
+                          const NLFunctionEntry *f, const FunctionSummary *s)
+{
+    char *const *const names = f->body->parameter_names;
+    fprintf(out, "{\"function\":\"%s\",\"collected\":%s", f->name,
+            s->collected ? "true" : "false");
+    reason_write(out, "unused", s->unused);
+    fputs(",\"premises\":[", out);
+    const char *next = "";
+    /* The effects and the relations are those of one case: the arguments share
+     * storage in no way that can matter. Another case is another summary. */
+    bool apart = false;
+    for (size_t i = 0; !s->unused && i < f->count; ++i) {
+        const NLSemanticTypeView t =
+            c->types[foreign_carrier(c, f->parameters[i]) - 1].view;
+        if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
+            continue;
+        fprintf(out, "%s{\"%s\":\"%s\"}", next,
+                t.access == NL_ACCESS_WRITE ? "live to write" : "live to read",
+                names[i]);
+        next = ",";
+        for (size_t j = 0; j < i; ++j)
+            if (needs_apart(c, f, i, j)) {
+                fprintf(out, ",{\"apart\":[\"%s\",\"%s\"]}", names[j],
+                        names[i]);
+                apart = true;
+            }
+    }
+    fprintf(out, "],\"holds\":\"%s\",\"effects_known\":%s,\"effects\":[",
+            apart ? "apart" : "always", s->effects.unknown ? "false" : "true");
+    for (size_t i = 0; i < s->effects.count; ++i) {
+        fputs(i ? "," : "", out);
+        effect_write(out, c, f, &s->effects.effects[i]);
+    }
+    fprintf(out, "],\"returns\":%s,\"relations\":[",
+            s->returns ? "true" : "false");
+    for (size_t i = 0; i < s->relations.count; ++i) {
+        const Relation *const r = &s->relations.parts[i];
+        fputs(i ? ",{" : "{", out);
+        place_write(out, c, f->result, &r->path);
+        if (r->ranged) /* in the order of the type: 0 is its least value */
+            fprintf(out, ",\"from\":%llu,\"to\":%llu",
+                    (unsigned long long)r->range.lower,
+                    (unsigned long long)r->range.upper);
+        if (r->same)
+            fprintf(out, ",\"entry_value_of\":\"%s\"", names[r->same - 1]);
+        if (r->variant)
+            fprintf(out, ",\"variant\":%zu", r->variant);
+        if (r->absent)
+            fprintf(out, ",\"absent_variants\":%" PRIu64, r->absent);
+        order_write(out, "at_most", names, r->at_most, r->same);
+        order_write(out, "at_least", names, r->at_least, r->same);
+        fputc('}', out);
+    }
+    fputs("]}\n", out);
+}
+
+/* The definition is checked in every way. Before this, nothing is known. */
+static void summary_complete(const NLSemanticContext *c, size_t function)
+{
+    FunctionSummary *const s = c->summaries && c->summaries->collecting
+                                   ? summary_of(c->summaries, function)
+                                   : NULL;
+    const NLFunctionEntry *const f = &c->functions[function - 1];
+    if (!s)
+        return;
+    s->unused = summary_unused(c, f);
+    if (!s->unused && s->effects.unknown)
+        s->unused = "an effect has no name";
+    s->collected = true;
+    summary_write(c->summaries->lines, c, f, s);
+}
+
+/* ---- A call, by its summary and by its body ---- */
+
+typedef struct {
+    size_t function;     /* whose summary is compared, or zero */
+    const char *skipped; /* why it is not */
+    const char *denied;  /* how the check of the body refuses the call */
+    Lent lent;
+    NLValueId values[NL_SEMANTIC_MAX_PARAMETERS];
+    NLValueId *before; /* what each place held */
+    size_t places, since;
+    size_t confirmed;
+    SummaryReasons wrong; /* the check of the body says something else */
+    SummaryReasons open;  /* the check of the body does not know */
+} SummaryCall;
+
+/* Whether two arguments can name the same storage. */
+static bool lent_meet(const NLSemanticContext *c, const LentPlace *a,
+                      const LentPlace *b)
+{
+    const NLSemanticPlaceView p = c->places[a->place - 1],
+                              q = c->places[b->place - 1];
+    const bool parts = a->span && a->end <= p.fixed_field_count,
+               others = b->span && b->end <= q.fixed_field_count;
+    for (size_t i = parts ? a->start : 0; i < (parts ? a->end : 1); ++i)
+        for (size_t j = others ? b->start : 0; j < (others ? b->end : 1); ++j)
+            if (nl_fixed_overlap(c, parts ? p.fixed_fields[i] : a->place,
+                                 others ? q.fixed_fields[j] : b->place))
+                return true;
+    return false;
+}
+
+static bool arguments_apart(const NLSemanticContext *c,
+                            const NLFunctionEntry *f, const Lent *lent)
+{
+    for (size_t i = 0; i < lent->count; ++i)
+        for (size_t j = 0; j < i; ++j)
+            if (needs_apart(c, f, lent->places[i].parameter,
+                            lent->places[j].parameter) &&
+                lent_meet(c, &lent->places[i], &lent->places[j]))
+                return false;
+    return true;
+}
+
+/* Whether the caller, and every body that is open around it, can take this
+ * effect on a place. */
+static bool effect_allowed(Check *probe, NLPlaceId place, const LentPlace *lent,
+                           const EffectPath *path, size_t depth,
+                           NLSourceSpan span)
+{
+    const NLSemanticContext *const c = probe->context;
+    const NLSemanticPlaceView p = c->places[place - 1];
+    if (depth == path->depth ||
+        (path->steps[depth] == EFFECT_PAYLOAD && !p.payload_occurrence) ||
+        (path->steps[depth] != EFFECT_PAYLOAD && !p.fixed_field_count)) {
+        /* Elements that the Array does not have are no place at all. */
+        if (depth < path->depth && path->steps[depth] == EFFECT_ELEMENT)
+            return true;
+        return element_change_allowed(probe, place, lent->value, span) &&
+               (!nl_heap_array_type(c, p.type) || !heap_array_user(c, place));
+    }
+    const size_t step = path->steps[depth];
+    if (step == EFFECT_PAYLOAD)
+        return effect_allowed(
+            probe, c->occurrences[p.payload_occurrence - 1].payload_place, lent,
+            path, depth + 1, span);
+    for (size_t i = 0; i < p.fixed_field_count; ++i) {
+        if (step != EFFECT_ELEMENT
+                ? i != step
+                : !depth && lent->span && (i < lent->start || i >= lent->end))
+            continue;
+        if (!effect_allowed(probe, p.fixed_fields[i], lent, path, depth + 1,
+                            span))
+            return false;
+    }
+    return true;
+}
+
+/* Why the summary alone refuses the call, or NULL. */
+static const char *summary_refuses(const Check *check, const NLFunctionEntry *f,
+                                   const FunctionSummary *s, const Lent *lent,
+                                   NLSourceSpan span)
+{
+    if (lent->failed)
+        return "an argument names no single place";
+    if (!arguments_apart(check->context, f, lent))
+        return "two arguments can name the same storage";
+    /* The questions below tell their answer as a diagnostic. */
+    Check probe = *check;
+    for (size_t i = 0; i < lent->count; ++i)
+        if (!reference_live(&probe, lent->places[i].value, span) ||
+            conflicts(&probe, lent->places[i].place, PLACE_ACCESS,
+                      lent->places[i].value, span))
+            return "an argument is not live";
+    for (size_t i = 0; i < s->effects.count; ++i)
+        for (size_t j = 0; j < lent->count; ++j)
+            if (lent->places[j].parameter == s->effects.effects[i].parameter &&
+                !effect_allowed(&probe, lent->places[j].place, &lent->places[j],
+                                &s->effects.effects[i].path, 0, span))
+                return "an effect meets what the caller still uses";
+    return NULL;
+}
+
+static void summary_call_begin(Check *check, NLCheckedNodeId id,
+                               const NLFunctionEntry *f,
+                               const NLCheckedNodeId *arguments,
+                               SummaryCall *call)
+{
+    const size_t function = view(check, id)->function;
+    const NLSourceSpan span = view(check, id)->span;
+    const NLSemanticContext *const c = check->context;
+    NLSummaries *const all = c->summaries;
+    ++all->calls;
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLCheckedNodeView *const a = view(check, arguments[i]);
+        call->values[i] = a->result_count == 1 ? a->results[0].value : 0;
+    }
+    call->lent = lent_places(c, f->parameters, call->values, f->count);
+    call->places = c->place_count;
+    call->since = all->log.clock;
+    call->before = malloc((c->place_count + 1) * sizeof(*call->before));
+    if (!call->before) {
+        all->failed = true;
+        return;
+    }
+    for (size_t i = 0; i < c->place_count; ++i)
+        call->before[i] = c->places[i].current_value;
+    FunctionSummary *const s = summary_of(all, function);
+    if (!s)
+        return;
+    const char *const unused = s->unused      ? s->unused
+                               : s->collected ? NULL
+                                              : summary_unused(c, f);
+    if (unused || !s->collected) {
+        call->skipped = unused ? unused : "its own check is refused";
+        summary_count(&all->unused, call->skipped);
+        return;
+    }
+    call->skipped = summary_refuses(check, f, s, &call->lent, span);
+    if (call->skipped)
+        summary_count(&all->refused, call->skipped);
+    else
+        call->function = function;
+}
+
+/* One thing that the summary says and the check of the body does not. */
+static void summary_wrong(const NLSemanticContext *c, SummaryCall *call,
+                          const NLFunctionEntry *f, const char *what,
+                          NLTypeId type, const EffectPath *path)
+{
+    FILE *const out = c->summaries->lines;
+    summary_count(&call->wrong, what);
+    fprintf(out, "{\"SUMMARY-WRONG\":\"%s\",\"function\":\"%s\",", what,
+            f->name);
+    place_write(out, c, type, path);
+    fputs("}\n", out);
+}
+
+/* Whether an effect here explains that a place holds something else. A world
+ * also gives a new package to a sum of which only the payload changed. */
+static bool explains(const EffectPath *effect, const EffectPath *changed)
+{
+    return path_begins(changed, effect) ||
+           (path_begins(effect, changed) &&
+            effect->steps[changed->depth] == EFFECT_PAYLOAD);
+}
+
+/* Whether the place is one of the elements that the span can have, or a part
+ * of one. Every other lent place has all of its parts. */
+static bool lent_part(const NLSemanticContext *c, const LentPlace *lent,
+                      NLPlaceId place)
+{
+    if (!lent->span || lent->end == SIZE_MAX)
+        return true;
+    for (NLPlaceId p = place; p;) {
+        const NLSemanticPlaceView *const at = &c->places[p - 1];
+        if (at->parent_aggregate == lent->place)
+            return at->parent_field_index >= lent->start &&
+                   at->parent_field_index < lent->end;
+        p = at->parent_aggregate ? at->parent_aggregate : at->parent_sum;
+    }
+    return true;
+}
+
+/* The values that one number can have, in the order of its type. */
+static NLIntegerRange known_range(const NLSemanticContext *c, NLValueId id)
+{
+    const NLSemanticValueView v = c->values[id - 1];
+    const NLIntegerType *const type =
+        nl_integer_kind(c->types[v.type - 1].view.kind);
+    if (!type)
+        return v.scalar_known ? (NLIntegerRange){v.scalar_value, v.scalar_value}
+                              : (NLIntegerRange){0, 1};
+    return nl_integer_value_range(
+        type, v, nl_integer_carried_range(v, nl_integer_type_range(type)));
+}
+
+/* Whether no value of the first package is one of the second. */
+static bool differs(const NLSemanticContext *c, NLValueId a, NLValueId b)
+{
+    if (!a || !b || nl_integer_unentered(c->values[a - 1]) ||
+        nl_integer_unentered(c->values[b - 1]))
+        return false;
+    const NLSemanticValueView v = c->values[a - 1], w = c->values[b - 1];
+    const NLSemanticTypeKind kind = c->types[v.type - 1].view.kind;
+    if (kind == NL_TYPE_BOOL || nl_integer_kind(kind))
+        return nl_integer_range_empty(
+            nl_integer_range_intersect(known_range(c, a), known_range(c, b)));
+    if (v.variant && w.variant)
+        return v.variant != w.variant ||
+               differs(c, v.sum_payload, w.sum_payload);
+    for (size_t i = 0; i < v.field_count && i < w.field_count; ++i)
+        if (differs(c, v.fields[i], w.fields[i]))
+            return true;
+    return false;
+}
+
+/* The places that hold something else now. A package around them is new as
+ * well, and tells nothing. */
+static void compare_storage(const Check *check, const NLFunctionEntry *f,
+                            SummaryCall *call, const EffectSet *effects)
+{
+    const NLSemanticContext *const c = check->context;
+    NLSummaries *const all = c->summaries;
+    for (size_t i = 0; i < call->places; ++i) {
+        const NLSemanticPlaceView *const p = &c->places[i];
+        NLPlaceId root;
+        EffectPath path, from;
+        if (p->current_value == call->before[i] ||
+            (p->fixed_field_count && p->current_value) ||
+            !effect_locate(c, i + 1, &root, &path))
+            continue;
+        bool noted = all->log.unknown > call->since;
+        for (const Effect *e = all->log.newest;
+             !noted && e && e->last > call->since; e = e->older)
+            noted = e->root == root && explains(&e->path, &path);
+        if (!noted)
+            summary_wrong(c, call, f, "a place changed and no effect was noted",
+                          c->places[root - 1].type, &path);
+        bool told = !effects, beside = false;
+        for (size_t k = 0; !told && k < call->lent.count; ++k) {
+            const LentPlace *const lent = &call->lent.places[k];
+            if (!path_from(lent, root, &path, &from))
+                continue;
+            bool changes = false;
+            for (size_t j = 0; !changes && j < effects->count; ++j)
+                changes = effects->effects[j].parameter == lent->parameter &&
+                          explains(&effects->effects[j].path, &from);
+            told = changes && lent_part(c, lent, i + 1);
+            beside |= changes && !told;
+        }
+        /* The body does not know which elements its span has. */
+        if (!told && beside && !differs(c, call->before[i], p->current_value))
+            summary_count(&call->open, "an element beside a lent span");
+        else if (!told)
+            summary_wrong(c, call, f, "a place changed that the summary keeps",
+                          c->places[root - 1].type, &path);
+    }
+}
+
+/* The effects of this call, noted on the way. */
+static void compare_effects(const Check *check, const NLFunctionEntry *f,
+                            SummaryCall *call, const EffectSet *effects)
+{
+    const NLSemanticContext *const c = check->context;
+    const EffectLog *const log = &c->summaries->log;
+    if (log->unknown > call->since)
+        summary_count(&call->open, "an effect of the body has no name");
+    for (const Effect *e = log->newest; e && e->last > call->since;
+         e = e->older) {
+        bool told = e->root > call->places;
+        for (size_t k = 0; !told && k < call->lent.count; ++k) {
+            const LentPlace *const lent = &call->lent.places[k];
+            EffectPath from;
+            if (!path_from(lent, e->root, &e->path, &from))
+                continue;
+            for (size_t j = 0; !told && j < effects->count; ++j)
+                told = effects->effects[j].parameter == lent->parameter &&
+                       effects->effects[j].kind == e->kind &&
+                       path_begins(&from, &effects->effects[j].path);
+        }
+        if (!told)
+            summary_wrong(c, call, f,
+                          "an effect that the summary does not have",
+                          c->places[e->root - 1].type, &e->path);
+    }
+}
+
+/* Whether facts of the caller, or of one around it, contradict each other. No
+ * execution gets to the call then, and it tells nothing. */
+static bool never_reached(const Check *check, const SummaryCall *call,
+                          size_t count)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (call->values[i] &&
+            nl_integer_unentered(check->context->values[call->values[i] - 1]))
+            return true;
+    for (const Check *open = check; open; open = open->caller) {
+        Check probe = *open;
+        NLIntegerPath path = checked_path(&probe);
+        path.finds = false;
+        path.unentered = NULL;
+        bool unentered = false;
+        if (!nl_integer_linear_unentered(open->artifact, open->context, path,
+                                         &unentered))
+            check->context->summaries->failed = true;
+        if (unentered)
+            return true;
+    }
+    return false;
+}
+
+/* One relation is denied, held or left open by the check of the body. */
+static void relation_count(const Check *check, SummaryCall *call,
+                           const NLFunctionEntry *f, const Relation *r,
+                           bool denied, bool held, const char *what)
+{
+    if (denied && never_reached(check, call, f->count))
+        summary_count(&call->open, "a call that nothing gets to");
+    else if (denied)
+        summary_wrong(check->context, call, f, what, f->result, &r->path);
+    else if (held)
+        ++call->confirmed;
+    else
+        summary_count(&call->open, what);
+}
+
+static void compare_relations(const Check *check, const NLFunctionEntry *f,
+                              SummaryCall *call, const Relations *known,
+                              NLValueId result)
+{
+    const NLSemanticContext *const c = check->context;
+    for (size_t i = 0; i < known->count; ++i) {
+        const Relation *const r = &known->parts[i];
+        NLValueId id = result;
+        for (size_t k = 0; id && k < r->path.depth; ++k) {
+            const NLSemanticValueView *const v = &c->values[id - 1];
+            const size_t step = r->path.steps[k];
+            id = c->types[v->type - 1].view.kind != NL_TYPE_SUM
+                     ? (step < v->field_count ? v->fields[step] : 0)
+                 : v->variant ? (v->variant == step + 1 ? v->sum_payload : 0)
+                              : nl_sem_payload_bounds(v, step + 1);
+        }
+        /* The part belongs to a variant that this call does not return. */
+        if (!id || nl_integer_unentered(c->values[id - 1]))
+            continue;
+        if (r->ranged) {
+            const NLIntegerRange now = known_range(c, id);
+            relation_count(check, call, f, r,
+                           nl_integer_range_empty(
+                               nl_integer_range_intersect(now, r->range)),
+                           now.lower >= r->range.lower &&
+                               now.upper <= r->range.upper,
+                           "the range of a result");
+        }
+        const NLValueId given = r->same ? call->values[r->same - 1] : 0;
+        if (given) {
+            const NLIntegerRange now = known_range(c, id),
+                                 entry = known_range(c, given);
+            relation_count(
+                check, call, f, r,
+                nl_integer_range_empty(nl_integer_range_intersect(now, entry)),
+                (now.lower == now.upper && now.lower == entry.lower &&
+                 now.upper == entry.upper) ||
+                    nl_integer_same_copy(check->artifact, c, id, given),
+                "a result that is an argument");
+        }
+        for (size_t k = 0; k < f->count && k < 32; ++k) {
+            const NLValueId bound = call->values[k];
+            const bool most = r->at_most >> k & 1, least = r->at_least >> k & 1;
+            if (!bound || r->same == k + 1 || !(most || least))
+                continue;
+            const NLIntegerRange now = known_range(c, id),
+                                 entry = known_range(c, bound);
+            const bool copy =
+                nl_integer_same_copy(check->artifact, c, id, bound);
+            if (most)
+                relation_count(check, call, f, r, now.lower > entry.upper,
+                               copy || now.upper <= entry.lower,
+                               "the order of a result and an argument");
+            if (least)
+                relation_count(check, call, f, r, now.upper < entry.lower,
+                               copy || now.lower >= entry.upper,
+                               "the order of a result and an argument");
+        }
+        if (r->variant || r->absent) {
+            const NLSemanticValueView v = c->values[id - 1];
+            const size_t count = c->types[v.type - 1].view.variant_count;
+            /* Bits past the last variant say nothing. */
+            const uint64_t all_variants = UINT64_MAX >> (64 - count);
+            const uint64_t can = all_variants &
+                                 ~variants_absent(r->variant, r->absent),
+                           now = all_variants &
+                                 ~variants_absent(v.variant, v.absent_variants);
+            relation_count(check, call, f, r, !(can & now), !(now & ~can),
+                           "the variant of a result");
+        }
+    }
+}
+
+static void reasons_write(FILE *out, const char *name,
+                          const SummaryReasons *reasons)
+{
+    fprintf(out, ",\"%s\":{", name);
+    for (size_t i = 0; i < reasons->count; ++i)
+        fprintf(out, "%s\"%s\":%zu", i ? "," : "", reasons->of[i].reason,
+                reasons->of[i].count);
+    fputc('}', out);
+}
+
+static void reasons_add(SummaryReasons *to, const SummaryReasons *from)
+{
+    for (size_t i = 0; i < from->count; ++i)
+        for (size_t n = 0; n < from->of[i].count; ++n)
+            summary_count(to, from->of[i].reason);
+}
+
+/* What the summary says of a call that the check of the body has decided. */
+static void compare_call(Check *check, const NLCheckedNodeView *n,
+                         const NLFunctionEntry *f, const FunctionSummary *s,
+                         SummaryCall *call)
+{
+    const NLSemanticContext *const c = check->context;
+    compare_effects(check, f, call, &s->effects);
+    if (n->result_count == 1)
+        compare_relations(check, f, call, &s->relations, n->results[0].value);
+    if (!n->terminates && !s->returns)
+        summary_wrong(c, call, f, "a call that returns", 0, &(EffectPath){0});
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLSemanticTypeView t =
+            c->types[foreign_carrier(c, f->parameters[i]) - 1].view;
+        bool changed = t.kind != NL_TYPE_SPAN || t.access != NL_ACCESS_WRITE;
+        for (size_t j = 0; j < s->effects.count; ++j)
+            changed |= s->effects.effects[j].parameter == i;
+        c->summaries->spans_untouched += !changed;
+    }
+}
+
+static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
+                             SummaryCall *call)
+{
+    /* The walk can have replaced the world, and the signature with it. */
+    const NLSemanticContext *const c = check->context;
+    NLSummaries *const all = c->summaries;
+    if (!call->before)
+        goto done;
+    const NLCheckedNodeView n = *view(check, id);
+    const NLFunctionEntry *const f = &c->functions[n.function - 1];
+    const FunctionSummary *const s =
+        call->function ? summary_of(all, call->function) : NULL;
+    const char *const code = check->diagnostic.diagnostic.code;
+    if (passed)
+        compare_storage(check, f, call, s ? &s->effects : NULL);
+    if (s && passed) {
+        compare_call(check, &n, f, s, call);
+    } else if (s && (check->status == NL_CHECK_RESOURCE_LIMIT ||
+                     check->status == NL_CHECK_OUT_OF_MEMORY ||
+                     check->status == NL_CHECK_INTERNAL_ERROR)) {
+        call->skipped = code;
+        summary_count(&all->stopped, code);
+    } else if (s) {
+        /* The summary accepts what the check of the body refuses. */
+        if (paths_may_differ(check->status, &check->diagnostic))
+            summary_count(&call->open, code);
+        else
+            summary_count(&all->denied, call->denied = code);
+    }
+    all->compared += !call->skipped;
+    all->answered += passed && n.answered;
+    all->confirmed += call->confirmed;
+    reasons_add(&all->wrong, &call->wrong);
+    reasons_add(&all->open, &call->open);
+    fprintf(all->lines, "{\"call\":\"%s\",\"from\":\"%s\",\"at\":%zu,", f->name,
+            check->body_function ? c->functions[check->body_function - 1].name
+                                 : "",
+            n.span.start_byte);
+    fprintf(all->lines, "\"passed\":%s,\"answered\":%s",
+            passed ? "true" : "false", n.answered ? "true" : "false");
+    reason_write(all->lines, "skipped", call->skipped);
+    fprintf(all->lines, ",\"confirmed\":%zu", call->confirmed);
+    if (call->denied)
+        reason_write(all->lines, "denied", call->denied);
+    if (call->wrong.count)
+        reasons_write(all->lines, "SUMMARY-WRONG", &call->wrong);
+    if (call->open.count)
+        reasons_write(all->lines, "open", &call->open);
+    fputs("}\n", all->lines);
+done:
+    free(call->lent.places);
+    free(call->before);
+}
+
+/* ---- What the audit found ---- */
+
+bool nl_summaries_render(NLSummaries *all, bool accepted, FILE *out,
+                         size_t *wrong)
+{
+    FILE *const lines = all->lines;
+    fprintf(lines, "{\"calls\":%zu,\"compared\":%zu,\"answered\":%zu",
+            all->calls, all->compared, all->answered);
+    reasons_write(lines, "unused", &all->unused);
+    reasons_write(lines, "refused", &all->refused);
+    reasons_write(lines, "stopped", &all->stopped);
+    fprintf(lines, ",\"confirmed\":%zu", all->confirmed);
+    reasons_write(lines, "denied", &all->denied);
+    reasons_write(lines, "wrong", &all->wrong);
+    reasons_write(lines, "open", &all->open);
+    fprintf(lines, ",\"untouched_spans\":%zu}\n", all->spans_untouched);
+    *wrong = summary_total(&all->wrong) +
+             (accepted ? 0 : summary_total(&all->denied));
+    if (all->failed || fseek(lines, 0, SEEK_SET))
+        return false;
+    char buffer[4096];
+    size_t count;
+    while ((count = fread(buffer, 1, sizeof(buffer), lines)))
+        if (fwrite(buffer, 1, count, out) != count)
+            return false;
+    return !ferror(lines);
+}
+
+#endif

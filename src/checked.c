@@ -46,6 +46,13 @@ NLCheckStatus nl_checked_add(NLCheckedFragment *fragment,
     return NL_CHECK_OK;
 }
 
+void nl_checked_drop(NLCheckedFragment *fragment, size_t count)
+{
+    fragment->count = count;
+    if (fragment->issued != NULL && fragment->issued->count > count)
+        fragment->issued->count = 0;
+}
+
 void nl_checked_reissue(NLCheckedFragment *fragment)
 {
     fragment->issued->count = 0;
@@ -90,6 +97,8 @@ static void enter_issued(struct NLIssuedIndex *index,
 
 static struct NLIssuedIndex *issued_index(const NLCheckedFragment *f)
 {
+    /* Nodes went away without nl_checked_drop. */
+    assert(!f->issued || f->issued->count <= f->count);
     if (f->count && f->issued->count < f->count)
         enter_issued(f->issued, f);
     return f->issued;
