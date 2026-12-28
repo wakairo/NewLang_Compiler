@@ -655,6 +655,7 @@ static void number_order(const Check *check, SummaryDraft *draft,
      * began with counts it, also where this exit is in an arm or a loop. */
     NLCheckedFragment *const first = nl_checked_first_fragment(check->artifact);
     const size_t work = first->proof_work, limit = first->proof_limit;
+    size_t *const room = first->proof_room;
     NLCheckStatus status = nl_checked_add(check->artifact, operand, &id);
     *failed |= status == NL_CHECK_OUT_OF_MEMORY;
     if (status != NL_CHECK_OK)
@@ -678,7 +679,7 @@ static void number_order(const Check *check, SummaryDraft *draft,
     }
     first->proof_work = work;
     first->proof_limit = limit;
-    first->proof_room = NULL;
+    first->proof_room = room;
     nl_checked_drop(check->artifact, count);
 }
 
