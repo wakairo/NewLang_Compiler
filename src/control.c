@@ -54,6 +54,7 @@ typedef struct {
 struct NLControlExits {
     size_t count;
     Exit *edges;
+    size_t room; /* of edges, never fewer than count */
 };
 struct NLQuantityReturnReceipt {
     const NLCheckedFragment *owner, *caller, *arm;
@@ -307,14 +308,20 @@ const NLControlExitView *nl_control_exit_view(const NLControlExits *s, size_t i)
 {
     return s == NULL || i >= s->count ? NULL : &s->edges[i].view;
 }
+/* Drops the edges after the first `count`. */
+static void keep_edges(NLControlExits *s, size_t count)
+{
+    while (s->count > count) {
+        const Exit *edge = &s->edges[--s->count];
+        nl_control_state_destroy(edge->state);
+        nl_control_target_destroy(edge->target);
+        free(edge->source.remaining);
+    }
+}
 void nl_control_exits_destroy(NLControlExits *s)
 {
     if (s != NULL) {
-        for (size_t i = 0; i < s->count; ++i) {
-            nl_control_state_destroy(s->edges[i].state);
-            nl_control_target_destroy(s->edges[i].target);
-            free(s->edges[i].source.remaining);
-        }
+        keep_edges(s, 0);
         free(s->edges);
         free(s);
     }
@@ -377,25 +384,6 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         }
         memcpy(issued.remaining, source->remaining, bytes);
     }
-    NLControlExits *set = *out;
-    bool fresh = set == NULL;
-    if (fresh) {
-        set = malloc(sizeof(*set));
-        if (set != NULL)
-            *set = (NLControlExits){0};
-    }
-    Exit *edges = set == NULL
-                      ? NULL
-                      : realloc(set->edges, (set->count + 1) * sizeof(*edges));
-    if (edges == NULL) {
-        if (fresh)
-            free(set);
-        free(issued.remaining);
-        nl_control_state_destroy(state);
-        nl_control_target_destroy(target);
-        return NL_CHECK_OUT_OF_MEMORY;
-    }
-    set->edges = edges;
     NLControlExitView edge = {
         .kind = kind, .target = target, .state = state, .count = count};
     if (count != 0)
@@ -405,42 +393,67 @@ static NLCheckStatus append(NLControlExits **out, NLControlExitKind kind,
         edge.source_node = source->node;
         edge.source_target = target;
     }
+    /* The values and the source can lie in this set, which moves here. */
+    NLControlExits *set = *out;
+    const bool fresh = set == NULL;
+    if (fresh) {
+        set = malloc(sizeof(*set));
+        if (set != NULL)
+            *set = (NLControlExits){0};
+    }
+    if (set != NULL && set->count == set->room) {
+        const size_t room = set->room ? 2 * set->room : 1;
+        Exit *const edges = realloc(set->edges, room * sizeof(*edges));
+        if (edges != NULL) {
+            set->edges = edges;
+            set->room = room;
+        }
+    }
+    if (set == NULL || set->count == set->room) {
+        if (fresh)
+            free(set);
+        free(issued.remaining);
+        nl_control_state_destroy(state);
+        nl_control_target_destroy(target);
+        return NL_CHECK_OUT_OF_MEMORY;
+    }
     set->edges[set->count++] = (Exit){
         .view = edge, .target = target, .state = state, .source = issued};
     *out = set;
     return NL_CHECK_OK;
 }
-/* Union uses a fresh candidate so OOM cannot publish even an earlier edge. */
+/* A failure leaves the set as it was, so that not even an earlier edge is
+ * published. */
 NLCheckStatus nl_control_exits_union(NLControlExits **out,
                                      const NLControlExits *src)
 {
     if (out == NULL)
         return NL_CHECK_INTERNAL_ERROR;
-    if (nl_control_exits_count(*out) + nl_control_exits_count(src) >
-        NL_CONTROL_MAX_EXITS)
+    const size_t before = nl_control_exits_count(*out);
+    const size_t added = nl_control_exits_count(src);
+    if (before + added > NL_CONTROL_MAX_EXITS)
         return NL_CHECK_RESOURCE_LIMIT;
-    NLControlExits *candidate = NULL;
-    const NLControlExits *sets[] = {*out, src};
-    for (size_t s = 0; s < 2; ++s)
-        for (size_t i = 0; i < nl_control_exits_count(sets[s]); ++i) {
-            const Exit *record = &sets[s]->edges[i];
-            const NLControlExitView *e = &record->view;
-            if (!exit_binding_valid(record)) {
-                nl_control_exits_destroy(candidate);
-                return NL_CHECK_INTERNAL_ERROR;
-            }
-            NLCheckStatus status =
-                append(&candidate, e->kind, (NLControlTarget *)e->target,
-                       record->state, e->values, e->count,
-                       record->source.owner ? &record->source : NULL);
-            if (status != NL_CHECK_OK) {
-                nl_control_exits_destroy(candidate);
-                return status;
-            }
+    for (size_t i = 0; i < before; ++i)
+        if (!exit_binding_valid(&(*out)->edges[i]))
+            return NL_CHECK_INTERNAL_ERROR;
+    NLCheckStatus status = NL_CHECK_OK;
+    for (size_t i = 0; status == NL_CHECK_OK && i < added; ++i) {
+        const Exit *record = &src->edges[i];
+        const NLControlExitView *e = &record->view;
+        status = !exit_binding_valid(record)
+                     ? NL_CHECK_INTERNAL_ERROR
+                     : append(out, e->kind, (NLControlTarget *)e->target,
+                              record->state, e->values, e->count,
+                              record->source.owner ? &record->source : NULL);
+    }
+    if (status != NL_CHECK_OK && nl_control_exits_count(*out) > before) {
+        keep_edges(*out, before);
+        if (!before) {
+            nl_control_exits_destroy(*out);
+            *out = NULL;
         }
-    nl_control_exits_destroy(*out);
-    *out = candidate;
-    return NL_CHECK_OK;
+    }
+    return status;
 }
 NLCheckStatus
 nl_control_exit_append(NLControlExits **out, NLControlExitKind kind,

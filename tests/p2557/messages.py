@@ -65,9 +65,7 @@ LIMITS = {
              "fn f() -> u32 { loop (" + names(16, "v{0} = u32(0)") + ") { break v0; } }\n" + MAIN,
              PAIR + "fn f() -> u32 { loop (p = P { a: u32(0), b: u32(0) }, " + names(15, "v{0} = u32(0)")
              + ") { break v0; } }\n" + MAIN),
-    "arms": ("one body has more than 64 arms of if and match; move some of them to another function",
-             arms(33), 1, arms(32),
-             arms(32) + "fn g(a: u32) -> u32 { if (a < u32(40)) { f(a) } else { a } }\n"),
+    "arms": (None, None, 0, arms(100), None),
     "calls in a loop": (None, None, 0, "fn f(a: u32) -> u32 { a }\nfn main() -> unit { loop (i = u32(0)) { "
                         "if (i < u32(200)) { let r = f(i); continue(i + u32(1)); } else { break unit; } } }\n", None),
     "values": ("one entry and all of its calls have more than 4096 values; make the calls in a loop, or move some of "

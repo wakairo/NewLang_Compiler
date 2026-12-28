@@ -7,7 +7,8 @@
  * All out owner slots must initially be NULL. No API commits a public context.
  * Targets are live nominal handles, retained by evidence, never semantic IDs.
  */
-#define NL_CONTROL_MAX_EXITS 64
+/* Every exit is a node of its body, so the nodes run out first. */
+#define NL_CONTROL_MAX_EXITS NL_SEMANTIC_MAX_ENTRIES
 #define NL_CONTROL_MAX_SLOTS 16
 
 typedef enum {
