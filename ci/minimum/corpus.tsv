@@ -2436,6 +2436,7 @@ tests/p2590/safe/lower_bound.nl	0	-
 tests/p2590/safe/lower_bound_prefix.nl	0	-
 tests/p2590/safe/many_calls.nl	0	-
 tests/p2590/safe/many_results.nl	0	-
+tests/p2590/safe/many_small.nl	0	-
 tests/p2590/safe/merge_count.nl	0	-
 tests/p2590/safe/merge_write.nl	0	-
 tests/p2590/safe/not_both.nl	0	-

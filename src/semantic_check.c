@@ -10236,8 +10236,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     while (found && !answer_covers(found, key))
         found = found->next;
     /* The wide search also reads how the body came to its result. What costs
-     * little is walked again for that. */
-    const bool again = found && caller->wide && found->work <= WALKED_AGAIN;
+     * little is walked again for that, while there is room for its values. */
+    const bool again = found && caller->wide && found->work <= WALKED_AGAIN &&
+                       c->value_count < NL_SEMANTIC_MAX_ENTRIES / 2;
     if (found && !again) {
         answer_free(key);
         ++answers->used;
@@ -10250,9 +10251,9 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
     if (!caller->body_budget)
         caller->body_budget = &caller->body_steps;
     const size_t places = c->place_count, domains = c->domain_count,
-                 regions = c->region_count,
-                 work = *caller->body_budget + *caller->branch_budget +
-                        answers->spared;
+                 regions = c->region_count, bodies = *caller->body_budget,
+                 branches = *caller->branch_budget,
+                 work = bodies + branches + answers->spared;
     PlaceBefore *const before = malloc((places + 1) * sizeof(*before));
     if (!before) {
         answer_free(key);
@@ -10265,6 +10266,12 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
                         expected_parameter, answers->without_numbers);
     key->work =
         *caller->body_budget + *caller->branch_budget + answers->spared - work;
+    /* An answer would have cost nothing of what a body may walk. */
+    if (again) {
+        *caller->body_budget = bodies;
+        *caller->branch_budget = branches;
+        answers->spared = work + key->work - bodies - branches;
+    }
     const NLCheckedFragment *const artifact = caller->artifact;
     const bool noted =
         ok && !again && artifact->body_count &&
@@ -21178,6 +21185,8 @@ static NLCheckStatus check_fragment_searching(bool wide, ProofWork *proofs,
         answers_free(&answers);
         return status;
     }
+    if (wide)
+        return status;
     routes.answers = NULL;
     /* An answer can say less than the body does, so only a check without them
      * refuses. */
@@ -22149,7 +22158,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
             registration->answers = answers;
             return ok;
         }
-        if (answers->used != used &&
+        if (answers->used != used && !registration->wide &&
             registration->status != NL_CHECK_OUT_OF_MEMORY) {
             const Check refused = *registration;
             *registration = before;
@@ -22165,7 +22174,10 @@ static bool check_definition_paths(Check *registration, size_t function_id,
                                      arm, parts)) {
         return true;
     }
-    if (!paths_may_differ(registration->status, &registration->diagnostic))
+    /* The wide search looks at a definition once, with the answers of its
+     * calls and with joined worlds. What it adds are relations. */
+    if (registration->wide ||
+        !paths_may_differ(registration->status, &registration->diagnostic))
         return false;
     const Check joined = *registration;
     PathSites sites = {0};
@@ -22290,6 +22302,10 @@ typedef struct {
     size_t total;
     bool *visited; /* it was looked at for a function that calls it */
     bool *checked; /* and accepted then */
+    /* One that neither search accepts, found before its turn. The unit is
+     * refused then, so nothing else is looked at. */
+    const FunctionDeclaration *refused;
+    Check failure; /* what is said of it */
 } DefinitionUnit;
 
 static bool search_callees(Check *registration, DefinitionUnit *unit,
@@ -22315,7 +22331,8 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
     if (known)
         known->count = told;
     *registration = before;
-    if (unit && search_callees(registration, unit, function_id)) {
+    if (unit && search_callees(registration, unit, function_id) &&
+        !unit->refused) {
         told = known ? known->count : 0;
         if (check_definition_searching(registration, function_id))
             return true;
@@ -22331,6 +22348,12 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
     }
     if (registration->status == NL_CHECK_OUT_OF_MEMORY)
         return false;
+    if (unit && unit->refused) {
+        *registration = refused;
+        if (known)
+            *known = arms;
+        return false;
+    }
     registration->wide = true;
     registration->proofs = wide_proofs(asked);
     const bool passed = check_definition_searching(registration, function_id);
@@ -22437,20 +22460,38 @@ declaration_of(const Check *check, const FunctionDeclaration *declarations,
 /* A definition that calls a faulty one is refused as well. Name the faulty
  * one, so that the names do not decide which line is reported. */
 static const FunctionDeclaration *
-faulty_definition(Check *check, const FunctionDeclaration *declarations,
-                  size_t total, const FunctionDeclaration *refused)
+faulty_definition(Check *check, const DefinitionUnit *unit,
+                  const FunctionDeclaration *refused)
 {
+    const FunctionDeclaration *const declarations = unit->declarations;
+    const size_t total = unit->total;
     for (size_t i = 0; i < total; ++i) {
         const Check failure = *check;
         const FunctionDeclaration *inner = NULL;
+        bool sound = false;
         for (size_t step = 0; step < failure.diagnostic_path.count && !inner;
              ++step) {
             const FunctionDeclaration *const d =
                 declaration_of(check, declarations, total,
                                failure.diagnostic_path.steps[step].body);
-            if (d && d != refused && d->input == refused->input &&
-                !check_definition(check, NULL, d->function))
+            if (!d || d == refused || d->input != refused->input)
+                continue;
+            if (d == unit->refused) {
                 inner = d;
+                inherit_check_diagnostic(check, &unit->failure);
+            } else if (!unit->checked[d - declarations] &&
+                       !check_definition(check, NULL, d->function)) {
+                inner = d;
+            } else if (check->context->functions[d->function - 1].wide) {
+                sound = true;
+            }
+        }
+        /* The line is in a function that the wide search accepts, so it is not
+         * what is wrong. */
+        if (!inner && sound && unit->refused && unit->refused != refused) {
+            refused = unit->refused;
+            inherit_check_diagnostic(check, &unit->failure);
+            break;
         }
         if (!inner) {
             inherit_check_diagnostic(check, &failure);
@@ -22536,6 +22577,8 @@ static bool search_callees(Check *registration, DefinitionUnit *unit,
         const FunctionDeclaration *const d = &unit->declarations[i];
         unit->visited[i] = true;
         found |= search_callees(registration, unit, d->function);
+        if (unit->refused)
+            return false;
         if (unit->checked[i] || registration->status != NL_CHECK_OK)
             continue;
         NLUnenteredArms *const known = registration->context->unentered;
@@ -22546,9 +22589,18 @@ static bool search_callees(Check *registration, DefinitionUnit *unit,
             place_unentered(known, d);
             found |= registration->context->functions[d->function - 1].wide;
         } else if (registration->status != NL_CHECK_OUT_OF_MEMORY) {
+            /* One that can call itself may be accepted in its turn, after the
+             * others that it calls. */
+            if (!unit->refused &&
+                !registration->context->functions[d->function - 1].summary) {
+                unit->refused = d;
+                unit->failure = *registration;
+            }
             *registration = before;
             if (known)
                 *known = arms;
+            if (unit->refused)
+                return false;
         }
     }
     return found && registration->status == NL_CHECK_OK;
@@ -23861,7 +23913,7 @@ register_function_unit(NLSemanticContext *context,
                 continue;
             input = d->input;
             if (!check_definition(&check, &unit, d->function)) {
-                d = faulty_definition(&check, declarations, total, d);
+                d = faulty_definition(&check, &unit, d);
                 unit_diagnostic_path(&check, declarations, total, d, path);
                 answers_free(&answers);
                 goto failure;

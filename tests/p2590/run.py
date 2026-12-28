@@ -20,6 +20,29 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
 
+FAULTY = """fn all(s: span<read,u8>, n: usize) -> usize {
+    let last = part(s, n);
+    let next = wrong(s, n);
+    if (last < next) { last } else { next }
+}
+fn least(a: usize, b: usize) -> usize {
+    if (a < b) { return a; } else { return b; }
+}
+fn part(s: span<read,u8>, n: usize) -> usize {
+    let stop = least(n, len(s));
+    loop (i = usize(0)) {
+        if (i < stop) {
+            if (read(element(s, i)) == u8(3)) { break i; } else { continue(i + usize(1)); }
+        } else { break i; }
+    }
+}
+fn wrong(s: span<read,u8>, n: usize) -> usize {
+    let first = read(element(s, n));
+    if (first == u8(3)) { usize(1) } else { usize(0) }
+}
+fn main() -> unit { unit }
+"""
+
 
 def main():
     compiler, host, sanitizer = sys.argv[1:]
@@ -55,6 +78,15 @@ def main():
         assert result.returncode != 0, result
         assert b"changed.nl:13:" in result.stderr, result
 
+    # `all` is checked first and stops in `part`, which the wide search accepts.
+    # The line that is reported is the one in `wrong`.
+    def check_faulty(directory):
+        changed = Path(directory) / "faulty.nl"
+        changed.write_text(FAULTY)
+        result = SUPPORT["run"](compiler, "--check", changed)
+        assert result.returncode == 3, result
+        assert b"faulty.nl:18:" in result.stderr, result
+
     kept = sorted((HERE / "kept").glob("*.nl"))
     assert kept
     with ThreadPoolExecutor(4) as pool:
@@ -62,6 +94,7 @@ def main():
         list(pool.map(check_kept, kept))
     with TemporaryDirectory(prefix="p2590-") as directory:
         check_reported(directory)
+        check_faulty(directory)
     print(len(programs), "programs,", sum(map(len, wrong.values())), "changes")
 
 
