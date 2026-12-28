@@ -125,37 +125,60 @@ static NLCheckStatus append_target(NLIfFieldProof *p, NLPlaceId root,
         (NLIfFieldTarget){.root = root, .child = child};
     return NL_CHECK_OK;
 }
+/* Frees the worlds that a proof keeps, and what it knows of them. */
+static void drop_worlds(NLIfFieldProof *p)
+{
+    nl_semantic_destroy(p->entry);
+    nl_semantic_destroy(p->post);
+    p->entry = p->post = NULL;
+    nl_copy_state_destroy(&p->entry_anchor);
+    nl_copy_state_destroy(&p->post_anchor);
+    for (size_t a = 0; a < 2; ++a) {
+        nl_semantic_destroy(p->exits[a].live);
+        nl_copy_state_destroy(&p->exits[a].live_anchor);
+        nl_copy_state_destroy(&p->exits[a].ended_anchor);
+        nl_copy_state_destroy(&p->arm_anchor[a]);
+        p->exits[a] = (NLIfFieldExit){0};
+    }
+    for (size_t a = 0; a < 3; ++a) {
+        nl_semantic_destroy(p->pending[a]);
+        p->pending[a] = NULL;
+        while (p->first[a]) {
+            NLIfFieldTrace *e = p->first[a];
+            p->first[a] = e->next;
+            nl_semantic_destroy(e->before);
+            nl_semantic_destroy(e->after);
+            nl_copy_state_destroy(&e->pre_anchor);
+            nl_copy_state_destroy(&e->post_anchor);
+            free(e);
+        }
+        p->last[a] = NULL;
+    }
+}
 static void destroy(NLCheckedFragment *f)
 {
     while (f->if_fields) {
         NLIfFieldProof *p = f->if_fields;
         f->if_fields = p->next;
-        nl_semantic_destroy(p->entry);
-        nl_semantic_destroy(p->post);
-        nl_copy_state_destroy(&p->entry_anchor);
-        nl_copy_state_destroy(&p->post_anchor);
-        for (size_t a = 0; a < 2; ++a) {
-            nl_semantic_destroy(p->exits[a].live);
-            nl_copy_state_destroy(&p->exits[a].live_anchor);
-            nl_copy_state_destroy(&p->exits[a].ended_anchor);
-            nl_copy_state_destroy(&p->arm_anchor[a]);
-            free(p->nodes[a]);
-        }
-        for (size_t a = 0; a < 3; ++a) {
-            nl_semantic_destroy(p->pending[a]);
-            while (p->first[a]) {
-                NLIfFieldTrace *e = p->first[a];
-                p->first[a] = e->next;
-                nl_semantic_destroy(e->before);
-                nl_semantic_destroy(e->after);
-                nl_copy_state_destroy(&e->pre_anchor);
-                nl_copy_state_destroy(&e->post_anchor);
-                free(e);
-            }
-        }
+        drop_worlds(p);
+        free(p->nodes[0]);
+        free(p->nodes[1]);
         free(p->targets);
         free(p->parent_nodes);
         free(p);
+    }
+}
+/* The choice has ended. Without a complete proof of it, nothing reads these
+ * worlds again. The empty record stays, as a call asks for the only choice. */
+void nl_if_field_close(NLCheckedFragment *f, NLCheckedNodeId id)
+{
+    NLIfFieldProof *p = find(f, id);
+    if (p && !p->complete) {
+        drop_worlds(p);
+        p->arms[0] = p->arms[1] = NULL;
+        p->ready = false;
+        p->view = p->issued = (NLIfFieldView){.conditional = id};
+        p->return_view = p->return_issued = (NLIfReturnView){0};
     }
 }
 NLCheckStatus nl_if_field_prepare(NLCheckedFragment *f, NLCheckedNodeId id,

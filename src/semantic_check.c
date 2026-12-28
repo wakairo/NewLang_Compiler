@@ -7611,6 +7611,8 @@ static NLCheckedNodeId evaluated_expression(Check *check,
     } else if (node->kind == NL_SYNTAX_IF ||
                node->kind == NL_SYNTAX_LOGICAL_IF) {
         result = source_if(check, node);
+        if (result)
+            nl_if_field_close(check->artifact, result);
     } else if (node->kind == NL_SYNTAX_LOOP) {
         result = source_loop(check, node);
     } else if (node->kind == NL_SYNTAX_LOCAL_READ_LOAN ||
