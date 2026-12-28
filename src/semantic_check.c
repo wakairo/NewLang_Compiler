@@ -228,7 +228,8 @@ typedef struct Check {
         *integer_guard_path; /* borrowed through the current lexical walk */
     IntegerGuardPath *caller_guard_path; /* at the call of this body */
     bool wide; /* this body and those that it calls use the wide search */
-    ProofWork proofs; /* of the checks of one definition */
+    ProofWork proofs;   /* of the checks of one definition */
+    size_t *proof_room; /* borrowed, or NULL: how much its questions may read */
     /* What the plain search says of this definition without the answers of any
      * call, where an earlier check of it told that, or NULL. */
     const struct Check *refused;
@@ -9814,6 +9815,20 @@ static void answers_free(CallAnswers *answers)
             answer_free(answers->first[i]);
             answers->first[i] = next;
         }
+}
+
+/* Forgets the answers that came after `before` was copied from these. */
+static void answers_undo(CallAnswers *answers, const CallAnswers *before)
+{
+    const bool out_of_memory = answers->out_of_memory;
+    for (size_t i = 0; i < 256; ++i)
+        while (answers->first[i] != before->first[i]) {
+            CallAnswer *const next = answers->first[i]->next;
+            answer_free(answers->first[i]);
+            answers->first[i] = next;
+        }
+    *answers = *before;
+    answers->out_of_memory = out_of_memory;
 }
 
 /* Integers, bool, unit, and ordinary Copy packages of them. */
@@ -22247,7 +22262,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
         (NLCheckedFragment){.source = definition.source,
                             .context = c,
                             .wide = definition.wide,
-                            .proof_limit = proofs_left(registration->proofs)};
+                            .proof_limit = proofs_left(registration->proofs),
+                            .proof_room = registration->proof_room};
     definition.origin_root = definition.artifact;
     summary_begin(&definition, function_id, values, place_floor, &draft);
     if (!host(&definition, nl_h_custody_attach(NULL, definition.artifact),
@@ -22704,6 +22720,31 @@ static bool check_definition_wide(Check *registration, size_t function_id,
     return passed;
 }
 
+/* The wide search before the plain one walks every body. It mostly finds the
+ * proof with less than three times the work of the look with answers, which is
+ * what was `asked`. Where it does not, its time is lost. So its questions may
+ * only read SOON facts for each unit of that work, and it stops within one of
+ * them. The programs that were measured lost up to three times what that look
+ * took, and mostly as much as it. A proof that was found read up to 20 facts
+ * for each unit. A trial that is refused leaves nothing behind. */
+static bool check_definition_soon(Check *registration, size_t function_id,
+                                  size_t asked)
+{
+    enum {
+        SOON = 32
+    };
+    CallAnswers *const answers = registration->answers;
+    const CallAnswers before = *answers;
+    size_t room = asked < SIZE_MAX / SOON ? asked * SOON : SIZE_MAX;
+    registration->proof_room = &room;
+    const bool passed = check_definition_wide(registration, function_id, asked);
+    registration->proof_room = NULL;
+    registration->cut |= !room;
+    if (!passed)
+        answers_undo(answers, &before);
+    return passed;
+}
+
 /* What is said of a definition that neither search accepts is what the plain
  * one says. The functions that it calls come first, so that it does not depend
  * on the names whether the plain search knows which of them need the wide one.
@@ -22756,7 +22797,8 @@ static bool check_definition_ways(Check *registration, DefinitionUnit *unit,
             *known = arms;
         return false;
     }
-    if (check_definition_wide(registration, function_id, asked))
+    if (refused.left ? check_definition_soon(registration, function_id, asked)
+                     : check_definition_wide(registration, function_id, asked))
         return true;
     if (registration->status != NL_CHECK_OUT_OF_MEMORY) {
         refused.cut = registration->cut;
@@ -22801,8 +22843,7 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
     /* Both looks of the plain search count, the one with answers as well. */
     const size_t asked = brief.proofs.used - before.proofs.used +
                          refused.proofs.used - before.proofs.used;
-    if (!brief.cut || wide_proofs(asked).limit == wide_proofs(0).limit ||
-        refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT)
+    if (!brief.cut || refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT)
         return false;
     /* As much as the plain search asked may be asked again. */
     const NLUnenteredArms arms = known ? *known : (NLUnenteredArms){0};
