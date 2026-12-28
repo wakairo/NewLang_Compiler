@@ -69,6 +69,23 @@ PAIRS |= {
 }
 
 
+# Nothing enters the arm of the right program, which only the body of `least` tells. The arm has a sum, or something
+# else, that is wrong wherever it is entered.
+WRONG = {"sum": f"{MOST} + usize(1)", "difference": "usize(1) - usize(2)", "product": f"{MOST} * usize(2)",
+         "quotient": "usize(1) / usize(0)", "remainder": "usize(1) % usize(0)"}
+DEAD = {name: [f"""fn least(x: usize, y: usize) -> usize {{ if (x < y) {{ x }} else {{ y }} }}
+fn f(x: usize, y: usize) -> usize {{
+    let v = least(y, x);
+    let r = least(x, y);
+    loop (j = usize(0)) {{
+        if (j == usize(3)) {{ break j; }} else {{ }};
+        if (r {compare} x) {{ let z = {number}; unit }} else {{ unit }};
+        continue(j + usize(1));
+    }}
+}}
+""" for compare in "><"] for name, number in WRONG.items()}
+
+
 def check(source):
     source = TYPES + source + MAIN
     ran = subprocess.run([newlangc, "--check", "/dev/stdin"], input=source, capture_output=True, text=True)
@@ -80,4 +97,9 @@ for name, (right, wrong) in PAIRS.items():
     assert code == 0, (name, code, said)
     code, said = check(wrong)
     assert code == 3 and "(precision)[" in said and "PRECISION]" in said, (name, code, said)
-print(f"{len(PAIRS)} pairs of programs")
+for name, (right, wrong) in DEAD.items():
+    code, said = check(right)
+    assert code == 0 and "note[UNENTERED-ARM]" in said, (name, code, said)
+    code, said = check(wrong)
+    assert code == 3 and "error(semantic)" in said, (name, code, said)
+print(f"{len(PAIRS) + len(DEAD)} pairs of programs")

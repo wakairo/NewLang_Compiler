@@ -22353,13 +22353,18 @@ static bool refused_again(Check *registration, const Check *before)
 }
 
 /* Whether a check that walks every body could accept what was refused with the
- * answers of the calls. An answer only leaves out relations between numbers.
- * What is certainly wrong is so without them, unless it is about a pointer that
- * differs along the paths. */
+ * answers of the calls. An answer leaves out relations between numbers, and one
+ * of them can tell that nothing enters an arm. What is wrong with an owner is
+ * refused in such an arm as well. */
 static bool bodies_may_tell(const Check *refused)
 {
-    return refused->status != NL_CHECK_SEMANTIC_ERROR ||
-           paths_may_differ(refused->status, &refused->diagnostic);
+    static const char *const of_owners[] = {
+        "P3-USE-AFTER-CONSUME", "P5-SCOPE-OBLIGATION", "P6-AVAILABILITY-JOIN",
+        "P14-BREAK-AVAILABILITY"};
+    for (size_t i = 0; i < sizeof(of_owners) / sizeof(*of_owners); ++i)
+        if (!strcmp(refused->diagnostic.diagnostic.code, of_owners[i]))
+            return false;
+    return true;
 }
 
 static bool check_definition_paths(Check *registration, size_t function_id,
