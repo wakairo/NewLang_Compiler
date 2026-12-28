@@ -2422,6 +2422,7 @@ tests/p2590/safe/heap_sift.nl	0	-
 tests/p2590/safe/heap_up.nl	0	-
 tests/p2590/safe/insertion_sort.nl	0	-
 tests/p2590/safe/least_part.nl	0	-
+tests/p2590/safe/levels_twice.nl	0	-
 tests/p2590/safe/lines_skipped.nl	0	-
 tests/p2590/safe/lower_bound.nl	0	-
 tests/p2590/safe/lower_bound_prefix.nl	0	-
