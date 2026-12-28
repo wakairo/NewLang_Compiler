@@ -39,13 +39,31 @@ static bool cycle_data(const NLSemanticContext *c, NLTypeId type)
     }
 }
 
-/* A ref or a span of such data. */
+/* A HeapArray of such data, or a struct with one. */
+static bool cycle_owner(const NLSemanticContext *c, NLTypeId type)
+{
+    const NLTypeEntry *const t = &c->types[type - 1];
+    if (nl_heap_array_type(c, type))
+        return cycle_data(c, t->view.target);
+    if (!t->view.owns_heap || t->foreign || t->linked ||
+        !nl_ordinary_copy_product_type(c, type))
+        return false;
+    for (size_t i = 0; i < t->view.field_count; ++i)
+        if (!cycle_data(c, t->field_types[i]) &&
+            !cycle_owner(c, t->field_types[i]))
+            return false;
+    return true;
+}
+
+/* A ref or a span of such data. A ref to read can also lend an owner: no body
+ * can release, exchange or write what it names by way of this ref. */
 static bool cycle_range(const NLSemanticContext *c, NLTypeId type)
 {
     const NLSemanticTypeView t = c->types[type - 1].view;
-    return ((t.kind == NL_TYPE_REF && !t.is_exclusive) ||
-            t.kind == NL_TYPE_SPAN) &&
-           cycle_data(c, t.target);
+    if (t.kind == NL_TYPE_REF && !t.is_exclusive)
+        return cycle_data(c, t.target) ||
+               (t.access != NL_ACCESS_WRITE && cycle_owner(c, t.target));
+    return t.kind == NL_TYPE_SPAN && cycle_data(c, t.target);
 }
 
 static bool cycle_writes(const NLSemanticContext *c, NLTypeId type)
