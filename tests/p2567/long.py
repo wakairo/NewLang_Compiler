@@ -45,6 +45,8 @@ SHAPES = {
     "variants": lambda n: f"sum S {{ {many(n, 'A#', ', ')} }}\n" + MAIN,
     "statements": lambda n: body("unit; " * n + "a"),
     "lets": lambda n: body(many(n, "let c# = a; ") + "a"),
+    "chain": lambda n: body("if (a > g(u32(9))) { return a; } else { unit }; let c0 = a / u32(2); "
+                            + "".join(f"let c{i + 1} = {{ c{i} / u32(2) }} + u32(1); " for i in range(n)) + "a"),
     "calls": lambda n: body("g(a); " * n + "a"),
     "returns": lambda n: body("if (b) { return a; } else { unit }; " * n + "a"),
     "loops": lambda n: body("loop (i = a) { break unit; }; " * n + "a"),
