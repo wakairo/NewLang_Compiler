@@ -1,4 +1,4 @@
-"""A search that looks at less never proves more, and each check of a proof counts (#2545, #2554, #2567).
+"""A search that looks at less never proves more, and each check of a proof counts (#2545, #2554, #2567, #2590).
 
 usage: run.py CC SANITIZER
 
@@ -40,6 +40,11 @@ WRONG = {
     "the bounds of the types in a decision": ("                search->how.maximum(search->how.atoms, t->atoms[i]));\n", "                1);\n"),
     "the facts under the values of a decision": ("(i < t->fact_count ? sum <= 0 : sum > 0)", "(i < t->fact_count || sum > 0)"),
     "what is not a whole number": ("            sign * form->terms[i].factor;\n", "            sign * (form->terms[i].factor > 0 ? 1 : -1);\n"),
+    "the goal under earlier values": ("(!kept_sum(values, count, goal, &sum) || sum <= 0)", "false"),
+    "the facts under earlier values": ("(kept_sum(values, count, &f->form, &sum) && sum <= 0)", "true"),
+    "which atom an earlier value is of": ("            values[t->atoms[t->row_names[r]]] =\n", "            values[t->row_names[r]] =\n"),
+    "the stronger one of two facts": ("else if (all[i].form.constant < f->form.constant)", "else if (false)"),
+    "that two facts have other terms": ("!same_terms(&all[i].form, &f->form)", "false"),
 }
 SAME = {"nothing": ("", "")}
 

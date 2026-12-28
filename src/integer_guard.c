@@ -2831,6 +2831,7 @@ struct NLIntegerLinear {
     bool versions, failed;
     size_t work;                 /* facts and steps, a measure of the time */
     bool wide;                   /* the second way of searching, see below */
+    NLLinearExamples examples;   /* only of that way */
     const NLLinearFact *lengths; /* of the spans in the forms just read */
     /* Facts that a limit left open. They stay out of every proof. */
     const NLLinearFact *doubts;
@@ -2852,7 +2853,8 @@ static NLLinearSearch linear_search(NLIntegerLinear *l)
     return (NLLinearSearch){.maximum = linear_maximum,
                             .atoms = l->atoms,
                             .rounds = l->wide,
-                            .work = &l->work};
+                            .work = &l->work,
+                            .examples = l->wide ? &l->examples : NULL};
 }
 
 /* CHECK refuses blocks that are nested deeper than this. Values that come from
@@ -3157,6 +3159,7 @@ static void linear_free(NLIntegerLinear *l)
         free(cell);
     }
     free(l->atoms);
+    nl_linear_forget(&l->examples);
 }
 
 /* Find the operation that issued an evaluated value in its own fragment. */
