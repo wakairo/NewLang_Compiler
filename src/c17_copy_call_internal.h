@@ -3541,7 +3541,7 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         actual.type != node->type || declared.type != actual.type ||
         declared.place != actual.place ||
         (actual.value != declared.value &&
-         !(heap && copy_call_written(owner, node->symbol))))
+         !(owning && copy_call_written(owner, node->symbol))))
         return false;
     if (owning) {
         /* The move ends the binding with the package that it holds then. */

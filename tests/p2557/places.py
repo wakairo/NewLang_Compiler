@@ -80,6 +80,14 @@ fn main() -> unit { let s = Option<P>::Some(P { x: u8(1), y: u8(2) }); loan_writ
 fn sw(a: ref<write,u8>, b: ref<write,u8>) -> unit { let t = read(a); store(a, read(b)); store(b, t) }
 fn main() -> unit { let s = Option<P>::Some(P { x: u8(1), y: u8(2) }); loan_write(s) { |r| match r { None => { unit }, Some(p) => { sw(p@x, p@y) }, } }; let v = loan_read(s) { |r| match r { None => { u8(0) }, Some(p) => { read(p@x) }, } }; assert(v == u8(2)); unit }
 """,
+    "owner_return_field": """struct B { d: LifetimeDomain, n: usize }
+fn go() -> usize { let b = B { d: lifetime_domain(), n: usize(1) }; loop (i = usize(0)) { if (i < usize(3)) { loan_write(b@n) { |r| store(r, i) }; continue(i + usize(1)); } else { let B { d: d, n: n } = b; finalize_domain(d); return n; } } }
+fn main() -> unit { let v = go(); assert(v == usize(2)); unit }
+""",
+    "owner_return_whole": """struct B { d: LifetimeDomain, n: usize }
+fn go() -> usize { let b = B { d: lifetime_domain(), n: usize(1) }; loop (i = usize(0)) { if (i < usize(3)) { loan_write(b) { |r| store(r@n, i) }; continue(i + usize(1)); } else { let B { d: d, n: n } = b; finalize_domain(d); return n; } } }
+fn main() -> unit { let v = go(); assert(v == usize(2)); unit }
+""",
     "scalar_b_plain": """fn main() -> unit { let a = false; loan_write(a) { |r| store(r, true) }; assert(a); unit }
 """,
     "scalar_b_repl": """fn main() -> unit { let a = false; let o = loan_write(a) { |r| replace(r, true) }; assert(!o); assert(a); unit }
