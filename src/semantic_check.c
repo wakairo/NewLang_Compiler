@@ -22470,11 +22470,41 @@ typedef struct {
     Check failure; /* what is said of it */
     /* One that was refused before the definitions are looked at in their order,
      * or zero. Where it calls no other, the same is said of it whenever it is
-     * checked. Else the plain search says it again where it is the first. */
+     * checked. Else the plain search says it again, unless more is known by
+     * then of a function that it comes to. */
     size_t early;
     Check early_failure;
-    bool early_alone, begun;
+    bool early_alone;
 } DefinitionUnit;
+
+/* Whether something is known of a function that a check of this definition can
+ * come to, in its own body or in one that it enters: an answer for a call, or
+ * that its body needs the wide search. */
+static bool callees_known(const Check *check, size_t function_id)
+{
+    const NLSemanticContext *const c = check->context;
+    const size_t count = c->function_count;
+    bool *const calls = cycle_calls(c);
+    bool *const met = calloc(count, sizeof(*met));
+    size_t *const stack = malloc(count * sizeof(*stack));
+    size_t depth = 0;
+    bool found = !calls || !met || !stack || !check->answers;
+    if (!found)
+        stack[depth++] = function_id - 1;
+    while (depth && !found) {
+        const size_t at = stack[--depth];
+        for (size_t i = 0; i < count; ++i)
+            if (calls[at * count + i] && !met[i]) {
+                met[i] = true;
+                stack[depth++] = i;
+                found |= check->answers->of[i + 1] || c->functions[i].wide;
+            }
+    }
+    free(calls);
+    free(met);
+    free(stack);
+    return found;
+}
 
 static bool search_callees(Check *registration, DefinitionUnit *unit,
                            size_t function_id);
@@ -22486,10 +22516,7 @@ static bool search_callees(Check *registration, DefinitionUnit *unit,
 static bool check_definition(Check *registration, DefinitionUnit *unit,
                              size_t function_id)
 {
-    const bool early = unit && unit->early == function_id,
-               first = unit && !unit->begun;
-    if (unit)
-        unit->begun = true;
+    const bool early = unit && unit->early == function_id;
     if (early && unit->early_alone) {
         inherit_check_diagnostic(registration, &unit->early_failure);
         return false;
@@ -22497,9 +22524,9 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
     NLUnenteredArms *const known = registration->context->unentered;
     size_t told = known ? known->count : 0;
     const Check before = *registration;
-    if (early && first) {
+    if (early && !callees_known(registration, function_id)) {
         inherit_check_diagnostic(registration, &unit->early_failure);
-        registration->proofs = unit->early_failure.proofs;
+        registration->proofs.used += unit->early_failure.proofs.used;
     } else if (check_definition_searching(registration, function_id)) {
         return true;
     }

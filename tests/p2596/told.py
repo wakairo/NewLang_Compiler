@@ -166,6 +166,16 @@ NEVER = {
         ("a call", f"let x = below(usize(0), usize({1 - noted})); let y = usize({9 * noted}) - x; let z = usize(9) / {{ x + usize({1 - noted}) }};"),
         ("a choice", f"let r = usize(0); let x = if (r <= n) {{ r }} else {{ n }}; let z = usize(9) / {{ x + usize({1 - noted}) }};"))
 }
+# The body of `length` says more than its summary: that the result is all of the length. With the summary the first arm has
+# a proof, so there is nothing to tell. The second has none and takes the body.
+NEVER |= {
+    f"an arm that {name}": (
+        "struct H { data: HeapArray<u8>, used: usize }\n"
+        "fn length(b: ref<write,H>) -> usize { store(b@used, usize(0)); len(array_span(b@data)) }\n"
+        "fn tried(b: ref<write,H>) -> unit { let n = length(b); let s = array_span(b@data); "
+        f"if (n < len(s)) {{ store(element(s, {index}), u8(0)); }} else {{ unit }}; }}", noted)
+    for name, index, noted in (("a proof allows", "n", 0), ("nothing allows", "n + usize(7)", 1))
+}
 COUNT = ("let c = loop (j = usize(0), n = usize(0)) { if (j >= len(s)) { break n; } else { unit }; "
          "let m = if (read(element(s, j)) == u8(3)) { n + usize(1) } else { n }; continue(j + usize(1), m); }; ")
 # What a summary asks at a return is not the program's work, and has a bound of its own. The first is close to what a
