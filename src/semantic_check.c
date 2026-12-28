@@ -23914,6 +23914,7 @@ register_function_unit(NLSemanticContext *context,
             input = d->input;
             if (!check_definition(&check, &unit, d->function)) {
                 d = faulty_definition(&check, &unit, d);
+                input = d->input;
                 unit_diagnostic_path(&check, declarations, total, d, path);
                 answers_free(&answers);
                 goto failure;
