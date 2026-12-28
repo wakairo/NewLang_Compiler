@@ -217,9 +217,10 @@ static void check_answer(const char *what, Question *q, int kind, bool fits,
     q->kind = kind;
     require(ask(q) == answer, what);
     NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-    Search search = {.facts = q->facts,
-                     .how = {maximum_of, q->maximum, q->rounds, NULL, 0, &ran_out},
-                     .used = kind == 1 ? used : NULL};
+    Search search = {
+        .facts = q->facts,
+        .how = {maximum_of, q->maximum, q->rounds, NULL, 0, &ran_out},
+        .used = kind == 1 ? used : NULL};
     require(search_all(&search, kind == 2 ? NULL : &q->goal, 20000) ==
                 (fits ? answer : NL_LINEAR_LIMIT),
             what);
