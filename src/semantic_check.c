@@ -22277,6 +22277,22 @@ failure:
     return status;
 }
 
+/* How a definition is checked that the summaries of its callees do not prove
+ * (NEWLANG_SUMMARY_RETURN). The first and the last one are to compare with. */
+enum {
+    RETURN_NEVER,  /* it is refused */
+    RETURN_NEEDED, /* with the bodies of all that it calls */
+    RETURN_ALWAYS  /* every one is */
+};
+
+/* Whether a refusal only says that this goes on with the bodies. The other ways
+ * to look at a definition are for that check. */
+static bool bodies_follow(const NLSemanticContext *c)
+{
+    return NL_SUMMARY_RETURN != RETURN_NEVER && c->summaries &&
+           c->summaries->telling;
+}
+
 static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm,
                                    const CyclePart *parts)
@@ -22300,6 +22316,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
             return ok;
         }
         if (answers->used != used && !registration->wide &&
+            !bodies_follow(registration->context) &&
             registration->status != NL_CHECK_OUT_OF_MEMORY) {
             const Check refused = *registration;
             *registration = before;
@@ -22317,7 +22334,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
     }
     /* The wide search looks at a definition once, with the answers of its
      * calls and with joined worlds. What it adds are relations. */
-    if (registration->wide ||
+    if (registration->wide || bodies_follow(registration->context) ||
         !paths_may_differ(registration->status, &registration->diagnostic))
         return false;
     const Check joined = *registration;
@@ -22768,14 +22785,6 @@ static void place_unentered(NLUnenteredArms *known,
     }
 }
 
-/* How a definition is checked that the summaries of its callees do not prove
- * (NEWLANG_SUMMARY_RETURN). The first and the last one are to compare with. */
-enum {
-    RETURN_NEVER,  /* it is refused */
-    RETURN_NEEDED, /* with the bodies of all that it calls */
-    RETURN_ALWAYS  /* every one is */
-};
-
 typedef enum {
     CALLS_NONE,
     CALLS_BODIES,   /* no function that it calls has a summary to go by */
@@ -22829,6 +22838,30 @@ static bool try_definition(Check *check, size_t function, bool telling,
     return passes;
 }
 
+/* Whether a loop has the shape that a specialized route takes, wherever it
+ * stands. Nothing that a summary decides is kept in such a unit. */
+static bool may_specialize(NLSemanticContext *c)
+{
+    for (size_t i = 0; i < c->function_count; ++i) {
+        const NLFunctionBody *const body = c->functions[i].body;
+        if (!body || body->foreign)
+            continue;
+        NLCheckedFragment nothing = {.source = body->source, .context = c};
+        Check outside = {
+            .source = body->source, .context = c, .artifact = &nothing};
+        for (const NLSyntaxNode *n = body->syntax->nodes; n;
+             n = n->owned_next) {
+            CurrentSource current = {0};
+            if (n->view.kind == NL_SYNTAX_LOOP &&
+                (stutter_source_shape(&outside, &n->view) ||
+                 current_source_shape(&outside, &n->view, &current) ||
+                 linear_break_source(&outside, &n->view)))
+                return true;
+        }
+    }
+    return false;
+}
+
 /* Checks the definitions by the summaries, callees before callers, up to the
  * first one that is refused. Says which ones passed. None passes here
  * - where a unit has a specialized loop: it takes only the callers that its own
@@ -22838,6 +22871,9 @@ static bool try_definition(Check *check, size_t function, bool telling,
 static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
                                 const FunctionDeclaration **refused)
 {
+    *refused = NULL;
+    if (may_specialize(check->context))
+        return true;
     const FunctionDeclaration *const declarations = unit->declarations;
     const size_t total = unit->total;
     NLSummaries *const all = nl_summaries_create(false);
@@ -22845,7 +22881,6 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
     NLUnenteredArms *const arms = check->context->unentered;
     const NLUnenteredArms before = arms ? *arms : (NLUnenteredArms){0};
     bool wide = false;
-    *refused = NULL;
     bool ok = all && order;
     if (ok) {
         all->collecting = true;
@@ -22871,7 +22906,7 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
                                     &trial);
         ok = !all->failed && !all->log.failed && !stopped &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
-        if (!passes && !wide) {
+        if (!passes && !wide && !all->specialized) {
             unit->early = d->function;
             unit->early_failure = trial;
             unit->early_alone = calls == CALLS_NONE;

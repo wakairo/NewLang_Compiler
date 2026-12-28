@@ -594,7 +594,7 @@ static void summary_begin(const Check *definition, size_t function,
     draft->values = values;
     /* No definition is refused for want of an answer, and none takes much
      * longer for one. */
-    draft->room = 4000000;
+    draft->room = 100000;
     c->summaries->draft = draft;
 }
 
