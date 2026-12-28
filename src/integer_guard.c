@@ -2680,7 +2680,7 @@ static NLLinearAnswer linear_proves(NLIntegerLinear *l,
                                     const NLLinearFact *facts,
                                     const NLLinearForm *goal)
 {
-    return nl_linear_proves(facts, goal, linear_maximum, l->atoms);
+    return nl_linear_proves(facts, goal, linear_maximum, l->atoms, &l->failed);
 }
 
 /* Whether a limit kept a proof out. Everything follows from a contradiction,
@@ -2689,7 +2689,7 @@ static bool linear_limited(NLIntegerLinear *l, const NLLinearFact *facts,
                            NLLinearAnswer proves)
 {
     return proves == NL_LINEAR_LIMIT &&
-           nl_linear_contradicts(facts, linear_maximum, l->atoms) !=
+           nl_linear_contradicts(facts, linear_maximum, l->atoms, &l->failed) !=
                NL_LINEAR_YES;
 }
 
@@ -2744,10 +2744,10 @@ static NLLinearAnswer linear_contradicts(NLIntegerLinear *l,
                                          const NLLinearFact *facts)
 {
     NLLinearAnswer answer =
-        nl_linear_contradicts(facts, linear_maximum, l->atoms);
+        nl_linear_contradicts(facts, linear_maximum, l->atoms, &l->failed);
     if (answer == NL_LINEAR_NO && l->doubts)
         answer = nl_linear_contradicts(linear_meet(l, l->doubts, facts),
-                                       linear_maximum, l->atoms);
+                                       linear_maximum, l->atoms, &l->failed);
     else if (answer == NL_LINEAR_YES)
         return answer;
     return answer == NL_LINEAR_NO && !l->incomplete ? NL_LINEAR_NO
@@ -3738,8 +3738,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     /* Every fact holds in every execution that comes here. Where they
      * contradict each other, none does. */
     if (linear_contradicts(l, facts) == NL_LINEAR_YES) {
-        l->unentered = nl_linear_agreed(facts, &goal, linear_maximum,
-                                        l->atoms) != NL_LINEAR_YES;
+        l->unentered = nl_linear_agreed(facts, &goal, linear_maximum, l->atoms,
+                                        &l->failed) != NL_LINEAR_YES;
         return true;
     }
     if (proves == NL_LINEAR_YES) {
@@ -3749,7 +3749,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         const NLLinearAnswer agreed =
             contradicts == NL_LINEAR_NO
                 ? NL_LINEAR_YES
-                : nl_linear_agreed(facts, &goal, linear_maximum, l->atoms);
+                : nl_linear_agreed(facts, &goal, linear_maximum, l->atoms,
+                                   &l->failed);
         *contradictory = agreed != NL_LINEAR_YES;
         l->undecided =
             contradicts == NL_LINEAR_LIMIT && agreed == NL_LINEAR_LIMIT;
@@ -3774,7 +3775,7 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         return false;
     if (linear_contradicts(l, carried) == NL_LINEAR_YES) {
         l->unentered = nl_linear_agreed(carried, &goal, linear_maximum,
-                                        l->atoms) != NL_LINEAR_YES;
+                                        l->atoms, &l->failed) != NL_LINEAR_YES;
         return true;
     }
     if (linear_contradicts(l, carried) != NL_LINEAR_NO) {

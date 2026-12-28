@@ -47,18 +47,21 @@ typedef enum {
     NL_LINEAR_LIMIT
 } NLLinearAnswer;
 
-/* A yes is a proof from the facts, whatever way it was found. */
+/* Out of memory sets `failed` and answers LIMIT.
+ * A yes is a proof from the facts, whatever way it was found. */
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
                                 const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms);
+                                NLLinearMaximum maximum, const void *atoms,
+                                bool *failed);
 /* The same from facts that do not contradict each other. The list may hold
  * others that do, in any order. */
 NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
                                 const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms);
+                                NLLinearMaximum maximum, const void *atoms,
+                                bool *failed);
 NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
-                                     NLLinearMaximum maximum,
-                                     const void *atoms);
+                                     NLLinearMaximum maximum, const void *atoms,
+                                     bool *failed);
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b);
 
 #endif

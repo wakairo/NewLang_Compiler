@@ -23,6 +23,7 @@ typedef struct {
     bool cut;           /* something was not tried because of a limit */
     NLLinearFact *used; /* null, or the facts of the proof under way */
     size_t used_count;
+    bool *failed; /* set where memory ran out */
 } Search;
 
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b)
@@ -381,6 +382,7 @@ typedef struct {
     size_t fact_count, atom_count, rows, columns;
     size_t *row_names, *column_names; /* atoms first, then the rows */
     NLWide *cells; /* a row: multiple, constant, then one factor a column */
+    bool *failed;
 } Tableau;
 
 static void tableau_free(Tableau *t)
@@ -407,8 +409,10 @@ static bool add_atoms(Tableau *t, const NLLinearForm *form, size_t *capacity)
         if (t->atom_count == *capacity) {
             const size_t more = *capacity ? *capacity * 2 : 32;
             size_t *const atoms = realloc(t->atoms, more * sizeof(*atoms));
-            if (!atoms)
+            if (!atoms) {
+                *t->failed = true;
                 return false;
+            }
             t->atoms = atoms;
             *capacity = more;
         }
@@ -515,6 +519,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (const NLLinearFact *f = search->facts; f; f = f->next)
         count += !f->unequal;
     t->facts = malloc((count + 1) * sizeof(*t->facts));
+    *t->failed |= !t->facts;
     if (!t->facts || (goal && !add_atoms(t, goal, &capacity)))
         return false;
     for (const NLLinearFact *f = search->facts; f; f = f->next)
@@ -527,6 +532,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     t->rows = t->fact_count + t->atom_count + (goal != NULL);
     t->row_names = malloc((t->rows + t->columns) * sizeof(*t->row_names));
     t->cells = calloc(t->rows * (t->columns + 2) + 1, sizeof(*t->cells));
+    *t->failed |= !t->row_names || !t->cells;
     if (!t->row_names || !t->cells)
         return false;
     t->column_names = t->row_names + t->rows;
@@ -581,6 +587,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
     const NLWide *const cells = &t->cells[row * (t->columns + 2)];
     NLWide *const sum = calloc(t->atom_count + 1, sizeof(*sum));
     bool holds = sum != NULL;
+    *t->failed |= !holds;
     *used_count = 0;
     for (size_t i = 0; holds && i <= t->columns; ++i) {
         const size_t name = i ? t->column_names[i - 1] : t->row_names[row];
@@ -628,6 +635,7 @@ static bool values_hold(const Tableau *t, const Search *search,
     const size_t width = t->columns + 2;
     NLWide *const values = calloc(t->atom_count + 1, sizeof(*values));
     bool holds = values != NULL;
+    *t->failed |= !holds;
     for (size_t r = 0; holds && r < t->rows; ++r) {
         const NLWide *const cells = &t->cells[r * width];
         if (t->row_names[r] >= t->columns)
@@ -653,7 +661,7 @@ static bool values_hold(const Tableau *t, const Search *search,
 
 static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
 {
-    Tableau t = {0};
+    Tableau t = {.failed = search->failed};
     size_t row = 0, used_count = 0;
     NLLinearAnswer answer = NL_LINEAR_LIMIT;
     if (!tableau_start(&t, search, goal))
@@ -664,6 +672,7 @@ static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
     if (found == TABLEAU_PROOF) {
         NLLinearFact *const used =
             search->used ? malloc((t.fact_count + 1) * sizeof(*used)) : NULL;
+        *search->failed |= search->used && !used;
         if ((!search->used || used) &&
             proof_holds(&t, search, row, goal, used, &used_count)) {
             answer = NL_LINEAR_YES;
@@ -701,25 +710,33 @@ static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
                                 const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms)
+                                NLLinearMaximum maximum, const void *atoms,
+                                bool *failed)
 {
-    Search search = {.facts = facts, .maximum = maximum, .atoms = atoms};
+    Search search = {
+        .facts = facts, .maximum = maximum, .atoms = atoms, .failed = failed};
     return answer_of(&search, goal);
 }
 
 NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
                                 const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms)
+                                NLLinearMaximum maximum, const void *atoms,
+                                bool *failed)
 {
     NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-    Search search = {
-        .facts = facts, .maximum = maximum, .atoms = atoms, .used = used};
+    Search search = {.facts = facts,
+                     .maximum = maximum,
+                     .atoms = atoms,
+                     .used = used,
+                     .failed = failed};
     return answer_of(&search, goal);
 }
 
 NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
-                                     NLLinearMaximum maximum, const void *atoms)
+                                     NLLinearMaximum maximum, const void *atoms,
+                                     bool *failed)
 {
-    Search search = {.facts = facts, .maximum = maximum, .atoms = atoms};
+    Search search = {
+        .facts = facts, .maximum = maximum, .atoms = atoms, .failed = failed};
     return answer_of(&search, NULL);
 }
