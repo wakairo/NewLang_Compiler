@@ -22449,10 +22449,12 @@ typedef struct {
      * refused then, so nothing else is looked at. */
     const FunctionDeclaration *refused;
     Check failure; /* what is said of it */
-    /* One that calls no other and that neither search accepts, or zero. What
-     * is said of it does not depend on when it is checked. */
-    size_t alone;
-    Check alone_failure;
+    /* One that was refused before the definitions are looked at in their order,
+     * or zero. Where it calls no other, the same is said of it whenever it is
+     * checked. Else the plain search says it again where it is the first. */
+    size_t early;
+    Check early_failure;
+    bool early_alone, begun;
 } DefinitionUnit;
 
 static bool search_callees(Check *registration, DefinitionUnit *unit,
@@ -22465,15 +22467,23 @@ static bool search_callees(Check *registration, DefinitionUnit *unit,
 static bool check_definition(Check *registration, DefinitionUnit *unit,
                              size_t function_id)
 {
-    if (unit && unit->alone == function_id) {
-        inherit_check_diagnostic(registration, &unit->alone_failure);
+    const bool early = unit && unit->early == function_id,
+               first = unit && !unit->begun;
+    if (unit)
+        unit->begun = true;
+    if (early && unit->early_alone) {
+        inherit_check_diagnostic(registration, &unit->early_failure);
         return false;
     }
     NLUnenteredArms *const known = registration->context->unentered;
     size_t told = known ? known->count : 0;
     const Check before = *registration;
-    if (check_definition_searching(registration, function_id))
+    if (early && first) {
+        inherit_check_diagnostic(registration, &unit->early_failure);
+        registration->proofs = unit->early_failure.proofs;
+    } else if (check_definition_searching(registration, function_id)) {
         return true;
+    }
     Check refused = *registration;
     size_t asked = refused.proofs.used - before.proofs.used;
     if (refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT || !asked)
@@ -22793,7 +22803,7 @@ static CallsMade calls_made(const NLSemanticContext *c, size_t function)
  * Only with the bodies is the wide search next, as where no summary is used. A
  * trial that is refused or not kept leaves nothing behind. */
 static bool try_definition(Check *check, size_t function, bool telling,
-                           bool kept, Check *trial)
+                           bool plain, bool kept, Check *trial)
 {
     NLSummaries *const all = check->context->summaries;
     NLUnenteredArms *const arms = check->context->unentered;
@@ -22802,8 +22812,8 @@ static bool try_definition(Check *check, size_t function, bool telling,
     *trial = *check;
     trial->answers = &answers;
     all->telling = telling;
-    const bool passes = telling ? check_definition_searching(trial, function)
-                                : check_definition(trial, NULL, function);
+    const bool passes = plain ? check_definition_searching(trial, function)
+                              : check_definition(trial, NULL, function);
     all->telling = false;
     answers_free(&answers);
     check->context = trial->context;
@@ -22850,17 +22860,19 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         const bool always = NL_SUMMARY_RETURN == RETURN_ALWAYS,
                    telling = NL_SUMMARY_RETURN != RETURN_NEEDED ||
                              calls == CALLS_SUMMARIES;
-        bool passes =
-            try_definition(check, d->function, telling, !always, &trial);
+        bool passes = try_definition(check, d->function, telling, telling,
+                                     !always, &trial);
         const bool stopped = trial.status == NL_CHECK_OUT_OF_MEMORY;
         if (!stopped && (always || (NL_SUMMARY_RETURN == RETURN_NEEDED &&
                                     telling && !passes)))
-            passes = try_definition(check, d->function, false, true, &trial);
+            passes = try_definition(check, d->function, false, !always, true,
+                                    &trial);
         ok = !all->failed && !all->log.failed && !stopped &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
-        if (!passes && !telling && calls == CALLS_NONE) {
-            unit->alone = d->function;
-            unit->alone_failure = trial;
+        if (!passes && !wide) {
+            unit->early = d->function;
+            unit->early_failure = trial;
+            unit->early_alone = calls == CALLS_NONE;
         }
         wide |= check->context->functions[d->function - 1].wide;
         wide |= trial.status == NL_CHECK_ANALYSIS_PRECISION_LIMIT;
