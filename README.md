@@ -120,9 +120,9 @@ operating system, so these points are yours to check:
 
 **Pass `-fstack-clash-protection` when you compile the generated C.** The limit
 above does not cover every way to run out of stack. Without this option, a
-function with a large array can step over the guard page and change other memory
-before the program stops. Some distributions turn it on by default and others do
-not. [Stack safety](docs/NewLang_Stack_Safety.md) (in Japanese) lists the other
+function with a large array can step over the guard page and change other
+memory, and the program may not stop at all. Some distributions turn it on by
+default and others do not. [Stack safety](docs/NewLang_Stack_Safety.md) (in Japanese) lists the other
 conditions, such as threads with a stack of their own, and what is not verified.
 
 | Role / environment | Verified or reported scope | Evidence and limits |
