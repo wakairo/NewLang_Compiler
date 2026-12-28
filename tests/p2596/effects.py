@@ -1,12 +1,16 @@
 """One effect, relation or premise of a function that decides whether its caller is right (#2596, by Track F).
 
-usage: effects.py NEWLANGC
+usage: effects.py NEWLANGC [wide]
 
 Each case is a pair of programs that differ in one place of a function. One has an effect (or a wrong relation, or a
 call that breaks a premise), and then a step of the caller can fail: it has to be refused. The other one does not. A
 summary that forgets the effect tells the same of both, so the first one would be accepted. The expected answers are written
 here, and do not come from a compiler. The other program is safe, but some are beyond what the compiler proves. The pair
-shows nothing then, so the number of the accepted ones may not fall."""
+shows nothing then, so the number of the accepted ones may not fall.
+
+With `wide`, the function has a loop as well that only the wide search proves, so its summary comes from that search. This
+tries only the first way of each case."""
+import json
 import re
 import subprocess
 import sys
@@ -302,25 +306,48 @@ def cases():
     yield "relation", "of one exit, beside a call", exits.format("m"), exits.format("n")
 
 
+# That the number of pieces is not above the position is not written, and the plain search does not find it.
+PIECES = ("let pieces = loop (at = usize(0), k = usize(0)) { let t = next(n, at); "
+          "if (t < n) { continue(t + usize(1), k + usize(1)); } else { break k; } }; ")
+NEXT = ("fn next(n: usize, from: usize) -> usize { loop (i = from) { "
+        "if (i < n && i % usize(3) != usize(0)) { continue(i + usize(1)); } else { break i; } } }\n")
+
+
+def with_pieces(text):
+    return NEXT + re.sub(r"(?m)^fn h\(.*?\) -> \S+ \{ ", lambda head: head[0] + PIECES, text)
+
+
+def told_wide(path):
+    """The calls that go by a summary of the wide search. The bodies have to give what it promises."""
+    ran = subprocess.run([newlangc, "--audit-summaries", path], capture_output=True, text=True)
+    total = json.loads(ran.stdout.splitlines()[-1])
+    return 0 if total["wrong"] or total["denied"] else total["told_wide"]
+
+
 def main():
     # What the compiler proved when this was written. More is fine.
     least = {"effect": 153, "relation": 63, "premise": 48}
     everything = list(cases())
+    wide = sys.argv[2:] == ["wide"]
+    if wide:
+        least = {"effect": 21, "relation": 15, "premise": 10}
+        everything = [(kind, name, *map(with_pieces, pair)) for kind, name, *pair in everything if "way 0" in name]
     with TemporaryDirectory() as folder, ThreadPoolExecutor(2) as workers:
         def answer(job):
             number, text = job
             path = Path(folder) / f"{number}.nl"
             path.write_text(text)
-            return subprocess.run([newlangc, "--check", path], capture_output=True, text=True)
+            ran = subprocess.run([newlangc, "--check", path], capture_output=True, text=True)
+            return ran, not wide or ran.returncode != 0 or told_wide(path)
 
         answers = list(workers.map(answer, enumerate(text for case in everything for text in case[2:])))
     faults, shown = [], Counter()
-    for (kind, name, refuse, _), wrong, right in zip(everything, answers[::2], answers[1::2], strict=True):
+    for (kind, name, refuse, _), (wrong, _), (right, new) in zip(everything, answers[::2], answers[1::2], strict=True):
         if wrong.returncode != 3:
             faults.append(f"{kind}: {name}: exit {wrong.returncode}, and not refused\n{refuse}{wrong.stderr}")
         if right.returncode not in (0, 3):
             faults.append(f"{kind}: {name}: exit {right.returncode} for the safe one\n{right.stderr}")
-        shown[kind] += wrong.returncode == 3 and right.returncode == 0
+        shown[kind] += wrong.returncode == 3 and right.returncode == 0 and bool(new)
     faults += [f"{kind}: {shown[kind]} pairs show something, and {n} did"
                for kind, n in least.items() if shown[kind] < n]
     print("\n".join(faults) or f"{len(everything)} pairs, of which the safe one is accepted: {dict(shown)}")

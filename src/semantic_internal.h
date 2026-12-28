@@ -279,6 +279,8 @@ void nl_summaries_destroy(NLSummaries *);
 /* The calls in this function go by the summaries of their functions, or by the
  * bodies. False for the bodies, also where the definition needed them. */
 bool nl_summaries_tell(NLSummaries *, size_t function, bool telling);
+/* Whether the summaries prove a definition with the wide search only. */
+bool nl_summaries_wide(const NLSummaries *);
 /* Whether the host had no memory for a question about a summary. */
 bool nl_summaries_failed(const NLSummaries *);
 /* The body that a call walks which goes by the summary, or NULL. */

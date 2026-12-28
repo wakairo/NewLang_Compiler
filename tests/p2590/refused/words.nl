@@ -20,8 +20,8 @@ fn row(in: span<read,u8>, from: usize, to: usize, line: usize) -> Row {
     if (k == u8(0)) { return Row { ok: false, kind: u8(0), from: from, line: line }; } else { unit };
     Row { ok: true, kind: k, from: from, line: line }
 }
-export(c) fn count(nonnull in: span<read,u8>) -> usize {
-    loop (from = usize(0), at = usize(0), line = usize(1), depth = usize(0)) {
+export(c) fn count(nonnull in: span<read,u8>, first: usize) -> usize {
+    loop (from = usize(0), at = usize(0), line = first, depth = usize(0)) {
         if (at >= len(in)) { return line; } else { unit };
         if (read(element(in, at)) != u8(10)) { continue(from, at + usize(1), line, depth); } else { unit };
         if (at == from) { return line; } else { unit };

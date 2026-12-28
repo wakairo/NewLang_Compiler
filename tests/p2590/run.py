@@ -10,8 +10,9 @@ out of range. The compiler refuses each of those.
 The programs in kept/ are safe too. What a check looks for first decided
 whether it accepted them. In long-steps.nl a limit on the work did.
 
-refused/words.nl adds to a number without a bound. The conditions before that
-place multiply in the wide search, which once took gigabytes to refuse it (#2613).
+refused/words.nl adds to a number without a bound: the caller chooses the first
+one. The conditions before that place multiply in the wide search, which once
+took gigabytes to refuse it (#2613). kept/words.nl counts from one, and is safe.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json

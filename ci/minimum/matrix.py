@@ -139,6 +139,9 @@ def plan():
             "all tracked .nl inputs: each summary against the body, at each call", {f"cli:summaries-{part}"})
     add("p2596_effects.integration", "refuse each caller that a forgotten effect, relation or premise makes wrong",
         {"cli:summary-effects"})
+    add("p2596_effects_wide.integration", "the same, where only the wide search gives the summary",
+        {"cli:summary-effects-wide"})
+    add("p2596_ways.integration", "what the check accepts becomes C, whichever way comes first", {"cli:summary-ways"})
 
     for name, reason in CASES.items():
         add("example-suite/" + name, reason, {"training:" + name})

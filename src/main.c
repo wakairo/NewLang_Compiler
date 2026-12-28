@@ -6771,7 +6771,7 @@ static int compile_told(const char *path, const NLSource *source,
     if (admission == COPY_CALL_READY && !count)
         admission = COPY_CALL_UNSUPPORTED;
     if (admission == COPY_CALL_READY && !*later)
-        admission = export_walks_again(context, calls, count, later);
+        admission = export_walks_again(context, told, calls, count, later);
     for (size_t i = 0; i < count && admission == COPY_CALL_READY; ++i)
         admission = export_enter(check_only ? NULL : &plan, context, told,
                                  &calls[i], called_from_c(&calls[i]));
@@ -6807,7 +6807,8 @@ typedef struct {
     const NLSource *source; /* input: loaded once, for both readings */
     bool ordinary;          /* input: the reading to use */
     bool with_bodies;       /* input: no definition goes by a summary */
-    bool defined;           /* output: every definition passes */
+    bool defined;           /* output: every definition passes, so a refusal is
+                             * of an entry that is there */
     bool retained;          /* output: the unit has a bounded declaration */
     bool vouched;           /* output: the unit has an `unchecked` */
     bool specialized;       /* output: a specialized route took a loop */
@@ -6892,7 +6893,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     NLSource *entry_source = NULL;
     NLParser *parser = NULL, *entry_parser = NULL;
     NLSyntaxTree *unit = NULL, *entry_tree = NULL;
-    NLSemanticContext *context = NULL;
+    NLSemanticContext *context = NULL, *by_summaries = NULL;
     NLCheckedFragment *entry = NULL;
     ExportCall *cycles = NULL;
     size_t cycle_count = 0;
@@ -6976,9 +6977,17 @@ static int compile_v0_reading(const char *path, bool check_only,
             }
     if (reading->told && !export_name &&
         (library || !assume_contracts || !unit_asserts(unit))) {
-        result =
-            compile_told(path, source, unit, context, reading->told, library,
-                         check_only, assume_contracts, output, &reading->later);
+        /* Each way has a context of its own from here on. A way changes it as
+         * it checks, also where it refuses, and nothing of that may reach the
+         * other one. */
+        if (nl_sem_clone(context, &by_summaries) != NL_CHECK_OK) {
+            result = report_error("V0-C-RESOURCE", "cannot plan the C entries",
+                                  path, 1);
+            goto cleanup;
+        }
+        result = compile_told(path, source, unit, by_summaries, reading->told,
+                              library, check_only, assume_contracts, output,
+                              &reading->later);
         if (result >= 0)
             goto cleanup;
         result = 1;
@@ -7013,6 +7022,8 @@ static int compile_v0_reading(const char *path, bool check_only,
             result = 0;
             goto cleanup;
         }
+        /* No body tells more about a main that is not there. */
+        reading->defined = entry_point;
         if (sum && !entry_point) {
             result =
                 report_error("C17-ENTRY-SIGNATURE",
@@ -7383,12 +7394,13 @@ cleanup:
     nl_checked_destroy(entry);
     if (reading->later && result > 1 &&
         reading->status != NL_CHECK_OUT_OF_MEMORY) {
-        const int told =
-            compile_told(path, source, unit, context, reading->told, library,
-                         check_only, assume_contracts, output, &reading->later);
+        const int told = compile_told(
+            path, source, unit, by_summaries, reading->told, library,
+            check_only, assume_contracts, output, &reading->later);
         if (told >= 0)
             result = told;
     }
+    nl_semantic_destroy(by_summaries);
     nl_syntax_tree_destroy(entry_tree);
     nl_parser_destroy(entry_parser);
     nl_source_destroy(entry_source);
