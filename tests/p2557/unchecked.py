@@ -107,6 +107,8 @@ FIELD = "fn of(x: ref<read,u8>) -> u8 { read(x) }\n"
 WHOLE = "fn all(q: ref<read,L>) -> u8 { read(q@k) }\n"
 BACK = "fn back(q: ref<read,L>) -> ptr<L> { ptr_from_ref(q) }\n"
 WRITE = "let w = ref_from_ptr(write, a, s); store(w@k, u8(9)); "
+MEET = ("fn put(w: ref<write,u8>, r: ref<read,u8>) -> u8 { let i = read(r); if (i < u8(2)) { store(w, u8(9)); "
+        "u8(1) - read(r) } else { u8(0) } }\n")
 SPOIL = "if (i < u8(2)) { " + WRITE + "let j = u8(1) - %s; unit } else { unit };"
 
 # The number of `unchecked` that the C names, and of calls that rely on them: the two calls of work are among these, and
@@ -232,6 +234,13 @@ WRONG = {
     "value_callee": ("INTEGER-ARITHMETIC-PRECISION", program(
         "fn put(w: ref<write,L>, r: ref<read,L>) -> u8 { let i = read(r@k); if (i < u8(2)) { store(w@k, u8(9)); "
         "u8(1) - read(r@k) } else { u8(0) } }\n", each("let w = ref_from_ptr(write, a, s); put(w, r);"))),
+    # What the author vouches for can be what the other ref leads to, also where a call goes by a summary.
+    "meet_joined": ("INTEGER-ARITHMETIC-RANGE", program(MEET, P + lent(R + WRITE + "store(w@k, u8(1)); put(w@k, r@k)"))),
+    "meet_loop": ("INTEGER-ARITHMETIC-PRECISION", program(MEET, each(WRITE + "store(w@k, u8(1)); let i = put(w@k, r@k);"))),
+    "meet_below": ("INTEGER-ARITHMETIC-PRECISION", program(
+        MEET + "fn over(w: ref<write,u8>, r: ref<read,u8>) -> u8 { put(w, r) }\n"
+        f"fn low(w: ref<write,u8>, p: ptr<L>, {STABLE}) -> u8 {{ {R} over(w, r@k) }}\n",
+        P + lent(WRITE + "store(w@k, u8(1)); low(w@k, p, s)"))),
     "payload": ("ALLOCATED-CLOSED-WORLD-PRECISION", program("", each(
         "let w = ref_from_ptr(write, a, s); match r@next { None => { unit }, Some(v) => { "
         f"store(w@next, {NONE}); let z = read(v); unit }}, }};"))),
