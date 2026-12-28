@@ -370,6 +370,7 @@ struct NLCheckedFragment {
     const NLSource *source;
     const NLSemanticContext *context;
     NLCheckedNodeView *nodes;
+    struct NLIssuedIndex *issued; /* owned, a cache over the nodes */
     size_t count, capacity;
     NLCheckedNodeId root;
     NLCheckedArm *arms;
@@ -589,6 +590,14 @@ static inline bool nl_fixed_frame_same(NLSemanticPlaceView a,
             return false;
     return true;
 }
+/* The next node after this one whose first result is the value, or zero. A
+ * node keeps the first result that it was added with until it is reissued. */
+NLCheckedNodeId nl_checked_issued(const NLCheckedFragment *, NLValueId,
+                                  NLCheckedNodeId after);
+/* The last copy of a product or a sum before this node, or of all of them. */
+NLCheckedNodeId nl_checked_package_copy(const NLCheckedFragment *,
+                                        NLCheckedNodeId before);
+void nl_checked_reissue(NLCheckedFragment *);
 NLCheckStatus nl_checked_add(NLCheckedFragment *, NLCheckedNodeView,
                              NLCheckedNodeId *);
 

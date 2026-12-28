@@ -248,8 +248,9 @@ static NLValueId copied_part(const NLCheckedFragment *f,
 {
     const NLCheckedNodeView *package = NULL;
     /* The later nodes have most of the newer values. */
-    for (size_t i = f->count; i-- > 0;) {
-        const NLCheckedNodeView *const n = &f->nodes[i];
+    for (NLCheckedNodeId id = nl_checked_package_copy(f, 0); id;
+         id = nl_checked_package_copy(f, id)) {
+        const NLCheckedNodeView *const n = &f->nodes[id - 1];
         if (n->results[0].value < value && n->type != type &&
             (!package || n->results[0].value > package->results[0].value) &&
             copy_source(n) &&
@@ -355,17 +356,18 @@ static NLValueId copy_origin_from(const NLCheckedFragment *home,
         const NLCheckedFragment *callee = NULL;
         NLValueId part = 0;
         bool issued = false;
-        for (size_t i = 0; i < f->count && !copy && !callee && !part; ++i) {
-            const NLCheckedNodeView *n = &f->nodes[i];
-            if (n->results[0].value != value || n->type != type ||
-                n->result_count != 1)
+        for (NLCheckedNodeId id = nl_checked_issued(f, value, 0);
+             id && !copy && !callee && !part;
+             id = nl_checked_issued(f, value, id)) {
+            const NLCheckedNodeView *n = &f->nodes[id - 1];
+            if (n->type != type || n->result_count != 1)
                 continue;
             issued |= integer_operation(n->kind);
             if (n->kind == NL_CHECKED_IDENTIFIER &&
                 n->value_use == NL_VALUE_COPIED)
                 copy = n;
             else if (n->kind == NL_CHECKED_REGISTERED_CALL)
-                callee = value_callee(f, i + 1, value);
+                callee = value_callee(f, id, value);
             else
                 part = copy_source(n);
         }
@@ -439,12 +441,12 @@ bool nl_integer_arithmetic_range_fits(const NLIntegerType *type, NLIntegerOp op,
 static const NLCheckedField *field_version(const NLCheckedFragment *f,
                                            NLValueId value)
 {
-    for (size_t i = 0; i < f->count; ++i) {
-        const NLCheckedNodeView *n = &f->nodes[i];
+    for (NLCheckedNodeId id = nl_checked_issued(f, value, 0); id;
+         id = nl_checked_issued(f, value, id)) {
+        const NLCheckedNodeView *n = &f->nodes[id - 1];
         if (n->kind == NL_CHECKED_FIELD_READ &&
             n->value_use == NL_VALUE_COPIED && n->result_count == 1 &&
-            n->results[0].value == value && n->field.present &&
-            n->field.dependency_compatible &&
+            n->field.present && n->field.dependency_compatible &&
             n->field.access == NL_ACCESS_READ && n->field.child_fact)
             return &n->field;
     }
@@ -529,14 +531,15 @@ static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
         copy_origin(owner, world, n->results[0].value, boolean);
     if (!value)
         return 0;
-    for (NLCheckedNodeId i = 1; i <= (*owner)->count; ++i) {
+    for (NLCheckedNodeId i = nl_checked_issued(*owner, value, 0); i;
+         i = nl_checked_issued(*owner, value, i)) {
         const NLCheckedNodeView *test = nl_checked_node_view(*owner, i);
         if ((nl_checked_usize_comparison_kind(test->kind) ||
              test->kind == NL_CHECKED_INTEGER_BINARY ||
              test->kind == NL_CHECKED_BOOL_NEGATION ||
              ((test->kind == NL_CHECKED_IF || test->kind == NL_CHECKED_MATCH) &&
               test->normal_arms > 1)) &&
-            test->result_count == 1 && test->results[0].value == value)
+            test->result_count == 1)
             return i;
     }
     return 0;
@@ -2350,10 +2353,11 @@ static NLCheckedNodeId range_copy_origin(const NLCheckedFragment **owner,
     if (!value)
         return 0;
     const size_t limit = origin == *owner ? use - 1 : origin->count;
-    for (NLCheckedNodeId id = 1; id <= limit; ++id) {
+    for (NLCheckedNodeId id = nl_checked_issued(origin, value, 0);
+         id && id <= limit; id = nl_checked_issued(origin, value, id)) {
         const NLCheckedNodeView *n = nl_checked_node_view(origin, id);
         if (n->type == copy->type && n->result_count == 1 &&
-            n->results[0].type == copy->type && n->results[0].value == value &&
+            n->results[0].type == copy->type &&
             (range_literal(n, type) ||
              (span_bounds && n->kind == NL_CHECKED_SPAN_LENGTH) ||
              range_operation(origin, n, type) != NL_INTEGER_INVALID ||
@@ -3083,10 +3087,11 @@ static void linear_free(NLIntegerLinear *l)
 static NLCheckedNodeId linear_producer(const NLCheckedFragment *f,
                                        NLValueId value, NLTypeId type)
 {
-    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
+    for (NLCheckedNodeId id = nl_checked_issued(f, value, 0); id;
+         id = nl_checked_issued(f, value, id)) {
         const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
         if (n->type != type || n->result_count != 1 ||
-            n->results[0].value != value || n->results[0].type != type)
+            n->results[0].type != type)
             continue;
         if (integer_operation(n->kind) || n->kind == NL_CHECKED_LOOP ||
             ((n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) &&
