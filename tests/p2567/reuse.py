@@ -3,7 +3,7 @@
 usage: reuse.py NEWLANGC CC
 
 Each pair has two uses of one function. The first is right, and the second is wrong for a reason that only its
-arguments tell. The wrong one is refused alone, before the right one and after it. The last program would walk more
+arguments tell. The wrong one is refused alone, before the right one and after it. The last programs would walk more
 bodies than the limit allows if each call walked one."""
 import subprocess
 import sys
@@ -207,6 +207,30 @@ DEEP = "fn f0(x: u32) -> u32 { if (x < u32(1000)) { x + u32(1) } else { x } }\n"
     assert(b == u32(14));
 }}
 """
+# The first of two arguments is a call that has an answer (#2609). There is no checked body to link to the second one.
+# The calls before it are so many that checking each of them again does not fit the limit.
+FIRST = """fn apart(a: usize, b: usize) -> usize { if (a > b) { return a - b; } else { unit }; return b; }
+fn step0(n: usize) -> usize { if (n > usize(100)) { return usize(1); } else { unit }; return usize(3); }
+""" + "".join(f"fn step{i}(n: usize) -> usize {{ " + " ".join(
+    f"let v{k} = step{i - 1}(n);" for k in range(8)) + " return v7; }\n" for i in range(1, 4)) + """fn two(n: usize) -> usize {
+    if (n > usize(100)) { return usize(5); } else { unit }; return usize(2);
+}
+fn probe(n: usize) -> usize {
+    let a = step3(n); let b = step3(n); let c = step3(n); let d = step3(n); let e = step3(n); let f = two(n);
+    return %s;
+}
+fn main() -> unit {
+    let low = probe(usize(5)); let high = probe(usize(500));
+    assert(low == usize(%d)); assert(high == usize(%d));
+}
+"""
+RUNS = {
+    f"{WIDTH**DEPTH} calls deep": DEEP,
+    "an answer as the first argument": FIRST % ("apart(step0(n), f)", 1, 5),
+    "an answer as the second argument": FIRST % ("apart(f, step0(n))", 3, 4),
+    "answers in arguments three deep": FIRST % (
+        "apart(apart(apart(step0(n), f), step0(n)), apart(two(n), step0(n)))", 3, 4),
+}
 
 
 def run(*command):
@@ -238,17 +262,18 @@ def main():
                 code, stderr = check(text)
                 if code != expected or "LIMIT]" in stderr:
                     failures.append(f"{label}: {code} {stderr[:300]}")
-        source.write_text(DEEP)
-        output, program = Path(name) / "deep.c", Path(name) / "deep"
-        for command in ((newlangc, "--emit-c17-to", output, source),
-                        (cc, "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", output, "-o", program), (program,)):
-            code, stderr = run(*command)
-            if code or stderr:
-                failures.append(f"{command[0]}: {code}: {stderr[:1000]}")
-                break
+        output, program = Path(name) / "run.c", Path(name) / "run"
+        for label, text in RUNS.items():
+            source.write_text(text)
+            for command in ((newlangc, "--emit-c17-to", output, source),
+                            (cc, "-std=c17", "-O1", "-Wall", "-Wextra", "-Werror", output, "-o", program), (program,)):
+                code, stderr = run(*command)
+                if code or stderr:
+                    failures.append(f"{label}: {command[0]}: {code}: {stderr[:1000]}")
+                    break
     return failures
 
 
 found = main()
-print("\n".join(found) or f"{len(PAIRS) + len(IN_CYCLES)} pairs, and {WIDTH**DEPTH} calls deep")
+print("\n".join(found) or f"{len(PAIRS) + len(IN_CYCLES)} pairs, and {', '.join(RUNS)}")
 sys.exit(bool(found))

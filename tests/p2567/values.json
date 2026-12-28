@@ -35,6 +35,7 @@
 "p1615/source/evaluated-unused.nl": {"calls": ["keep_second 11 3", "spare 50", "keep_second 11 11", "rows 44", "spare 50", "keep_second 11 11"], "conditions": [], "values": {"primary": 3, "equal_values": 11, "forwarded": 11}},
 "p1615/source/joined-actual.nl": {"calls": ["relay 19 33", "carry_right 0 19", "relay 29 41", "carry_right 8 41"], "conditions": [1, 0], "values": {"total": 19, "backup": 41, "residue": 1}},
 "p1615/source/nested-first-unknown.nl": {"calls": ["select_pair 23 68", "remainder 30", "first_of 23 4", "select_pair 43 19", "remainder 45", "first_of 19 6"], "conditions": [1, 0], "values": {}},
+"p1615/source/ordered-distinct.nl": {"calls": ["rows 44", "spare 42", "keep_second 11 3", "spare 50", "rows 28", "keep_second 11 7", "rows 45", "spare 63", "keep_second 11 11"], "conditions": [], "values": {"primary": 3, "secondary": 7, "equal_values": 11}},
 "p1615/source/ordered-unused.nl": {"calls": ["rows 44", "spare 42", "keep_second 11 3", "spare 50", "rows 28", "keep_second 11 7", "rows 44", "spare 50", "keep_second 11 11"], "conditions": [], "values": {"primary": 3, "secondary": 7, "equal_values": 11}},
 "p1615/source/route-pair.nl": {"calls": ["route 43 29", "route 83 17"], "conditions": [1, 0], "values": {"trip": 2, "remote": 13, "residue": 3}},
 "p1615/source/three-formals.nl": {"calls": ["center 11 23 37"], "conditions": [], "values": {"result": 23}},
