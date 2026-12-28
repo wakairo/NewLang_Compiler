@@ -53,18 +53,23 @@ typedef enum {
     NL_LINEAR_LIMIT
 } NLLinearAnswer;
 
+/* How to search. */
+typedef struct {
+    NLLinearMaximum maximum;
+    const void *atoms;
+    /* Each time that facts are combined, use that the goal is an integer. */
+    bool rounds;
+    size_t *work; /* NULL, or the steps so far */
+} NLLinearSearch;
+
 /* A yes is a proof from the facts, whatever way it was found. */
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
-                                const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms);
+                                const NLLinearForm *goal, NLLinearSearch);
 /* The same from facts that do not contradict each other. The list may hold
  * others that do, in any order. */
 NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
-                                const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms);
-NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
-                                     NLLinearMaximum maximum,
-                                     const void *atoms);
+                                const NLLinearForm *goal, NLLinearSearch);
+NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts, NLLinearSearch);
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b);
 
 #endif
