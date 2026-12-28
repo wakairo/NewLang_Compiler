@@ -51,7 +51,8 @@ void nl_checked_reissue(NLCheckedFragment *fragment)
     fragment->issued->count = 0;
 }
 
-/* It copies something that can have parts. */
+/* It copies something that can have parts, or something whose type this world
+ * does not know yet. */
 static bool package_copy(const NLCheckedFragment *f, const NLCheckedNodeView *n)
 {
     NLSemanticTypeView type;
