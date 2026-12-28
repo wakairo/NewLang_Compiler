@@ -109,7 +109,7 @@ fn f(t: ref<read,Bag>, c: ref<write,usize>, g: span<read,u8>, n: usize) -> u8 { 
 fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| let r = f(w, w@count, array_span(dd), usize(2)); assert(r == u8(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
 """,
     "owner_caller_fact_kept": """struct Bag { items: HeapArray<usize>, count: usize }
-fn f(t: ref<read,Bag>, n: usize) -> u8 { if (n == read(t@count)) { return u8(0); } else { unit };  f(t, n - usize(1)) }
+fn f(t: ref<read,Bag>, n: usize) -> u8 { if (n == usize(0)) { return if (read(t@count) == usize(0)) { u8(0) } else { u8(1) }; } else { unit };  f(t, n - usize(1)) }
 fn run(h: HeapArray<usize>) -> unit { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, usize(2)) } }; let x = loan_read(d) { |dd| read(element(array_span(dd), b@count)) }; assert(x == u8(1)); let Bag { items, count } = b; release_heap(items); }
 fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { run(h) }, } }
 """,
@@ -261,7 +261,7 @@ fn main() -> unit { unit }
 fn cell(b: ref<read,Box>, r: ref<write,Array<usize,2>>) -> unit { f(b, element(array_span(r), usize(0)), usize(1)); unit }
 fn g(b: ref<write,Box>) -> unit { if (usize(0) < len(array_span(b@items))) { cell(b, element(array_span(b@items), usize(0))) } else { unit } }
 """),
-    "owner_ptr_inside": ("P11-RECURSIVE-ANALYSIS-PRECISION", """struct P { at: ptr<usize>, count: usize }
+    "owner_ptr_inside": ("P11-RECURSIVE-ANALYSIS-PRECISION", """struct P { at: ptr<usize>, memory: Allocation }
 fn f(t: ref<read,P>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; f(t, n - usize(1)) }
 fn main() -> unit { unit }
 """),
