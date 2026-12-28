@@ -53,7 +53,7 @@ def main():
         changed.write_text(source.replace("got == usize(2)", "got == true"))
         result = SUPPORT["run"](compiler, "--check", changed)
         assert result.returncode != 0, result
-        assert b"changed.nl:14:" in result.stderr, result
+        assert b"changed.nl:13:" in result.stderr, result
 
     kept = sorted((HERE / "kept").glob("*.nl"))
     assert kept
