@@ -480,6 +480,22 @@ static bool failure(void)
         CHECK(test_unchanged(f.context, &before));
     }
     CHECK(success);
+    /* A set joins itself, whole or not at all. */
+    success = false;
+    NLControlExits *twice = NULL;
+    CHECK(nl_control_exits_union(&twice, set) == NL_CHECK_OK);
+    for (size_t n = 1; !success && n < 4000; ++n) {
+        allocations = 0;
+        failure_at = n;
+        const NLCheckStatus status = nl_control_exits_union(&twice, twice);
+        failure_at = 0;
+        success = status == NL_CHECK_OK;
+        CHECK(success || status == NL_CHECK_OUT_OF_MEMORY);
+        CHECK(nl_control_exits_count(twice) == (success ? 2U : 1U));
+        CHECK(nl_control_exit_projection_valid(twice, 0, set, 1));
+    }
+    CHECK(success && nl_control_exit_projection_valid(twice, 1, set, 1));
+    nl_control_exits_destroy(twice);
     success = false;
     for (size_t n = 1; n < 4000; ++n) {
         NLLoopHeader *h = NULL;
