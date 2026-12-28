@@ -22,6 +22,7 @@
 "insertion_sort": [["break j", "break j + usize(1)"], ["= i", "= i + usize(1)"]],
 "least_part": [["a <", "a >"], ["len(s)", "n"]],
 "lines_skipped": [["n + usize(1", "n + usize(3"], ["= from", "= from / usize(2)"]],
+"levels_twice": [["i < stop", "i <= stop"], ["least(n, len(s))", "least(n, n)"]],
 "lower_bound": [["values)", "values) + usize(1)"], ["lo <", "lo <="], ["lo, ", "lo, hi + "], ["1), hi", "1), hi + usize(1)"]],
 "lower_bound_prefix": [["n >", "n <"], ["mid = lo", "mid = hi"]],
 "many_calls": [["if (i < n)", "if (i <= n)"], ["* usize(2) + usize(1)", "* usize(2) + usize(2)"], ["len(d) - i", "i - len(d)"]],

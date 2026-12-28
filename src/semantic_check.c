@@ -10177,6 +10177,9 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                       const NLFunctionEntry *function,
                       const NLCheckedNodeId *arguments,
                       NLTypeId expected_parameter, bool without_numbers);
+enum {
+    WALKED_AGAIN = 64
+};
 static bool run_body(Check *caller, NLCheckedNodeId call_id,
                      const NLFunctionEntry *function,
                      const NLCheckedNodeId *arguments,
@@ -10199,7 +10202,10 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
             : NULL;
     while (found && !answer_covers(found, key))
         found = found->next;
-    if (found) {
+    /* The wide search also reads how the body came to its result. What costs
+     * little is walked again for that. */
+    const bool again = found && caller->wide && found->work <= WALKED_AGAIN;
+    if (found && !again) {
         answer_free(key);
         ++answers->used;
         answers->spared += found->work;
@@ -10228,7 +10234,7 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         *caller->body_budget + *caller->branch_budget + answers->spared - work;
     const NLCheckedFragment *const artifact = caller->artifact;
     const bool noted =
-        ok && artifact->body_count &&
+        ok && !again && artifact->body_count &&
         artifact->body_calls[artifact->body_count - 1] == call_id &&
         !artifact->bodies[artifact->body_count - 1]->asked_caller &&
         answer_note(caller, key, call_id, arguments, before, places, domains,
