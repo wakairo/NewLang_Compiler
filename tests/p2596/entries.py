@@ -4,7 +4,8 @@ usage: entries.py NEWLANGC CC
 
 Where the summaries prove every definition, a call does not open the body that it enters. So the number of the calls does
 not multiply the size of what they call. The C computes what the source says, whether a function needed the bodies of its
-callees or not. A small program first goes the way with the bodies. It is accepted where a large one is."""
+callees or not. A small program first goes the way with the bodies. It is accepted where a large one is, and a refusal by the way that
+came first leaves no message and no file."""
 import os
 import subprocess
 import sys
@@ -103,12 +104,15 @@ def faults(name, source, wanted, values=VALUES):
             f"    static const uint8_t wanted[] = {{{table}}};\n"
             "    for (unsigned i = 0; i < 256; ++i)\n        if (go((uint8_t)i) != wanted[i])\n            return 1;\n"
             "    return 0;\n}\n")
-        for what, command, files in (("--check", ("--check", given), ()),
-                                     ("a program", ("--emit-c17-to", folder / "main.c", given), ("main.c",)),
-                                     ("a library", ("--emit-c-library", folder / "lib", given), ("lib.c", "use.c"))):
+        for what, command, made, files in (
+                ("--check", ("--check", given), set(), ()),
+                ("a program", ("--emit-c17-to", folder / "main.c", given), {"main.c"}, ("main.c",)),
+                ("a library", ("--emit-c-library", folder / "lib", given), {"lib.c", "lib.h"}, ("lib.c", "use.c"))):
+            before = set(os.listdir(folder))
             code, told, most = tool(newlangc, *command)
-            if code or most > MOST:
-                yield f"{name}, {what}: exit {code}, {most} MB\n{told}"
+            new = set(os.listdir(folder)) - before
+            if code or told or new != made or most > MOST:
+                yield f"{name}, {what}: exit {code}, {most} MB, files {sorted(new)}\n{told}"
             elif files:
                 code, told, _ = native(folder, *(folder / f for f in files))
                 if code:
