@@ -326,10 +326,10 @@ bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
 /* A definition knows nothing of a struct that owns something and that only a
  * pointer names. */
 static bool unknown_owner(const NLSemanticContext *c, NLTypeId type,
-                          NLSemanticValueView held)
+                          NLValueId held)
 {
-    return !held.field_count && held.type == type &&
-           nl_owner_product_type(c, type);
+    return held && held <= c->value_count && !c->values[held - 1].field_count &&
+           c->values[held - 1].type == type && nl_owner_product_type(c, type);
 }
 
 static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
@@ -343,7 +343,7 @@ static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
     if (!p.current_value || p.current_value > c->value_count)
         return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticValueView v = c->values[p.current_value - 1];
-    if (unknown_owner(c, p.type, v))
+    if (unknown_owner(c, p.type, p.current_value))
         return NL_CHECK_OK;
     if (v.type != p.type ||
         v.field_count != c->types[p.type - 1].view.field_count ||
@@ -737,7 +737,7 @@ NLCheckStatus nl_fixed_validate(const NLSemanticContext *c)
             return NL_CHECK_INTERNAL_ERROR;
         if ((nl_fixed_type(c, p.type) || nl_nominal_instance(c, p.type)) &&
             p.fixed_field_count != c->types[p.type - 1].view.field_count &&
-            !unknown_owner(c, p.type, c->values[p.current_value - 1]))
+            !unknown_owner(c, p.type, p.current_value))
             return NL_CHECK_INTERNAL_ERROR;
         for (size_t f = 0; f < p.fixed_field_count; ++f) {
             const NLPlaceId id = p.fixed_fields[f];
