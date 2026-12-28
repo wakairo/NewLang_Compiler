@@ -150,8 +150,7 @@ USE = "let k = loan_read(d) { |s| let r = ref_from_ptr(read, old, s); read(r@p) 
 
 
 def rejected():
-    yield "carried", CARRIED.replace("USE", ""), "P14-LOOP-CARRY"
-    yield "carried-used", CARRIED.replace("USE", USE), "P14-LOOP-CARRY"
+    yield "carried-used", CARRIED.replace("USE", USE), "P3-UNKNOWN-PROVENANCE"
     for name, steps, code in broken():
         assert breaks(steps), name
         yield name, Source(steps).text, code

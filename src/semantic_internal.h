@@ -177,6 +177,7 @@ typedef struct {
 typedef struct NLFunctionBody {
     size_t owners;
     NLSource *source;
+    size_t start; /* of the source, in the text that it was copied from */
     NLSyntaxTree *syntax;
     char *parameter_names[NL_SEMANTIC_MAX_PARAMETERS];
     size_t count;

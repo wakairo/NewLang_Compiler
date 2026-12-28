@@ -26,6 +26,8 @@ typedef struct {
 NLCheckStatus nl_h_unchecked_prepare(NLCheckedFragment *);
 NLUncheckedProof *nl_h_unchecked_build(NLCheckedFragment *);
 const NLUncheckedProof *nl_h_unchecked_data(const NLCheckedFragment *);
+/* An operation whose record is its own node. */
+void nl_h_unchecked_read(NLCheckedFragment *, bool vouched);
 bool nl_h_unchecked_machine_only(const NLCheckedFragment *);
 bool nl_h_unchecked_present(const NLCheckedFragment *);
 /* A finite temporal guard, not a universal one-Domain/one-root law. */

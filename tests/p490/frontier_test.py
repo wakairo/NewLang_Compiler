@@ -78,13 +78,13 @@ def main():
     c1, c2 = [repo / x['source'] for x in frozen['cases']]
     refused = run([compiler, '--check', str(c2)])
     assert refused.returncode == 3 and not refused.stdout
-    assert 'error(precision)[NODE-JOIN-POST-PRECISION]' in refused.stderr
-    assert ':16:5-19:6:' in refused.stderr
+    assert 'error(precision)[P3-UNKNOWN-PROVENANCE]' in refused.stderr
+    assert ':18:33-18:34:' in refused.stderr
     records = [measure(compiler, control_probe, runtime_probe, cc, control, 'control', sanitizer),
                measure(compiler, probe, runtime_probe, cc, c1, 'C1', sanitizer)]
     print(json.dumps(dict(host=cc, sanitizer=sanitizer, cases=records,
                           C2=dict(check_exit=3, diagnostic=refused.stderr,
-                                  first_barrier='NODE-JOIN-POST-PRECISION',
+                                  first_barrier='P3-UNKNOWN-PROVENANCE',
                                   owned='NOT REACHED', C17='NOT REACHED', native='NOT REACHED')), indent=2))
     print('P490 C1 PHYSICAL READ PASS; C2 EXPECTED PRECISION STOP (RELOAN NOT REACHED)')
 

@@ -6593,6 +6593,7 @@ static int compile_exports(const char *path, const NLSource *source,
     ExportCall *const calls =
         calloc(root->data.function_unit.count, sizeof(*calls));
     CopyCallPlan plan = {.assume_contracts = assume_contracts,
+                         .source = nl_syntax_tree_source(unit),
                          .library = library ? library->name : NULL};
     ExportCall *cycles = NULL;
     size_t count = 0, cycle_count = 0;
@@ -7239,6 +7240,7 @@ copy_call:
     }
     if (admission == COPY_CALL_READY) {
         copy_calls.assume_contracts = assume_contracts;
+        copy_calls.source = source;
         /* Emission only reads the graph that the plan has validated. */
         nl_h_custody_hold(entry);
         const bool emitted =
@@ -7312,8 +7314,9 @@ static bool close_stage(DiagnosticStage *stage, FILE *stream)
  * error of either reading is the answer. Otherwise a program that either CHECK
  * accepts was refused by code generation alone, which --check would confirm;
  * that refusal is reported before one by CHECK. Of two refusals by CHECK, the
- * ordinary one tells about a loop, and the first about a declaration. A host
- * failure is no refusal: it is reported as it is. */
+ * ordinary one is reported. It does not depend on what a route can read, unless
+ * the ordinary route knows no such operation where the other one asks for a
+ * proof. A host failure is no refusal: it is reported as it is. */
 static int compile_unit(const char *path, const NLSource *source,
                         bool check_only, const char *export_name, FILE *output,
                         const ExportLibrary *library, bool assume_contracts,
@@ -7368,7 +7371,8 @@ static int compile_unit(const char *path, const NLSource *source,
                              status == NL_CHECK_OUT_OF_MEMORY;
         if (decided || readings[0].undeclared || readings[0].recursive ||
             (results[0] == CHECK_REFUSED &&
-             (results[i] == GENERATION_REFUSED || !readings[0].retained)))
+             (status != NL_CHECK_SEMANTIC_UNSUPPORTED ||
+              readings[0].status == status)))
             selected = i;
         if (decided || (!readings[0].retained && !readings[0].recursive &&
                         (results[0] == CHECK_REFUSED ? !readings[0].specialized

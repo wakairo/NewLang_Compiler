@@ -105,6 +105,7 @@ struct NLHOriginOwner {
     HResultPlans plans; /* of every world that a receipt was issued for */
     bool body_owned, closed, aborted, published;
     bool held; /* validated by the one reader that now walks the entry */
+    bool unchecked_read, vouched; /* of any fragment, by its own node */
 };
 static CustodyParent *custody_parent(const struct NLHOriginOwner *o,
                                      const NLCheckedFragment *f)
@@ -1523,11 +1524,18 @@ const NLUncheckedProof *nl_h_unchecked_data(const NLCheckedFragment *f)
     const CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
     return p ? p->unchecked : NULL;
 }
+void nl_h_unchecked_read(NLCheckedFragment *f, bool vouched)
+{
+    f->h_origin->unchecked_read = true;
+    f->h_origin->vouched |= vouched;
+}
 static bool unchecked_any(const NLCheckedFragment *f, bool assumed_only)
 {
     const struct NLHOriginOwner *o = f ? f->h_origin : NULL;
     if (!custody_parent(o, f))
         return false;
+    if (assumed_only ? o->vouched : o->unchecked_read)
+        return true;
     for (const CustodyParent *p = o->parents; p; p = p->next) {
         const NLUncheckedProof *records[] = {
             p->unchecked,

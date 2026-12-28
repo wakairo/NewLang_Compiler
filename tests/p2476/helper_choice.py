@@ -177,7 +177,7 @@ def main():
         once = program("returns")
         body = once[once.index("    match"):once.index("\n}\nfn main")]
         result = compiled(once.replace(body, body + ";\n" + body), "--check")
-        assert result.returncode == 3 and "ALLOCATED-CARDINALITY-PROFILE" in result.stderr, result
+        assert result.returncode == 3 and "CONTROL-PATH-LIMIT" in result.stderr, result
     assert (native, refused) == (216, 110), (native, refused)
     print(f"helper choices: {native} native runs, {refused} broken programs refused")
 

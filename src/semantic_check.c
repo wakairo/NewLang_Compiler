@@ -655,13 +655,28 @@ static void end_path_replay(Paths *paths, PathChoices arm, size_t used)
 }
 
 /* The target that an excluded arm assumed for its link lasts until the arm or
- * the function that goes on from it ends. No execution ever holds it. */
+ * the function that goes on from it ends, and one that an author vouched for
+ * no longer than its loan. No name ever leads to it. */
 static void forget_assumed(NLSemanticContext *c, size_t floor)
 {
     for (size_t i = floor; i < c->place_count; ++i)
         if (c->places[i].live && c->places[i].unreached &&
             c->places[i].independent_root)
             nl_raw_forget_root(c, i + 1);
+}
+
+/* A definition makes a root for each ref that it takes from a pointer of its
+ * caller. One iteration cannot hand it to the next. */
+static void forget_symbolic(Check *check, size_t floor)
+{
+    NLSemanticContext *const c = check->context;
+    for (size_t i = floor; check->definition && i < c->place_count; ++i) {
+        const NLSemanticPlaceView *const place = &c->places[i];
+        if (place->live && place->independent_root && !place->implicit_local &&
+            !place->placement.region && place->governing_domain &&
+            place->governing_domain <= check->symbolic_domains)
+            nl_raw_forget_root(c, i + 1);
+    }
 }
 
 /* No execution of this path enters the arm, so a violation there is no
@@ -14572,8 +14587,11 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
                      "entry");
                 return 0;
             }
-    if (!end_bindings(check, loop->bindings, syntax->span) ||
-        !end_operands(check, loop, results, count, syntax->span))
+    if (!end_bindings(check, loop->bindings, syntax->span))
+        return 0;
+    forget_assumed(check->context, loop->places);
+    forget_symbolic(check, loop->places);
+    if (!end_operands(check, loop, results, count, syntax->span))
         return 0;
     leave_borrowed_arms(check, loop->source_entry
                                    ? loop->source_entry->borrowed_arm
@@ -16173,7 +16191,8 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
             return false;
         if (nl_ordinary_scalar_loan_type(c, loop->types[i]) ||
             nl_owner_product_type(c, loop->types[i]) ||
-            nl_control_carried_package(entry, loop->types[i], slots[i]))
+            (!nl_root_pointer_type(c, loop->types[i]) &&
+             nl_control_carried_package(entry, loop->types[i], slots[i])))
             c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
                 true;
     }
@@ -16619,7 +16638,8 @@ check_body:
         const bool ref = join_ref_type(c, type);
         package = ordinary_loop_control(&loop) &&
                   (member_package_type(c, type) ||
-                   nl_ordinary_copy_sum_type(c, type));
+                   nl_ordinary_copy_sum_type(c, type) ||
+                   nl_root_pointer_type(c, type));
         for (i = 0; i < nl_control_exits_count(body.artifact->exits); ++i) {
             const NLControlExitView *edge =
                 nl_control_exit_view(body.artifact->exits, i);
@@ -16651,8 +16671,7 @@ check_body:
                     v.sum_owner || v.aggregate_owner ||
                     !((nl_heap_array_type(post, type) &&
                        nl_ordinary_copy_package(post, type, input, 0, 0)) ||
-                      nl_ordinary_copy_loose_product(post, type, input) ||
-                      nl_ordinary_sum_package(post, type, input))) {
+                      nl_control_carried_package(post, type, input))) {
                     loop_precision(check, syntax->span);
                     goto cleanup;
                 }
@@ -20418,9 +20437,31 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
     return id;
 }
 
-/* An author who writes `unchecked` vouches that a joined pointer leads to a
- * live root of the Domain. The candidates that do not are then left out, and
- * `assumed` says so. */
+/* A live root of the Domain, for a ref that can lead to one of several or that
+ * an author vouches for. No name leads to it, no value in it is known, and it
+ * is gone when the loan ends. */
+static bool unnamed_root(Check *check, NLTypeId type, NLDomainId domain,
+                         NLReferenceFacts *out, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    const NLValueId package = unknown_product_member(check, type, span, 0);
+    NLPlaceId place;
+    if (!package ||
+        !host(check, nl_sem_new_place(c, type, domain, true, package, &place),
+              span))
+        return false;
+    c->places[place - 1].unreached = true;
+    *out = (NLReferenceFacts){.place = place,
+                              .incarnation = c->places[place - 1].incarnation,
+                              .provenance = NL_PROVENANCE_VALID,
+                              .readable = true,
+                              .assumed = true};
+    return true;
+}
+
+/* An author who writes `unchecked` vouches that a pointer leads to a live root
+ * of the Domain. The candidates that do not are then left out, and `assumed`
+ * says so. */
 static NLCheckedNodeId
 checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
 {
@@ -20460,9 +20501,14 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
         pointer.reference.provenance == NL_PROVENANCE_UNKNOWN &&
         !pointer.reference.place && !pointer.reference_count;
     const bool joined_link = pointer.reference_count && !write &&
-                             !check->loop &&
+                             (!check->loop || assumed) &&
                              nl_root_pointer_type(c, pointer.type);
-    if (!abstract &&
+    /* Nothing is known of where the pointer leads. */
+    const bool promised =
+        assumed && !write && !pointer.reference_count &&
+        pointer.reference.provenance == NL_PROVENANCE_UNKNOWN &&
+        !pointer.reference.place && nl_root_pointer_type(c, pointer.type);
+    if (!abstract && !promised &&
         ((!joined_link && !concrete_ref(check, pv, syntax->span)) ||
          (!(joined_link && assumed) &&
           !reference_live(check, pv, syntax->span))))
@@ -20498,6 +20544,10 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
             return 0;
         }
         govern_symbolic_root(c, facts.place, domain);
+    } else if (promised) {
+        *assumed = true;
+        if (!unnamed_root(check, pt.target, domain, &facts, syntax->span))
+            return 0;
     } else if (abstract) {
         if (domain > check->symbolic_domains) {
             (void)concrete_ref(check, pv, syntax->span);
@@ -20585,8 +20635,14 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
          * through the ref yields one that nobody knows (spec 8.2). */
         for (size_t i = 0; i < result.reference_count; ++i)
             origins[i].assumed = assumed && *assumed;
-        if (result.reference_count == 1) {
-            facts = result.reference = origins[0];
+        if (result.reference_count == 1 || assumed) {
+            if (result.reference_count == 1)
+                facts = origins[0];
+            else if (!unnamed_root(check, pt.target, domain, &facts,
+                                   syntax->span))
+                return 0;
+            facts.scope = scope;
+            result.reference = facts;
             result.references = NULL;
             result.reference_count = 0;
         }
@@ -20656,8 +20712,7 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
     if (!node->unchecked_read)
         return checked_allocated_ref(check, syntax, NULL);
     NLSourceView spelling;
-    if (!check->allocated_slice || !check->in_source_loan ||
-        syntax->data.call.access != NL_ACCESS_READ ||
+    if (syntax->data.call.access != NL_ACCESS_READ ||
         syntax->data.call.argument_count != 2 ||
         !nl_source_view(check->source, syntax->span, &spelling) ||
         spelling.length < 9 || memcmp(spelling.bytes, "unchecked", 9)) {
@@ -20698,8 +20753,7 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
     unsigned assumed = 0;
     NLPlaceId target = 0;
     NLCheckedNodeId id = 0;
-    if (pointer.reference.provenance != NL_PROVENANCE_UNKNOWN ||
-        pointer.reference.place || pointer.reference_count) {
+    if (!opaque_value(nl_h_unchecked_data(check->artifact), pv)) {
         /* Known-false is never converted to assumed. Ordinary checked
          * acquisition keeps all of its existing checks and diagnostics. */
         bool selected = false;
@@ -20712,8 +20766,11 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
                 (void)imprecise(check);
             return 0;
         }
-        target = view(check, id)->lifetime_place;
-        assumed = selected ? NL_AUTHOR_PTR_TARGET_DOMAIN : 0;
+        view(check, id)->vouched = selected;
+        nl_h_unchecked_read(check->artifact, selected);
+        if (check->result_world)
+            retain_entry_world(check, check->result_world);
+        return id;
     } else {
         const NLUncheckedProof *recipe = nl_h_unchecked_data(check->artifact);
         if (!opaque_value(recipe, pv) || recipe->pointer_type != pointer.type ||
@@ -20829,7 +20886,8 @@ static NLCheckedNodeId allocated_domain_loan(Check *check,
         return 0;
     }
     NLSemanticContext *c = check->context;
-    size_t bindings = c->binding_count, scopes = c->scope_count;
+    const size_t bindings = c->binding_count, scopes = c->scope_count,
+                 places = c->place_count;
     NLCheckedNodeId id = loan(check, s);
     if (id == 0)
         return 0;
@@ -20897,6 +20955,7 @@ static NLCheckedNodeId allocated_domain_loan(Check *check,
     check->loop = saved_loop;
     if (body == 0)
         return 0;
+    forget_assumed(c, places);
     status = nl_sem_function_exit(c, scopes, c->place_count);
     if (status == NL_CHECK_SEMANTIC_ERROR) {
         fail(check, status, s->span, "P8-EXIT-DEPENDENCY",
