@@ -6685,7 +6685,7 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
 }
 
 /* A function that calls itself again can exchange every heap array that it
- * can write. */
+ * can write. The log of effects takes it as done. */
 static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
 {
     const NLSemanticContext *const c = check->context;
@@ -6693,8 +6693,10 @@ static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
     if (!c->types[root.type - 1].view.owns_heap)
         return true;
     if (nl_heap_array_type(c, root.type)) {
-        if (heap_array_idle(check, place, span))
+        if (heap_array_idle(check, place, span)) {
+            note_effect(check, place, EFFECT_EXCHANGE);
             return true;
+        }
         check->diagnostic.diagnostic.message =
             "this recursive call can replace a heap array that a span or an "
             "element ref in scope names; end its scope before the call, and "

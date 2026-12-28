@@ -47,6 +47,9 @@ SUMMARIES = [
     ("fn fresh(t: ref<write,T>) -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, "
      "Some(h) => { let o = replace(t@data, h); let u = replace(t@data, o); release_heap(u) }, } }",
      "t", "", [], ["t data!"], []),
+    # A call of a function that calls itself again can exchange what it can write.
+    ("fn begin(t: ref<write,T>, n: usize) -> unit { deeper(t, n) }",
+     "t", "", [], ["t data", "t data!", "t used"], []),
     ("fn below(a: ref<write,Q>, n: usize) -> unit { put(a@k, n); arm(a@p, true) }", "a", "", [], ["a k", "a p.i"], []),
     ("fn small(n: usize) -> usize { if (n < usize(10)) { n } else { usize(10) } }",
      "", "", [], [], [{"place": ".", "from": 0, "to": 10, "at_most": ["n"]}]),
@@ -77,6 +80,8 @@ WITHOUT = [
      "takes a ptr"),
     ("fn drop(h: HeapArray<usize>) -> unit { release_heap(h) }", "takes a heap array"),
     ("fn again(n: usize) -> usize { if (n == usize(0)) { n } else { again(n - usize(1)) } }", "in a cycle of calls"),
+    ("fn deeper(t: ref<write,T>, n: usize) -> unit { if (n == usize(0)) { store(t@used, n) } else { deeper(t, n - usize(1)) } }",
+     "in a cycle of calls"),
 ]
 CALLS = """fn main() -> unit {
     let x = usize(5);
