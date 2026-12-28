@@ -2752,8 +2752,7 @@ typedef struct {
     bool begins_wrong; /* a trial that failed before any step */
 } LinearRelation;
 
-/* The one that a check began with. It counts the work of all its questions. */
-static NLCheckedFragment *first_fragment(const NLCheckedFragment *f)
+NLCheckedFragment *nl_checked_first_fragment(const NLCheckedFragment *f)
 {
     f = function_fragment(f);
     while (f->value_caller)
@@ -4705,7 +4704,7 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
     const LinearScope site = {.edge = goal->fragment};
     bool contradictory = true;
     *found = false;
-    NLCheckedFragment *const first = first_fragment(goal->fragment);
+    NLCheckedFragment *const first = nl_checked_first_fragment(goal->fragment);
     /* The rest of the check then ends soon, without an answer to this. */
     if (first->proof_limit && first->proof_work >= first->proof_limit) {
         if (path.limited)

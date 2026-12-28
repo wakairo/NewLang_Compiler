@@ -650,15 +650,16 @@ static void number_order(const Check *check, SummaryDraft *draft,
     NLCheckedNodeId id, other;
     if (!nl_integer_kind(check->context->types[number.type - 1].view.kind))
         return;
-    /* The work does not count as the program's. */
-    NLCheckedFragment *const artifact = check->artifact;
-    const size_t work = artifact->proof_work, limit = artifact->proof_limit;
+    /* The work does not count as the program's. The fragment that the check
+     * began with counts it, also where this exit is in an arm or a loop. */
+    NLCheckedFragment *const first = nl_checked_first_fragment(check->artifact);
+    const size_t work = first->proof_work, limit = first->proof_limit;
     NLCheckStatus status = nl_checked_add(check->artifact, operand, &id);
     *failed |= status == NL_CHECK_OUT_OF_MEMORY;
     if (status != NL_CHECK_OK)
         return;
-    artifact->proof_limit = 0;
-    artifact->proof_room = &draft->room;
+    first->proof_limit = 0;
+    first->proof_room = &draft->room;
     for (size_t i = 0; i < f->count && i < 32 && draft->room; ++i) {
         operand.results[0].value = draft->values[i];
         if (!draft->values[i] || f->parameters[i] != number.type)
@@ -674,9 +675,9 @@ static void number_order(const Check *check, SummaryDraft *draft,
         if (same || number_at_most(check, other, id, ends))
             out->at_least |= UINT32_C(1) << i;
     }
-    artifact->proof_work = work;
-    artifact->proof_limit = limit;
-    artifact->proof_room = NULL;
+    first->proof_work = work;
+    first->proof_limit = limit;
+    first->proof_room = NULL;
     nl_checked_drop(check->artifact, count);
 }
 
