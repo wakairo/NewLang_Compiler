@@ -261,7 +261,7 @@ fn main() -> unit { unit }
 fn cell(b: ref<read,Box>, r: ref<write,Array<usize,2>>) -> unit { f(b, element(array_span(r), usize(0)), usize(1)); unit }
 fn g(b: ref<write,Box>) -> unit { if (usize(0) < len(array_span(b@items))) { cell(b, element(array_span(b@items), usize(0))) } else { unit } }
 """),
-    "owner_ptr_inside": ("P11-RECURSIVE-ANALYSIS-PRECISION", """struct P { at: ptr<usize>, memory: Allocation }
+    "owner_ptr_inside": ("P8-SIGNATURE-PRECISION", """struct P { at: ptr<usize>, memory: Allocation }
 fn f(t: ref<read,P>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; f(t, n - usize(1)) }
 fn main() -> unit { unit }
 """),
