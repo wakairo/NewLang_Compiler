@@ -3799,8 +3799,9 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
             if (active->body_function == function_id) {
                 fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
                      "P11-RECURSIVE-ANALYSIS-PRECISION",
-                     "only Copy values, and a ref or a span of them, can go "
-                     "in and out of functions that call each other again");
+                     "only Copy values, a ref or a span of them, and a ref to "
+                     "read a struct or an array that owns them, can go in and "
+                     "out of functions that call each other again");
                 return 0;
             }
         }
