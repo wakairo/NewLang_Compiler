@@ -156,10 +156,8 @@ NLCheckStatus nl_allocated_registry(NLSemanticContext *c, NLTypeId h,
     c->types[sum - 1].allocated_target = h;
     c->types[sum - 1].view.kind = NL_TYPE_SUM;
     c->types[sum - 1].view.variant_count = 2;
-    c->types[sum - 1].variant_types[1] = bundle;
-    s = string_copy("None", &c->types[sum - 1].variant_names[0]);
-    if (s == NL_CHECK_OK)
-        s = string_copy("Some", &c->types[sum - 1].variant_names[1]);
+    const NLSumVariant variants[] = {{"None", 0}, {"Some", bundle}};
+    s = nl_sem_set_variants(&c->types[sum - 1], variants, 2);
     if (s == NL_CHECK_OK)
         *option = sum;
     return s;

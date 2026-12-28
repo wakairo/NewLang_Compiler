@@ -20,7 +20,7 @@ typedef struct {
 /* A member that is added to these views has to be compared below. The reading
  * of the unit (ordinary_only, with_bodies, specialized, unentered, summaries)
  * is the same in all its worlds. */
-_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
+_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 328 &&
                                        sizeof(NLSemanticPlaceView) == 144 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
@@ -144,7 +144,10 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
     for (size_t i = 0; i < a->field_count; ++i)
         if (!same_content(p, a->fields[i], b->fields[i]))
             return false;
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+    /* One of them can have no list. */
+    const size_t left = nl_sem_payload_count(a),
+                 right = nl_sem_payload_count(b);
+    for (size_t i = 0; i < (left > right ? left : right); ++i)
         if (!same_bound(p, nl_sem_payload_bounds(a, i + 1),
                         nl_sem_payload_bounds(b, i + 1)))
             return false;

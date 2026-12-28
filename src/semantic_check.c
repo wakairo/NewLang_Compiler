@@ -26,6 +26,7 @@
 #include "syntax_internal.h"
 #include "unchecked_ref_internal.h"
 
+#include <inttypes.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2008,9 +2009,11 @@ static bool leave_borrowed_arm(Check *check, const BorrowedArm *arm)
     NLSemanticValueView *const whole =
         &c->values[c->places[arm->root - 1].current_value - 1];
     if (!whole->variant) {
-        whole->absent_variants = ~(UINT32_C(1) << (arm->variant - 1));
-        whole->absent_variants &=
-            (UINT32_C(1) << c->types[whole->type - 1].view.variant_count) - 1;
+        const size_t count = c->types[whole->type - 1].view.variant_count;
+        whole->absent_variants = 0;
+        for (size_t v = 1; v <= count; ++v)
+            if (v != arm->variant)
+                whole->absent_variants |= nl_sem_variant_bit(v);
     }
     return false;
 }
@@ -3088,7 +3091,7 @@ static bool cycle_arguments_covered(Check *, NLSourceSpan,
 static bool foreign_arguments_apart(Check *, NLCheckedNodeId,
                                     const NLFunctionEntry *,
                                     const NLCheckedNodeId *);
-static void summary_exit(Check *, NLCheckedNodeId);
+static void summary_exit(Check *, NLCheckedNodeId, bool ends);
 static bool names_foreign(const NLSemanticContext *, NLTypeId);
 static NLCheckedNodeId array_intrinsic(Check *, const NLSyntaxView *,
                                        NLCheckedKind);
@@ -8577,7 +8580,7 @@ static NLCheckedNodeId source_return(Check *check, const NLSyntaxView *syntax)
              "return expression must exactly match the function result");
         return 0;
     }
-    summary_exit(check, expression_id);
+    summary_exit(check, expression_id, false);
     if (check->capture_copy_body &&
         !host(check,
               nl_copy_body_exit(check->artifact, check->context,
@@ -8992,7 +8995,7 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                sizeof(result.results));
     }
     if (!check->terminated && syntax == check->function_block)
-        summary_exit(check, id);
+        summary_exit(check, id, true);
     if (!check->terminated && check->capture_copy_body &&
         check->artifact->body_owner != NULL &&
         syntax == nl_syntax_node_view(nl_syntax_tree_root(
@@ -9662,8 +9665,9 @@ static bool element_written(Check *check, NLValueId given, NLValueId now,
  */
 typedef struct {
     NLSemanticValueView view;
-    size_t first; /* of the members in the list below: fields, then the
-                   * payload, then what is known of each variant */
+    size_t first;  /* of the members in the list below: fields, then the
+                    * payload, then what is known of each variant */
+    size_t bounds; /* the number of the last ones */
 } AnswerPart;
 typedef struct {
     size_t parameter, depth, fields[NL_SEMANTIC_MAX_DEPTH], part;
@@ -9898,8 +9902,8 @@ static void key_value(KeyWriter *w, NLValueId id)
     key_add(w, v->variant);
     key_add(w, v->absent_variants);
     key_value(w, v->sum_payload);
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        key_value(w, v->payload_bounds ? v->payload_bounds[i] : 0);
+    for (size_t i = 1; i <= w->c->types[v->type - 1].view.variant_count; ++i)
+        key_value(w, nl_sem_payload_bounds(v, i));
 }
 
 /* The key of a call, or NULL if no answer can stand for it. */
@@ -10020,10 +10024,10 @@ static size_t answer_part(CallAnswer *a, const NLSemanticContext *c,
         v.length_value ||
         !grow(&a->parts, &a->part_count, sizeof(*a->parts), a->out_of_memory))
         return 0;
-    const size_t part = a->part_count,
-                 bounds = v.payload_bounds ? NL_SEMANTIC_MAX_VARIANTS : 0,
+    const size_t part = a->part_count, bounds = nl_sem_payload_count(&v),
                  first = a->member_count;
-    a->parts[part - 1] = (AnswerPart){.view = v, .first = first};
+    a->parts[part - 1] =
+        (AnswerPart){.view = v, .first = first, .bounds = bounds};
     for (size_t i = 0; i < v.field_count + 1 + bounds; ++i) {
         if (!grow(&a->members, &a->member_count, sizeof(*a->members),
                   a->out_of_memory))
@@ -10054,7 +10058,6 @@ static NLValueId answer_value(Check *check, const CallAnswer *a, size_t part,
     const size_t *const members = &a->members[from->first];
     NLSemanticValueView v = from->view;
     const size_t fields = v.field_count;
-    const bool bounded = v.payload_bounds != NULL;
     v.fields = NULL;
     v.payload_bounds = NULL;
     v.sum_payload = 0;
@@ -10068,9 +10071,9 @@ static NLValueId answer_value(Check *check, const CallAnswer *a, size_t part,
     if (members[fields] &&
         !(v.sum_payload = answer_value(check, a, members[fields], span)))
         return 0;
-    if (bounded) {
+    if (from->bounds) {
         NLValueId known[NL_SEMANTIC_MAX_VARIANTS] = {0};
-        for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+        for (size_t i = 0; i < from->bounds; ++i)
             if (members[fields + 1 + i]) {
                 known[i] =
                     answer_value(check, a, members[fields + 1 + i], span);
@@ -11495,12 +11498,6 @@ static void *join_room(Check *check, size_t edges, size_t size,
     return room->entries;
 }
 
-static bool absent_variant(const NLSemanticValueView *sum, size_t variant)
-{
-    return sum->variant ? sum->variant != variant
-                        : sum->absent_variants >> (variant - 1) & 1;
-}
-
 /* An incoming link may mention only originals already present in the common
  * world. The same numeric IDs can otherwise refer to separate branch-local
  * allocations. Preserve the whole set and never infer a writable loan. */
@@ -11612,7 +11609,7 @@ static bool incoming_payload(const CopyIncoming *incoming, size_t count,
     for (size_t edge = 0; edge < count; ++edge) {
         const CopyIncoming in = incoming[edge];
         const NLSemanticValueView *sum = &in.world->values[in.value - 1];
-        if (absent_variant(sum, variant))
+        if (nl_sem_absent_variant(sum, variant))
             continue;
         const NLValueId member = sum->variant
                                      ? sum->sum_payload
@@ -11650,11 +11647,11 @@ static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
     for (size_t v = 1; v <= link->view.variant_count; ++v) {
         size_t i = 0;
         while (i < count &&
-               absent_variant(&incoming[i].world->values[incoming[i].value - 1],
-                              v))
+               nl_sem_absent_variant(
+                   &incoming[i].world->values[incoming[i].value - 1], v))
             ++i;
         if (!value.variant && i == count)
-            value.absent_variants |= UINT32_C(1) << (v - 1);
+            value.absent_variants |= nl_sem_variant_bit(v);
         const NLTypeId type = link->variant_types[v - 1];
         if (!type || (value.variant && value.variant != v))
             continue;
@@ -11696,8 +11693,8 @@ static bool has_integer_bounds(const NLSemanticContext *c, NLValueId id)
         (nl_heap_array_type(c, value->type) && value->length_value &&
          has_integer_bounds(c, value->length_value)) ||
         (value->sum_payload && has_integer_bounds(c, value->sum_payload));
-    for (size_t i = 0; !found && i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        found = nl_sem_payload_bounds(value, i + 1) &&
+    for (size_t i = 0; !found && i < nl_sem_payload_count(value); ++i)
+        found = value->payload_bounds[i] &&
                 has_integer_bounds(c, value->payload_bounds[i]);
     for (size_t i = 0; !found && i < value->field_count; ++i)
         found = has_integer_bounds(c, value->fields[i]);
@@ -11757,15 +11754,16 @@ static bool join_bounds(Check *check, NLValueId joined,
                                  &supplied) ||
                join_bounds(check, value.sum_payload, members, supplied, span);
     const size_t variants = c->types[value.type - 1].view.variant_count;
-    uint32_t absent = 0;
+    uint64_t absent = 0;
     NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t v = 1; v <= variants; ++v) {
         size_t edge = 0;
         while (edge < count &&
-               absent_variant(
+               nl_sem_absent_variant(
                    &incoming[edge].world->values[incoming[edge].value - 1], v))
             ++edge;
-        absent |= (uint32_t)(edge == count) << (v - 1);
+        if (edge == count)
+            absent |= nl_sem_variant_bit(v);
         const NLTypeId type = c->types[value.type - 1].variant_types[v - 1];
         const bool known =
             type && incoming_payload(incoming, count, v, members, &supplied);
@@ -11928,12 +11926,12 @@ static bool different_links(const NLSemanticContext *c, CopyIncoming a,
             for (size_t i = 0; i < 2; ++i) {
                 const NLSemanticValueView *sum = i ? y : x;
                 payload[i] = (CopyIncoming){
-                    edge[i].world, absent_variant(sum, v) ? 0
+                    edge[i].world, nl_sem_absent_variant(sum, v) ? 0
                                    : sum->variant
                                        ? sum->sum_payload
                                        : nl_sem_payload_bounds(sum, v)};
             }
-            if (absent_variant(x, v) != absent_variant(y, v) ||
+            if (nl_sem_absent_variant(x, v) != nl_sem_absent_variant(y, v) ||
                 different_links(c, payload[0], payload[1]))
                 return true;
         }
@@ -12104,7 +12102,7 @@ static void keep_common_length(Check *check, NLValueId joined,
         join_room(check, count, sizeof(*members), span);
     if (!members)
         return;
-    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
+    for (size_t v = 1; v <= c->types[value->type - 1].view.variant_count; ++v) {
         size_t supplied;
         const NLValueId payload = value->variant == v
                                       ? value->sum_payload
@@ -16016,8 +16014,8 @@ static void settle_package(NLSemanticContext *c, NLValueId id,
         value->payload_bounds = NULL;
         value->absent_variants = 0;
     }
-    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v)
-        if (nl_sem_payload_bounds(value, v))
+    for (size_t v = 1; v <= nl_sem_payload_count(value); ++v)
+        if (value->payload_bounds[v - 1])
             settle_package(c, value->payload_bounds[v - 1], last,
                            !old                ? 0
                            : old->variant == v ? old->sum_payload
@@ -17464,8 +17462,7 @@ bool nl_packet_same_entry(const NLSemanticContext *a,
             x->option_target != y->option_target ||
             x->ordinary_result != y->ordinary_result ||
             !nl_same_ids(x->field_types, y->field_types, u.field_count) ||
-            memcmp(x->variant_types, y->variant_types,
-                   sizeof(x->variant_types)) != 0)
+            !nl_same_ids(x->variant_types, y->variant_types, u.variant_count))
             return false;
     }
     for (size_t i = 0; i < a->function_count; ++i)

@@ -34,6 +34,37 @@ static NLCheckStatus copy_name(const char *name, char **out)
     return NL_CHECK_OK;
 }
 
+NLCheckStatus nl_sem_set_variants(NLTypeEntry *entry,
+                                  const NLSumVariant *variants, size_t count)
+{
+    if (!count)
+        return NL_CHECK_OK;
+    size_t text = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t length = strlen(variants[i].name);
+        if (length >= (size_t)PTRDIFF_MAX - text)
+            return NL_CHECK_RESOURCE_LIMIT;
+        text += length + 1;
+    }
+    const size_t lists = count * (sizeof(NLTypeId) + sizeof(char *));
+    if (text > (size_t)PTRDIFF_MAX - lists)
+        return NL_CHECK_RESOURCE_LIMIT;
+    NLTypeId *const types = malloc(lists + text);
+    if (!types)
+        return NL_CHECK_OUT_OF_MEMORY;
+    const char **const names = (const char **)(types + count);
+    char *at = (char *)(names + count);
+    for (size_t i = 0; i < count; ++i) {
+        const size_t size = strlen(variants[i].name) + 1;
+        types[i] = variants[i].payload;
+        names[i] = memcpy(at, variants[i].name, size);
+        at += size;
+    }
+    entry->variant_types = types;
+    entry->variant_names = names;
+    return NL_CHECK_OK;
+}
+
 static NLCheckStatus copy_array(const void *source, size_t count, size_t size,
                                 void **out)
 {
@@ -58,8 +89,7 @@ void nl_semantic_destroy(NLSemanticContext *context)
     }
     for (size_t i = 0; i < context->type_count; ++i) {
         free(context->types[i].name);
-        for (size_t v = 0; v < context->types[i].view.variant_count; ++v)
-            free(context->types[i].variant_names[v]);
+        free(context->types[i].variant_types);
         const size_t names = nl_type_label_count(&context->types[i]);
         for (size_t f = 0; f < names; ++f) {
             free(context->types[i].field_names[f]);
@@ -126,15 +156,15 @@ NLCheckStatus nl_sem_extend_types(NLSemanticContext *copy,
             .allocated_target = source->types[i].allocated_target,
             .one_backing_target = source->types[i].one_backing_target};
         copy->types[i].field_types = source->types[i].field_types;
-        memcpy(copy->types[i].variant_types, source->types[i].variant_types,
-               sizeof(copy->types[i].variant_types));
         ++copy->type_count;
-        for (size_t v = 0; v < source->types[i].view.variant_count; ++v) {
-            status = copy_name(source->types[i].variant_names[v],
-                               &copy->types[i].variant_names[v]);
-            if (status != NL_CHECK_OK)
-                return status;
-        }
+        NLSumVariant variants[NL_SEMANTIC_MAX_VARIANTS];
+        const size_t count = source->types[i].view.variant_count;
+        for (size_t v = 0; v < count; ++v)
+            variants[v] = (NLSumVariant){source->types[i].variant_names[v],
+                                         source->types[i].variant_types[v]};
+        status = nl_sem_set_variants(&copy->types[i], variants, count);
+        if (status != NL_CHECK_OK)
+            return status;
         const size_t names = nl_type_label_count(&source->types[i]);
         for (size_t f = 0; f < names; ++f) {
             status = copy_name(source->types[i].field_names[f],
@@ -774,10 +804,10 @@ NLCheckStatus nl_sem_set_payload_bounds(NLSemanticContext *c,
                                         const NLValueId *bounds)
 {
     value->payload_bounds = NULL;
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+    const size_t count = c->types[value->type - 1].view.variant_count;
+    for (size_t i = 0; i < count; ++i)
         if (bounds[i])
-            return nl_list_ids(c, bounds, NL_SEMANTIC_MAX_VARIANTS,
-                               &value->payload_bounds);
+            return nl_list_ids(c, bounds, count, &value->payload_bounds);
     return NL_CHECK_OK;
 }
 
@@ -1711,6 +1741,7 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     if (!count || count > NL_SEMANTIC_MAX_VARIANTS)
         return NL_CHECK_RESOURCE_LIMIT;
     NLTypeEntry completed = *entry;
+    NLTypeId payloads[NL_SEMANTIC_MAX_VARIANTS];
     bool copy = true, discardable = true, heap = false, packages = true;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId payload = variants[i].payload;
@@ -1728,13 +1759,13 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
             copy &= view.is_copy;
             discardable &= view.is_discardable;
         }
-        completed.variant_types[i] = payload;
+        payloads[i] = payload;
     }
     /* No arm may hold an authority whose pair a join would have to keep. */
     if (heap && !packages)
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     NLSumLayout layout;
-    if (!nl_ordinary_sum_layout(c, completed.variant_types, count, &layout))
+    if (!nl_ordinary_sum_layout(c, payloads, count, &layout))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     size_t depth = 1;
     for (size_t i = 0; i < count; ++i) {
@@ -1748,15 +1779,10 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     }
     if (depth > NL_SEMANTIC_MAX_DEPTH)
         return NL_CHECK_RESOURCE_LIMIT;
-    for (size_t i = 0; i < count; ++i) {
-        const NLCheckStatus status =
-            copy_name(variants[i].name, &completed.variant_names[i]);
-        if (status != NL_CHECK_OK) {
-            for (size_t j = 0; j < i; ++j)
-                free(completed.variant_names[j]);
-            return status;
-        }
-    }
+    const NLCheckStatus status =
+        nl_sem_set_variants(&completed, variants, count);
+    if (status != NL_CHECK_OK)
+        return status;
     completed.incomplete = false;
     completed.ordinary_sum_depth = depth;
     completed.view = (NLSemanticTypeView){.kind = NL_TYPE_SUM,
@@ -1795,6 +1821,7 @@ static NLCheckStatus ordinary_sum_instance(NLSemanticContext *c, bool result,
     const NLTypeId option_target = result ? 0 : second;
     for (size_t i = 0; i < c->type_count; ++i)
         if (c->types[i].ordinary_sum_depth &&
+            c->types[i].view.variant_count == 2 &&
             c->types[i].ordinary_result == result &&
             c->types[i].option_target == option_target &&
             c->types[i].variant_types[0] == first &&
@@ -1813,8 +1840,7 @@ static NLCheckStatus ordinary_sum_instance(NLSemanticContext *c, bool result,
     status =
         append_storage(c->types, c->type_count, sizeof(*c->types), &storage);
     if (status != NL_CHECK_OK) {
-        free(entry.variant_names[0]);
-        free(entry.variant_names[1]);
+        free(entry.variant_types);
         return status;
     }
     c->types = storage;
@@ -1876,12 +1902,7 @@ NLCheckStatus nl_semantic_register_sum(NLSemanticContext *c, const char *name,
         NLTypeEntry *e = &candidate->types[id - 1];
         e->view.kind = NL_TYPE_SUM;
         e->view.variant_count = count;
-        for (size_t i = 0; i < count; ++i) {
-            e->variant_types[i] = variants[i].payload;
-            status = copy_name(variants[i].name, &e->variant_names[i]);
-            if (status != NL_CHECK_OK)
-                break;
-        }
+        status = nl_sem_set_variants(e, variants, count);
     }
     status = finish_candidate(c, candidate, status);
     if (status == NL_CHECK_OK)
