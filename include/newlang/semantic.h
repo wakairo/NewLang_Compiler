@@ -141,7 +141,7 @@ typedef struct {
     NLOccurrenceId
         occurrence_dependency; /* refs only, separate from provenance */
 } NLReferenceFacts;
-#define NL_SEMANTIC_MAX_VARIANTS 16 /* host budget, not language limit */
+#define NL_SEMANTIC_MAX_VARIANTS 64 /* host budget, not language limit */
 /* What was proved of an integer where it was evaluated. The endpoints are in
  * the order of its type. Zero and the all-ones pattern can lie strictly
  * between them, so each is excluded on its own. The proof belongs to the
@@ -188,8 +188,8 @@ typedef struct {
     bool scalar_known;
     bool span_open;
     bool span_formal; /* its length is unknown, whatever this call passed */
-    uint8_t reserved;
-    uint32_t absent_variants; /* see payload_bounds */
+    uint8_t reserved[5];
+    uint64_t absent_variants; /* see payload_bounds */
     size_t scalar_value;
     NLScalarBounds scalar_bounds;
     /* For a sum of unknown variant: an ended package per variant that holds

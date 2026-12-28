@@ -59,27 +59,24 @@ NLCheckStatus nl_recursive_option(NLSemanticContext *c, NLTypeId ptr,
                                    .is_copy = p.is_copy,
                                    .is_discardable = p.is_discardable,
                                    .variant_count = 2}};
-    option.variant_names[0] = owned("None");
-    option.variant_names[1] = owned("Some");
-    option.variant_types[1] = ptr;
+    const NLSumVariant variants[] = {{"None", 0}, {"Some", ptr}};
     if (link) {
+        const NLTypeId payloads[] = {0, ptr};
         NLSumLayout layout;
-        if (!nl_ordinary_sum_layout(c, option.variant_types, 2, &layout)) {
-            free(option.variant_names[0]);
-            free(option.variant_names[1]);
+        if (!nl_ordinary_sum_layout(c, payloads, 2, &layout))
             return NL_CHECK_SEMANTIC_UNSUPPORTED;
-        }
         option.ordinary_sum_depth = 2;
         option.view.layout_known = true;
         option.view.size = layout.size;
         option.view.alignment = layout.alignment;
     }
-    NLTypeEntry *table = NULL;
-    if (option.variant_names[0] != NULL && option.variant_names[1] != NULL)
-        table = realloc(c->types, (c->type_count + 1) * sizeof(*table));
+    const NLCheckStatus status = nl_sem_set_variants(&option, variants, 2);
+    if (status != NL_CHECK_OK)
+        return status;
+    NLTypeEntry *const table =
+        realloc(c->types, (c->type_count + 1) * sizeof(*table));
     if (table == NULL) {
-        free(option.variant_names[0]);
-        free(option.variant_names[1]);
+        free(option.variant_types);
         return NL_CHECK_OUT_OF_MEMORY;
     }
     c->types = table;
