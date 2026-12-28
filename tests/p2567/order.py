@@ -86,6 +86,65 @@ fn f(x: usize, y: usize) -> usize {{
 """ for compare in "><"] for name, number in WRONG.items()}
 
 
+# The first wide search is stopped by its small share in `m3_back`. The last one finds the proof. The names decide
+# which function is checked first, and that matters here.
+LAST = """fn less(n: usize) -> usize { if (n > usize(0)) { n - usize(1) } else { n } }
+fn rest(n: usize) -> usize { n % usize(7) }
+fn count(n: usize) -> usize {
+    loop (i = usize(0)) {
+        if (i < n) {
+            if (i == usize(9)) { break i; } else { unit };
+            continue(i + usize(1));
+        } else { break i; }
+    }
+}
+fn m1_few(n: usize) -> usize {
+    let a = if (n < usize(3)) { n + usize(1) } else { n / usize(2) };
+    let b = rest(n);
+    let c = less(a);
+    let d = loop (i = usize(0), last = usize(0)) {
+        if (i < c) {
+            if (i > usize(5)) { break last; } else { unit };
+            continue(i + usize(1), i);
+        } else { break last; }
+    };
+    d
+}
+fn m2_none(n: usize) -> usize { let a = n - n; let b = less(a); b }
+fn m3_back(n: usize) -> usize {
+    let a = if (n <= n) { n - n } else { n - n };
+    let b = m2_none(n);
+    let c = if (n < usize(8)) { n + usize(1) } else { n / usize(2) };
+    let d = if (a <= b) { b - a } else { a - b };
+    let e = if (c <= d) { d - c } else { c - d };
+    let f = if (d <= e) { e - d } else { d - e };
+    let g = count(f);
+    let h = f - g;
+    if (h <= n) { h } else { n }
+}
+fn m4_most(n: usize) -> usize {
+    let a = m1_few(n);
+    let b = rest(n);
+    let c = less(b);
+    let d = loop (i = usize(0), last = usize(0)) {
+        if (i < c) {
+            if (i > usize(5)) { break last; } else { unit };
+            continue(i + usize(1), i);
+        } else { break last; }
+    };
+    let e = loop (i = usize(0), last = usize(0)) {
+        if (i < d) {
+            if (i > usize(5)) { break last; } else { unit };
+            continue(i + usize(1), i);
+        } else { break last; }
+    };
+    let f = d - e;
+    let g = n - f;
+    c
+}
+"""
+
+
 def check(source):
     source = TYPES + source + MAIN
     ran = subprocess.run([newlangc, "--check", "/dev/stdin"], input=source, capture_output=True, text=True)
@@ -102,4 +161,6 @@ for name, (right, wrong) in DEAD.items():
     assert code == 0 and "note[UNENTERED-ARM]" in said, (name, code, said)
     code, said = check(wrong)
     assert code == 3 and "error(semantic)" in said, (name, code, said)
-print(f"{len(PAIRS) + len(DEAD)} pairs of programs")
+code, said = check(LAST)
+assert code == 0, (code, said)
+print(f"{len(PAIRS) + len(DEAD)} pairs of programs, and one that only the last search accepts")
