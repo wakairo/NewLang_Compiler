@@ -3857,16 +3857,13 @@ static NLFunctionBody *told_body(const NLSemanticContext *, size_t);
 static bool told_effects(Check *, size_t, const NLValueId *, NLSourceSpan);
 static void told_ranges(const Check *, size_t, NLValueId);
 
-/* Only the expression that enters the program opens the body of a function that
- * its own calls can enter again. */
+/* The expression that enters the program always opens the body. */
 static NLFunctionEntry called_function(const Check *check, size_t function_id)
 {
     NLFunctionEntry function = check->context->functions[function_id - 1];
     NLFunctionBody *const told = told_body(check->context, function_id);
-    if (function.summary && check->in_function_body)
-        function.body = function.summary;
-    else if (told)
-        function.body = told;
+    if (check->in_function_body && (function.summary || told))
+        function.body = function.summary ? function.summary : told;
     return function;
 }
 
@@ -23096,9 +23093,13 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
                                      !always, &trial);
         const bool stopped = trial.status == NL_CHECK_OUT_OF_MEMORY;
         if (!stopped && (always || (NL_SUMMARY_RETURN == RETURN_NEEDED &&
-                                    telling && !passes)))
+                                    telling && !passes))) {
             passes = try_definition(check, d->function, false, !always, true,
                                     &trial);
+            FunctionSummary *const s = summary_of(all, d->function);
+            if (s)
+                s->by_bodies = true;
+        }
         ok = !all->failed && !all->log.failed && !stopped &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
         if (!passes && !wide && !all->specialized) {
@@ -23126,9 +23127,33 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         }
     }
     check->context->summaries = NULL;
-    nl_summaries_destroy(all);
+    bool every = ok && !*refused && check->context->told;
+    for (size_t i = 0; every && i < total; ++i)
+        every = unit->checked[i];
+    if (every)
+        *check->context->told = all;
+    else
+        nl_summaries_destroy(all);
     free(order);
     return ok;
+}
+
+bool nl_summaries_tell(NLSummaries *all, size_t function, bool telling)
+{
+    const FunctionSummary *const s = summary_of(all, function);
+    all->telling = telling && !(s && s->by_bodies);
+    return all->telling;
+}
+
+bool nl_summaries_failed(const NLSummaries *all)
+{
+    return all->failed || all->log.failed;
+}
+
+const NLFunctionBody *nl_summary_body(const NLSemanticContext *c,
+                                      size_t function)
+{
+    return told_body(c, function);
 }
 
 /* Checks the functions that this one calls and that were not looked at yet, the

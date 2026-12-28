@@ -255,10 +255,20 @@ struct NLSemanticContext {
     /* Borrowed, or NULL: an audit compares what each definition tells of its
      * calls with what the check of each call finds. */
     struct NLSummaries *summaries;
+    /* Borrowed, or NULL: gets the summaries that proved every definition. */
+    struct NLSummaries **told;
 };
 typedef struct NLSummaries NLSummaries;
 NLSummaries *nl_summaries_create(bool audited);
 void nl_summaries_destroy(NLSummaries *);
+/* The calls in this function go by the summaries of their functions, or by the
+ * bodies. False for the bodies, also where the definition needed them. */
+bool nl_summaries_tell(NLSummaries *, size_t function, bool telling);
+/* Whether the host had no memory for a question about a summary. */
+bool nl_summaries_failed(const NLSummaries *);
+/* The body that a call walks which goes by the summary, or NULL. */
+const NLFunctionBody *nl_summary_body(const NLSemanticContext *,
+                                      size_t function);
 /* Writes one JSON object in each line: the summary of each function, each
  * answer of the check that the summary denies, and the counts. */
 bool nl_summaries_render(NLSummaries *, bool accepted, FILE *, size_t *wrong);

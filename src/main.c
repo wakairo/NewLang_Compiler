@@ -6581,6 +6581,36 @@ static int report_export_failure(const NLSource *source,
     return render_check_failure(source, &diagnostic, &(NLDiagnosticPath){0});
 }
 
+static int emit_library(const char *path, const ExportLibrary *library,
+                        const CopyCallPlan *plan,
+                        const NLSemanticContext *context,
+                        const ExportCall *calls, size_t count)
+{
+    const char *const slash = strrchr(path, '/');
+    char *origin = NULL;
+    size_t length = 0;
+    FILE *const stream = open_memstream(&origin, &length);
+    bool ok = stream != NULL;
+    if (ok) {
+        ok = fprintf(stream,
+                     "/* Generated from %s. Change that file, not this one.\n"
+                     " * newlangc " NEWLANG_VERSION
+                     ", sources " NEWLANG_SOURCE_IDENTITY "\n"
+                     " * --emit-c-library --contracts=%s */\n",
+                     slash ? slash + 1 : path,
+                     plan->assume_contracts ? "assume" : "check") >= 0;
+        ok =
+            fclose(stream) == 0 && ok && origin &&
+            export_emit_library(library, plan, context, calls, count, origin) &&
+            fflush(library->source) == 0 && fflush(library->header) == 0 &&
+            (!library->foreign || fflush(library->foreign) == 0);
+        free(origin);
+    }
+    return ok ? 0
+              : report_error("V0-C-OUTPUT", "failed to emit the C library",
+                             path, 1);
+}
+
 /* Checks every exported function as C calls it (section 31.1). With a library,
  * it then emits the functions, their C definitions and the header. */
 static int compile_exports(const char *path, const NLSource *source,
@@ -6657,16 +6687,17 @@ static int compile_exports(const char *path, const NLSource *source,
         /* The next call extends the context. This one is already validated. */
         nl_h_custody_hold(call->entry);
     }
-    result = 0;
-    if (!library)
+    if (!library) {
+        result = 0;
         goto done;
+    }
     if (!count) {
         result = report_error(
             "EXPORT-NONE", "a C library needs an export(c) function", path, 4);
         goto done;
     }
     const CopyCallAdmission bodies =
-        export_cycles(&plan, context, &cycles, &cycle_count);
+        export_told(&plan, context, NULL, &cycles, &cycle_count);
     if (bodies == COPY_CALL_RESOURCE) {
         result = report_error("V0-C-RESOURCE",
                               "cannot plan the recursive functions", path, 1);
@@ -6678,31 +6709,90 @@ static int compile_exports(const char *path, const NLSource *source,
                               "a type of the unit has no C17 carrier", path, 4);
         goto done;
     }
-    const char *const slash = strrchr(path, '/');
-    char *origin = NULL;
-    size_t length = 0;
-    FILE *const stream = open_memstream(&origin, &length);
-    bool ok = stream != NULL;
-    if (ok) {
-        ok = fprintf(stream,
-                     "/* Generated from %s. Change that file, not this one.\n"
-                     " * newlangc " NEWLANG_VERSION
-                     ", sources " NEWLANG_SOURCE_IDENTITY "\n"
-                     " * --emit-c-library --contracts=%s */\n",
-                     slash ? slash + 1 : path,
-                     assume_contracts ? "assume" : "check") >= 0;
-        ok = fclose(stream) == 0 && ok && origin &&
-             export_emit_library(library, &plan, context, calls, count,
-                                 origin) &&
-             fflush(library->source) == 0 && fflush(library->header) == 0 &&
-             (!library->foreign || fflush(library->foreign) == 0);
-        free(origin);
-    }
-    if (!ok)
-        result = report_error("V0-C-OUTPUT", "failed to emit the C library",
-                              path, 1);
+    result = emit_library(path, library, &plan, context, calls, count);
 done:
     export_calls_destroy(cycles, cycle_count);
+    export_calls_destroy(calls, count);
+    return result;
+}
+
+static bool called_from_c(const ExportCall *call)
+{
+    return call->declaration->data.function.exported;
+}
+
+/* Whether the function is the entry of a program (section 31). */
+static bool starts(const NLSemanticContext *c, size_t function)
+{
+    const NLFunctionEntry *const f = &c->functions[function - 1];
+    return !f->count && f->result == nl_semantic_unit_type(c) &&
+           strcmp(f->name, "main") == 0;
+}
+
+/* Checks the entries and plans the C where the summaries proved every
+ * definition: main, and what C calls. Each function is looked at once, and its
+ * calls go by the summaries. Negative where that does not do. Then the ordinary
+ * way, which opens the body of every call, decides from the start.
+ *
+ * Where the summaries save nothing, the ordinary way comes first: *later
+ * becomes true, and the call after its refusal has it true. Which of the
+ * two comes first changes no verdict: the size of a unit does not matter. */
+static int compile_told(const char *path, const NLSource *source,
+                        const NLSyntaxTree *unit, NLSemanticContext *context,
+                        NLSummaries *told, const ExportLibrary *library,
+                        bool check_only, bool assume_contracts, FILE *output,
+                        bool *later)
+{
+    const NLSyntaxView *const root =
+        nl_syntax_node_view(nl_syntax_tree_root(unit));
+    ExportCall *const calls =
+        calloc(root->data.function_unit.count, sizeof(*calls));
+    CopyCallPlan plan = {.assume_contracts = assume_contracts,
+                         .library = library ? library->name : NULL};
+    ExportCall *rest = NULL;
+    size_t count = 0, rest_count = 0;
+    CopyCallAdmission admission = calls ? COPY_CALL_READY : COPY_CALL_RESOURCE;
+    for (const NLSyntaxNode *n = root->data.function_unit.declarations;
+         n && admission == COPY_CALL_READY; n = nl_syntax_next_argument(n)) {
+        const NLSyntaxView *const declaration = nl_syntax_node_view(n);
+        if (declaration->kind != NL_SYNTAX_FUNCTION)
+            continue;
+        ExportCall call = {.declaration = declaration};
+        for (size_t i = 0; i < context->function_count; ++i)
+            if (nl_array4_word(source, declaration->data.function.name,
+                               context->functions[i].name))
+                call.function = i + 1;
+        if (called_from_c(&call) ? library || check_only
+                                 : !library && starts(context, call.function))
+            calls[count++] = call;
+    }
+    /* The ordinary way says what a unit without an entry lacks. */
+    if (admission == COPY_CALL_READY && !count)
+        admission = COPY_CALL_UNSUPPORTED;
+    if (admission == COPY_CALL_READY && !*later)
+        admission = export_walks_again(context, calls, count, later);
+    for (size_t i = 0; i < count && admission == COPY_CALL_READY; ++i)
+        admission = export_enter(check_only ? NULL : &plan, context, told,
+                                 &calls[i], called_from_c(&calls[i]));
+    if (admission == COPY_CALL_READY && !check_only)
+        admission = export_told(&plan, context, told, &rest, &rest_count);
+    if (admission == COPY_CALL_READY && !check_only)
+        admission = copy_call_complete(&plan, context);
+    int result = -1;
+    if (admission == COPY_CALL_RESOURCE)
+        result =
+            report_error("V0-C-RESOURCE", "cannot plan the C entries", path, 1);
+    else if (admission == COPY_CALL_READY && check_only)
+        result = 0;
+    else if (admission == COPY_CALL_READY && library)
+        result = emit_library(path, library, &plan, context, calls, count);
+    else if (admission == COPY_CALL_READY)
+        result = copy_call_emit(output, &plan, plan.entry_function) &&
+                         fflush(output) == 0
+                     ? 0
+                     : report_error("V0-C-OUTPUT", "failed to emit Checked-C",
+                                    path, 1);
+    export_calls_destroy(rest, rest_count);
     export_calls_destroy(calls, count);
     return result;
 }
@@ -6724,6 +6814,8 @@ typedef struct {
     NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
     NLUnenteredArms unentered; /* output: what to tell where it is accepted */
     NLSummaries *summaries;    /* input: to audit, or NULL */
+    NLSummaries *told; /* they proved every definition; owned, or NULL */
+    bool later;        /* output: they can decide if the ordinary way refuses */
 } UnitReading;
 
 /* An accepted unit that does not become C. A main with another result is one of
@@ -6831,6 +6923,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     context->specialized = &reading->specialized;
     context->unentered = &reading->unentered;
     context->summaries = reading->summaries;
+    context->told = &reading->told;
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
@@ -6875,6 +6968,15 @@ static int compile_v0_reading(const char *path, bool check_only,
                     path, 4);
                 goto cleanup;
             }
+    if (reading->told && !export_name &&
+        (library || !assume_contracts || !unit_asserts(unit))) {
+        result =
+            compile_told(path, source, unit, context, reading->told, library,
+                         check_only, assume_contracts, output, &reading->later);
+        if (result >= 0)
+            goto cleanup;
+        result = 1;
+    }
     if (library || check_only) {
         bool exports = library != NULL;
         for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
@@ -7000,7 +7102,7 @@ static int compile_v0_reading(const char *path, bool check_only,
         if (admission == COPY_CALL_READY) {
             nl_h_custody_hold(entry);
             admission =
-                export_cycles(&copy_calls, context, &cycles, &cycle_count);
+                export_told(&copy_calls, context, NULL, &cycles, &cycle_count);
             nl_h_custody_release(entry);
         }
         if (admission == COPY_CALL_READY)
@@ -7273,6 +7375,14 @@ cleanup:
     export_calls_destroy(cycles, cycle_count);
     free(export_call);
     nl_checked_destroy(entry);
+    if (reading->later && result > 1 &&
+        reading->status != NL_CHECK_OUT_OF_MEMORY) {
+        const int told =
+            compile_told(path, source, unit, context, reading->told, library,
+                         check_only, assume_contracts, output, &reading->later);
+        if (told >= 0)
+            result = told;
+    }
     nl_syntax_tree_destroy(entry_tree);
     nl_parser_destroy(entry_parser);
     nl_source_destroy(entry_source);
@@ -7361,6 +7471,7 @@ static int compile_unit(const char *path, const NLSource *source,
                     close_stage(&stages[i], NULL) && open_stage(&stages[i]);
             if (again) {
                 refusals[i] = (NLRefusal){0};
+                nl_summaries_destroy(readings[i].told);
                 readings[i] = (UnitReading){
                     .source = source, .ordinary = i == 1, .with_bodies = true};
             }
@@ -7397,8 +7508,10 @@ static int compile_unit(const char *path, const NLSource *source,
         else if (wrong)
             results[selected] = SUMMARY_DENIED;
     }
-    for (size_t i = 0; i < 2; ++i)
+    for (size_t i = 0; i < 2; ++i) {
         nl_summaries_destroy(readings[i].summaries);
+        nl_summaries_destroy(readings[i].told);
+    }
     return results[selected];
 }
 

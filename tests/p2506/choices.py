@@ -90,9 +90,12 @@ def main(compiler, host, sanitizer):
         refused("around-leak", around(step(CHOICE["FIRST"])), "P5-SCOPE-OBLIGATION")
         refused("around-twice", around(step(CHOICE["FIRST"] + CHOICE["again"]("first"))), "P3-USE-AFTER-CONSUME")
         refused("around-element", changed(around(step(FREE)), "left = n", "left = len(s)").replace("p = usize(0)", "p = usize(1)"), ELEMENT)
-        # The body of a loop follows no path of its own, so this stays refused.
+        # The body of a loop follows no path of its own, so the check that opens `choose` there refuses this. The summary
+        # of `choose` does not need the path.
         choose = CHOICE["BOTH"] + step("let picked = choose(v == u8(7), first, second); " + CHOICE["PICKED"])
-        refused("around-choice", around(choose), "P13-JOIN-PRECISION")
+        traced(host, sanitizer, directory, "around-choice",
+               SUPPORT["success"](compiler, write("around-choice", around(choose))).decode(), (False, True))
+        refused("around-choice-other", around(choose.replace("return second;", "return first;")), "P3-USE-AFTER-CONSUME")
 
 
 if __name__ == "__main__":
