@@ -67,6 +67,7 @@ GCC	p2437_loop_places.integration	carry:state=place,outcome=invalid carry:state=
 GCC	p2476_specialized_programs.integration	handoff:recipient=release,names=original handoff:recipient=release,names=renamed handoff:recipient=retain,names=original handoff:recipient=retain,names=renamed	both recipient decisions remain valid after renaming
 GCC	p2533_owner_sums_places.integration	custody:phase=adopt,outcome=invalid custody:phase=adopt,outcome=valid custody:phase=discharge,outcome=invalid custody:phase=discharge,outcome=valid custody:phase=extract,outcome=invalid custody:phase=extract,outcome=valid	reject duplicate use, invalid recovery and missing release
 GCC	p2567_values.integration	displaced:field=first,call=first displaced:field=first,call=second displaced:field=second,call=first displaced:field=second,call=second head:0f3e847abcce898b8adccccba5591fcad358e141 head:98d85428927fbf800b2db94ed5b74a3486598e27 head:ca746cda3b203de573dfd945e6d57eb39068e408	historical failure / observe replaced field and sibling across two calls for either field order
+GCC	p2596_audit_inputs.integration	cli:summaries	all tracked .nl inputs: each summary against the body, at each call
 GCC	p514_composition_native.integration	head:42aefeed502a5b9e7d80ffea0a8e8abd7f80aa48	historical failure
 GCC	p534_array_native.integration	head:0d8485459181663e03bb14da46009ec50ff56457	historical failure
 GCC	p5_parser.unit	head:122f265a850cf883894675358c8f54670b0faa28	historical failure

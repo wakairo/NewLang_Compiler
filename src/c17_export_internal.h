@@ -27,16 +27,20 @@ typedef struct {
     NLSemanticContext *alone; /* its own context, or NULL */
 } ExportCall;
 
+static void export_call_release(ExportCall *call)
+{
+    nl_h_custody_release(call->entry);
+    nl_checked_destroy(call->entry);
+    nl_syntax_tree_destroy(call->tree);
+    nl_parser_destroy(call->parser);
+    nl_source_destroy(call->source);
+    nl_semantic_destroy(call->alone);
+}
+
 static void export_calls_destroy(ExportCall *calls, size_t count)
 {
-    for (size_t i = 0; i < count; ++i) {
-        nl_h_custody_release(calls[i].entry);
-        nl_checked_destroy(calls[i].entry);
-        nl_syntax_tree_destroy(calls[i].tree);
-        nl_parser_destroy(calls[i].parser);
-        nl_source_destroy(calls[i].source);
-        nl_semantic_destroy(calls[i].alone);
-    }
+    for (size_t i = 0; i < count; ++i)
+        export_call_release(&calls[i]);
     free(calls);
 }
 
@@ -80,16 +84,112 @@ static NLCheckStatus export_call_check(ExportCall *call, NLSemanticContext *c,
     return status;
 }
 
-/* Plans the body of each function that a call saw only as its signature. The
- * calls live as long as the plan. Each has the values of its own body, as in
- * the check of the definition. Only the types are common, as the plan numbers
- * them.
- */
-static CopyCallAdmission export_cycles(CopyCallPlan *plan, NLSemanticContext *c,
-                                       ExportCall **calls, size_t *count)
+/* When the entries go by the summaries first (NEWLANG_SUMMARY_ENTRIES). The
+ * first and the last one are to compare with: the answer is the same. */
+enum {
+    ENTRIES_NEVER,
+    ENTRIES_NEEDED, /* where the ordinary way looks at much more than once */
+    ENTRIES_ALWAYS
+};
+/* That much, in nodes of the source. Below it the summaries save nothing. */
+enum {
+    WALKS_AGAIN = 1000
+};
+
+/* The nodes that a walk of the function and of all that it calls meets. A cycle
+ * goes on by its signatures. */
+static size_t export_walk(const NLSemanticContext *c, size_t function,
+                          size_t *walks, size_t *once)
+{
+    const NLFunctionBody *const body = c->functions[function - 1].body;
+    size_t *const known = &walks[function - 1];
+    if (*known || !body || body->foreign)
+        return *known;
+    size_t met = 0;
+    *known = 1;
+    for (const NLSyntaxNode *n = body->syntax->nodes; n; n = n->owned_next) {
+        ++met;
+        ++*once;
+        for (size_t i = 0;
+             n->view.kind == NL_SYNTAX_EXPR_CALL && i < c->function_count; ++i)
+            if (nl_array4_word(body->source, n->view.data.call.callee,
+                               c->functions[i].name)) {
+                const size_t below = export_walk(c, i + 1, walks, once);
+                met = below > SIZE_MAX / 2 - met ? SIZE_MAX / 2 : met + below;
+            }
+    }
+    return *known = met;
+}
+
+/* Whether the bodies of what the calls enter are worth more than one look. If
+ * not, the summaries can decide later. */
+static CopyCallAdmission export_walks_again(const NLSemanticContext *c,
+                                            const ExportCall *calls,
+                                            size_t count, bool *later)
+{
+    size_t *const walks = calloc(c->function_count + 1, sizeof(*walks));
+    size_t met = 0, once = 0;
+    if (!walks)
+        return COPY_CALL_RESOURCE;
+    for (size_t i = 0; i < count; ++i) {
+        const size_t below = export_walk(c, calls[i].function, walks, &once);
+        met = below > SIZE_MAX / 2 - met ? SIZE_MAX / 2 : met + below;
+    }
+    free(walks);
+    const bool much = met > once && met - once > WALKS_AGAIN;
+    *later = NL_SUMMARY_ENTRIES == ENTRIES_NEVER ||
+             (NL_SUMMARY_ENTRIES == ENTRIES_NEEDED && !much);
+    return *later ? COPY_CALL_UNSUPPORTED : COPY_CALL_READY;
+}
+
+/* Checks a call of the function in a context of its own, and plans the
+ * function. Each has the values of its own body, as in the check of the
+ * definition. Only the types are common, as the plan numbers them. With
+ * summaries, its calls go by them, and by the bodies only where they do not
+ * prove it. Without a plan it is only checked. */
+static CopyCallAdmission export_enter(CopyCallPlan *plan, NLSemanticContext *c,
+                                      NLSummaries *told, ExportCall *call,
+                                      bool external)
+{
+    bool telling = told && nl_summaries_tell(told, call->function, true);
+    for (;;) {
+        NLCheckDiagnostic ignored = {0};
+        NLCheckStatus status = nl_sem_clone(c, &call->alone);
+        if (status == NL_CHECK_OK) {
+            call->alone->summaries = told;
+            status = export_call_check(call, call->alone, &ignored);
+        }
+        if (status == NL_CHECK_OK)
+            status = nl_sem_extend_types(c, call->alone);
+        if (status == NL_CHECK_OUT_OF_MEMORY ||
+            (told && nl_summaries_failed(told)))
+            return COPY_CALL_RESOURCE;
+        if (status == NL_CHECK_OK)
+            break;
+        if (!telling)
+            return COPY_CALL_UNSUPPORTED;
+        export_call_release(call);
+        *call = (ExportCall){.declaration = call->declaration,
+                             .function = call->function};
+        telling = nl_summaries_tell(told, call->function, false);
+    }
+    const CopyCallAdmission admission =
+        plan ? copy_call_enter(plan, call->entry,
+                               nl_h_custody_entry_evidence(call->entry), true,
+                               external)
+             : COPY_CALL_READY;
+    nl_h_custody_hold(call->entry);
+    return admission;
+}
+
+/* Plans each function that a call saw only as its signature or its summary.
+ * The calls live as long as the plan. */
+static CopyCallAdmission export_told(CopyCallPlan *plan, NLSemanticContext *c,
+                                     NLSummaries *told, ExportCall **calls,
+                                     size_t *count)
 {
     for (size_t function = 0; function < c->function_count;) {
-        bool known = !plan->recursive[function];
+        bool known = !plan->told[function];
         for (size_t i = 0; !known && i < plan->count; ++i)
             known = plan->functions[i].id == function + 1;
         if (known) {
@@ -102,19 +202,8 @@ static CopyCallAdmission export_cycles(CopyCallPlan *plan, NLSemanticContext *c,
         *calls = more;
         ExportCall *const call = &more[(*count)++];
         *call = (ExportCall){.function = function + 1};
-        NLCheckDiagnostic ignored = {0};
-        NLCheckStatus status = nl_sem_clone(c, &call->alone);
-        if (status == NL_CHECK_OK)
-            status = export_call_check(call, call->alone, &ignored);
-        if (status == NL_CHECK_OK)
-            status = nl_sem_extend_types(c, call->alone);
-        if (status != NL_CHECK_OK)
-            return status == NL_CHECK_OUT_OF_MEMORY ? COPY_CALL_RESOURCE
-                                                    : COPY_CALL_UNSUPPORTED;
-        const CopyCallAdmission admission = copy_call_enter(
-            plan, call->entry, nl_h_custody_entry_evidence(call->entry), true,
-            true);
-        nl_h_custody_hold(call->entry);
+        const CopyCallAdmission admission =
+            export_enter(plan, c, told, call, true);
         if (admission != COPY_CALL_READY)
             return admission;
         function = 0; /* its body can call one that was passed over */

@@ -37,8 +37,9 @@ typedef struct {
     bool world_sealed;
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
-    bool calls_foreign;                      /* section 31.2 */
-    bool recursive[NL_SEMANTIC_MAX_ENTRIES]; /* called, by function */
+    bool calls_foreign; /* section 31.2 */
+    /* Called without the body, by function. Another entry has it. */
+    bool told[NL_SEMANTIC_MAX_ENTRIES];
     bool recurses;
     const char *library; /* the leaf name of the C library, or NULL */
 } CopyCallPlan;
@@ -1640,9 +1641,13 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
     /* Such a call saw the signature. Another entry has the body, and no answer
      * stands for either. */
-    const bool summary =
+    const NLFunctionBody *const told = nl_summary_body(c, call->function);
+    const bool cycle =
         body && decl->summary && body->body_owner == decl->summary;
-    const NLFunctionBody *const owner = summary ? decl->summary : decl->body;
+    const bool summary = cycle || (body && told && body->body_owner == told);
+    const NLFunctionBody *const owner = cycle     ? decl->summary
+                                        : summary ? told
+                                                  : decl->body;
     NLSemanticTypeView pointer;
     if ((call->answered
              ? body || !plan->world_sealed || decl->summary
@@ -1725,7 +1730,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         const NLBindingEntry *formal = &c->bindings[first + i - 1];
         if (!formal->hidden || !formal->name ||
-            strcmp(formal->name, decl->body->parameter_names[i]) != 0 ||
+            strcmp(formal->name, owner->parameter_names[i]) != 0 ||
             formal->view.type != decl->parameters[i])
             return false;
         if (nl_span_option_type(c, actual->type)) {
@@ -1812,8 +1817,8 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     if (!copy_call_body(plan, &entered, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
-    if (decl->summary)
-        plan->recurses = plan->recursive[call->function - 1] = true;
+    plan->recurses |= decl->summary != NULL;
+    plan->told[call->function - 1] |= decl->summary || summary;
     if (summary)
         return true;
     /* All invocations above are checked even though identical registered
@@ -3086,8 +3091,12 @@ static bool copy_call_foreign(CopyCallPlan *plan, const CopyCallFrame *frame,
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLFunctionEntry *decl =
         frame->function ? &c->functions[frame->function->id - 1] : NULL;
-    const bool summary = decl && decl->summary && frame->function->body &&
-                         frame->function->body->body_owner == decl->summary;
+    const NLFunctionBody *const owner = decl && frame->function->body
+                                            ? frame->function->body->body_owner
+                                            : NULL;
+    const bool summary =
+        owner && (owner == decl->summary ||
+                  owner == nl_summary_body(c, frame->function->id));
     if (!plan->world_sealed || !decl || !decl->body ||
         !(decl->body->foreign || summary) ||
         node->function != frame->function->id || node->type != decl->result ||
