@@ -1,0 +1,200 @@
+#ifndef NEWLANG_TOLD_CALL_INTERNAL_H
+#define NEWLANG_TOLD_CALL_INTERNAL_H
+
+#include "function_summary_internal.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+
+/* ---- A call that goes by the summary of the function (#2596) ----
+ *
+ * Such a call walks a short body that this file writes. The body does what the
+ * summary tells and nothing more: it changes the storage that the effects name
+ * and gives back a value of which only the relations are known. So whatever
+ * holds after it also holds after the function itself.
+ *
+ * A caller that needs more than that is checked again from the start, with the
+ * bodies of all that it calls. Nothing of the first check stays. */
+
+static void summary_forget(FunctionSummary *s)
+{
+    free(s->effects.effects);
+    free(s->relations.parts);
+    nl_body_release(s->body);
+    *s = (FunctionSummary){0};
+}
+
+typedef struct {
+    char text[NL_SEMANTIC_MAX_PARAMETERS * 128];
+    size_t size;
+} BodyText;
+
+static void body_write(BodyText *out, const char *format, ...)
+{
+    va_list arguments;
+    va_start(arguments, format);
+    const int length =
+        vsnprintf(out->text + out->size, sizeof(out->text) - out->size, format,
+                  arguments);
+    va_end(arguments);
+    out->size += (size_t)length;
+}
+
+/* The lesser or the greater one of the result and a parameter tells their
+ * order. */
+static void body_order(BodyText *out, const char *compare, uint32_t parameters,
+                       size_t *known)
+{
+    for (size_t i = 0; i < 32; ++i)
+        if (parameters >> i & 1) {
+            const size_t last = (*known)++;
+            body_write(out, "let r%zu=if(r%zu%sp%zu){r%zu}else{p%zu};", *known,
+                       last, compare, i, last, i);
+        }
+}
+
+/* Writes the body for the calls. A function that never returns, or that can
+ * exchange a heap array, gets none, and a call of it walks its own body. */
+static bool summary_body(const NLSemanticContext *c, const NLFunctionEntry *f,
+                         FunctionSummary *s)
+{
+    if (s->unused || !s->returns)
+        return true;
+    for (size_t i = 0; i < s->effects.count; ++i)
+        if (s->effects.effects[i].kind != EFFECT_CHANGE)
+            return true;
+    char names[NL_SEMANTIC_MAX_PARAMETERS][24];
+    NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
+    BodyText out = {.size = 0};
+    size_t known = 0;
+    const bool unit = f->result == nl_semantic_unit_type(c);
+    body_write(&out, unit ? "{c(" : "{let r0=c(");
+    for (size_t i = 0; i < f->count; ++i) {
+        (void)snprintf(names[i], sizeof(names[i]), "p%zu", i);
+        parameters[i] = (NLFunctionParameter){names[i], f->parameters[i]};
+        body_write(&out, "%s%s", i ? "," : "", names[i]);
+    }
+    body_write(&out, unit ? ")}" : ");");
+    const EffectPath whole = {0};
+    const Relation *const r = relation_at(&s->relations, &whole);
+    if (!unit && r && r->same) {
+        body_write(&out, "p%zu}", r->same - 1);
+    } else if (!unit) {
+        if (r) {
+            body_order(&out, "<=", r->at_most, &known);
+            body_order(&out, ">=", r->at_least, &known);
+        }
+        body_write(&out, "r%zu}", known);
+    }
+    if (nl_body_create_told(out.text, parameters, f->count, &s->body) !=
+        NL_CHECK_OK)
+        return false;
+    nl_syntax_use_fixed_arrays(s->body->syntax);
+    return true;
+}
+
+/* The body that a call goes by, or NULL where it needs the function's own. */
+static NLFunctionBody *told_body(const NLSemanticContext *c, size_t function)
+{
+    const NLSummaries *const all = c->summaries;
+    return all && all->telling && function <= all->function_count
+               ? all->functions[function - 1].body
+               : NULL;
+}
+
+static bool effect_forget(Check *check, NLPlaceId place, const LentPlace *lent,
+                          NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    if (c->types[c->places[place - 1].type - 1].view.owns_heap) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "SUMMARY-OWNER",
+             "an effect of the call covers a whole owner");
+        return false;
+    }
+    return element_change_allowed(check, place, lent->value, span) &&
+           forget_place(check, place, span);
+}
+
+/* Forgets what an effect can change below a place. What a sum holds goes with
+ * the whole sum. */
+static bool effect_apply(Check *check, NLPlaceId place, const LentPlace *lent,
+                         const EffectPath *path, size_t depth,
+                         NLSourceSpan span)
+{
+    const size_t count = check->context->places[place - 1].fixed_field_count;
+    const bool inside = depth < path->depth;
+    const size_t step = inside ? path->steps[depth] : EFFECT_ELEMENT;
+    if (step == EFFECT_PAYLOAD || !count)
+        /* Elements that the Array does not have are no place at all. */
+        return (inside && step == EFFECT_ELEMENT) ||
+               effect_forget(check, place, lent, span);
+    for (size_t i = 0; i < count; ++i) {
+        if (step != EFFECT_ELEMENT
+                ? i != step
+                : !depth && lent->span && (i < lent->start || i >= lent->end))
+            continue;
+        const NLPlaceId part =
+            check->context->places[place - 1].fixed_fields[i];
+        if (!(inside ? effect_apply(check, part, lent, path, depth + 1, span)
+                     : effect_forget(check, part, lent, span)))
+            return false;
+    }
+    return true;
+}
+
+/* Shows the premises of the call, and then takes its effects. */
+static bool told_effects(Check *check, size_t function, const NLValueId *values,
+                         NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLFunctionEntry *const f = &c->functions[function - 1];
+    const FunctionSummary *const s = summary_of(c->summaries, function);
+    Lent lent = lent_places(c, f->parameters, values, f->count);
+    const char *const refused = summary_refuses(check, f, s, &lent, span);
+    bool ok = !refused;
+    if (refused)
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "SUMMARY-PREMISE",
+             refused);
+    for (size_t i = 0; ok && i < s->effects.count; ++i)
+        for (size_t j = 0; ok && j < lent.count; ++j)
+            if (lent.places[j].parameter == s->effects.effects[i].parameter) {
+                ok = effect_apply(check, lent.places[j].place, &lent.places[j],
+                                  &s->effects.effects[i].path, 0, span);
+                if (ok)
+                    refresh_sum_bindings(check, lent.places[j].place);
+            }
+    free(lent.places);
+    return ok;
+}
+
+/* The ranges of the numbers in a result. What is known of a sum is not used. */
+static void told_ranges(const Check *check, size_t function, NLValueId result)
+{
+    const NLSemanticContext *const c = check->context;
+    const Relations *const known =
+        &summary_of(c->summaries, function)->relations;
+    for (size_t i = 0; i < known->count; ++i) {
+        const Relation *const r = &known->parts[i];
+        NLValueId id = result;
+        for (size_t k = 0; id && k < r->path.depth; ++k) {
+            const NLSemanticValueView *const v = &c->values[id - 1];
+            id = c->types[v->type - 1].view.kind != NL_TYPE_SUM &&
+                         r->path.steps[k] < v->field_count
+                     ? v->fields[r->path.steps[k]]
+                     : 0;
+        }
+        if (!id || !r->ranged)
+            continue;
+        NLSemanticValueView *const v = &c->values[id - 1];
+        if (nl_integer_kind(c->types[v->type - 1].view.kind)) {
+            v->scalar_bounds = (NLScalarBounds){.present = true,
+                                                .lower = r->range.lower,
+                                                .upper = r->range.upper};
+        } else if (r->range.lower == r->range.upper) {
+            v->scalar_known = true;
+            v->scalar_value = r->range.lower;
+        }
+    }
+}
+
+#endif

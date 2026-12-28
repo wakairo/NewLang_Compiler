@@ -95,11 +95,20 @@ NLCheckStatus nl_body_create_summary(const NLFunctionParameter *parameters,
         strcat(text, parameters[i].name);
     }
     strcat(text, ")}");
+    const NLCheckStatus status =
+        nl_body_create_told(text, parameters, count, out);
+    free(text);
+    return status;
+}
+
+NLCheckStatus nl_body_create_told(const char *text,
+                                  const NLFunctionParameter *parameters,
+                                  size_t count, NLFunctionBody **out)
+{
     const size_t length = strlen(text);
     NLSource *source = NULL;
     const NLSourceStatus created =
         nl_source_create(text, length, "<summary>", &source);
-    free(text);
     NLFunctionBody *body = NULL;
     NLCheckStatus status =
         created == NL_SOURCE_OK

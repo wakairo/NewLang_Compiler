@@ -232,6 +232,8 @@ struct NLSemanticContext {
     /* Every loop is an ordinary one, and every entry keeps its world for the
      * ordinary emitter. No specialized route takes a part of the unit. */
     bool ordinary_only;
+    /* No call of a definition goes by a summary (#2596). */
+    bool with_bodies;
     bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
     NLUnenteredArms *unentered; /* borrowed, or NULL */
     /* Borrowed, or NULL: an audit compares what each definition tells of its
@@ -239,7 +241,7 @@ struct NLSemanticContext {
     struct NLSummaries *summaries;
 };
 typedef struct NLSummaries NLSummaries;
-NLSummaries *nl_summaries_create(void);
+NLSummaries *nl_summaries_create(bool audited);
 void nl_summaries_destroy(NLSummaries *);
 /* Writes one JSON object in each line: the summary of each function, each
  * answer of the check that the summary denies, and the counts. */
@@ -468,6 +470,9 @@ NLCheckStatus nl_body_create(const NLSyntaxTree *, const NLFunctionParameter *,
 /* A body with one operation that does what the signature tells. */
 NLCheckStatus nl_body_create_summary(const NLFunctionParameter *, size_t,
                                      NLFunctionBody **);
+/* The same, where the text around that operation tells more of the result. */
+NLCheckStatus nl_body_create_told(const char *text, const NLFunctionParameter *,
+                                  size_t, NLFunctionBody **);
 /* The body of a function that C defines under `name`: one call with its
  * parameters. */
 NLCheckStatus nl_body_create_foreign(const char *name,

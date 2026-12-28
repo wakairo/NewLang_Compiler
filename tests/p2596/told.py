@@ -1,0 +1,163 @@
+"""What a call can forget, change and tell when it goes by the summary of the function (#2596).
+
+usage: told.py NEWLANGC
+
+No one calls the functions that are tried here, so only the check of their definitions decides. In each pair the first
+one uses a fact that the call does not leave, and has to be refused. The second one differs in the call or in the use,
+and has to be accepted."""
+import re
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+newlangc = sys.argv[1]
+
+LIBRARY = """struct P { i: usize, j: usize }
+struct Q { p: P, k: usize }
+struct T { data: HeapArray<usize>, used: usize }
+sum V { A(usize), B, }
+unchecked extern(c) fn outside(a: ref<write,usize>) -> unit;
+fn put(a: ref<write,usize>, n: usize) -> unit { store(a, n) }
+fn trade(a: ref<write,usize>, b: ref<write,usize>) -> unit { swap(a, b) }
+fn maybe(a: ref<write,usize>, c: bool) -> unit { if (c) { store(a, usize(9)) } else { unit } }
+fn rounds(a: ref<write,usize>, n: usize) -> unit {
+    loop (i = usize(0)) { if (i < n) { store(a, i); continue(i + usize(1)); } else { break unit; } }
+}
+fn at(d: span<write,usize>, n: usize) -> unit { if (n < len(d)) { store(element(d, n), n) } else { unit } }
+fn fill(d: span<write,usize>, s: span<read,usize>) -> unit {
+    if (len(d) == len(s)) { copy_elements(d, s) } else { unit }
+}
+fn foreign(a: ref<write,P>) -> unit { outside(a@j) }
+fn through(d: span<write,usize>, n: usize) -> unit { if (usize(0) < len(d)) { put(element(d, usize(0)), n) } else { unit } }
+fn deep(a: ref<write,Q>, n: usize) -> unit { put(a@k, n); let w = a@p; put(w@i, n) }
+fn drop(a: ref<write,V>) -> unit { store(a, V::B) }
+fn set(a: ref<write,V>, n: usize) -> unit { match a { A(k) => { store(k, n) }, B => { unit }, } }
+fn renew(t: ref<write,T>, n: usize) -> unit {
+    match try_heap_array<usize>(n) { None => { unit }, Some(h) => { let o = replace(t@data, h); release_heap(o) }, }
+}
+fn before(n: usize) -> usize { if (n > usize(0)) { n - usize(1) } else { n } }
+fn keeps(a: ref<write,usize>, b: ref<read,usize>, s: span<read,u8>) -> u8 {
+    let k = read(b);
+    if (k < len(s)) { store(a, usize(9)); read(element(s, read(b))) } else { u8(0) }
+}
+fn least(n: usize, m: usize) -> usize { if (n < m) { n } else { m } }
+fn most(n: usize, m: usize) -> usize { if (n < m) { m } else { n } }
+fn ten(n: usize) -> usize { if (n < usize(10)) { n } else { usize(10) } }
+fn early(n: usize) -> usize { if (n > usize(20)) { return usize(20); } else { unit }; usize(3) }
+fn some(c: bool, n: usize, m: usize) -> usize { if (c) { n } else { m } }
+fn jump(c: bool, n: usize, m: usize) -> usize { if (c) { return m; } else { unit }; if (n < m) { n } else { m } }
+fn second(n: usize, m: usize) -> usize { m }
+fn pair(n: usize) -> P { if (n < usize(4)) { P { i: n, j: usize(7) } } else { P { i: usize(4), j: usize(5) } } }
+fn one(h: HeapArray<u8>, v: u8) -> HeapArray<u8> {
+    loan_write(h) { |r| let s = array_span(r); if (usize(0) < len(s)) { store(element(s, usize(0)), v) } else { unit } };
+    h
+}
+fn address(a: ref<read,usize>) -> unit { let p = ptr_from_ref(a); }
+fn addresses(a: ref<read,usize>) -> unit { address(a) }
+fn first(s: span<read,u8>, i: usize, c: bool) -> usize {
+    if (c) { if (i < len(s)) { i } else { usize(0) } } else { usize(1) }
+}
+"""
+
+
+def number(call, use="read(a)"):
+    """`a` is below the length, then comes the call, and then the same place is the index."""
+    return ("fn tried(a: ref<write,usize>, b: ref<write,usize>, s: span<read,u8>, n: usize) -> u8 { "
+            f"if (read(a) < len(s)) {{ {call}; read(element(s, {use})) }} else {{ u8(0) }} }}")
+
+
+def element(call):
+    return ("fn tried(d: span<write,usize>, e: span<write,usize>, s: span<read,u8>, g: ref<write,Array<usize,3>>, n: usize) -> u8 { "
+            "let o = array_span(g); let k = read(element(o, usize(1))); "
+            f"if (k < len(s)) {{ {call}; read(element(s, read(element(o, usize(1))))) }} else {{ u8(0) }} }}")
+
+
+def field(use, call):
+    return ("fn tried(q: ref<write,Q>, s: span<read,u8>, n: usize) -> u8 { let w = q@p; "
+            f"if (read({use}) < len(s)) {{ {call}; read(element(s, read({use}))) }} else {{ u8(0) }} }}")
+
+
+def result(refused, accepted, head="n: usize, m: usize, c: bool"):
+    return tuple(f"fn tried({head}) -> usize {{ {body} }}" for body in (refused, accepted))
+
+
+# Its definition needs more than the summary of `before` tells.
+HALVES = """fn halves(a: ref<write,usize>, b: ref<write,usize>, n: usize) -> usize {
+    if (n < usize(8)) { put(a, n); put(b, n); usize(6) - before(n) } else { usize(0) }
+}
+"""
+WORK = Path(__file__).with_name("two_paths.nl").read_text().partition("fn main()")[0]
+PAIRS = {
+    "a store": (number("put(a, n)"), number("put(b, n)")),
+    "the first of a swap": (number("trade(a, b)"), number("put(b, n)")),
+    "the second of a swap": (number("trade(b, a)"), number("put(b, n)")),
+    "a Change in one arm": (number("maybe(a, n > usize(3))"), number("maybe(b, n > usize(3))")),
+    "a Change in a loop": (number("rounds(a, n)"), number("rounds(b, n)")),
+    "a Change after another call": (number("put(b, n); put(a, n)"), number("put(b, n); put(b, n)")),
+    "an element": (element("at(o, n)"), element("at(e, n)")),
+    "a copy of elements": (element("fill(o, d)"), element("fill(e, d)")),
+    "an element that is lent on": (element("through(subspan(o, usize(1), usize(2)), n)"),
+                                   element("through(subspan(o, usize(0), usize(1)), n)")),
+    "what C writes": (field("w@j", "foreign(q@p)"), field("w@i", "foreign(q@p)")),
+    "a field of a callee's callee": (field("q@k", "deep(q, n)"), field("w@j", "deep(q, n)")),
+    "an inner field of a callee's callee": (field("w@i", "deep(q, n)"), field("w@j", "deep(q, n)")),
+    "a Change in a function that goes back": (HALVES + number("let z = halves(b, a, n)"),
+                                              HALVES + number("let z = halves(b, b, n)")),
+    "one place for two arguments": (
+        "fn tried(a: ref<write,usize>, b: ref<read,usize>, s: span<read,u8>) -> u8 { keeps(a, a, s) }",
+        "fn tried(a: ref<write,usize>, b: ref<read,usize>, s: span<read,u8>) -> u8 { keeps(a, b, s) }"),
+    "a payload that is still lent": (
+        "fn tried(v: ref<write,V>, w: ref<write,V>) -> usize { match v { A(k) => { drop(v); read(k) }, B => { usize(0) }, } }",
+        "fn tried(v: ref<write,V>, w: ref<write,V>) -> usize { match v { A(k) => { drop(w); read(k) }, B => { usize(0) }, } }"),
+    "a heap array that is exchanged": (
+        "fn tried(t: ref<write,T>, u: ref<write,T>, n: usize) -> usize { let s = array_span(t@data); "
+        "if (n < len(s)) { renew(t, n); read(element(s, n)) } else { usize(0) } }",
+        "fn tried(t: ref<write,T>, u: ref<write,T>, n: usize) -> usize { let s = array_span(t@data); "
+        "if (n < len(s)) { renew(u, n); read(element(s, n)) } else { usize(0) } }"),
+    # There is no pointer to an element of a span yet.
+    "a pointer to what is lent": tuple(
+        "fn tried(d: span<read,usize>, a: ref<read,usize>) -> unit { if (usize(0) < len(d)) { "
+        f"addresses({given}) }} else {{ unit }} }}" for given in ("element(d, usize(0))", "a")),
+    "an upper bound": result("usize(9) - ten(n)", "usize(10) - ten(n)"),
+    "a lower bound": result("early(n) - usize(4)", "early(n) - usize(3)"),
+    "the bound of an early return": result("usize(19) - early(n)", "usize(20) - early(n)"),
+    "at most a parameter": result("least(n, m) - n", "n - least(n, m)"),
+    "at most the other parameter": result("least(n, m) - m", "m - least(n, m)"),
+    "at least a parameter": result("n - most(n, m)", "most(n, m) - n"),
+    "an order that one exit has": result("n - some(c, n, m)", "if (n <= m) { m - least(n, m) } else { usize(0) }"),
+    "an order that an early return does not have": result("n - jump(c, n, m)", "m - jump(c, n, m)"),
+    # The definition of `work` is checked once for each choice, and gives back 2 or 3.
+    "what one way through a function tells": (
+        WORK + "fn tried(c: bool, o: ref<write,u8>) -> u8 { u8(2) - work(c, o) }",
+        WORK + "fn tried(c: bool, o: ref<write,u8>) -> u8 { u8(3) - work(c, o) }"),
+    "a limit": tuple(f"fn tried(a: Array<usize,64>) -> usize {{ {' '.join(f'let b{i} = a;' for i in range(n))} usize(0) }}"
+                     for n in (70, 7)),
+    "the parameter that comes back": result("if (n < usize(5)) { usize(5) - second(n, m) } else { usize(0) }",
+                                             "if (m < usize(5)) { usize(5) - second(n, m) } else { usize(0) }"),
+    "a field of a result": result("let p = pair(n); usize(6) - p@j", "let p = pair(n); usize(7) - p@j"),
+    "a field that differs at the exits": result("let p = pair(n); p@j - usize(6)", "let p = pair(n); p@j - usize(5)"),
+    "a heap array that is given back": (
+        "fn tried(h: HeapArray<u8>, n: usize) -> usize { let g = one(h, u8(1)); let k = loan_read(h) { |r| len(array_span(r)) }; release_heap(g); k }",
+        "fn tried(h: HeapArray<u8>, n: usize) -> usize { let g = one(h, u8(1)); let k = loan_read(g) { |r| len(array_span(r)) }; release_heap(g); k }"),
+}
+
+
+def check(case):
+    name, wanted, tried = case
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder, "told.nl")
+        path.write_text(LIBRARY + tried + "\nfn main() -> unit { unit }\n")
+        ran = subprocess.run([newlangc, "--check", path], capture_output=True, text=True, timeout=60)
+    lines = [int(line) for line in re.findall(r"\.nl:(\d+):", ran.stderr)]
+    if ran.returncode == wanted and (not wanted or max(lines) > LIBRARY.count("\n")):
+        return []
+    return [f"{name}: exit {ran.returncode}, not {wanted}\n{tried}\n{ran.stderr}"]
+
+
+cases = [(name, wanted, tried) for name, pair in PAIRS.items() for wanted, tried in zip((3, 0), pair)]
+with ThreadPoolExecutor(4) as pool:
+    faults = [fault for found in pool.map(check, cases) for fault in found]
+print("\n".join(faults) or f"{len(cases)} functions as expected")
+sys.exit(bool(faults))

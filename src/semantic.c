@@ -165,6 +165,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         .unreached_return = source->unreached_return,
         .external_arguments = source->external_arguments,
         .ordinary_only = source->ordinary_only,
+        .with_bodies = source->with_bodies,
         .specialized = source->specialized,
         .unentered = source->unentered,
         .summaries = source->summaries};

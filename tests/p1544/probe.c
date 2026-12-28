@@ -129,6 +129,8 @@ static bool load(const char *path, Program *p)
     NEED(nl_parser_parse_function_unit(p->parser, &p->unit, NULL) ==
          NL_PARSE_OK);
     NEED(nl_semantic_create(&p->context) == NL_CHECK_OK);
+    /* These observations are of a body that is checked again for a call. */
+    p->context->with_bodies = true;
     return true;
 }
 static NLCheckStatus registration(Program *p)
