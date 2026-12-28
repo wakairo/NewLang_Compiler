@@ -121,12 +121,12 @@ static size_t proofs_left(ProofWork proofs)
 }
 
 /* A second check of what the first one refused may ask about as much as that
- * one did, and in any case as much as an ordinary function needs, which is a
- * fifth of a second. */
+ * one did, and in any case as much as an ordinary function needs, which is
+ * about half a second. */
 static ProofWork wide_proofs(size_t first)
 {
     enum {
-        ORDINARY_FUNCTION = 1000000
+        ORDINARY_FUNCTION = 4000000
     };
     return (ProofWork){.limit = first > ORDINARY_FUNCTION ? first
                                                           : ORDINARY_FUNCTION};

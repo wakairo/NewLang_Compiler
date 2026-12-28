@@ -2372,6 +2372,7 @@ tests/p2567/shared/p2014-direct-early-less-current-5-index1.nl	0	-
 tests/p2567/shared/p2014-direct-late-less-current-3-index1.nl	0	-
 tests/p2567/shared/p2014-inline-late-less-current-3-index0.nl	0	-
 tests/p2567/shared/p2014-named-late-equal-current-5-index1.nl	0	-
+tests/p2590/kept/72-1102.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-1718.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-1798.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-1999.nl	3	P3-UNKNOWN-CALLEE
@@ -2387,6 +2388,11 @@ tests/p2590/kept/72-3284.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-686.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-78.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-928.nl	3	P3-UNKNOWN-CALLEE
+tests/p2590/kept/73-17.nl	3	P3-UNKNOWN-CALLEE
+tests/p2590/kept/74-3001.nl	3	P3-UNKNOWN-CALLEE
+tests/p2590/kept/74-336.nl	3	P3-UNKNOWN-CALLEE
+tests/p2590/kept/9173-138.nl	3	P3-UNKNOWN-CALLEE
+tests/p2590/kept/9175-1887.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/a2-l1-f1.nl	0	-
 tests/p2590/kept/a2-short.nl	0	-
 tests/p2590/kept/counts.nl	0	-
