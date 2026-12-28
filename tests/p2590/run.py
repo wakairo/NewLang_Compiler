@@ -9,11 +9,16 @@ out of range. The compiler refuses each of those.
 
 The programs in kept/ are safe too. What a check looks for first decided
 whether it accepted them. In long-steps.nl a limit on the work did.
+
+refused/words.nl adds to a number without a bound. The conditions before that
+place multiply in the wide search, which once took gigabytes to refuse it (#2613).
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
@@ -87,6 +92,21 @@ def main():
         assert result.returncode == 3, result
         assert b"faulty.nl:18:" in result.stderr, result
 
+    # The answer is that of the first search, and it says nothing of memory.
+    def check_memory():
+        path = HERE / "refused" / "words.nl"
+        with subprocess.Popen([compiler, "--check", path], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE) as process:
+            errors = process.stderr.read()
+            _, status, used = os.wait4(process.pid, 0)
+            process.returncode = os.waitstatus_to_exitcode(status)
+        assert process.returncode == 3, (process.returncode, errors)
+        assert b"words.nl:31:71" in errors, errors
+        assert b"[USIZE-ADDITION-PRECISION]" in errors, errors
+        # A sanitizer keeps what was freed for a while.
+        megabytes = 256 if sanitizer == "none" else 1024
+        assert used.ru_maxrss < megabytes * 1024, used.ru_maxrss
+
     kept = sorted((HERE / "kept").glob("*.nl"))
     assert kept
     with ThreadPoolExecutor(4) as pool:
@@ -95,6 +115,7 @@ def main():
     with TemporaryDirectory(prefix="p2590-") as directory:
         check_reported(directory)
         check_faulty(directory)
+    check_memory()
     print(len(programs), "programs,", sum(map(len, wrong.values())), "changes")
 
 

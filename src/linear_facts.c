@@ -220,7 +220,7 @@ static bool example_holds(const Example *example, const Search *search,
                 search->how.maximum(search->how.atoms, example->values[i].atom))
             return false;
     for (const NLLinearFact *f = search->facts; f; f = f->next)
-        if (!example_sum(example, &f->form, &sum) ||
+        if (!example_sum(example, f->form, &sum) ||
             (f->unequal ? !sum : sum > 0))
             return false;
     return !wrong || (example_sum(example, wrong, &sum) && sum <= 0);
@@ -243,7 +243,7 @@ static bool has_example(const Search *search, const NLLinearForm *goal)
             return false;
         for (const NLLinearFact *f = search->facts; f; f = f->next)
             if (!(f->unequal ? example_part : example_repair)(
-                    &example, search, &f->form, round, &changed))
+                    &example, search, f->form, round, &changed))
                 return false;
     }
     return example_holds(&example, search, goal ? &wrong : NULL);
@@ -267,7 +267,7 @@ static bool contradicts(Search *search)
             NLLinearForm rest = {.constant = 1};
             if (f->unequal)
                 continue;
-            if (!nl_linear_add(&rest, &f->form, -1))
+            if (!nl_linear_add(&rest, f->form, -1))
                 search->cut = true;
             else if (at_most_zero(search, &rest, depth))
                 return true;
@@ -334,7 +334,7 @@ static bool combine(Search *search, const NLLinearForm *goal,
     if (!without(goal, fact, atom, search->how.rounds, &rest, &search->cut))
         return false;
     if (search->used)
-        search->used[search->used_count++].form = *fact;
+        search->used[search->used_count++].form = fact;
     const bool found = at_most_zero(search, &rest, depth - 1);
     if (search->used)
         --search->used_count;
@@ -359,8 +359,8 @@ static bool at_most_zero(Search *search, const NLLinearForm *goal, size_t depth)
     for (size_t i = first; i < last; ++i) {
         const size_t atom = goal->terms[i].atom;
         for (const NLLinearFact *f = search->facts; f; f = f->next)
-            if (!f->unequal && factor_of(&f->form, atom) &&
-                combine(search, goal, &f->form, atom, depth))
+            if (!f->unequal && factor_of(f->form, atom) &&
+                combine(search, goal, f->form, atom, depth))
                 return true;
         if (goal->terms[i].factor > 0) {
             NLLinearForm type = {
@@ -543,7 +543,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (const NLLinearFact *f = search->facts; f; f = f->next)
         if (!f->unequal) {
             t->facts[t->fact_count++] = f;
-            if (!add_atoms(t, &f->form, &capacity))
+            if (!add_atoms(t, f->form, &capacity))
                 return false;
         }
     t->columns = t->atom_count;
@@ -559,7 +559,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (size_t i = 0; i < t->rows; ++i)
         t->row_names[i] = t->columns + i;
     for (size_t i = 0; i < t->fact_count; ++i)
-        set_row(t, i, &t->facts[i]->form, -1, 0);
+        set_row(t, i, t->facts[i]->form, -1, 0);
     for (size_t i = 0; i < t->atom_count; ++i) {
         const NLLinearForm self = {.count = 1, .terms = {{t->atoms[i], 1}}};
         set_row(t, t->fact_count + i, &self, -1,
@@ -630,7 +630,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
             continue;
         }
         const bool wrong = at >= t->fact_count;
-        const NLLinearForm *const form = wrong ? goal : &t->facts[at]->form;
+        const NLLinearForm *const form = wrong ? goal : t->facts[at]->form;
         const NLWide times = wrong ? factor : -factor;
         holds = form && add_product(&sum[t->atom_count], form->constant, times);
         if (holds && wrong)
@@ -639,7 +639,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
             holds = add_product(&sum[column_of(t, form->terms[j].atom)],
                                 form->terms[j].factor, times);
         if (holds && !wrong && used)
-            used[(*used_count)++] = (NLLinearFact){.form = *form};
+            used[(*used_count)++] = (NLLinearFact){.form = form};
     }
     for (size_t i = 0; holds && i < t->atom_count; ++i)
         holds = !sum[i];
@@ -670,7 +670,7 @@ static bool values_hold(const Tableau *t, const Search *search,
             values[i] <= search->how.maximum(search->how.atoms, t->atoms[i]);
     for (size_t i = 0; holds && i < t->fact_count + (goal != NULL); ++i) {
         const NLLinearForm *const form =
-            i < t->fact_count ? &t->facts[i]->form : goal;
+            i < t->fact_count ? t->facts[i]->form : goal;
         NLWide sum = form->constant;
         for (size_t j = 0; holds && j < form->count; ++j)
             holds = add_product(&sum, values[column_of(t, form->terms[j].atom)],
@@ -742,7 +742,7 @@ static bool kept_example(const Search *search, const NLLinearForm *goal)
             continue;
         const NLLinearFact *f = search->facts;
         while (f && (f->unequal ||
-                     (kept_sum(values, count, &f->form, &sum) && sum <= 0)))
+                     (kept_sum(values, count, f->form, &sum) && sum <= 0)))
             f = f->next;
         if (!f)
             return true;
@@ -808,13 +808,13 @@ static NLLinearFact *distinct_facts(const NLLinearFact *facts, bool *failed)
         size_t i = 0;
         while (i < kept &&
                (all[i].unequal != f->unequal ||
-                !same_terms(&all[i].form, &f->form) ||
-                (f->unequal && all[i].form.constant != f->form.constant)))
+                !same_terms(all[i].form, f->form) ||
+                (f->unequal && all[i].form->constant != f->form->constant)))
             ++i;
         if (i == kept)
             all[kept++] = *f;
-        else if (all[i].form.constant < f->form.constant)
-            all[i].form.constant = f->form.constant;
+        else if (all[i].form->constant < f->form->constant)
+            all[i].form = f->form;
     }
     for (size_t i = 0; i < kept; ++i)
         all[i].next = i + 1 < kept ? &all[i + 1] : NULL;

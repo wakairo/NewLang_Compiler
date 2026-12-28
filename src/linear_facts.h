@@ -25,10 +25,11 @@ typedef struct {
     NLWide constant;
 } NLLinearForm;
 
-/* The form is at most zero, or it is not zero. A list is immutable. */
+/* The form is at most zero, or it is not zero. A list is immutable. Most facts
+ * are in many lists, and a form is large, so they share it. */
 typedef struct NLLinearFact {
     const struct NLLinearFact *next;
-    NLLinearForm form;
+    const NLLinearForm *form;
     bool unequal;
 } NLLinearFact;
 
