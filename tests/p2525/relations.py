@@ -154,6 +154,12 @@ FORMS = {
         "else { break e; } }", below(doubled), {
             "one-too-far": ("j < len(s)", "j <= len(s)", ELEMENT),
             "other-length": ("j < len(s)", "j < len(t)", ELEMENT)}),
+    # A range has at most PTRDIFF_MAX bytes, so twice a length and one more fits the type. Only the second check knows it,
+    # and a refusal says what the first one missed.
+    "twice-below": (BELOW + "n * usize(2)", below(lambda s, t, n: 2 * n), {
+        "three-times": ("n * usize(2)", "n * usize(3)", PRODUCT)}),
+    "twice-within": (WITHIN + "n * usize(2) + usize(1)", within(lambda s, t, n: 2 * n + 1), {
+        "two-more": ("+ usize(1)", "+ usize(2)", PRODUCT)}),
     # Each arm has its own reason. No fact of one arm alone goes on after it.
     "arms": (
         BELOW + "let j = if (len(t) < n) { len(t) } else { n }; let k = if (j < n) { j + usize(1) } else { j }; "
@@ -198,8 +204,6 @@ ONE_ARM = {
         "if (n >= len(s)) { return usize(99); } else { unit }; let last = len(s) - usize(1); "
         "let y = if (len(t) == usize(1)) { last - n } else { last - n }; break y; }; "
         "if (k < len(s)) { read(element(s, n)) } else { k }", ELEMENT),
-    # Nothing bounds the length, so twice the position can leave the type.
-    "unbounded-product": (BELOW + "n * usize(2)", PRODUCT),
     "arms-swapped": ("let k = if (n < len(s)) { len(s) } else { n }; len(s) - k", NESTED),
 }
 # Many facts and two loops, so many relations can be asked for. The search tries each of them once.

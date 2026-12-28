@@ -788,8 +788,12 @@ static bool condition(Writer *w, const NLSyntaxNode *place, const Number *n,
     }
     written(&w->text, v->data.equality.left, a, sizeof(a));
     written(&w->text, v->data.equality.right, b, sizeof(b));
-    if (v->kind == NL_SYNTAX_USIZE_DIVISION ||
-        v->kind == NL_SYNTAX_USIZE_REMAINDER)
+    if (v->kind == NL_SYNTAX_USIZE_DIVISION && n->is_signed)
+        (void)snprintf(needed, size,
+                       "%s must not be 0, nor -1 if %s can be the least %s", b,
+                       a, n->name);
+    else if (v->kind == NL_SYNTAX_USIZE_DIVISION ||
+             v->kind == NL_SYNTAX_USIZE_REMAINDER)
         (void)snprintf(needed, size, "%s must not be 0", b);
     else if (v->kind == NL_SYNTAX_SHIFT)
         (void)snprintf(needed, size, "%s must be below %u", b, n->bits);

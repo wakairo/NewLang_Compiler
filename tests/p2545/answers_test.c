@@ -28,6 +28,7 @@ enum {
 };
 typedef struct {
     int kind;
+    bool rounds;
     size_t count;
     NLLinearFact facts[FACTS];
     NLLinearForm goal;
@@ -56,13 +57,14 @@ static NLLinearAnswer ask(Question *q)
     for (size_t i = 0; i < q->count; ++i)
         q->facts[i].next = i + 1 < q->count ? &q->facts[i + 1] : NULL;
     const NLLinearFact *const facts = q->count ? q->facts : NULL;
+    const NLLinearSearch how = {.maximum = maximum_of,
+                                .atoms = q->maximum,
+                                .rounds = q->rounds,
+                                .failed = &ran_out};
     ran_out = false;
-    return q->kind == 0 ? nl_linear_proves(facts, &q->goal, maximum_of,
-                                           q->maximum, &ran_out)
-           : q->kind == 1
-               ? nl_linear_agreed(facts, &q->goal, maximum_of, q->maximum,
-                                  &ran_out)
-               : nl_linear_contradicts(facts, maximum_of, q->maximum, &ran_out);
+    return q->kind == 0   ? nl_linear_proves(facts, &q->goal, how)
+           : q->kind == 1 ? nl_linear_agreed(facts, &q->goal, how)
+                          : nl_linear_contradicts(facts, how);
 }
 
 static void require(bool holds, const char *what)
@@ -96,6 +98,7 @@ static void make(Question *q)
 {
     memset(q, 0, sizeof(*q));
     q->kind = (int)below(KINDS);
+    q->rounds = below(2);
     const size_t atoms = 4 + below(9), chain = 1 + below(4);
     for (size_t i = 0; i < ATOMS; ++i)
         q->maximum[i] = (NLWide)1 << (below(4) ? 32 : 3 + below(4));
@@ -129,11 +132,10 @@ static void check_limits(void)
         for (size_t i = 0; i < q.count; ++i)
             q.facts[i].next = i + 1 < q.count ? &q.facts[i + 1] : NULL;
         NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-        Search search = {.failed = &ran_out,
-                         .facts = q.facts,
-                         .maximum = maximum_of,
-                         .atoms = q.maximum,
-                         .used = q.kind == 1 ? used : NULL};
+        Search search = {
+            .facts = q.facts,
+            .how = {maximum_of, q.maximum, q.rounds, NULL, 0, &ran_out},
+            .used = q.kind == 1 ? used : NULL};
         const NLLinearForm *const goal = q.kind == 2 ? NULL : &q.goal;
         const NLLinearAnswer answer = search_all(&search, goal, ENOUGH);
         const size_t needed = search.combinations;
@@ -181,10 +183,9 @@ static void check_example(void)
     q.facts[1].form = form(1, 1, 0, 0, -5);
     q.facts[1].unequal = true;
     q.facts[0].next = &q.facts[1];
-    const Search search = {.failed = &ran_out,
-                           .facts = q.facts,
-                           .maximum = maximum_of,
-                           .atoms = q.maximum};
+    const Search search = {
+        .facts = q.facts,
+        .how = {maximum_of, q.maximum, q.rounds, NULL, 0, &ran_out}};
     const NLLinearForm wrong = form(1, -1, 0, 0, 4);
     for (int x = -2; x < 13; ++x)
         for (int y = -2; y < 13; ++y) {
@@ -216,10 +217,8 @@ static void check_answer(const char *what, Question *q, int kind, bool fits,
     q->kind = kind;
     require(ask(q) == answer, what);
     NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-    Search search = {.failed = &ran_out,
-                     .facts = q->facts,
-                     .maximum = maximum_of,
-                     .atoms = q->maximum,
+    Search search = {.facts = q->facts,
+                     .how = {maximum_of, q->maximum, q->rounds, NULL, 0, &ran_out},
                      .used = kind == 1 ? used : NULL};
     require(search_all(&search, kind == 2 ? NULL : &q->goal, 20000) ==
                 (fits ? answer : NL_LINEAR_LIMIT),
@@ -355,10 +354,9 @@ static void check_values(void)
                     "a proof of what is wrong");
             ++seen[q.kind][answer];
         }
-        const Search search = {.failed = &ran_out,
-                               .facts = q.facts,
-                               .maximum = maximum_of,
-                               .atoms = q.maximum};
+        const Search search = {
+            .facts = q.facts,
+            .how = {maximum_of, q.maximum, q.rounds, NULL, 0, &ran_out}};
         for (int kind = 0; kind < 3; kind += 2) {
             const NLLinearForm *const goal = kind ? NULL : &q.goal;
             const NLLinearAnswer answer = decide(&search, goal);
@@ -434,10 +432,9 @@ static void check_rows(void)
         make_small(&q, &atoms);
         for (size_t i = 0; i < q.count; ++i)
             q.facts[i].next = i + 1 < q.count ? &q.facts[i + 1] : NULL;
-        const Search search = {.failed = &ran_out,
-                               .facts = q.facts,
-                               .maximum = maximum_of,
-                               .atoms = q.maximum};
+        const Search search = {
+            .facts = q.facts,
+            .how = {maximum_of, q.maximum, q.rounds, NULL, 0, &ran_out}};
         Tableau t = {.failed = &ran_out};
         require(tableau_start(&t, &search, &q.goal), "rows: start");
         /* The row of a value below zero is no proof while a column can help. */
@@ -451,7 +448,7 @@ static void check_rows(void)
             if (t.columns && t.cells[r * (t.columns + 2) + 2 + c] > 0)
                 require(exchange(&t, r, c), "rows: exchange");
         }
-        const TableauAnswer solved = tableau_solve(&t, &row);
+        const TableauAnswer solved = tableau_solve(&t, &row, NULL);
         for (size_t r = 0; solved == TABLEAU_VALUES && r < t.rows; ++r)
             for (int change = -1; change < 2; ++change) {
                 NLWide *const value = &t.cells[r * (t.columns + 2) + 1];
@@ -506,10 +503,9 @@ static void check_decisions(void)
     q.facts[0].form = form(0, 2, 1, 2, -1);
     q.facts[1].form = form(0, -2, 1, -2, 1);
     q.facts[0].next = &q.facts[1];
-    const Search search = {.failed = &ran_out,
-                           .facts = q.facts,
-                           .maximum = maximum_of,
-                           .atoms = q.maximum};
+    const Search search = {
+        .facts = q.facts,
+        .how = {maximum_of, q.maximum, q.rounds, NULL, 0, &ran_out}};
     require(decide(&search, NULL) == NL_LINEAR_LIMIT, "no integers");
     /* x0 <= x1 <= x2, and x0 <= x2 as the goal: both facts, but no other. */
     memset(q.facts, 0, sizeof(q.facts));
@@ -523,7 +519,7 @@ static void check_decisions(void)
     NLLinearFact used[3];
     size_t row = 0, count = 0;
     require(tableau_start(&t, &search, &q.goal) &&
-                tableau_solve(&t, &row) == TABLEAU_PROOF &&
+                tableau_solve(&t, &row, NULL) == TABLEAU_PROOF &&
                 proof_holds(&t, &search, row, &q.goal, used, &count) &&
                 count == 2,
             "the facts of a decision");

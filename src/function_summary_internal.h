@@ -78,7 +78,8 @@ typedef struct {
 typedef struct {
     Lent lent;
     size_t since, places;
-    const NLFunctionEntry *function;
+    size_t work;             /* of the questions about its results */
+    size_t function;         /* a loop can put another context in place */
     const NLValueId *values; /* of the parameters, at the entry */
     /* What holds of the result at every exit so far. */
     Relations exits;
@@ -563,17 +564,32 @@ static void relations_meet(Relations *all, const Relations *other, bool *failed)
     *all = met;
 }
 
-static void summary_begin(const Check *definition, const NLFunctionEntry *f,
+/* The definition is checked from the start. What it told in a check that was
+ * refused is no part of its summary. */
+static void summary_restart(const NLSemanticContext *c, size_t function)
+{
+    FunctionSummary *const s = c->summaries && c->summaries->collecting
+                                   ? summary_of(c->summaries, function)
+                                   : NULL;
+    if (!s)
+        return;
+    free(s->effects.effects);
+    free(s->relations.parts);
+    *s = (FunctionSummary){0};
+}
+
+static void summary_begin(const Check *definition, size_t function,
                           const NLValueId *values, size_t places,
                           SummaryDraft *draft)
 {
     const NLSemanticContext *const c = definition->context;
     if (!c->summaries || !c->summaries->collecting)
         return;
+    const NLFunctionEntry *const f = &c->functions[function - 1];
     draft->lent = lent_places(c, f->parameters, values, f->count);
     draft->since = c->summaries->log.clock;
     draft->places = places;
-    draft->function = f;
+    draft->function = function;
     draft->values = values;
     c->summaries->draft = draft;
 }
@@ -612,10 +628,11 @@ static bool number_at_most(const Check *check, NLCheckedNodeId low,
 }
 
 /* The parameters that a number is not above, and not below. */
-static void number_order(const Check *check, const SummaryDraft *draft,
+static void number_order(const Check *check, SummaryDraft *draft,
                          NLCheckedResult number, Relation *out)
 {
-    const NLFunctionEntry *const f = draft->function;
+    const NLFunctionEntry *const f =
+        &check->context->functions[draft->function - 1];
     const size_t count = check->artifact->count;
     bool *const failed = &check->context->summaries->failed;
     /* The question needs an operand that names each number. */
@@ -626,11 +643,21 @@ static void number_order(const Check *check, const SummaryDraft *draft,
     NLCheckedNodeId id, other;
     if (!nl_integer_kind(check->context->types[number.type - 1].view.kind))
         return;
+    /* No definition is refused for want of an answer here, and none takes much
+     * longer for it. The work does not count as the program's. */
+    enum {
+        SUMMARY_WORK = 4000000
+    };
+    NLCheckedFragment *const artifact = check->artifact;
+    const size_t work = artifact->proof_work, limit = artifact->proof_limit;
+    if (draft->work >= SUMMARY_WORK)
+        return;
     NLCheckStatus status = nl_checked_add(check->artifact, operand, &id);
     *failed |= status == NL_CHECK_OUT_OF_MEMORY;
     if (status != NL_CHECK_OK)
         return;
-    for (size_t i = 0; i < f->count && i < 32; ++i) {
+    for (size_t i = 0; i < f->count && i < 32 && draft->work < SUMMARY_WORK;
+         ++i) {
         operand.results[0].value = draft->values[i];
         if (!draft->values[i] || f->parameters[i] != number.type)
             continue;
@@ -640,11 +667,17 @@ static void number_order(const Check *check, const SummaryDraft *draft,
             break;
         const bool same = nl_integer_same_copy(check->artifact, check->context,
                                                number.value, draft->values[i]);
+        artifact->proof_limit = 0;
+        artifact->proof_enough = SUMMARY_WORK - draft->work;
         if (same || number_at_most(check, id, other))
             out->at_most |= UINT32_C(1) << i;
         if (same || number_at_most(check, other, id))
             out->at_least |= UINT32_C(1) << i;
+        draft->work += artifact->proof_work - work;
+        artifact->proof_work = work;
     }
+    artifact->proof_limit = limit;
+    artifact->proof_enough = 0;
     nl_checked_drop(check->artifact, count);
 }
 
@@ -677,8 +710,9 @@ static void summary_exit(Check *check, NLCheckedNodeId expression)
     check->context->unentered = NULL;
     Relations found = {0};
     EffectPath path = {0};
-    relations_of(check, given.value, draft->function->parameters, draft->values,
-                 draft->function->count, &path, &found, failed);
+    const NLFunctionEntry *const f = &c->functions[draft->function - 1];
+    relations_of(check, given.value, f->parameters, draft->values, f->count,
+                 &path, &found, failed);
     Relation whole = {0};
     if (given.value)
         number_order(check, draft, given, &whole);

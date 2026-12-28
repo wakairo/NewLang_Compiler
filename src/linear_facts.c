@@ -17,13 +17,11 @@ enum {
 
 typedef struct {
     const NLLinearFact *facts;
-    NLLinearMaximum maximum;
-    const void *atoms;
+    NLLinearSearch how;
     size_t combinations, limit;
     bool cut;           /* something was not tried because of a limit */
     NLLinearFact *used; /* null, or the facts of the proof under way */
     size_t used_count;
-    bool *failed; /* set where memory ran out */
 } Search;
 
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b)
@@ -81,19 +79,25 @@ static NLWide factor_of(const NLLinearForm *form, size_t atom)
     return 0;
 }
 
+static NLWide common_factor(NLWide a, NLWide b)
+{
+    a = a < 0 ? -a : a;
+    b = b < 0 ? -b : b;
+    /* Most factors are one, and a wide division takes long. */
+    while (b > 1) {
+        const NLWide rest = a % b;
+        a = b;
+        b = rest;
+    }
+    return b ? b : a;
+}
+
 /* The terms are integers, so a common factor also rounds the constant. */
 static void reduce(NLLinearForm *form)
 {
     NLWide common = 0;
-    for (size_t i = 0; i < form->count; ++i) {
-        NLWide value = form->terms[i].factor;
-        value = value < 0 ? -value : value;
-        while (value) {
-            const NLWide rest = common % value;
-            common = value;
-            value = rest;
-        }
-    }
+    for (size_t i = 0; i < form->count && common != 1; ++i)
+        common = common_factor(common, form->terms[i].factor);
     if (common < 2)
         return;
     for (size_t i = 0; i < form->count; ++i)
@@ -122,7 +126,8 @@ static NLWide *example_value(Example *example, const Search *search,
     if (i == example->count) {
         example->values[i].atom = atom;
         example->values[i].value = 0;
-        example->values[i].maximum = search->maximum(search->atoms, atom);
+        example->values[i].maximum =
+            search->how.maximum(search->how.atoms, atom);
         ++example->count;
     }
     *maximum = example->values[i].maximum;
@@ -207,7 +212,7 @@ static bool example_holds(const Example *example, const Search *search,
     for (size_t i = 0; i < example->count; ++i)
         if (example->values[i].value < 0 ||
             example->values[i].value >
-                search->maximum(search->atoms, example->values[i].atom))
+                search->how.maximum(search->how.atoms, example->values[i].atom))
             return false;
     for (const NLLinearFact *f = search->facts; f; f = f->next)
         if (!example_sum(example, &f->form, &sum) ||
@@ -284,7 +289,34 @@ static bool used_facts_agree(Search *search)
     return agree;
 }
 
-/* With fact <= 0, the goal is at most zero if the remaining sum is. */
+/* With fact <= 0, the goal is at most zero if the remaining sum is. The goal is
+ * an integer. So a multiple of it that is less than the multiplier will do. */
+static bool without(const NLLinearForm *goal, const NLLinearForm *fact,
+                    size_t atom, bool rounds, NLLinearForm *rest, bool *cut)
+{
+    const NLWide needed = factor_of(goal, atom);
+    const NLWide given = factor_of(fact, atom);
+    if (!needed || !given || (given > 0) != (needed > 0))
+        return false;
+    const NLWide common = rounds ? common_factor(needed, given) : 1;
+    const NLWide times = (given < 0 ? -given : given) / common;
+    *rest = (NLLinearForm){0};
+    if (!nl_linear_add(rest, goal, times) ||
+        !nl_linear_add(rest, fact, (needed < 0 ? needed : -needed) / common) ||
+        (rounds && !add_product(&rest->constant, 1 - times, 1))) {
+        *cut = true;
+        return false;
+    }
+    reduce(rest);
+    return true;
+}
+
+bool nl_linear_without(const NLLinearForm *goal, const NLLinearForm *fact,
+                       size_t atom, NLLinearForm *rest, bool *cut)
+{
+    return without(goal, fact, atom, true, rest, cut);
+}
+
 static bool combine(Search *search, const NLLinearForm *goal,
                     const NLLinearForm *fact, size_t atom, size_t depth)
 {
@@ -293,17 +325,9 @@ static bool combine(Search *search, const NLLinearForm *goal,
         return false;
     }
     ++search->combinations;
-    const NLWide needed = factor_of(goal, atom);
-    const NLWide given = factor_of(fact, atom);
-    if (!given || (given > 0) != (needed > 0))
+    NLLinearForm rest;
+    if (!without(goal, fact, atom, search->how.rounds, &rest, &search->cut))
         return false;
-    NLLinearForm rest = {0};
-    if (!nl_linear_add(&rest, goal, given < 0 ? -given : given) ||
-        !nl_linear_add(&rest, fact, needed < 0 ? needed : -needed)) {
-        search->cut = true;
-        return false;
-    }
-    reduce(&rest);
     if (search->used)
         search->used[search->used_count++].form = *fact;
     const bool found = at_most_zero(search, &rest, depth - 1);
@@ -335,7 +359,8 @@ static bool at_most_zero(Search *search, const NLLinearForm *goal, size_t depth)
                 return true;
         if (goal->terms[i].factor > 0) {
             NLLinearForm type = {
-                .count = 1, .constant = -search->maximum(search->atoms, atom)};
+                .count = 1,
+                .constant = -search->how.maximum(search->how.atoms, atom)};
             type.terms[0].atom = atom;
             type.terms[0].factor = 1;
             if (combine(search, goal, &type, atom, depth))
@@ -448,18 +473,6 @@ static void set_row(Tableau *t, size_t row, const NLLinearForm *form,
             sign * form->terms[i].factor;
 }
 
-static NLWide common_factor(NLWide a, NLWide b)
-{
-    a = a < 0 ? -a : a;
-    b = b < 0 ? -b : b;
-    while (b) {
-        const NLWide rest = a % b;
-        a = b;
-        b = rest;
-    }
-    return a;
-}
-
 static void divide_row(NLWide *cells, size_t count)
 {
     NLWide common = 0;
@@ -545,14 +558,14 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (size_t i = 0; i < t->atom_count; ++i) {
         const NLLinearForm self = {.count = 1, .terms = {{t->atoms[i], 1}}};
         set_row(t, t->fact_count + i, &self, -1,
-                search->maximum(search->atoms, t->atoms[i]));
+                search->how.maximum(search->how.atoms, t->atoms[i]));
     }
     if (goal)
         set_row(t, t->rows - 1, goal, 1, -1);
     return true;
 }
 
-static TableauAnswer tableau_solve(Tableau *t, size_t *proof)
+static TableauAnswer tableau_solve(Tableau *t, size_t *proof, size_t *work)
 {
     const size_t width = t->columns + 2;
     for (size_t steps = 0; steps < MAX_EXCHANGES; ++steps) {
@@ -572,6 +585,8 @@ static TableauAnswer tableau_solve(Tableau *t, size_t *proof)
             *proof = row;
             return TABLEAU_PROOF;
         }
+        if (work)
+            *work += t->rows * width / 8;
         if (!exchange(t, row, column))
             return TABLEAU_UNKNOWN;
     }
@@ -603,9 +618,10 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
         if (at >= t->fact_count && at < t->fact_count + t->atom_count) {
             const size_t atom = at - t->fact_count;
             holds = add_product(&sum[atom], factor, -1) &&
-                    add_product(&sum[t->atom_count],
-                                search->maximum(search->atoms, t->atoms[atom]),
-                                factor);
+                    add_product(
+                        &sum[t->atom_count],
+                        search->how.maximum(search->how.atoms, t->atoms[atom]),
+                        factor);
             continue;
         }
         const bool wrong = at >= t->fact_count;
@@ -644,8 +660,9 @@ static bool values_hold(const Tableau *t, const Search *search,
         values[t->row_names[r]] = cells[1] / cells[0];
     }
     for (size_t i = 0; holds && i < t->atom_count; ++i)
-        holds = values[i] >= 0 &&
-                values[i] <= search->maximum(search->atoms, t->atoms[i]);
+        holds =
+            values[i] >= 0 &&
+            values[i] <= search->how.maximum(search->how.atoms, t->atoms[i]);
     for (size_t i = 0; holds && i < t->fact_count + (goal != NULL); ++i) {
         const NLLinearForm *const form =
             i < t->fact_count ? &t->facts[i]->form : goal;
@@ -661,18 +678,18 @@ static bool values_hold(const Tableau *t, const Search *search,
 
 static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
 {
-    Tableau t = {.failed = search->failed};
+    Tableau t = {.failed = search->how.failed};
     size_t row = 0, used_count = 0;
     NLLinearAnswer answer = NL_LINEAR_LIMIT;
     if (!tableau_start(&t, search, goal))
         goto done;
-    const TableauAnswer found = tableau_solve(&t, &row);
+    const TableauAnswer found = tableau_solve(&t, &row, search->how.work);
     if (found == TABLEAU_VALUES && values_hold(&t, search, goal))
         answer = NL_LINEAR_NO;
     if (found == TABLEAU_PROOF) {
         NLLinearFact *const used =
             search->used ? malloc((t.fact_count + 1) * sizeof(*used)) : NULL;
-        *search->failed |= search->used && !used;
+        *search->how.failed |= search->used && !used;
         if ((!search->used || used) &&
             proof_holds(&t, search, row, goal, used, &used_count)) {
             answer = NL_LINEAR_YES;
@@ -698,7 +715,11 @@ done:
 /* The short search has most proofs, and has them quickly. */
 static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 {
+    if (search->how.enough && *search->how.work >= search->how.enough)
+        return NL_LINEAR_LIMIT;
     const NLLinearAnswer early = search_all(search, goal, MAX_COMBINATIONS);
+    if (search->how.work)
+        *search->how.work += search->combinations;
     if (early != NL_LINEAR_LIMIT)
         return early;
     /* Both answers were checked against the facts, so the order is only a
@@ -709,34 +730,23 @@ static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 }
 
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
-                                const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms,
-                                bool *failed)
+                                const NLLinearForm *goal, NLLinearSearch how)
 {
-    Search search = {
-        .facts = facts, .maximum = maximum, .atoms = atoms, .failed = failed};
+    Search search = {.facts = facts, .how = how};
     return answer_of(&search, goal);
 }
 
 NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
-                                const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms,
-                                bool *failed)
+                                const NLLinearForm *goal, NLLinearSearch how)
 {
     NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-    Search search = {.facts = facts,
-                     .maximum = maximum,
-                     .atoms = atoms,
-                     .used = used,
-                     .failed = failed};
+    Search search = {.facts = facts, .how = how, .used = used};
     return answer_of(&search, goal);
 }
 
 NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
-                                     NLLinearMaximum maximum, const void *atoms,
-                                     bool *failed)
+                                     NLLinearSearch how)
 {
-    Search search = {
-        .facts = facts, .maximum = maximum, .atoms = atoms, .failed = failed};
+    Search search = {.facts = facts, .how = how};
     return answer_of(&search, NULL);
 }

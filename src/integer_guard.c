@@ -17,6 +17,16 @@ struct NLIntegerSpanBounds {
     void *path;
 };
 
+/* The world of a fragment. While the outermost one is checked, the world that
+ * it shares with the functions that it calls is still another one. */
+const NLSemanticContext *nl_fragment_world(const NLCheckedFragment *f)
+{
+    const NLCheckedFragment *root = f;
+    while (root->value_caller && root->value_caller->context == f->context)
+        root = root->value_caller;
+    return root->unfinished ? root->unfinished : f->context;
+}
+
 static bool contains(NLSourceSpan outer, NLSourceSpan inner)
 {
     return outer.start_byte <= inner.start_byte &&
@@ -56,13 +66,13 @@ const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
     NLTypeId sum = input ? input->type : 0;
     NLSemanticTypeView ref;
     if (sum && match->borrowed_match)
-        sum = nl_semantic_type_view(parent->context, sum, &ref) &&
+        sum = nl_semantic_type_view(nl_fragment_world(parent), sum, &ref) &&
                       ref.kind == NL_TYPE_REF && !ref.is_exclusive
                   ? ref.target
                   : 0;
     return match && match->kind == NL_CHECKED_MATCH &&
                    *index < match->item_count &&
-                   nl_ordinary_copy_sum_type(parent->context, sum) &&
+                   nl_ordinary_copy_sum_type(nl_fragment_world(parent), sum) &&
                    nl_checked_match_arm(parent, *site, *index) == arm
                ? parent
                : NULL;
@@ -80,7 +90,8 @@ const NLCheckedFragment *nl_logical_right_arm(const NLCheckedFragment *f,
     const size_t stop = nl_logical_decisive_arm(f->source, choice->name);
     if (stop >= 2)
         return NULL;
-    const NLTypeId boolean = nl_semantic_core_type(f->context, NL_TYPE_BOOL);
+    const NLTypeId boolean =
+        nl_semantic_core_type(nl_fragment_world(f), NL_TYPE_BOOL);
     const NLCheckedNodeView *condition =
         nl_checked_node_view(f, choice->initializer);
     if (!condition || choice->initializer >= id || choice->type != boolean ||
@@ -253,7 +264,61 @@ static NLValueId copied_part(const NLCheckedFragment *f,
                : 0;
 }
 
-/* The body of a call that left this Copy in a place of its caller. */
+/* What a question finds depends on the order and the number of the facts and
+ * the relations that are tried. So a search that knows more can still miss what
+ * a plainer one finds. A function is therefore checked with the plain search
+ * first. Only if that does not accept it, it is checked once more from the
+ * beginning, and then the wide search answers every question of it and of the
+ * functions that it calls. The proof of a relation asks as its function does.
+ */
+static bool searches_wide(const NLCheckedFragment *f)
+{
+    return function_fragment(f)->wide;
+}
+
+/* The place of a value in a package of members, from the outside in. */
+enum {
+    PART_DEPTH = 4
+};
+typedef struct {
+    size_t depth, fields[PART_DEPTH];
+} ValuePart;
+
+static bool find_part(const NLSemanticContext *world, NLValueId package,
+                      NLValueId value, ValuePart *part)
+{
+    NLSemanticValueView v;
+    if (part->depth == PART_DEPTH ||
+        !nl_semantic_value_view(world, package, &v) ||
+        !nl_ordinary_copy_product_type(world, v.type))
+        return false;
+    const size_t at = part->depth++;
+    for (size_t i = 0; i < v.field_count; ++i) {
+        part->fields[at] = i;
+        if (v.fields[i] == value ||
+            (v.fields[i] && find_part(world, v.fields[i], value, part)))
+            return true;
+    }
+    part->depth = at;
+    return false;
+}
+
+/* The body gave a package with this value in it to its caller. */
+static bool returned_part(const NLCheckedFragment *body,
+                          const NLSemanticContext *world, NLValueId value)
+{
+    const NLCheckedNodeView *const root =
+        nl_checked_node_view(body, body->root);
+    const NLValueId result = !root                     ? 0
+                             : root->terminates        ? root->returned.value
+                             : root->result_count == 1 ? root->results[0].value
+                                                       : 0;
+    ValuePart part = {0};
+    return result && find_part(world, result, value, &part);
+}
+
+/* The body of a call that left this Copy in a place of its caller, or gave this
+ * part of its result. */
 static const NLCheckedFragment *storing_callee(const NLCheckedFragment *f,
                                                const NLSemanticContext *world,
                                                NLValueId value, NLTypeId type)
@@ -271,6 +336,7 @@ static const NLCheckedFragment *storing_callee(const NLCheckedFragment *f,
                 return body;
         }
         return copied_part(body, world, value, type) ||
+                       returned_part(body, world, value) ||
                        storing_callee(body, world, value, type)
                    ? body
                    : NULL;
@@ -464,17 +530,12 @@ static bool same_observation(const NLCheckedFragment *f,
 
 /* A Copy of an evaluated Bool can carry its comparison. A call or join with
  * no matching comparison in the lexical graph supplies no such fact. */
-static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
-                                     const NLSemanticContext *world,
-                                     NLCheckedNodeId condition)
+static NLCheckedNodeId predicate_of(const NLCheckedFragment **owner,
+                                    const NLSemanticContext *world,
+                                    NLValueId value)
 {
-    const NLCheckedNodeView *n = nl_checked_node_view(*owner, condition);
-    const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
-    if (!n || n->type != boolean || n->result_count != 1 ||
-        n->results[0].type != boolean)
-        return 0;
-    const NLValueId value =
-        copy_origin(owner, world, n->results[0].value, boolean);
+    value = copy_origin(owner, world, value,
+                        nl_semantic_core_type(world, NL_TYPE_BOOL));
     if (!value)
         return 0;
     for (NLCheckedNodeId i = nl_checked_issued(*owner, value, 0); i;
@@ -489,6 +550,18 @@ static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
             return i;
     }
     return 0;
+}
+
+static NLCheckedNodeId predicate_for(const NLCheckedFragment **owner,
+                                     const NLSemanticContext *world,
+                                     NLCheckedNodeId condition)
+{
+    const NLCheckedNodeView *n = nl_checked_node_view(*owner, condition);
+    const NLTypeId boolean = nl_semantic_core_type(world, NL_TYPE_BOOL);
+    return n && n->type == boolean && n->result_count == 1 &&
+                   n->results[0].type == boolean
+               ? predicate_of(owner, world, n->results[0].value)
+               : 0;
 }
 
 static const NLScalarComparison opposite[] = {
@@ -523,6 +596,7 @@ typedef struct {
     const NLCheckedNodeView *upper_operand;
     GuardQuestion question;
     size_t bound;
+    size_t upper_bound;  /* EXCLUDE_VALUE: or the upper operand is not this */
     bool lexical_bounds; /* ignore caller scalar values */
     bool copies_only;    /* an IF qualifies its own Copy, not a later read */
     bool type_bounds;    /* ignore how the other operand was made */
@@ -561,9 +635,20 @@ static const NLLinearFact *linear_choice(NLIntegerLinear *, size_t atom,
                                          const NLCheckedFragment *owner,
                                          NLCheckedNodeId given,
                                          const NLLinearFact *);
+static const NLLinearFact *linear_known(NLIntegerLinear *,
+                                        const NLCheckedFragment *,
+                                        const NLSemanticContext *,
+                                        NLCheckedNodeId condition, bool truth);
+enum {
+    LINEAR_REACHED = 256
+};
+
 static const NLLinearFact *linear_edge(NLIntegerLinear *,
                                        const NLCheckedFragment *edge,
                                        const NLLinearFact *);
+static const NLLinearFact *linear_entered(NLIntegerLinear *,
+                                          const NLCheckedFragment *arm,
+                                          const NLLinearFact *);
 
 typedef struct {
     const NLCheckedFragment *owner;
@@ -823,15 +908,11 @@ static GuardAnswer entry_answers(const NLCheckedFragment *owner,
 
 /* A literal or a constructor in the tail fixes the result of its arm. The
  * node that does so is named with its fragment. */
-static bool fixed_result(const NLCheckedFragment *f,
-                         const NLSemanticContext *world, NLCheckedNodeId id,
-                         size_t *result, PredicateOrigin *origin)
+static bool fixed_value(const NLCheckedFragment *f,
+                        const NLSemanticContext *world, NLValueId value,
+                        NLTypeId type, size_t *result, PredicateOrigin *origin)
 {
-    const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
-    if (!n || n->result_count != 1)
-        return false;
-    const NLValueId value =
-        copy_origin(&f, world, n->results[0].value, n->type);
+    value = copy_origin(&f, world, value, type);
     for (size_t i = 0; value && i < f->count; ++i) {
         const NLCheckedNodeView *const from = &f->nodes[i];
         if (from->result_count != 1 || from->results[0].value != value)
@@ -846,6 +927,15 @@ static bool fixed_result(const NLCheckedFragment *f,
         return true;
     }
     return false;
+}
+
+static bool fixed_result(const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLCheckedNodeId id,
+                         size_t *result, PredicateOrigin *origin)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+    return n && n->result_count == 1 &&
+           fixed_value(f, world, n->results[0].value, n->type, result, origin);
 }
 
 /* The choice between several arms that issued this sum, or zero. */
@@ -895,8 +985,8 @@ static GuardAnswer chosen_answers(const NLCheckedFragment *owner,
         if (!arm)
             return no_fact;
         PredicateOrigin from;
-        const bool fixed =
-            fixed_result(arm, arm->context, arm->root, &result, &from);
+        const bool fixed = fixed_result(arm, nl_fragment_world(arm), arm->root,
+                                        &result, &from);
         /* A Return in the arm gives the choice no result at all. */
         if (root->terminates ||
             (fixed && result != (variant ? variant : truth)))
@@ -906,21 +996,22 @@ static GuardAnswer chosen_answers(const NLCheckedFragment *owner,
         if (!answered(query, answer))
             answer =
                 meet_facts(query, answer,
-                           normal_facts(arm, arm->context, root->initializer,
-                                        query, depth + 1));
+                           normal_facts(arm, nl_fragment_world(arm),
+                                        root->initializer, query, depth + 1));
         if (!fixed && !answered(query, answer)) {
             GuardQuery inner = *query;
             if (payload) {
                 inner.fragment = arm;
-                inner.joined_site =
-                    sum_choice(&inner.fragment, arm->context, arm->root);
+                inner.joined_site = sum_choice(
+                    &inner.fragment, nl_fragment_world(arm), arm->root);
             }
             answer = meet_facts(
                 query, answer,
-                variant ? variant_answers(arm, arm->context, arm->root, variant,
-                                          &inner, depth + 1)
-                        : predicate_answers(arm, arm->context, arm->root, truth,
-                                            query, assertion, depth + 1));
+                variant
+                    ? variant_answers(arm, nl_fragment_world(arm), arm->root,
+                                      variant, &inner, depth + 1)
+                    : predicate_answers(arm, nl_fragment_world(arm), arm->root,
+                                        truth, query, assertion, depth + 1));
         }
         answer =
             fixed && payload
@@ -988,13 +1079,17 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
         GuardAnswer executed =
             predicate_answers(owner, world, test->initializer, entered, query,
                               assertion, depth + 1);
-        if (!answered(query, executed))
+        if (!answered(query, executed)) {
             executed = meet_facts(
                 query, executed,
                 edge_answers(query, evaluated,
-                             predicate_answers(evaluated, evaluated->context,
-                                               right, arm, query, assertion,
-                                               depth + 1)));
+                             predicate_answers(
+                                 evaluated, nl_fragment_world(evaluated), right,
+                                 arm, query, assertion, depth + 1)));
+            if (query->question == LINEAR_FACTS)
+                executed = linear_answer(
+                    linear_entered(query->linear, evaluated, executed.facts));
+        }
         return arm == decisive ? join_facts(query, skipped, executed)
                                : executed;
     }
@@ -1066,6 +1161,24 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             integer->family != NL_INTEGER_MODULAR
                 ? linear_comparison(query->linear, owner, world, edge_op, ids)
                 : NULL);
+    if (query->question == EXCLUDE_VALUE) {
+        const NLCheckedNodeView *const operands_asked[] = {
+            query->operand, query->upper_operand};
+        const size_t excluded[] = {query->bound, query->upper_bound};
+        for (size_t i = 0; i < 4; ++i) {
+            const NLCheckedNodeView *const asked = operands_asked[i / 2];
+            const size_t side = i % 2;
+            const NLSemanticValueView other = values[1 - side];
+            if (asked && excluded[i / 2] <= mask && other.scalar_known &&
+                !nl_comparison_truth(side ? swapped[edge_op] : edge_op,
+                                     excluded[i / 2] ^ sign,
+                                     other.scalar_value) &&
+                same_observation(query->fragment, query->world, asked, owner,
+                                 world, nodes[side], versions))
+                return proved;
+        }
+        return no_fact;
+    }
     if (query->span_bounds && query->span_bounds->direct_point) {
         const NLIntegerSpanBounds *bounds = query->span_bounds;
         for (size_t i = 0; i < 2; ++i) {
@@ -1163,10 +1276,6 @@ static GuardAnswer checked_predicate_answers(const NLCheckedNodeView *test,
             answer = meet_facts(query, answer, found);
             continue;
         }
-        const uint64_t limit = query->bound ^ sign;
-        if (query->question == EXCLUDE_VALUE &&
-            !nl_comparison_truth(relation, limit, bound.scalar_value))
-            return proved;
     }
     return answer;
 }
@@ -1182,8 +1291,14 @@ static GuardAnswer predicate_answers(const NLCheckedFragment *owner,
         return no_fact;
     const PredicateOrigin origin =
         resolve_predicate(memo, owner, world, condition);
+    /* The wide search can relate a bool that no condition here gave. */
     if (!origin.node)
-        return no_fact;
+        return query->question == FIND_COMPARISON && searches_wide(owner)
+                   ? proved
+               : query->question == LINEAR_FACTS
+                   ? linear_answer(linear_known(query->linear, owner, world,
+                                                condition, !arm))
+                   : no_fact;
     const PredicateKey key = {origin.owner, world, origin.node,
                               arm,          depth, assertion};
     if (memo && memo->capacity) {
@@ -1327,8 +1442,8 @@ static GuardAnswer joined_guard_answers(const NLCheckedFragment *f,
                 return no_fact;
             continue;
         }
-        GuardAnswer answer = normal_facts(arm, arm->context, root->initializer,
-                                          query, depth + 1);
+        GuardAnswer answer = normal_facts(arm, nl_fragment_world(arm),
+                                          root->initializer, query, depth + 1);
         has_arm_fact |= answer.proved;
         if (!answered(query, answer))
             answer = meet_facts(
@@ -1413,6 +1528,35 @@ bool nl_integer_guard_excludes(const NLIntegerGuard *g,
                               .question = EXCLUDE_VALUE,
                               .bound = excluded};
     return operand &&
+           guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
+}
+
+/* The least value by minus one is the only quotient that does not fit. One
+ * test of both operands can leave open which of them it rules out. */
+static GuardQuery quotient_query(const NLCheckedFragment *f,
+                                 const NLSemanticContext *c,
+                                 const NLIntegerType *type,
+                                 const NLCheckedNodeView *dividend,
+                                 const NLCheckedNodeView *divisor)
+{
+    return (GuardQuery){.fragment = f,
+                        .world = c,
+                        .operand = dividend,
+                        .upper_operand = divisor,
+                        .question = EXCLUDE_VALUE,
+                        .bound = (size_t)nl_integer_sign(type),
+                        .upper_bound = (size_t)nl_integer_mask(type)};
+}
+
+bool nl_integer_guard_quotient(const NLIntegerGuard *g,
+                               const NLCheckedFragment *f,
+                               const NLSemanticContext *c,
+                               const NLIntegerType *type,
+                               const NLCheckedNodeView *dividend,
+                               const NLCheckedNodeView *divisor)
+{
+    const GuardQuery query = quotient_query(f, c, type, dividend, divisor);
+    return dividend && divisor &&
            guard_answers(g->owner, c, g->site, g->arm, &query, 0).proved;
 }
 
@@ -1602,7 +1746,7 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
 {
     /* Replay inherited predicates in the use-site world, which retains
      * the branch input values. Qualify their origins by fragment. */
-    const NLSemanticContext *world = edge->context;
+    const NLSemanticContext *world = nl_fragment_world(edge);
     size_t arm = NL_INTEGER_GUARD_JOIN;
     const NLCheckedFragment *entered = NULL;
     GuardAnswer answer = no_fact;
@@ -1639,8 +1783,9 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
                     GuardAnswer found;
                     if (expression->kind == NL_CHECKED_IF ||
                         expression->kind == NL_CHECKED_MATCH) {
-                        found = guard_answers(edge, edge->context, init,
-                                              NL_INTEGER_GUARD_JOIN, query, 0);
+                        found =
+                            guard_answers(edge, nl_fragment_world(edge), init,
+                                          NL_INTEGER_GUARD_JOIN, query, 0);
                         if (!found.proved)
                             for (size_t j = 0; j < 2; ++j)
                                 if (other_arm_ends(edge, init, j))
@@ -1670,11 +1815,22 @@ bool nl_integer_replay_excludes(const NLCheckedFragment *f, NLCheckedNodeId id,
                                 size_t excluded)
 {
     const GuardQuery query = {.fragment = f,
-                              .world = f->context,
+                              .world = nl_fragment_world(f),
                               .operand = operand,
                               .question = EXCLUDE_VALUE,
                               .bound = excluded};
     return operand && prior_guard(f, id, body, &query).proved;
+}
+
+bool nl_integer_replay_quotient(const NLCheckedFragment *f, NLCheckedNodeId id,
+                                const NLCheckedFragment *body,
+                                const NLIntegerType *type,
+                                const NLCheckedNodeView *dividend,
+                                const NLCheckedNodeView *divisor)
+{
+    const GuardQuery query =
+        quotient_query(f, nl_fragment_world(f), type, dividend, divisor);
+    return dividend && divisor && prior_guard(f, id, body, &query).proved;
 }
 
 static bool replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -1718,7 +1874,8 @@ bool nl_integer_replay_range(const NLCheckedFragment *f, NLCheckedNodeId id,
                              const NLCheckedNodeView *operand,
                              NLIntegerRange *current)
 {
-    return replay_range(f, id, body, f, f->context, operand, NULL, current);
+    return replay_range(f, id, body, f, nl_fragment_world(f), operand, NULL,
+                        current);
 }
 
 bool nl_integer_replay_order(const NLCheckedFragment *f, NLCheckedNodeId id,
@@ -1729,7 +1886,7 @@ bool nl_integer_replay_order(const NLCheckedFragment *f, NLCheckedNodeId id,
 {
     PredicateMemo memo = {0};
     const GuardQuery query = {.fragment = f,
-                              .world = f->context,
+                              .world = nl_fragment_world(f),
                               .operand = lower,
                               .upper_operand = upper,
                               .question = INTEGER_ORDER,
@@ -2563,9 +2720,12 @@ typedef struct {
     const NLCheckedField *field;
     const NLCheckedFragment *field_owner;
     NLCheckedNodeId producer; /* in the owner, or zero */
+    ValuePart part;           /* where it is in what was joined there */
     uint64_t maximum;
     uint64_t offset; /* the integer is the atom without it */
     bool asked;      /* no value, but the product that is asked for */
+    bool entered;    /* no value, but one if its owner was evaluated */
+    bool truth;      /* a bool, which is one if it is true */
 } LinearAtom;
 
 /* The edges whose facts are being collected, from the inquiry inwards. */
@@ -2588,15 +2748,31 @@ typedef struct {
         NLWide factor;
     } terms[NL_LINEAR_VALUE_TERMS];
     NLWide constant;
+    bool with_caller;  /* what this one call gave made it true at the entry */
+    bool begins_wrong; /* a trial that failed before any step */
 } LinearRelation;
+
+/* The one that a check began with. It counts the work of all its questions. */
+static NLCheckedFragment *first_fragment(const NLCheckedFragment *f)
+{
+    f = function_fragment(f);
+    while (f->value_caller)
+        f = function_fragment(f->value_caller);
+    return (NLCheckedFragment *)f;
+}
 
 /* None of these limits leads to an answer. A relation is only looked for where
  * a question needs it, so no search takes the absence of one for a fact. A
  * proof only counts with facts of its own that can be true together, and a
  * relation that nobody found is not one of them. */
 enum {
-    LOOP_RELATIONS = 8,
-    LOOP_REFUSALS = 8, /* the body is checked again after each one */
+    LOOP_RELATIONS = 12,    /* of the wide search */
+    LOOP_ANY_RELATIONS = 8, /* the plain search ends here, and after these the
+                             * wide one takes only plain ones */
+    LOOP_NEAR = 3,          /* relations that differ by less than the drift */
+    LOOP_DRIFT = 16,
+    LOOP_OUTSIDE = 16,
+    LOOP_REFUSALS = 8, /* how often the body is checked again without some */
     /* No relation is tried twice in one check of the body. At these numbers the
      * trials end, which bounds the search. */
     LOOP_TRIALS = 256,
@@ -2606,7 +2782,7 @@ struct NLLoopRelations {
     const NLCheckedFragment *body;
     NLCheckedNodeId initials[NL_CONTROL_MAX_SLOTS];
     size_t slots;
-    const NLLoopRelations *refused;
+    NLLoopRelations *refused;
     bool closed; /* the whole body was checked */
     size_t count;
     LinearRelation kept[LOOP_RELATIONS];
@@ -2617,8 +2793,17 @@ struct NLLoopRelations {
     /* Not true at the entry, or not proved after the body was checked. */
     size_t trial_count;
     LinearRelation trials[LOOP_TRIALS];
-    /* Every condition that was decided when the check of the loop began. */
-    size_t guard_count;
+    /* The same of its result, which no Continue has to keep. */
+    size_t result_count;
+    LinearRelation results[LOOP_TRIALS];
+    /* Every condition that was decided when the check of the loop began, and
+     * after those of its function the ones at the call of it. */
+    size_t guard_count, call_count;
+    /* The refused ones of a loop outlive the checks of the loop around it. */
+    NLLoopRelations *inside, *next;
+    bool nested;
+    size_t place; /* in the source */
+    const NLCheckedFragment *outside[LOOP_OUTSIDE];
     NLIntegerGuard guards[];
 };
 
@@ -2629,6 +2814,9 @@ struct NLIntegerLinear {
     const NLLinearFact *facts;
     /* They hold beside each edge of a join. */
     const NLLinearFact *beside;
+    /* While its conditions are read once more, beside what they say. */
+    const NLIntegerPath *path;
+    bool joined; /* two edges were, so that what is beside them can tell */
     const NLCheckedFragment *home; /* the function of the inquiry */
     const NLCheckedFragment *site; /* the edge where it asks */
     const LinearScope *scope;
@@ -2641,6 +2829,10 @@ struct NLIntegerLinear {
     const NLLinearFact *open;  /* the only edge of a join that failed */
     bool asked;
     bool versions, failed;
+    size_t work;                 /* facts and steps, a measure of the time */
+    size_t enough;               /* of them, or zero */
+    bool wide;                   /* the second way of searching, see below */
+    const NLLinearFact *lengths; /* of the spans in the forms just read */
     /* Facts that a limit left open. They stay out of every proof. */
     const NLLinearFact *doubts;
     bool incomplete; /* a limit kept out a fact that has no form here */
@@ -2654,6 +2846,16 @@ static NLWide linear_maximum(const void *atoms, size_t atom)
     /* A product that is larger than this counts as this. It is more than any
      * factor or bound, so that all that is said of the product stays true. */
     return a->asked ? (NLWide)1 << 70 : (NLWide)a->maximum;
+}
+
+static NLLinearSearch linear_search(NLIntegerLinear *l)
+{
+    return (NLLinearSearch){.maximum = linear_maximum,
+                            .atoms = l->atoms,
+                            .rounds = l->wide,
+                            .work = &l->work,
+                            .enough = l->enough,
+                            .failed = &l->failed};
 }
 
 /* CHECK refuses blocks that are nested deeper than this. Values that come from
@@ -2680,7 +2882,7 @@ static NLLinearAnswer linear_proves(NLIntegerLinear *l,
                                     const NLLinearFact *facts,
                                     const NLLinearForm *goal)
 {
-    return nl_linear_proves(facts, goal, linear_maximum, l->atoms, &l->failed);
+    return nl_linear_proves(facts, goal, linear_search(l));
 }
 
 /* Whether a limit kept a proof out. Everything follows from a contradiction,
@@ -2689,14 +2891,14 @@ static bool linear_limited(NLIntegerLinear *l, const NLLinearFact *facts,
                            NLLinearAnswer proves)
 {
     return proves == NL_LINEAR_LIMIT &&
-           nl_linear_contradicts(facts, linear_maximum, l->atoms, &l->failed) !=
-               NL_LINEAR_YES;
+           nl_linear_contradicts(facts, linear_search(l)) != NL_LINEAR_YES;
 }
 
 static const NLLinearFact *linear_fact(NLIntegerLinear *l, NLLinearForm form,
                                        bool unequal, const NLLinearFact *next)
 {
     LinearCell *const cell = malloc(sizeof(*cell));
+    ++l->work;
     if (!cell) {
         l->failed = true;
         return next;
@@ -2743,11 +2945,10 @@ static bool linear_follows(NLIntegerLinear *l, const NLLinearFact *facts,
 static NLLinearAnswer linear_contradicts(NLIntegerLinear *l,
                                          const NLLinearFact *facts)
 {
-    NLLinearAnswer answer =
-        nl_linear_contradicts(facts, linear_maximum, l->atoms, &l->failed);
+    NLLinearAnswer answer = nl_linear_contradicts(facts, linear_search(l));
     if (answer == NL_LINEAR_NO && l->doubts)
         answer = nl_linear_contradicts(linear_meet(l, l->doubts, facts),
-                                       linear_maximum, l->atoms, &l->failed);
+                                       linear_search(l));
     else if (answer == NL_LINEAR_YES)
         return answer;
     return answer == NL_LINEAR_NO && !l->incomplete ? NL_LINEAR_NO
@@ -2796,6 +2997,26 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *,
 static const NLLinearFact *linear_asked(NLIntegerLinear *,
                                         const NLLinearFact *);
 
+/* If an edge was taken, the other conditions on the path can say more. */
+static bool linear_taken(NLIntegerLinear *l, const NLLinearFact *edge)
+{
+    const NLIntegerPath *const path = l->path;
+    if (!path || l->failed)
+        return false;
+    const NLLinearFact *const facts = l->facts, *const beside = l->beside;
+    l->path = NULL;
+    l->beside = edge;
+    l->facts = NULL;
+    l->failed |= !path->facts(path->context, l);
+    const NLLinearFact *const all =
+        linear_strict(l, linear_asked(l, linear_meet(l, l->facts, edge)));
+    l->facts = facts;
+    l->beside = beside;
+    l->path = path;
+    return !l->failed && (linear_proves(l, all, &l->goal) == NL_LINEAR_YES ||
+                          linear_contradicts(l, all) == NL_LINEAR_YES);
+}
+
 /* Only what holds on both edges remains after them. Each edge can answer the
  * question itself in its own way. A fact of the path to the inquiry holds
  * beside both, because evaluated values do not change. */
@@ -2803,6 +3024,7 @@ static const NLLinearFact *
 linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
 {
     const NLLinearFact *const edges[] = {a, b};
+    l->joined = true;
     const NLLinearFact *const known[] = {
         l->beside ? linear_meet(l, a, l->beside) : a,
         l->beside ? linear_meet(l, b, l->beside) : b};
@@ -2818,6 +3040,10 @@ linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
             linear_strict(l, linear_asked(l, known[i]));
         proves[i] = linear_follows(l, facts, &l->goal,
                                    &(NLLinearFact){.form = l->goal});
+        /* What is known beside this edge can say that it was not taken. */
+        proves[i] |= l->wide && l->beside && !proves[i] &&
+                     linear_contradicts(l, facts) == NL_LINEAR_YES;
+        proves[i] |= !proves[i] && linear_taken(l, facts);
     }
     if (proves[0] && proves[1])
         return linear_fact(l, l->goal, false, both);
@@ -2828,7 +3054,7 @@ linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
 
 static size_t linear_atom(NLIntegerLinear *l, LinearAtom atom)
 {
-    if (l->versions && !atom.asked) {
+    if (l->versions && !atom.asked && !atom.entered) {
         atom.field = field_version(atom.owner, atom.value);
         if (atom.field)
             atom.field_owner =
@@ -2839,6 +3065,8 @@ static size_t linear_atom(NLIntegerLinear *l, LinearAtom atom)
     for (size_t i = 0; i < l->atom_count && !atom.asked; ++i) {
         const LinearAtom *const known = &l->atoms[i];
         const NLCheckedField *const x = known->field, *const y = atom.field;
+        if (known->asked || known->entered != atom.entered)
+            continue;
         if ((known->owner == atom.owner && known->value == atom.value) ||
             (x && y && known->field_owner == atom.field_owner &&
              same_field_version(x, y)))
@@ -2860,6 +3088,38 @@ static size_t linear_atom(NLIntegerLinear *l, LinearAtom atom)
     l->atoms[l->atom_count] = atom;
     return l->atom_count++;
 }
+
+static const NLIntegerType *linear_type(const NLSemanticContext *, NLTypeId);
+
+/* The right side of a logical operation was evaluated on this edge, with the
+ * products in it. */
+static const NLLinearFact *linear_entered(NLIntegerLinear *l,
+                                          const NLCheckedFragment *arm,
+                                          const NLLinearFact *facts)
+{
+    const NLIntegerType *type;
+    for (size_t i = 0; l->wide && i < l->atom_count; ++i) {
+        const LinearAtom *const a = &l->atoms[i];
+        const NLCheckedNodeView *const n =
+            a->owner == arm ? nl_checked_node_view(arm, a->producer) : NULL;
+        if (!n || !(type = linear_type(a->world, n->type)) ||
+            range_operation(arm, n, type) != NL_INTEGER_MUL)
+            continue;
+        const size_t atom = linear_atom(
+            l, (LinearAtom){.owner = arm, .maximum = 1, .entered = true});
+        return atom != SIZE_MAX
+                   ? linear_fact(l,
+                                 (NLLinearForm){.count = 1,
+                                                .terms = {{atom, -1}},
+                                                .constant = 1},
+                                 false, facts)
+                   : facts;
+    }
+    return facts;
+}
+
+/* More than any value of a type, and the same wherever it is used. */
+#define LINEAR_FAR ((NLWide)1 << 68)
 
 /* The integer that an atom stands for. */
 static NLLinearForm linear_self(const NLIntegerLinear *l, size_t atom)
@@ -2892,6 +3152,16 @@ static NLWide linear_integer(const NLIntegerType *type, size_t bits)
     return (NLWide)(bits ^ sign) - (NLWide)sign;
 }
 
+static void linear_free(NLIntegerLinear *l)
+{
+    while (l->cells) {
+        LinearCell *const cell = l->cells;
+        l->cells = cell->previous;
+        free(cell);
+    }
+    free(l->atoms);
+}
+
 /* Find the operation that issued an evaluated value in its own fragment. */
 static NLCheckedNodeId linear_producer(const NLCheckedFragment *f,
                                        NLValueId value, NLTypeId type)
@@ -2917,14 +3187,57 @@ static bool linear_issued(NLIntegerLinear *, const NLCheckedFragment *,
                           const NLSemanticContext *, NLValueId, NLTypeId,
                           size_t depth, NLLinearForm *);
 
+/* What the exits of this called function join in, or zero. */
+static NLValueId returned_value(const NLCheckedFragment *body)
+{
+    const NLCheckedNodeView *const root =
+        body && body->value_caller && !body->paths_closed &&
+                nl_control_exits_count(body->exits)
+            ? nl_checked_node_view(body, body->root)
+            : NULL;
+    return !root                     ? 0
+           : root->terminates        ? root->returned.value
+           : root->result_count == 1 ? root->results[0].value
+                                     : 0;
+}
+
+/* Whether that is this value, or a package with this value in it. */
+static bool joins_returns(const NLCheckedFragment *body,
+                          const NLSemanticContext *world, NLValueId value,
+                          ValuePart *part)
+{
+    const NLValueId result = returned_value(body);
+    *part = (ValuePart){0};
+    return result && value > body->caller_values &&
+           (value == result || find_part(world, result, value, part));
+}
+
+/* The choice or the loop that joined a package with this value in it. */
+static NLCheckedNodeId linear_package(const NLCheckedFragment *f,
+                                      const NLSemanticContext *world,
+                                      NLValueId value, ValuePart *part)
+{
+    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
+        const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+        *part = (ValuePart){0};
+        if (n->result_count == 1 &&
+            (n->kind == NL_CHECKED_LOOP ||
+             ((n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH) &&
+              n->normal_arms > 1)) &&
+            find_part(world, n->results[0].value, value, part))
+            return id;
+    }
+    return 0;
+}
+
 static bool linear_value(NLIntegerLinear *l, const NLCheckedFragment *f,
                          const NLSemanticContext *world, NLCheckedNodeId id,
                          size_t depth, NLLinearForm *out)
 {
     const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
-    return node && node->result_count == 1 &&
-           node->results[0].type == node->type &&
-           linear_issued(l, f, world, node->results[0].value, node->type, depth,
+    if (!node || node->result_count != 1 || node->results[0].type != node->type)
+        return false;
+    return linear_issued(l, f, world, node->results[0].value, node->type, depth,
                          out);
 }
 
@@ -2952,10 +3265,60 @@ static bool linear_operation(NLIntegerLinear *l, const NLCheckedFragment *f,
                       linear_add(l, out, &b, op == NL_INTEGER_SUB ? -1 : 1));
 }
 
+/* The choice or the loop that joined a value which no operation issued. Zero if
+ * returns or a match did. */
+static NLCheckedNodeId linear_joined(const NLCheckedFragment *f,
+                                     const NLSemanticContext *world,
+                                     NLValueId value, ValuePart *part)
+{
+    const NLCheckedNodeId joined = linear_package(f, world, value, part);
+    if (!joined && !joins_returns(f, world, value, part) &&
+        f->result_match_payload)
+        (void)find_part(world, f->result_match_payload, value, part);
+    return joined;
+}
+
+/* A bool is one or zero here. */
+static bool linear_truth(NLIntegerLinear *l, const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLValueId value,
+                         NLLinearForm *out)
+{
+    const NLTypeId type = nl_semantic_core_type(world, NL_TYPE_BOOL);
+    size_t otherwise;
+    PredicateOrigin from;
+    *out = (NLLinearForm){0};
+    if (fixed_value(f, world, value, type, &otherwise, &from)) {
+        out->constant = !otherwise;
+        return true;
+    }
+    LinearAtom atom = {.owner = f, .world = world, .maximum = 1, .truth = true};
+    atom.producer = predicate_of(&atom.owner, world, value);
+    if (atom.producer) {
+        atom.value =
+            nl_checked_node_view(atom.owner, atom.producer)->results[0].value;
+    } else {
+        atom.owner = f;
+        atom.value = copy_origin_from(l->home, &atom.owner, world, value, type);
+        if (!atom.value)
+            return false;
+        atom.producer = linear_producer(atom.owner, atom.value, type);
+        if (!atom.producer)
+            atom.producer =
+                linear_joined(atom.owner, world, atom.value, &atom.part);
+    }
+    const size_t index = linear_atom(l, atom);
+    if (index == SIZE_MAX)
+        return false;
+    *out = linear_self(l, index);
+    return true;
+}
+
 static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
                           const NLSemanticContext *world, NLValueId id,
                           NLTypeId kind, size_t depth, NLLinearForm *out)
 {
+    if (l->wide && kind == nl_semantic_core_type(world, NL_TYPE_BOOL))
+        return linear_truth(l, f, world, id, out);
     const NLIntegerType *const type = linear_type(world, kind);
     l->incomplete |= depth >= NL_SEMANTIC_MAX_DEPTH;
     if (!type || depth >= NL_SEMANTIC_MAX_DEPTH)
@@ -2988,11 +3351,16 @@ static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
         linear_operation(l, owner, world, producer, type, depth, out) &&
         out->count <= NL_LINEAR_VALUE_TERMS)
         return true;
+    ValuePart part = {0};
+    const NLCheckedNodeId joined =
+        l->wide && !producer ? linear_joined(owner, world, value, &part)
+                             : producer;
     const size_t atom =
         linear_atom(l, (LinearAtom){.owner = owner,
                                     .world = world,
                                     .value = value,
-                                    .producer = producer,
+                                    .producer = joined,
+                                    .part = part,
                                     .maximum = nl_integer_mask(type),
                                     .offset = nl_integer_sign(type)});
     if (atom == SIZE_MAX)
@@ -3001,19 +3369,38 @@ static bool linear_issued(NLIntegerLinear *l, const NLCheckedFragment *f,
     return true;
 }
 
+/* What an exit gave for this part of what several exits joined. */
+static bool linear_given(NLIntegerLinear *l, const NLCheckedFragment *f,
+                         const NLSemanticContext *world, NLCheckedNodeId id,
+                         const ValuePart *part, NLLinearForm *out)
+{
+    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+    if (!part->depth)
+        return linear_value(l, f, world, id, 0, out);
+    if (!node || node->result_count != 1)
+        return false;
+    NLValueId value = node->results[0].value;
+    NLSemanticValueView v;
+    for (size_t i = 0; i < part->depth; ++i) {
+        if (!nl_semantic_value_view(world, value, &v) ||
+            part->fields[i] >= v.field_count)
+            return false;
+        value = v.fields[part->fields[i]];
+    }
+    return nl_semantic_value_view(world, value, &v) &&
+           linear_issued(l, f, world, value, v.type, 0, out);
+}
+
 /* The length of a heap array is the count of its allocation. The length of
  * another open span is the evaluated extent of its own subspan. The
  * length of a parameter, or of what a match takes out of one, is one unknown
  * integer, the same for every Copy. */
-static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
-                          const NLSemanticContext *world, NLCheckedNodeId id,
-                          size_t depth, NLLinearForm *out)
+static bool linear_span(NLIntegerLinear *l, const NLCheckedFragment *f,
+                        const NLSemanticContext *world, NLCheckedNodeId before,
+                        NLValueId original, size_t depth, NLLinearForm *out)
 {
-    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
     NLSemanticValueView span;
-    if (!node || node->result_count != 1 ||
-        !nl_semantic_value_view(world, node->results[0].value, &span) ||
-        span.type != node->type || span.reference_count)
+    if (!nl_semantic_value_view(world, original, &span) || span.reference_count)
         return false;
     *out = (NLLinearForm){.constant = span.span_length};
     if (!span.span_open)
@@ -3022,16 +3409,28 @@ static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
         return linear_issued(l, f, world, span.length_value,
                              nl_semantic_core_type(world, NL_TYPE_USIZE), depth,
                              out);
-    NLValueId original = node->results[0].value;
-    const NLCheckedNodeView *const source =
-        span_original(&f, world, id + 1, &original, span);
+    const NLCheckedNodeView *source =
+        span_original(&f, world, before, &original, span);
+    /* A parameter is what the call gave, as far as its caller asks. */
+    for (size_t i = 0; !source && original && f->value_caller && l->wide &&
+                       original <= f->caller_values && f != l->home &&
+                       i < NL_SEMANTIC_MAX_DEPTH;
+         ++i) {
+        nl_asked_caller(f);
+        f = f->value_caller;
+        if (!nl_semantic_value_view(world, original, &span))
+            return false;
+        source = span_original(&f, world, (NLCheckedNodeId)f->count + 1,
+                               &original, span);
+    }
     if (!source && original && range_parent(f) == f->result_match_parent) {
         const size_t atom = linear_atom(
             l, (LinearAtom){.owner = f,
                             .world = world,
                             .value = original,
-                            .maximum = span.span_formal ? SIZE_MAX
-                                                        : span.span_length});
+                            .maximum = span.span_formal
+                                           ? l->wide ? PTRDIFF_MAX : SIZE_MAX
+                                           : span.span_length});
         *out = (NLLinearForm){.count = 1, .terms = {{atom, 1}}};
         return atom != SIZE_MAX;
     }
@@ -3042,6 +3441,36 @@ static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
     const NLCheckedNodeView *const start =
         base ? nl_checked_node_view(f, base->next_argument) : NULL;
     return start && linear_value(l, f, world, start->next_argument, depth, out);
+}
+
+static bool linear_extent(NLIntegerLinear *l, const NLCheckedFragment *f,
+                          const NLSemanticContext *world, NLCheckedNodeId id,
+                          size_t depth, NLLinearForm *out)
+{
+    const NLCheckedNodeView *const node = nl_checked_node_view(f, id);
+    NLSemanticValueView span;
+    return node && node->result_count == 1 &&
+           nl_semantic_value_view(world, node->results[0].value, &span) &&
+           span.type == node->type &&
+           linear_span(l, f, world, id + 1, node->results[0].value, depth, out);
+}
+
+/* No range is larger than PTRDIFF_MAX bytes, and an element has at least one.
+ * This holds where the span was evaluated. The specification has no sentence
+ * for all ranges: allocation (3.2c) and entries from C (31.1) say it, and this
+ * compiler refuses larger types of fixed arrays. */
+static bool linear_length(NLIntegerLinear *l, const NLCheckedFragment *f,
+                          const NLSemanticContext *world, NLCheckedNodeId id,
+                          size_t depth, NLLinearForm *out)
+{
+    const NLLinearForm most = {.constant = PTRDIFF_MAX};
+    if (!linear_extent(l, f, world, id, depth, out))
+        return false;
+    if (l->wide &&
+        (out->count > 1 ||
+         (out->count && l->atoms[out->terms[0].atom].maximum > PTRDIFF_MAX)))
+        l->lengths = linear_at_most(l, out, &most, 0, l->lengths);
+    return true;
 }
 
 static bool same_length(const NLCheckedFragment *f,
@@ -3058,13 +3487,14 @@ static bool same_length(const NLCheckedFragment *f,
             : NULL;
     if (!y || y->kind != NL_CHECKED_SPAN_LENGTH)
         return false;
-    NLIntegerLinear l = {.home = function_fragment(f)};
+    NLIntegerLinear l = {.home = function_fragment(f),
+                         .wide = searches_wide(f)};
     NLLinearForm one, other;
     const bool same =
-        linear_length(&l, f, use_world, x->first_argument, 0, &one) &&
-        linear_length(&l, owner, guard_world, y->first_argument, 0, &other) &&
+        linear_extent(&l, f, use_world, x->first_argument, 0, &one) &&
+        linear_extent(&l, owner, guard_world, y->first_argument, 0, &other) &&
         nl_linear_add(&one, &other, -1) && !one.count && !one.constant;
-    free(l.atoms);
+    linear_free(&l);
     return same;
 }
 
@@ -3075,25 +3505,60 @@ static const NLLinearFact *linear_comparison(NLIntegerLinear *l,
                                              const NLCheckedNodeId operands[2])
 {
     NLLinearForm a, b;
+    l->lengths = NULL;
     if (!linear_value(l, owner, world, operands[0], 0, &a) ||
         !linear_value(l, owner, world, operands[1], 0, &b))
         return NULL;
+    const NLLinearFact *const known = l->lengths;
     switch (op) {
     case NL_COMPARE_LESS:
-        return linear_at_most(l, &a, &b, 1, NULL);
+        return linear_at_most(l, &a, &b, 1, known);
     case NL_COMPARE_LESS_EQUAL:
-        return linear_at_most(l, &a, &b, 0, NULL);
+        return linear_at_most(l, &a, &b, 0, known);
     case NL_COMPARE_GREATER:
-        return linear_at_most(l, &b, &a, 1, NULL);
+        return linear_at_most(l, &b, &a, 1, known);
     case NL_COMPARE_GREATER_EQUAL:
-        return linear_at_most(l, &b, &a, 0, NULL);
+        return linear_at_most(l, &b, &a, 0, known);
     case NL_COMPARE_EQUAL:
-        return linear_equal(l, &a, &b, NULL);
+        return linear_equal(l, &a, &b, known);
     case NL_COMPARE_UNEQUAL:
-        return linear_add(l, &a, &b, -1) ? linear_fact(l, a, true, NULL) : NULL;
+        return linear_add(l, &a, &b, -1) ? linear_fact(l, a, true, known)
+                                         : known;
     default:
-        return NULL;
+        return known;
     }
+}
+
+/* This atom is what an exit gave. What the exit knows of that holds for it. */
+static const NLLinearFact *linear_chosen(NLIntegerLinear *l, size_t atom,
+                                         const NLLinearForm *tail,
+                                         const NLLinearFact *facts)
+{
+    const NLLinearForm joined = linear_self(l, atom);
+    const NLLinearFact *result = linear_equal(l, &joined, tail, facts);
+    if (tail->count == 1 && tail->terms[0].factor == 1 &&
+        tail->constant == -(NLWide)l->atoms[tail->terms[0].atom].offset)
+        for (const NLLinearFact *f = facts; f; f = f->next)
+            for (size_t i = 0; i < f->form.count; ++i) {
+                const NLWide factor = f->form.terms[i].factor;
+                NLLinearForm form = f->form;
+                if (form.terms[i].atom == tail->terms[0].atom &&
+                    linear_add(l, &form, tail, -factor) &&
+                    linear_add(l, &form, &joined, factor))
+                    result = linear_fact(l, form, f->unequal, result);
+            }
+    /* A number has no name to replace. What bounds a value by a number then
+     * bounds it by the joined value, at the same distance. */
+    for (const NLLinearFact *f = l->wide && !tail->count ? facts : NULL; f;
+         f = f->next) {
+        NLLinearForm form = f->form;
+        const NLWide factor = form.count == 1 ? -form.terms[0].factor : 0;
+        if ((factor == 1 || factor == -1) && !f->unequal &&
+            linear_add(l, &form, &joined, factor) &&
+            linear_add(l, &form, tail, -factor))
+            result = linear_fact(l, form, false, result);
+    }
+    return result;
 }
 
 /* The joined value equals the one that this edge gives. A bound of a single
@@ -3105,25 +3570,28 @@ static const NLLinearFact *linear_choice(NLIntegerLinear *l, size_t atom,
                                          NLCheckedNodeId given,
                                          const NLLinearFact *facts)
 {
-    const NLLinearForm joined = linear_self(l, atom);
-    NLLinearForm tail;
-    const bool known = linear_value(l, owner, edge->context, given, 0, &tail);
-    facts = linear_edge(l, edge, facts);
-    if (!known)
-        return facts;
-    const NLLinearFact *result = linear_equal(l, &joined, &tail, facts);
-    if (tail.count == 1 && tail.terms[0].factor == 1 &&
-        tail.constant == -(NLWide)l->atoms[tail.terms[0].atom].offset)
-        for (const NLLinearFact *f = facts; f; f = f->next)
-            for (size_t i = 0; i < f->form.count; ++i) {
-                const NLWide factor = f->form.terms[i].factor;
-                NLLinearForm form = f->form;
-                if (form.terms[i].atom == tail.terms[0].atom &&
-                    linear_add(l, &form, &tail, -factor) &&
-                    linear_add(l, &form, &joined, factor))
-                    result = linear_fact(l, form, f->unequal, result);
-            }
-    return result;
+    const LinearAtom chosen = l->atoms[atom];
+    const size_t first = chosen.part.depth ? 0 : atom;
+    const size_t end = chosen.part.depth ? l->atom_count : atom + 1;
+    /* The edge tells of the values that are known by then. */
+    for (int known = 0; known < 2; ++known) {
+        for (size_t i = first; i < end; ++i) {
+            const LinearAtom other = l->atoms[i];
+            NLLinearForm tail;
+            if (i != atom &&
+                (!other.part.depth || other.owner != chosen.owner ||
+                 other.producer != chosen.producer))
+                continue;
+            l->lengths = NULL;
+            const bool given_one = linear_given(
+                l, owner, nl_fragment_world(edge), given, &other.part, &tail);
+            facts = known ? facts : linear_meet(l, l->lengths, facts);
+            if (known && given_one)
+                facts = linear_chosen(l, i, &tail, facts);
+        }
+        facts = known ? facts : linear_edge(l, edge, facts);
+    }
+    return facts;
 }
 
 bool nl_integer_guard_linear(NLIntegerLinear *l, const NLIntegerGuard *g,
@@ -3140,6 +3608,97 @@ bool nl_integer_guard_linear(NLIntegerLinear *l, const NLIntegerGuard *g,
     return !l->failed;
 }
 
+/* The ways out of an ordinary function that its callers see: each Return, in
+ * whatever arm or loop it is, and the end of the block. */
+enum {
+    FUNCTION_EXITS = 32
+};
+typedef struct {
+    const NLCheckedFragment *edge;
+    NLCheckedNodeId site, given;
+} FunctionExit;
+typedef struct {
+    size_t count;
+    FunctionExit exits[FUNCTION_EXITS];
+} FunctionExits;
+
+static bool same_exit(FunctionExit a, FunctionExit b)
+{
+    const NLSourceSpan x = nl_checked_node_view(a.edge, a.site)->span;
+    const NLSourceSpan y = nl_checked_node_view(b.edge, b.site)->span;
+    return x.start_byte == y.start_byte && x.end_byte == y.end_byte;
+}
+
+/* An arm that is the only one to go on is also in the fragment around it. Its
+ * Returns are listed once. */
+static bool list_returns(const NLCheckedFragment *f, FunctionExits *list,
+                         size_t depth)
+{
+    if (depth >= NL_SEMANTIC_MAX_DEPTH)
+        return false;
+    for (NLCheckedNodeId id = 1; id <= f->count; ++id) {
+        const NLCheckedNodeView *const n = nl_checked_node_view(f, id);
+        if (n->kind != NL_CHECKED_RETURN)
+            continue;
+        const FunctionExit exit = {f, id, n->initializer};
+        size_t i = 0;
+        while (i < list->count && !same_exit(list->exits[i], exit))
+            ++i;
+        if (i == FUNCTION_EXITS || n->initializer >= id)
+            return false;
+        if (i == list->count)
+            list->exits[list->count++] = exit;
+    }
+    for (size_t i = 0; i < f->arm_count; ++i)
+        if (!f->arms[i].artifact ||
+            !list_returns(f->arms[i].artifact, list, depth + 1))
+            return false;
+    return true;
+}
+
+/* All of them, or none if the list is not complete. The checked body has one
+ * record of every Return. */
+static size_t function_exits(const NLCheckedFragment *body, FunctionExits *list)
+{
+    const NLCheckedNodeView *const root =
+        nl_checked_node_view(body, body->root);
+    list->count = 0;
+    if (!root || root->kind != NL_CHECKED_BLOCK ||
+        !nl_control_exits_count(body->exits) ||
+        nl_control_exits_count(body->exits) >= FUNCTION_EXITS ||
+        !list_returns(body, list, 0) ||
+        list->count != nl_control_exits_count(body->exits))
+        return list->count = 0;
+    for (size_t i = 0; i < list->count; ++i)
+        if (nl_control_exit_view(body->exits, i)->kind != NL_EXIT_RETURN)
+            return list->count = 0;
+    if (!root->terminates) {
+        if (!root->tail)
+            return list->count = 0;
+        list->exits[list->count++] =
+            (FunctionExit){body, root->tail, root->tail};
+    }
+    return list->count;
+}
+
+/* Whether no Return of the function comes before this value was issued. */
+static bool before_returns(const NLCheckedFragment *body, NLValueId value)
+{
+    FunctionExits list;
+    if (!nl_control_exits_count(body->exits))
+        return true;
+    if (!function_exits(body, &list))
+        return false;
+    for (size_t i = 0; i < list.count; ++i) {
+        const NLCheckedFragment *edge = list.exits[i].edge, *within = NULL;
+        for (; edge != body; edge = range_parent(edge))
+            within = edge;
+        if (within && value > within->branch_value_prefix)
+            return false;
+    }
+    return true;
+}
+
 /* Whether every execution on this edge evaluated this atom. A choice can have
  * skipped the arm that did, unless every other arm left the block, and an edge
  * can have left before the atom had its turn. Atoms of a skipped arm are listed
@@ -3148,14 +3707,20 @@ static bool linear_evaluated(const NLIntegerLinear *l, size_t index,
                              const NLCheckedFragment *edge)
 {
     const NLCheckedFragment *f = l->atoms[index].owner;
+    NLValueId issued = l->atoms[index].value;
+    ValuePart part;
     for (size_t depth = 0; f && depth < NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        const NLCheckedFragment *around = edge, *within = NULL;
+        const NLCheckedFragment *around = edge;
+        NLValueId last = SIZE_MAX;
         for (size_t i = 0; around && i < NL_SEMANTIC_MAX_DEPTH; ++i) {
             if (around == f)
-                return !within ||
-                       l->atoms[index].value <= within->branch_value_prefix;
-            within = around;
-            around = range_parent(around);
+                return l->atoms[index].value <= last;
+            /* An exit of a called function comes after what its caller had. */
+            const NLCheckedFragment *const parent = range_parent(around);
+            last = parent ? around->branch_value_prefix : around->caller_values;
+            around = parent              ? parent
+                     : around != l->home ? around->value_caller
+                                         : NULL;
         }
         const NLCheckedFragment *const parent =
             f->if_parent ? f->if_parent : f->result_match_parent;
@@ -3169,28 +3734,55 @@ static bool linear_evaluated(const NLIntegerLinear *l, size_t index,
                 root->terminates)
                 return false;
             f = parent;
-        } else if (f->scalar_loop_owner) {
+        } else if (f->scalar_loop_owner || f == l->home) {
             return false;
         } else {
-            if (!f->grant_parent)
+            if (!f->grant_parent) {
                 nl_asked_caller(f);
+                if (f->value_caller &&
+                    !joins_returns(f, l->atoms[index].world, issued, &part) &&
+                    !before_returns(f, issued))
+                    return false;
+            }
+            issued = f->grant_parent ? issued : f->caller_values + 1;
             f = f->grant_parent ? f->grant_parent : f->value_caller;
         }
     }
     return false;
 }
 
-/* Each Break gives its operand to the result of the loop. What its path says
- * is about the values of the iteration that left the loop. */
-static GuardAnswer loop_answers(const LinearAtom *atom, const GuardQuery *query)
+/* Another function can ask about the result of this one. */
+static bool function_result(const NLIntegerLinear *l,
+                            const NLCheckedFragment *body,
+                            const NLSemanticContext *world, NLValueId value)
 {
-    const NLCheckedFragment *const body =
-        nl_checked_loop_body(atom->owner, atom->producer);
-    GuardAnswer joined = no_fact;
-    size_t breaks = 0;
-    if (!body || body->scalar_loop_owner != atom->owner ||
-        body->scalar_loop_site != atom->producer)
-        return no_fact;
+    ValuePart part;
+    return l->wide && body != l->home &&
+           joins_returns(body, world, value, &part);
+}
+
+/* Whether this is the result of the loop with this body, or of the function. */
+static bool result_atom(const NLCheckedFragment *body, const LinearAtom *atom)
+{
+    if (body->scalar_loop_owner)
+        return atom->owner == body->scalar_loop_owner &&
+               atom->producer == body->scalar_loop_site;
+    /* Its part was found when the atom was made. */
+    const NLValueId result = returned_value(body);
+    return atom->owner == body && !atom->producer && result &&
+           (atom->part.depth || atom->value == result);
+}
+
+/* The Breaks of a loop. Its body, or null if one of them is not known. */
+static const NLCheckedFragment *loop_breaks(const NLCheckedFragment *owner,
+                                            NLCheckedNodeId loop,
+                                            FunctionExits *list)
+{
+    const NLCheckedFragment *const body = nl_checked_loop_body(owner, loop);
+    list->count = 0;
+    if (!body || body->scalar_loop_owner != owner ||
+        body->scalar_loop_site != loop)
+        return NULL;
     for (size_t i = 0; i < nl_control_exits_count(body->exits); ++i) {
         const NLControlExitView *const exit =
             nl_control_exit_view(body->exits, i);
@@ -3200,13 +3792,85 @@ static GuardAnswer loop_answers(const LinearAtom *atom, const GuardQuery *query)
         const NLCheckedNodeView *const node =
             edge ? nl_checked_node_view(edge, exit->source_node) : NULL;
         if (!node || node->kind != NL_CHECKED_BREAK ||
-            node->initializer >= exit->source_node)
-            return no_fact;
-        GuardAnswer answer = prior_guard(edge, exit->source_node, body, query);
-        answer =
-            linear_answer(linear_choice(query->linear, query->joined, edge,
-                                        edge, node->initializer, answer.facts));
-        joined = breaks++ ? join_facts(query, joined, answer) : answer;
+            node->initializer >= exit->source_node ||
+            list->count == FUNCTION_EXITS)
+            return NULL;
+        list->exits[list->count++] =
+            (FunctionExit){edge, exit->source_node, node->initializer};
+    }
+    return body;
+}
+
+/* The function or the loop whose exits join in this sum. */
+static const NLCheckedFragment *sum_exits(const GuardQuery *query,
+                                          const NLCheckedFragment *owner,
+                                          const NLSemanticContext *world,
+                                          NLCheckedNodeId id,
+                                          FunctionExits *list)
+{
+    const NLCheckedNodeView *const n = nl_checked_node_view(owner, id);
+    const NLValueId value =
+        n && n->result_count == 1
+            ? copy_origin(&owner, world, n->results[0].value, n->type)
+            : 0;
+    if (value && function_result(query->linear, owner, world, value))
+        return function_exits(owner, list) ? owner : NULL;
+    for (NLCheckedNodeId i = 1; value && i <= owner->count; ++i) {
+        const NLCheckedNodeView *const loop = nl_checked_node_view(owner, i);
+        if (loop->kind == NL_CHECKED_LOOP && loop->result_count == 1 &&
+            loop->results[0].value == value)
+            return loop_breaks(owner, i, list);
+    }
+    return NULL;
+}
+
+/* Each exit of a loop or a function gives its operand to the result, or to the
+ * payload of the result if it gives this variant. What its path says is about
+ * the values of the iteration that it left. */
+static GuardAnswer exit_answers(const NLCheckedFragment *body,
+                                const FunctionExits *list, size_t variant,
+                                bool payload, const GuardQuery *query,
+                                size_t depth)
+{
+    GuardAnswer joined = no_fact;
+    size_t given = 0;
+    if (too_deep(query, depth))
+        return no_fact;
+    for (size_t i = 0; body && i < list->count; ++i) {
+        const FunctionExit exit = list->exits[i];
+        const NLSemanticContext *const world = nl_fragment_world(exit.edge);
+        size_t result = 0;
+        PredicateOrigin from;
+        const bool fixed = variant && fixed_result(exit.edge, world, exit.given,
+                                                   &result, &from);
+        if (fixed && result != variant)
+            continue;
+        GuardAnswer answer = prior_guard(exit.edge, exit.site, body, query);
+        if (!variant) {
+            answer = linear_answer(linear_choice(query->linear, query->joined,
+                                                 exit.edge, exit.edge,
+                                                 exit.given, answer.facts));
+        } else if (fixed && payload) {
+            answer = linear_answer(linear_choice(
+                query->linear, query->joined, exit.edge, from.owner,
+                nl_checked_node_view(from.owner, from.node)->initializer,
+                answer.facts));
+        } else {
+            if (!fixed) {
+                GuardQuery inner = *query;
+                if (payload) {
+                    inner.fragment = exit.edge;
+                    inner.joined_site =
+                        sum_choice(&inner.fragment, world, exit.given);
+                }
+                answer =
+                    meet_facts(query, answer,
+                               variant_answers(exit.edge, world, exit.given,
+                                               variant, &inner, depth + 1));
+            }
+            answer = edge_answers(query, exit.edge, answer);
+        }
+        joined = given++ ? join_facts(query, joined, answer) : answer;
     }
     return joined;
 }
@@ -3215,8 +3879,13 @@ static GuardAnswer loop_answers(const LinearAtom *atom, const GuardQuery *query)
 static GuardAnswer payload_answers(const LinearAtom *atom, GuardQuery *query)
 {
     const NLCheckedFragment *const arm = atom->owner;
+    ValuePart part = {0};
     const NLCheckedNodeView *const match =
-        arm->result_match_payload == atom->value
+        arm->result_match_payload &&
+                (arm->result_match_payload == atom->value ||
+                 (query->linear->wide &&
+                  find_part(atom->world, arm->result_match_payload, atom->value,
+                            &part)))
             ? nl_checked_node_view(arm->result_match_parent,
                                    arm->result_match_node)
             : NULL;
@@ -3225,22 +3894,47 @@ static GuardAnswer payload_answers(const LinearAtom *atom, GuardQuery *query)
     query->fragment = arm->result_match_parent;
     query->joined_site =
         sum_choice(&query->fragment, atom->world, match->initializer);
-    return query->joined_site
-               ? chosen_answers(query->fragment, atom->world,
-                                query->joined_site, arm->result_match_variant,
-                                0, query, false, 0)
-               : no_fact;
+    if (query->joined_site)
+        return chosen_answers(query->fragment, atom->world, query->joined_site,
+                              arm->result_match_variant, 0, query, false, 0);
+    if (!query->linear->wide)
+        return no_fact;
+    FunctionExits list;
+    const NLCheckedFragment *const body =
+        sum_exits(query, arm->result_match_parent, atom->world,
+                  match->initializer, &list);
+    return exit_answers(body, &list, arm->result_match_variant, true, query, 0);
 }
 
 /* The one-based slot of a loop that this atom is a parameter of. */
 static size_t loop_parameter(const NLCheckedFragment *body, LinearAtom atom)
 {
-    return (!atom.owner || atom.owner == body) &&
+    return body->loop_relations && (!atom.owner || atom.owner == body) &&
                    atom.value > body->branch_value_prefix &&
                    atom.value - body->branch_value_prefix <=
                        body->loop_relations->slots
                ? atom.value - body->branch_value_prefix
                : 0;
+}
+
+/* Whether another function asks about the parameter of a callee. The form is
+ * what the call gave for it. */
+static bool linear_parameter(NLIntegerLinear *l, LinearAtom atom,
+                             NLLinearForm *out)
+{
+    const NLSemanticContext *const world = atom.world;
+    const NLLinearForm offset = {.constant = atom.offset};
+    NLSemanticValueView value;
+    return l->wide && atom.owner->value_caller && atom.owner != l->home &&
+           atom.value <= atom.owner->caller_values &&
+           nl_semantic_value_view(world, atom.value, &value) &&
+           (linear_type(world, value.type)
+                ? linear_issued(l, atom.owner, world, atom.value, value.type, 0,
+                                out)
+                : linear_span(l, atom.owner, world,
+                              (NLCheckedNodeId)atom.owner->count + 1,
+                              atom.value, 0, out)) &&
+           linear_add(l, out, &offset, 1);
 }
 
 static bool relation_form(NLIntegerLinear *l, const NLCheckedFragment *body,
@@ -3252,10 +3946,14 @@ static bool relation_form(NLIntegerLinear *l, const NLCheckedFragment *body,
         LinearAtom atom = relation->terms[i].atom;
         atom.owner = atom.owner ? atom.owner : body;
         atom.world = world;
-        const size_t index = linear_atom(l, atom);
-        const NLLinearForm term = {.count = 1, .terms = {{index, 1}}};
-        if (index == SIZE_MAX ||
-            !linear_add(l, out, &term, relation->terms[i].factor))
+        NLLinearForm term;
+        if (!linear_parameter(l, atom, &term)) {
+            const size_t index = linear_atom(l, atom);
+            term = (NLLinearForm){.count = 1, .terms = {{index, 1}}};
+            if (index == SIZE_MAX)
+                return false;
+        }
+        if (!linear_add(l, out, &term, relation->terms[i].factor))
             return false;
     }
     return true;
@@ -3311,6 +4009,31 @@ static bool linear_most(NLIntegerLinear *l, const NLLinearFact *facts,
     return found;
 }
 
+/* The largest constant that the facts name and that this evaluated integer
+ * reaches, or none above this one. */
+static NLWide linear_least(NLIntegerLinear *l, const NLLinearFact *facts,
+                           const NLLinearForm *value, NLWide least)
+{
+    NLWide missed = -1;
+    for (const NLLinearFact *f = facts; f; f = f->next) {
+        if (f->unequal || f->form.count != 1 || f->form.terms[0].factor > -1)
+            continue;
+        const NLWide factor = -f->form.terms[0].factor;
+        const NLWide bound = f->form.constant / factor +
+                             (f->form.constant % factor > 0) -
+                             (NLWide)l->atoms[f->form.terms[0].atom].offset;
+        NLLinearForm below = {.constant = bound};
+        if (bound <= least || (missed >= 0 && bound >= missed) ||
+            !nl_linear_add(&below, value, -1))
+            continue;
+        if (linear_proves(l, facts, &below) == NL_LINEAR_YES)
+            least = bound;
+        else
+            missed = bound;
+    }
+    return least;
+}
+
 /* The two operands of this operation, if one issued the atom. */
 static bool linear_operands(NLIntegerLinear *l, size_t index,
                             NLIntegerOp operation, NLLinearForm operands[2])
@@ -3354,7 +4077,9 @@ static const NLLinearFact *linear_bounded(NLIntegerLinear *l,
     const size_t count = l->atom_count;
     const bool positive[] = {!signs || linear_positive(l, facts, &factors[0]),
                              !signs || linear_positive(l, facts, &factors[1])};
-    bool found = positive[0] && positive[1];
+    /* A square is not negative, whatever sign its factor has. */
+    bool found = (positive[0] && positive[1]) ||
+                 (l->wide && nl_linear_same(&factors[0], &factors[1]));
     for (size_t i = 0; i < 2; ++i) {
         NLWide most;
         NLLinearForm multiple = {0}, operands[2];
@@ -3363,14 +4088,18 @@ static const NLLinearFact *linear_bounded(NLIntegerLinear *l,
             nl_linear_add(&multiple, &factors[1 - i], most))
             result = linear_at_most(l, self, &multiple, 0, result);
         for (size_t q = 0; positive[i] && q < count; ++q) {
-            NLLinearForm order = factors[i];
+            NLLinearForm order = factors[i], step = *self;
             const NLLinearForm quotient = linear_self(l, q);
             if (linear_operands(l, q, NL_INTEGER_DIV, operands) &&
                 nl_linear_same(&operands[1], &factors[1 - i]) &&
                 nl_linear_add(&order, &quotient, -1) &&
                 linear_proves(l, facts, &order) == NL_LINEAR_YES &&
                 linear_positive(l, facts, &operands[0])) {
-                result = linear_at_most(l, self, &operands[0], 0, result);
+                /* Below the quotient, one more of the other factor fits. */
+                ++order.constant;
+                if (l->wide && linear_proves(l, facts, &order) == NL_LINEAR_YES)
+                    (void)nl_linear_add(&step, &operands[1], 1);
+                result = linear_at_most(l, &step, &operands[0], 0, result);
                 found = true;
             }
         }
@@ -3385,7 +4114,22 @@ static const NLLinearFact *linear_asked(NLIntegerLinear *l,
     if (!l->multiplies || l->failed)
         return facts;
     const NLLinearForm self = {.count = 1, .terms = {{l->product, 1}}};
-    return linear_bounded(l, &self, l->factors, l->signs, facts);
+    /* A factor that is no more than a bound and is not equal to it is less. */
+    return linear_bounded(l, &self, l->factors, l->signs,
+                          l->wide ? linear_strict(l, facts) : facts);
+}
+
+/* Whether the facts say that the owner of this atom was evaluated. */
+static bool linear_was_entered(NLIntegerLinear *l, const NLLinearFact *facts,
+                               size_t index)
+{
+    for (size_t i = 0; i < l->atom_count; ++i) {
+        const NLLinearForm unentered = {
+            .count = 1, .terms = {{i, -1}}, .constant = 1};
+        if (l->atoms[i].entered && l->atoms[i].owner == l->atoms[index].owner)
+            return linear_proves(l, facts, &unentered) == NL_LINEAR_YES;
+    }
+    return false;
 }
 
 /* Of two products with one factor in common, the one with the smaller other
@@ -3405,7 +4149,9 @@ static const NLLinearFact *linear_product(NLIntegerLinear *l, size_t index,
         return result;
     const size_t count = l->atom_count;
     for (size_t other = 0; other < count; ++other) {
-        if (other == index || !linear_evaluated(l, other, l->scope->edge) ||
+        if (other == index ||
+            !(linear_evaluated(l, other, l->scope->edge) ||
+              linear_was_entered(l, facts, other)) ||
             !linear_operands(l, other, NL_INTEGER_MUL, theirs))
             continue;
         const NLLinearForm larger = linear_self(l, other);
@@ -3455,6 +4201,104 @@ linear_truncated(NLIntegerLinear *l, const NLLinearForm *self, NLIntegerOp op,
     return positive ? linear_at_most(l, &zero, self, 0, facts) : facts;
 }
 
+/* That the bool of this atom has this value. */
+static NLLinearForm linear_is(const NLIntegerLinear *l, size_t atom, bool truth)
+{
+    NLLinearForm form = linear_self(l, atom);
+    if (truth) {
+        form.terms[0].factor = -1;
+        form.constant = 1;
+    }
+    return form;
+}
+
+/* Where the bool is not so, the form is lower than anything that it says of
+ * values of the types. A product that is asked for can be larger. */
+static bool linear_unless(const NLIntegerLinear *l, NLLinearForm *form,
+                          const NLLinearForm *is)
+{
+    if (form->count > 2 || form->constant > LINEAR_FAR / 4)
+        return false;
+    for (size_t i = 0; i < form->count; ++i)
+        if (form->terms[i].factor > 1 || form->terms[i].factor < -1 ||
+            l->atoms[form->terms[i].atom].asked)
+            return false;
+    return nl_linear_add(form, is, -LINEAR_FAR);
+}
+
+static const NLLinearFact *linear_known(NLIntegerLinear *l,
+                                        const NLCheckedFragment *f,
+                                        const NLSemanticContext *world,
+                                        NLCheckedNodeId condition, bool truth)
+{
+    NLLinearForm form;
+    if (!l->wide || !linear_value(l, f, world, condition, 0, &form) ||
+        !form.count)
+        return NULL;
+    return linear_fact(l, linear_is(l, form.terms[0].atom, truth), false, NULL);
+}
+
+/* What the condition says that this bool is the result of, for either value. */
+static const NLLinearFact *linear_condition(NLIntegerLinear *l, size_t index,
+                                            const NLLinearFact *facts)
+{
+    const LinearAtom atom = l->atoms[index];
+    const NLLinearFact *const beside = l->beside;
+    const NLIntegerPath *const path = l->path;
+    l->beside = NULL;
+    l->path = NULL;
+    for (size_t arm = 0; arm < 2 && !l->failed; ++arm) {
+        PredicateMemo memo = {0};
+        const GuardQuery query = {
+            .question = LINEAR_FACTS, .linear = l, .memo = &memo};
+        const NLLinearForm is = linear_is(l, index, !arm);
+        const GuardAnswer answer = predicate_answers(
+            atom.owner, atom.world, atom.producer, arm, &query, false, 0);
+        for (const NLLinearFact *f = answer.facts; f; f = f->next) {
+            NLLinearForm form = f->form;
+            if (!f->unequal && linear_unless(l, &form, &is))
+                facts = linear_fact(l, form, false, facts);
+        }
+        free(memo.entries);
+        l->failed |= memo.failed;
+    }
+    l->beside = beside;
+    l->path = path;
+    return facts;
+}
+
+/* Whether facts lead from the goal to this atom. */
+static bool linear_concerns(const NLIntegerLinear *l, size_t index,
+                            const NLLinearFact *facts)
+{
+    bool reached[LINEAR_REACHED] = {false};
+    if (index >= LINEAR_REACHED)
+        return true;
+    for (size_t i = 0; i < l->goal.count; ++i)
+        if (l->goal.terms[i].atom < LINEAR_REACHED)
+            reached[l->goal.terms[i].atom] = true;
+    for (size_t i = 0; l->multiplies && i < 2; ++i)
+        for (size_t k = 0; k < l->factors[i].count; ++k)
+            if (l->factors[i].terms[k].atom < LINEAR_REACHED)
+                reached[l->factors[i].terms[k].atom] = true;
+    for (bool more = true; more && !reached[index];) {
+        more = false;
+        for (const NLLinearFact *f = facts; f; f = f->next) {
+            size_t near = 0;
+            for (size_t i = 0; i < f->form.count; ++i)
+                near += f->form.terms[i].atom >= LINEAR_REACHED ||
+                        reached[f->form.terms[i].atom];
+            if (!near || near == f->form.count)
+                continue;
+            more = true;
+            for (size_t i = 0; i < f->form.count; ++i)
+                if (f->form.terms[i].atom < LINEAR_REACHED)
+                    reached[f->form.terms[i].atom] = true;
+        }
+    }
+    return reached[index];
+}
+
 /* What the operation that issued an atom says of its value. This holds only
  * where that operation was evaluated. */
 static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
@@ -3464,6 +4308,8 @@ static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
     const NLCheckedNodeView *const n =
         nl_checked_node_view(atom.owner, atom.producer);
     const NLLinearForm self = linear_self(l, index);
+    if (atom.truth && n && !atom.part.depth && n->kind != NL_CHECKED_LOOP)
+        return linear_condition(l, index, facts);
     if (!n)
         facts = loop_facts(l, index, facts);
     if (!n || n->kind == NL_CHECKED_IF || n->kind == NL_CHECKED_MATCH ||
@@ -3477,10 +4323,20 @@ static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
                             .memo = &memo};
         const NLLinearFact *const beside = l->beside;
         l->beside = beside ? linear_meet(l, facts, beside) : facts;
+        FunctionExits list = {0};
+        const NLCheckedFragment *const body =
+            n && n->kind == NL_CHECKED_LOOP
+                ? loop_breaks(atom.owner, atom.producer, &list)
+            : !n && function_result(l, atom.owner, atom.world, atom.value) &&
+                    (atom.truth || linear_concerns(l, index, facts)) &&
+                    function_exits(atom.owner, &list)
+                ? atom.owner
+                : NULL;
         const GuardAnswer answer =
-            !n ? payload_answers(&atom, &query)
+            body ? exit_answers(body, &list, 0, false, &query, 0)
+            : !n ? payload_answers(&atom, &query)
             : n->kind == NL_CHECKED_LOOP
-                ? loop_answers(&atom, &query)
+                ? no_fact
                 : joined_guard_answers(atom.owner, atom.world, atom.producer,
                                        &query, 0);
         l->beside = beside;
@@ -3508,6 +4364,14 @@ static const NLLinearFact *linear_definition(NLIntegerLinear *l, size_t index,
     facts = linear_at_most(l, &self, &a, 0, facts);
     if (op == NL_INTEGER_REM)
         return linear_at_most(l, &self, &b, 1, facts);
+    if (l->wide && b.count && !shift) {
+        /* A divisor that is at least this leaves no more than this does. */
+        const NLWide least = linear_least(l, facts, &b, 1);
+        NLLinearForm product = {0};
+        return least > 1 && linear_add(l, &product, &self, least)
+                   ? linear_at_most(l, &product, &a, 0, facts)
+                   : facts;
+    }
     if (b.count || b.constant < 0 || (shift && b.constant >= type->bits))
         return facts;
     const NLWide divisor = shift ? (NLWide)1 << b.constant : b.constant;
@@ -3533,7 +4397,7 @@ static const NLLinearFact *linear_edge(NLIntegerLinear *l,
     }
     for (size_t i = 0; i < l->atom_count && !l->failed; ++i) {
         const LinearScope *outer = scope.outer;
-        if (l->atoms[i].asked)
+        if (l->atoms[i].asked || l->atoms[i].entered)
             continue;
         while (outer && !linear_evaluated(l, i, outer->edge))
             outer = outer->outer;
@@ -3574,7 +4438,8 @@ static const NLLinearFact *linear_carried(NLIntegerLinear *l, size_t index,
     const LinearAtom atom = l->atoms[index];
     const NLLinearForm self = {.count = 1, .terms = {{index, 1}}};
     NLSemanticValueView value;
-    if (atom.asked || !nl_semantic_value_view(atom.world, atom.value, &value) ||
+    if (atom.asked || atom.entered || atom.truth ||
+        !nl_semantic_value_view(atom.world, atom.value, &value) ||
         !linear_evaluated(l, index, l->site))
         return facts;
     const NLScalarBounds bounds = value.scalar_bounds;
@@ -3611,7 +4476,8 @@ typedef struct {
     const NLCheckedFragment *body;
     const NLCheckedNodeId *arguments;
     NLCheckedNodeId broken;
-    bool exit; /* asked where an exit leaves the body */
+    bool exit;                     /* asked where an exit leaves the body */
+    const NLCheckedFragment *home; /* if not the function that asks */
 } LinearGoal;
 
 static bool relation_goal(NLIntegerLinear *l, const LinearGoal *goal,
@@ -3625,15 +4491,13 @@ static bool relation_goal(NLIntegerLinear *l, const LinearGoal *goal,
         const size_t slot = loop_parameter(goal->body, atom);
         const NLCheckedNodeId given =
             slot ? goal->arguments ? goal->arguments[slot - 1] : 0
-            : atom.owner == goal->body->scalar_loop_owner &&
-                    atom.producer == goal->body->scalar_loop_site
-                ? goal->broken
-                : 0;
+            : result_atom(goal->body, &atom) ? goal->broken
+                                             : 0;
         NLLinearForm term;
         one.terms[0].factor = 1;
         if (!(given
-                  ? linear_value(l, goal->fragment, goal->world, given, 0,
-                                 &term) &&
+                  ? linear_given(l, goal->fragment, goal->world, given,
+                                 &atom.part, &term) &&
                         linear_add(l, &term,
                                    &(NLLinearForm){.constant = atom.offset}, 1)
                   : relation_form(l, goal->body, goal->world, &one, &term)) ||
@@ -3704,10 +4568,13 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
                            NLIntegerPath path, bool *contradictory)
 {
     *contradictory = false;
+    l->lengths = NULL;
     if (!linear_goal(l, wanted, &l->goal)) {
         l->undecided = l->incomplete;
         return false;
     }
+    /* The question is about values that were evaluated here. */
+    l->facts = l->lengths;
     if (!path.facts(path.context, l))
         return false;
     const NLLinearForm goal = l->goal;
@@ -3722,9 +4589,12 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         proves = linear_proves(l, facts, &goal);
     }
     /* An earlier fact can be what tells the sign of a factor on an edge. */
-    if (!l->failed && proves != NL_LINEAR_YES && l->signs) {
+    if (!l->failed && proves != NL_LINEAR_YES &&
+        (l->signs || (l->wide && l->joined))) {
         l->beside = facts;
+        l->path = l->wide ? &path : NULL;
         const bool read = path.facts(path.context, l);
+        l->path = NULL;
         l->beside = NULL;
         if (!read)
             return false;
@@ -3738,8 +4608,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     /* Every fact holds in every execution that comes here. Where they
      * contradict each other, none does. */
     if (linear_contradicts(l, facts) == NL_LINEAR_YES) {
-        l->unentered = nl_linear_agreed(facts, &goal, linear_maximum, l->atoms,
-                                        &l->failed) != NL_LINEAR_YES;
+        l->unentered =
+            nl_linear_agreed(facts, &goal, linear_search(l)) != NL_LINEAR_YES;
         return true;
     }
     if (proves == NL_LINEAR_YES) {
@@ -3749,8 +4619,7 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
         const NLLinearAnswer agreed =
             contradicts == NL_LINEAR_NO
                 ? NL_LINEAR_YES
-                : nl_linear_agreed(facts, &goal, linear_maximum, l->atoms,
-                                   &l->failed);
+                : nl_linear_agreed(facts, &goal, linear_search(l));
         *contradictory = agreed != NL_LINEAR_YES;
         l->undecided =
             contradicts == NL_LINEAR_LIMIT && agreed == NL_LINEAR_LIMIT;
@@ -3774,8 +4643,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     if (proves != NL_LINEAR_YES)
         return false;
     if (linear_contradicts(l, carried) == NL_LINEAR_YES) {
-        l->unentered = nl_linear_agreed(carried, &goal, linear_maximum,
-                                        l->atoms, &l->failed) != NL_LINEAR_YES;
+        l->unentered =
+            nl_linear_agreed(carried, &goal, linear_search(l)) != NL_LINEAR_YES;
         return true;
     }
     if (linear_contradicts(l, carried) != NL_LINEAR_NO) {
@@ -3793,8 +4662,8 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     return proves == NL_LINEAR_YES && contradicts == NL_LINEAR_NO;
 }
 
-static bool find_relation(const NLIntegerLinear *, const LinearGoal *,
-                          NLIntegerPath, bool *found);
+static bool find_relation(NLIntegerLinear *, const LinearGoal *, NLIntegerPath,
+                          bool *found);
 
 /* False signals workspace OOM. */
 static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
@@ -3803,23 +4672,29 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
     const LinearScope site = {.edge = goal->fragment};
     bool contradictory = true;
     *found = false;
+    NLCheckedFragment *const first = first_fragment(goal->fragment);
+    /* The rest of the check then ends soon, without an answer to this. */
+    if (first->proof_limit && first->proof_work >= first->proof_limit) {
+        if (path.limited)
+            *path.limited = true;
+        return true;
+    }
     bool success = true, limited = false;
     for (int copies_only = 0; success && copies_only < 2 && contradictory;
          ++copies_only) {
-        NLIntegerLinear l = {.versions = !copies_only,
-                             .home = function_fragment(goal->fragment),
-                             .site = goal->fragment,
-                             .scope = &site};
+        NLIntegerLinear l = {
+            .versions = !copies_only,
+            .home = goal->home ? goal->home : function_fragment(goal->fragment),
+            .site = goal->fragment,
+            .scope = &site,
+            .enough = first->proof_enough,
+            .wide = searches_wide(goal->fragment)};
         *found = linear_inquiry(&l, goal, path, &contradictory);
         if (!*found && !contradictory && path.finds && !l.failed && l.asked &&
             !find_relation(&l, goal, path, found))
             l.failed = true;
-        while (l.cells) {
-            LinearCell *const cell = l.cells;
-            l.cells = cell->previous;
-            free(cell);
-        }
-        free(l.atoms);
+        first->proof_work += l.work;
+        linear_free(&l);
         success = !l.failed;
         limited |= l.undecided;
         if (success && l.unentered && path.unentered)
@@ -3954,10 +4829,10 @@ bool nl_integer_linear_arithmetic(const NLCheckedFragment *f,
         return false;
     if (*fits)
         return true;
-    /* No loop is asked for a relation of a product that has no value yet. One
-     * whose factors are not negative needs no question about a lower end. */
+    /* One whose factors are not negative needs no question about a lower end.
+     */
     goal.product = true;
-    path.finds = false;
+    path.finds &= searches_wide(f);
     return linear_proved(&goal, path, fits);
 }
 
@@ -4012,13 +4887,14 @@ bool nl_integer_subspan(const NLCheckedFragment *f,
         span->span_open |= *fits;
         return true;
     }
-    NLIntegerLinear l = {.home = function_fragment(f)};
+    NLIntegerLinear l = {.home = function_fragment(f),
+                         .wide = searches_wide(f)};
     NLLinearForm first, extent;
     const bool exact_start =
         linear_value(&l, f, world, goal.added, 0, &first) && !first.count;
     const bool exact_extent =
         linear_value(&l, f, world, goal.second, 0, &extent) && !extent.count;
-    free(l.atoms);
+    linear_free(&l);
     if (l.failed)
         return false;
     if (exact_start && span->span_formal &&
@@ -4308,9 +5184,42 @@ static bool loop_entry_facts(void *context, NLIntegerLinear *l)
 {
     const NLLoopRelations *const loop = context;
     for (size_t i = 0; i < loop->guard_count; ++i)
-        if (!nl_integer_guard_linear(l, &loop->guards[i], loop->body->context))
+        if (!nl_integer_guard_linear(l, &loop->guards[i],
+                                     nl_fragment_world(loop->body)))
             return false;
     return true;
+}
+
+/* The conditions that held at the call of its function join them. */
+static bool call_entry_facts(void *context, NLIntegerLinear *l)
+{
+    const NLLoopRelations *const loop = context;
+    for (size_t i = 0; i < loop->call_count; ++i)
+        if (!nl_integer_guard_linear(l, &loop->guards[loop->guard_count + i],
+                                     nl_fragment_world(loop->body)))
+            return false;
+    return loop_entry_facts(context, l);
+}
+
+typedef struct {
+    ExpressionReplay loop, call;
+} CallReplay;
+
+static bool call_replay_facts(void *context, NLIntegerLinear *l)
+{
+    CallReplay *const path = context;
+    return expression_replay_facts(&path->loop, l) &&
+           expression_replay_facts(&path->call, l);
+}
+
+/* The call that this body was checked for, or zero. */
+static NLCheckedNodeId call_site(const NLCheckedFragment *callee)
+{
+    const NLCheckedFragment *const caller = callee->value_caller;
+    for (size_t i = 0; caller && i < caller->body_count; ++i)
+        if (caller->bodies[i] == callee)
+            return caller->body_calls[i];
+    return 0;
 }
 
 static NLIntegerPath loop_entry(NLLoopRelations *loop, bool finds)
@@ -4372,7 +5281,7 @@ static bool exits_keep(const NLCheckedFragment *body,
         LoopEdge path = {body, edge, exit->source_node, entry};
         const LinearGoal goal = {
             .fragment = edge,
-            .world = edge->context,
+            .world = nl_fragment_world(edge),
             .relation = relation,
             .body = body,
             .arguments = kind == NL_EXIT_BREAK ? NULL : arguments,
@@ -4392,19 +5301,38 @@ static bool entry_keeps(const NLCheckedFragment *body,
                         const LinearRelation *relation, NLIntegerPath entry,
                         bool *kept)
 {
-    const LinearGoal goal = {.fragment = body->scalar_loop_owner,
-                             .world = body->context,
-                             .relation = relation,
-                             .body = body,
-                             .arguments = body->loop_relations->initials};
+    LinearGoal goal = {.fragment = body->scalar_loop_owner,
+                       .world = nl_fragment_world(body),
+                       .relation = relation,
+                       .body = body,
+                       .arguments = body->loop_relations->initials};
+    CallReplay replay;
+    if (relation->with_caller) {
+        const NLCheckedFragment *const callee = function_fragment(body);
+        const NLCheckedNodeId call = call_site(callee);
+        *kept = false;
+        if (!call)
+            return true;
+        nl_asked_caller(callee);
+        goal.home = function_fragment(callee->value_caller);
+        if (entry.facts == loop_entry_facts) {
+            entry.facts = call_entry_facts;
+        } else {
+            replay.loop = *(const ExpressionReplay *)entry.context;
+            replay.call = (ExpressionReplay){.fragment = callee->value_caller,
+                                             .site = call};
+            entry.facts = call_replay_facts;
+            entry.context = &replay;
+        }
+    }
     /* No condition or value from before the loop speaks of a parameter, so only
      * the relations of loops before or around it can answer here. */
     return linear_proved(&goal, entry, kept);
 }
 
-static bool same_relation(const LinearRelation *a, const LinearRelation *b)
+static bool same_terms(const LinearRelation *a, const LinearRelation *b)
 {
-    if (a->count != b->count || a->constant != b->constant)
+    if (a->count != b->count)
         return false;
     for (size_t i = 0; i < a->count; ++i) {
         size_t j = 0;
@@ -4419,6 +5347,11 @@ static bool same_relation(const LinearRelation *a, const LinearRelation *b)
     return true;
 }
 
+static bool same_relation(const LinearRelation *a, const LinearRelation *b)
+{
+    return a->constant == b->constant && same_terms(a, b);
+}
+
 static bool lists(const LinearRelation *relations, size_t count,
                   const LinearRelation *relation)
 {
@@ -4428,16 +5361,46 @@ static bool lists(const LinearRelation *relations, size_t count,
     return false;
 }
 
-static bool tried(const NLLoopRelations *loop, const LinearRelation *relation)
+/* A relation that was wrong without what the call gave can be true with it. */
+static bool tried(const NLLoopRelations *loop, const LinearRelation *relation,
+                  bool result)
 {
-    return loop->trial_count == LOOP_TRIALS ||
-           lists(loop->trials, loop->trial_count, relation);
+    const bool with_caller = function_fragment(loop->body)->asked_result;
+    const bool wide = searches_wide(loop->body);
+    result &= wide;
+    const size_t count = result ? loop->result_count : loop->trial_count;
+    const LinearRelation *const trials = result ? loop->results : loop->trials;
+    for (size_t i = 0; i < count; ++i)
+        if ((trials[i].with_caller || !with_caller) &&
+            (trials[i].constant == relation->constant ||
+             (wide && trials[i].begins_wrong &&
+              trials[i].constant < relation->constant)) &&
+            same_terms(&trials[i], relation))
+            return true;
+    return count == LOOP_TRIALS;
 }
 
-static void give_up(NLLoopRelations *loop, const LinearRelation *relation)
+/* What is wrong at the first step leaves nothing for a stricter one to add. */
+static void give_up(NLLoopRelations *loop, const LinearRelation *relation,
+                    bool result, bool begins_wrong)
 {
-    if (loop->trial_count < LOOP_TRIALS)
-        loop->trials[loop->trial_count++] = *relation;
+    const bool wide = searches_wide(loop->body);
+    result &= wide; /* the plain search has one list */
+    size_t *const count = result ? &loop->result_count : &loop->trial_count;
+    LinearRelation *const trials = result ? loop->results : loop->trials;
+    const bool with_caller = function_fragment(loop->body)->asked_result;
+    size_t at = 0;
+    while (at < *count && !(wide && begins_wrong && trials[at].begins_wrong &&
+                            trials[at].with_caller == with_caller &&
+                            trials[at].constant > relation->constant &&
+                            same_terms(&trials[at], relation)))
+        ++at;
+    if (at == LOOP_TRIALS)
+        return;
+    *count += at == *count;
+    trials[at] = *relation;
+    trials[at].with_caller = with_caller;
+    trials[at].begins_wrong = begins_wrong;
 }
 
 /* Kept already, or found wrong in this check of the body or before. */
@@ -4445,9 +5408,32 @@ static bool lists_relation(const NLLoopRelations *list,
                            const LinearRelation *relation)
 {
     for (; list; list = list->refused)
-        if (lists(list->kept, list->count, relation))
+        if (lists(list->kept, list->count, relation) ||
+            (!list->body && lists(list->trials, list->trial_count, relation)))
             return true;
     return false;
+}
+
+static size_t count_near(const LinearRelation *relations, size_t count,
+                         const LinearRelation *relation)
+{
+    size_t near = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const NLWide apart = relations[i].constant - relation->constant;
+        near += apart > -LOOP_DRIFT && apart < LOOP_DRIFT &&
+                same_terms(&relations[i], relation);
+    }
+    return near;
+}
+
+/* A count that nothing bounds asks for one less in each step, without end. */
+static bool drifts(const NLLoopRelations *loop, const LinearRelation *relation)
+{
+    const NLLoopRelations *const refused = loop->refused;
+    size_t near = count_near(loop->kept, loop->count, relation);
+    if (refused)
+        near += count_near(refused->trials, refused->trial_count, relation);
+    return near >= LOOP_NEAR;
 }
 
 /* The value was there before the loop, so no iteration changes it. */
@@ -4463,31 +5449,113 @@ static bool before_loop(const NLCheckedFragment *body, LinearAtom atom)
     return false;
 }
 
+/* Another function asks about the result of a loop in a callee. The loop knows
+ * a value of that function as the parameter that received it. */
+enum {
+    LOOP_ACTUALS = 16
+};
+typedef struct {
+    size_t count;
+    struct {
+        size_t atom;
+        NLWide more; /* the parameter received this much more */
+        LinearAtom parameter;
+    } given[LOOP_ACTUALS];
+} LoopActuals;
+
+static void loop_actuals(NLIntegerLinear *l, const NLCheckedFragment *body,
+                         const NLSemanticContext *world, LoopActuals *actuals)
+{
+    const NLCheckedFragment *const callee = function_fragment(body);
+    const NLCheckedFragment *const caller = callee->value_caller;
+    actuals->count = 0;
+    if (!caller || callee == l->home)
+        return;
+    const NLCheckedNodeView *node =
+        nl_checked_node_view(caller, call_site(callee));
+    for (NLCheckedNodeId id = node ? node->first_argument : 0;
+         id && actuals->count < LOOP_ACTUALS; id = node->next_argument) {
+        node = nl_checked_node_view(caller, id);
+        if (!node)
+            return;
+        NLSemanticValueView value;
+        if (node->result_count != 1 ||
+            !nl_semantic_value_view(world, node->results[0].value, &value))
+            continue;
+        const NLIntegerType *const type = linear_type(world, value.type);
+        LinearAtom atom = {.owner = callee,
+                           .world = world,
+                           .value = node->results[0].value,
+                           .maximum =
+                               type ? nl_integer_mask(type) : PTRDIFF_MAX,
+                           .offset = type ? nl_integer_sign(type) : 0};
+        NLLinearForm form;
+        if ((type || value.span_formal) && linear_parameter(l, atom, &form) &&
+            form.count == 1 && form.terms[0].factor == 1) {
+            atom.world = NULL;
+            actuals->given[actuals->count].atom = form.terms[0].atom;
+            actuals->given[actuals->count].more = form.constant;
+            actuals->given[actuals->count++].parameter = atom;
+        }
+    }
+}
+
+/* What the loop calls this value, if it was there before the loop. The name
+ * can be that of a parameter that received a little more. */
+static bool earlier_value(const NLCheckedFragment *body,
+                          const LoopActuals *actuals, size_t index,
+                          LinearAtom *atom, NLWide *more)
+{
+    size_t found = actuals->count;
+    *more = 0;
+    if (before_loop(body, *atom))
+        return true;
+    for (size_t i = 0; i < actuals->count; ++i)
+        if (actuals->given[i].atom == index &&
+            (found == actuals->count || !actuals->given[i].more))
+            found = i;
+    if (found == actuals->count)
+        return false;
+    *atom = actuals->given[found].parameter;
+    *more = actuals->given[found].more;
+    return true;
+}
+
 /* The relation that this form states about one loop, if it does. */
 static bool loop_relation(const NLIntegerLinear *l,
-                          const NLCheckedFragment *body, bool result,
+                          const NLCheckedFragment *body,
+                          const LoopActuals *actuals, bool result,
                           const NLLinearForm *form, LinearRelation *out)
 {
     bool about = false;
+    NLLinearForm number = {.constant = form->constant};
     if (form->count > NL_LINEAR_VALUE_TERMS)
         return false;
-    *out = (LinearRelation){.count = form->count, .constant = form->constant};
+    *out = (LinearRelation){.count = form->count};
     for (size_t i = 0; i < form->count; ++i) {
         LinearAtom atom = l->atoms[form->terms[i].atom];
+        /* A product that is asked for has no value yet. */
+        if (atom.asked)
+            return false;
         atom.world = NULL;
         atom.field = NULL;
         atom.field_owner = NULL;
-        const bool own = result ? atom.owner == body->scalar_loop_owner &&
-                                      atom.producer == body->scalar_loop_site
-                                : loop_parameter(body, atom) != 0;
+        const bool own =
+            result ? result_atom(body, &atom) : loop_parameter(body, atom) != 0;
+        NLWide more = 0;
         about |= own;
-        if (!own && !before_loop(body, atom))
+        if (!own &&
+            !earlier_value(body, actuals, form->terms[i].atom, &atom, &more))
+            return false;
+        if (!nl_linear_add(&number, &(NLLinearForm){.constant = more},
+                           -form->terms[i].factor))
             return false;
         if (own && !result)
             atom.owner = NULL;
         out->terms[i].atom = atom;
         out->terms[i].factor = form->terms[i].factor;
     }
+    out->constant = number.constant;
     return about;
 }
 
@@ -4513,7 +5581,7 @@ static bool prove_relation(const NLCheckedFragment *body, size_t asked,
         }
         /* What was proved with a wrong helper is proved again without it. */
         ++loop->wrong;
-        give_up(loop, &loop->kept[i]);
+        give_up(loop, &loop->kept[i], false, false);
         loop->count = i = helpers;
         success =
             exits_keep(body, &loop->kept[asked], NL_EXIT_CONTINUE, entry, kept);
@@ -4525,38 +5593,71 @@ static bool prove_relation(const NLCheckedFragment *body, size_t asked,
     return success;
 }
 
+/* What most loops keep. After several others, only these are taken. */
+static bool plain_relation(const LinearRelation *relation)
+{
+    for (size_t i = 0; i < relation->count; ++i)
+        if (relation->terms[i].factor != 1 && relation->terms[i].factor != -1)
+            return false;
+    const NLWide bound = relation->count == 2   ? LOOP_DRIFT
+                         : relation->count == 3 ? 2
+                                                : 0;
+    return relation->count < 2 ||
+           (relation->constant < bound && relation->constant > -bound);
+}
+
 /* Take the relation as a fact of the loop if its edges prove it. While the
  * body is being checked, its Continues are not known yet. */
 static bool keep_relation(const NLCheckedFragment *body,
                           const LinearRelation *relation, bool *kept)
 {
     NLLoopRelations *const loop = body->loop_relations;
+    LinearRelation held = *relation;
+    const bool wide = searches_wide(body);
+    const size_t most = wide ? LOOP_RELATIONS : LOOP_ANY_RELATIONS;
     *kept = false;
     /* After too many wrong ones, the last check of the body uses none. */
-    if (loop->count == LOOP_RELATIONS || loop->wrong == LOOP_RELATIONS ||
-        (loop->refused && loop->refused->count == LOOP_REFUSALS) ||
-        lists_relation(loop, relation) || tried(loop, relation))
+    if (loop->count == most || loop->wrong == most ||
+        (loop->refused && loop->refused->wrong == LOOP_REFUSALS) ||
+        (wide &&
+         (loop->count >= LOOP_ANY_RELATIONS ||
+          (loop->refused && loop->refused->wrong >= LOOP_REFUSALS / 2)) &&
+         !plain_relation(relation)) ||
+        lists_relation(loop, relation) || tried(loop, relation, false) ||
+        (wide && drifts(loop, relation)))
         return true;
     if (!entry_keeps(body, relation, loop_entry(loop, true), kept))
         return false;
+    held.with_caller = !*kept && function_fragment(body)->asked_result;
+    if (held.with_caller &&
+        !entry_keeps(body, &held, loop_entry(loop, true), kept))
+        return false;
     if (!*kept) {
-        give_up(loop, relation);
+        give_up(loop, relation, false, true);
         return true;
     }
-    loop->kept[loop->count++] = *relation;
+    loop->kept[loop->count++] = held;
     if (!loop->closed)
         return true;
     const bool success = prove_relation(body, loop->count - 1, kept);
     if (!success || !*kept) {
         --loop->count;
-        give_up(loop, relation);
+        give_up(loop, relation, false, false);
     }
     return success;
 }
 
 enum {
     LOOP_QUESTIONS = 24,
-    LOOP_OPPOSITES = 8
+    LOOP_OPPOSITES = 8,
+    LOOP_REVERSED = 8,
+    LOOP_LISTED = LOOP_QUESTIONS + LOOP_OPPOSITES + LOOP_REVERSED,
+    /* What is left of a question while other values are taken out of it. */
+    LOOP_REMAINDERS = 48,
+    LOOP_DIFFERENCES = 16,
+    LOOP_CONDITIONS = 16,
+    LOOP_ALL_QUESTIONS =
+        LOOP_LISTED + LOOP_REMAINDERS + LOOP_DIFFERENCES + LOOP_CONDITIONS
 };
 
 /* The question without what this fact answers of it. */
@@ -4588,11 +5689,31 @@ static bool shares_atom(const NLLinearForm *a, const NLLinearForm *b)
     return false;
 }
 
+/* A product is a question about its factors. */
+static bool asks_about(const NLIntegerLinear *l, const NLLinearForm *form)
+{
+    return shares_atom(form, &l->goal) ||
+           (l->multiplies && (shares_atom(form, &l->factors[0]) ||
+                              shares_atom(form, &l->factors[1])));
+}
+
 /* What would answer the question together with at most two known facts. The
  * facts of its own values come first. */
-static size_t
-loop_questions(const NLIntegerLinear *l,
-               NLLinearForm questions[LOOP_QUESTIONS + LOOP_OPPOSITES])
+static bool plain_question(const NLLinearForm *form)
+{
+    enum {
+        LARGE = 1 << 16
+    };
+    if (form->count > 1 && (form->constant > LARGE || form->constant < -LARGE))
+        return false;
+    for (size_t i = 0; i < form->count; ++i)
+        if (form->terms[i].factor != 1 && form->terms[i].factor != -1)
+            return false;
+    return true;
+}
+
+static size_t loop_questions(const NLIntegerLinear *l,
+                             NLLinearForm questions[LOOP_ALL_QUESTIONS])
 {
     size_t count = 1;
     questions[0] = l->goal;
@@ -4631,84 +5752,398 @@ loop_questions(const NLIntegerLinear *l,
      * path says. */
     const size_t opposites = count + LOOP_OPPOSITES;
     /* A loop that ends where its count equals something stays on one side. */
+    const size_t sides = count;
     for (const NLLinearFact *f = l->known; f; f = f->next)
         for (int sign = 1; f->unequal && sign >= -1; sign -= 2) {
             NLLinearForm side = {0};
-            if (count < opposites && shares_atom(&f->form, &l->goal) &&
+            if (count < opposites &&
+                (l->wide ? asks_about(l, &f->form)
+                         : shares_atom(&f->form, &l->goal)) &&
                 nl_linear_add(&side, &f->form, sign))
                 questions[count++] = side;
         }
+    const size_t sides_end = count;
     for (const NLLinearFact *f = l->known; f; f = f->next) {
         NLLinearForm opposite = {.constant = 1};
         if (!f->unequal && count < opposites && f->form.count &&
             nl_linear_add(&opposite, &f->form, -1))
             questions[count++] = opposite;
     }
+    if (!l->wide)
+        return count;
+    /* A count that ends past its bound was never above it. */
+    const size_t reversed = count + LOOP_REVERSED;
+    for (const NLLinearFact *f = l->known; f; f = f->next) {
+        NLLinearForm side = {0};
+        if (!f->unequal && count < reversed && f->form.count > 1 &&
+            nl_linear_add(&side, &f->form, -1))
+            questions[count++] = side;
+    }
+    /* The sides and then the plain ones first. One with a larger factor, or
+     * with the bound of a type between two values, is seldom what a loop keeps.
+     * But it can answer as well as the plain one, and then takes its place. */
+    NLLinearForm all[LOOP_ALL_QUESTIONS];
+    memcpy(all, questions, count * sizeof(all[0]));
+    size_t next = 1;
+    for (int rank = 0; rank < 3; ++rank)
+        for (size_t i = 1; i < count; ++i)
+            if (rank == (i >= sides && i < sides_end ? 0
+                         : plain_question(&all[i])   ? 1
+                                                     : 2))
+                questions[next++] = all[i];
     return count;
+}
+
+static void add_question(NLIntegerLinear *l, NLLinearForm *questions,
+                         size_t *count, size_t most, const NLLinearForm *form)
+{
+    size_t near = 0;
+    l->work += *count + 1;
+    for (size_t i = 0; i < *count; ++i) {
+        NLLinearForm apart = *form;
+        if (!nl_linear_add(&apart, &questions[i], -1) || apart.count)
+            continue;
+        if (!apart.constant)
+            return;
+        near += apart.constant > -LOOP_DRIFT && apart.constant < LOOP_DRIFT;
+    }
+    if (*count < most && form->count && near < LOOP_NEAR)
+        questions[(*count)++] = *form;
+}
+
+/* A value of one iteration cannot be in a relation of the loop. The facts say
+ * what is left of the question without it, in whatever multiple they name it.
+ * Once only parameters and earlier values are left, the path can still replace
+ * a parameter by one that it is compared with. */
+static void loop_remainders(NLIntegerLinear *l, const NLCheckedFragment *body,
+                            const LoopActuals *actuals, bool result,
+                            NLLinearForm questions[LOOP_ALL_QUESTIONS],
+                            size_t *count)
+{
+    NLLinearForm forms[LOOP_REMAINDERS];
+    size_t found = 0;
+    const size_t most = *count + LOOP_REMAINDERS;
+    add_question(l, forms, &found, LOOP_REMAINDERS, &l->goal);
+    for (size_t from = 0; from < found; ++from) {
+        const NLLinearForm form = forms[from];
+        size_t inner = form.count;
+        for (size_t i = 0; i < form.count; ++i) {
+            LinearAtom atom = l->atoms[form.terms[i].atom];
+            NLWide more;
+            if (!earlier_value(body, actuals, form.terms[i].atom, &atom,
+                               &more) &&
+                !(result ? result_atom(body, &atom)
+                         : loop_parameter(body, atom) != 0)) {
+                inner = i;
+                break;
+            }
+        }
+        if (inner == form.count)
+            add_question(l, questions, count, most, &form);
+        for (size_t i = inner == form.count ? 0 : inner;
+             i < (inner == form.count ? form.count : inner + 1); ++i) {
+            const size_t atom = form.terms[i].atom;
+            NLLinearForm rest;
+            bool cut = false;
+            for (const NLLinearFact *f = l->known; f; f = f->next, ++l->work)
+                if (!f->unequal &&
+                    nl_linear_without(&form, &f->form, atom, &rest, &cut))
+                    add_question(l, forms, &found, LOOP_REMAINDERS, &rest);
+            const NLWide sign = form.terms[i].factor > 0 ? 1 : -1;
+            const NLLinearForm type = {
+                .count = 1,
+                .terms = {{atom, sign}},
+                .constant = sign > 0 ? -linear_maximum(l->atoms, atom) : 0};
+            if (inner < form.count &&
+                nl_linear_without(&form, &type, atom, &rest, &cut))
+                add_question(l, forms, &found, LOOP_REMAINDERS, &rest);
+        }
+    }
+}
+
+/* The value of this parameter in an iteration, less the one at the entry. */
+static bool loop_change(NLIntegerLinear *l, const NLCheckedFragment *body,
+                        size_t slot, NLLinearForm *change)
+{
+    const NLSemanticContext *const world = nl_fragment_world(body);
+    const NLValueId parameter = body->branch_value_prefix + slot + 1;
+    NLSemanticValueView value;
+    NLLinearForm initial;
+    return nl_semantic_value_view(world, parameter, &value) &&
+           linear_issued(l, body, world, parameter, value.type, 0, change) &&
+           linear_value(l, body->scalar_loop_owner, world,
+                        body->loop_relations->initials[slot], 0, &initial) &&
+           nl_linear_add(change, &initial, -1);
+}
+
+/* A count often grows by no more than another parameter changes, on every way
+ * through the body. The entry then gives the distance between them. */
+static void loop_differences(NLIntegerLinear *l, const NLCheckedFragment *body,
+                             NLLinearForm questions[LOOP_ALL_QUESTIONS],
+                             size_t *count)
+{
+    const size_t slots = body->loop_relations->slots;
+    const size_t most = *count + LOOP_DIFFERENCES;
+    for (size_t i = 0; i < l->goal.count; ++i) {
+        const size_t slot =
+            loop_parameter(body, l->atoms[l->goal.terms[i].atom]);
+        const NLWide sign = l->goal.terms[i].factor > 0 ? 1 : -1;
+        NLLinearForm one, other;
+        if (!slot || !loop_change(l, body, slot - 1, &one))
+            continue;
+        for (size_t j = 0; j < slots; ++j)
+            for (int with = -1; with <= 1; with += 2) {
+                NLLinearForm sum = {0};
+                if (j != slot - 1 && loop_change(l, body, j, &other) &&
+                    nl_linear_add(&sum, &one, sign) &&
+                    nl_linear_add(&sum, &other, with))
+                    add_question(l, questions, count, most, &sum);
+            }
+    }
+}
+
+/* A bool that the loop carries can say when its other values have a relation.
+ */
+static void loop_conditions(NLIntegerLinear *l, const NLCheckedFragment *body,
+                            NLLinearForm questions[LOOP_ALL_QUESTIONS],
+                            size_t *count)
+{
+    const size_t asked = *count, most = *count + LOOP_CONDITIONS;
+    for (const NLLinearFact *f = l->known; f; f = f->next) {
+        const LinearAtom *const atom =
+            f->form.count == 1 ? &l->atoms[f->form.terms[0].atom] : NULL;
+        if (!atom || !atom->truth || f->unequal || !loop_parameter(body, *atom))
+            continue;
+        const NLLinearForm is =
+            linear_is(l, f->form.terms[0].atom, f->form.terms[0].factor < 0);
+        if (!nl_linear_same(&is, &f->form))
+            continue;
+        for (size_t i = 0; i < asked; ++i) {
+            NLLinearForm form = questions[i];
+            if (linear_unless(l, &form, &is))
+                add_question(l, questions, count, most, &form);
+        }
+    }
+}
+
+/* Whether every exit of a function proves the relation of what it gives. The
+ * loops around the exits can find what they keep for that. */
+static bool returns_keep(const NLCheckedFragment *body,
+                         const LinearRelation *relation, bool *kept)
+{
+    FunctionExits list;
+    const size_t count = function_exits(body, &list);
+    *kept = count != 0;
+    for (size_t i = 0; *kept && i < count; ++i) {
+        const FunctionExit exit = list.exits[i];
+        ExpressionReplay path = {
+            .fragment = exit.edge, .site = exit.site, .body = body};
+        const LinearGoal goal = {.fragment = exit.edge,
+                                 .world = nl_fragment_world(exit.edge),
+                                 .relation = relation,
+                                 .body = body,
+                                 .broken = exit.given,
+                                 .exit = true};
+        NLIntegerPath asked = replay_path(&path);
+        asked.finds = true;
+        if (!linear_proved(&goal, asked, kept))
+            return false;
+    }
+    return true;
+}
+
+/* The result of a called function answers the question if every exit of that
+ * function gives a value with a relation that would. */
+static bool ask_returns(NLIntegerLinear *l, const NLCheckedFragment *body,
+                        const LoopActuals *actuals,
+                        const NLLinearForm *questions, size_t count,
+                        const LinearGoal *goal, NLIntegerPath again,
+                        bool *found)
+{
+    NLLoopRelations *const store = body->result_relations;
+    for (size_t q = 0; q < count && !*found; ++q) {
+        LinearRelation relation;
+        bool kept;
+        if (!loop_relation(l, body, actuals, true, &questions[q], &relation) ||
+            tried(store, &relation, true))
+            continue;
+        if (!returns_keep(body, &relation, &kept) ||
+            (kept && !linear_proved(goal, again, found)))
+            return false;
+        if (!*found)
+            give_up(store, &relation, true, true);
+    }
+    return true;
+}
+/* How the result of a call compares with what the call gave is what most
+ * callers rely on, together with facts of their own. */
+static bool compare_result(NLIntegerLinear *l, const NLCheckedFragment *body,
+                           const LoopActuals *actuals, bool *any)
+{
+    NLLoopRelations *const loop = body->loop_relations;
+    NLLoopRelations *const store = loop ? loop : body->result_relations;
+    for (size_t a = 0, count = l->atom_count; a < count; ++a)
+        for (size_t g = 0;
+             result_atom(body, &l->atoms[a]) && g < 2 * actuals->count; ++g) {
+            const size_t given = actuals->given[g / 2].atom;
+            const NLWide sign = g % 2 ? 1 : -1;
+            const NLLinearForm form = {.count = 2,
+                                       .terms = {{a, sign}, {given, -sign}},
+                                       .constant =
+                                           -sign * actuals->given[g / 2].more};
+            const size_t before = loop ? loop->count : 0;
+            LinearRelation relation;
+            bool kept;
+            if (given == a || l->atoms[a].offset != l->atoms[given].offset ||
+                !loop_relation(l, body, actuals, true, &form, &relation) ||
+                tried(store, &relation, true))
+                continue;
+            if (!(loop ? exits_keep(body, &relation, NL_EXIT_BREAK,
+                                    loop_entry(loop, true), &kept)
+                       : returns_keep(body, &relation, &kept)))
+                return false;
+            give_up(store, &relation, true, true);
+            *any |= kept;
+            if (!kept && loop)
+                loop->count = before;
+        }
+    return true;
+}
+
+/* Ask what the edges of this loop keep, or what the exits of this loop or this
+ * function have in common. */
+static bool opposite_sides(const NLLinearForm *a, const NLLinearForm *b)
+{
+    NLLinearForm sum = *a;
+    return nl_linear_add(&sum, b, 1) && !sum.count && !sum.constant;
+}
+
+static bool ask_body(NLIntegerLinear *l, const NLCheckedFragment *body,
+                     bool result, NLLinearForm *questions, size_t count,
+                     const LinearGoal *goal, NLIntegerPath path, bool *found)
+{
+    const bool edge = path.facts == loop_edge_facts;
+    LoopActuals actuals;
+    path.finds = false;
+    loop_actuals(l, body, goal->world, &actuals);
+    if (!body->loop_relations && !body->result_relations &&
+        !(((NLCheckedFragment *)body)->result_relations =
+              nl_loop_relations_create(body, 0)))
+        return false;
+    if (result && function_fragment(body) != l->home) {
+        bool compared = false;
+        if (!compare_result(l, body, &actuals, &compared) ||
+            (compared && !linear_proved(goal, path, found)))
+            return false;
+        if (*found)
+            return true;
+    }
+    if (l->wide)
+        loop_remainders(l, body, &actuals, result, questions, &count);
+    if (l->wide && !result) {
+        loop_differences(l, body, questions, &count);
+        loop_conditions(l, body, questions, &count);
+    }
+    if (!body->loop_relations)
+        return ask_returns(l, body, &actuals, questions, count, goal, path,
+                           found);
+    /* An edge first takes a relation that the Continues keep as it is, and
+     * only then one that needs others in turn. */
+    NLLoopRelations *const loop = body->loop_relations;
+    size_t before = loop->count;
+    bool both = false;
+    for (size_t q = edge && !result ? 0 : count; q < 2 * count && !*found;
+         ++q) {
+        const bool finds = q >= count;
+        const NLIntegerPath entry = loop_entry(loop, finds);
+        LinearRelation relation;
+        bool kept;
+        if (!both)
+            before = loop->count;
+        both = false;
+        if (!loop_relation(l, body, &actuals, result, &questions[q % count],
+                           &relation) ||
+            (result && tried(loop, &relation, true)) ||
+            (!finds && (loop->lone_count == LOOP_LONE_TRIALS ||
+                        lists(loop->lone, loop->lone_count, &relation)))) {
+            loop->count = before;
+            continue;
+        }
+        /* What the Breaks need of the parameters answers for a result. */
+        if (!(result ? exits_keep(body, &relation, NL_EXIT_BREAK, entry, &kept)
+                     : keep_relation(body, &relation, &kept)) ||
+            (kept && !linear_proved(goal, path, found)))
+            return false;
+        if (result && !kept)
+            give_up(loop, &relation, true, true);
+        if (*found && !finds) {
+            if (!exits_keep(body, &relation, NL_EXIT_CONTINUE, entry, found))
+                return false;
+            if (!*found)
+                loop->lone[loop->lone_count++] = relation;
+        }
+        /* A value that is held between both sides is the same in each step. */
+        both = l->wide && !*found && kept && q % count + 1 < count &&
+               opposite_sides(&questions[q % count], &questions[q % count + 1]);
+        if (!*found && !both)
+            loop->count = before;
+    }
+    if (!*found && both)
+        loop->count = before;
+    return true;
 }
 
 /* The failed question can be about what a loop keeps. False signals workspace
  * OOM. */
-static bool find_relation(const NLIntegerLinear *l, const LinearGoal *goal,
+static const NLCheckedFragment *loop_around(const NLCheckedFragment *f)
+{
+    for (size_t i = 0; f && !f->loop_relations && i < NL_SEMANTIC_MAX_DEPTH;
+         ++i)
+        f = range_parent(f);
+    return f;
+}
+static bool find_relation(NLIntegerLinear *l, const LinearGoal *goal,
                           NLIntegerPath path, bool *found)
 {
-    NLIntegerPath again = path;
-    again.finds = false;
-    NLLinearForm questions[LOOP_QUESTIONS + LOOP_OPPOSITES];
-    size_t count = 0;
+    NLLinearForm questions[LOOP_ALL_QUESTIONS];
+    size_t listed = 0;
     /* The loop around the question, or the one that issued a value in it. */
-    const NLCheckedFragment *around = goal->fragment;
-    for (size_t i = 0;
-         around && !around->loop_relations && i < NL_SEMANTIC_MAX_DEPTH; ++i)
-        around = range_parent(around);
-    /* The edges of a loop ask only for its own relations. So no loop inside
-     * it relies on a relation that is dropped again. */
+    const NLCheckedFragment *around = loop_around(goal->fragment);
     const bool edge = path.facts == loop_edge_facts;
-    const size_t results = edge ? 0 : l->atom_count;
-    for (size_t a = 0; a <= results && !*found; ++a) {
-        const bool result = a < results;
+    for (size_t a = 0; (a <= l->atom_count || around) && !*found; ++a) {
+        const bool result = a < l->atom_count;
         const NLCheckedFragment *const body =
             !result ? around
             : l->atoms[a].producer
                 ? nl_checked_loop_body(l->atoms[a].owner, l->atoms[a].producer)
+            : function_result(l, l->atoms[a].owner, l->atoms[a].world,
+                              l->atoms[a].value)
+                ? l->atoms[a].owner
                 : NULL;
-        if (!body || !body->loop_relations)
+        /* Then the loops outside of that one. */
+        if (!result)
+            around = around && !edge && l->wide
+                         ? loop_around(range_parent(around))
+                         : NULL;
+        if (!body || !(body->loop_relations || !body->scalar_loop_owner))
             continue;
-        if (!count)
-            count = loop_questions(l, questions);
-        /* An edge first takes a relation that the Continues keep as it is, and
-         * only then one that needs others in turn. */
-        NLLoopRelations *const loop = body->loop_relations;
-        for (size_t q = edge ? 0 : count; q < 2 * count && !*found; ++q) {
-            const bool finds = q >= count;
-            const NLIntegerPath entry = loop_entry(loop, finds);
-            const size_t before = loop->count;
-            LinearRelation relation;
-            bool kept;
-            if (!loop_relation(l, body, result, &questions[q % count],
-                               &relation) ||
-                (result && tried(loop, &relation)) ||
-                (!finds && (loop->lone_count == LOOP_LONE_TRIALS ||
-                            lists(loop->lone, loop->lone_count, &relation))))
-                continue;
-            /* What the Breaks need of the parameters answers for a result. */
-            if (!(result
-                      ? exits_keep(body, &relation, NL_EXIT_BREAK, entry, &kept)
-                      : keep_relation(body, &relation, &kept)) ||
-                (kept && !linear_proved(goal, again, found)))
-                return false;
-            if (result && !kept)
-                give_up(loop, &relation);
-            if (*found && !finds) {
-                if (!exits_keep(body, &relation, NL_EXIT_CONTINUE, entry,
-                                found))
-                    return false;
-                if (!*found)
-                    loop->lone[loop->lone_count++] = relation;
-            }
-            if (!*found)
-                loop->count = before;
-        }
+        if (!listed)
+            listed = loop_questions(l, questions);
+        NLCheckedFragment *const callee =
+            (NLCheckedFragment *)function_fragment(body);
+        const bool asked = callee->asked_result;
+        /* The edges of a loop ask for its own relations, and for those of a
+         * callee without what the call gave. So nothing inside the loop relies
+         * on a relation that is dropped again. */
+        if ((callee == l->home || !l->wide) && result && edge)
+            continue;
+        if (callee != l->home && l->wide)
+            callee->asked_result = !edge;
+        const bool success =
+            ask_body(l, body, result, questions, listed, goal, path, found);
+        callee->asked_result = asked;
+        if (!success)
+            return false;
     }
     return true;
 }
@@ -4723,14 +6158,79 @@ NLLoopRelations *nl_loop_relations_create(const NLCheckedFragment *body,
     return loop;
 }
 
-void nl_loop_relations_enter(NLLoopRelations *loop, const NLIntegerGuard *guard)
+/* The loop around this one is checked again without a relation that it does not
+ * keep. Each value outside of this loop then has another owner. */
+static void enter_again(NLLoopRelations *refused,
+                        const NLCheckedFragment *parent)
 {
-    loop->guards[loop->guard_count++] = *guard;
+    LinearRelation *const lists[] = {refused->trials, refused->results};
+    const size_t counts[] = {refused->trial_count, refused->result_count};
+    const NLCheckedFragment *outside[LOOP_OUTSIDE] = {NULL};
+    for (size_t i = 0; parent && i < LOOP_OUTSIDE; ++i) {
+        outside[i] = parent;
+        parent = range_parent(parent);
+    }
+    for (size_t list = 0; list < 2; ++list)
+        for (size_t i = 0; i < counts[list]; ++i)
+            for (size_t t = 0; t < lists[list][i].count; ++t) {
+                LinearAtom *const atom = &lists[list][i].terms[t].atom;
+                size_t at = 0;
+                while (at < LOOP_OUTSIDE && refused->outside[at] != atom->owner)
+                    ++at;
+                if (atom->owner && at < LOOP_OUTSIDE)
+                    atom->owner = outside[at];
+            }
+    memcpy(refused->outside, outside, sizeof(outside));
+    /* Without the relation around it, a plain one can hold that was not found
+     * before. */
+    if (refused->wrong > LOOP_REFUSALS / 2)
+        refused->wrong = LOOP_REFUSALS / 2;
+}
+
+NLLoopRelations *nl_loop_relations_refused(const NLCheckedFragment *parent,
+                                           size_t place)
+{
+    const NLCheckedFragment *const around = loop_around(parent);
+    NLLoopRelations *const store = around && searches_wide(parent)
+                                       ? around->loop_relations->refused
+                                       : NULL;
+    NLLoopRelations *refused = store ? store->inside : NULL;
+    while (refused && refused->place != place)
+        refused = refused->next;
+    if (!refused && (refused = nl_loop_relations_create(NULL, 0)) && store) {
+        refused->nested = true;
+        refused->place = place;
+        refused->next = store->inside;
+        store->inside = refused;
+    }
+    if (refused && store)
+        enter_again(refused, parent);
+    return refused;
+}
+
+void nl_loop_relations_leave(NLLoopRelations *refused)
+{
+    if (!refused || refused->nested)
+        return;
+    while (refused->inside) {
+        NLLoopRelations *const inside = refused->inside;
+        refused->inside = inside->next;
+        inside->nested = false;
+        nl_loop_relations_leave(inside);
+    }
+    free(refused);
+}
+
+void nl_loop_relations_enter(NLLoopRelations *loop, const NLIntegerGuard *guard,
+                             bool caller)
+{
+    loop->guards[loop->guard_count + loop->call_count] = *guard;
+    ++*(caller ? &loop->call_count : &loop->guard_count);
 }
 
 void nl_loop_relations_start(NLLoopRelations *loop,
                              const NLCheckedNodeId *initials, size_t count,
-                             const NLLoopRelations *refused)
+                             NLLoopRelations *refused)
 {
     memcpy(loop->initials, initials, count * sizeof(*initials));
     loop->slots = count;
@@ -4760,15 +6260,21 @@ NLCheckStatus nl_loop_relations_close(const NLCheckedFragment *body,
 {
     NLLoopRelations *const loop = body->loop_relations;
     const size_t asked = loop ? loop->count : 0;
-    bool success = true, kept = true;
-    for (size_t i = 0; success && kept && i < asked; ++i) {
+    bool success = true, all = true;
+    /* One that fails although the others are taken for true fails without them
+     * as well, so one more check of the body can leave out all of those. */
+    const bool wide = searches_wide(body);
+    for (size_t i = 0; success && (all || wide) && i < asked; ++i) {
+        bool kept;
         success = prove_relation(body, i, &kept);
-        if (success && !kept)
-            refused->kept[refused->count++] = loop->kept[i];
+        if (success && !kept && refused->trial_count < LOOP_TRIALS)
+            refused->trials[refused->trial_count++] = loop->kept[i];
+        all &= kept;
     }
     if (!success)
         return NL_CHECK_OUT_OF_MEMORY;
-    if (!kept)
+    refused->wrong += !all;
+    if (!all)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (loop) {
         loop->closed = true;
@@ -4799,8 +6305,8 @@ bool nl_integer_replay_linear(const NLCheckedFragment *f, NLCheckedNodeId site,
                               bool *fits)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_linear_arithmetic(f, f->context, type, op, left, right,
-                                        replay_path(&path), fits);
+    return nl_integer_linear_arithmetic(f, nl_fragment_world(f), type, op, left,
+                                        right, replay_path(&path), fits);
 }
 
 bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
@@ -4809,8 +6315,8 @@ bool nl_integer_replay_subspan(const NLCheckedFragment *f, NLCheckedNodeId site,
                                bool *fits)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_subspan(f, f->context, base, replay_path(&path), span,
-                              fits);
+    return nl_integer_subspan(f, nl_fragment_world(f), base, replay_path(&path),
+                              span, fits);
 }
 
 bool nl_integer_replay_raw_range(const NLCheckedFragment *f,
@@ -4820,7 +6326,7 @@ bool nl_integer_replay_raw_range(const NLCheckedFragment *f,
                                  size_t length, bool *fits)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_raw_range(f, f->context, offset, count, length,
+    return nl_integer_raw_range(f, nl_fragment_world(f), offset, count, length,
                                 replay_path(&path), fits);
 }
 
@@ -4831,7 +6337,7 @@ bool nl_integer_replay_same_length(const NLCheckedFragment *f,
                                    bool *same)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_same_length(f, f->context, left, right,
+    return nl_integer_same_length(f, nl_fragment_world(f), left, right,
                                   replay_path(&path), same);
 }
 
@@ -4843,7 +6349,7 @@ bool nl_integer_replay_expression_range(const NLCheckedFragment *f,
                                         NLIntegerRange *range)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_expression_range(f, f->context, operand, type,
+    return nl_integer_expression_range(f, nl_fragment_world(f), operand, type,
                                        expression_replay_range, &path, range);
 }
 
@@ -4855,7 +6361,7 @@ bool nl_integer_replay_span_element_range(const NLCheckedFragment *f,
                                           NLIntegerRange *range)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_span_element_range(f, f->context, span, operand,
+    return nl_integer_span_element_range(f, nl_fragment_world(f), span, operand,
                                          replay_path(&path), range);
 }
 
@@ -4867,8 +6373,8 @@ bool nl_integer_replay_span_point(const NLCheckedFragment *f,
                                   NLIntegerSpanPoint *point)
 {
     ExpressionReplay path = {.fragment = f, .body = body, .site = site};
-    return nl_integer_span_point(f, f->context, reference, inductive_loop,
-                                 replay_path(&path), point);
+    return nl_integer_span_point(f, nl_fragment_world(f), reference,
+                                 inductive_loop, replay_path(&path), point);
 }
 
 NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
@@ -4877,7 +6383,8 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
 {
     const NLCheckStatus invalid = NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    if (!node || !nl_ordinary_integer_conversion(f, f->context, node) ||
+    if (!node ||
+        !nl_ordinary_integer_conversion(f, nl_fragment_world(f), node) ||
         node->argument_count != 1 || node->first_argument >= id ||
         !node->has_scalar_result || node->scalar_result.type != node->type ||
         node->result_count != 1 || node->results[0].type != node->type)
@@ -4887,16 +6394,18 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
     NLSemanticValueView input, result;
     if (!arg || arg->next_argument || arg->result_count != 1 ||
         arg->results[0].type != arg->type ||
-        !nl_guard_scalar_value(f->context, arg->results[0].value, arg->type,
-                               &input) ||
+        !nl_guard_scalar_value(nl_fragment_world(f), arg->results[0].value,
+                               arg->type, &input) ||
         /* The number can be part of a package by now. */
-        !carried_part(f->context, node->results[0].value, node->type,
+        !carried_part(nl_fragment_world(f), node->results[0].value, node->type,
                       &result) ||
         node->scalar_result.known != result.scalar_known ||
         node->scalar_result.value != result.scalar_value)
         return invalid;
-    const NLIntegerType *source = conversion_type(f->context, arg->type);
-    const NLIntegerType *target = conversion_type(f->context, node->type);
+    const NLIntegerType *source =
+        conversion_type(nl_fragment_world(f), arg->type);
+    const NLIntegerType *target =
+        conversion_type(nl_fragment_world(f), node->type);
     if (!nl_integer_operand_bits_fit(source, input))
         return invalid;
     NLIntegerRange range = nl_integer_type_range(source);
@@ -4920,7 +6429,7 @@ NLCheckStatus nl_integer_conversion_validate(const NLCheckedFragment *f,
         return NL_CHECK_OK;
     ExpressionReplay path = {.fragment = f, .body = body, .site = id};
     bool fits;
-    if (!nl_integer_linear_conversion(f, f->context, source, target,
+    if (!nl_integer_linear_conversion(f, nl_fragment_world(f), source, target,
                                       node->first_argument, replay_path(&path),
                                       &fits))
         return NL_CHECK_OUT_OF_MEMORY;

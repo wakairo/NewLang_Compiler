@@ -183,6 +183,7 @@ typedef struct {
     NLFunctionBody *summary;
     size_t cycle;
     bool enters_cycle; /* it is in a cycle, or its calls lead to one */
+    bool wide; /* only the wide search for relations accepts the definition */
 } NLFunctionEntry;
 /* The conditions that nothing gets past, where an operation behind them was
  * accepted for that reason alone. */
@@ -378,6 +379,8 @@ struct NLCheckedFragment {
     NLCheckedNodeId scalar_loop_site;
     NLSymbolId scalar_loop_parameter;
     struct NLLoopRelations *loop_relations; /* owned, for an ordinary loop */
+    /* Owned, for a function. What was not found of its result. */
+    struct NLLoopRelations *result_relations;
     NLQuantityReturnReceipt
         *quantity_return_receipt; /* owned private CHECK issuance record */
     const NLSource *source;
@@ -396,8 +399,16 @@ struct NLCheckedFragment {
     size_t caller_values;
     /* The body has new values for the arguments that are passed by value. */
     bool without_numbers;
+    bool wide; /* its questions use the wide search */
+    /* Of the questions of a whole check, in the fragment that it began with. No
+     * limit if that is zero. */
+    size_t proof_work, proof_limit;
+    /* Of one question. A question that only a summary asks has this limit. */
+    size_t proof_enough;
     /* A proof about this body read what only its caller knows. */
+    const NLSemanticContext *unfinished; /* its world while it is checked */
     bool asked_caller;
+    bool asked_result; /* a caller asked what its exits have in common */
     bool paths_closed;
     /* Holds this body while a later call can reuse its answer. */
     const struct NLCheckedFragment **answer;
