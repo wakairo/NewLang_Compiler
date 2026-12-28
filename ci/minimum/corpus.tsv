@@ -1281,6 +1281,7 @@ tests/p1605_copy/source/zero-after-read.nl	3	USIZE-DIVISION-ZERO
 tests/p1615/source/evaluated-unused.nl	0	-
 tests/p1615/source/joined-actual.nl	0	-
 tests/p1615/source/nested-first-unknown.nl	0	-
+tests/p1615/source/ordered-distinct.nl	0	-
 tests/p1615/source/ordered-unused.nl	0	-
 tests/p1615/source/route-pair.nl	0	-
 tests/p1615/source/three-formals.nl	0	-
