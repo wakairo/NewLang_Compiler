@@ -98,6 +98,23 @@ def joined(low, other, first, second):
 """
 
 
+def alike(i, second):
+    """Two calls that only the payload of `A<i>` tells apart. The first one leaves an answer."""
+    return OP + f"""fn grown(o: Op) -> u32 {{
+    match o {{
+{arms("u32(0)", {i: "p"})}
+    }}
+}}
+export(c) fn run(c: u32, x: u32) -> u32 {{
+    let q = x % u32(9);
+    let a = if (c == u32(1)) {{ Op::A{i}(q) }} else {{ Op::A1(u32(1)) }};
+    let b = if (c == u32(1)) {{ Op::A{i}({second}) }} else {{ Op::A1(u32(1)) }};
+    let first = grown(a);
+    grown(b) + u32(1)
+}}
+"""
+
+
 # What each definition tells of its result, for the pairs that it can return.
 PAIRS = (3, 34), (34, 3), (2, 33), (2, 34), (1, 64)
 TOLD = OP + "".join(f"""fn pick{k}(c: u32) -> Op {{
@@ -221,6 +238,10 @@ with tempfile.TemporaryDirectory() as directory:
         check(work, f"forgets-{i}", own(lambda v, i=i: "" if v == i else release(v)), "P5-SCOPE-OBLIGATION")
         check(work, f"twice-{i}", own(lambda v, i=i: release(v) * (2 if v == i else 1)), "P3-USE-AFTER-CONSUME")
         refused += 4
+    for i in (2, 32, 33, 34, 40, 64):
+        check(work, f"alike-{i}", alike(i, "q"))
+        check(work, f"apart-{i}", alike(i, "x"), "INTEGER-ARITHMETIC-PRECISION", "grown(b) + u32(1)")
+        refused += 1
     for low, other in (2, 3), (34, 3), (2, 35), (34, 35), (1, 64), (64, 1), (1, 33), (33, 1), (32, 64), (64, 32):
         check(work, f"small-{low}-{other}", joined(low, other, "u32(5)", "x"))
         check(work, f"large-{low}-{other}", joined(low, other, "x", "u32(0)"), "INTEGER-ARITHMETIC-PRECISION",

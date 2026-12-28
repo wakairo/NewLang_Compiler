@@ -209,6 +209,7 @@ typedef struct Check {
     CallAnswers *answers; /* borrowed while definitions are checked, or NULL */
     size_t answer_types;  /* the types that every definition knows */
     Paths *paths;         /* borrowed while one path of a body is checked */
+    bool *parted;         /* borrowed, or NULL: some path of it differs */
     bool closing_call;    /* one path of this call stands for the others */
     LoopRoutes *loop_routes; /* borrowed through one checked unit */
     NLCheckedFragment *origin_root, *origin_invocation;
@@ -227,7 +228,8 @@ typedef struct Check {
         *integer_guard_path; /* borrowed through the current lexical walk */
     IntegerGuardPath *caller_guard_path; /* at the call of this body */
     bool wide; /* this body and those that it calls use the wide search */
-    ProofWork proofs; /* of the checks of one definition */
+    ProofWork proofs;   /* of the checks of one definition */
+    size_t *proof_room; /* borrowed, or NULL: how much its questions may read */
     /* What the plain search says of this definition without the answers of any
      * call, where an earlier check of it told that, or NULL. */
     const struct Check *refused;
@@ -299,6 +301,10 @@ typedef struct Check {
     NLSymbolId allocation_bundle;
     NLCheckedNodeId block_previous;
     bool proof_limited; /* the last question reached a limit unanswered */
+    bool unproved;      /* refused for want of the proof of a number */
+    bool brief;         /* leaves a check that walks every body for later */
+    bool left;          /* did so */
+    bool cut;           /* the wide search came to the end of its work */
     bool reads_only;    /* a question does not make a loop keep more */
     NLCheckStatus status;
     NLCheckDiagnostic diagnostic;
@@ -311,6 +317,7 @@ static void inherit_check_diagnostic(Check *check, const Check *snapshot)
     check->status = snapshot->status;
     check->diagnostic = snapshot->diagnostic;
     check->diagnostic_path = snapshot->diagnostic_path;
+    check->unproved = snapshot->unproved;
 }
 
 static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
@@ -342,6 +349,7 @@ static void unproved(Check *check, NLSourceSpan span, const char *code,
                      const char *message)
 {
     const bool limited = check->proof_limited;
+    check->unproved |= check->status == NL_CHECK_OK;
     fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
          limited ? "PROOF-SEARCH-LIMIT" : code,
          limited ? "the search for a proof reached its limit; assert the "
@@ -511,6 +519,24 @@ static NLCheckedNodeId add(Check *check, NLCheckedNodeView node)
 static Paths *open_paths(const Check *check)
 {
     return check->loop || check->iterating ? NULL : check->paths;
+}
+
+/* Whether a check along one path would have taken this chance to differ from
+ * a check with joined worlds. No other chance matters after the first. A chance
+ * that is not marked can refuse a sound definition. No test finds that the
+ * mark is missing from an answer, from the call that uses the answer again, or
+ * from the arms of a match on a known variant. */
+static bool may_part(const Check *check)
+{
+    return check->parted && !*check->parted && !check->loop &&
+           !check->iterating;
+}
+
+static bool part(const Check *check, bool differs)
+{
+    if (differs && may_part(check))
+        *check->parted = true;
+    return differs;
 }
 
 static PathSite path_site(const PathSites *sites, const NLSyntaxView *syntax)
@@ -9065,9 +9091,11 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
  * hand back. No joined state describes that, so one path takes one way. */
 static bool separate_owner_exits(const Check *check)
 {
-    return open_paths(check) &&
-           owner_package(check->context, check->function_result) &&
-           !nl_control_exits_count(check->artifact->loop_returns);
+    return (open_paths(check) || may_part(check)) &&
+           part(check,
+                owner_package(check->context, check->function_result) &&
+                    !nl_control_exits_count(check->artifact->loop_returns)) &&
+           open_paths(check);
 }
 
 static bool body_result(Check *check, NLTypeId declared, NLCheckedNodeId body,
@@ -9723,6 +9751,7 @@ typedef struct CallAnswer {
     EffectSet effects; /* of an audited unit, also those that were undone */
     /* For an entry: the walked body, or NULL after a trial discarded it. */
     const NLCheckedFragment *evidence;
+    bool parted; /* the body met a chance to differ along its paths */
 } CallAnswer;
 /* Less work than this is done again for a call that knows more. */
 enum {
@@ -9783,6 +9812,20 @@ static void answers_free(CallAnswers *answers)
             answer_free(answers->first[i]);
             answers->first[i] = next;
         }
+}
+
+/* Forgets the answers that came after `before` was copied from these. */
+static void answers_undo(CallAnswers *answers, const CallAnswers *before)
+{
+    const bool out_of_memory = answers->out_of_memory;
+    for (size_t i = 0; i < 256; ++i)
+        while (answers->first[i] != before->first[i]) {
+            CallAnswer *const next = answers->first[i]->next;
+            answer_free(answers->first[i]);
+            answers->first[i] = next;
+        }
+    *answers = *before;
+    answers->out_of_memory = out_of_memory;
 }
 
 /* Integers, bool, unit, and ordinary Copy packages of them. */
@@ -10328,6 +10371,8 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         answers->spared += found->work;
         view(caller, call_id)->answered = true;
         call_effects_again(caller, function, arguments, &found->effects);
+        if (caller->parted)
+            *caller->parted |= found->parted;
         return answer_apply(caller, found, call_id, function, arguments);
     }
     if (!caller->branch_budget)
@@ -10347,8 +10392,15 @@ static bool run_body(Check *caller, NLCheckedNodeId call_id,
         before[i] = (PlaceBefore){c->places[i].current_value,
                                   c->places[i].current_fact, c->places[i].live};
     CallEffects effects = call_effects_begin(caller, function, arguments);
+    const bool parted = caller->parted && *caller->parted;
+    if (caller->parted)
+        *caller->parted = false;
     bool ok = walk_body(caller, call_id, function, arguments,
                         expected_parameter, answers->without_numbers);
+    if (caller->parted) {
+        key->parted = *caller->parted;
+        *caller->parted |= parted;
+    }
     call_effects_end(caller, &effects, &key->effects);
     key->work =
         *caller->body_budget + *caller->branch_budget + answers->spared - work;
@@ -10583,6 +10635,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                   .answers = caller->answers,
                   .answer_types = caller->answer_types,
                   .paths = caller->paths,
+                  .parted = caller->parted,
                   .scalar_h_read = &scalar_h_read,
                   .result_world = &result_world,
                   .body_budget = caller->body_budget,
@@ -13495,17 +13548,21 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         return 0;
     /* The function exit follows one Return where their links differ. */
     const bool separate_returns =
-        paths && all_return &&
+        (paths || may_part(check)) && all_return &&
         (separate_owner_exits(check) ||
-         different_objects(c, post[0], post[1], check->function_place_floor) ||
-         different_links(
-             c,
-             (CopyIncoming){post[0],
-                            nl_checked_node_view(evidence[0], evidence[0]->root)
-                                ->returned.value},
-             (CopyIncoming){post[1],
-                            nl_checked_node_view(evidence[1], evidence[1]->root)
-                                ->returned.value}));
+         part(
+             check,
+             different_objects(c, post[0], post[1],
+                               check->function_place_floor) ||
+                 different_links(
+                     c,
+                     (CopyIncoming){post[0], nl_checked_node_view(
+                                                 evidence[0], evidence[0]->root)
+                                                 ->returned.value},
+                     (CopyIncoming){post[1], nl_checked_node_view(
+                                                 evidence[1], evidence[1]->root)
+                                                 ->returned.value}))) &&
+        paths;
     if (returning && (product_exit || !all_return || separate_returns ||
                       (caller_copy_change && !field_join_root))) {
         if (caller_copy_change && check->result_world)
@@ -13585,10 +13642,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     const bool owner =
         !returning && counts[0] == 1 && owner_package(c, types[0]);
     bool picked = false;
-    if (paths && !returning &&
-        (owner || different_objects(c, post[0], post[1], c->place_count) ||
-         different_links(c, (CopyIncoming){post[0], results[0].value},
-                         (CopyIncoming){post[1], results[1].value}))) {
+    if ((paths || may_part(check)) && !returning &&
+        part(check,
+             owner || different_objects(c, post[0], post[1], c->place_count) ||
+                 different_links(c, (CopyIncoming){post[0], results[0].value},
+                                 (CopyIncoming){post[1], results[1].value})) &&
+        paths) {
         size_t pick;
         if (!(owner ? choose_owner : choose_path)(check, false, 2, &pick,
                                                   syntax->span))
@@ -14078,7 +14137,8 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
     Paths *const paths = open_paths(check);
     NLSemanticContext *c = check->context;
     const NLControlExits *exits = check->artifact->exits;
-    if (!paths || nl_control_exits_count(check->artifact->loop_returns))
+    if ((!paths && !may_part(check)) ||
+        nl_control_exits_count(check->artifact->loop_returns))
         return true;
     const size_t most = nl_control_exits_count(exits) + 1;
     CopyIncoming *const edges = join_room(check, most, sizeof(*edges), span);
@@ -14087,7 +14147,7 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
     if (!edges || !source)
         return false;
     size_t count = 0;
-    if (!check->terminated && !paths->impossible) {
+    if (!check->terminated && !(paths && paths->impossible)) {
         source[count] = NULL;
         edges[count++] = (CopyIncoming){c, final.value};
     }
@@ -14108,12 +14168,12 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
         differ = different_objects(c, edges[0].world, edges[i].world,
                                    check->function_place_floor) ||
                  different_links(c, edges[0], edges[i]);
+    if (!part(check, differ) || !paths)
+        return true;
     size_t pick = 0;
-    if (count > 1 && differ &&
+    if (count > 1 &&
         !(owner ? choose_owner : choose_path)(check, true, count, &pick, span))
         return false;
-    if (!differ)
-        return true;
     *followed = true;
     if (!source[pick])
         return true;
@@ -17895,11 +17955,12 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
         return false;
     const size_t normal = edges;
     bool differ = false;
-    for (size_t i = 1; open_paths(check) && i < edges && !differ; ++i)
+    for (size_t i = 1;
+         (open_paths(check) || may_part(check)) && i < edges && !differ; ++i)
         differ = different_objects(c, post[0], post[i], c->place_count) ||
                  different_links(c, (CopyIncoming){post[0], result[0].value},
                                  (CopyIncoming){post[i], result[i].value});
-    if (differ) {
+    if (part(check, differ) && open_paths(check)) {
         if (actual == SIZE_MAX &&
             !choose_path(check, false, edges, &actual, span))
             return false;
@@ -19116,8 +19177,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         }
         sites[i] = allocation_sites(check);
         choices[i].first = paths ? paths->used : 0;
-        if (paths)
-            paths->impossible |= value.variant && variants[i] != value.variant;
+        if (part(check, value.variant && variants[i] != value.variant) && paths)
+            paths->impossible = true;
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
         if (body == 0)
             goto failure;
@@ -21992,6 +22053,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         .answers = registration->answers,
         .answer_types = registration->answer_types,
         .paths = registration->paths,
+        .parted = registration->parted,
         .wide = registration->wide,
         .source =
             registration->context->functions[function_id - 1].body->source,
@@ -22197,7 +22259,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
         (NLCheckedFragment){.source = definition.source,
                             .context = c,
                             .wide = definition.wide,
-                            .proof_limit = proofs_left(registration->proofs)};
+                            .proof_limit = proofs_left(registration->proofs),
+                            .proof_room = registration->proof_room};
     definition.origin_root = definition.artifact;
     summary_begin(&definition, function_id, values, place_floor, &draft);
     if (!host(&definition, nl_h_custody_attach(NULL, definition.artifact),
@@ -22347,59 +22410,89 @@ static bool refused_again(Check *registration, const Check *before)
     return false;
 }
 
+/* Whether a check that walks every body could accept what was refused with the
+ * answers of the calls. An answer leaves out relations between numbers, and one
+ * of them can tell that nothing enters an arm. What is wrong with an owner is
+ * refused in such an arm as well. */
+static bool bodies_may_tell(const Check *refused)
+{
+    static const char *const of_owners[] = {
+        "P3-USE-AFTER-CONSUME", "P5-SCOPE-OBLIGATION", "P6-AVAILABILITY-JOIN",
+        "P14-BREAK-AVAILABILITY"};
+    for (size_t i = 0; i < sizeof(of_owners) / sizeof(*of_owners); ++i)
+        if (!strcmp(refused->diagnostic.diagnostic.code, of_owners[i]))
+            return false;
+    return true;
+}
+
 static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm,
                                    const CyclePart *parts)
 {
     CallAnswers *const answers = registration->answers;
-    if (answers) {
-        const Check before = *registration;
-        const size_t used = answers->used;
-        if (check_definition_path(registration, function_id, owner_selector,
-                                  arm, parts))
-            return true;
-        if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
-            /* Too much to check with every number that the calls pass. */
-            CallAnswers fewer = {.without_numbers = true};
-            *registration = before;
-            registration->limited = true;
-            registration->answers = &fewer;
-            const bool ok = check_definition_path(registration, function_id,
-                                                  owner_selector, arm, parts);
-            answers_free(&fewer);
-            registration->answers = answers;
-            return ok;
-        }
-        if (answers->used != used && !registration->wide &&
-            !bodies_follow(registration->context) &&
-            registration->status != NL_CHECK_OUT_OF_MEMORY) {
-            const Check refused = *registration;
-            *registration = before;
-            if (registration->refused)
-                return refused_again(registration, registration->refused);
-            registration->answers = NULL;
-            const bool ok = check_definition_paths(registration, function_id,
-                                                   owner_selector, arm, parts);
-            if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
-                inherit_check_diagnostic(registration, &refused);
-                registration->limited = true;
-            }
-            registration->answers = answers;
-            return ok;
-        }
-    } else if (check_definition_path(registration, function_id, owner_selector,
-                                     arm, parts)) {
+    const Check before = *registration;
+    const size_t used = answers ? answers->used : 0;
+    bool parted = false;
+    if (!registration->wide)
+        registration->parted = &parted;
+    const bool passed = check_definition_path(registration, function_id,
+                                              owner_selector, arm, parts);
+    registration->parted = NULL;
+    if (passed)
         return true;
+    if (answers && registration->status == NL_CHECK_RESOURCE_LIMIT) {
+        /* Too much to check with every number that the calls pass. */
+        CallAnswers fewer = {.without_numbers = true};
+        *registration = before;
+        registration->limited = true;
+        registration->answers = &fewer;
+        const bool ok = check_definition_path(registration, function_id,
+                                              owner_selector, arm, parts);
+        answers_free(&fewer);
+        registration->answers = answers;
+        return ok;
+    }
+    const bool more = answers && answers->used != used && !registration->wide &&
+                      !bodies_follow(registration->context) &&
+                      registration->status != NL_CHECK_OUT_OF_MEMORY;
+    if (more && before.refused) {
+        *registration = before;
+        return refused_again(registration, before.refused);
+    }
+    if (more && registration->brief && registration->unproved) {
+        registration->left = true;
+        return false;
+    }
+    if (more && bodies_may_tell(registration)) {
+        const Check refused = *registration;
+        *registration = before;
+        registration->answers = NULL;
+        const bool ok = check_definition_paths(registration, function_id,
+                                               owner_selector, arm, parts);
+        if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
+            inherit_check_diagnostic(registration, &refused);
+            registration->limited = true;
+        }
+        registration->answers = answers;
+        return ok;
     }
     /* The wide search looks at a definition once, with the answers of its
      * calls and with joined worlds. What it adds are relations. */
     if (registration->wide || bodies_follow(registration->context) ||
         !paths_may_differ(registration->status, &registration->diagnostic))
         return false;
+    if (!parted) {
+        /* Its only path is the check that was just refused. The wide search
+         * may ask as much as if that had been done again. */
+        registration->proofs.used +=
+            registration->proofs.used - before.proofs.used;
+        return false;
+    }
     const Check joined = *registration;
     PathSites sites = {0};
     Paths paths = {.sites = &sites};
     registration->paths = &paths;
+    registration->answers = NULL;
     size_t worlds = 0;
     do {
         registration->status = NL_CHECK_OK;
@@ -22407,6 +22500,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
                                     arm, parts);
     } while (another_path(registration, &joined, &worlds));
     registration->paths = NULL;
+    registration->answers = answers;
     free(sites.sites);
     return registration->status == NL_CHECK_OK;
 }
@@ -22607,12 +22701,53 @@ static bool check_early(Check *registration, const Check *early,
 static bool search_callees(Check *registration, DefinitionUnit *unit,
                            size_t function_id);
 
+/* The wide search, after the plain one asked this much. */
+static bool check_definition_wide(Check *registration, size_t function_id,
+                                  size_t asked)
+{
+    const Check before = *registration;
+    registration->wide = true;
+    registration->proofs = wide_proofs(asked);
+    const bool passed = check_definition_searching(registration, function_id);
+    registration->cut = registration->proofs.used >= registration->proofs.limit;
+    registration->wide = before.wide;
+    registration->proofs = before.proofs;
+    if (passed)
+        registration->context->functions[function_id - 1].wide = true;
+    return passed;
+}
+
+/* The wide search before the plain one walks every body. It mostly finds the
+ * proof with less than three times the work of the look with answers, which is
+ * what was `asked`. Where it does not, its time is lost. So its questions may
+ * only read SOON facts for each unit of that work, and it stops within one of
+ * them. The programs that were measured lost up to three times what that look
+ * took, and mostly as much as it. A proof that was found read up to 20 facts
+ * for each unit. A trial that is refused leaves nothing behind. */
+static bool check_definition_soon(Check *registration, size_t function_id,
+                                  size_t asked)
+{
+    enum {
+        SOON = 32
+    };
+    CallAnswers *const answers = registration->answers;
+    const CallAnswers before = *answers;
+    size_t room = asked < SIZE_MAX / SOON ? asked * SOON : SIZE_MAX;
+    registration->proof_room = &room;
+    const bool passed = check_definition_wide(registration, function_id, asked);
+    registration->proof_room = NULL;
+    registration->cut |= !room;
+    if (!passed)
+        answers_undo(answers, &before);
+    return passed;
+}
+
 /* What is said of a definition that neither search accepts is what the plain
  * one says. The functions that it calls come first, so that it does not depend
  * on the names whether the plain search knows which of them need the wide one.
  */
-static bool check_definition(Check *registration, DefinitionUnit *unit,
-                             size_t function_id)
+static bool check_definition_ways(Check *registration, DefinitionUnit *unit,
+                                  size_t function_id)
 {
     const EarlyRefusal *const early =
         registration->early && registration->early->function == function_id
@@ -22659,19 +22794,67 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
             *known = arms;
         return false;
     }
-    registration->wide = true;
-    registration->proofs = wide_proofs(asked);
-    const bool passed = check_definition_searching(registration, function_id);
-    registration->wide = before.wide;
-    registration->proofs = before.proofs;
-    if (passed) {
-        registration->context->functions[function_id - 1].wide = true;
-    } else if (registration->status != NL_CHECK_OUT_OF_MEMORY) {
+    if (refused.left ? check_definition_soon(registration, function_id, asked)
+                     : check_definition_wide(registration, function_id, asked))
+        return true;
+    if (registration->status != NL_CHECK_OUT_OF_MEMORY) {
+        refused.cut = registration->cut;
         *registration = refused;
         if (known)
             *known = arms;
     }
-    return passed;
+    return false;
+}
+
+/* Where only the proof of a number is missing, the wide search with the answers
+ * of the calls comes before the plain one that walks every body. It mostly
+ * finds the proof, and costs a small part of that. */
+static bool check_definition(Check *registration, DefinitionUnit *unit,
+                             size_t function_id)
+{
+    NLUnenteredArms *const known = registration->context->unentered;
+    const size_t told = known ? known->count : 0;
+    const Check before = *registration;
+    registration->brief = true;
+    registration->left = registration->cut = false;
+    const bool passed = check_definition_ways(registration, unit, function_id);
+    const Check brief = *registration;
+    registration->brief = before.brief;
+    registration->left = before.left;
+    if (passed || !brief.left || brief.status == NL_CHECK_OUT_OF_MEMORY ||
+        (unit && unit->refused))
+        return passed;
+    *registration = before;
+    registration->answers = NULL;
+    if (known)
+        known->count = told;
+    const bool walked = check_definition_searching(registration, function_id);
+    registration->answers = before.answers;
+    if (walked)
+        return true;
+    if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
+        inherit_check_diagnostic(registration, &brief);
+        registration->limited = true;
+    }
+    const Check refused = *registration;
+    /* Both looks of the plain search count, the one with answers as well. */
+    const size_t asked = brief.proofs.used - before.proofs.used +
+                         refused.proofs.used - before.proofs.used;
+    if (!brief.cut || refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT)
+        return false;
+    /* As much as the plain search asked may be asked again. */
+    const NLUnenteredArms arms = known ? *known : (NLUnenteredArms){0};
+    if (known)
+        known->count = told;
+    *registration = before;
+    if (check_definition_wide(registration, function_id, asked))
+        return true;
+    if (registration->status != NL_CHECK_OUT_OF_MEMORY) {
+        *registration = refused;
+        if (known)
+            *known = arms;
+    }
+    return false;
 }
 
 NLCheckStatus nl_semantic_register_function_body(
@@ -22925,6 +23108,7 @@ static bool try_definition(Check *check, size_t function, bool telling,
     *trial = *check;
     trial->answers = &answers;
     trial->wide = search == SEARCH_WIDE;
+    trial->brief = search == SEARCH_PLAIN;
     all->telling = telling;
     if (bodies_follow(check->context))
         trial->proofs.limit = trial->proofs.used + TOLD_WORK;
@@ -23086,7 +23270,7 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
             decide_definition(check, d->function, calls, &trial);
         ok = !all->failed && !all->log.failed &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
-        if (!passes && !wide && !all->specialized) {
+        if (!passes && !wide && !all->specialized && !trial.left) {
             unit->early = (EarlyRefusal){.function = d->function,
                                          .failure = trial,
                                          .alone = calls == CALLS_NONE};
