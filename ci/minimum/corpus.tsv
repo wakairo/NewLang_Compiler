@@ -2401,6 +2401,7 @@ tests/p2590/kept/j1-l1-f1.nl	0	-
 tests/p2590/kept/long-steps.nl	0	-
 tests/p2590/kept/room-left.nl	0	-
 tests/p2590/kept/two-counters.nl	3	P3-UNKNOWN-CALLEE
+tests/p2590/kept/words.nl	0	-
 tests/p2590/refused/words.nl	3	USIZE-ADDITION-PRECISION
 tests/p2590/safe/bool_carried.nl	0	-
 tests/p2590/safe/bool_guard.nl	0	-

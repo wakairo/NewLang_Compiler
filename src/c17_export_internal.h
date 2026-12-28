@@ -122,8 +122,10 @@ static size_t export_walk(const NLSemanticContext *c, size_t function,
 }
 
 /* Whether the bodies of what the calls enter are worth more than one look. If
- * not, the summaries can decide later. */
+ * not, the summaries can decide later. They come first as well where one of
+ * those needs the wide search, which costs much more with the bodies. */
 static CopyCallAdmission export_walks_again(const NLSemanticContext *c,
+                                            const NLSummaries *told,
                                             const ExportCall *calls,
                                             size_t count, bool *later)
 {
@@ -136,7 +138,8 @@ static CopyCallAdmission export_walks_again(const NLSemanticContext *c,
         met = below > SIZE_MAX / 2 - met ? SIZE_MAX / 2 : met + below;
     }
     free(walks);
-    const bool much = met > once && met - once > WALKS_AGAIN;
+    const bool much =
+        (met > once && met - once > WALKS_AGAIN) || nl_summaries_wide(told);
     *later = NL_SUMMARY_ENTRIES == ENTRIES_NEVER ||
              (NL_SUMMARY_ENTRIES == ENTRIES_NEEDED && !much);
     return *later ? COPY_CALL_UNSUPPORTED : COPY_CALL_READY;

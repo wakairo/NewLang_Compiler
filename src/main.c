@@ -6769,7 +6769,7 @@ static int compile_told(const char *path, const NLSource *source,
     if (admission == COPY_CALL_READY && !count)
         admission = COPY_CALL_UNSUPPORTED;
     if (admission == COPY_CALL_READY && !*later)
-        admission = export_walks_again(context, calls, count, later);
+        admission = export_walks_again(context, told, calls, count, later);
     for (size_t i = 0; i < count && admission == COPY_CALL_READY; ++i)
         admission = export_enter(check_only ? NULL : &plan, context, told,
                                  &calls[i], called_from_c(&calls[i]));

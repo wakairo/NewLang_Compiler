@@ -23129,6 +23129,14 @@ bool nl_summaries_tell(NLSummaries *all, size_t function, bool telling)
     return all->telling;
 }
 
+bool nl_summaries_wide(const NLSummaries *all)
+{
+    for (size_t i = 0; i < all->function_count; ++i)
+        if (all->functions[i].told_wide)
+            return true;
+    return false;
+}
+
 bool nl_summaries_failed(const NLSummaries *all)
 {
     return all->failed || all->log.failed;
