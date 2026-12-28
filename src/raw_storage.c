@@ -722,6 +722,8 @@ void nl_raw_forget_root(NLSemanticContext *c, NLPlaceId place)
     root->current_value = 0;
     root->current_fact = 0;
     root->governing_domain = 0;
+    if (!region)
+        return;
     for (size_t i = 0; i < c->value_count; ++i)
         if (c->values[i].allocation_region == region)
             end_value(c, i + 1);
