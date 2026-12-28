@@ -23,7 +23,7 @@ C17 / toolchain / parser旧4 entry / CLI / raw-memory semantics は既存基盤�
 
 | 領域 | Supported | Deferred / failure class |
 | --- | --- | --- |
-| 登録 | nominal type、1–16 variants、payloadless / unary、同一sum内の名前一意、全payload型によるCopy/Discardableのconjunction | source sum declaration、generic instantiation、nested sum、aggregate/ref/ptr payload はsemantic unsupported。16はhost budget |
+| 登録 | nominal type、1–64 variants、payloadless / unary、同一sum内の名前一意、全payload型によるCopy/Discardableのconjunction | source sum declaration、generic instantiation、nested sum、aggregate/ref/ptr payload はsemantic unsupported。64はhost budget |
 | payload | flat nominal/unit/scalar、既存Storage/Allocation/slot/LifetimeDomainのvalue package | core authorityの一般user-call移送 / 合流はsummary不足としてunsupported / precision |
 | constructor | `Sum::Variant` / `Sum::Variant(expr)`、adjacent `::`、exact qualification、variant resolution後のshape/arity、ordinary value use | inference / associated/member lookupへのfallbackなし。invalid shapeはsemantic error。current punctuationはDraft 17.22 |
 | match syntax | `match expr { Variant => block, Variant(name) => block, Variant(_) => block, }` | standalone wildcard、qualified/nested/guard/OR/literal/general pattern はsyntax unsupported |
@@ -119,7 +119,7 @@ partial owned tableはNULL-initして既存destroyでcleanupする。append-only
 variant/name clone、constructor/root attach、whole replace、arm snapshots/evidence、common joinのmalloc/realloc pathをtest-only fault injectionで網羅する。
 全successful committed stateでsum ownership/occurrence構造とP4 raw occupancy invariantを検査する。
 
-budgets: variants/type 16、owned arm evidence/parent artifact 64、各semantic table/node 4096、depth 128。
+budgets: variants/type 64、owned arm evidence/parent artifact 64、各semantic table/node 4096、depth 128。
 これらはlanguage limitsではなくhost resource diagnostics。
 first diagnosticはdeterministicでbyte span/category/codeを保持する。
 syntax error / syntax unsupported / semantic error / semantic unsupported / precision / hostを区別する。

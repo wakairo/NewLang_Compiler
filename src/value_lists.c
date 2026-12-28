@@ -42,6 +42,21 @@ bool nl_list_holds(const void *list, size_t count)
     return !count || (list && ((const NLListBlock *)list - 1)->count == count);
 }
 
+size_t nl_sem_payload_count(const NLSemanticValueView *value)
+{
+    return value->payload_bounds
+               ? ((const NLListBlock *)value->payload_bounds - 1)->count
+               : 0;
+}
+
+NLValueId nl_sem_payload_bounds(const NLSemanticValueView *value,
+                                size_t variant)
+{
+    return variant <= nl_sem_payload_count(value)
+               ? value->payload_bounds[variant - 1]
+               : 0;
+}
+
 NLCheckStatus nl_lists_create(NLSemanticContext *c)
 {
     c->lists = calloc(1, sizeof(*c->lists));

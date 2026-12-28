@@ -39,8 +39,7 @@ static bool same_types(const NLSemanticContext *issued,
             a->one_backing_target != b->one_backing_target ||
             !same_name(a->name, b->name) ||
             !nl_same_ids(a->field_types, b->field_types, x.field_count) ||
-            memcmp(a->variant_types, b->variant_types,
-                   sizeof(a->variant_types)))
+            !nl_same_ids(a->variant_types, b->variant_types, x.variant_count))
             return false;
         for (size_t j = 0; j < nl_type_label_count(a); ++j)
             if (!same_name(a->field_names[j], b->field_names[j]))

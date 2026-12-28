@@ -26,7 +26,7 @@ typedef struct {
     /* The parameters that it is not above, and not below: one bit for each. */
     uint32_t at_most, at_least;
     size_t variant;  /* the one that the part has, or zero */
-    uint32_t absent; /* those that it never has */
+    uint64_t absent; /* those that it never has */
 } Relation;
 typedef struct {
     Relation *parts;
@@ -483,9 +483,9 @@ static const Relation *relation_at(const Relations *all, const EffectPath *path)
     return NULL;
 }
 
-static uint32_t variants_absent(size_t variant, uint32_t absent)
+static uint64_t variants_absent(size_t variant, uint64_t absent)
 {
-    return variant ? ~(UINT32_C(1) << (variant - 1)) : absent;
+    return variant ? ~nl_sem_variant_bit(variant) : absent;
 }
 
 /* Whether the part belongs to a variant that the result never has here. */
@@ -495,8 +495,9 @@ static bool part_absent(const Relations *all, const EffectPath *path)
     while (around.depth) {
         const size_t step = around.steps[--around.depth];
         const Relation *const r = relation_at(all, &around);
-        if (r && step < 32 &&
-            variants_absent(r->variant, r->absent) >> step & 1)
+        if (r && step < NL_SEMANTIC_MAX_VARIANTS &&
+            variants_absent(r->variant, r->absent) &
+                nl_sem_variant_bit(step + 1))
             return true;
     }
     return false;
@@ -868,7 +869,7 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
         if (r->variant)
             fprintf(out, ",\"variant\":%zu", r->variant);
         if (r->absent)
-            fprintf(out, ",\"absent_variants\":%lu", (unsigned long)r->absent);
+            fprintf(out, ",\"absent_variants\":%" PRIu64, r->absent);
         order_write(out, "at_most", names, r->at_most, r->same);
         order_write(out, "at_least", names, r->at_least, r->same);
         fputc('}', out);
@@ -1279,9 +1280,9 @@ static void compare_relations(const Check *check, const NLFunctionEntry *f,
         if (r->variant || r->absent) {
             const NLSemanticValueView v = c->values[id - 1];
             const size_t count = c->types[v.type - 1].view.variant_count;
-            const uint32_t all_variants =
-                count < 32 ? (UINT32_C(1) << count) - 1 : UINT32_MAX;
-            const uint32_t can = all_variants &
+            /* Bits past the last variant say nothing. */
+            const uint64_t all_variants = UINT64_MAX >> (64 - count);
+            const uint64_t can = all_variants &
                                  ~variants_absent(r->variant, r->absent),
                            now = all_variants &
                                  ~variants_absent(v.variant, v.absent_variants);
