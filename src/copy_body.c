@@ -1719,8 +1719,8 @@ static bool same_types(const NLSemanticContext *c,
         const NLTypeEntry *a = &c->types[i], *b = &reference->types[i];
         if (!same_type_view(&a->view, &b->view, learned_core) ||
             !nl_same_ids(a->field_types, b->field_types, a->view.field_count) ||
-            memcmp(a->variant_types, b->variant_types,
-                   sizeof(a->variant_types)) ||
+            !nl_same_ids(a->variant_types, b->variant_types,
+                         a->view.variant_count) ||
             a->recursive_header != b->recursive_header ||
             a->nominal_family != b->nominal_family ||
             a->nominal_argument != b->nominal_argument ||

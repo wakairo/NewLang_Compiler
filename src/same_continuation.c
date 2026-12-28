@@ -144,7 +144,10 @@ static bool same_value_facts(Pairing *p, const NLSemanticValueView *a,
     for (size_t i = 0; i < a->field_count; ++i)
         if (!same_content(p, a->fields[i], b->fields[i]))
             return false;
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+    /* One of them can have no list. */
+    const size_t left = nl_sem_payload_count(a),
+                 right = nl_sem_payload_count(b);
+    for (size_t i = 0; i < (left > right ? left : right); ++i)
         if (!same_bound(p, nl_sem_payload_bounds(a, i + 1),
                         nl_sem_payload_bounds(b, i + 1)))
             return false;

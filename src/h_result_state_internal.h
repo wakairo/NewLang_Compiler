@@ -248,7 +248,7 @@ static bool result_world(HResultBytes *s, const NLSemanticContext *c)
         for (size_t j = 0; j < NL_SEMANTIC_MAX_FIELDS; ++j)
             if (!result_string(s, t->field_names[j]))
                 return false;
-        for (size_t j = 0; j < NL_SEMANTIC_MAX_VARIANTS; ++j)
+        for (size_t j = 0; j < t->view.variant_count; ++j)
             if (!result_string(s, t->variant_names[j]))
                 return false;
     }

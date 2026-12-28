@@ -100,12 +100,10 @@ static inline bool nl_sem_absent_variant(const NLSemanticValueView *sum,
                         : sum->absent_variants & nl_sem_variant_bit(variant);
 }
 /* What is known of the payload that the value has as this variant. */
-static inline NLValueId nl_sem_payload_bounds(const NLSemanticValueView *value,
-                                              size_t variant)
-{
-    return value->payload_bounds ? value->payload_bounds[variant - 1] : 0;
-}
-/* Takes one entry for each of NL_SEMANTIC_MAX_VARIANTS. */
+NLValueId nl_sem_payload_bounds(const NLSemanticValueView *, size_t variant);
+/* The variants that the list has an entry for: all, or none. */
+size_t nl_sem_payload_count(const NLSemanticValueView *);
+/* Takes one entry for each variant of the type of the value. */
 NLCheckStatus nl_sem_set_payload_bounds(NLSemanticContext *,
                                         NLSemanticValueView *,
                                         const NLValueId *);
@@ -155,9 +153,12 @@ typedef struct {
     NLSemanticTypeView view;
     char *field_names[NL_SEMANTIC_MAX_FIELDS]; /* none for an element */
     const NLTypeId *field_types;
-    char *variant_names[NL_SEMANTIC_MAX_VARIANTS];
-    NLTypeId variant_types[NL_SEMANTIC_MAX_VARIANTS];
+    /* One entry for each variant, and no lists without variants. Both lists
+     * and the names are one allocation, which starts at the types. */
+    NLTypeId *variant_types;
+    const char **variant_names;
 } NLTypeEntry;
+NLCheckStatus nl_sem_set_variants(NLTypeEntry *, const NLSumVariant *, size_t);
 /* Every authority of such a value lies in its own members. Ordinary Copy data
  * can be duplicated and dropped; a heap array only moves (section 3.2c). */
 static inline bool nl_package_type(const NLSemanticTypeView *type)

@@ -1235,7 +1235,7 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         return a->variant == b->variant &&
                (!a->sum_payload || package_includes(h, a->sum_payload, c,
                                                     b->sum_payload, depth + 1));
-    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
+    for (size_t v = 1; v <= h->types[a->type - 1].view.variant_count; ++v) {
         const NLValueId bounds = nl_sem_payload_bounds(a, v);
         if (nl_sem_absent_variant(b, v)) {
             continue;

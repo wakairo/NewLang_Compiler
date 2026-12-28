@@ -9571,8 +9571,9 @@ static bool element_written(Check *check, NLValueId given, NLValueId now,
  */
 typedef struct {
     NLSemanticValueView view;
-    size_t first; /* of the members in the list below: fields, then the
-                   * payload, then what is known of each variant */
+    size_t first;  /* of the members in the list below: fields, then the
+                    * payload, then what is known of each variant */
+    size_t bounds; /* the number of the last ones */
 } AnswerPart;
 typedef struct {
     size_t parameter, depth, fields[NL_SEMANTIC_MAX_DEPTH], part;
@@ -9800,8 +9801,8 @@ static void key_value(KeyWriter *w, NLValueId id)
     key_add(w, v->variant);
     key_add(w, v->absent_variants);
     key_value(w, v->sum_payload);
-    for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        key_value(w, v->payload_bounds ? v->payload_bounds[i] : 0);
+    for (size_t i = 1; i <= w->c->types[v->type - 1].view.variant_count; ++i)
+        key_value(w, nl_sem_payload_bounds(v, i));
 }
 
 /* The key of a call, or NULL if no answer can stand for it. */
@@ -9921,10 +9922,10 @@ static size_t answer_part(CallAnswer *a, const NLSemanticContext *c,
         v.length_value ||
         !grow(&a->parts, &a->part_count, sizeof(*a->parts), a->out_of_memory))
         return 0;
-    const size_t part = a->part_count,
-                 bounds = v.payload_bounds ? NL_SEMANTIC_MAX_VARIANTS : 0,
+    const size_t part = a->part_count, bounds = nl_sem_payload_count(&v),
                  first = a->member_count;
-    a->parts[part - 1] = (AnswerPart){.view = v, .first = first};
+    a->parts[part - 1] =
+        (AnswerPart){.view = v, .first = first, .bounds = bounds};
     for (size_t i = 0; i < v.field_count + 1 + bounds; ++i) {
         if (!grow(&a->members, &a->member_count, sizeof(*a->members),
                   a->out_of_memory))
@@ -9955,7 +9956,6 @@ static NLValueId answer_value(Check *check, const CallAnswer *a, size_t part,
     const size_t *const members = &a->members[from->first];
     NLSemanticValueView v = from->view;
     const size_t fields = v.field_count;
-    const bool bounded = v.payload_bounds != NULL;
     v.fields = NULL;
     v.payload_bounds = NULL;
     v.sum_payload = 0;
@@ -9969,9 +9969,9 @@ static NLValueId answer_value(Check *check, const CallAnswer *a, size_t part,
     if (members[fields] &&
         !(v.sum_payload = answer_value(check, a, members[fields], span)))
         return 0;
-    if (bounded) {
+    if (from->bounds) {
         NLValueId known[NL_SEMANTIC_MAX_VARIANTS] = {0};
-        for (size_t i = 0; i < NL_SEMANTIC_MAX_VARIANTS; ++i)
+        for (size_t i = 0; i < from->bounds; ++i)
             if (members[fields + 1 + i]) {
                 known[i] =
                     answer_value(check, a, members[fields + 1 + i], span);
@@ -11548,8 +11548,8 @@ static bool has_integer_bounds(const NLSemanticContext *c, NLValueId id)
         (nl_heap_array_type(c, value->type) && value->length_value &&
          has_integer_bounds(c, value->length_value)) ||
         (value->sum_payload && has_integer_bounds(c, value->sum_payload));
-    for (size_t i = 0; !found && i < NL_SEMANTIC_MAX_VARIANTS; ++i)
-        found = nl_sem_payload_bounds(value, i + 1) &&
+    for (size_t i = 0; !found && i < nl_sem_payload_count(value); ++i)
+        found = value->payload_bounds[i] &&
                 has_integer_bounds(c, value->payload_bounds[i]);
     for (size_t i = 0; !found && i < value->field_count; ++i)
         found = has_integer_bounds(c, value->fields[i]);
@@ -11957,7 +11957,7 @@ static void keep_common_length(Check *check, NLValueId joined,
         join_room(check, count, sizeof(*members), span);
     if (!members)
         return;
-    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
+    for (size_t v = 1; v <= c->types[value->type - 1].view.variant_count; ++v) {
         size_t supplied;
         const NLValueId payload = value->variant == v
                                       ? value->sum_payload
@@ -15869,8 +15869,8 @@ static void settle_package(NLSemanticContext *c, NLValueId id,
         value->payload_bounds = NULL;
         value->absent_variants = 0;
     }
-    for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v)
-        if (nl_sem_payload_bounds(value, v))
+    for (size_t v = 1; v <= nl_sem_payload_count(value); ++v)
+        if (value->payload_bounds[v - 1])
             settle_package(c, value->payload_bounds[v - 1], last,
                            !old                ? 0
                            : old->variant == v ? old->sum_payload
@@ -17311,8 +17311,7 @@ bool nl_packet_same_entry(const NLSemanticContext *a,
             x->option_target != y->option_target ||
             x->ordinary_result != y->ordinary_result ||
             !nl_same_ids(x->field_types, y->field_types, u.field_count) ||
-            memcmp(x->variant_types, y->variant_types,
-                   sizeof(x->variant_types)) != 0)
+            !nl_same_ids(x->variant_types, y->variant_types, u.variant_count))
             return false;
     }
     for (size_t i = 0; i < a->function_count; ++i)
