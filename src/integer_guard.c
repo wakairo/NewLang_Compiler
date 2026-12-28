@@ -2735,10 +2735,24 @@ typedef struct LinearScope {
     size_t depth;
 } LinearScope;
 
-typedef struct LinearCell {
-    NLLinearFact fact;
-    struct LinearCell *previous;
-} LinearCell;
+/* The facts of an inquiry, in blocks. */
+enum {
+    LINEAR_BLOCK = 128
+};
+typedef struct LinearBlock {
+    struct LinearBlock *previous;
+    size_t count;
+    NLLinearFact facts[LINEAR_BLOCK];
+} LinearBlock;
+
+/* Each form once, however many facts have it. */
+enum {
+    LINEAR_FORMS = 64
+};
+typedef struct LinearKept {
+    struct LinearKept *next;
+    NLLinearForm form;
+} LinearKept;
 
 /* A form that outlives the inquiry it came from. */
 typedef struct {
@@ -2809,7 +2823,9 @@ struct NLLoopRelations {
 struct NLIntegerLinear {
     LinearAtom *atoms;
     size_t atom_count, atom_capacity;
-    LinearCell *cells;
+    LinearBlock *blocks;
+    size_t fact_count;
+    LinearKept *forms[LINEAR_FORMS];
     const NLLinearFact *facts;
     /* They hold beside each edge of a join. */
     const NLLinearFact *beside;
@@ -2835,9 +2851,10 @@ struct NLIntegerLinear {
     const NLLinearFact *lengths; /* of the spans in the forms just read */
     /* Facts that a limit left open. They stay out of every proof. */
     const NLLinearFact *doubts;
-    bool incomplete;   /* a limit kept out a fact that has no form here */
-    bool undecided;    /* the inquiry failed only because of a limit */
-    bool unentered;    /* the answer is yes because nothing gets here */
+    bool incomplete; /* a limit kept out a fact that has no form here */
+    bool crowded;   /* failed only because the wide search had too many facts */
+    bool undecided; /* the inquiry failed only because of a limit */
+    bool unentered; /* the answer is yes because nothing gets here */
     bool contradicted; /* the facts here cannot all be true */
     bool concluded;    /* a join said that the question holds */
     /* To look at why each edge of a join says so, and what comes of it. */
@@ -2899,25 +2916,73 @@ static bool linear_limited(NLIntegerLinear *l, const NLLinearFact *facts,
            nl_linear_contradicts(facts, linear_search(l)) != NL_LINEAR_YES;
 }
 
-static const NLLinearFact *linear_fact(NLIntegerLinear *l, NLLinearForm form,
-                                       bool unequal, const NLLinearFact *next)
+static const NLLinearForm *linear_kept(NLIntegerLinear *l,
+                                       const NLLinearForm *form)
 {
-    LinearCell *const cell = malloc(sizeof(*cell));
+    size_t hash = (size_t)form->constant + form->count;
+    for (size_t i = 0; i < form->count; ++i)
+        hash =
+            hash * 31 + form->terms[i].atom * 7 + (size_t)form->terms[i].factor;
+    LinearKept **const first = &l->forms[hash % LINEAR_FORMS];
+    for (const LinearKept *k = *first; k; k = k->next)
+        if (nl_linear_same(&k->form, form))
+            return &k->form;
+    LinearKept *const kept = malloc(sizeof(*kept));
+    if (!kept)
+        return NULL;
+    *kept = (LinearKept){*first, *form};
+    *first = kept;
+    return &kept->form;
+}
+
+/* The conditions that the wide search reads once more multiply where one is
+ * inside another. A question of it ends without an answer at this number, which
+ * is more than an ordinary function may cost and takes about 100 megabytes. A
+ * program that is accepted can need hundreds of thousands. */
+enum {
+    LINEAR_WIDE_FACTS = 4000000
+};
+
+/* The form is one that is kept, or null without memory for it. */
+static const NLLinearFact *linear_cell(NLIntegerLinear *l,
+                                       const NLLinearForm *form, bool unequal,
+                                       const NLLinearFact *next)
+{
+    LinearBlock *block = l->blocks;
     ++l->work;
-    if (!cell) {
+    if (l->wide && l->fact_count == LINEAR_WIDE_FACTS) {
+        l->crowded = l->failed = true;
+        return next;
+    }
+    if (form && (!block || block->count == LINEAR_BLOCK)) {
+        block = malloc(sizeof(*block));
+        if (block) {
+            block->previous = l->blocks;
+            block->count = 0;
+            l->blocks = block;
+        }
+    }
+    if (!form || !block) {
         l->failed = true;
         return next;
     }
-    *cell = (LinearCell){.fact = {next, form, unequal}, .previous = l->cells};
-    l->cells = cell;
-    return &cell->fact;
+    ++l->fact_count;
+    NLLinearFact *const fact = &block->facts[block->count++];
+    *fact = (NLLinearFact){next, form, unequal};
+    return fact;
+}
+
+static const NLLinearFact *linear_fact(NLIntegerLinear *l, NLLinearForm form,
+                                       bool unequal, const NLLinearFact *next)
+{
+    return linear_cell(l, linear_kept(l, &form), unequal, next);
 }
 
 static const NLLinearFact *
 linear_meet(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
 {
     for (; a; a = a->next)
-        b = linear_fact(l, a->form, a->unequal, b);
+        b = linear_cell(l, a->form, a->unequal, b);
     return b;
 }
 
@@ -2939,9 +3004,9 @@ static bool linear_follows(NLIntegerLinear *l, const NLLinearFact *facts,
         return false;
     }
     for (const NLLinearFact *f = l->doubts; f; f = f->next)
-        if (nl_linear_same(&f->form, &fact->form))
+        if (nl_linear_same(f->form, fact->form))
             return false;
-    l->doubts = linear_fact(l, fact->form, false, l->doubts);
+    l->doubts = linear_fact(l, *fact->form, false, l->doubts);
     return false;
 }
 
@@ -2984,13 +3049,13 @@ static bool linear_entails(NLIntegerLinear *l, const NLLinearFact *facts,
                            const NLLinearFact *wanted)
 {
     if (!wanted->unequal)
-        return linear_follows(l, facts, &wanted->form, wanted);
+        return linear_follows(l, facts, wanted->form, wanted);
     for (const NLLinearFact *f = facts; f; f = f->next)
-        if (f->unequal && nl_linear_same(&f->form, &wanted->form))
+        if (f->unequal && nl_linear_same(f->form, wanted->form))
             return true;
     for (int sign = -1; sign <= 1; sign += 2) {
         NLLinearForm strict = {.constant = 1};
-        if (linear_add(l, &strict, &wanted->form, sign) &&
+        if (linear_add(l, &strict, wanted->form, sign) &&
             linear_follows(l, facts, &strict, wanted))
             return true;
     }
@@ -3055,14 +3120,14 @@ linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
         for (const NLLinearFact *f = edges[i]; f; f = f->next)
             if (linear_entails(l, edges[1 - i], f) ||
                 (beside && linear_entails(l, known[1 - i], f)))
-                both = linear_fact(l, f->form, f->unequal, both);
+                both = linear_cell(l, f->form, f->unequal, both);
     }
     bool proves[2], empty[2];
     for (size_t i = 0; i < 2; ++i) {
         const NLLinearFact *const facts =
             linear_strict(l, linear_asked(l, known[i]));
         proves[i] = linear_follows(l, facts, &l->goal,
-                                   &(NLLinearFact){.form = l->goal});
+                                   &(NLLinearFact){.form = &l->goal});
         /* What is known beside this edge can say that it was not taken. */
         proves[i] |= l->wide && l->beside && !proves[i] &&
                      linear_contradicts(l, facts) == NL_LINEAR_YES;
@@ -3181,11 +3246,17 @@ static NLWide linear_integer(const NLIntegerType *type, size_t bits)
 
 static void linear_free(NLIntegerLinear *l)
 {
-    while (l->cells) {
-        LinearCell *const cell = l->cells;
-        l->cells = cell->previous;
-        free(cell);
+    while (l->blocks) {
+        LinearBlock *const block = l->blocks;
+        l->blocks = block->previous;
+        free(block);
     }
+    for (size_t i = 0; i < LINEAR_FORMS; ++i)
+        while (l->forms[i]) {
+            LinearKept *const kept = l->forms[i];
+            l->forms[i] = kept->next;
+            free(kept);
+        }
     free(l->atoms);
     nl_linear_forget(&l->examples);
 }
@@ -3567,9 +3638,9 @@ static const NLLinearFact *linear_chosen(NLIntegerLinear *l, size_t atom,
     if (tail->count == 1 && tail->terms[0].factor == 1 &&
         tail->constant == -(NLWide)l->atoms[tail->terms[0].atom].offset)
         for (const NLLinearFact *f = facts; f; f = f->next)
-            for (size_t i = 0; i < f->form.count; ++i) {
-                const NLWide factor = f->form.terms[i].factor;
-                NLLinearForm form = f->form;
+            for (size_t i = 0; i < f->form->count; ++i) {
+                const NLWide factor = f->form->terms[i].factor;
+                NLLinearForm form = *f->form;
                 if (form.terms[i].atom == tail->terms[0].atom &&
                     linear_add(l, &form, tail, -factor) &&
                     linear_add(l, &form, &joined, factor))
@@ -3579,7 +3650,7 @@ static const NLLinearFact *linear_chosen(NLIntegerLinear *l, size_t atom,
      * bounds it by the joined value, at the same distance. */
     for (const NLLinearFact *f = l->wide && !tail->count ? facts : NULL; f;
          f = f->next) {
-        NLLinearForm form = f->form;
+        NLLinearForm form = *f->form;
         const NLWide factor = form.count == 1 ? -form.terms[0].factor : 0;
         if ((factor == 1 || factor == -1) && !f->unequal &&
             linear_add(l, &form, &joined, factor) &&
@@ -4019,10 +4090,10 @@ static bool linear_most(NLIntegerLinear *l, const NLLinearFact *facts,
     bool found = false;
     NLWide exceeded = -1;
     for (const NLLinearFact *f = facts; f; f = f->next) {
-        if (f->unequal || f->form.count != 1 || f->form.terms[0].factor < 1)
+        if (f->unequal || f->form->count != 1 || f->form->terms[0].factor < 1)
             continue;
-        const NLWide bound = -f->form.constant / f->form.terms[0].factor -
-                             (NLWide)l->atoms[f->form.terms[0].atom].offset;
+        const NLWide bound = -f->form->constant / f->form->terms[0].factor -
+                             (NLWide)l->atoms[f->form->terms[0].atom].offset;
         NLLinearForm above = {.constant = -bound};
         if (bound <= exceeded || (found && bound >= *most) ||
             !nl_linear_add(&above, value, 1))
@@ -4044,12 +4115,12 @@ static NLWide linear_least(NLIntegerLinear *l, const NLLinearFact *facts,
 {
     NLWide missed = -1;
     for (const NLLinearFact *f = facts; f; f = f->next) {
-        if (f->unequal || f->form.count != 1 || f->form.terms[0].factor > -1)
+        if (f->unequal || f->form->count != 1 || f->form->terms[0].factor > -1)
             continue;
-        const NLWide factor = -f->form.terms[0].factor;
-        const NLWide bound = f->form.constant / factor +
-                             (f->form.constant % factor > 0) -
-                             (NLWide)l->atoms[f->form.terms[0].atom].offset;
+        const NLWide factor = -f->form->terms[0].factor;
+        const NLWide bound = f->form->constant / factor +
+                             (f->form->constant % factor > 0) -
+                             (NLWide)l->atoms[f->form->terms[0].atom].offset;
         NLLinearForm below = {.constant = bound};
         if (bound <= least || (missed >= 0 && bound >= missed) ||
             !nl_linear_add(&below, value, -1))
@@ -4283,7 +4354,7 @@ static const NLLinearFact *linear_condition(NLIntegerLinear *l, size_t index,
         const GuardAnswer answer = predicate_answers(
             atom.owner, atom.world, atom.producer, arm, &query, false, 0);
         for (const NLLinearFact *f = answer.facts; f; f = f->next) {
-            NLLinearForm form = f->form;
+            NLLinearForm form = *f->form;
             if (!f->unequal && linear_unless(l, &form, &is))
                 facts = linear_fact(l, form, false, facts);
         }
@@ -4313,15 +4384,15 @@ static bool linear_concerns(const NLIntegerLinear *l, size_t index,
         more = false;
         for (const NLLinearFact *f = facts; f; f = f->next) {
             size_t near = 0;
-            for (size_t i = 0; i < f->form.count; ++i)
-                near += f->form.terms[i].atom >= LINEAR_REACHED ||
-                        reached[f->form.terms[i].atom];
-            if (!near || near == f->form.count)
+            for (size_t i = 0; i < f->form->count; ++i)
+                near += f->form->terms[i].atom >= LINEAR_REACHED ||
+                        reached[f->form->terms[i].atom];
+            if (!near || near == f->form->count)
                 continue;
             more = true;
-            for (size_t i = 0; i < f->form.count; ++i)
-                if (f->form.terms[i].atom < LINEAR_REACHED)
-                    reached[f->form.terms[i].atom] = true;
+            for (size_t i = 0; i < f->form->count; ++i)
+                if (f->form->terms[i].atom < LINEAR_REACHED)
+                    reached[f->form->terms[i].atom] = true;
         }
     }
     return reached[index];
@@ -4452,12 +4523,13 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *l,
         for (int sign = -1; f->unequal && sign <= 1; sign += 2) {
             const NLLinearForm one = {.constant = 1};
             NLLinearForm form = {0};
-            NLLinearFact strict = {0};
-            if (linear_add(l, &form, &f->form, sign) &&
-                linear_add(l, &strict.form, &form, 1) &&
-                linear_add(l, &strict.form, &one, 1) &&
-                linear_follows(l, facts, &form, &strict))
-                result = linear_fact(l, strict.form, false, result);
+            NLLinearForm strict = {0};
+            if (linear_add(l, &form, f->form, sign) &&
+                linear_add(l, &strict, &form, 1) &&
+                linear_add(l, &strict, &one, 1) &&
+                linear_follows(l, facts, &form,
+                               &(NLLinearFact){.form = &strict}))
+                result = linear_fact(l, strict, false, result);
         }
     return result;
 }
@@ -4732,6 +4804,11 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
             l.failed = true;
         first->proof_work += l.work;
         linear_free(&l);
+        if (l.crowded) {
+            *found = false;
+            limited = true;
+            break;
+        }
         success = !l.failed;
         limited |= l.undecided;
         /* What a join says of the question looks like any other fact. It says
@@ -4750,8 +4827,10 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
             (void)linear_inquiry(&again, goal, path, &ignored);
             first->proof_work += again.work;
             linear_free(&again);
-            success = !again.failed;
-            l.unentered = again.unentered;
+            /* Too many facts leave open why the answer is yes. The proof stays,
+             * and there is only nothing to tell of this place. */
+            success = again.crowded || !again.failed;
+            l.unentered = !again.crowded && again.unentered;
         }
         if (success && l.unentered && path.unentered)
             path.unentered(path.context);
@@ -5723,11 +5802,11 @@ static void ask_without(NLLinearForm questions[LOOP_QUESTIONS], size_t *count,
     NLLinearForm rest = questions[from];
     bool shared = false;
     for (size_t i = 0; i < rest.count; ++i)
-        for (size_t j = 0; j < fact->form.count; ++j)
-            shared |= rest.terms[i].atom == fact->form.terms[j].atom &&
-                      rest.terms[i].factor == fact->form.terms[j].factor;
+        for (size_t j = 0; j < fact->form->count; ++j)
+            shared |= rest.terms[i].atom == fact->form->terms[j].atom &&
+                      rest.terms[i].factor == fact->form->terms[j].factor;
     if (fact->unequal || shared != shares ||
-        !nl_linear_add(&rest, &fact->form, -1) || !rest.count)
+        !nl_linear_add(&rest, fact->form, -1) || !rest.count)
         return;
     for (size_t i = 0; i < *count; ++i)
         if (nl_linear_same(&questions[i], &rest))
@@ -5792,10 +5871,10 @@ static size_t loop_questions(const NLIntegerLinear *l,
         ask_without(questions, &count, 0, f, true);
     for (size_t i = 0; i < l->goal.count; ++i) {
         const LinearAtom *const a = &l->atoms[l->goal.terms[i].atom];
-        const NLLinearFact most = {
-            .form = {.count = 1,
-                     .constant = -(NLWide)a->maximum,
-                     .terms = {{l->goal.terms[i].atom, 1}}}};
+        const NLLinearForm bound = {.count = 1,
+                                    .constant = -(NLWide)a->maximum,
+                                    .terms = {{l->goal.terms[i].atom, 1}}};
+        const NLLinearFact most = {.form = &bound};
         ask_without(questions, &count, 0, &most, true);
     }
     const size_t direct = count;
@@ -5813,16 +5892,16 @@ static size_t loop_questions(const NLIntegerLinear *l,
         for (int sign = 1; f->unequal && sign >= -1; sign -= 2) {
             NLLinearForm side = {0};
             if (count < opposites &&
-                (l->wide ? asks_about(l, &f->form)
-                         : shares_atom(&f->form, &l->goal)) &&
-                nl_linear_add(&side, &f->form, sign))
+                (l->wide ? asks_about(l, f->form)
+                         : shares_atom(f->form, &l->goal)) &&
+                nl_linear_add(&side, f->form, sign))
                 questions[count++] = side;
         }
     const size_t sides_end = count;
     for (const NLLinearFact *f = l->known; f; f = f->next) {
         NLLinearForm opposite = {.constant = 1};
-        if (!f->unequal && count < opposites && f->form.count &&
-            nl_linear_add(&opposite, &f->form, -1))
+        if (!f->unequal && count < opposites && f->form->count &&
+            nl_linear_add(&opposite, f->form, -1))
             questions[count++] = opposite;
     }
     if (!l->wide)
@@ -5831,8 +5910,8 @@ static size_t loop_questions(const NLIntegerLinear *l,
     const size_t reversed = count + LOOP_REVERSED;
     for (const NLLinearFact *f = l->known; f; f = f->next) {
         NLLinearForm side = {0};
-        if (!f->unequal && count < reversed && f->form.count > 1 &&
-            nl_linear_add(&side, &f->form, -1))
+        if (!f->unequal && count < reversed && f->form->count > 1 &&
+            nl_linear_add(&side, f->form, -1))
             questions[count++] = side;
     }
     /* The sides and then the plain ones first. One with a larger factor, or
@@ -5903,7 +5982,7 @@ static void loop_remainders(NLIntegerLinear *l, const NLCheckedFragment *body,
             bool cut = false;
             for (const NLLinearFact *f = l->known; f; f = f->next, ++l->work)
                 if (!f->unequal &&
-                    nl_linear_without(&form, &f->form, atom, &rest, &cut))
+                    nl_linear_without(&form, f->form, atom, &rest, &cut))
                     add_question(l, forms, &found, LOOP_REMAINDERS, &rest);
             const NLWide sign = form.terms[i].factor > 0 ? 1 : -1;
             const NLLinearForm type = {
@@ -5967,12 +6046,12 @@ static void loop_conditions(NLIntegerLinear *l, const NLCheckedFragment *body,
     const size_t asked = *count, most = *count + LOOP_CONDITIONS;
     for (const NLLinearFact *f = l->known; f; f = f->next) {
         const LinearAtom *const atom =
-            f->form.count == 1 ? &l->atoms[f->form.terms[0].atom] : NULL;
+            f->form->count == 1 ? &l->atoms[f->form->terms[0].atom] : NULL;
         if (!atom || !atom->truth || f->unequal || !loop_parameter(body, *atom))
             continue;
         const NLLinearForm is =
-            linear_is(l, f->form.terms[0].atom, f->form.terms[0].factor < 0);
-        if (!nl_linear_same(&is, &f->form))
+            linear_is(l, f->form->terms[0].atom, f->form->terms[0].factor < 0);
+        if (!nl_linear_same(&is, f->form))
             continue;
         for (size_t i = 0; i < asked; ++i) {
             NLLinearForm form = questions[i];

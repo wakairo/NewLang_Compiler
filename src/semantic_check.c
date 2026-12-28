@@ -235,7 +235,7 @@ typedef struct Check {
     /* A definition of the unit that is checked, where one was refused before
      * the others are looked at in their order, or NULL. */
     const struct EarlyRefusal *early;
-    bool fewer; /* checked without the numbers that the calls pass */
+    bool limited; /* a limit ended one look at it, and another one followed */
     const NLSyntaxView *integer_guard_item;
     NLIntegerGuard *normal_integer_guard; /* current block item's output */
     OwnerChoice *owner_choice;
@@ -22381,7 +22381,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
         /* Too much to check with every number that the calls pass. */
         CallAnswers fewer = {.without_numbers = true};
         *registration = before;
-        registration->fewer = true;
+        registration->limited = true;
         registration->answers = &fewer;
         const bool ok = check_definition_path(registration, function_id,
                                               owner_selector, arm, parts);
@@ -22406,8 +22406,10 @@ static bool check_definition_paths(Check *registration, size_t function_id,
         registration->answers = NULL;
         const bool ok = check_definition_paths(registration, function_id,
                                                owner_selector, arm, parts);
-        if (registration->status == NL_CHECK_RESOURCE_LIMIT)
+        if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
             inherit_check_diagnostic(registration, &refused);
+            registration->limited = true;
+        }
         registration->answers = answers;
         return ok;
     }
@@ -22606,7 +22608,16 @@ static CalleesKnown callees_known(const Check *check, size_t function_id)
 /* Checks a definition that was refused before by the plain search, which said
  * what is in `early`. It says the same again while no more is known of the
  * functions that it calls. An answer that is known by now can only matter to
- * the first look, which goes by answers. */
+ * the first look, which goes by answers. Then only what the later ones said is
+ * used again, and not where
+ * - a function that it calls needs the wide search: the walk of such a body
+ *   asks more, so every look can come to another end;
+ * - a limit ended a look. The end depends on what the answers left to do, and
+ *   the diagnostic can be the one of another look;
+ * - calls can enter the function again, or it chooses an owner. It is checked
+ *   several times then, and `early` only tells of one of them.
+ * No test finds that one of these is missing. They hold by how the looks work,
+ * and to look once more where nothing changed only takes time. */
 static bool check_early(Check *registration, const Check *early,
                         size_t function_id)
 {
@@ -22615,7 +22626,7 @@ static bool check_early(Check *registration, const Check *early,
     const CalleesKnown known = callees_known(registration, function_id);
     if (!known.wide && !known.answers)
         return refused_again(registration, early);
-    if (!known.wide && !early->fewer && !f->summary &&
+    if (!known.wide && !early->limited && !f->summary &&
         early->status != NL_CHECK_RESOURCE_LIMIT &&
         !nl_owner_choice_signature(c, f->parameters, f->count, f->result))
         registration->refused = early;
@@ -22732,8 +22743,10 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
     registration->answers = before.answers;
     if (walked)
         return true;
-    if (registration->status == NL_CHECK_RESOURCE_LIMIT)
+    if (registration->status == NL_CHECK_RESOURCE_LIMIT) {
         inherit_check_diagnostic(registration, &brief);
+        registration->limited = true;
+    }
     const Check refused = *registration;
     const size_t asked = refused.proofs.used - before.proofs.used;
     if (!brief.cut || wide_proofs(asked).limit == wide_proofs(0).limit ||
