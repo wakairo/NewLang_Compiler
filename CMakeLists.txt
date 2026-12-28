@@ -2751,12 +2751,17 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit.py"
         "$<TARGET_FILE:newlangc>")
     if(NEWLANG_SANITIZER STREQUAL "none")
-        add_test(NAME p2596_audit_inputs.integration
-            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit_inputs.py"
-            "$<TARGET_FILE:newlangc>" 10000)
+        foreach(part RANGE 3)
+            add_test(NAME p2596_audit_inputs_${part}.integration
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit_inputs.py"
+                "$<TARGET_FILE:newlangc>" ${part} 4 1000)
+        endforeach()
     endif()
     add_test(NAME p2596_told.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/told.py"
+        "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2596_effects.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/effects.py"
         "$<TARGET_FILE:newlangc>")
     add_test(NAME p2596_entries.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/entries.py"
@@ -3287,7 +3292,9 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
     if(NEWLANG_SANITIZER STREQUAL "none")
-        set_tests_properties(p2596_audit_inputs.integration PROPERTIES PROCESSORS 2)
+        foreach(part RANGE 3)
+            set_tests_properties(p2596_audit_inputs_${part}.integration PROPERTIES PROCESSORS 2)
+        endforeach()
     endif()
     foreach(part RANGE 5)
         set_tests_properties(p2506_loop_relations_${part}.integration PROPERTIES TIMEOUT 180)
