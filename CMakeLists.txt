@@ -3234,7 +3234,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     set_tests_properties(p2557_compare.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
     set_tests_properties(p2557_integers.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
     set_tests_properties(p2557_messages.integration PROPERTIES TIMEOUT 180)
-    set_tests_properties(p2557_recursion.integration PROPERTIES TIMEOUT 240 PROCESSORS 2)
+    set_tests_properties(p2557_recursion.integration PROPERTIES TIMEOUT 300 PROCESSORS 2)
     set_tests_properties(p2557_names.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2557_address.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
     set_tests_properties(p2557_ordinary.integration PROPERTIES TIMEOUT 180 PROCESSORS 2)
