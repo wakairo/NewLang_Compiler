@@ -53,13 +53,29 @@ typedef enum {
     NL_LINEAR_LIMIT
 } NLLinearAnswer;
 
+/* Values that made some facts true, and maybe a goal wrong. The next question
+ * of one inquiry mostly has nearly the same facts, so they often answer it too.
+ * Starts as zero, and holds for one table of atoms. */
+enum {
+    NL_LINEAR_EXAMPLES = 16
+};
+typedef struct {
+    size_t next;
+    struct {
+        size_t count; /* the atoms after these have the value zero */
+        NLWide *values;
+    } kept[NL_LINEAR_EXAMPLES];
+} NLLinearExamples;
+void nl_linear_forget(NLLinearExamples *);
+
 /* How to search. */
 typedef struct {
     NLLinearMaximum maximum;
     const void *atoms;
     /* Each time that facts are combined, use that the goal is an integer. */
     bool rounds;
-    size_t *work; /* NULL, or the steps so far */
+    size_t *work;               /* NULL, or the steps so far */
+    NLLinearExamples *examples; /* NULL, or those of this inquiry */
 } NLLinearSearch;
 
 /* A yes is a proof from the facts, whatever way it was found. */

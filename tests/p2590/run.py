@@ -8,7 +8,7 @@ wrong.json changes one place of it, so that an input exists for which a step is
 out of range. The compiler refuses each of those.
 
 The programs in kept/ are safe too. What a check looks for first decided
-whether it accepted them.
+whether it accepted them. In long-steps.nl a limit on the work did.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json
