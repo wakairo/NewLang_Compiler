@@ -41,7 +41,9 @@ typedef struct {
     /* Called without the body, by function. Another entry has it. */
     bool told[NL_SEMANTIC_MAX_ENTRIES];
     bool recurses;
-    const char *library; /* the leaf name of the C library, or NULL */
+    NLPromises *promises;   /* borrowed: of the unit */
+    const NLSource *source; /* of the unit */
+    const char *library;    /* the leaf name of the C library, or NULL */
 } CopyCallPlan;
 
 typedef struct CopyCallLoan {
@@ -3637,9 +3639,35 @@ static bool copy_grant_witness(const CopyCallFrame *frame,
     return false;
 }
 
+/* What an entry vouches for, or relies on in the functions that it walks. */
+static void copy_call_relies(const CopyCallPlan *plan,
+                             const CopyCallFrame *frame,
+                             const NLCheckedNodeView *operation)
+{
+    if (!plan->promises)
+        return;
+    NLPromise noted = {
+        .function =
+            nl_checked_node_view(plan->entry, plan->entry->root)->function};
+    for (const NLCheckedNodeView *at = operation; at;) {
+        while (!frame->caller)
+            frame = frame->outer;
+        const size_t byte =
+            frame->fragment->body_owner->start + at->span.start_byte;
+        noted.called = at != operation;
+        *(noted.called ? &noted.call : &noted.promise) = byte;
+        nl_promises_note(plan->promises, noted);
+        const NLCheckedNodeId call = frame->call;
+        frame = frame->caller;
+        at = frame->fragment == plan->entry
+                 ? NULL
+                 : nl_checked_node_view(frame->fragment, call);
+    }
+}
+
 /* `unchecked ref_from_ptr`: the ref keeps the candidates of the pointer that
- * are roots of the Domain. That it leads to one of them is the condition that
- * the author has taken on. */
+ * are roots of the Domain, or a root that no name leads to if nothing is known
+ * of the pointer. That it leads there is what the author vouches for. */
 static bool copy_call_author_ref(const CopyCallPlan *plan,
                                  const CopyCallFrame *frame, NLCheckedNodeId id,
                                  const NLCheckedNodeView *pointer_node,
@@ -3648,12 +3676,8 @@ static bool copy_call_author_ref(const CopyCallPlan *plan,
     const NLCheckedFragment *f = frame->fragment;
     const NLSemanticContext *c = f->context;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    NLCheckedLocalAssumptionView premise;
     NLSemanticValueView pointer, witness, ref;
-    if (!plan->world_sealed ||
-        !nl_checked_local_assumption_view(f, id, &premise) ||
-        premise.assumed_conditions != NL_AUTHOR_PTR_TARGET_DOMAIN ||
-        node->argument_count != 2 || !witness_node ||
+    if (!plan->world_sealed || node->argument_count != 2 || !witness_node ||
         witness_node->next_argument ||
         node->first_argument >= pointer_node->next_argument ||
         pointer_node->next_argument >= id || !node->has_reference_result ||
@@ -3669,16 +3693,18 @@ static bool copy_call_author_ref(const CopyCallPlan *plan,
     if (!domain)
         domain = copy_grant_ref_domain(frame, node);
     if (!domain || node->lifetime_domain != domain ||
-        premise.domain != domain ||
         copy_call_domain_witness(frame, witness_node) != domain)
         return false;
     for (size_t i = 0; i < nl_sem_ref_count(ref); ++i) {
         const NLReferenceFacts kept = nl_sem_ref_fact(ref, i);
-        bool candidate = false;
+        NLSemanticPlaceView place;
+        bool candidate =
+            pointer.reference.provenance == NL_PROVENANCE_UNKNOWN &&
+            nl_semantic_place_view(c, kept.place, &place) && place.unreached;
         for (size_t j = 0; j < pointer.reference_count; ++j)
             candidate |= pointer.references[j].place == kept.place &&
                          pointer.references[j].incarnation == kept.incarnation;
-        if (!candidate || kept.writable ||
+        if (!candidate || !kept.assumed || kept.writable ||
             kept.scope != witness.reference.scope)
             return false;
     }
@@ -3718,8 +3744,12 @@ static bool copy_call_grant_operation(CopyCallPlan *plan, CopyCallFrame *frame,
     case NL_CHECKED_DESTROY:
     case NL_CHECKED_REF_FROM_PTR: {
         const bool ending = node->kind == NL_CHECKED_DESTROY;
+        if (node->vouched)
+            copy_call_relies(plan, frame, node);
         if (!ending && copy_call_author_ref(plan, frame, id, a, b))
             return true;
+        if (node->vouched)
+            return false;
         NLSemanticValueView joined;
         const NLDomainId joined_domain =
             !ending && plan->world_sealed
@@ -5257,9 +5287,7 @@ static bool copy_call_emit_grant_operation(FILE *stream,
         return true;
     case NL_CHECKED_REF_FROM_PTR: {
         const NLSemanticTypeView ref = f->context->types[node->type - 1].view;
-        NLCheckedLocalAssumptionView premise;
-        return (!nl_checked_local_assumption_view(f, id, &premise) ||
-                !premise.assumed_conditions ||
+        return (!node->vouched ||
                 (v0_indent(stream, depth) &&
                  fputs("/* unchecked: the author vouches for the target. */\n",
                        stream) >= 0)) &&
@@ -5659,14 +5687,53 @@ static bool copy_call_emit_stack(FILE *stream, bool recurses)
                   stream) >= 0);
 }
 
+static bool copy_call_emit_position(FILE *stream, const NLSource *source,
+                                    size_t byte)
+{
+    NLSourceView text;
+    if (!nl_source_view(source, (NLSourceSpan){0, byte}, &text))
+        return false;
+    size_t line = 1, column = 1;
+    for (size_t i = 0; i < byte; ++i) {
+        ++column;
+        if (text.bytes[i] == '\n') {
+            ++line;
+            column = 1;
+        }
+    }
+    return fprintf(stream, "%zu:%zu", line, column) >= 0;
+}
+
+/* What the compiler has not proved, for whoever reviews the program. */
+static bool copy_call_emit_promises(FILE *stream, const CopyCallPlan *plan)
+{
+    const NLPromises none = {0};
+    const NLPromises *const all = plan->promises ? plan->promises : &none;
+    for (size_t i = 0; i < all->count; ++i) {
+        const NLPromise *const p = &all->items[i];
+        if (fputs("/* unchecked ", stream) < 0 ||
+            !copy_call_emit_position(stream, plan->source, p->promise) ||
+            fputs(p->called ? ": the call at "
+                            : ": the author vouches for the "
+                              "target",
+                  stream) < 0 ||
+            (p->called &&
+             (!copy_call_emit_position(stream, plan->source, p->call) ||
+              fputs(" relies on it", stream) < 0)) ||
+            fputs(" */\n", stream) < 0)
+            return false;
+    }
+    return true;
+}
+
 static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
                            size_t entry_function)
 {
     const NLNominalUsizeTarget native = nl_native_usize_target();
     const bool runtime_assert = plan->uses_assertion && !plan->assume_contracts;
-    if (fputs(NL_C17_GCC_VERSION_GUARD
-              "#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD,
-              stream) < 0 ||
+    if (fputs(NL_C17_GCC_VERSION_GUARD, stream) < 0 ||
+        !copy_call_emit_promises(stream, plan) ||
+        fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
         ((runtime_assert || plan->calls_foreign || plan->recurses) &&
          fputs("#include <stdio.h>\n", stream) < 0) ||
         ((runtime_assert || plan->calls_foreign || plan->uses_division_trap ||
@@ -5880,6 +5947,7 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
         (nl_h_origin_has_sites(entry) && !nl_h_origin_copy_sites(entry)))
         return COPY_CALL_UNSUPPORTED;
     plan->entry = entry;
+    plan->promises = c->promises;
     plan->unit = nl_semantic_unit_type(c);
     plan->u8 = nl_semantic_core_type(c, NL_TYPE_U8);
     plan->u16 = nl_semantic_core_type(c, NL_TYPE_U16);
@@ -5924,10 +5992,133 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     return COPY_CALL_READY;
 }
 
+/* Marks each function that the bodies of a marked one name in a call. */
+static void export_mark_reached(const NLSemanticContext *c, bool *reached)
+{
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t i = 0; i < c->function_count; ++i) {
+            const NLFunctionBody *const body = c->functions[i].body;
+            if (!reached[i] || !body || body->foreign)
+                continue;
+            for (const NLSyntaxNode *n = body->syntax->nodes; n;
+                 n = n->owned_next)
+                for (size_t j = 0; j < c->function_count; ++j)
+                    if (n->view.kind == NL_SYNTAX_EXPR_CALL && !reached[j] &&
+                        nl_array4_word(body->source, n->view.data.call.callee,
+                                       c->functions[j].name))
+                        more = reached[j] = true;
+        }
+    }
+}
+
+/* A call in the text of a function that the C has. */
+typedef struct {
+    size_t caller, callee, byte;
+} CopyCallSite;
+
+static int copy_call_promise_order(const void *left, const void *right)
+{
+    const NLPromise *const a = left, *const b = right;
+    if (a->promise != b->promise)
+        return a->promise < b->promise ? -1 : 1;
+    if (a->called != b->called)
+        return a->called ? 1 : -1;
+    return (a->call > b->call) - (a->call < b->call);
+}
+
+/* Adds what relies on a promise only through a call that did not walk the body
+ * of its function: every call of that function, and so on. The text says which
+ * these are, so they do not depend on what a call went by, nor on the way that
+ * the entries are checked. Then the promises are put in the order of the text,
+ * each once, without those of functions that the C does not have. */
+static bool copy_call_complete_promises(const CopyCallPlan *plan,
+                                        const NLSemanticContext *c)
+{
+    NLPromises *const all = plan->promises;
+    if (!all || !all->count)
+        return !all || !all->failed;
+    const size_t functions = c->function_count, noted = all->count;
+    bool *const reached = calloc(functions, sizeof(*reached));
+    bool *const relies = calloc(functions, sizeof(*relies));
+    CopyCallSite *sites = NULL;
+    size_t count = 0;
+    bool ok = reached && relies;
+    for (size_t i = 0; ok && i < plan->count; ++i)
+        reached[plan->functions[i].id - 1] = true;
+    if (ok)
+        export_mark_reached(c, reached);
+    for (int counted = 0; ok && counted < 2; ++counted) {
+        if (counted && !(sites = calloc(count + 1, sizeof(*sites))))
+            ok = false;
+        count = 0;
+        for (size_t i = 0; ok && i < functions; ++i) {
+            const NLFunctionBody *const body = c->functions[i].body;
+            if (!reached[i] || !body || body->foreign)
+                continue;
+            for (const NLSyntaxNode *n = body->syntax->nodes; n;
+                 n = n->owned_next)
+                for (size_t j = 0;
+                     n->view.kind == NL_SYNTAX_EXPR_CALL && j < functions; ++j)
+                    if (nl_array4_word(body->source, n->view.data.call.callee,
+                                       c->functions[j].name)) {
+                        if (counted)
+                            sites[count] = (CopyCallSite){
+                                i, j, body->start + n->view.span.start_byte};
+                        ++count;
+                    }
+        }
+    }
+    for (size_t i = 0; ok && i < noted; ++i) {
+        const size_t promise = all->items[i].promise;
+        size_t first = 0;
+        while (all->items[first].promise != promise)
+            ++first;
+        if (first != i)
+            continue;
+        memset(relies, 0, functions * sizeof(*relies));
+        for (size_t j = i; j < noted; ++j)
+            if (all->items[j].promise == promise)
+                relies[all->items[j].function - 1] = true;
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t j = 0; j < count; ++j)
+                if (relies[sites[j].callee] && !relies[sites[j].caller])
+                    more = relies[sites[j].caller] = true;
+        }
+        for (size_t j = 0; j < count; ++j)
+            if (relies[sites[j].callee])
+                nl_promises_note(all,
+                                 (NLPromise){.promise = promise,
+                                             .called = true,
+                                             .call = sites[j].byte,
+                                             .function = sites[j].caller + 1});
+    }
+    ok = ok && !all->failed;
+    if (ok) {
+        size_t kept = 0;
+        for (size_t i = 0; i < all->count; ++i)
+            if (reached[all->items[i].function - 1])
+                all->items[kept++] = all->items[i];
+        qsort(all->items, kept, sizeof(*all->items), copy_call_promise_order);
+        all->count = 0;
+        for (size_t i = 0; i < kept; ++i)
+            if (!i || copy_call_promise_order(&all->items[i],
+                                              &all->items[all->count - 1]))
+                all->items[all->count++] = all->items[i];
+    }
+    free(reached);
+    free(relies);
+    free(sites);
+    return ok;
+}
+
 /* Collects the carriers of the functions that the plan holds. */
 static CopyCallAdmission copy_call_complete(CopyCallPlan *plan,
                                             const NLSemanticContext *c)
 {
+    if (!copy_call_complete_promises(plan, c))
+        return COPY_CALL_RESOURCE;
     for (size_t i = 0; i < plan->count; ++i) {
         const NLFunctionEntry *const declaration =
             copy_call_declaration(&plan->functions[i]);

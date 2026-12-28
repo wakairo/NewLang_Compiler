@@ -104,9 +104,11 @@ STOPS = {
         PICK + "let x = " + lend("a", "let gone = loan_exclusive_read(a_life) { |e| destroy(a, e) }; read(r@payload)")
         + "; ")),
     "the owner is not released": ("P6-AVAILABILITY-JOIN", two(PICK + READ, end("b"))),
-    "a pointer of unknown origin": ("UNCHECKED-PTR-LINEAGE", two(
+    # The function may promise it for its parameter. This call breaks the promise.
+    "a pointer that the domain does not hold": ("ALLOCATED-DOMAIN-MISMATCH", two(
         "let x = " + lend("a", "read(r@payload)", "q") + "; ").replace("n: usize", "n: usize, q: ptr<Node>")
-        .replace("fn main() -> unit { work(usize(1)); unit }", "fn main() -> unit { unit }")),
+        .replace("work(usize(1));", "let own = Node { payload: u8(1), next: Option<ptr<Node>>::None }; "
+                 "let q = loan_read(own) { |r| ptr_from_ref(r) }; work(usize(1), q);")),
 }
 # The promise permits the operation. What the ref reads stays unknown to every
 # proof outside `unchecked` (spec 8.2), so the program checks it by itself.

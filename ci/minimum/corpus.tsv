@@ -387,7 +387,7 @@ tests/generated/p2429/60baf40c8380.nl	3	P14-CONTINUE-AVAILABILITY
 tests/generated/p2429/67105d87d0bf.nl	3	P6-AVAILABILITY-JOIN
 tests/generated/p2429/805e62e7a150.nl	3	ALLOCATED-DOMAIN-MISMATCH
 tests/generated/p2429/868fb88d93ae.nl	3	P3-GOVERNED-ROOTS-LIVE
-tests/generated/p2429/ac12217881ca.nl	3	P14-LOOP-CARRY
+tests/generated/p2429/ac12217881ca.nl	0	-
 tests/generated/p2429/b5b978734eb1.nl	3	INTEGER-OPERAND-TYPE
 tests/generated/p2429/ec7def9021d5.nl	3	P3-USE-AFTER-CONSUME
 tests/generated/p2429/f50f4526b47c.nl	3	P5-SCOPE-OBLIGATION

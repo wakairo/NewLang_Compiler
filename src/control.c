@@ -1060,12 +1060,15 @@ static bool same_refs(NLSemanticValueView a, NLSemanticValueView b)
             return false;
     return true;
 }
-/* A struct or a sum is carried as one loose Copy package. */
+/* A struct, a sum or a link is carried as one loose Copy package. */
 bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
                                 NLValueId value)
 {
     return nl_ordinary_copy_loose_product(c, type, value) ||
-           nl_ordinary_sum_package(c, type, value);
+           nl_ordinary_sum_package(c, type, value) ||
+           (value && value <= c->value_count &&
+            c->values[value - 1].type == type &&
+            nl_link_pointer_package(c, type, c->values[value - 1]));
 }
 /* An owner is carried when every Continue hands on the value that its
  * iteration received (section 27.5). Its responsibility then stays one, and
