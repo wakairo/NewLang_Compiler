@@ -41,10 +41,10 @@ WRONG = {
     "the facts under the values of a decision": ("(i < t->fact_count ? sum <= 0 : sum > 0)", "(i < t->fact_count || sum > 0)"),
     "what is not a whole number": ("            sign * form->terms[i].factor;\n", "            sign * (form->terms[i].factor > 0 ? 1 : -1);\n"),
     "the goal under earlier values": ("(!kept_sum(values, count, goal, &sum) || sum <= 0)", "false"),
-    "the facts under earlier values": ("(kept_sum(values, count, &f->form, &sum) && sum <= 0)", "true"),
+    "the facts under earlier values": ("(kept_sum(values, count, f->form, &sum) && sum <= 0)", "true"),
     "which atom an earlier value is of": ("            values[t->atoms[t->row_names[r]]] =\n", "            values[t->row_names[r]] =\n"),
-    "the stronger one of two facts": ("else if (all[i].form.constant < f->form.constant)", "else if (false)"),
-    "that two facts have other terms": ("!same_terms(&all[i].form, &f->form)", "false"),
+    "the stronger one of two facts": ("else if (all[i].form->constant < f->form->constant)", "else if (false)"),
+    "that two facts have other terms": ("!same_terms(all[i].form, f->form)", "false"),
 }
 SAME = {"nothing": ("", "")}
 
