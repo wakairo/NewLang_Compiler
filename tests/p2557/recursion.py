@@ -125,6 +125,33 @@ fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, So
 fn f(t: ref<read,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { usize(0) }, Some(h) => { let b = Bag { items: h, count: n }; let r = loan_read(b) { |w| f(w, n - usize(1)) }; let c = read(t@count); let Bag { items, count } = b; release_heap(items); if (r < usize(100)) { if (c < usize(100)) { r + c } else { r } } else { r } }, } }
 fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| let r = f(w, usize(3)); assert(r == usize(6)) } }; let Bag { items, count } = b; release_heap(items); }, } }
 """,
+    # A ref to write lends one that the function can change and exchange.
+    "write_exchange": """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let r = loan_write(b) { |w| grow(w, usize(3)) }; assert(r == usize(1)); assert(b@count == usize(1)); let k = loan_read(b) { |w| len(array_span(w@items)) }; assert(k == usize(1)); let Bag { items, count } = b; release_heap(items); }, } }
+""",
+    "write_span_ended": """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| { let s = array_span(w@items); at(s, usize(3)); unit }; grow(w, usize(3)); let r = at(array_span(w@items), usize(3)); assert(r == usize(7)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+""",
+    "write_nested": """struct Bag { items: HeapArray<usize>, count: usize }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+struct Outer { bag: Bag, tag: usize }
+fn inner(t: ref<read,Outer>) -> usize { let q = t@bag; at(array_span(q@items), usize(0)) }
+fn f(t: ref<write,Outer>, n: usize) -> usize { if (n == usize(0)) { return inner(t); } else { unit }; store(t@tag, n); g(t@bag, n); f(t, n - usize(1)); inner(t) }
+fn g(b: ref<write,Bag>, n: usize) -> unit { store(b@count, n); if (usize(0) < len(array_span(b@items))) { store(element(array_span(b@items), usize(0)), n); } else { unit }; }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let o = Outer { bag: b, tag: usize(0) }; let r = loan_write(o) { |w| f(w, usize(3)) }; assert(r == usize(1)); let Outer { bag, tag } = o; assert(tag == usize(1)); let Bag { items, count } = bag; assert(count == usize(1)); release_heap(items); }, } }
+""",
+    "write_held_apart": """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn mid(t: ref<write,Bag>) -> usize { grow(t, usize(3)) }
+fn outer(t: ref<write,Bag>) -> usize { mid(t) }
+fn hold(t: ref<write,Bag>, o: ref<read,Bag>) -> usize { let s = array_span(o@items); outer(t); at(s, usize(3)) }
+fn two(b: HeapArray<usize>, c: HeapArray<usize>) -> unit { let x = Bag { items: b, count: usize(0) }; let y = Bag { items: c, count: usize(0) }; let r = loan_write(x) { |w| loan_read(y) { |o| hold(w, o) } }; assert(r == usize(0)); let Bag { items: i, count: j } = x; let Bag { items: k, count: l } = y; release_heap(i); release_heap(k); }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(b) => { match try_heap_array<usize>(usize(4)) { None => { release_heap(b); }, Some(c) => { two(b, c) }, } }, } }
+""",
 }
 # name: (code, program). With 0 in place of 99 the programs in SAFE are right.
 WRONG = {
@@ -263,6 +290,95 @@ fn g(b: ref<write,Box>) -> unit { if (usize(0) < len(array_span(b@items))) { cel
 """),
     "owner_ptr_inside": ("P8-SIGNATURE-PRECISION", """struct P { at: ptr<usize>, memory: Allocation }
 fn f(t: ref<read,P>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; f(t, n - usize(1)) }
+fn main() -> unit { unit }
+"""),
+    "write_held_span": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| let s = array_span(w@items); grow(w, usize(3)); at(s, usize(3)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_element": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| if (usize(2) < len(array_span(w@items))) { let e = element(array_span(w@items), usize(2)); grow(w, usize(3)); read(e); unit } else { unit } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_by_caller": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn twice(t: ref<write,Bag>) -> usize { grow(t, usize(2)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| twice(w); let s = array_span(w@items); twice(w); at(s, usize(3)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_in_cycle": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn f(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return usize(0); } else { unit }; let s = array_span(t@items); g(t, n - usize(1)); at(s, usize(0)) }
+fn g(t: ref<write,Bag>, n: usize) -> usize { match try_heap_array<usize>(usize(1)) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; if (n == usize(0)) { return usize(0); } else { unit }; f(t, n - usize(1)) }
+fn main() -> unit { unit }
+"""),
+    "write_span_formal": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn f(t: ref<write,Bag>, s: span<read,usize>, n: usize) -> usize { match try_heap_array<usize>(usize(1)) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; if (n == usize(0)) { return at(s, usize(0)); } else { unit }; f(t, s, n - usize(1)) }
+fn main() -> unit { unit }
+"""),
+    "write_stale_length": ("SPAN-ELEMENT-BOUNDS", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| if (usize(2) < len(array_span(w@items))) { grow(w, usize(3)); read(element(array_span(w@items), usize(2))); unit } else { unit } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_stale_field": ("SPAN-ELEMENT-BOUNDS", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| let z = read(w@count); if (z < len(array_span(w@items))) { grow(w, usize(3)); read(element(array_span(w@items), z)); unit } else { unit } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_stale_divisor": ("USIZE-DIVISION-NONZERO", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| store(w@count, usize(3)); grow(w, usize(3)); let q = usize(9) / read(w@count); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_read_beside": ("USIZE-DIVISION-ZERO", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<write,Bag>, o: ref<read,Bag>, n: usize) -> usize { if (read(o@count) == usize(0)) { return usize(0); } else { unit }; store(t@count, usize(0)); let q = usize(9) / read(o@count); if (n == usize(0)) { q } else { f(t, o, n - usize(1)) } }
+fn main() -> unit { unit }
+"""),
+    "write_two_owners_cycle": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn f(t: ref<write,Bag>, o: ref<write,Bag>, n: usize) -> usize { let s = array_span(o@items); match try_heap_array<usize>(usize(1)) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; if (n == usize(0)) { return at(s, usize(0)); } else { unit }; f(t, o, n - usize(1)) }
+fn g(t: ref<write,Bag>, o: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { f(t, o, n) } else { g(o, t, n - usize(1)) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| g(w, w, usize(2)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_far_out": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn mid(t: ref<write,Bag>) -> usize { grow(t, usize(3)) }
+fn outer(t: ref<write,Bag>) -> usize { mid(t) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| let s = array_span(w@items); outer(w); at(s, usize(3)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_by_formal": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn mid(t: ref<write,Bag>) -> usize { grow(t, usize(3)) }
+fn outer(t: ref<write,Bag>) -> usize { mid(t) }
+fn hold(t: ref<write,Bag>) -> usize { let s = array_span(t@items); outer(t); at(s, usize(3)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| hold(w); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_as_argument": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn mid(t: ref<write,Bag>) -> usize { grow(t, usize(3)) }
+fn outer(t: ref<write,Bag>) -> usize { mid(t) }
+fn hold(t: ref<write,Bag>, s: span<read,usize>) -> usize { outer(t); at(s, usize(3)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| hold(w, array_span(w@items)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_out_of_block": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| let s = array_span(w@items); let z = usize(1); loan_read(z) { |y| grow(w, usize(3)); unit }; at(s, usize(3)); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_by_read_ref": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn grow(t: ref<write,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)); }, }; store(t@count, n); grow(t, n - usize(1)) }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn mid(t: ref<write,Bag>) -> usize { grow(t, usize(3)) }
+fn outer(t: ref<write,Bag>) -> usize { mid(t) }
+fn hold(t: ref<write,Bag>, o: ref<read,Bag>) -> usize { let s = array_span(o@items); outer(t); at(s, usize(3)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_write(b) { |w| hold(w, w); unit }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "write_held_by_read_ref_in_cycle": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn at(s: span<read,usize>, i: usize) -> usize { if (i < len(s)) { read(element(s, i)) } else { usize(7) } }
+fn f(t: ref<write,Bag>, o: ref<read,Bag>, n: usize) -> usize { if (n == usize(0)) { return usize(0); } else { unit }; let s = array_span(o@items); f(t, o, n - usize(1)); at(s, usize(3)) }
 fn main() -> unit { unit }
 """),
 }

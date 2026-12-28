@@ -447,6 +447,13 @@ static NLCheckedNodeView *view(Check *check, NLCheckedNodeId id)
     return &check->artifact->nodes[id - 1];
 }
 
+/* The results of an added node change only through this. */
+static NLCheckedNodeView *reissue(Check *check, NLCheckedNodeId id)
+{
+    nl_checked_reissue(check->artifact);
+    return view(check, id);
+}
+
 static NLCheckedNodeId add(Check *check, NLCheckedNodeView node)
 {
     NLCheckedNodeId id = 0;
@@ -2345,7 +2352,7 @@ static bool retained_array_change(Check *check, NLCheckedNodeId call,
         operation.result_count = 1;
         operation.results[0] = (NLCheckedResult){type.target, old};
     }
-    *view(check, call) = operation;
+    *reissue(check, call) = operation;
     check->retained_array_skip |= point.skipped;
     return true;
 }
@@ -2975,7 +2982,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                     operation.results[0] =
                         (NLCheckedResult){old.type, old.current_value};
                 }
-                *view(check, call) = operation;
+                *reissue(check, call) = operation;
                 if (!host(check, nl_if_field_event(check->artifact, call, c),
                           span))
                     return false;
@@ -3026,7 +3033,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             }
         }
     }
-    *view(check, call) = operation;
+    *reissue(check, call) = operation;
     return true;
 }
 
@@ -3816,8 +3823,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                 fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
                      "P11-RECURSIVE-ANALYSIS-PRECISION",
                      "only Copy values, a ref or a span of them, and a ref to "
-                     "read a struct or an array that owns them, can go in and "
-                     "out of functions that call each other again");
+                     "a struct that owns arrays of them, can go in and out of "
+                     "functions that call each other again");
                 return 0;
             }
         }
@@ -6677,6 +6684,35 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
            host(check, nl_sum_payload_changed(c, place), span);
 }
 
+/* A function that calls itself again can exchange every heap array that it
+ * can write. */
+static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    const NLSemanticPlaceView root = c->places[place - 1];
+    if (!c->types[root.type - 1].view.owns_heap)
+        return true;
+    if (nl_heap_array_type(c, root.type)) {
+        if (heap_array_idle(check, place, span))
+            return true;
+        check->diagnostic.diagnostic.message =
+            "this recursive call can replace a heap array that a span or an "
+            "element ref in scope names; end its scope before the call, and "
+            "take it again after";
+        return false;
+    }
+    for (size_t i = 0; i < root.fixed_field_count; ++i)
+        if (!heap_arrays_idle(check, c->places[place - 1].fixed_fields[i],
+                              span))
+            return false;
+    if (root.fixed_field_count)
+        return true;
+    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+         "P11-RECURSIVE-ANALYSIS-PRECISION",
+         "the heap arrays that this recursive call can replace are not known");
+    return false;
+}
+
 /* The effect of C on one argument. What C receives to read keeps its facts: the
  * author of the declaration promises that C does not write it. */
 static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
@@ -6705,10 +6741,14 @@ static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
         for (size_t k = 0; k < nl_sem_ref_count(v); ++k) {
             const NLPlaceId root = nl_sem_ref_fact(v, k).place;
             const NLSemanticPlaceView place = c->places[root - 1];
-            const bool array = nl_fixed_array_type(c, place.type) ||
-                               nl_ordinary_copy_product_type(c, place.type);
+            const bool array = !nl_heap_array_type(c, t.target) &&
+                               (nl_fixed_array_type(c, place.type) ||
+                                nl_ordinary_copy_product_type(c, place.type));
             const bool part = t.kind == NL_TYPE_SPAN &&
                               !c->types[place.type - 1].view.unknown_extent;
+            if (!pass && t.kind == NL_TYPE_REF &&
+                !heap_arrays_idle(check, root, span))
+                return false;
             const size_t count = part    ? v.span_length
                                  : array ? place.fixed_field_count
                                          : 1;
@@ -8060,7 +8100,7 @@ static NLCheckedNodeId aggregate(Check *check, const NLSyntaxView *syntax)
     if (value == 0)
         return 0;
     view(check, id)->result_count = 1;
-    view(check, id)->results[0] = (NLCheckedResult){type, value};
+    reissue(check, id)->results[0] = (NLCheckedResult){type, value};
     return id;
 }
 
@@ -8885,7 +8925,7 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
         view(check, id)->tail = tail;
         view(check, id)->type = result.type;
         view(check, id)->result_count = result.result_count;
-        memcpy(view(check, id)->results, result.results,
+        memcpy(reissue(check, id)->results, result.results,
                sizeof(result.results));
     }
     if (!check->terminated && syntax == check->function_block)
@@ -10148,7 +10188,7 @@ static bool answer_apply(Check *caller, const CallAnswer *a,
         const NLValueId result = answer_value(caller, a, a->result, n->span);
         if (!result)
             return false;
-        n = view(caller, call);
+        n = reissue(caller, call);
         n->result_count = 1;
         n->results[0] = (NLCheckedResult){f->result, result};
     }
@@ -10737,9 +10777,9 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         body.terminated ? (body.returned.value != 0 ? 1 : 0)
                         : result.result_count;
     if (body.terminated)
-        view(caller, call_id)->results[0] = body.returned;
+        reissue(caller, call_id)->results[0] = body.returned;
     else
-        memcpy(view(caller, call_id)->results, result.results,
+        memcpy(reissue(caller, call_id)->results, result.results,
                sizeof(result.results));
     if (!host(&body, nl_if_field_seal(body.artifact), call_span))
         goto failure;
@@ -11129,7 +11169,7 @@ static NLCheckedNodeId array4_constructor(Check *check, const NLSyntaxView *s)
     if (!value)
         return 0;
     view(check, id)->result_count = 1;
-    view(check, id)->results[0] = (NLCheckedResult){type, value};
+    reissue(check, id)->results[0] = (NLCheckedResult){type, value};
     if (!legacy && check->result_world)
         retain_entry_world(check, check->result_world);
     return id;
@@ -12956,6 +12996,7 @@ static bool owner_choice_frame(Check *check, const NLSemanticContext *before,
                        post->domain_count == expected->domain_count &&
                        nl_allocated_post_matches(expected, post, &unit);
     free(scratch.nodes);
+    free(scratch.issued);
     nl_semantic_destroy(expected);
     if (!valid) {
         if (status == NL_CHECK_OUT_OF_MEMORY ||
@@ -13042,7 +13083,7 @@ static NLCheckedNodeId source_owner_choice(Check *check, NLCheckedNodeId id,
             if_precision(check, span);
         return 0;
     }
-    NLCheckedNodeView *conditional = view(check, id);
+    NLCheckedNodeView *conditional = reissue(check, id);
     conditional->normal_arms = normal;
     conditional->terminates = normal == 0;
     if (normal) {
@@ -13353,7 +13394,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         view(check, id)->tail = body;
         view(check, id)->type = result.type;
         view(check, id)->result_count = result.result_count;
-        memcpy(view(check, id)->results, result.results,
+        memcpy(reissue(check, id)->results, result.results,
                sizeof(result.results));
         if (!host(check, nl_if_return_finish(check->artifact, id, c),
                   syntax->span))
@@ -13630,7 +13671,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         view(check, id)->type = types[0];
         view(check, id)->result_count = counts[0];
         if (counts[0] != 0)
-            view(check, id)->results[0] = (NLCheckedResult){types[0], output};
+            reissue(check, id)->results[0] =
+                (NLCheckedResult){types[0], output};
     }
     if (!host(check, nl_if_field_finish(check->artifact, id, c), syntax->span))
         return 0;
@@ -13935,7 +13977,7 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
         if (check->terminated)
             check->returned = root->returned = final;
         else
-            root->results[0] = final;
+            reissue(check, check->artifact->root)->results[0] = final;
         return true;
     }
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
@@ -13961,7 +14003,7 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
     if (check->terminated)
         check->returned = root->returned = final;
     else if (root->result_count)
-        root->results[0] = final;
+        reissue(check, check->artifact->root)->results[0] = final;
     return true;
 }
 
@@ -14122,7 +14164,7 @@ static bool join_if_function_exits(Check *check)
         check->returned = final;
         view(check, check->artifact->root)->returned = final;
     } else if (root.result_count != 0)
-        view(check, check->artifact->root)->results[0] = final;
+        reissue(check, check->artifact->root)->results[0] = final;
     return true;
 }
 
@@ -16524,7 +16566,7 @@ check_body:
             goto cleanup;
         view(check, id)->type = type;
         view(check, id)->result_count = value == 0 ? 0 : 1;
-        view(check, id)->results[0] = (NLCheckedResult){type, value};
+        reissue(check, id)->results[0] = (NLCheckedResult){type, value};
     }
     /* The source-specific append already authenticated each Break producer.
      * The public provenance observer selects a narrower graph cohort; its
@@ -17499,6 +17541,7 @@ static NLCheckStatus allocated_raw_prefix(Check *check, NLTypeId h,
     status = whole ? release_whole_raw(&goal, original.value, span)
                    : close_split_raw_prefix(&goal, span);
     free(scratch.nodes);
+    free(scratch.issued);
     if (status != NL_CHECK_OK) {
         nl_semantic_destroy(closed);
         return status;
@@ -17725,7 +17768,7 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
     }
     if (match->input)
         end_temporary(check, match->input);
-    NLCheckedNodeView *node = view(check, id);
+    NLCheckedNodeView *node = reissue(check, id);
     node->normal_arms = normal;
     node->normal_frame_unchanged = !changed;
     node->type = match->type;
@@ -17798,7 +17841,7 @@ static bool replay_grant_arm(Check *check, NLCheckedNodeId id,
     check->allocated_slice = chosen.allocated_slice;
     check->copy_grant = true;
     const NLCheckedNodeView result = *view(check, body);
-    NLCheckedNodeView *match = view(check, id);
+    NLCheckedNodeView *match = reissue(check, id);
     match->normal_arms = 1;
     match->type = result.type;
     match->result_count =
@@ -18109,7 +18152,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
                                                  !terminal && !closed_prefix});
         if ((value_arm || (carried && result.type != 1)) &&
             branch.artifact->root) {
-            NLCheckedNodeView *arm = view(&branch, branch.artifact->root);
+            NLCheckedNodeView *arm = reissue(&branch, branch.artifact->root);
             arm->type = result.type;
             arm->result_count = 1;
             arm->results[0] = result.results[0];
@@ -18262,7 +18305,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
             return 0;
         view(check, id)->type = normal_type;
         view(check, id)->result_count = 1;
-        view(check, id)->results[0] =
+        reissue(check, id)->results[0] =
             (NLCheckedResult){.type = normal_type, .value = value};
     }
     /* The invocation shares its caller's world. Seal the final world at
@@ -19048,7 +19091,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         view(check, id)->type = normal_type;
         view(check, id)->result_count = result != 0;
         if (result)
-            view(check, id)->results[0] =
+            reissue(check, id)->results[0] =
                 (NLCheckedResult){normal_type, result};
         view(check, id)->normal_frame_unchanged = false;
         if (check->result_world)
@@ -19102,7 +19145,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             view(check, id)->normal_frame_unchanged = true;
             view(check, id)->type = normal_type;
             view(check, id)->result_count = 1;
-            view(check, id)->results[0] =
+            reissue(check, id)->results[0] =
                 (NLCheckedResult){.type = normal_type, .value = value};
             if (normal_type == nl_semantic_core_type(c, NL_TYPE_BOOL) &&
                 check->result_world)
@@ -19199,7 +19242,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         }
         view(check, id)->type = result.type;
         view(check, id)->result_count = result.result_count;
-        memcpy(view(check, id)->results, result.results,
+        memcpy(reissue(check, id)->results, result.results,
                sizeof(result.results));
     }
     if (owned_match && value.variant == variants[chosen_index]) {
@@ -19771,7 +19814,7 @@ static NLCheckedNodeId sum_match(Check *check, const NLSyntaxView *s)
     view(check, id)->type = result_type;
     view(check, id)->result_count = result_count;
     if (result_count != 0)
-        view(check, id)->results[0] = (NLCheckedResult){result_type, output};
+        reissue(check, id)->results[0] = (NLCheckedResult){result_type, output};
     return id;
 }
 
@@ -20071,7 +20114,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     view(check, id)->initializer = body;
     view(check, id)->type = result.type;
     view(check, id)->result_count = result.result_count;
-    memcpy(view(check, id)->results, result.results, sizeof(result.results));
+    memcpy(reissue(check, id)->results, result.results, sizeof(result.results));
     view(check, id)->loan.body_nonescape_proved = true;
     view(check, id)->loan.normal_result_forwarded = true;
 cleanup:
@@ -20174,7 +20217,7 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
             end_temporary(check, model);
         }
     }
-    check->status = nl_raw_apply(c, &operation, inputs, view(check, id),
+    check->status = nl_raw_apply(c, &operation, inputs, reissue(check, id),
                                  &check->diagnostic);
     if (check->status != NL_CHECK_OK)
         return 0;
@@ -20677,7 +20720,7 @@ static NLCheckedNodeId allocated_domain_loan(Check *check,
     view(check, id)->initializer = body;
     view(check, id)->type = result.type;
     view(check, id)->result_count = result.result_count;
-    memcpy(view(check, id)->results, result.results, sizeof(result.results));
+    memcpy(reissue(check, id)->results, result.results, sizeof(result.results));
     view(check, id)->loan.body_nonescape_proved = true;
     view(check, id)->loan.normal_result_forwarded = true;
     NLUncheckedProof *p = nl_h_unchecked_build(check->artifact);
@@ -21442,8 +21485,8 @@ NLCheckStatus nl_semantic_check_raw_operation(NLSemanticContext *context,
         ++view(&check, check.artifact->root)->argument_count;
     }
     check.status =
-        nl_raw_apply(c, operation, values, view(&check, check.artifact->root),
-                     &check.diagnostic);
+        nl_raw_apply(c, operation, values,
+                     reissue(&check, check.artifact->root), &check.diagnostic);
     if (check.status != NL_CHECK_OK) {
         goto failure;
     }

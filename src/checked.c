@@ -1,7 +1,21 @@
 #include "h_origin_internal.h"
 #include "semantic_internal.h"
 
+#include <assert.h>
 #include <stdlib.h>
+
+/* The nodes with one first result, in their order. The nodes after `count`
+ * are not in it yet. It has one slot of each kind for every node. */
+struct NLIssuedIndex {
+    size_t count, capacity;
+    NLCheckedNodeId package; /* the last one */
+    struct {
+        NLCheckedNodeId first, last; /* of the values that share this slot */
+        NLCheckedNodeId next;        /* after the node with this index */
+        NLCheckedNodeId package;     /* before it */
+        NLValueId value;             /* that the node was entered with */
+    } slots[];
+};
 
 NLCheckStatus nl_checked_add(NLCheckedFragment *fragment,
                              NLCheckedNodeView view, NLCheckedNodeId *out)
@@ -12,17 +26,96 @@ NLCheckStatus nl_checked_add(NLCheckedFragment *fragment,
     if (fragment->count == fragment->capacity) {
         const size_t capacity =
             fragment->capacity == 0 ? 16 : fragment->capacity * 2;
+        struct NLIssuedIndex *const issued =
+            realloc(fragment->issued,
+                    sizeof(*issued) + capacity * sizeof(issued->slots[0]));
+        if (issued == NULL)
+            return NL_CHECK_OUT_OF_MEMORY;
+        issued->count = 0;
+        fragment->issued = issued;
         NLCheckedNodeView *const nodes =
             realloc(fragment->nodes, capacity * sizeof(*nodes));
         if (nodes == NULL) {
             return NL_CHECK_OUT_OF_MEMORY;
         }
         fragment->nodes = nodes;
-        fragment->capacity = capacity;
+        fragment->capacity = issued->capacity = capacity;
     }
     fragment->nodes[fragment->count++] = view;
     *out = fragment->count;
     return NL_CHECK_OK;
+}
+
+void nl_checked_reissue(NLCheckedFragment *fragment)
+{
+    fragment->issued->count = 0;
+}
+
+/* It copies something that can have parts, or something whose type this world
+ * does not know yet. */
+static bool package_copy(const NLCheckedFragment *f, const NLCheckedNodeView *n)
+{
+    NLSemanticTypeView type;
+    return n->value_use == NL_VALUE_COPIED &&
+           (!nl_semantic_type_view(f->context, n->type, &type) ||
+            type.kind == NL_TYPE_NOMINAL || type.kind == NL_TYPE_SUM);
+}
+
+static void enter_issued(struct NLIssuedIndex *index,
+                         const NLCheckedFragment *f)
+{
+    if (!index->count) {
+        index->package = 0;
+        for (size_t i = 0; i < index->capacity; ++i)
+            index->slots[i].first = 0;
+    }
+    for (size_t i = 0; i < index->count; ++i)
+        assert(index->slots[i].value == f->nodes[i].results[0].value);
+    while (index->count < f->count) {
+        const size_t i = index->count++;
+        const NLValueId value = f->nodes[i].results[0].value;
+        const size_t slot = value & (index->capacity - 1);
+        if (index->slots[slot].first)
+            index->slots[index->slots[slot].last - 1].next = i + 1;
+        else
+            index->slots[slot].first = i + 1;
+        index->slots[slot].last = i + 1;
+        index->slots[i].next = 0;
+        index->slots[i].value = value;
+        index->slots[i].package = index->package;
+        if (package_copy(f, &f->nodes[i]))
+            index->package = i + 1;
+    }
+}
+
+static struct NLIssuedIndex *issued_index(const NLCheckedFragment *f)
+{
+    if (f->count && f->issued->count < f->count)
+        enter_issued(f->issued, f);
+    return f->issued;
+}
+
+NLCheckedNodeId nl_checked_package_copy(const NLCheckedFragment *f,
+                                        NLCheckedNodeId before)
+{
+    const struct NLIssuedIndex *const index = issued_index(f);
+    return !index   ? 0
+           : before ? index->slots[before - 1].package
+                    : index->package;
+}
+
+NLCheckedNodeId nl_checked_issued(const NLCheckedFragment *f, NLValueId value,
+                                  NLCheckedNodeId after)
+{
+    const struct NLIssuedIndex *const index = issued_index(f);
+    if (!index)
+        return 0;
+    NLCheckedNodeId id =
+        after ? index->slots[after - 1].next
+              : index->slots[value & (index->capacity - 1)].first;
+    while (id && index->slots[id - 1].value != value)
+        id = index->slots[id - 1].next;
+    return id;
 }
 
 void nl_checked_destroy(NLCheckedFragment *fragment)
@@ -79,6 +172,7 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
             fragment->destroy_context((NLSemanticContext *)fragment->context);
         nl_h_origin_release_fragment(fragment);
         free(fragment->nodes);
+        free(fragment->issued);
         free(fragment);
     }
 }
