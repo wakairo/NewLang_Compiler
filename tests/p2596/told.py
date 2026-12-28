@@ -156,8 +156,32 @@ def check(case):
     return [f"{name}: exit {ran.returncode}, not {wanted}\n{tried}\n{ran.stderr}"]
 
 
+# What is accepted only because its condition is never true comes with a note, as where the body is walked.
+NEVER = {
+    f"{name} below {condition}": (
+        "fn below(n: usize, m: usize) -> usize { if (n < m) { n } else { m } }\n"
+        f"fn tried(n: usize) -> usize {{ if ({condition}) {{ {arm} unit }} else {{ unit }}; usize(0) }}", noted)
+    for condition, noted in (("n < n", 1), ("usize(9) <= usize(1)", 1), ("n < usize(9)", 0))
+    for name, arm in (
+        ("a call", f"let x = below(usize(0), usize({1 - noted})); let y = usize({9 * noted}) - x; let z = usize(9) / {{ x + usize({1 - noted}) }};"),
+        ("a choice", f"let r = usize(0); let x = if (r <= n) {{ r }} else {{ n }}; let z = usize(9) / {{ x + usize({1 - noted}) }};"))
+}
+
+
+def note(case):
+    name, (tried, wanted) = case
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder, "never.nl")
+        path.write_text(tried + "\nfn main() -> unit { unit }\n")
+        ran = subprocess.run([newlangc, "--check", path], capture_output=True, text=True, timeout=60)
+    if not ran.returncode and ran.stderr.count("note[UNENTERED-ARM]") == wanted:
+        return []
+    return [f"{name}: exit {ran.returncode}, not 0 and {wanted} notes\n{tried}\n{ran.stderr}"]
+
+
 cases = [(name, wanted, tried) for name, pair in PAIRS.items() for wanted, tried in zip((3, 0), pair)]
 with ThreadPoolExecutor(4) as pool:
     faults = [fault for found in pool.map(check, cases) for fault in found]
-print("\n".join(faults) or f"{len(cases)} functions as expected")
+    faults += [fault for found in pool.map(note, NEVER.items()) for fault in found]
+print("\n".join(faults) or f"{len(cases) + len(NEVER)} functions as expected")
 sys.exit(bool(faults))
