@@ -118,6 +118,13 @@ operating system, so these points are yours to check:
 - The C stops with an error, instead of running unchecked, where GCC or Clang is
   missing or the processor is not one whose stack is known to grow down.
 
+**Pass `-fstack-clash-protection` when you compile the generated C.** The limit
+above does not cover every way to run out of stack. Without this option, a
+function with a large array can step over the guard page and change other memory
+before the program stops. Some distributions turn it on by default and others do
+not. [Stack safety](docs/NewLang_Stack_Safety.md) (in Japanese) lists the other
+conditions, such as threads with a stack of their own, and what is not verified.
+
 | Role / environment | Verified or reported scope | Evidence and limits |
 | --- | --- | --- |
 | **Compiler development: Debian GNU/Linux 13 x86_64**, existing Codex P environment | P reports GCC **13.3.0 (Ubuntu package)**, SDK Clang **23.1.3**, CMake/CTest **3.31.10**, Python **3.12.14**; frontend-only Debug/strict C17, O0/O2 native and targeted sanitizers. | [P1158 environment card](https://github.com/wakairo/NewLang_Compiler/issues/1158#issuecomment-6632171039), [local result](https://github.com/wakairo/NewLang_Compiler/issues/1158#issuecomment-6630010102), candidate `900533803a2690fa35083e43908123e504b26627`. P-reported, not an independent host audit. **Local LLVM smoke was not tested**; this is not a clean-bootstrap or Debian full-SDK result. |
