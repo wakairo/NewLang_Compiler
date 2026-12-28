@@ -312,7 +312,12 @@ typedef struct NLArray4Capture {
 NLCheckStatus nl_usize_arithmetic_capture(NLCheckedFragment *, NLCheckedNodeId,
                                           const NLSyntaxNode *,
                                           const NLSemanticContext *);
+typedef struct NLJoinRoom {
+    struct NLJoinRoom *outer;
+    max_align_t entries[];
+} NLJoinRoom;
 struct NLCheckedFragment {
+    NLJoinRoom *join_rooms; /* owned, for the joins under way */
     struct NLHOriginOwner *h_origin;
     struct NLIfFieldProof *if_fields;
     void (*destroy_if_fields)(NLCheckedFragment *);
@@ -601,6 +606,8 @@ void nl_checked_reissue(NLCheckedFragment *);
 /* Takes back the nodes after the first `count`. The index of what issued a
  * value then starts again, so nothing else may lower the count. */
 void nl_checked_drop(NLCheckedFragment *, size_t count);
+/* Lets go of the rooms that were taken after this one. */
+void nl_checked_leave_joins(NLCheckedFragment *, NLJoinRoom *);
 NLCheckStatus nl_checked_add(NLCheckedFragment *, NLCheckedNodeView,
                              NLCheckedNodeId *);
 

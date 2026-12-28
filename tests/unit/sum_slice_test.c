@@ -679,7 +679,7 @@ static bool failure_tests(void)
     for (size_t i = 0; i < 33; ++i)
         strcat(large, "match rw {Some(_)=>{},None=>{}};");
     strcat(large, "}");
-    CHECK(rejected(&f, large, NL_CHECK_RESOURCE_LIMIT, "P3-RESOURCE-LIMIT"));
+    CHECK(ok(&f, large));
     nl_semantic_destroy(f.context);
     return true;
 }
