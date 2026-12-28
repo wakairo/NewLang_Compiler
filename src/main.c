@@ -6623,6 +6623,7 @@ static int compile_exports(const char *path, const NLSource *source,
     ExportCall *const calls =
         calloc(root->data.function_unit.count, sizeof(*calls));
     CopyCallPlan plan = {.assume_contracts = assume_contracts,
+                         .source = nl_syntax_tree_source(unit),
                          .library = library ? library->name : NULL};
     ExportCall *cycles = NULL;
     size_t count = 0, cycle_count = 0;
@@ -6747,6 +6748,7 @@ static int compile_told(const char *path, const NLSource *source,
     ExportCall *const calls =
         calloc(root->data.function_unit.count, sizeof(*calls));
     CopyCallPlan plan = {.assume_contracts = assume_contracts,
+                         .source = source,
                          .library = library ? library->name : NULL};
     ExportCall *rest = NULL;
     size_t count = 0, rest_count = 0;
@@ -6808,11 +6810,13 @@ typedef struct {
     bool defined;           /* output: every definition passes, so a refusal is
                              * of an entry that is there */
     bool retained;          /* output: the unit has a bounded declaration */
+    bool vouched;           /* output: the unit has an `unchecked` */
     bool specialized;       /* output: a specialized route took a loop */
     bool undeclared;        /* output: it refused that declaration itself */
     bool recursive; /* output: only the ordinary reading has its functions */
     NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
     NLUnenteredArms unentered; /* output: what to tell where it is accepted */
+    NLPromises promises;       /* output: what the C says is not proved */
     NLSummaries *summaries;    /* input: to audit, or NULL */
     NLSummaries *told; /* they proved every definition; owned, or NULL */
     bool later;        /* output: they can decide if the ordinary way refuses */
@@ -6910,8 +6914,10 @@ static int compile_v0_reading(const char *path, bool check_only,
     }
     if (reading->ordinary)
         nl_syntax_ordinary_links(unit);
-    for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next)
+    for (const NLSyntaxNode *n = unit->nodes; n; n = n->owned_next) {
         reading->retained |= n->view.kind == NL_SYNTAX_RECURSIVE_STRUCT;
+        reading->vouched |= n->unchecked_read;
+    }
 
     if (nl_semantic_create(&context) != NL_CHECK_OK) {
         result = report_error("V0-CHECKER", "cannot create semantic context",
@@ -6922,6 +6928,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     context->with_bodies = reading->with_bodies;
     context->specialized = &reading->specialized;
     context->unentered = &reading->unentered;
+    context->promises = &reading->promises;
     context->summaries = reading->summaries;
     context->told = &reading->told;
 
@@ -7352,6 +7359,7 @@ copy_call:
     }
     if (admission == COPY_CALL_READY) {
         copy_calls.assume_contracts = assume_contracts;
+        copy_calls.source = source;
         /* Emission only reads the graph that the plan has validated. */
         nl_h_custody_hold(entry);
         const bool emitted =
@@ -7434,8 +7442,9 @@ static bool close_stage(DiagnosticStage *stage, FILE *stream)
  * error of either reading is the answer. Otherwise a program that either CHECK
  * accepts was refused by code generation alone, which --check would confirm;
  * that refusal is reported before one by CHECK. Of two refusals by CHECK, the
- * ordinary one tells about a loop, and the first about a declaration. A host
- * failure is no refusal: it is reported as it is. */
+ * ordinary one tells about a loop and about what an author vouches for, unless
+ * it knows no such operation, and the first about a declaration. A host failure
+ * is no refusal: it is reported as it is. */
 static int compile_unit(const char *path, const NLSource *source,
                         bool check_only, const char *export_name, FILE *output,
                         const ExportLibrary *library, bool assume_contracts,
@@ -7481,6 +7490,7 @@ static int compile_unit(const char *path, const NLSource *source,
             if (again) {
                 refusals[i] = (NLRefusal){0};
                 nl_summaries_destroy(readings[i].told);
+                free(readings[i].promises.items);
                 readings[i] = (UnitReading){
                     .source = source, .ordinary = i == 1, .with_bodies = true};
             }
@@ -7491,7 +7501,10 @@ static int compile_unit(const char *path, const NLSource *source,
                              status == NL_CHECK_OUT_OF_MEMORY;
         if (decided || readings[0].undeclared || readings[0].recursive ||
             (results[0] == CHECK_REFUSED &&
-             (results[i] == GENERATION_REFUSED || !readings[0].retained)))
+             (results[i] == GENERATION_REFUSED || !readings[0].retained ||
+              (readings[0].vouched &&
+               (status != NL_CHECK_SEMANTIC_UNSUPPORTED ||
+                readings[0].status == status)))))
             selected = i;
         if (decided || (!readings[0].retained && !readings[0].recursive &&
                         (results[0] == CHECK_REFUSED ? !readings[0].specialized
@@ -7519,6 +7532,7 @@ static int compile_unit(const char *path, const NLSource *source,
     for (size_t i = 0; i < 2; ++i) {
         nl_summaries_destroy(readings[i].summaries);
         nl_summaries_destroy(readings[i].told);
+        free(readings[i].promises.items);
     }
     return results[selected];
 }

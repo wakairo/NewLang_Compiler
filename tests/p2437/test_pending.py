@@ -13,12 +13,12 @@ class Pending(unittest.TestCase):
         sources = TemporaryDirectory()
         self.addCleanup(sources.cleanup)
         path = Path(sources.name) / "carried-live-pointer.nl"
-        path.write_text("fn main() -> unit {\n" + " " * 20 + "continue(i, other);\n")
+        path.write_text("fn main() -> unit {\n" + " " * 20 + "loan_read_ptr(other) { |r| read(r) }\n")
         reason = run.PENDING[path.stem]
-        diagnostic = f"{path}:2:21-2:40: error(unsupported){reason}\n".encode()
+        diagnostic = f"{path}:2:35-2:40: error(precision){reason}\n".encode()
         for code, out, err in ((3, b"", diagnostic), (0, b"", b""), (-11, b"", diagnostic),
                                (3, b"C", diagnostic), (3, b"", diagnostic + b"another diagnostic\n"),
-                               (3, b"", diagnostic.replace(b"CARRY", b"NESTED"))):
+                               (3, b"", diagnostic.replace(b"UNKNOWN", b"NESTED"))):
             invoke = Mock(return_value=CompletedProcess([], code, out, err))
             with TemporaryDirectory() as directory, patch.dict(run.SUPPORT, run=invoke):
                 args = "compiler", path, Path(directory), reason, "PENDING"

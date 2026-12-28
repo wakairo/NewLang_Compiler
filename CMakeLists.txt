@@ -42,7 +42,7 @@ if(NOT NEWLANG_SUMMARY_ENTRIES MATCHES "^(never|needed|always)$")
     message(FATAL_ERROR "Unsupported NEWLANG_SUMMARY_ENTRIES=${NEWLANG_SUMMARY_ENTRIES}")
 endif()
 target_compile_definitions(newlang_options INTERFACE
-    NL_SUMMARY_ENTRIES=ENTRIES_$<UPPER_CASE:${NEWLANG_SUMMARY_ENTRIES}>)
+    NL_SUMMARY_ENTRIES=ENTRIES_$<UPPER_CASE:$<IF:$<BOOL:$<TARGET_PROPERTY:NEWLANG_SUMMARY_ENTRIES>>,$<TARGET_PROPERTY:NEWLANG_SUMMARY_ENTRIES>,${NEWLANG_SUMMARY_ENTRIES}>>)
 if(NOT NEWLANG_SANITIZER STREQUAL "none")
     if(NOT NEWLANG_SANITIZER MATCHES "^(address|undefined)$")
         message(FATAL_ERROR "Unsupported NEWLANG_SANITIZER=${NEWLANG_SANITIZER}")
@@ -2706,6 +2706,17 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2557_places.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/places.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    foreach(entries never always)
+        add_executable(newlangc_entries_${entries} src/main.c)
+        set_target_properties(newlangc_entries_${entries} PROPERTIES
+            NEWLANG_SUMMARY_ENTRIES ${entries})
+        target_link_libraries(newlangc_entries_${entries} PRIVATE
+            newlang_checked_c_node newlang_semantic newlang_diagnostic)
+    endforeach()
+    add_test(NAME p2557_unchecked.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/unchecked.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        "$<TARGET_FILE:newlangc_entries_never>" "$<TARGET_FILE:newlangc_entries_always>")
     add_test(NAME p2557_integers.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/integers.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")

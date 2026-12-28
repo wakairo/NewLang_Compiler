@@ -31,7 +31,8 @@ NLCheckStatus nl_body_create_span(const NLSource *source, NLSourceSpan span,
     NLFunctionBody *body = malloc(sizeof(*body));
     if (body == NULL)
         return NL_CHECK_OUT_OF_MEMORY;
-    *body = (NLFunctionBody){.owners = 1, .count = count};
+    *body =
+        (NLFunctionBody){.owners = 1, .count = count, .start = span.start_byte};
     NLCheckStatus status = NL_CHECK_OK;
     for (size_t i = 0; i < count; ++i) {
         const size_t length = strlen(parameters[i].name);

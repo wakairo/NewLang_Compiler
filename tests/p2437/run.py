@@ -362,11 +362,10 @@ NEGATIVE = {
     "all-return-write": (leaving("if (x == u8(5)) { return x; } else { " + CLEAR + "return x; }", 1), ARITHMETIC),
     "loop-return-write": (leaving(ROUNDS, 1), ARITHMETIC),
     # §3.2 allows a dangling ptr. Reading it in the next iteration is invalid.
-    # Currently blocked before the lifetime check (see reject below).
     "carried-pointer": (looped("let z = u8(1); let p = loan_read(z) { |r| ptr_from_ref(r) };",
                                "let v = loan_read_ptr(q) { |r| read(r) }; let y = u8(2); "
                                "continue(i + usize(1), loan_read(y) { |r| ptr_from_ref(r) });",
-                               parameters=", q = p"), "P14-LOOP-CARRY"),
+                               parameters=", q = p"), PROVENANCE),
 }
 # What an iteration leaves alone, or proves again, still holds.
 POSITIVE = {
@@ -394,16 +393,16 @@ POSITIVE = {
 }
 
 # Remove a positive marker when its native path becomes available.
-CARRY = "[P14-LOOP-CARRY]: a loop parameter of this type cannot take a new value yet"
-PENDING = {"carried-live-pointer": CARRY}
+CARRIED = "[P3-UNKNOWN-PROVENANCE]: safe operation needs proven pointer/ref provenance"
+PENDING = {"carried-live-pointer": CARRIED}
 
 
 def unavailable(compiler, path, directory, diagnostic, category):
-    text = path.read_text()  # The first continue is the one that cannot be made.
-    first = text.index("continue(")
-    line, column = text.count("\n", 0, first) + 1, first - text.rfind("\n", 0, first)
-    span = f"{line}:{column}-{line}:{column + text.index(';', first) + 1 - first}"
-    expected = f"{path}:{span}: error(unsupported){diagnostic}\n".encode()
+    text = path.read_text()  # A loop keeps no target of a carried pointer.
+    first = re.search(r"(?<=loan_read_ptr\()\w+", text)
+    line, column = text.count("\n", 0, first.start()) + 1, first.start() - text.rfind("\n", 0, first.start())
+    span = f"{line}:{column}-{line}:{column + len(first[0])}"
+    expected = f"{path}:{span}: error(precision){diagnostic}\n".encode()
     old, absent = directory / "old.c", directory / "absent.c"
     old.write_bytes(SUPPORT["PRIOR"])
     before = old.stat()
@@ -464,12 +463,6 @@ def main(compiler, host, sanitizer):
 
         def reject(item):
             name, (text, code) = item
-            if name == "carried-pointer":
-                # Do not credit this as a successful lifetime rejection. When
-                # pointer carry works, require the actual invalid-read diagnostic.
-                for key, body in ((name, text), (name + "-turned", turned(text))):
-                    unavailable(compiler, *case(key, body), CARRY, "UNREACHED")
-                return
             SUPPORT["reject"](compiler, *case(name, text), code)
             result = SUPPORT["run"](compiler, case(name + "-turned", turned(text))[0])
             assert result.returncode == 3 and f"[{code}]".encode() in result.stderr, (name, result)

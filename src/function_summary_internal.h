@@ -981,6 +981,10 @@ static bool lent_meet(const NLSemanticContext *c, const LentPlace *a,
 {
     const NLSemanticPlaceView p = c->places[a->place - 1],
                               q = c->places[b->place - 1];
+    /* The root that an author vouches for can be any other one. */
+    if (c->places[outermost_place(c, a->place) - 1].unreached ||
+        c->places[outermost_place(c, b->place) - 1].unreached)
+        return true;
     const bool parts = a->span && a->end <= p.fixed_field_count,
                others = b->span && b->end <= q.fixed_field_count;
     for (size_t i = parts ? a->start : 0; i < (parts ? a->end : 1); ++i)

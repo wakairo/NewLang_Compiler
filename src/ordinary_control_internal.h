@@ -51,6 +51,7 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
            nl_heap_array_type(c, loop->type) ||
            nl_fixed_array_type(c, loop->type) ||
            nl_owner_product_type(c, loop->type) ||
+           nl_root_pointer_type(c, loop->type) ||
            loop->type == nl_semantic_domain_type(c) ||
            (nl_semantic_type_view(c, loop->type, &type) &&
             (nl_integer_kind(type.kind) || type.kind == NL_TYPE_BYTE ||

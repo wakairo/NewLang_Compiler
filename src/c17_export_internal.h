@@ -323,26 +323,6 @@ static bool export_emit_parameter(FILE *stream, const NLSemanticContext *c,
                    access, value) >= 0;
 }
 
-/* Marks each function that the bodies of a marked one name in a call. */
-static void export_mark_reached(const NLSemanticContext *c, bool *reached)
-{
-    for (bool more = true; more;) {
-        more = false;
-        for (size_t i = 0; i < c->function_count; ++i) {
-            const NLFunctionBody *const body = c->functions[i].body;
-            if (!reached[i] || !body || body->foreign)
-                continue;
-            for (const NLSyntaxNode *n = body->syntax->nodes; n;
-                 n = n->owned_next)
-                for (size_t j = 0; j < c->function_count; ++j)
-                    if (n->view.kind == NL_SYNTAX_EXPR_CALL && !reached[j] &&
-                        nl_array4_word(body->source, n->view.data.call.callee,
-                                       c->functions[j].name))
-                        more = reached[j] = true;
-        }
-    }
-}
-
 /* Two declarations can give one function of C. */
 static bool export_reached_before(const NLSemanticContext *c,
                                   const bool *reached, size_t function)

@@ -181,6 +181,27 @@ NLCheckStatus nl_sem_extend_types(NLSemanticContext *copy,
     return NL_CHECK_OK;
 }
 
+void nl_promises_note(NLPromises *all, NLPromise noted)
+{
+    for (size_t i = 0; i < all->count; ++i) {
+        const NLPromise *const p = &all->items[i];
+        if (p->promise == noted.promise && p->called == noted.called &&
+            p->call == noted.call && p->function == noted.function)
+            return;
+    }
+    if (all->count == all->room) {
+        const size_t room = all->room ? 2 * all->room : 16;
+        NLPromise *const more = realloc(all->items, room * sizeof(*more));
+        if (!more) {
+            all->failed = true;
+            return;
+        }
+        all->items = more;
+        all->room = room;
+    }
+    all->items[all->count++] = noted;
+}
+
 NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
                            NLSemanticContext **out)
 {
@@ -198,6 +219,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         .with_bodies = source->with_bodies,
         .specialized = source->specialized,
         .unentered = source->unentered,
+        .promises = source->promises,
         .summaries = source->summaries,
         .told = source->told};
     void *storage = NULL;
