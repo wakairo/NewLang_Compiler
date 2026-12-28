@@ -72,6 +72,7 @@ GCC	p2596_audit_inputs_1.integration	cli:summaries-1	all tracked .nl inputs: eac
 GCC	p2596_audit_inputs_2.integration	cli:summaries-2	all tracked .nl inputs: each summary against the body, at each call
 GCC	p2596_audit_inputs_3.integration	cli:summaries-3	all tracked .nl inputs: each summary against the body, at each call
 GCC	p2596_effects.integration	cli:summary-effects	refuse each caller that a forgotten effect, relation or premise makes wrong
+GCC	p2596_effects_wide.integration	cli:summary-effects-wide	the same, where only the wide search gives the summary
 GCC	p514_composition_native.integration	head:42aefeed502a5b9e7d80ffea0a8e8abd7f80aa48	historical failure
 GCC	p534_array_native.integration	head:0d8485459181663e03bb14da46009ec50ff56457	historical failure
 GCC	p5_parser.unit	head:122f265a850cf883894675358c8f54670b0faa28	historical failure

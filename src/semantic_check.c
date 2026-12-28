@@ -22778,41 +22778,6 @@ static void forget_wide(NLSemanticContext *c)
         c->functions[i].wide = false;
 }
 
-/* Checks every definition to collect its summary, before the check that
- * decides in an audit. The answers of that one depend on the order, so they are
- * not shared. A definition that is refused here has no summary. */
-static bool collect_summaries(Check *check,
-                              const FunctionDeclaration *declarations,
-                              size_t total)
-{
-    NLSummaries *const all = check->context->summaries;
-    if (!all)
-        return true;
-    size_t *const order = callees_first(check->context);
-    if (!order)
-        return false;
-    CallAnswers answers = {0};
-    NLUnenteredArms *const told = check->context->unentered;
-    all->collecting = true;
-    check->context->unentered = NULL;
-    for (size_t i = 0; i < check->context->function_count; ++i) {
-        const FunctionDeclaration *const d =
-            declared_as(declarations, total, order[i]);
-        Check trial = *check;
-        trial.answers = &answers;
-        if (d)
-            (void)check_definition(&trial, NULL, d->function);
-        check->context = trial.context;
-    }
-    all->collecting = false;
-    check->context->unentered = told;
-    /* The check that decides finds out in its own order. */
-    forget_wide(check->context);
-    answers_free(&answers);
-    free(order);
-    return true;
-}
-
 /* A definition that calls a faulty one is refused as well. Name the faulty
  * one, so that the names do not decide which line is reported. */
 static const FunctionDeclaration *
@@ -22935,17 +22900,23 @@ static CallsMade calls_made(const NLSemanticContext *c, size_t function)
     return made;
 }
 
-/* What a definition may ask about while only the summaries tell of its calls.
- * One that asks more is checked with the bodies, which costs as much again. */
+/* What one search may ask about while only the summaries tell of the calls.
+ * That is about an eighth of a second, and what a long function needs (#2596).
+ * A definition that asks more is checked with the bodies. */
 enum {
-    TOLD_WORK = 30000
+    TOLD_WORK = 1000000
 };
 
-/* Tries one definition, with a summary or with the body for each call of it.
- * Only with the bodies is the wide search next, as where no summary is used. A
+typedef enum {
+    SEARCH_PLAIN,
+    SEARCH_WIDE,
+    SEARCH_BOTH /* the wide one after the plain one is refused */
+} Search;
+
+/* Tries one definition, with a summary or with the body for each call of it. A
  * trial that is refused or not kept leaves nothing behind. */
 static bool try_definition(Check *check, size_t function, bool telling,
-                           bool plain, bool kept, Check *trial)
+                           Search search, bool kept, Check *trial)
 {
     NLSummaries *const all = check->context->summaries;
     NLUnenteredArms *const arms = check->context->unentered;
@@ -22953,14 +22924,19 @@ static bool try_definition(Check *check, size_t function, bool telling,
     CallAnswers answers = {0};
     *trial = *check;
     trial->answers = &answers;
+    trial->wide = search == SEARCH_WIDE;
     all->telling = telling;
     if (bodies_follow(check->context))
         trial->proofs.limit = trial->proofs.used + TOLD_WORK;
-    const bool passes = plain ? check_definition_searching(trial, function)
-                              : check_definition(trial, NULL, function);
+    const bool passes = search == SEARCH_BOTH
+                            ? check_definition(trial, NULL, function)
+                            : check_definition_searching(trial, function);
     all->telling = false;
     answers_free(&answers);
+    trial->wide = check->wide;
     check->context = trial->context;
+    if (passes && search == SEARCH_WIDE)
+        check->context->functions[function - 1].wide = true;
     if (!passes || !kept) {
         FunctionSummary *const s = summary_of(all, function);
         if (s)
@@ -22968,6 +22944,46 @@ static bool try_definition(Check *check, size_t function, bool telling,
         if (arms)
             *arms = before;
     }
+    return passes;
+}
+
+/* Decides one definition, by the summaries of what it calls if they prove it.
+ * The wide search by the summaries comes before the bodies are opened, because
+ * it asks little where it finds the relation that is missing, and opening the
+ * bodies can cost a hundred times as much. The wide search with the bodies is
+ * not tried here: see decide_by_summaries. */
+static bool decide_definition(Check *check, size_t function, CallsMade calls,
+                              Check *trial)
+{
+    if (NL_SUMMARY_RETURN == RETURN_ALWAYS)
+        (void)try_definition(check, function, true, SEARCH_PLAIN, false, trial);
+    else if (NL_SUMMARY_RETURN == RETURN_NEEDED && calls != CALLS_SUMMARIES)
+        return try_definition(check, function, false, SEARCH_BOTH, true, trial);
+    else if (try_definition(check, function, true, SEARCH_PLAIN, true, trial))
+        return true;
+    if (trial->status == NL_CHECK_OUT_OF_MEMORY)
+        return false;
+    bool passes = false;
+    FunctionSummary *s;
+    if (NL_SUMMARY_RETURN != RETURN_ALWAYS &&
+        trial->status == NL_CHECK_ANALYSIS_PRECISION_LIMIT) {
+        const Check refused = *trial;
+        passes =
+            try_definition(check, function, true, SEARCH_WIDE, true, trial);
+        if (passes && (s = summary_of(check->context->summaries, function)))
+            s->told_wide = true;
+        if (passes || trial->status == NL_CHECK_OUT_OF_MEMORY)
+            return passes;
+        *trial = refused;
+    }
+    if (NL_SUMMARY_RETURN == RETURN_NEVER)
+        return false;
+    passes = try_definition(check, function, false,
+                            NL_SUMMARY_RETURN == RETURN_ALWAYS ? SEARCH_BOTH
+                                                               : SEARCH_PLAIN,
+                            true, trial);
+    if ((s = summary_of(check->context->summaries, function)))
+        s->by_bodies = true;
     return passes;
 }
 
@@ -22993,6 +23009,45 @@ static bool may_specialize(NLSemanticContext *c)
         }
     }
     return false;
+}
+
+/* Collects the summary of every definition, before the check that decides in an
+ * audit. Each is made in the way that decides elsewhere, so that the summaries
+ * that are compared are the ones that calls go by. What needs the wide search
+ * with the bodies, where nothing goes by summaries, has one here as well. The
+ * answers of the check that decides depend on the order, so they are not
+ * shared. A definition that is refused here has no summary. */
+static bool collect_summaries(Check *check,
+                              const FunctionDeclaration *declarations,
+                              size_t total)
+{
+    NLSummaries *const all = check->context->summaries;
+    if (!all)
+        return true;
+    size_t *const order = callees_first(check->context);
+    if (!order)
+        return false;
+    const bool specialized = may_specialize(check->context);
+    NLUnenteredArms *const told = check->context->unentered;
+    all->collecting = true;
+    check->context->unentered = NULL;
+    for (size_t i = 0; i < check->context->function_count; ++i) {
+        const FunctionDeclaration *const d =
+            declared_as(declarations, total, order[i]);
+        Check trial;
+        if (d && (specialized ||
+                  !decide_definition(check, d->function,
+                                     calls_made(check->context, d->function),
+                                     &trial)))
+            (void)try_definition(check, d->function, false, SEARCH_BOTH, true,
+                                 &trial);
+    }
+    all->collecting = false;
+    check->context->unentered = told;
+    /* The check that decides finds out in its own order. */
+    forget_wide(check->context);
+    free(order);
+    return true;
 }
 
 /* Checks the definitions by the summaries, callees before callers, up to the
@@ -23027,21 +23082,9 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         if (!d)
             continue;
         const CallsMade calls = calls_made(check->context, d->function);
-        const bool always = NL_SUMMARY_RETURN == RETURN_ALWAYS,
-                   telling = NL_SUMMARY_RETURN != RETURN_NEEDED ||
-                             calls == CALLS_SUMMARIES;
-        bool passes = try_definition(check, d->function, telling, telling,
-                                     !always, &trial);
-        const bool stopped = trial.status == NL_CHECK_OUT_OF_MEMORY;
-        if (!stopped && (always || (NL_SUMMARY_RETURN == RETURN_NEEDED &&
-                                    telling && !passes))) {
-            passes = try_definition(check, d->function, false, !always, true,
-                                    &trial);
-            FunctionSummary *const s = summary_of(all, d->function);
-            if (s)
-                s->by_bodies = true;
-        }
-        ok = !all->failed && !all->log.failed && !stopped &&
+        const bool passes =
+            decide_definition(check, d->function, calls, &trial);
+        ok = !all->failed && !all->log.failed &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
         if (!passes && !wide && !all->specialized) {
             unit->early = (EarlyRefusal){.function = d->function,
