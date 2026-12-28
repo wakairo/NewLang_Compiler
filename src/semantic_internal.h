@@ -214,6 +214,20 @@ typedef struct {
     size_t count;
     size_t placed; /* these are spans of the input, and the rest of one body */
 } NLUnenteredArms;
+/* Each `unchecked` that nothing proves, once with no call, and once with each
+ * call that relies on it, by the bytes of the unit where they start. */
+typedef struct {
+    size_t promise;
+    bool called;
+    size_t call;
+    size_t function; /* every call of this one relies on it too */
+} NLPromise;
+typedef struct {
+    NLPromise *items; /* owned */
+    size_t count, room;
+    bool failed; /* no memory */
+} NLPromises;
+void nl_promises_note(NLPromises *, NLPromise);
 struct NLSemanticContext {
     NLValueLists *lists;
     NLFrozenParts *frozen; /* for the copies made of this world */
@@ -252,6 +266,7 @@ struct NLSemanticContext {
     bool with_bodies;
     bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
     NLUnenteredArms *unentered; /* borrowed, or NULL */
+    NLPromises *promises;       /* borrowed, or NULL */
     /* Borrowed, or NULL: an audit compares what each definition tells of its
      * calls with what the check of each call finds. */
     struct NLSummaries *summaries;

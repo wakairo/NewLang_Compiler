@@ -355,8 +355,8 @@ NEGATIVE = {
     # The number of an ended local can come back in the next iteration.
     "link-next": (linked(FOLLOW + LINK), PROVENANCE),
     "link-next-while-alive": (linked(NODE + FOLLOW + LINK.replace(NODE, "")), PROVENANCE),
-    "link-after": (linked(LINK, FOLLOW), PROVENANCE),
-    "link-after-break": (linked(f"if (x == u8(3)) {{ {LINK} break unit; }} else {{ unit }};", FOLLOW), PROVENANCE),
+    "link-after": (linked(LINK, FOLLOW), "P14-ITERATION-ESCAPE"),
+    "link-after-break": (linked(f"if (x == u8(3)) {{ {LINK} break unit; }} else {{ unit }};", FOLLOW), "P14-ITERATION-ESCAPE"),
     "return-then-write": (leaving(EARLY.replace("RETURN ", "") + CLEAR + "u8(0)", 1), ARITHMETIC),
     "write-then-return": (leaving(EARLY.replace("RETURN ", CLEAR) + "u8(0)", 1), ARITHMETIC),
     "all-return-write": (leaving("if (x == u8(5)) { return x; } else { " + CLEAR + "return x; }", 1), ARITHMETIC),

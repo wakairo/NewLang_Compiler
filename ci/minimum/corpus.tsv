@@ -401,8 +401,8 @@ tests/generated/p2430/a9d72e122075.nl	3	USIZE-MULTIPLICATION-PRECISION
 tests/generated/p2430/e27a0f93737f.nl	3	USIZE-SUBTRACTION-PRECISION
 tests/generated/p2435/13b926382ff7.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/generated/p2437/038ea5c0aba1.nl	3	P6-OCCURRENCE-CONFLICT
-tests/generated/p2437/13219d24971b.nl	3	P3-UNKNOWN-PROVENANCE
-tests/generated/p2437/6cb894bca829.nl	3	LOCAL-LOAN-PROFILE
+tests/generated/p2437/13219d24971b.nl	3	P14-ITERATION-ESCAPE
+tests/generated/p2437/6cb894bca829.nl	3	P3-UNKNOWN-PROVENANCE
 tests/generated/p2437/7223d1eb20c1.nl	3	SPAN-ELEMENT-BOUNDS
 tests/generated/p2437/9d1fa5fd1ef6.nl	3	INTEGER-ARITHMETIC-PRECISION
 tests/generated/p2437/db5be3864fb6.nl	0	-
@@ -417,7 +417,7 @@ tests/generated/p2443/54ffc1bfb23f.nl	3	P3-UNKNOWN-BINDING
 tests/generated/p2443/57dacde144f0.nl	3	SOURCE-DOT-RESERVED
 tests/generated/p2443/619d73d1cd92.nl	3	HEAP-LINK-REF-PROFILE
 tests/generated/p2443/6f09766966c4.nl	3	P3-STALE-POINTER
-tests/generated/p2443/6f270c0c85ba.nl	3	P9-MATCH-PRECISION
+tests/generated/p2443/6f270c0c85ba.nl	3	HEAP-LINK-READ-PROFILE
 tests/generated/p2443/7b2902906c3c.nl	3	ALLOCATED-SOURCE-PROFILE
 tests/generated/p2443/7fd909c6ae50.nl	3	P6-AVAILABILITY-JOIN
 tests/generated/p2443/859223f129bc.nl	3	P5-SCOPE-OBLIGATION
@@ -425,7 +425,7 @@ tests/generated/p2443/89f7d82fb6e1.nl	0	-
 tests/generated/p2443/92874915e379.nl	3	P8-EXIT-DEPENDENCY
 tests/generated/p2443/a4fc4e6338b3.nl	3	ALLOCATED-REF-TYPE
 tests/generated/p2443/a51b4d0470f1.nl	3	P5-EXPRESSION-UNSUPPORTED
-tests/generated/p2443/a7677f38bfaf.nl	3	SUM-BORROWED-MATCH-PROFILE
+tests/generated/p2443/a7677f38bfaf.nl	3	P9-MATCH-PRECISION
 tests/generated/p2443/b92803ccf87c.nl	3	ALLOCATED-EXHAUSTIVENESS
 tests/generated/p2443/bba951f3d687.nl	3	P3-DOMAIN-MISMATCH
 tests/generated/p2443/c0f8470719e5.nl	3	P3-REF-CONFLICT
@@ -1913,7 +1913,7 @@ tests/p2199/fixtures/NEG-JOIN.nl	3	P6-AVAILABILITY-JOIN
 tests/p2199/fixtures/NEG-NORMAL-DROP.nl	3	P5-SCOPE-OBLIGATION
 tests/p2199/fixtures/NEG-RAW-inner-scope.nl	3	P4-ALLOCATION-MISMATCH
 tests/p2199/fixtures/NEG-RAW.nl	3	P5-DUPLICATE-BINDING
-tests/p2199/fixtures/NEG-RETURN-LOAN.nl	3	P13-JOIN-PRECISION
+tests/p2199/fixtures/NEG-RETURN-LOAN.nl	3	P9-RETURN-CONTEXT
 tests/p2199/fixtures/NEG-REUSE-in-arm.nl	3	P3-USE-AFTER-CONSUME
 tests/p2199/fixtures/NEG-REUSE.nl	3	P3-USE-AFTER-CONSUME
 tests/p2199/fixtures/R0-false.nl	0	-
@@ -2466,7 +2466,7 @@ tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-
 tests/p471/symmetric.nl	0	-
 tests/p490/postjoin_read.nl	0	-
-tests/p490/postjoin_reloan.nl	3	P3-UNKNOWN-PROVENANCE
+tests/p490/postjoin_reloan.nl	3	NODE-JOIN-POST-PRECISION
 tests/p497/false_authority.nl	3	P3-WRITE-REF-REQUIRED
 tests/p497/guard_false.nl	0	-
 tests/p497/guard_true.nl	0	-

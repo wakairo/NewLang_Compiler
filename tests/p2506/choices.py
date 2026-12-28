@@ -84,7 +84,7 @@ def main(compiler, host, sanitizer):
             refused(name + "-leak", owners(body, ""), "P5-SCOPE-OBLIGATION")
             refused(name + "-twice", owners(body, CHOICE["PICKED"] + CHOICE["again"]("picked")), "P3-USE-AFTER-CONSUME")
             refused(name + "-other", owners(changed(body, KEEP_FIRST, f"{CHOICE['FIRST']} return first;")), "P3-USE-AFTER-CONSUME")
-            refused(name + "-element", owners(changed(body, "p = usize(0)", "p = usize(1)")), ELEMENT)
+            refused(name + "-element", owners(changed(body, "p = usize(0)", "p = usize(1)")), "P8-SIGNATURE-PRECISION")
         traced(host, sanitizer, directory, "around", SUPPORT["success"](compiler, write("around", around(step(FREE)))).decode(),
                (False, False))
         refused("around-leak", around(step(CHOICE["FIRST"])), "P5-SCOPE-OBLIGATION")

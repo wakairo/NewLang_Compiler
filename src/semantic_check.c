@@ -20703,6 +20703,54 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
                                     : c->places[facts.place - 1].placement});
 }
 
+/* Whether each call of the function walks its body with what the call passes.
+ * Another call can go by the signature, a summary or an earlier answer. */
+static bool always_walked(const NLSemanticContext *c, const NLFunctionEntry *f)
+{
+    if (f->summary || !summary_unused(c, f))
+        return false;
+    if (!plain_data(c, f->result, 0))
+        return true;
+    for (size_t i = 0; i < f->count; ++i) {
+        const NLSemanticTypeView t = c->types[f->parameters[i] - 1].view;
+        if (!plain_data(c, f->parameters[i], 0) &&
+            ((t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN) ||
+             !lent_data(c, t.target, 0)))
+            return true;
+    }
+    return false;
+}
+
+/* What the author vouches for in a definition, for every way of checking its
+ * calls. Up to a function that a call can enter without its body, each call
+ * on the way relies on it. Another call of the same function can be proved. */
+static void note_promise(const Check *check, NLSourceSpan at)
+{
+    const NLSemanticContext *const c = check->context;
+    if (!c->promises || !check->definition)
+        return;
+    const Check *root = check;
+    while (root->caller &&
+           always_walked(c, &c->functions[root->body_function - 1]))
+        root = root->caller;
+    /* The definitions that call it say what holds in each call. */
+    if (always_walked(c, &c->functions[root->body_function - 1]))
+        return;
+    NLPromise noted = {.promise =
+                           c->functions[check->body_function - 1].body->start +
+                           at.start_byte,
+                       .function = root->body_function};
+    nl_promises_note(c->promises, noted);
+    noted.called = true;
+    for (; check != root; check = check->caller) {
+        const Check *const caller = check->caller;
+        noted.call = c->functions[caller->body_function - 1].body->start +
+                     nl_checked_node_view(caller->artifact, check->body_call)
+                         ->span.start_byte;
+        nl_promises_note(c->promises, noted);
+    }
+}
+
 static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
 {
     const NLSyntaxView *syntax = nl_syntax_node_view(node);
@@ -20764,6 +20812,8 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
             return 0;
         }
         view(check, id)->vouched = selected;
+        if (selected)
+            note_promise(check, syntax->span);
         nl_h_unchecked_read(check->artifact, selected);
         if (check->result_world)
             retain_entry_world(check, check->result_world);
@@ -21937,6 +21987,7 @@ static void clear_definition_state(NLSemanticContext *c)
                              .ordinary_only = c->ordinary_only,
                              .specialized = c->specialized,
                              .unentered = c->unentered,
+                             .promises = c->promises,
                              .summaries = c->summaries};
 }
 

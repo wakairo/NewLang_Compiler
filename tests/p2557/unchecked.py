@@ -1,11 +1,13 @@
 """`unchecked ref_from_ptr` in a function that is given the pointer, and in a loop (#2557).
 
-usage: unchecked.py NEWLANGC CC SANITIZER
+usage: unchecked.py NEWLANGC CC SANITIZER [OTHER...]
 
 What a call knows to be false is refused, whatever other calls of the function know. What nothing proves is accepted,
 and the C says which `unchecked` it is and which calls rely on it. The promise proves nothing: not a pointer, not a
 value, not the next use of the same pointer. The work always has two nodes, b with k = 2 and a with k = 1, where b
-leads to a. The two are in one Domain, or b is in one of its own."""
+leads to a. The two are in one Domain, or b is in one of its own.
+
+Each OTHER is the same compiler, which goes by the summaries at another size of a program. It says the same of each."""
 import re
 import subprocess
 import sys
@@ -13,7 +15,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-newlangc, cc, sanitizer = sys.argv[1:4]
+newlangc, cc, sanitizer, *others = sys.argv[1:]
 FLAGS = ["-std=c17", "-Wall", "-Wextra", "-Werror"]
 if sanitizer != "none":
     FLAGS += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
@@ -149,6 +151,37 @@ let c2 = loan_read(d) { |s| """ + R + "read(r@next) }; continue(c2, n + u8(1)); 
         "if (i < read(r@k)) { continue(i + u8(1)); } else { break i; } } }\n", gives("turns(b, s)", "u8(2)"))),
 }
 
+# Calls that do not walk the body of a function that relies: those of a cycle, and those that a summary or an answer
+# decides. Here every call of these functions relies on both promises, and no other call does.
+MAIN = "fn main() -> unit { work(usize(1)); work(usize(3)); unit }"
+CHAIN = program(KEY, each("let i = key(q, s);"))
+LARGE = "".join(f"let a{i} = if (n < usize({i + 2})) {{ usize({i}) }} else {{ usize({i + 1}) }}; assert(a{i} <= usize({i + 1})); "
+                for i in range(60))
+FAR = {
+    "levels": ("work once twice", "fn once(n: usize) -> unit { work(n); work(n) }\n"
+               "fn twice(n: usize) -> unit { once(n); work(n); once(n) }\n"
+               "fn main() -> unit { twice(usize(1)); once(usize(3)); twice(usize(3)); unit }"),
+    "cycle": ("work turn via", "fn turn(n: usize) -> unit { if (n > usize(0)) { work(n); turn(n - usize(1)) } else { unit } }\n"
+              "fn via(n: usize) -> unit { turn(n) }\nfn main() -> unit { turn(usize(2)); via(usize(1)); unit }"),
+    "large": ("work large", "fn large(n: usize) -> unit { " + LARGE + "work(n) }\nfn plain(n: usize) -> unit { " + LARGE +
+              "unit }\nfn main() -> unit { " + "".join(f"large(usize({i})); plain(usize({i})); " for i in range(6)) + "unit }"),
+    "many": ("work " + " ".join(f"f{i}" for i in range(50)),
+             "".join(f"fn f{i}(n: usize) -> unit {{ {'; '.join(['work(n)'] * 50)} }}\n" for i in range(50)) +
+             "fn main() -> unit { " + "".join(f"if (usize(1) > usize(1)) {{ f{i}(usize(1)) }} else {{ unit }}; "
+                                              for i in range(50)) + "unit }"),
+}
+assert CHAIN.count(MAIN) == 1
+for far, (names, text) in FAR.items():
+    text = CHAIN.replace(MAIN, text)
+    calls = sum(len(re.findall(rf"(?<!fn )\b{name}\(", text)) for name in names.split())
+    RIGHT[far] = (2, 2 * calls + 1, text)  # and the call of key, by its own promise only
+
+# One arm proves its ref and the other one does not, or the first iteration does.
+RIGHT["arm_beside"] = (1, 2, program("", P + gives(
+    "if (n < usize(2)) { let r = ref_from_ptr(read, a, s); read(r@k) } else { " + R + "read(r@k) }",
+    "if (n < usize(2)) { u8(1) } else { u8(2) }"), two=True))
+RIGHT["first_proved"] = (1, 2, program("", each("let t = ref_from_ptr(read, b, s); let j = read(t@k); assert(j == u8(2));")))
+
 STALE, OTHER = "P3-STALE-POINTER", "ALLOCATED-DOMAIN-MISMATCH"
 HELD, PROMISE = "P3-REF-CONFLICT", "UNCHECKED-REF-USE"
 TWO_CALLS = "let y = loan_read(%s) { |s| key(%s, s) }; let x = loan_read(%s) { |s| key(%s, s) };"
@@ -229,15 +262,24 @@ def right(name):
     with tempfile.TemporaryDirectory() as directory:
         nl, c, exe = (Path(directory) / f"a{end}" for end in (".nl", ".c", ""))
         nl.write_text(text)
-        done = run(newlangc, str(nl))
-        if not done.returncode:
+        record = None
+        for compiler in (newlangc, *others):
+            done = run(compiler, str(nl))
+            if done.returncode:
+                break
             known = told(text, done.stdout)
             if known != (promises, calls):
                 return f"{name}: the C names {known}, not {(promises, calls)}"
+            found = WARNING.findall(done.stdout)
+            if found != (record or found):
+                return f"{name}: {compiler} names other calls"
+            record = found
             c.write_text(done.stdout)
             done = run(cc, *FLAGS, str(c), "-o", str(exe))
-        if not done.returncode:
-            done = run(str(exe))
+            if not done.returncode:
+                done = run(str(exe))
+            if done.returncode:
+                break
     return f"{name}: {done.returncode}: {done.stderr[:600]}" if done.returncode else None
 
 
@@ -246,8 +288,10 @@ def wrong(name):
     with tempfile.TemporaryDirectory() as directory:
         nl = Path(directory) / "a.nl"
         nl.write_text(text)
-        done = run(newlangc, "--check", str(nl))
-    return None if done.returncode == 3 and f"[{code}]" in done.stderr else f"{name}: {done.returncode}: {done.stderr[:300]}"
+        for compiler in (newlangc, *others):
+            done = run(compiler, "--check", str(nl))
+            if done.returncode != 3 or f"[{code}]" not in done.stderr:
+                return f"{name}: {done.returncode}: {done.stderr[:300]}"
 
 
 with ThreadPoolExecutor() as pool:
