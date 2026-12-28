@@ -725,14 +725,15 @@ static bool limits(void)
           tree == NULL);
     nl_parser_destroy(parser);
     nl_source_destroy(source);
-    /* A finite two-arm tree is bounded by existing owned-evidence budget. */
+    /* The number of arms is no limit of its own. */
     n = 0;
     for (size_t i = 0; i < 34; ++i)
         n += (size_t)snprintf(text + n, sizeof(text) - n, "if(cond){}else{};");
     char block[16010];
     snprintf(block, sizeof(block), "{%s}", text);
-    CHECK(test_rejected(f.context, block, TEST_SOURCE, NL_CHECK_RESOURCE_LIMIT,
-                        NULL));
+    TestChecked arms = {0};
+    CHECK(test_run(f.context, block, TEST_SOURCE, NL_CHECK_OK, NULL, &arms));
+    test_checked_destroy(&arms);
     n = 0;
     for (size_t i = 0; i < 15; ++i)
         n += (size_t)snprintf(text + n, sizeof(text) - n,

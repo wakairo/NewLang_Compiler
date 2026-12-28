@@ -118,6 +118,15 @@ NLCheckedNodeId nl_checked_issued(const NLCheckedFragment *f, NLValueId value,
     return id;
 }
 
+void nl_checked_leave_joins(NLCheckedFragment *fragment, NLJoinRoom *room)
+{
+    while (fragment->join_rooms != room) {
+        NLJoinRoom *const outer = fragment->join_rooms->outer;
+        free(fragment->join_rooms);
+        fragment->join_rooms = outer;
+    }
+}
+
 void nl_checked_destroy(NLCheckedFragment *fragment)
 {
     if (fragment != NULL) {
@@ -171,6 +180,7 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         if (fragment->destroy_context != NULL)
             fragment->destroy_context((NLSemanticContext *)fragment->context);
         nl_h_origin_release_fragment(fragment);
+        nl_checked_leave_joins(fragment, NULL);
         free(fragment->nodes);
         free(fragment->issued);
         free(fragment);
