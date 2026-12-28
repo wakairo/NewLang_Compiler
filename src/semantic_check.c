@@ -4040,9 +4040,11 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
             view(check, id)->first_argument = arguments[i];
         } else {
             NLCheckedNodeView *earlier = view(check, tail);
+            /* An answer stands for a call without a checked body to link. */
             if (quantity_pair && !without_numbers(check) &&
                 earlier->kind == NL_CHECKED_REGISTERED_CALL &&
-                earlier->body_backed && earlier->argument_count &&
+                earlier->body_backed && !earlier->answered &&
+                earlier->argument_count &&
                 nl_quantity_usize_function(c, earlier->function,
                                            earlier->argument_count)) {
                 if (!host(check,
