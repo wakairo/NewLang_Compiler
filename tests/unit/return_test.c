@@ -599,14 +599,14 @@ static bool availability_test(void)
     CHECK(nl_semantic_end_scope(f.context, read_scope) == NL_CHECK_OK);
     CHECK(test_rejected(f.context, "observe_later(Choice::Later,read_ref)",
                         TEST_SOURCE, NL_CHECK_SEMANTIC_ERROR, "P3-DEAD-SCOPE"));
-    /* Owned guarded proof artifacts have an explicit bounded capacity. */
+    /* The number of guarded arms is no limit of its own. */
     char many[4096] = "{";
     for (size_t i = 0; i < 33; ++i)
         strcat(many, "match choice {Early=>{return unit;},Later=>{unit}};");
     strcat(many, "return unit;}");
     NLFunctionParameter only_choice[] = {{"choice", choice}};
     CHECK(register_body(f.context, "many_arms", only_choice, 1, 1, many,
-                        NL_CHECK_RESOURCE_LIMIT, "P3-RESOURCE-LIMIT"));
+                        NL_CHECK_OK, NULL));
     /* Outside-function matches keep the P6/P7 path. Inside this bounded
      * body profile two normal states are rejected, never picked silently. */
     CHECK(register_body(

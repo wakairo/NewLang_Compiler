@@ -1654,6 +1654,26 @@ static bool later_item(const NLCheckedFragment *f, NLCheckedNodeId block_id,
     return after && tail && contains(tail->span, use->span);
 }
 
+/* The use follows this many items at the front of the block, as `later_item`
+ * tells for each of them. It can follow the item after them too. */
+static size_t items_before(const NLCheckedFragment *f,
+                           const NLCheckedNodeView *block,
+                           const NLCheckedNodeView *use)
+{
+    size_t before = 0;
+    NLCheckedNodeId item = block->first_item;
+    for (size_t i = 0; item && i < block->item_count; ++i) {
+        const NLCheckedNodeView *n = nl_checked_node_view(f, item);
+        if (!n || (n->next_item && n->next_item <= item))
+            return before;
+        if (contains(n->span, use->span))
+            before = i;
+        item = n->next_item;
+    }
+    const NLCheckedNodeView *tail = nl_checked_node_view(f, block->tail);
+    return tail && contains(tail->span, use->span) ? block->item_count : before;
+}
+
 /* The other arm leaves the block, so that only this one goes on after it. */
 static bool other_arm_ends(const NLCheckedFragment *f, NLCheckedNodeId site,
                            size_t arm)
@@ -1748,6 +1768,7 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
             if (block->kind != NL_CHECKED_BLOCK ||
                 !contains(block->span, use->span))
                 continue;
+            const size_t before = items_before(edge, block, use);
             NLCheckedNodeId item = block->first_item;
             for (size_t i = 0; item && i < block->item_count; ++i) {
                 const NLCheckedNodeView *n = nl_checked_node_view(edge, item);
@@ -1757,7 +1778,8 @@ static GuardAnswer prior_guard(const NLCheckedFragment *edge,
                 const NLCheckedNodeId init = item_input(edge, item);
                 const NLCheckedNodeView *expression =
                     nl_checked_node_view(edge, init);
-                if (expression && later_item(edge, b, init, site)) {
+                if (expression &&
+                    (i < before || later_item(edge, b, init, site))) {
                     GuardAnswer found;
                     if (expression->kind == NL_CHECKED_IF ||
                         expression->kind == NL_CHECKED_MATCH) {

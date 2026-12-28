@@ -135,9 +135,9 @@ def main(compiler, host, sanitizer):
                                       (17, "P3-RESOURCE-LIMIT", "host")):
             reject(f"originals-{count}-stale", program(count, "", choice(count), use, count - 1), code, category)
 
-        # Sixteen paths are all checked, and a seventeenth is refused. A function has up to 64 exits.
+        # Sixteen paths are all checked, and a seventeenth is refused. More exits than that change nothing.
         for count, code, category in ((15, "P3-STALE-POINTER", "semantic"), (16, "CONTROL-PATH-LIMIT", "precision"),
-                                      (65, "P3-RESOURCE-LIMIT", "host")):
+                                      (65, "CONTROL-PATH-LIMIT", "precision")):
             leave = "".join("if (level == u8(%d)) { %sreturn unit; } else { unit };\n" % (
                 k, "link(node, Option<ptr<Node>>::Some(to), stable); " if k == count - 1 else "") for k in range(count))
             many = f"fn many(level: u8, node: ptr<Node>, to: ptr<Node>, {STABLE}) -> unit {{\n{leave}unit }}\n"

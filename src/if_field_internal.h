@@ -78,6 +78,7 @@ NLCheckStatus nl_if_field_commit(NLCheckedFragment *, NLCheckedNodeId,
                                  NLSemanticContext *);
 NLCheckStatus nl_if_field_finish(NLCheckedFragment *, NLCheckedNodeId,
                                  const NLSemanticContext *);
+void nl_if_field_close(NLCheckedFragment *, NLCheckedNodeId);
 NLCheckStatus nl_if_field_seal(NLCheckedFragment *);
 NLCheckStatus nl_if_return_before(NLCheckedFragment *,
                                   const NLSemanticContext *, size_t bindings,

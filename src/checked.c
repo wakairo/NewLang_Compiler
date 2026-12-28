@@ -46,6 +46,13 @@ NLCheckStatus nl_checked_add(NLCheckedFragment *fragment,
     return NL_CHECK_OK;
 }
 
+void nl_checked_drop(NLCheckedFragment *fragment, size_t count)
+{
+    fragment->count = count;
+    if (fragment->issued != NULL && fragment->issued->count > count)
+        fragment->issued->count = 0;
+}
+
 void nl_checked_reissue(NLCheckedFragment *fragment)
 {
     fragment->issued->count = 0;
@@ -90,6 +97,8 @@ static void enter_issued(struct NLIssuedIndex *index,
 
 static struct NLIssuedIndex *issued_index(const NLCheckedFragment *f)
 {
+    /* Nodes went away without nl_checked_drop. */
+    assert(!f->issued || f->issued->count <= f->count);
     if (f->count && f->issued->count < f->count)
         enter_issued(f->issued, f);
     return f->issued;
@@ -116,6 +125,15 @@ NLCheckedNodeId nl_checked_issued(const NLCheckedFragment *f, NLValueId value,
     while (id && index->slots[id - 1].value != value)
         id = index->slots[id - 1].next;
     return id;
+}
+
+void nl_checked_leave_joins(NLCheckedFragment *fragment, NLJoinRoom *room)
+{
+    while (fragment->join_rooms != room) {
+        NLJoinRoom *const outer = fragment->join_rooms->outer;
+        free(fragment->join_rooms);
+        fragment->join_rooms = outer;
+    }
 }
 
 void nl_checked_destroy(NLCheckedFragment *fragment)
@@ -172,6 +190,7 @@ void nl_checked_destroy(NLCheckedFragment *fragment)
         if (fragment->destroy_context != NULL)
             fragment->destroy_context((NLSemanticContext *)fragment->context);
         nl_h_origin_release_fragment(fragment);
+        nl_checked_leave_joins(fragment, NULL);
         free(fragment->nodes);
         free(fragment->issued);
         free(fragment);
