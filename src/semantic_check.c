@@ -3793,8 +3793,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                 fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
                      "P11-RECURSIVE-ANALYSIS-PRECISION",
                      "only Copy values, a ref or a span of them, and a ref to "
-                     "read a struct or an array that owns them, can go in and "
-                     "out of functions that call each other again");
+                     "a struct that owns arrays of them, can go in and out of "
+                     "functions that call each other again");
                 return 0;
             }
         }
@@ -6651,6 +6651,21 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
            host(check, nl_sum_payload_changed(c, place), span);
 }
 
+/* A function that calls itself again can exchange every heap array that it
+ * can write. */
+static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
+{
+    const NLSemanticContext *const c = check->context;
+    if (nl_heap_array_type(c, c->places[place - 1].type))
+        return heap_array_idle(check, place, span);
+    if (c->types[c->places[place - 1].type - 1].view.owns_heap)
+        for (size_t i = 0; i < c->places[place - 1].fixed_field_count; ++i)
+            if (!heap_arrays_idle(check, c->places[place - 1].fixed_fields[i],
+                                  span))
+                return false;
+    return true;
+}
+
 /* The effect of C on one argument. What C receives to read keeps its facts: the
  * author of the declaration promises that C does not write it. */
 static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
@@ -6679,10 +6694,19 @@ static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
         for (size_t k = 0; k < nl_sem_ref_count(v); ++k) {
             const NLPlaceId root = nl_sem_ref_fact(v, k).place;
             const NLSemanticPlaceView place = c->places[root - 1];
-            const bool array = nl_fixed_array_type(c, place.type) ||
-                               nl_ordinary_copy_product_type(c, place.type);
+            const bool array = !nl_heap_array_type(c, t.target) &&
+                               (nl_fixed_array_type(c, place.type) ||
+                                nl_ordinary_copy_product_type(c, place.type));
             const bool part = t.kind == NL_TYPE_SPAN &&
                               !c->types[place.type - 1].view.unknown_extent;
+            if (!pass && t.kind == NL_TYPE_REF &&
+                !heap_arrays_idle(check, root, span)) {
+                check->diagnostic.diagnostic.message =
+                    "this recursive call can replace a heap array that a span "
+                    "or an element ref in scope names; end its scope before "
+                    "the call, and take it again after";
+                return false;
+            }
             const size_t count = part    ? v.span_length
                                  : array ? place.fixed_field_count
                                          : 1;
