@@ -607,6 +607,9 @@ static bool number_at_most(const Check *check, NLCheckedNodeId low,
                            NLCheckedNodeId high)
 {
     Check probe = *check;
+    /* What a loop keeps is for the program to ask. More of it here would take
+     * the place of what the check itself needs. */
+    probe.reads_only = true;
     const NLSemanticContext *const c = check->context;
     const NLSemanticValueView
         a = c->values[view(&probe, high)->results[0].value - 1],

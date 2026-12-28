@@ -291,6 +291,7 @@ typedef struct Check {
     NLSymbolId allocation_bundle;
     NLCheckedNodeId block_previous;
     bool proof_limited; /* the last question reached a limit unanswered */
+    bool reads_only;    /* a question does not make a loop keep more */
     NLCheckStatus status;
     NLCheckDiagnostic diagnostic;
     BodyDiagnosticPath diagnostic_path;
@@ -2059,7 +2060,7 @@ static NLIntegerPath checked_path(Check *check)
     return (NLIntegerPath){.refine = checked_expression_range,
                            .facts = checked_linear_facts,
                            .context = check,
-                           .finds = true,
+                           .finds = !check->reads_only,
                            .limited = &check->proof_limited,
                            .unentered = note_unentered};
 }
@@ -22451,6 +22452,10 @@ typedef struct {
      * refused then, so nothing else is looked at. */
     const FunctionDeclaration *refused;
     Check failure; /* what is said of it */
+    /* One that calls no other and that neither search accepts, or zero. What
+     * is said of it does not depend on when it is checked. */
+    size_t alone;
+    Check alone_failure;
 } DefinitionUnit;
 
 static bool search_callees(Check *registration, DefinitionUnit *unit,
@@ -22463,6 +22468,10 @@ static bool search_callees(Check *registration, DefinitionUnit *unit,
 static bool check_definition(Check *registration, DefinitionUnit *unit,
                              size_t function_id)
 {
+    if (unit && unit->alone == function_id) {
+        inherit_check_diagnostic(registration, &unit->alone_failure);
+        return false;
+    }
     NLUnenteredArms *const known = registration->context->unentered;
     size_t told = known ? known->count : 0;
     const Check before = *registration;
@@ -22758,6 +22767,31 @@ enum {
     RETURN_ALWAYS  /* every one is */
 };
 
+typedef enum {
+    CALLS_NONE,
+    CALLS_BODIES,   /* no function that it calls has a summary to go by */
+    CALLS_SUMMARIES /* one has */
+} CallsMade;
+
+static CallsMade calls_made(const NLSemanticContext *c, size_t function)
+{
+    const NLSummaries *const all = c->summaries;
+    const NLFunctionBody *const body = c->functions[function - 1].body;
+    CallsMade made = CALLS_NONE;
+    for (const NLSyntaxNode *n = body->foreign ? NULL : body->syntax->nodes; n;
+         n = n->owned_next)
+        for (size_t i = 0;
+             n->view.kind == NL_SYNTAX_EXPR_CALL && i < c->function_count; ++i)
+            if (c->functions[i].body &&
+                nl_array4_word(body->source, n->view.data.call.callee,
+                               c->functions[i].name)) {
+                if (i < all->function_count && all->functions[i].body)
+                    return CALLS_SUMMARIES;
+                made = CALLS_BODIES;
+            }
+    return made;
+}
+
 /* Tries one definition, with a summary or with the body for each call of it.
  * Only with the bodies is the wide search next, as where no summary is used. A
  * trial that is refused or not kept leaves nothing behind. */
@@ -22815,14 +22849,22 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         Check trial;
         if (!d)
             continue;
-        const bool always = NL_SUMMARY_RETURN == RETURN_ALWAYS;
-        bool passes = try_definition(check, d->function, true, !always, &trial);
+        const CallsMade calls = calls_made(check->context, d->function);
+        const bool always = NL_SUMMARY_RETURN == RETURN_ALWAYS,
+                   telling = NL_SUMMARY_RETURN != RETURN_NEEDED ||
+                             calls == CALLS_SUMMARIES;
+        bool passes =
+            try_definition(check, d->function, telling, !always, &trial);
         const bool stopped = trial.status == NL_CHECK_OUT_OF_MEMORY;
-        if (!stopped &&
-            (always || (NL_SUMMARY_RETURN == RETURN_NEEDED && !passes)))
+        if (!stopped && (always || (NL_SUMMARY_RETURN == RETURN_NEEDED &&
+                                    telling && !passes)))
             passes = try_definition(check, d->function, false, true, &trial);
         ok = !all->failed && !all->log.failed && !stopped &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
+        if (!passes && !telling && calls == CALLS_NONE) {
+            unit->alone = d->function;
+            unit->alone_failure = trial;
+        }
         wide |= check->context->functions[d->function - 1].wide;
         wide |= trial.status == NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         if (all->specialized ||
