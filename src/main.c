@@ -6805,7 +6805,8 @@ typedef struct {
     const NLSource *source; /* input: loaded once, for both readings */
     bool ordinary;          /* input: the reading to use */
     bool with_bodies;       /* input: no definition goes by a summary */
-    bool defined;           /* output: every definition passes */
+    bool defined;           /* output: every definition passes, so a refusal is
+                             * of an entry that is there */
     bool retained;          /* output: the unit has a bounded declaration */
     bool specialized;       /* output: a specialized route took a loop */
     bool undeclared;        /* output: it refused that declaration itself */
@@ -7014,6 +7015,8 @@ static int compile_v0_reading(const char *path, bool check_only,
             result = 0;
             goto cleanup;
         }
+        /* No body tells more about a main that is not there. */
+        reading->defined = entry_point;
         if (sum && !entry_point) {
             result =
                 report_error("C17-ENTRY-SIGNATURE",
