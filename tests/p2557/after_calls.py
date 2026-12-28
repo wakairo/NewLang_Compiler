@@ -154,6 +154,18 @@ for call in ("stores", "replaces", "lends"):
     }
 for call in ("number(p@j, n)", "inner(p, n)", "store(p@j, n)"):
     PAIRS[f"{call} in an arm, and then the sum"] = (local_sum(arm(call), "j"), local_sum(arm(call), "i"))
+# One arm of an if writes a part of the payload, and the two arms meet before the use.
+for name, number, call, other in (
+        ("a field", "read(p@j)", "store(p@j, n)", "store(p@i, n)"),
+        ("a call", "read(p@i)", "number(p@i, n)", "inner(p, n)"),
+        ("the whole", "read(p@j)", "store(p, P { i: n, j: n })", "store(p@i, n)")):
+    PAIRS[f"{name}, in one arm"] = tuple(
+        matched(below(number, f"if (n > usize(3)) {{ {write} }} else {{ unit }}")) for write in (call, other))
+PAIRS["a struct in a payload, in one arm"] = tuple(
+    matched(two=below("read(a@j)", f"if (n > usize(3)) {{ {write} }} else {{ unit }}"))
+    for write in ("inner(a, n)", "store(q@k, n)"))
+PAIRS["a local sum, in one arm"] = tuple(
+    local_sum(arm(f"if (n > usize(3)) {{ {write} }} else {{ unit }}"), "j") for write in ("inner(p, n)", "store(p@i, n)"))
 for call in ("all", "change"):
     PAIRS[f"{call} of an Array"] = (array(f"{call}(g, a)"), array(f"{call}(h, a)"))
 for call in ("flag", "flags"):

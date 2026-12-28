@@ -12581,49 +12581,6 @@ static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
     return true;
 }
 
-/* While every edge keeps the occurrence of the entry, only its payload has
- * changed. The refs that depend on that occurrence then stay current. */
-static bool join_copy_sum(Check *check, NLPlaceId place,
-                          const CopyIncoming *incoming, size_t count,
-                          NLSourceSpan span)
-{
-    NLSemanticContext *c = check->context;
-    const NLOccurrenceId kept = c->places[place - 1].payload_occurrence;
-    size_t same = 0;
-    while (kept && same < count &&
-           incoming[same].world->places[place - 1].payload_occurrence == kept)
-        ++same;
-    if (!kept || same != count) {
-        const NLValueId next = join_copy_packages(check, incoming, count, span);
-        return next && set_match_sum(check, place, next, span);
-    }
-    const NLPlaceId payload = c->occurrences[kept - 1].payload_place;
-    CopyIncoming *const members =
-        join_room(check, count, sizeof(*members), span);
-    if (!members)
-        return false;
-    for (size_t i = 0; i < count; ++i)
-        members[i] = (CopyIncoming){
-            incoming[i].world,
-            incoming[i].world->places[payload - 1].current_value};
-    if (nl_ordinary_copy_sum_type(c, c->places[payload - 1].type))
-        return join_copy_sum(check, payload, members, count, span);
-    const NLValueId next = join_copy_packages(check, members, count, span);
-    if (!next ||
-        !host(check, nl_sem_fresh_fact(c, &c->places[payload - 1].current_fact),
-              span))
-        return false;
-    nl_sem_end_value(c, c->places[payload - 1].current_value);
-    c->places[payload - 1].current_value = next;
-    c->values[next - 1].carrier = NL_CARRIER_PLACE;
-    c->values[next - 1].owner_place = payload;
-    if (!host(check, nl_fixed_refresh_product(c, payload), span) ||
-        !host(check, nl_sum_payload_changed(c, payload), span))
-        return false;
-    refresh_sum_bindings(check, payload);
-    return true;
-}
-
 /* The last value and value fact from before the edges of a join parted. Newer
  * ones can have one number on each edge, and what is known of a newer value
  * can depend on the edge. */
@@ -12668,6 +12625,58 @@ static bool part_same_on_edges(const NLSemanticContext *c, NLPlaceId place,
     return false;
 }
 
+static bool join_copy_place(Check *, NLPlaceId, const CopyIncoming *, size_t,
+                            EdgesParted, NLSourceSpan);
+
+/* While every edge keeps the occurrence of the entry, only its payload has
+ * changed. The refs that depend on that occurrence then stay current. */
+static bool join_copy_sum(Check *check, NLPlaceId place,
+                          const CopyIncoming *incoming, size_t count,
+                          EdgesParted parted, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLOccurrenceId kept = c->places[place - 1].payload_occurrence;
+    size_t same = 0;
+    while (kept && same < count &&
+           incoming[same].world->places[place - 1].payload_occurrence == kept)
+        ++same;
+    if (!kept || same != count) {
+        const NLValueId next = join_copy_packages(check, incoming, count, span);
+        return next && set_match_sum(check, place, next, span);
+    }
+    const NLPlaceId payload = c->occurrences[kept - 1].payload_place;
+    CopyIncoming *const members =
+        join_room(check, count, sizeof(*members), span);
+    if (!members)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        members[i] = (CopyIncoming){
+            incoming[i].world,
+            incoming[i].world->places[payload - 1].current_value};
+    if (nl_ordinary_copy_sum_type(c, c->places[payload - 1].type))
+        return join_copy_sum(check, payload, members, count, parted, span);
+    if (part_same_on_edges(c, payload, members, count, parted)) {
+        if (!join_copy_place(check, payload, members, count, parted, span))
+            return false;
+        refresh_sum_bindings(check, payload);
+        return true;
+    }
+    const NLValueId next = join_copy_packages(check, members, count, span);
+    if (!next ||
+        !host(check, nl_sem_fresh_fact(c, &c->places[payload - 1].current_fact),
+              span))
+        return false;
+    nl_sem_end_value(c, c->places[payload - 1].current_value);
+    c->places[payload - 1].current_value = next;
+    c->values[next - 1].carrier = NL_CARRIER_PLACE;
+    c->values[next - 1].owner_place = payload;
+    if (!host(check, nl_fixed_refresh_product(c, payload), span) ||
+        !host(check, nl_sum_payload_changed(c, payload), span))
+        return false;
+    refresh_sum_bindings(check, payload);
+    return true;
+}
+
 static bool join_copy_place(Check *check, NLPlaceId place,
                             const CopyIncoming *incoming, size_t count,
                             EdgesParted parted, NLSourceSpan span)
@@ -12695,7 +12704,7 @@ static bool join_copy_place(Check *check, NLPlaceId place,
     }
     if (!c->places[place - 1].parent_aggregate &&
         nl_ordinary_copy_sum_type(c, c->places[place - 1].type))
-        return join_copy_sum(check, place, incoming, count, span);
+        return join_copy_sum(check, place, incoming, count, parted, span);
     const NLPlaceId parent = c->places[place - 1].parent_aggregate;
     if (parent && !host(check, nl_fixed_change_dependencies(c, place, 0), span))
         return false;
