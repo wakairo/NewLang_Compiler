@@ -98,6 +98,9 @@
     "N-current-tail",
     "N-explicit-return"
   ],
+  "p1339": [
+    "N-formal-write"
+  ],
   "p1343": [
     "N-extra-caller"
   ],

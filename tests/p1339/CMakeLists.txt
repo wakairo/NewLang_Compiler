@@ -22,7 +22,7 @@ foreach(negative N-argument-type N-ended-ref)
     add_test(NAME p1339_${negative}.unit COMMAND p1339_readonly negative-semantic
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1339/${negative}.nl" 0)
 endforeach()
-add_test(NAME p1339_formal_loan_source_rejection.unit COMMAND p1339_readonly negative-unsupported
+add_test(NAME p1339_formal_loan_source_rejection.unit COMMAND p1339_readonly negative-precision
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1339/N-formal-write.nl" 0)
 add_test(NAME p1339_two_input_calls_current.unit COMMAND p1347_reuse positive
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1339/N-two-input-calls.nl" 0)

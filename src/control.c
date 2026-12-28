@@ -526,10 +526,15 @@ NLCheckStatus nl_control_source_continue_append(
     NLCheckedNodeId arg = n->initializer, previous = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLCheckedNodeView *operand = nl_checked_node_view(owner, arg);
+        /* An expression of type unit need not have a value of its own. */
+        const bool bare =
+            operand && !operand->result_count &&
+            operand->type == nl_semantic_unit_type(state->context);
         if (!operand || arg <= previous || arg >= node || operand->terminates ||
-            operand->type != values[i].type || operand->result_count != 1 ||
-            operand->results[0].type != values[i].type ||
-            operand->results[0].value != values[i].value)
+            operand->type != values[i].type ||
+            (!bare && (operand->result_count != 1 ||
+                       operand->results[0].type != values[i].type ||
+                       operand->results[0].value != values[i].value)))
             return NL_CHECK_INTERNAL_ERROR;
         SourceOperand *slot = i ? &remaining[i - 1] : &issued.operand;
         slot->value = values[i];
@@ -1508,7 +1513,7 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
 }
 
 /* Use the value types shared by the existing header and ordinary C17 value
- * lowering. Unit uses its own control route. */
+ * lowering. */
 bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
 {
     if (!header || !header->wide || header->wide_memory)
@@ -1522,6 +1527,7 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
         if (!type.is_copy ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
              type.kind != NL_TYPE_BYTE && type.kind != NL_TYPE_ADDR &&
+             type.kind != NL_TYPE_UNIT &&
              !nl_control_carried_package(entry, slot, header->slots[i])))
             return false;
     }
@@ -1570,13 +1576,17 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         const bool owned = carried_owner(entry, type);
         NLSemanticBindingView binding;
         NLSemanticValueView value;
+        /* An expression of type unit need not have a value of its own. */
+        const bool unit = type == nl_semantic_unit_type(entry);
         if (!input || arg <= previous || arg >= id || input->type != type ||
-            input->result_count != 1 || input->results[0].type != type ||
-            input->results[0].value != initial ||
+            (!(unit && !input->result_count) &&
+             (input->result_count != 1 || input->results[0].type != type ||
+              input->results[0].value != initial)) ||
             !nl_semantic_binding_view(start, parameter + i, &binding) ||
             binding.type != type ||
             binding.value != (owned ? initial : ++fresh) ||
-            (!owned && !nl_control_carried_package(entry, type, initial) &&
+            (!owned && !unit &&
+             !nl_control_carried_package(entry, type, initial) &&
              (!nl_guard_scalar_value(start, binding.value, type, &value) ||
               value.scalar_known)))
             return false;

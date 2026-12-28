@@ -11,6 +11,11 @@ bool nl_ordinary_copy_product_type(const NLSemanticContext *, NLTypeId);
 bool nl_product_owner_member(const NLSemanticContext *, NLTypeId);
 bool nl_product_member_type(const NLSemanticContext *, NLTypeId, bool owning);
 bool nl_owner_product_type(const NLSemanticContext *, NLTypeId);
+/* A completed product whose Copy fields can be selected where it lies. */
+bool nl_selectable_product_type(const NLSemanticContext *, NLTypeId);
+/* The package that a place of such a type holds. */
+bool nl_selectable_package(const NLSemanticContext *, NLTypeId, NLValueId,
+                           NLPlaceId);
 bool nl_ordinary_copy_package(const NLSemanticContext *, NLTypeId, NLValueId,
                               NLPlaceId, NLValueId);
 bool nl_ordinary_copy_loose_product(const NLSemanticContext *, NLTypeId,

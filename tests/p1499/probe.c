@@ -105,10 +105,10 @@ int main(int argc, char **argv)
             return 1;
         NLFunctionUnitDiagnostic d = {0};
         NLCheckStatus status = define(&p, &d);
-        bool ok = status == NL_CHECK_SEMANTIC_UNSUPPORTED &&
-                  d.diagnostic.diagnostic.code &&
-                  !strcmp(d.diagnostic.diagnostic.code, "LOCAL-LOAN-PROFILE");
-        printf("changed usize formal: earlier local-loan coverage rejection "
+        bool ok =
+            status == NL_CHECK_SEMANTIC_ERROR && d.diagnostic.diagnostic.code &&
+            !strcmp(d.diagnostic.diagnostic.code, "USIZE-ADDITION-OVERFLOW");
+        printf("changed usize formal: the sum after the write overflows "
                "status=%d code=%s\n",
                (int)status,
                d.diagnostic.diagnostic.code ? d.diagnostic.diagnostic.code

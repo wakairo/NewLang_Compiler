@@ -1403,7 +1403,7 @@ static bool ordinary_product_ref(const NLSemanticContext *c, NLTypeId type)
 {
     NLSemanticTypeView ref;
     return nl_semantic_type_view(c, type, &ref) && ref.kind == NL_TYPE_REF &&
-           !ref.is_exclusive && nl_ordinary_copy_product_type(c, ref.target);
+           !ref.is_exclusive && nl_selectable_product_type(c, ref.target);
 }
 
 static bool copy_call_aggregate_type(const NLSemanticContext *c, NLTypeId type)
@@ -1848,7 +1848,7 @@ static bool ordinary_copy_child_replace(Check *check, NLCheckedNodeId operand,
         return false;
     const NLSemanticPlaceView parent = c->places[owner - 1];
     if (!parent.implicit_local || !parent.independent_root ||
-        !nl_ordinary_copy_product_type(c, parent.type))
+        !nl_selectable_product_type(c, parent.type))
         return false;
     for (NLCheckedNodeId id = 1; id < operand; ++id) {
         const NLCheckedNodeView *header = view(check, id);
@@ -1907,7 +1907,7 @@ static bool ordinary_product_place(const NLSemanticContext *c,
         return nl_ordinary_copy_product_type(c, place.type);
     const NLPlaceId parent = place.parent_aggregate;
     return parent && parent <= c->place_count &&
-           nl_ordinary_copy_product_type(c, c->places[parent - 1].type) &&
+           nl_selectable_product_type(c, c->places[parent - 1].type) &&
            nl_ordinary_copy_member_type(c, place.type);
 }
 
@@ -1954,8 +1954,10 @@ static void refresh_bindings(Check *check, NLPlaceId place)
 
 static void refresh_sum_bindings(Check *check, NLPlaceId place)
 {
-    for (; place; place = check->context->places[place - 1].parent_sum)
+    for (; place; place = check->context->places[place - 1].parent_sum) {
+        place = outermost_place(check->context, place);
         refresh_bindings(check, place);
+    }
 }
 
 /* Follow the package that owns a value to the place holding it. */
@@ -3019,7 +3021,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                 evidence.post_payload_occurrence =
                     c->places[place - 1].payload_occurrence;
                 operation.field = evidence;
-                refresh_bindings(check, root);
+                refresh_sum_bindings(check, root);
                 if (kind == NL_CHECKED_REPLACE) {
                     operation.type = old.type;
                     operation.result_count = 1;
@@ -4439,6 +4441,16 @@ static NLCheckedNodeId loan(Check *, const NLSyntaxView *);
 static NLCheckedNodeId allocated_domain_loan(Check *, const NLSyntaxView *);
 static NLCheckedNodeId source_control(Check *, const NLSyntaxView *);
 
+static bool field_stays(Check *check, NLTypeId field, NLSourceSpan span)
+{
+    if (!nl_product_owner_member(check->context, field))
+        return false;
+    fail(check, NL_CHECK_SEMANTIC_ERROR, span, "FIELD-OWNER",
+         "an owner stays in its struct; take the whole struct apart with let "
+         "to use it");
+    return true;
+}
+
 static bool fixed_selection(Check *check, const NLSyntaxView *s,
                             NLAccessSyntax access, NLCheckedField *out)
 {
@@ -4485,6 +4497,8 @@ static bool fixed_selection(Check *check, const NLSyntaxView *s,
         return false;
     }
     const NLSemanticPlaceView f = c->places[child - 1];
+    if (field_stays(check, f.type, s->span))
+        return false;
     *out = (NLCheckedField){.present = true,
                             .dependency_compatible = true,
                             .base = symbol,
@@ -4583,7 +4597,7 @@ static bool ref_field_selection(Check *check, const NLSyntaxView *s,
     const NLSemanticPlaceView p = c->places[v.reference.place - 1];
     /* A product keeps its fields wherever another aggregate holds it. */
     if ((!product && (!p.independent_root || p.parent_aggregate != 0)) ||
-        p.parent_sum != 0 ||
+        (!product && p.parent_sum != 0) ||
         (!product && (!p.placement.region || !p.governing_domain ||
                       !c->regions[p.placement.region - 1].view.live ||
                       !c->domains[p.governing_domain - 1].live)) ||
@@ -4635,6 +4649,8 @@ static bool ref_field_selection(Check *check, const NLSyntaxView *s,
         return false;
     }
     const NLSemanticPlaceView f = c->places[child - 1];
+    if (field_stays(check, f.type, s->span))
+        return false;
     *parent = b.value;
     *out = (NLCheckedField){.present = true,
                             .dependency_compatible = true,
@@ -8336,11 +8352,12 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
             destructure &&
             (nl_ordinary_copy_product_type(check->context, type) ||
              nl_owner_product_type(check->context, type)) &&
-            (nl_ordinary_copy_product_type(check->context, received) ||
+            (nl_ordinary_scalar_loan_type(check->context, received) ||
+             nl_ordinary_copy_product_type(check->context, received) ||
              nl_heap_array_type(check->context, received));
         if (product_receiver ||
             (!destructure &&
-             (nl_ordinary_integer_loan_type(check->context, received) ||
+             (nl_ordinary_scalar_loan_type(check->context, received) ||
               nl_fixed_type(check->context, received) ||
               nl_ordinary_sum_type(check->context, received) ||
               nl_owner_product_type(check->context, received) ||
@@ -10727,6 +10744,9 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
              (argument.result_count == 1 &&
               argument.results[0].value == value &&
               argument.results[0].type == function->parameters[i]));
+        if (nl_ordinary_scalar_loan_type(c, argument.type))
+            c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
+                true;
         if (nl_ordinary_copy_product_type(c, argument.type) ||
             nl_fixed_array_type(c, argument.type) ||
             nl_ordinary_copy_sum_type(c, argument.type) ||
@@ -11292,13 +11312,14 @@ static void match_precision(Check *check, NLSourceSpan span)
          "supports");
 }
 
+/* An ended place no longer depends on the domain that governed it. */
 static bool same_place_frame(NLSemanticPlaceView a, NLSemanticPlaceView b)
 {
     return nl_fixed_frame_same(a, b) && a.type == b.type && a.live == b.live &&
            a.incarnation == b.incarnation &&
            a.independent_root == b.independent_root &&
            a.parent_sum == b.parent_sum &&
-           a.governing_domain == b.governing_domain &&
+           (!a.live || a.governing_domain == b.governing_domain) &&
            a.implicit_local == b.implicit_local &&
            a.placement.region == b.placement.region &&
            a.placement.start == b.placement.start &&
@@ -12212,10 +12233,9 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
           (eligible && unplaced_independent_root(before))) ||
         !same_place_frame(before, after) ||
         after.current_fact <= entry->last_value_fact ||
-        !nl_ordinary_copy_package(entry, before.type, before.current_value,
-                                  place, 0) ||
-        !nl_ordinary_copy_package(edge, after.type, after.current_value, place,
-                                  0))
+        !nl_selectable_package(entry, before.type, before.current_value,
+                               place) ||
+        !nl_selectable_package(edge, after.type, after.current_value, place))
         return false;
     values[before.current_value - 1] = IF_DISPLACED;
     if (!product) {
@@ -12460,7 +12480,12 @@ static bool ordinary_copy_arm_post(const Check *check,
         if (edge->values[i].carrier != NL_CARRIER_ENDED &&
             !edge->types[edge->values[i].type - 1].view.is_discardable &&
             !(edge->types[edge->values[i].type - 1].view.owns_heap &&
-              edge_keeps(edge, entry->place_count, result, i + 1)))
+              edge_keeps(edge, entry->place_count, result, i + 1)) &&
+            /* A field that changed leaves its owner in a new package at the
+             * same place. */
+            !(edge->values[i].owner_place &&
+              edge->values[i].owner_place <= entry->place_count &&
+              nl_owner_product_type(edge, edge->values[i].type)))
             return false;
     return true;
 }
@@ -12809,7 +12834,8 @@ static bool ordinary_copy_parent(const NLSemanticContext *c, NLPlaceId parent)
      * Copy product layout. Keep their existing field proof requirements. */
     return parent &&
            (nl_ordinary_copy_member_type(c, c->places[parent - 1].type) ||
-            nl_fixed_array_type(c, c->places[parent - 1].type));
+            nl_fixed_array_type(c, c->places[parent - 1].type) ||
+            nl_owner_product_type(c, c->places[parent - 1].type));
 }
 
 /* A write into a Copy sum always changes the place of the sum too. */
@@ -13585,7 +13611,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     bool caller_field_changed = false;
     for (size_t i = 0;
          returning_field_update && i < check->function_place_floor; ++i)
-        if (nl_ordinary_copy_product_type(c, c->places[i].type) &&
+        if (nl_selectable_product_type(c, c->places[i].type) &&
             (c->places[i].current_value != post[0]->places[i].current_value ||
              c->places[i].current_fact != post[0]->places[i].current_fact ||
              c->places[i].current_value != post[1]->places[i].current_value ||
@@ -13846,12 +13872,12 @@ static bool record_product_exit_fields(const Check *check,
     const NLSemanticPlaceView a = c->places[root - 1],
                               b = post->places[root - 1];
     if (!a.live || !a.independent_root || a.parent_sum ||
-        !(nl_ordinary_copy_product_type(c, a.type) ||
+        !(nl_selectable_product_type(c, a.type) ||
           nl_fixed_array_type(c, a.type)) ||
         !same_place_frame(a, b) ||
         nl_if_call_effect_place(check->artifact, root) ||
-        !nl_ordinary_copy_package(c, a.type, a.current_value, root, 0) ||
-        !nl_ordinary_copy_package(post, b.type, b.current_value, root, 0))
+        !nl_selectable_package(c, a.type, a.current_value, root) ||
+        !nl_selectable_package(post, b.type, b.current_value, root))
         return false;
     bool changed = false;
     for (size_t i = 0; i < a.fixed_field_count; ++i) {
@@ -14210,8 +14236,7 @@ static bool join_if_function_exits(Check *check)
             const NLSemanticPlaceView b = edge->places[owner - 1];
             if (!same_place_frame(c->places[j], edge->places[j]) ||
                 !same_place_frame(a, b) ||
-                !nl_ordinary_copy_package(edge, b.type, b.current_value, owner,
-                                          0)) {
+                !nl_selectable_package(edge, b.type, b.current_value, owner)) {
                 if_precision(check, root.span);
                 return false;
             }
@@ -14318,15 +14343,29 @@ static bool close_returned_frame(Check *check, NLSourceSpan span)
     return end_bindings(check, check->function_binding_floor, span);
 }
 
-/* A domain that every Return has ended, or left before it began, has ended for
- * the caller. Only this frame, which no path reaches, still has it live. Each
- * Return is compared with the frame afterwards, so an error here can refuse a
- * program but not accept a wrong one. The frame stays as it is if there is no
- * Return, and a domain stays live as long as a place of the frame needs it. */
-static void end_returned_domains(Check *check)
+/* A root or a domain that every Return has ended, or left before it began, has
+ * ended for the caller. Only this frame, which no path reaches, still has it
+ * live. Each Return is compared with the frame afterwards, so an error here can
+ * refuse a program but not accept a wrong one. The frame stays as it is if
+ * there is no Return, and a domain stays live as long as a place of the frame
+ * needs it. */
+static void end_returned_owners(Check *check)
 {
     NLSemanticContext *const c = check->context;
     const NLControlExits *const exits = check->artifact->exits;
+    for (size_t j = 0; j < c->place_count; ++j) {
+        bool ended =
+            nl_control_exits_count(exits) != 0 && c->places[j].live &&
+            c->places[j].independent_root &&
+            (j < check->function_place_floor || c->places[j].governing_domain);
+        for (size_t k = 0; ended && k < nl_control_exits_count(exits); ++k) {
+            const NLSemanticContext *const b = nl_control_state_context(
+                (NLControlState *)nl_control_exit_view(exits, k)->state);
+            ended = b && (j >= b->place_count || !b->places[j].live);
+        }
+        if (ended)
+            nl_raw_forget_root(c, j + 1);
+    }
     for (size_t j = 0; j < c->domain_count; ++j) {
         bool ended = nl_control_exits_count(exits) != 0;
         for (size_t k = 0; ended && k < nl_control_exits_count(exits); ++k) {
@@ -14351,7 +14390,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     if (!product && !flat_copy(c, declared) &&
         !nl_ordinary_copy_sum_type(c, declared) && !pointer)
         goto precision;
-    end_returned_domains(check);
+    end_returned_owners(check);
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
          ++k) {
         const NLControlExitView *e =
@@ -16132,7 +16171,8 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
                                        &symbol),
                   span))
             return false;
-        if (nl_ordinary_integer_loan_type(c, loop->types[i]) ||
+        if (nl_ordinary_scalar_loan_type(c, loop->types[i]) ||
+            nl_owner_product_type(c, loop->types[i]) ||
             nl_control_carried_package(entry, loop->types[i], slots[i]))
             c->places[c->bindings[symbol - 1].view.place - 1].implicit_local =
                 true;
@@ -16811,7 +16851,8 @@ static bool function_arm(Check *check, const NLSyntaxView *arm, NLValueId input,
             free(name);
             if (!host(check, status, arm->span))
                 return false;
-            if (nl_ordinary_copy_product_type(c, payload_type) ||
+            if (nl_ordinary_scalar_loan_type(c, payload_type) ||
+                nl_selectable_product_type(c, payload_type) ||
                 nl_ordinary_copy_sum_type(c, payload_type) ||
                 nl_heap_array_type(c, payload_type))
                 c->places[c->bindings[symbol - 1].view.place - 1]
@@ -20043,12 +20084,12 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
     if (field && !fixed_selection(check, operand_node, s->data.loan.access,
                                   &field_evidence))
         return 0;
-    if (field && !write &&
-        (!nl_ordinary_copy_product_type(c, field_evidence.nominal) ||
+    if (field && (!write || nl_owner_product_type(c, field_evidence.nominal)) &&
+        (!nl_selectable_product_type(c, field_evidence.nominal) ||
          !nl_ordinary_copy_member_type(c, field_evidence.type))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, operand,
              "LOCAL-LOAN-PROFILE",
-             "a fixed-child read loan requires an ordinary Copy product");
+             "a field loan requires a Copy field of a completed product");
         return 0;
     }
     const NLSymbolId source = available(check, operand);
@@ -20107,8 +20148,8 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
                      type.kind == NL_TYPE_STORAGE && root.current_value &&
                      c->values[root.current_value - 1].occupancy.region;
     const bool supported_type =
-        field || raw || nl_ordinary_integer_loan_type(c, root.type) ||
-        fixed_array || nl_ordinary_copy_product_type(c, root.type) ||
+        field || raw || nl_ordinary_scalar_loan_type(c, root.type) ||
+        fixed_array || nl_selectable_product_type(c, root.type) ||
         (!s->data.loan.from_ptr &&
          (nl_ordinary_copy_sum_type(c, root.type) ||
           (!write && nl_ordinary_sum_type(c, root.type)))) ||
@@ -20781,10 +20822,10 @@ static NLCheckedNodeId allocated_ref(Check *check, const NLSyntaxNode *node)
 static NLCheckedNodeId allocated_domain_loan(Check *check,
                                              const NLSyntaxView *s)
 {
-    if (!check->allocated_slice || s->data.loan.access != NL_ACCESS_READ) {
+    if (s->data.loan.access != NL_ACCESS_READ) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, s->span,
              "ALLOCATED-DOMAIN-LOAN",
-             "bounded domain loan requires read authority in Some world");
+             "a LifetimeDomain is lent only to be read");
         return 0;
     }
     NLSemanticContext *c = check->context;
@@ -22136,7 +22177,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
                                        values[i], 0, &symbol),
                   span))
             goto failure;
-        if (nl_ordinary_copy_product_type(c, function.parameters[i]) ||
+        if (nl_ordinary_scalar_loan_type(c, function.parameters[i]) ||
+            nl_ordinary_copy_product_type(c, function.parameters[i]) ||
             nl_fixed_array_type(c, function.parameters[i]) ||
             nl_ordinary_copy_sum_type(c, function.parameters[i]) ||
             nl_owner_product_type(c, function.parameters[i]))
