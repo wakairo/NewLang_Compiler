@@ -20,9 +20,9 @@ WRONG = {
     "that the facts of a proof were not all compared": ("!contradicts(&used) && !used.cut", "!contradicts(&used)"),
     "one combination of the limit": ("search->combinations == search->limit", "search->combinations + 1 >= search->limit"),
     "that a proof would need more facts": ("        search->cut |= goal->count > 0;\n", ""),
-    "that a sum has too many terms": ("""needed < 0 ? needed : -needed)) {
-        search->cut = true;
-""", """needed < 0 ? needed : -needed)) {
+    "that a sum has too many terms": ("""!add_product(&rest->constant, 1 - times, 1))) {
+        *cut = true;
+""", """!add_product(&rest->constant, 1 - times, 1))) {
 """),
     "one of the facts": ("depth <= MAX_COMBINED_FACTS", "depth < MAX_COMBINED_FACTS"),
     "the bounds of the types in an example": ("example->values[i].value < 0 ||", "search->facts == NULL ||"),
@@ -37,7 +37,7 @@ WRONG = {
     "the atoms in a proof": ("        holds = !sum[i];\n", "        holds = true;\n"),
     "the sum of a proof": ("    holds = holds && sum[t->atom_count] < 0;\n", ""),
     "that a proof takes one from the goal": ("        if (holds && wrong)\n", "        if (false)\n"),
-    "the bounds of the types in a decision": ("                search->maximum(search->atoms, t->atoms[i]));\n", "                1);\n"),
+    "the bounds of the types in a decision": ("                search->how.maximum(search->how.atoms, t->atoms[i]));\n", "                1);\n"),
     "the facts under the values of a decision": ("(i < t->fact_count ? sum <= 0 : sum > 0)", "(i < t->fact_count || sum > 0)"),
     "what is not a whole number": ("            sign * form->terms[i].factor;\n", "            sign * (form->terms[i].factor > 0 ? 1 : -1);\n"),
 }
