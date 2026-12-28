@@ -59,9 +59,9 @@ typedef struct {
     const void *atoms;
     /* Each time that facts are combined, use that the goal is an integer. */
     bool rounds;
-    size_t *work;  /* NULL, or the steps so far */
-    size_t enough; /* after so many the answer is LIMIT, unless it is zero */
-    bool *failed;  /* set where memory ran out, which answers LIMIT */
+    size_t *work; /* NULL, or the steps so far */
+    size_t *room; /* NULL, or how many facts may still be looked at */
+    bool *failed; /* set where memory ran out, which answers LIMIT */
 } NLLinearSearch;
 
 /* A yes is a proof from the facts, whatever way it was found. */

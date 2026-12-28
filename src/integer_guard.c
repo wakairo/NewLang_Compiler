@@ -2830,7 +2830,7 @@ struct NLIntegerLinear {
     bool asked;
     bool versions, failed;
     size_t work;                 /* facts and steps, a measure of the time */
-    size_t enough;               /* of them, or zero */
+    size_t *room;                /* for the question, or NULL */
     bool wide;                   /* the second way of searching, see below */
     const NLLinearFact *lengths; /* of the spans in the forms just read */
     /* Facts that a limit left open. They stay out of every proof. */
@@ -2854,7 +2854,7 @@ static NLLinearSearch linear_search(NLIntegerLinear *l)
                             .atoms = l->atoms,
                             .rounds = l->wide,
                             .work = &l->work,
-                            .enough = l->enough,
+                            .room = l->room,
                             .failed = &l->failed};
 }
 
@@ -4687,7 +4687,7 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
             .home = goal->home ? goal->home : function_fragment(goal->fragment),
             .site = goal->fragment,
             .scope = &site,
-            .enough = first->proof_enough,
+            .room = first->proof_room,
             .wide = searches_wide(goal->fragment)};
         *found = linear_inquiry(&l, goal, path, &contradictory);
         if (!*found && !contradictory && path.finds && !l.failed && l.asked &&

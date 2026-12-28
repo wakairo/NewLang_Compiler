@@ -417,8 +417,9 @@ struct NLCheckedFragment {
     /* Of the questions of a whole check, in the fragment that it began with. No
      * limit if that is zero. */
     size_t proof_work, proof_limit;
-    /* Of one question. A question that only a summary asks has this limit. */
-    size_t proof_enough;
+    /* What is left for the questions that only a summary asks, while it does.
+     */
+    size_t *proof_room;
     /* A proof about this body read what only its caller knows. */
     const NLSemanticContext *unfinished; /* its world while it is checked */
     bool asked_caller;

@@ -78,7 +78,7 @@ typedef struct {
 typedef struct {
     Lent lent;
     size_t since, places;
-    size_t work;             /* of the questions about its results */
+    size_t room;             /* for the questions about its results */
     size_t function;         /* a loop can put another context in place */
     const NLValueId *values; /* of the parameters, at the entry */
     /* What holds of the result at every exit so far. */
@@ -592,6 +592,9 @@ static void summary_begin(const Check *definition, size_t function,
     draft->places = places;
     draft->function = function;
     draft->values = values;
+    /* No definition is refused for want of an answer, and none takes much
+     * longer for one. */
+    draft->room = 4000000;
     c->summaries->draft = draft;
 }
 
@@ -647,21 +650,16 @@ static void number_order(const Check *check, SummaryDraft *draft,
     NLCheckedNodeId id, other;
     if (!nl_integer_kind(check->context->types[number.type - 1].view.kind))
         return;
-    /* No definition is refused for want of an answer here, and none takes much
-     * longer for it. The work does not count as the program's. */
-    enum {
-        SUMMARY_WORK = 4000000
-    };
+    /* The work does not count as the program's. */
     NLCheckedFragment *const artifact = check->artifact;
     const size_t work = artifact->proof_work, limit = artifact->proof_limit;
-    if (draft->work >= SUMMARY_WORK)
-        return;
     NLCheckStatus status = nl_checked_add(check->artifact, operand, &id);
     *failed |= status == NL_CHECK_OUT_OF_MEMORY;
     if (status != NL_CHECK_OK)
         return;
-    for (size_t i = 0; i < f->count && i < 32 && draft->work < SUMMARY_WORK;
-         ++i) {
+    artifact->proof_limit = 0;
+    artifact->proof_room = &draft->room;
+    for (size_t i = 0; i < f->count && i < 32 && draft->room; ++i) {
         operand.results[0].value = draft->values[i];
         if (!draft->values[i] || f->parameters[i] != number.type)
             continue;
@@ -671,17 +669,14 @@ static void number_order(const Check *check, SummaryDraft *draft,
             break;
         const bool same = nl_integer_same_copy(check->artifact, check->context,
                                                number.value, draft->values[i]);
-        artifact->proof_limit = 0;
-        artifact->proof_enough = SUMMARY_WORK - draft->work;
         if (same || number_at_most(check, id, other, ends))
             out->at_most |= UINT32_C(1) << i;
         if (same || number_at_most(check, other, id, ends))
             out->at_least |= UINT32_C(1) << i;
-        draft->work += artifact->proof_work - work;
-        artifact->proof_work = work;
     }
+    artifact->proof_work = work;
     artifact->proof_limit = limit;
-    artifact->proof_enough = 0;
+    artifact->proof_room = NULL;
     nl_checked_drop(check->artifact, count);
 }
 

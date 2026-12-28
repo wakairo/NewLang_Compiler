@@ -712,19 +712,33 @@ done:
     return answer;
 }
 
+static void spend(size_t *room, size_t facts)
+{
+    *room -= facts < *room ? facts : *room;
+}
+
 /* The short search has most proofs, and has them quickly. */
 static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 {
-    if (search->how.enough && *search->how.work >= search->how.enough)
+    size_t *const room = search->how.room, *const work = search->how.work;
+    const size_t before = work ? *work : 0;
+    size_t facts = 1;
+    if (room && !*room)
         return NL_LINEAR_LIMIT;
+    for (const NLLinearFact *f = room ? search->facts : NULL; f; f = f->next)
+        ++facts;
     const NLLinearAnswer early = search_all(search, goal, MAX_COMBINATIONS);
-    if (search->how.work)
-        *search->how.work += search->combinations;
-    if (early != NL_LINEAR_LIMIT)
+    if (work)
+        *work += search->combinations;
+    if (room)
+        spend(room, (search->combinations + 1) * facts);
+    if (early != NL_LINEAR_LIMIT || (room && !*room))
         return early;
     /* Both answers were checked against the facts, so the order is only a
      * matter of cost. */
     const NLLinearAnswer exact = decide(search, goal);
+    if (room && work)
+        spend(room, *work - before);
     return exact == NL_LINEAR_LIMIT && has_example(search, goal) ? NL_LINEAR_NO
                                                                  : exact;
 }
