@@ -2989,7 +2989,7 @@ normalizationはsource semanticsではなくartifact optimizationである。
 
 ## 13.5c function / generic / callable semantic summary
 
-この版の公開 source には、普通の direct function と §25.2a の inline consumer に必要なこの節の責務を適用する。generic body、dependent call、汎用 callable formal の要約は将来の条件である。
+この版の公開 source には、普通の direct function に必要なこの節の責務を適用する。generic body、dependent call、callable の要約は将来の条件である。
 
 ### function boundary is not a dependency boundary
 
@@ -4950,7 +4950,7 @@ unreachable textからterminator後のnormal availability/stateを捏造して�
 
 ## 19.2 nonescaping callable block
 
-この版で inline nonescaping callable block を使う実 source は §25.2a の `consume_array` の consumer 位置である。一般の callable 型・利用者定義 formal・forwarding と専用 `leave` 構文は Deferred。inline block の形は次のとおり。
+この版の公開 source に、inline nonescaping callable block を使う位置は無い。§§19.2–19.5 は、後の版で選ぶ時の意味条件である。§25.2a の `consume_array` の consumer 位置、一般の callable 型・利用者定義 formal・forwarding と専用 `leave` 構文は Deferred。inline block の形は次のとおり。
 
 ```text
 { |x: T| ... }
@@ -6042,7 +6042,9 @@ result ptrはparentのBackingRegion / object-incarnation / projection provenance
 
 ## 25.2a whole-value Array consuming decomposition
 
-既に source で利用できる complete な `Array<T,N>` の実値に、`consume_array(array, { |item: T| … })` を適用できる。T と N は第1引数の解決済み型から決まる。consumer は第2引数の inline nonescaping callable block とし、binder の明示型を実 element type と一致させ、各正常完了は `unit` を返す。§19.2–4 の規則を使う。この専用位置で inline block を選び、一般の callable 型、呼出可能値を取る新しい source、明示型引数つきの generic function 呼出し、Array の構築・受渡し形式は追加しない。lookup は §24 冒頭と同じ lexical-first とする。
+`consume_array` は **Deferred** とする。non-Copy の要素を持つ Array の構築（§25.2b）を選ぶ版で、一緒に選ぶ。この版で構築できる Array は Copy で、要素は §25.9 の span から `loop` で読める。この節の残りは、選ぶ時の意味条件である。
+
+既に source で利用できる complete な `Array<T,N>` の実値に、`consume_array(array, { |item: T| … })` を適用する。T と N は第1引数の解決済み型から決まる。consumer は第2引数の inline nonescaping callable block とし、binder の明示型を実 element type と一致させ、各正常完了は `unit` を返す。§19.2–4 の規則を使う。この専用位置で inline block を選び、一般の callable 型、呼出可能値を取る新しい source、明示型引数つきの generic function 呼出し、Array の構築・受渡し形式は追加しない。lookup は §24 冒頭と同じ lexical-first とする。
 
 call siteのArray argumentは§4.7のordinary value-use ruleに従う。
 
@@ -6100,7 +6102,7 @@ v0ではrecoverable mid-decomposition failure protocolを導入しない。
 
 各初期化子は厳密な `T` 型の適格な式で、個数は `N` と一致する。記述順に一度ずつ完全評価し、対応する index の実 fixed child を初期化する。全初期化と layout 検査が成立した一つの Array 値を得る。部分初期化を公開しない。`N=0` では初期化子はなく `{}` と書く。実要素と有効な index は0、Array 自体の object size は §25.1 に従う。
 
-完成した値は普通の local、全体の Copy、及び §18.1 の普通の非 generic 関数の値 parameter・result に使える。Copy した別の local は別配置で、その子への更新は元の Array の子を更新しない。通常の値や子が持つ依存は Copy や値の受渡しでも保つ。例えば `Array<u8,2>{u8(1), u8(2)}`、`Array<bool,0>{}`、`Array<Option<u8>,4>{e0, e1, e2, e3}` は同じ規則の例である。`consume_array` は §25.2a の全体値と実要素の規則に従う。
+完成した値は普通の local、全体の Copy、及び §18.1 の普通の非 generic 関数の値 parameter・result に使える。Copy した別の local は別配置で、その子への更新は元の Array の子を更新しない。通常の値や子が持つ依存は Copy や値の受渡しでも保つ。例えば `Array<u8,2>{u8(1), u8(2)}`、`Array<bool,0>{}`、`Array<Option<u8>,4>{e0, e1, e2, e3}` は同じ規則の例である。
 
 要素の公開アクセスは §25.9 の実 lexical loan から得る span を使う。実 `usize` の範囲、child の identity、access mode、実 scope と依存を確認する。実 child の read や replace は §17.4、要素の match は該当する既存の規則に従い、実旧値・sibling・各到達辺の post-state を区別する。non-Copy Array の新しい公開構築と普通の関数値境界、Array の Copy 積 field（§16.4）、利用者定義 generic の新しい適格位置、§25.11 が選ばない span parameter、一般の ref parameter、ref／span result は Deferred。
 
@@ -8895,14 +8897,14 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 
 | 裁定 | 内容 |
 | --- | --- |
-| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）、既に得た Array 値の `consume_array`（§25.2a）。 |
+| v0 で選ぶ | 現 whole raw の `storage_len`、scalar byte read/write、overlap-safe copy（§24）。適格な Copy 固定 Array の構築・ordinary local・全体 Copy・非 generic 関数の値 parameter／result（§§18.1、25.2b）、実 lexical loan 由来の span と element／subspan（§25.9）、普通の非 generic 関数の span 仮引数と `Option<span<mode,T>>` 仮引数（§25.11）。 |
 | v0 で選ぶ | C から Pank の関数を呼ぶ入口 `export(c)`。数、`bool`、`byte`、それらの範囲と固定 Array、C の文字列、中を見ない C の型の ref（§31.1）。 |
 | v0 で選ぶ | Pank から C の関数を呼ぶ宣言 `unchecked extern(c) fn` と、中を見ない C の型 `extern(c) type`（§31.2）。 |
 | v0 で選ぶ | 長さの等しい二つの span の間で要素をまとめて写す `copy_elements`（§25.6a）。 |
 | v0 で選ぶ | 実行時の長さの `HeapArray<T>`。ゼロ初期化する確保、全要素の span、解放、積の field、持ち主の入替え（§3.2c）。それと、それを持つ積を運ぶ `Option` と利用者の直和（§26.26a）。 |
 | v0 で選ぶ | Copy な具体的な直和への `ref` の、普通の非 generic 関数の仮引数（§26.14a）。 |
 | v0 で選ぶ | Domain の構成・終了・全体移送、既存 exact-layout と `Option<OneBacking>`、既存の具体的な closed sum（§§3.2a、14.5、26.1）。 |
-| Deferred | `HeapArray` を内包する値の置換、`HeapArray` の伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、Array の Copy 積 field、一般の ref formal（§26.14a を除く）、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
+| Deferred | `HeapArray` を内包する値の置換、`HeapArray` の伸長・初期化しない確保（§3.2c）、address-sensitive value の専用 in-place 終了、追加の Domain・allocator API／failure representation、§13.8 外の lexical loan、non-Copy Array の新規構築・普通の関数値境界、`consume_array`（§25.2a）、Array の Copy 積 field、一般の ref formal（§26.14a を除く）、§25.11 が選ばない span formal、borrowed result、利用者定義 generic sum、追加の sum 使用位置。 |
 | Deferred | general external/static backing、device／MMIO と、§§31.1–31.2 を除く public FFI、公開 trap／abort／halt、persistent function pointer。§3.1 の import obligation を保ち、shared／aliased／device view から safe BackingRegion を発行しない。§14 の foreign construction は将来の extension point。対象の検証では private な platform／unchecked hook、実験用の C compatibility frontend や生成 shim を使える。これらは §§31.1–31.2 のほかに、公開の import／FFI source や新たな検証実行の認可を発行しない。§8 の `assert(P)` 等が所定の条件で起こす diagnostic trap と、§29 の fatal diagnostic の扱いは維持する。 |
 | 実装側の後工程 | direct C aggregate ABI lowering／aggregate varargs 最適化。最初の実装は厳密な ABI の処理を generated C shim に委ねられる。 |
 
@@ -8969,7 +8971,7 @@ let q = n / d;
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
-| Array の全体構築・状態と inline consumer（§§19.2–5、25.2a–b、25.9） | 初期化は各 fixed child に対応する。consume_array は Array の正規の値使用後、各実要素を順に一度だけ fresh binder へ渡す。各 invocation は unit で終了し、ゼロ要素の呼出しは無い。 | 各実要素・scope、Array 全体の availability、各 invocation の責務・外側の捕獲状態の保存を検査する。途中の部分移動や捕獲の逃避を許さない。 | 選択済み構築の実型・全初期化・layout と、固定 N に対する有限な inline body の実効果を確認する。source で構築できない N／T は意味条件の検証と区別する。 | 静的証明。invocation 内で要素の責務と貸出を閉じる。別の producer・escape・一般の callable source が必要なら手段なし。 |
+| Array の全体構築と状態（§§25.2b、25.9） | 初期化は各 fixed child に対応する。全体の Copy は別の配置を作る。 | 各実要素・scope、Array 全体の availability を検査する。 | 選択済み構築の実型・全初期化・layout を確認する。source で構築できない N／T は意味条件の検証と区別する。 | 静的証明。別の producer が必要なら手段なし。 |
 
 ## 34.12 型・値・状態の共通操作
 

@@ -12,10 +12,13 @@
 | --- | --- | --- | --- | --- |
 | E1 | §§16.1、27.1 | 同じ scope にある名前をもう一度束縛できるかを、§27.1a（2つの結果の受取り）にしか書いていない。普通の `let` と全体分解の文は黙っている | 束縛名は、その字句 scope でまだ導入されていない名前とする。消費済みの束縛の名前も、もう使えない。内側の scope では、外側と同じ名前を導入してよい | **版は書いていなかった。後で拒否と決めた。** 実装が先に拒否していた。§16.1 には本文に反映済み（`7644e67a`） |
 | E2 | §§5.2、7.4 | `a + b + c` を書けるかを直接書いた文が無い。§7.4 が「一般のグループ化括弧、比較の連鎖、算術との一般的な優先順位は選ばない」と書くだけである | 算術、shift、比較の二項演算は、一つの式に一つだけ書ける。項の中でさらに計算する時は、`let` で受けるか、字句 block `{ … }` を項に置く。`&&` と `\|\|` の列は §7.4 に従う | 変わらない |
-| E3 | §5.6 | 「この節で定義する型の組」と書きながら、固定幅の整数どうしの組を挙げていない。`usize` と `mN` の変換は認めるが、保つべき `mN` の値を決めていない | 値変換の組は、`iN`、`uN`、`usize` のうち異なる二つの型、`usize` と `mN` の両方向、`byte` と `u8` の両方向とする。変換での `mN` の値は、0以上 2^N 未満の代表とする。同じ型どうし、固定幅の `iN`／`uN` と `mN`、`mN` どうし、`byte` と `u8` 以外、`bool` との変換は、この版では定義しない | `usize` と `mN` の変換は**版の中で、未実装**。`mN` の代表は、**版は書いていなかった。後で決めた。** ほかは変わらない。[裁定](https://github.com/wakairo/NewLang_Compiler/issues/2546#issuecomment-8091949941) |
+| E3 | §5.6 | 「この節で定義する型の組」と書きながら、固定幅の整数どうしの組を挙げていない。`usize` と `mN` の変換は認めるが、保つべき `mN` の値を決めていない | 値変換の組は、`iN`、`uN`、`usize` のうち異なる二つの型、`usize` と `mN` の両方向、`byte` と `u8` の両方向とする。変換での `mN` の値は、0以上 2^N 未満の代表とする。同じ型どうし、固定幅の `iN`／`uN` と `mN`、`mN` どうし、`byte` と `u8` 以外、`bool` との変換は、この版では定義しない | `usize` と `mN` の変換は**版の中**（版の時は未実装。main `8df83439` は受理する）。`mN` の代表は、**版は書いていなかった。後で決めた。** ほかは変わらない。[裁定](https://github.com/wakairo/NewLang_Compiler/issues/2546#issuecomment-8091949941) |
 | E4 | §§18.1、18.1a、18.1c、34.6 | §18.1 の例と §18.1a は `ref` の仮引数を使うのに、§34.6 は「一般の ref formal」を Deferred とする。どこまでが「一般」かが無い | 普通の非 generic 関数は、数値型、`bool`、`byte`、完成した積への `ref` を仮引数にできる。具体的な直和への `ref` は §18.1c に従う。§34.6 の「一般の ref formal」は、このほかの `ref` を指す | **版の中。** §34.6 の「一般の」は、版の例が使う `ref` を除いた残りと読む。積への `ref` は、版の時の実装は断り、今は受理する |
 | E5 | §§5.1a、5.2、6.2 | `bool` どうし、`byte` どうしの `==` があるかを書いていない | `bool` と `byte` に比較の演算は定義しない。`byte` は `u8` へ変換して比べる | 変わらない |
 | E6 | §29 | スタック領域が足りなくなった時に、何を守るかを書いていない | スタック領域の枯渇は、プログラムの異常終了を引き起こしてよい。ただし、メモリ安全性が損なわれてはならない。実装は、用いる方法と、成り立つ環境の条件を示す。全文は §29 の「スタック領域の枯渇」 | 変わらない。**版は書いていなかった。後で決めた**（[オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8135709236)）。実装が満たす条件と、満たさない所は [スタックが足りなくなった時の安全](../NewLang_Stack_Safety.md) |
+| E7 | §§13.5c、19.2–19.5、25.2a、25.2b、34.6、34.11 | `consume_array` を選びながら、それが要る唯一の値（non-Copy の要素を持つ Array）の構築を §25.2b と §34.6 が Deferred としている | `consume_array` と、その引数にだけ現れる callable block の source を Deferred とする。non-Copy の要素を持つ Array の構築を選ぶ版で、一緒に選ぶ。意味条件の文は残す | **版を狭めた**（[オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8151781184)）。今の版では、それが要る値を作れない。書けなくなる計算は無い（span と `loop` で書ける）。受理していた source も無い |
+
+**E7 で、適合の表の分母を99行から98行へ減らした。達成した行が増えたのではない。** 達成は、減らす前も後も94行である（main `8df83439`、[測定](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8151593370)）。
 
 E1 の理由で断られる正しそうな例は、適合の失敗に数えず、別の列に数えて残す。今は独立の測定の原本4件である（[記録](https://github.com/wakairo/NewLang_Compiler/issues/2477#issuecomment-8033570825)）。
 
@@ -35,7 +38,7 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A8 | Pank から C を呼ぶ宣言 `extern(c)` と、中を見ない C の型 | §31.2（§§13.5c、18.1、29、31、31.1、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2531#issuecomment-8080748100) |
 | A9 | 持ち主を運ぶ直和と `Option` | §26.26a（§§3.2c、16.3.7、18.1e、26.1、26.2、34.6） | [C](https://github.com/wakairo/NewLang_Compiler/issues/2533#issuecomment-8087225587) |
 | A10 | `HeapArray<T>` の持ち主の入替え。`ref<write,HeapArray<T>>` 越しの `replace` | §3.2c（§§17.1、17.4、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) |
-| A11 | Copy な具体的な直和への `ref` の、普通の関数の仮引数。**実装はまだ一部**（local の直和を貸して渡す形は受理し、要素の ref から渡す形などは断る） | §26.14a（§§18.1c、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) |
+| A11 | Copy な具体的な直和への `ref` の、普通の関数の仮引数。main `8df83439` は、local の貸出し、固定 Array の要素、直和の payload、仮引数の中継から渡す形を受理する | §26.14a（§§18.1c、34.6） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8110029281) |
 | A12 | 1つの式に2つ以上の二項演算を書く時の、結びつく順 | §5.2（§7.4） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118215312) |
 | A13 | `bool` の否定 `!` | §7.4 | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118266863) |
 | A14 | `assert` の中の計算、`len`、`!`、`{ }` | §8.4 | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118323510) |
