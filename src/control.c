@@ -1191,12 +1191,6 @@ void nl_loop_header_destroy(NLLoopHeader *h)
     }
 }
 
-static bool absent_variant(const NLSemanticValueView *sum, size_t variant)
-{
-    return sum->variant ? sum->variant != variant
-                        : sum->absent_variants >> (variant - 1) & 1;
-}
-
 /* What the iteration assumes of a package has to hold of the one that a
  * Continue supplies, member by member. */
 static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
@@ -1243,10 +1237,10 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
                                                     b->sum_payload, depth + 1));
     for (size_t v = 1; v <= NL_SEMANTIC_MAX_VARIANTS; ++v) {
         const NLValueId bounds = nl_sem_payload_bounds(a, v);
-        if (absent_variant(b, v)) {
+        if (nl_sem_absent_variant(b, v)) {
             continue;
         }
-        if (absent_variant(a, v) ||
+        if (nl_sem_absent_variant(a, v) ||
             (bounds &&
              !package_includes(h, bounds, c,
                                b->variant ? b->sum_payload

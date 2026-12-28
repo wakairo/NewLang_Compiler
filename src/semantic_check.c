@@ -1971,9 +1971,11 @@ static bool leave_borrowed_arm(Check *check, const BorrowedArm *arm)
     NLSemanticValueView *const whole =
         &c->values[c->places[arm->root - 1].current_value - 1];
     if (!whole->variant) {
-        whole->absent_variants = ~(UINT32_C(1) << (arm->variant - 1));
-        whole->absent_variants &=
-            (UINT32_C(1) << c->types[whole->type - 1].view.variant_count) - 1;
+        const size_t count = c->types[whole->type - 1].view.variant_count;
+        whole->absent_variants = 0;
+        for (size_t v = 1; v <= count; ++v)
+            if (v != arm->variant)
+                whole->absent_variants |= nl_sem_variant_bit(v);
     }
     return false;
 }
@@ -11351,12 +11353,6 @@ static void *join_room(Check *check, size_t edges, size_t size,
     return room->entries;
 }
 
-static bool absent_variant(const NLSemanticValueView *sum, size_t variant)
-{
-    return sum->variant ? sum->variant != variant
-                        : sum->absent_variants >> (variant - 1) & 1;
-}
-
 /* An incoming link may mention only originals already present in the common
  * world. The same numeric IDs can otherwise refer to separate branch-local
  * allocations. Preserve the whole set and never infer a writable loan. */
@@ -11468,7 +11464,7 @@ static bool incoming_payload(const CopyIncoming *incoming, size_t count,
     for (size_t edge = 0; edge < count; ++edge) {
         const CopyIncoming in = incoming[edge];
         const NLSemanticValueView *sum = &in.world->values[in.value - 1];
-        if (absent_variant(sum, variant))
+        if (nl_sem_absent_variant(sum, variant))
             continue;
         const NLValueId member = sum->variant
                                      ? sum->sum_payload
@@ -11506,11 +11502,11 @@ static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
     for (size_t v = 1; v <= link->view.variant_count; ++v) {
         size_t i = 0;
         while (i < count &&
-               absent_variant(&incoming[i].world->values[incoming[i].value - 1],
-                              v))
+               nl_sem_absent_variant(
+                   &incoming[i].world->values[incoming[i].value - 1], v))
             ++i;
         if (!value.variant && i == count)
-            value.absent_variants |= UINT32_C(1) << (v - 1);
+            value.absent_variants |= nl_sem_variant_bit(v);
         const NLTypeId type = link->variant_types[v - 1];
         if (!type || (value.variant && value.variant != v))
             continue;
@@ -11613,15 +11609,16 @@ static bool join_bounds(Check *check, NLValueId joined,
                                  &supplied) ||
                join_bounds(check, value.sum_payload, members, supplied, span);
     const size_t variants = c->types[value.type - 1].view.variant_count;
-    uint32_t absent = 0;
+    uint64_t absent = 0;
     NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
     for (size_t v = 1; v <= variants; ++v) {
         size_t edge = 0;
         while (edge < count &&
-               absent_variant(
+               nl_sem_absent_variant(
                    &incoming[edge].world->values[incoming[edge].value - 1], v))
             ++edge;
-        absent |= (uint32_t)(edge == count) << (v - 1);
+        if (edge == count)
+            absent |= nl_sem_variant_bit(v);
         const NLTypeId type = c->types[value.type - 1].variant_types[v - 1];
         const bool known =
             type && incoming_payload(incoming, count, v, members, &supplied);
@@ -11784,12 +11781,12 @@ static bool different_links(const NLSemanticContext *c, CopyIncoming a,
             for (size_t i = 0; i < 2; ++i) {
                 const NLSemanticValueView *sum = i ? y : x;
                 payload[i] = (CopyIncoming){
-                    edge[i].world, absent_variant(sum, v) ? 0
+                    edge[i].world, nl_sem_absent_variant(sum, v) ? 0
                                    : sum->variant
                                        ? sum->sum_payload
                                        : nl_sem_payload_bounds(sum, v)};
             }
-            if (absent_variant(x, v) != absent_variant(y, v) ||
+            if (nl_sem_absent_variant(x, v) != nl_sem_absent_variant(y, v) ||
                 different_links(c, payload[0], payload[1]))
                 return true;
         }

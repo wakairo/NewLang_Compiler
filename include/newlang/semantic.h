@@ -188,8 +188,8 @@ typedef struct {
     bool scalar_known;
     bool span_open;
     bool span_formal; /* its length is unknown, whatever this call passed */
-    uint8_t reserved;
-    uint32_t absent_variants; /* see payload_bounds */
+    uint8_t reserved[5];
+    uint64_t absent_variants; /* see payload_bounds */
     size_t scalar_value;
     NLScalarBounds scalar_bounds;
     /* For a sum of unknown variant: an ended package per variant that holds

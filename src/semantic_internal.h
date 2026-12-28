@@ -86,6 +86,19 @@ static inline bool nl_same_ids(const size_t *a, const size_t *b, size_t count)
 }
 NLCheckStatus nl_sem_set_fields(NLSemanticContext *, NLValueId,
                                 const NLValueId *, size_t);
+_Static_assert(NL_SEMANTIC_MAX_VARIANTS <= 64,
+               "a set of variants has a bit for each of them");
+static inline uint64_t nl_sem_variant_bit(size_t variant)
+{
+    return UINT64_C(1) << (variant - 1);
+}
+/* The value never has this variant. */
+static inline bool nl_sem_absent_variant(const NLSemanticValueView *sum,
+                                         size_t variant)
+{
+    return sum->variant ? sum->variant != variant
+                        : sum->absent_variants & nl_sem_variant_bit(variant);
+}
 /* What is known of the payload that the value has as this variant. */
 static inline NLValueId nl_sem_payload_bounds(const NLSemanticValueView *value,
                                               size_t variant)

@@ -20,7 +20,7 @@ typedef struct {
 /* A member that is added to these views has to be compared below. The reading
  * of the unit (ordinary_only, specialized, unentered) is the same in all its
  * worlds. */
-_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 320 &&
+_Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 328 &&
                                        sizeof(NLSemanticPlaceView) == 144 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
