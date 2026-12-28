@@ -166,6 +166,23 @@ NEVER = {
         ("a call", f"let x = below(usize(0), usize({1 - noted})); let y = usize({9 * noted}) - x; let z = usize(9) / {{ x + usize({1 - noted}) }};"),
         ("a choice", f"let r = usize(0); let x = if (r <= n) {{ r }} else {{ n }}; let z = usize(9) / {{ x + usize({1 - noted}) }};"))
 }
+COUNT = ("let c = loop (j = usize(0), n = usize(0)) { if (j >= len(s)) { break n; } else { unit }; "
+         "let m = if (read(element(s, j)) == u8(3)) { n + usize(1) } else { n }; continue(j + usize(1), m); }; ")
+# What a summary asks at a return is not the program's work, and has a bound of its own. The first is close to what a
+# program may use. The second has many returns and parameters.
+RETURNS = {
+    "close to the limit": (
+        "fn tried(s: span<write,u8>, a: usize) -> usize { " + COUNT + "let w = c; "
+        "if (w == usize(0)) { return usize(1); } else { unit }; let h = len(s) / w; "
+        "if (a >= w || c >= h) { return usize(2); } else { unit }; "
+        "let x = c * w + a; store(element(s, x), u8(2)); x }", 0),
+    "many returns": (
+        f"fn tried(s: span<write,u8>, a: usize, b: usize{''.join(f', q{i}: usize' for i in range(14))}) -> usize {{ "
+        + COUNT + "if (c == usize(0)) { return usize(0); } else { unit }; let h = len(s) / c; "
+        "if (a >= c || b >= h) { return usize(2); } else { unit }; "
+        + "".join(f"if (a == usize({i})) {{ return c; }} else {{ unit }}; " for i in range(120))
+        + "let x = b * c + a; store(element(s, x), u8(2)); x }", 0),
+}
 
 
 def note(case):
@@ -182,6 +199,6 @@ def note(case):
 cases = [(name, wanted, tried) for name, pair in PAIRS.items() for wanted, tried in zip((3, 0), pair)]
 with ThreadPoolExecutor(4) as pool:
     faults = [fault for found in pool.map(check, cases) for fault in found]
-    faults += [fault for found in pool.map(note, NEVER.items()) for fault in found]
-print("\n".join(faults) or f"{len(cases) + len(NEVER)} functions as expected")
+    faults += [fault for found in pool.map(note, (NEVER | RETURNS).items()) for fault in found]
+print("\n".join(faults) or f"{len(cases) + len(NEVER) + len(RETURNS)} functions as expected")
 sys.exit(bool(faults))
