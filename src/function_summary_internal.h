@@ -595,8 +595,7 @@ static void number_order(const Check *check, const SummaryDraft *draft,
                          NLCheckedResult number, Relation *out)
 {
     const NLFunctionEntry *const f = draft->function;
-    size_t *const nodes = &check->artifact->count;
-    const size_t count = *nodes;
+    const size_t count = check->artifact->count;
     /* The question needs an operand that names each number. */
     NLCheckedNodeView operand = {.kind = NL_CHECKED_IDENTIFIER,
                                  .type = number.type,
@@ -617,9 +616,8 @@ static void number_order(const Check *check, const SummaryDraft *draft,
             out->at_most |= UINT32_C(1) << i;
         if (same || number_at_most(check, other, id))
             out->at_least |= UINT32_C(1) << i;
-        *nodes = id;
     }
-    *nodes = count;
+    nl_checked_drop(check->artifact, count);
 }
 
 /* Every Return and the end of the body tell what they give back. The order of

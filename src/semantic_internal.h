@@ -598,6 +598,9 @@ NLCheckedNodeId nl_checked_issued(const NLCheckedFragment *, NLValueId,
 NLCheckedNodeId nl_checked_package_copy(const NLCheckedFragment *,
                                         NLCheckedNodeId before);
 void nl_checked_reissue(NLCheckedFragment *);
+/* Takes back the nodes after the first `count`. The index of what issued a
+ * value then starts again, so nothing else may lower the count. */
+void nl_checked_drop(NLCheckedFragment *, size_t count);
 NLCheckStatus nl_checked_add(NLCheckedFragment *, NLCheckedNodeView,
                              NLCheckedNodeId *);
 
