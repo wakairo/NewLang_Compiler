@@ -6714,6 +6714,8 @@ done:
 typedef struct {
     const NLSource *source; /* input: loaded once, for both readings */
     bool ordinary;          /* input: the reading to use */
+    bool with_bodies;       /* input: no definition goes by a summary */
+    bool defined;           /* output: every definition passes */
     bool retained;          /* output: the unit has a bounded declaration */
     bool specialized;       /* output: a specialized route took a loop */
     bool undeclared;        /* output: it refused that declaration itself */
@@ -6824,6 +6826,7 @@ static int compile_v0_reading(const char *path, bool check_only,
         goto cleanup;
     }
     context->ordinary_only = reading->ordinary;
+    context->with_bodies = reading->with_bodies;
     context->specialized = &reading->specialized;
     context->unentered = &reading->unentered;
     context->summaries = reading->summaries;
@@ -6845,6 +6848,7 @@ static int compile_v0_reading(const char *path, bool check_only,
                                       &diagnostic_path);
         goto cleanup;
     }
+    reading->defined = true;
 
     for (size_t i = 0; i < context->function_count; ++i)
         reading->recursive |= context->functions[i].summary != NULL;
@@ -7332,19 +7336,32 @@ static int compile_unit(const char *path, const NLSource *source,
     };
     kept_source = source;
     for (size_t i = 0; i < 2; ++i) {
-        if (audit && !(readings[i].summaries = nl_summaries_create())) {
+        if (audit && !(readings[i].summaries = nl_summaries_create(true))) {
             results[i] =
                 report_error("SUMMARY-AUDIT", "out of memory", path, 1);
             selected = i;
             break;
         }
-        diagnostics = stages[i].stream;
-        kept_refusal = &refusals[i];
-        results[i] =
-            compile_v0_reading(path, check_only, export_name, output, library,
-                               assume_contracts, &readings[i]);
-        diagnostics = NULL;
-        kept_refusal = NULL;
+        /* An entry can be refused where every definition passes by the
+         * summaries. The check with the bodies then tells the place in them. */
+        for (bool again = true; again;) {
+            diagnostics = stages[i].stream;
+            kept_refusal = &refusals[i];
+            results[i] =
+                compile_v0_reading(path, check_only, export_name, output,
+                                   library, assume_contracts, &readings[i]);
+            diagnostics = NULL;
+            kept_refusal = NULL;
+            again = results[i] == CHECK_REFUSED && readings[i].defined &&
+                    readings[i].status != NL_CHECK_OUT_OF_MEMORY &&
+                    !readings[i].with_bodies && !audit &&
+                    close_stage(&stages[i], NULL) && open_stage(&stages[i]);
+            if (again) {
+                refusals[i] = (NLRefusal){0};
+                readings[i] = (UnitReading){
+                    .source = source, .ordinary = i == 1, .with_bodies = true};
+            }
+        }
         const NLCheckStatus status = readings[i].status;
         const bool decided = results[i] <= 1 ||
                              status == NL_CHECK_SEMANTIC_ERROR ||

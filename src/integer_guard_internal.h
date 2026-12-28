@@ -204,6 +204,9 @@ typedef struct {
     /* Called when the answer is yes only because nothing gets here. */
     void (*unentered)(void *context);
 } NLIntegerPath;
+/* The fragment that a check began with. It counts the work of all its
+ * questions. */
+NLCheckedFragment *nl_checked_first_fragment(const NLCheckedFragment *);
 /* Whether the facts of this path contradict each other. */
 bool nl_integer_linear_unentered(const NLCheckedFragment *,
                                  const NLSemanticContext *, NLIntegerPath,

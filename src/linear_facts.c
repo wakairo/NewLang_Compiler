@@ -220,7 +220,7 @@ static bool example_holds(const Example *example, const Search *search,
                 search->how.maximum(search->how.atoms, example->values[i].atom))
             return false;
     for (const NLLinearFact *f = search->facts; f; f = f->next)
-        if (!example_sum(example, &f->form, &sum) ||
+        if (!example_sum(example, f->form, &sum) ||
             (f->unequal ? !sum : sum > 0))
             return false;
     return !wrong || (example_sum(example, wrong, &sum) && sum <= 0);
@@ -243,7 +243,7 @@ static bool has_example(const Search *search, const NLLinearForm *goal)
             return false;
         for (const NLLinearFact *f = search->facts; f; f = f->next)
             if (!(f->unequal ? example_part : example_repair)(
-                    &example, search, &f->form, round, &changed))
+                    &example, search, f->form, round, &changed))
                 return false;
     }
     return example_holds(&example, search, goal ? &wrong : NULL);
@@ -267,7 +267,7 @@ static bool contradicts(Search *search)
             NLLinearForm rest = {.constant = 1};
             if (f->unequal)
                 continue;
-            if (!nl_linear_add(&rest, &f->form, -1))
+            if (!nl_linear_add(&rest, f->form, -1))
                 search->cut = true;
             else if (at_most_zero(search, &rest, depth))
                 return true;
@@ -334,7 +334,7 @@ static bool combine(Search *search, const NLLinearForm *goal,
     if (!without(goal, fact, atom, search->how.rounds, &rest, &search->cut))
         return false;
     if (search->used)
-        search->used[search->used_count++].form = *fact;
+        search->used[search->used_count++].form = fact;
     const bool found = at_most_zero(search, &rest, depth - 1);
     if (search->used)
         --search->used_count;
@@ -359,8 +359,8 @@ static bool at_most_zero(Search *search, const NLLinearForm *goal, size_t depth)
     for (size_t i = first; i < last; ++i) {
         const size_t atom = goal->terms[i].atom;
         for (const NLLinearFact *f = search->facts; f; f = f->next)
-            if (!f->unequal && factor_of(&f->form, atom) &&
-                combine(search, goal, &f->form, atom, depth))
+            if (!f->unequal && factor_of(f->form, atom) &&
+                combine(search, goal, f->form, atom, depth))
                 return true;
         if (goal->terms[i].factor > 0) {
             NLLinearForm type = {
@@ -412,6 +412,7 @@ typedef struct {
     size_t fact_count, atom_count, rows, columns;
     size_t *row_names, *column_names; /* atoms first, then the rows */
     NLWide *cells; /* a row: multiple, constant, then one factor a column */
+    bool *failed;
 } Tableau;
 
 static void tableau_free(Tableau *t)
@@ -438,8 +439,10 @@ static bool add_atoms(Tableau *t, const NLLinearForm *form, size_t *capacity)
         if (t->atom_count == *capacity) {
             const size_t more = *capacity ? *capacity * 2 : 32;
             size_t *const atoms = realloc(t->atoms, more * sizeof(*atoms));
-            if (!atoms)
+            if (!atoms) {
+                *t->failed = true;
                 return false;
+            }
             t->atoms = atoms;
             *capacity = more;
         }
@@ -534,18 +537,20 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (const NLLinearFact *f = search->facts; f; f = f->next)
         count += !f->unequal;
     t->facts = malloc((count + 1) * sizeof(*t->facts));
+    *t->failed |= !t->facts;
     if (!t->facts || (goal && !add_atoms(t, goal, &capacity)))
         return false;
     for (const NLLinearFact *f = search->facts; f; f = f->next)
         if (!f->unequal) {
             t->facts[t->fact_count++] = f;
-            if (!add_atoms(t, &f->form, &capacity))
+            if (!add_atoms(t, f->form, &capacity))
                 return false;
         }
     t->columns = t->atom_count;
     t->rows = t->fact_count + t->atom_count + (goal != NULL);
     t->row_names = malloc((t->rows + t->columns) * sizeof(*t->row_names));
     t->cells = calloc(t->rows * (t->columns + 2) + 1, sizeof(*t->cells));
+    *t->failed |= !t->row_names || !t->cells;
     if (!t->row_names || !t->cells)
         return false;
     t->column_names = t->row_names + t->rows;
@@ -554,7 +559,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (size_t i = 0; i < t->rows; ++i)
         t->row_names[i] = t->columns + i;
     for (size_t i = 0; i < t->fact_count; ++i)
-        set_row(t, i, &t->facts[i]->form, -1, 0);
+        set_row(t, i, t->facts[i]->form, -1, 0);
     for (size_t i = 0; i < t->atom_count; ++i) {
         const NLLinearForm self = {.count = 1, .terms = {{t->atoms[i], 1}}};
         set_row(t, t->fact_count + i, &self, -1,
@@ -602,6 +607,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
     const NLWide *const cells = &t->cells[row * (t->columns + 2)];
     NLWide *const sum = calloc(t->atom_count + 1, sizeof(*sum));
     bool holds = sum != NULL;
+    *t->failed |= !holds;
     *used_count = 0;
     for (size_t i = 0; holds && i <= t->columns; ++i) {
         const size_t name = i ? t->column_names[i - 1] : t->row_names[row];
@@ -624,7 +630,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
             continue;
         }
         const bool wrong = at >= t->fact_count;
-        const NLLinearForm *const form = wrong ? goal : &t->facts[at]->form;
+        const NLLinearForm *const form = wrong ? goal : t->facts[at]->form;
         const NLWide times = wrong ? factor : -factor;
         holds = form && add_product(&sum[t->atom_count], form->constant, times);
         if (holds && wrong)
@@ -633,7 +639,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
             holds = add_product(&sum[column_of(t, form->terms[j].atom)],
                                 form->terms[j].factor, times);
         if (holds && !wrong && used)
-            used[(*used_count)++] = (NLLinearFact){.form = *form};
+            used[(*used_count)++] = (NLLinearFact){.form = form};
     }
     for (size_t i = 0; holds && i < t->atom_count; ++i)
         holds = !sum[i];
@@ -650,6 +656,7 @@ static bool values_hold(const Tableau *t, const Search *search,
     const size_t width = t->columns + 2;
     NLWide *const values = calloc(t->atom_count + 1, sizeof(*values));
     bool holds = values != NULL;
+    *t->failed |= !holds;
     for (size_t r = 0; holds && r < t->rows; ++r) {
         const NLWide *const cells = &t->cells[r * width];
         if (t->row_names[r] >= t->columns)
@@ -663,7 +670,7 @@ static bool values_hold(const Tableau *t, const Search *search,
             values[i] <= search->how.maximum(search->how.atoms, t->atoms[i]);
     for (size_t i = 0; holds && i < t->fact_count + (goal != NULL); ++i) {
         const NLLinearForm *const form =
-            i < t->fact_count ? &t->facts[i]->form : goal;
+            i < t->fact_count ? t->facts[i]->form : goal;
         NLWide sum = form->constant;
         for (size_t j = 0; holds && j < form->count; ++j)
             holds = add_product(&sum, values[column_of(t, form->terms[j].atom)],
@@ -682,6 +689,7 @@ static void keep_example(const Tableau *t, NLLinearExamples *examples)
     const size_t width = t->columns + 2;
     const size_t count = t->atom_count ? t->atoms[t->atom_count - 1] + 1 : 0;
     NLWide *const values = calloc(count + 1, sizeof(*values));
+    *t->failed |= !values;
     if (!values)
         return;
     for (size_t r = 0; r < t->rows; ++r)
@@ -734,7 +742,7 @@ static bool kept_example(const Search *search, const NLLinearForm *goal)
             continue;
         const NLLinearFact *f = search->facts;
         while (f && (f->unequal ||
-                     (kept_sum(values, count, &f->form, &sum) && sum <= 0)))
+                     (kept_sum(values, count, f->form, &sum) && sum <= 0)))
             f = f->next;
         if (!f)
             return true;
@@ -744,7 +752,7 @@ static bool kept_example(const Search *search, const NLLinearForm *goal)
 
 static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
 {
-    Tableau t = {0};
+    Tableau t = {.failed = search->how.failed};
     size_t row = 0, used_count = 0;
     NLLinearAnswer answer = NL_LINEAR_LIMIT;
     if (!tableau_start(&t, search, goal))
@@ -757,6 +765,7 @@ static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
     if (found == TABLEAU_PROOF) {
         NLLinearFact *const used =
             search->used ? malloc((t.fact_count + 1) * sizeof(*used)) : NULL;
+        *search->how.failed |= search->used && !used;
         if ((!search->used || used) &&
             proof_holds(&t, search, row, goal, used, &used_count)) {
             answer = NL_LINEAR_YES;
@@ -779,27 +788,33 @@ done:
     return answer;
 }
 
+static void spend(size_t *room, size_t facts)
+{
+    *room -= facts < *room ? facts : *room;
+}
+
 /* The same facts without those that another one of them already says. A path
  * that is read again brings most of them twice, and every row of the exact
  * decision makes all of its steps longer. Without memory for this, the facts
  * stay as they are. */
-static NLLinearFact *distinct_facts(const NLLinearFact *facts)
+static NLLinearFact *distinct_facts(const NLLinearFact *facts, bool *failed)
 {
     size_t count = 0, kept = 0;
     for (const NLLinearFact *f = facts; f; f = f->next)
         ++count;
     NLLinearFact *const all = count ? malloc(count * sizeof(*all)) : NULL;
+    *failed |= count && !all;
     for (const NLLinearFact *f = facts; all && f; f = f->next) {
         size_t i = 0;
         while (i < kept &&
                (all[i].unequal != f->unequal ||
-                !same_terms(&all[i].form, &f->form) ||
-                (f->unequal && all[i].form.constant != f->form.constant)))
+                !same_terms(all[i].form, f->form) ||
+                (f->unequal && all[i].form->constant != f->form->constant)))
             ++i;
         if (i == kept)
             all[kept++] = *f;
-        else if (all[i].form.constant < f->form.constant)
-            all[i].form.constant = f->form.constant;
+        else if (all[i].form->constant < f->form->constant)
+            all[i].form = f->form;
     }
     for (size_t i = 0; i < kept; ++i)
         all[i].next = i + 1 < kept ? &all[i + 1] : NULL;
@@ -809,20 +824,37 @@ static NLLinearFact *distinct_facts(const NLLinearFact *facts)
 /* The short search has most proofs, and has them quickly. */
 static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 {
-    if (kept_example(search, goal))
+    size_t *const room = search->how.room, *const work = search->how.work;
+    const size_t before = work ? *work : 0;
+    size_t facts = 1;
+    if (room && !*room)
+        return NL_LINEAR_LIMIT;
+    for (const NLLinearFact *f = room ? search->facts : NULL; f; f = f->next)
+        ++facts;
+    const bool kept = kept_example(search, goal);
+    if (room && work)
+        spend(room, (*work - before) * facts);
+    if (kept)
         return NL_LINEAR_NO;
     const NLLinearAnswer early = search_all(search, goal, MAX_COMBINATIONS);
-    if (search->how.work)
-        *search->how.work += search->combinations;
-    if (early != NL_LINEAR_LIMIT)
+    if (work)
+        *work += search->combinations;
+    if (room)
+        spend(room, (search->combinations + 1) * facts);
+    if (early != NL_LINEAR_LIMIT || (room && !*room))
         return early;
     NLLinearFact *const distinct =
-        search->how.rounds ? distinct_facts(search->facts) : NULL;
+        search->how.rounds ? distinct_facts(search->facts, search->how.failed)
+                           : NULL;
+    if (room && distinct)
+        spend(room, facts * facts);
     if (distinct)
         search->facts = distinct;
     /* Both answers were checked against the facts, so the order is only a
      * matter of cost. */
     NLLinearAnswer exact = decide(search, goal);
+    if (room && work)
+        spend(room, *work - before);
     if (exact == NL_LINEAR_LIMIT && has_example(search, goal))
         exact = NL_LINEAR_NO;
     free(distinct);

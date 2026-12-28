@@ -12,10 +12,11 @@
  * whole body and all that it calls are checked. A relation that is missing is
  * only not known.
  *
- * Nothing is decided with a summary yet. Where a unit is audited, every
- * definition is first checked to collect its summary, callees before callers.
- * Then the ordinary check decides, and each call compares the summary with
- * what the check of the body finds. */
+ * Every definition is checked after those that it calls, so that a call can go
+ * by a summary (told_call_internal.h). Where a unit is audited, no call does.
+ * The definitions are only checked to collect their summaries. Then the
+ * ordinary check decides, and each call compares the summary with what the
+ * check of the body finds. */
 
 /* What is known of one part of the result. */
 typedef struct {
@@ -39,6 +40,8 @@ typedef struct {
     bool returns;
     EffectSet effects;
     Relations relations;
+    /* Does what the summary tells, for the calls that go by it. */
+    NLFunctionBody *body;
 } FunctionSummary;
 
 enum {
@@ -75,7 +78,8 @@ typedef struct {
 typedef struct {
     Lent lent;
     size_t since, places;
-    const NLFunctionEntry *function;
+    size_t room;             /* for the questions about its results */
+    size_t function;         /* a loop can put another context in place */
     const NLValueId *values; /* of the parameters, at the entry */
     /* What holds of the result at every exit so far. */
     Relations exits;
@@ -85,6 +89,8 @@ typedef struct {
 struct NLSummaries {
     EffectLog log;
     bool collecting;     /* no call is compared yet */
+    bool specialized;    /* a loop took its own route */
+    bool telling;        /* a call goes by the summary, if there is one */
     SummaryDraft *draft; /* of the definition that is checked, or NULL */
     FunctionSummary *functions;
     size_t function_count;
@@ -102,8 +108,12 @@ struct NLSummaries {
     SummaryReasons wrong;   /* the check of the body says something else */
     SummaryReasons open;    /* the check of the body does not know */
     size_t spans_untouched; /* the summary keeps no fact of them (25.11) */
-    FILE *lines;            /* one JSON object in each */
+    FILE *lines;            /* of an audit: one JSON object in each */
 };
+
+static void summary_forget(FunctionSummary *);
+static bool summary_body(const NLSemanticContext *, const NLFunctionEntry *,
+                         FunctionSummary *);
 
 static void summary_count(SummaryReasons *reasons, const char *reason)
 {
@@ -142,10 +152,10 @@ static FunctionSummary *summary_of(NLSummaries *all, size_t function)
     return &all->functions[function - 1];
 }
 
-NLSummaries *nl_summaries_create(void)
+NLSummaries *nl_summaries_create(bool audited)
 {
     NLSummaries *const all = calloc(1, sizeof(*all));
-    if (all && !(all->lines = tmpfile())) {
+    if (all && audited && !(all->lines = tmpfile())) {
         free(all);
         return NULL;
     }
@@ -157,12 +167,11 @@ void nl_summaries_destroy(NLSummaries *all)
     if (!all)
         return;
     effect_log_free(&all->log);
-    for (size_t i = 0; i < all->function_count; ++i) {
-        free(all->functions[i].effects.effects);
-        free(all->functions[i].relations.parts);
-    }
+    for (size_t i = 0; i < all->function_count; ++i)
+        summary_forget(&all->functions[i]);
     free(all->functions);
-    fclose(all->lines);
+    if (all->lines)
+        fclose(all->lines);
     free(all);
 }
 
@@ -171,6 +180,15 @@ static void note_effect(Check *check, NLPlaceId place, EffectKind kind)
     if (check->context->summaries)
         effect_note(&check->context->summaries->log, check->context, place,
                     kind);
+}
+
+/* What a summary has no name for, so that the function has no summary. */
+static void note_unnamed_effect(Check *check)
+{
+    EffectLog *const log =
+        check->context->summaries ? &check->context->summaries->log : NULL;
+    if (log)
+        log->unknown = ++log->clock;
 }
 
 /* ---- The storage that a call lends ---- */
@@ -210,7 +228,8 @@ static Lent lent_places(const NLSemanticContext *c, const NLTypeId *parameters,
                             .value = id,
                             .writable = t.access == NL_ACCESS_WRITE};
             if (!place || !effect_locate(c, place, &at.root, &at.path) ||
-                !grow(&lent.places, &lent.count, sizeof(at), &lent.failed)) {
+                !grow(&lent.places, &lent.count, sizeof(at),
+                      &c->summaries->failed)) {
                 lent.failed = true;
                 return lent;
             }
@@ -251,20 +270,21 @@ static bool path_from(const LentPlace *lent, NLPlaceId root,
     return true;
 }
 
-static void effect_add(EffectSet *set, const SummaryEffect *effect)
+static void effect_add(EffectSet *set, const SummaryEffect *effect,
+                       EffectLog *log)
 {
     for (size_t i = 0; i < set->count; ++i)
         if (set->effects[i].parameter == effect->parameter &&
             set->effects[i].kind == effect->kind &&
             effect_same_path(&set->effects[i].path, &effect->path))
             return;
-    if (grow(&set->effects, &set->count, sizeof(*effect), &set->unknown))
+    if (grow(&set->effects, &set->count, sizeof(*effect), &log->failed))
         set->effects[set->count - 1] = *effect;
 }
 
 /* Adds what was noted after `since` to what is known of the lent places. The
  * first `places` ones existed then. */
-static void effects_add(EffectSet *set, const EffectLog *log, size_t since,
+static void effects_add(EffectSet *set, EffectLog *log, size_t since,
                         const Lent *lent, size_t places)
 {
     set->unknown |= lent->failed || log->unknown > since;
@@ -276,7 +296,7 @@ static void effects_add(EffectSet *set, const EffectLog *log, size_t since,
                                     .kind = e->kind};
             if (lent->places[i].writable &&
                 path_from(&lent->places[i], e->root, &e->path, &effect.path)) {
-                effect_add(set, &effect);
+                effect_add(set, &effect, log);
                 found = true;
             }
         }
@@ -389,7 +409,7 @@ static const char *summary_unused(const NLSemanticContext *c,
                                      ? c->types[type - 1].option_target
                                      : type;
         const NLSemanticTypeView t = c->types[carrier - 1].view;
-        if (plain_data(c, type, 0))
+        if (lent_data(c, type, 0))
             continue;
         if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
             return t.kind == NL_TYPE_PTR ? "takes a ptr"
@@ -399,12 +419,11 @@ static const char *summary_unused(const NLSemanticContext *c,
                                  : "takes another owner or link";
         if (t.is_exclusive)
             return "takes an exclusive ref";
-        if (!lent_data(c, t.target, 0))
-            return c->types[t.target - 1].view.owns_heap
-                       ? "lends another owner"
-                       : "lends a link or a type of C";
+        if (!lent_data(c, t.target, 0) && !c->types[t.target - 1].foreign)
+            return c->types[t.target - 1].view.owns_heap ? "lends another owner"
+                                                         : "lends a link";
     }
-    if (!plain_data(c, f->result, 0)) {
+    if (!lent_data(c, f->result, 0)) {
         const NLSemanticTypeView t = c->types[f->result - 1].view;
         return t.owns_heap             ? "returns a heap array"
                : t.kind == NL_TYPE_PTR ? "returns a ptr"
@@ -560,18 +579,22 @@ static void summary_restart(const NLSemanticContext *c, size_t function)
     *s = (FunctionSummary){0};
 }
 
-static void summary_begin(const Check *definition, const NLFunctionEntry *f,
+static void summary_begin(const Check *definition, size_t function,
                           const NLValueId *values, size_t places,
                           SummaryDraft *draft)
 {
     const NLSemanticContext *const c = definition->context;
     if (!c->summaries || !c->summaries->collecting)
         return;
+    const NLFunctionEntry *const f = &c->functions[function - 1];
     draft->lent = lent_places(c, f->parameters, values, f->count);
     draft->since = c->summaries->log.clock;
     draft->places = places;
-    draft->function = f;
+    draft->function = function;
     draft->values = values;
+    /* No definition is refused for want of an answer, and none takes much
+     * longer for one. */
+    draft->room = 100000;
     c->summaries->draft = draft;
 }
 
@@ -585,9 +608,12 @@ static void summary_end(const NLSemanticContext *c, SummaryDraft *draft)
 
 /* Whether the first of two unsigned numbers is not above the second. */
 static bool number_at_most(const Check *check, NLCheckedNodeId low,
-                           NLCheckedNodeId high)
+                           NLCheckedNodeId high, bool ends)
 {
     Check probe = *check;
+    /* What a loop keeps is for the program to ask first. Before the end of the
+     * body, more of it would take the place of what the check still needs. */
+    probe.reads_only = !ends;
     const NLSemanticContext *const c = check->context;
     const NLSemanticValueView
         a = c->values[view(&probe, high)->results[0].value - 1],
@@ -600,63 +626,97 @@ static bool number_at_most(const Check *check, NLCheckedNodeId low,
         return false;
     const NLIntegerEvaluation told =
         nl_integer_eval(type, NL_INTEGER_SUB, a, b, &known, &bits);
-    return told == NL_INTEGER_PROVEN ||
-           integer_precondition_on_path(&probe, type, NL_INTEGER_SUB, told,
-                                        high, low, a, b);
+    if (told == NL_INTEGER_PROVEN)
+        return true;
+    const bool holds = integer_precondition_on_path(
+        &probe, type, NL_INTEGER_SUB, told, high, low, a, b);
+    c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
+    return holds;
 }
 
 /* The parameters that a number is not above, and not below. */
-static void number_order(const Check *check, const SummaryDraft *draft,
-                         NLCheckedResult number, Relation *out)
+static void number_order(const Check *check, SummaryDraft *draft,
+                         NLCheckedResult number, bool ends, Relation *out)
 {
-    const NLFunctionEntry *const f = draft->function;
+    const NLFunctionEntry *const f =
+        &check->context->functions[draft->function - 1];
     const size_t count = check->artifact->count;
+    bool *const failed = &check->context->summaries->failed;
     /* The question needs an operand that names each number. */
     NLCheckedNodeView operand = {.kind = NL_CHECKED_IDENTIFIER,
                                  .type = number.type,
                                  .result_count = 1,
                                  .results = {number}};
     NLCheckedNodeId id, other;
-    if (!nl_integer_kind(check->context->types[number.type - 1].view.kind) ||
-        nl_checked_add(check->artifact, operand, &id) != NL_CHECK_OK)
+    if (!nl_integer_kind(check->context->types[number.type - 1].view.kind))
         return;
-    for (size_t i = 0; i < f->count && i < 32; ++i) {
+    /* The work does not count as the program's. The fragment that the check
+     * began with counts it, also where this exit is in an arm or a loop. */
+    NLCheckedFragment *const first = nl_checked_first_fragment(check->artifact);
+    const size_t work = first->proof_work, limit = first->proof_limit;
+    NLCheckStatus status = nl_checked_add(check->artifact, operand, &id);
+    *failed |= status == NL_CHECK_OUT_OF_MEMORY;
+    if (status != NL_CHECK_OK)
+        return;
+    first->proof_limit = 0;
+    first->proof_room = &draft->room;
+    for (size_t i = 0; i < f->count && i < 32 && draft->room; ++i) {
         operand.results[0].value = draft->values[i];
-        if (!draft->values[i] || f->parameters[i] != number.type ||
-            nl_checked_add(check->artifact, operand, &other) != NL_CHECK_OK)
+        if (!draft->values[i] || f->parameters[i] != number.type)
             continue;
+        status = nl_checked_add(check->artifact, operand, &other);
+        *failed |= status == NL_CHECK_OUT_OF_MEMORY;
+        if (status != NL_CHECK_OK)
+            break;
         const bool same = nl_integer_same_copy(check->artifact, check->context,
                                                number.value, draft->values[i]);
-        if (same || number_at_most(check, id, other))
+        if (same || number_at_most(check, id, other, ends))
             out->at_most |= UINT32_C(1) << i;
-        if (same || number_at_most(check, other, id))
+        if (same || number_at_most(check, other, id, ends))
             out->at_least |= UINT32_C(1) << i;
     }
+    first->proof_work = work;
+    first->proof_limit = limit;
+    first->proof_room = NULL;
     nl_checked_drop(check->artifact, count);
 }
 
 /* Every Return and the end of the body tell what they give back. The order of
  * two numbers can be known at an exit and not at the join behind it. */
-static void summary_exit(Check *check, NLCheckedNodeId expression)
+static void summary_exit(Check *check, NLCheckedNodeId expression, bool ends)
 {
     const NLSemanticContext *const c = check->context;
     SummaryDraft *const draft =
         c->summaries && !check->caller ? c->summaries->draft : NULL;
-    if (!draft || (check->paths && check->paths->impossible))
+    if (!draft)
         return;
+    /* What an exit would tell that no execution takes is not known. No program
+     * is known to come here, so its function just has no summary. */
+    if (check->paths && check->paths->impossible) {
+        note_unnamed_effect(check);
+        return;
+    }
     const NLCheckedNodeView *const n = view(check, expression);
     const NLCheckedResult given =
         n->result_count == 1 ? n->results[0] : (NLCheckedResult){0};
-    if (given.value && nl_integer_unentered(c->values[given.value - 1]))
+    if (given.value && nl_integer_unentered(c->values[given.value - 1])) {
+        note_unnamed_effect(check);
         return;
+    }
     bool *const failed = &c->summaries->failed;
+    /* These questions are not the program's. An arm that one of them finds to
+     * be never entered is not told about. */
+    NLUnenteredArms *const unentered = c->unentered;
+    check->context->unentered = NULL;
     Relations found = {0};
     EffectPath path = {0};
-    relations_of(check, given.value, draft->function->parameters, draft->values,
-                 draft->function->count, &path, &found, failed);
+    const NLFunctionEntry *const f = &c->functions[draft->function - 1];
+    relations_of(check, given.value, f->parameters, draft->values, f->count,
+                 &path, &found, failed);
     Relation whole = {0};
     if (given.value)
-        number_order(check, draft, given, &whole);
+        number_order(check, draft, given, ends, &whole);
+    check->context->unentered = unentered;
     Relation *known = NULL;
     for (size_t i = 0; i < found.count && !known; ++i)
         known = found.parts[i].path.depth ? NULL : &found.parts[i];
@@ -890,7 +950,10 @@ static void summary_complete(const NLSemanticContext *c, size_t function)
     if (!s->unused && s->effects.unknown)
         s->unused = "an effect has no name";
     s->collected = true;
-    summary_write(c->summaries->lines, c, f, s);
+    if (c->summaries->lines)
+        summary_write(c->summaries->lines, c, f, s);
+    else if (!summary_body(c, f, s))
+        c->summaries->failed = true;
 }
 
 /* ---- A call, by its summary and by its body ---- */
@@ -981,18 +1044,20 @@ static const char *summary_refuses(const Check *check, const NLFunctionEntry *f,
         return "two arguments can name the same storage";
     /* The questions below tell their answer as a diagnostic. */
     Check probe = *check;
-    for (size_t i = 0; i < lent->count; ++i)
+    const char *refused = NULL;
+    for (size_t i = 0; !refused && i < lent->count; ++i)
         if (!reference_live(&probe, lent->places[i].value, span) ||
             conflicts(&probe, lent->places[i].place, PLACE_ACCESS,
                       lent->places[i].value, span))
-            return "an argument is not live";
-    for (size_t i = 0; i < s->effects.count; ++i)
-        for (size_t j = 0; j < lent->count; ++j)
+            refused = "an argument is not live";
+    for (size_t i = 0; !refused && i < s->effects.count; ++i)
+        for (size_t j = 0; !refused && j < lent->count; ++j)
             if (lent->places[j].parameter == s->effects.effects[i].parameter &&
                 !effect_allowed(&probe, lent->places[j].place, &lent->places[j],
                                 &s->effects.effects[i].path, 0, span))
-                return "an effect meets what the caller still uses";
-    return NULL;
+                refused = "an effect meets what the caller still uses";
+    check->context->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
+    return refused;
 }
 
 static void summary_call_begin(Check *check, NLCheckedNodeId id,
@@ -1402,7 +1467,7 @@ bool nl_summaries_render(NLSummaries *all, bool accepted, FILE *out,
     fprintf(lines, ",\"untouched_spans\":%zu}\n", all->spans_untouched);
     *wrong = summary_total(&all->wrong) +
              (accepted ? 0 : summary_total(&all->denied));
-    if (all->failed || fseek(lines, 0, SEEK_SET))
+    if (all->failed || all->log.failed || fseek(lines, 0, SEEK_SET))
         return false;
     char buffer[4096];
     size_t count;

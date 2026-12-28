@@ -25,10 +25,11 @@ typedef struct {
     NLWide constant;
 } NLLinearForm;
 
-/* The form is at most zero, or it is not zero. A list is immutable. */
+/* The form is at most zero, or it is not zero. A list is immutable. Most facts
+ * are in many lists, and a form is large, so they share it. */
 typedef struct NLLinearFact {
     const struct NLLinearFact *next;
-    NLLinearForm form;
+    const NLLinearForm *form;
     bool unequal;
 } NLLinearFact;
 
@@ -74,7 +75,9 @@ typedef struct {
     const void *atoms;
     /* Each time that facts are combined, use that the goal is an integer. */
     bool rounds;
-    size_t *work;               /* NULL, or the steps so far */
+    size_t *work; /* NULL, or the steps so far */
+    size_t *room; /* NULL, or how many facts may still be looked at */
+    bool *failed; /* set where memory ran out, which answers LIMIT */
     NLLinearExamples *examples; /* NULL, or those of this inquiry */
 } NLLinearSearch;
 

@@ -19,6 +19,7 @@ struct Q { p: P, k: usize }
 sum V { A(usize), B, }
 struct T { data: HeapArray<usize>, used: usize }
 struct Node { next: Option<ptr<Node>>, payload: usize }
+extern(c, struct handle) type Handle;
 unchecked extern(c) fn outside(a: ref<write,usize>) -> unit;
 """
 # the definition, the parameters that it writes, those that it only reads, the pairs that have to be apart, the effects
@@ -74,11 +75,14 @@ SUMMARIES = [
     ("fn some(n: usize) -> V { V::A(n) }",
      "", "", [], [], [{"place": ".", "variant": 1}, {"place": "?A", "entry_value_of": "n"}]),
     ("fn entry(a: ref<write,usize>) -> usize { let o = read(a); store(a, usize(0)); o }", "a", "", [], ["a ."], []),
+    # The call moves an owner as it does without a summary, and nothing can still name what is in it.
+    ("fn drop(h: HeapArray<usize>) -> unit { release_heap(h) }", "", "", [], [], []),
+    ("fn give(t: T) -> HeapArray<usize> { let T { data, used } = t; data }", "", "", [], [], []),
+    ("fn hold(h: ref<write,Handle>, a: ref<write,usize>) -> unit { store(a, usize(0)) }", "h a", "", ["h a"], ["a ."], []),
 ]
 WITHOUT = [
     ("fn at(p: ptr<Node>, s: ref<read,LifetimeDomain>) -> usize { let r = ref_from_ptr(read, p, s); read(r@payload) }",
      "takes a ptr"),
-    ("fn drop(h: HeapArray<usize>) -> unit { release_heap(h) }", "takes a heap array"),
     ("fn again(n: usize) -> usize { if (n == usize(0)) { n } else { again(n - usize(1)) } }", "in a cycle of calls"),
     ("fn deeper(t: ref<write,T>, n: usize) -> unit { if (n == usize(0)) { store(t@used, n) } else { deeper(t, n - usize(1)) } }",
      "in a cycle of calls"),

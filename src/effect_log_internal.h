@@ -40,6 +40,7 @@ typedef struct {
     size_t clock;
     /* The last time that an effect could not be named. */
     size_t unknown;
+    bool failed; /* no memory */
 } EffectLog;
 
 /* An effect of a call, by the parameter that lends the storage. */
@@ -102,6 +103,7 @@ static void effect_note_path(EffectLog *log, NLPlaceId root,
     } else if (!e) {
         e = calloc(1, sizeof(*e));
         if (!e) {
+            log->failed = true;
             log->unknown = log->clock;
             return;
         }
