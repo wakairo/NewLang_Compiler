@@ -2772,6 +2772,22 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2596_effects.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/effects.py"
         "$<TARGET_FILE:newlangc>")
+    if(NEWLANG_SANITIZER STREQUAL "none")
+        # The same compiler, except for the way that the entries go first.
+        foreach(first never always)
+            add_executable(newlangc_first_${first} src/main.c "${NEWLANG_IDENTITY_HEADER}")
+            target_include_directories(newlangc_first_${first} PRIVATE
+                $<TARGET_PROPERTY:newlangc,INCLUDE_DIRECTORIES>)
+            target_compile_definitions(newlangc_first_${first} PRIVATE NEWLANG_HAVE_SOURCE_IDENTITY)
+            target_compile_options(newlangc_first_${first} PRIVATE
+                -UNL_SUMMARY_ENTRIES -DNL_SUMMARY_ENTRIES=ENTRIES_$<UPPER_CASE:${first}>)
+            target_link_libraries(newlangc_first_${first} PRIVATE $<TARGET_PROPERTY:newlangc,LINK_LIBRARIES>)
+        endforeach()
+        add_test(NAME p2596_ways.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/ways.py"
+            "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:newlangc_first_never>"
+            "$<TARGET_FILE:newlangc_first_always>")
+    endif()
     add_test(NAME p2596_entries.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/entries.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
@@ -3304,7 +3320,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         foreach(part RANGE 3)
             set_tests_properties(p2596_audit_inputs_${part}.integration PROPERTIES PROCESSORS 2)
         endforeach()
-        set_tests_properties(p2596_effects_wide.integration PROPERTIES PROCESSORS 2)
+        set_tests_properties(p2596_effects_wide.integration p2596_ways.integration PROPERTIES PROCESSORS 2)
     endif()
     foreach(part RANGE 5)
         set_tests_properties(p2506_loop_relations_${part}.integration PROPERTIES TIMEOUT 180)

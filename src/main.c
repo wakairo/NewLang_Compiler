@@ -6888,7 +6888,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     NLSource *entry_source = NULL;
     NLParser *parser = NULL, *entry_parser = NULL;
     NLSyntaxTree *unit = NULL, *entry_tree = NULL;
-    NLSemanticContext *context = NULL;
+    NLSemanticContext *context = NULL, *by_summaries = NULL;
     NLCheckedFragment *entry = NULL;
     ExportCall *cycles = NULL;
     size_t cycle_count = 0;
@@ -6969,9 +6969,17 @@ static int compile_v0_reading(const char *path, bool check_only,
             }
     if (reading->told && !export_name &&
         (library || !assume_contracts || !unit_asserts(unit))) {
-        result =
-            compile_told(path, source, unit, context, reading->told, library,
-                         check_only, assume_contracts, output, &reading->later);
+        /* Each way has a context of its own from here on. A way changes it as
+         * it checks, also where it refuses, and nothing of that may reach the
+         * other one. */
+        if (nl_sem_clone(context, &by_summaries) != NL_CHECK_OK) {
+            result = report_error("V0-C-RESOURCE", "cannot plan the C entries",
+                                  path, 1);
+            goto cleanup;
+        }
+        result = compile_told(path, source, unit, by_summaries, reading->told,
+                              library, check_only, assume_contracts, output,
+                              &reading->later);
         if (result >= 0)
             goto cleanup;
         result = 1;
@@ -7375,12 +7383,13 @@ cleanup:
     nl_checked_destroy(entry);
     if (reading->later && result > 1 &&
         reading->status != NL_CHECK_OUT_OF_MEMORY) {
-        const int told =
-            compile_told(path, source, unit, context, reading->told, library,
-                         check_only, assume_contracts, output, &reading->later);
+        const int told = compile_told(
+            path, source, unit, by_summaries, reading->told, library,
+            check_only, assume_contracts, output, &reading->later);
         if (told >= 0)
             result = told;
     }
+    nl_semantic_destroy(by_summaries);
     nl_syntax_tree_destroy(entry_tree);
     nl_parser_destroy(entry_parser);
     nl_source_destroy(entry_source);

@@ -141,6 +141,7 @@ def plan():
         {"cli:summary-effects"})
     add("p2596_effects_wide.integration", "the same, where only the wide search gives the summary",
         {"cli:summary-effects-wide"})
+    add("p2596_ways.integration", "what the check accepts becomes C, whichever way comes first", {"cli:summary-ways"})
 
     for name, reason in CASES.items():
         add("example-suite/" + name, reason, {"training:" + name})
