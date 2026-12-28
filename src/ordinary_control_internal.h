@@ -30,8 +30,7 @@ static inline bool nl_ordinary_integer_loan_type(const NLSemanticContext *c,
            nl_integer_representation(nl_integer_kind(view.kind));
 }
 
-/* What a scalar ref parameter can point to. A local bool, byte or addr cannot
- * be lent yet. */
+/* The scalars that a local can lend and a ref parameter can point to. */
 static inline bool nl_ordinary_scalar_loan_type(const NLSemanticContext *c,
                                                 NLTypeId type)
 {
@@ -154,7 +153,7 @@ static inline NLCheckStatus nl_control_profile_tree(
             const bool product_field =
                 node->field.present && loan->implicit_local &&
                 !loan->from_ptr && !loan->is_exclusive &&
-                nl_ordinary_copy_product_type(world, node->field.nominal);
+                nl_selectable_product_type(world, node->field.nominal);
             profile->scoped_loan |= product_field;
             if (!node->field.present) {
                 profile->root_loan = true;
@@ -163,14 +162,14 @@ static inline NLCheckStatus nl_control_profile_tree(
                     loan->implicit_local && !loan->is_exclusive &&
                     nl_semantic_place_view(world, loan->place, &place);
                 const bool integer =
-                    lexical && nl_ordinary_integer_loan_type(world, place.type);
+                    lexical && nl_ordinary_scalar_loan_type(world, place.type);
                 const bool sum = lexical && !loan->from_ptr &&
                                  nl_ordinary_copy_sum_type(world, place.type);
                 const bool array = lexical && !loan->from_ptr &&
                                    nl_fixed_array_type(world, place.type);
                 const bool product =
                     lexical && !loan->from_ptr &&
-                    nl_ordinary_copy_product_type(world, place.type);
+                    nl_selectable_product_type(world, place.type);
                 profile->retained_loan |=
                     (!integer && !sum && !array && !product) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);

@@ -215,17 +215,12 @@ def entry_controls():
         } else { break usize(0); }
     }"""
     for name, initializer, actual, expected, status in (
-        ("unit-mixed", "unit", "unit", "USIZE-SUBTRACTION-PRECISION", 3),
+        ("unit-mixed", "unit", "unit", 2, 0),
         ("u16-mixed", "u16(0)", "observer", 2, 0),
         ("usize-local-guard", "usize(0)", "observer", 2, 0),
     ):
         rendered = local.replace("PAD", initializer).replace("ACTUAL", actual)
         yield name, source.replace(original, rendered), expected, status
-    check_only = """loop (needle = usize(1), observer = unit) {
-        if (needle == usize(1)) { continue(usize(3), unit); }
-        else { break needle; }
-    }"""
-    yield "unit-check-only", source.replace(original, check_only), "V1-BACKEND-UNSUPPORTED", 0
     boolean, chain_bool = bool_sources()
     yield "invalid-bool-break", boolean.replace(
         "continue(usize(3),", "continue(usize(1),"), "USIZE-SUBTRACTION-PRECISION", 3
@@ -315,12 +310,10 @@ def main(compiler, observer, fragment, host, sanitizer, output=None):
 
         first = (HERE / "entry-one.pank").read_text()
         second = (HERE / "entry-second.pank").read_text()
-        mixed = next(entry_controls())[1]
         fragments = (
             ("one", "accept", first),
             ("second", "accept-second", second),
             ("zero", "reject", first.replace("cursor = usize(1)", "cursor = usize(0)")),
-            ("unit", "reject", mixed),
         )
         for name, expected, text in fragments:
             raw = base / f"fragment-{name}"

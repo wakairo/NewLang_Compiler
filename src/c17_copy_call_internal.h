@@ -362,6 +362,8 @@ static bool copy_call_array_loan(const CopyCallFrame *,
                                  const NLReferenceFacts *);
 static bool copy_call_lexical_loan(const CopyCallFrame *,
                                    const NLReferenceFacts *, bool);
+static bool copy_call_borrowed_payload(const CopyCallFrame *, NLReferenceFacts);
+static bool copy_call_value_product(const NLSemanticContext *, NLTypeId);
 
 /* The nearest Array around a place, at any depth. */
 static NLPlaceId copy_call_enclosing_array(const NLSemanticContext *c,
@@ -391,8 +393,10 @@ static bool copy_call_lent_place(const CopyCallFrame *frame,
     const NLSemanticContext *c = frame->fragment->context;
     NLSemanticPlaceView place;
     for (size_t depth = 0; depth <= NL_SEMANTIC_MAX_DEPTH; ++depth) {
-        if (!nl_semantic_place_view(c, ref.place, &place) || place.parent_sum)
+        if (!nl_semantic_place_view(c, ref.place, &place))
             return false;
+        if (place.parent_sum)
+            return copy_call_borrowed_payload(frame, ref);
         if (!ref.occurrence_dependency &&
             (nl_fixed_array_type(c, place.type)
                  ? copy_call_array_loan(frame, &ref)
@@ -450,8 +454,10 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
         ref.provenance != NL_PROVENANCE_VALID || !ref.readable ||
         (type.access == NL_ACCESS_WRITE && !ref.writable) ||
         !nl_semantic_place_view(c, ref.place, &place) ||
-        place.type != type.target || place.parent_sum)
+        place.type != type.target)
         return false;
+    if (place.parent_sum)
+        return copy_call_borrowed_payload(frame, ref);
     if (place.parent_aggregate)
         return (nl_ordinary_copy_member_type(c, place.type) ||
                 nl_fixed_array_type(c, place.type)) &&
@@ -461,7 +467,7 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
         return false;
     if (ref.occurrence_dependency)
         return copy_call_grant_scope(frame, ref, root) != 0;
-    if (nl_ordinary_copy_product_type(c, root.type))
+    if (copy_call_value_product(c, root.type))
         return copy_call_lexical_loan(frame, &ref, true) ||
                copy_call_grant_scope(frame, ref, root);
     if (copy_call_storage_read_type(c, node->type))
@@ -700,10 +706,10 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
     return true;
 }
 
-static bool copy_call_integer_root(const NLSemanticContext *c, NLPlaceId place,
-                                   NLTypeId type, NLSemanticPlaceView *root)
+static bool copy_call_scalar_root(const NLSemanticContext *c, NLPlaceId place,
+                                  NLTypeId type, NLSemanticPlaceView *root)
 {
-    return nl_ordinary_integer_loan_type(c, type) &&
+    return nl_ordinary_scalar_loan_type(c, type) &&
            nl_semantic_place_view(c, place, root) && root->type == type &&
            root->implicit_local && root->independent_root &&
            root->incarnation && !root->parent_sum && !root->parent_aggregate &&
@@ -905,7 +911,7 @@ static bool copy_call_scalar_local(const NLSemanticContext *c,
     NLSemanticBindingView binding;
     return nl_semantic_binding_view(c, symbol, &binding) &&
            binding.type == type &&
-           copy_call_integer_root(c, binding.place, type, root);
+           copy_call_scalar_root(c, binding.place, type, root);
 }
 
 static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
@@ -1063,7 +1069,7 @@ static bool copy_call_receive(CopyCallPlan *plan, const CopyCallFrame *frame,
     if ((!binding->hidden && !copy_call_exits_end_binding(frame, symbol)) ||
         binding->view.type != type ||
         (binding->view.value != value &&
-         ((!nl_ordinary_copy_product_type(f->context, type) &&
+         ((!copy_call_value_product(f->context, type) &&
            !nl_fixed_array_type(f->context, type) &&
            !copy_call_sum_local(f->context, binding->view.place, type, &root) &&
            (!plan->world_sealed ||
@@ -1527,6 +1533,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     NLSemanticTypeView type;
     if (!plan->world_sealed || !copy_call_ref_type(c, ref->type, &type) ||
         (!nl_ordinary_copy_member_type(c, type.target) &&
+         !copy_call_value_product(c, type.target) &&
          !nl_ordinary_copy_sum_type(c, type.target) &&
          !(type.access == NL_ACCESS_READ &&
            nl_ordinary_sum_type(c, type.target)) &&
@@ -1568,7 +1575,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
         copy_call_visible(plan, frame, ref->symbol);
     NLSemanticValueView member;
     if ((!copy_call_scalar(plan, c, type.target) && !payload &&
-         !nl_ordinary_copy_product_type(c, type.target) &&
+         !copy_call_value_product(c, type.target) &&
          !((nl_ordinary_copy_sum_type(c, type.target) ||
             (type.access == NL_ACCESS_READ &&
              nl_ordinary_sum_type(c, type.target)) ||
@@ -1788,10 +1795,12 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
                 return false;
         } else if (formal->view.value != actual->results[0].value) {
             NLSemanticPlaceView root;
-            if ((!nl_ordinary_copy_product_type(c, actual->type) &&
+            if ((!copy_call_value_product(c, actual->type) &&
                  !nl_fixed_array_type(c, actual->type) &&
                  !copy_call_sum_local(c, formal->view.place, actual->type,
-                                      &root)) ||
+                                      &root) &&
+                 !copy_call_scalar_root(c, formal->view.place, actual->type,
+                                        &root)) ||
                 !copy_call_written(body, first + i))
                 return false;
         }
@@ -2505,14 +2514,15 @@ static bool copy_call_checked_field(const NLSemanticContext *c,
     NLSemanticPlaceView parent, child;
     return field->present && field->dependency_compatible &&
            field->parent_fact && field->child_fact &&
-           (nl_ordinary_copy_product_type(c, field->nominal) ||
+           (copy_call_value_product(c, field->nominal) ||
             nl_fixed_array_type(c, field->nominal)) &&
            field->index < c->types[field->nominal - 1].view.field_count &&
            field->type ==
                c->types[field->nominal - 1].field_types[field->index] &&
            nl_semantic_place_view(c, field->parent, &parent) &&
            parent.type == field->nominal &&
-           (parent.independent_root || parent.parent_aggregate) &&
+           (parent.independent_root || parent.parent_aggregate ||
+            parent.parent_sum) &&
            nl_semantic_place_view(c, field->child, &child) &&
            /* A later root of the same place has fields of its own. */
            (parent.incarnation == field->parent_incarnation
@@ -2601,7 +2611,7 @@ static bool copy_call_field_reference(CopyCallPlan *plan, CopyCallFrame *frame,
         base_type.target != field->nominal ||
         child_type.target != field->type || base_type.access != field->access ||
         child_type.access != field->access ||
-        !nl_ordinary_copy_product_type(c, base_type.target) ||
+        !copy_call_value_product(c, base_type.target) ||
         !copy_call_aggregate_reference(frame, parent, &base) ||
         !copy_call_aggregate_reference(frame, node, &child) ||
         base.reference.place != field->parent ||
@@ -3476,7 +3486,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                                                  binding.type, &root);
             const bool array = nl_fixed_array_type(f->context, binding.type);
             const bool product =
-                nl_ordinary_copy_product_type(f->context, binding.type);
+                copy_call_value_product(f->context, binding.type);
             const bool local_aggregate =
                 (array || product) &&
                 nl_semantic_place_view(f->context, loan->place, &root) &&
@@ -3490,9 +3500,8 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 (sum && !f->context->types[binding.type - 1].view.is_copy &&
                  loan->access != NL_ACCESS_READ) ||
                 (!local_aggregate && !sum && !raw &&
-                 (!copy_call_integer_type(f->context, binding.type) ||
-                  !copy_call_scalar_local(f->context, loan->source,
-                                          binding.type, &root))) ||
+                 !copy_call_scalar_local(f->context, loan->source, binding.type,
+                                         &root)) ||
                 root.incarnation != loan->incarnation)
                 return false;
             plan->uses_sum |= sum;
@@ -3541,7 +3550,7 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         actual.type != node->type || declared.type != actual.type ||
         declared.place != actual.place ||
         (actual.value != declared.value &&
-         !(heap && copy_call_written(owner, node->symbol))))
+         !(owning && copy_call_written(owner, node->symbol))))
         return false;
     if (owning) {
         /* The move ends the binding with the package that it holds then. */

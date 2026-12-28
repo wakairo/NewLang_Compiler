@@ -2664,7 +2664,7 @@ static bool copy_if_two_pair_frame(const NLCheckedFragment *f,
                 !nl_semantic_place_view(c, next_place, &place) ||
                 place.type != bound.type || !place.independent_root ||
                 place.implicit_local !=
-                    nl_ordinary_integer_loan_type(c, bound.type) ||
+                    nl_ordinary_scalar_loan_type(c, bound.type) ||
                 place.incarnation != next_place || place.live ||
                 place.current_fact || place.current_value)
                 return false;

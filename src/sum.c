@@ -280,7 +280,9 @@ NLCheckStatus nl_sum_payload_changed(NLSemanticContext *c, NLPlaceId child)
     c->values[old - 1].owner_place = 0;
     c->places[root - 1].current_value = next;
     c->places[root - 1].current_fact = fact;
-    return nl_sum_payload_changed(c, root);
+    return c->places[root - 1].parent_aggregate
+               ? nl_fixed_member_changed(c, root, next)
+               : nl_sum_payload_changed(c, root);
 }
 
 /* Structural ownership/occurrence invariant for committed states. Historical
