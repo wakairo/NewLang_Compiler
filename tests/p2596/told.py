@@ -194,6 +194,34 @@ RETURNS = {
         + "let x = b * c + a; store(element(s, x), u8(2)); x }", 0),
 }
 
+# The wide search accepts these. It may ask about as much as the plain one did, so a refusal that is used again has to come
+# with its work.
+OPTION = "fn opt(c: bool, x: usize) -> Option<usize> { if (c) { Option<usize>::Some(x) } else { Option<usize>::None } }\n"
+AGAIN = {
+    "an index that breaks": (OPTION +
+        "fn f(s: span<read,u8>, t: span<read,u8>, n: usize, c: bool) -> usize { match opt(c, n) { None => { "
+        "usize(0) }, Some(y) => { let k = { loop (i = usize(0), a = usize(0)) { if (c) { break a; } else { unit "
+        "}; if (c) { break i; } else { unit }; let r = len(s) - i; let j = i + usize(1); if (r == usize(1)) { "
+        "break j; } else { continue(j, i); } } }; let q = subspan(s, usize(0), k); k }, } }", 1),
+    "three carried numbers": (OPTION +
+        "fn f(s: span<read,u8>, t: span<read,u8>, n: usize, c: bool) -> usize { match opt(c, n) { None => { "
+        "usize(0) }, Some(y) => { let k = { loop (i = usize(0), a = usize(0), b = usize(0)) { if (i == len(s)) { "
+        "let m = if (c) { let x = len(s) - i; if (x == usize(1)) { break b; } else { unit }; i + usize(1) } else "
+        "{ a }; continue(i + usize(1), m, a); } else { break b; } } }; let q = subspan(s, usize(0), k); k }, } }", 0),
+    "a remainder that is carried": (OPTION +
+        "fn f(s: span<read,u8>, t: span<read,u8>, n: usize, c: bool) -> usize { match opt(c, n) { None => { "
+        "usize(0) }, Some(y) => { let k = { if (usize(0) < len(s)) { unit } else { return usize(0); }; loop (i = "
+        "usize(0), a = usize(0)) { if (c) { break a; } else { unit }; let r = n % len(s); let e = "
+        "read(element(s, a)); if (e < u8(3)) { break r; } else { continue(i + usize(1), r); } } }; let e9 = "
+        "read(element(s, k)); k }, } }", 1),
+    "two loops in one arm": (OPTION +
+        "fn f(s: span<read,u8>, t: span<read,u8>, n: usize, c: bool) -> usize { let k = match opt(c, n) { None "
+        "=> { usize(0) }, Some(y) => { if (n <= len(s)) { unit } else { return usize(0); }; let m = loop (i = n) "
+        "{ if (c) { break i; } else { unit }; if (i == usize(0)) { break i; } else { unit }; continue(i - "
+        "usize(1)); }; loop (j = usize(0), a = m) { if (j < a) { let e = read(element(s, j)); continue(j + "
+        "usize(1), a); } else { break j; } } }, }; let q = subspan(s, usize(0), k); let g = len(s) + k; k }", 0),
+}
+
 
 def note(case):
     name, (tried, wanted) = case
@@ -209,6 +237,6 @@ def note(case):
 cases = [(name, wanted, tried) for name, pair in PAIRS.items() for wanted, tried in zip((3, 0), pair)]
 with ThreadPoolExecutor(4) as pool:
     faults = [fault for found in pool.map(check, cases) for fault in found]
-    faults += [fault for found in pool.map(note, (NEVER | RETURNS).items()) for fault in found]
-print("\n".join(faults) or f"{len(cases) + len(NEVER) + len(RETURNS)} functions as expected")
+    faults += [fault for found in pool.map(note, (NEVER | RETURNS | AGAIN).items()) for fault in found]
+print("\n".join(faults) or f"{len(cases) + len(NEVER) + len(RETURNS) + len(AGAIN)} functions as expected")
 sys.exit(bool(faults))

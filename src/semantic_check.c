@@ -228,6 +228,13 @@ typedef struct Check {
     IntegerGuardPath *caller_guard_path; /* at the call of this body */
     bool wide; /* this body and those that it calls use the wide search */
     ProofWork proofs; /* of the checks of one definition */
+    /* What the plain search says of this definition without the answers of any
+     * call, where an earlier check of it told that, or NULL. */
+    const struct Check *refused;
+    /* A definition of the unit that is checked, where one was refused before
+     * the others are looked at in their order, or NULL. */
+    const struct EarlyRefusal *early;
+    bool fewer; /* checked without the numbers that the calls pass */
     const NLSyntaxView *integer_guard_item;
     NLIntegerGuard *normal_integer_guard; /* current block item's output */
     OwnerChoice *owner_choice;
@@ -22293,6 +22300,14 @@ static bool bodies_follow(const NLSemanticContext *c)
            c->summaries->telling;
 }
 
+/* Says of a definition what an earlier check said, with the same work. */
+static bool refused_again(Check *registration, const Check *before)
+{
+    inherit_check_diagnostic(registration, before);
+    registration->proofs.used += before->proofs.used;
+    return false;
+}
+
 static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm,
                                    const CyclePart *parts)
@@ -22308,6 +22323,7 @@ static bool check_definition_paths(Check *registration, size_t function_id,
             /* Too much to check with every number that the calls pass. */
             CallAnswers fewer = {.without_numbers = true};
             *registration = before;
+            registration->fewer = true;
             registration->answers = &fewer;
             const bool ok = check_definition_path(registration, function_id,
                                                   owner_selector, arm, parts);
@@ -22320,6 +22336,8 @@ static bool check_definition_paths(Check *registration, size_t function_id,
             registration->status != NL_CHECK_OUT_OF_MEMORY) {
             const Check refused = *registration;
             *registration = before;
+            if (registration->refused)
+                return refused_again(registration, registration->refused);
             registration->answers = NULL;
             const bool ok = check_definition_paths(registration, function_id,
                                                    owner_selector, arm, parts);
@@ -22457,6 +22475,14 @@ typedef struct {
     NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
 } FunctionDeclaration;
 
+/* Where the function calls no other, the same is said of it whenever it is
+ * checked. Else it is what the plain search says. */
+typedef struct EarlyRefusal {
+    size_t function;
+    Check failure;
+    bool alone;
+} EarlyRefusal;
+
 /* The definitions of one unit, which are checked in the order of their names.
  */
 typedef struct {
@@ -22468,19 +22494,17 @@ typedef struct {
      * refused then, so nothing else is looked at. */
     const FunctionDeclaration *refused;
     Check failure; /* what is said of it */
-    /* One that was refused before the definitions are looked at in their order,
-     * or zero. Where it calls no other, the same is said of it whenever it is
-     * checked. Else the plain search says it again, unless more is known by
-     * then of a function that it comes to. */
-    size_t early;
-    Check early_failure;
-    bool early_alone;
+    EarlyRefusal early;
 } DefinitionUnit;
 
-/* Whether something is known of a function that a check of this definition can
- * come to, in its own body or in one that it enters: an answer for a call, or
- * that its body needs the wide search. */
-static bool callees_known(const Check *check, size_t function_id)
+/* What is known of the functions that a check of a definition can come to, in
+ * its own body or in one that it enters. */
+typedef struct {
+    bool answers; /* for a call of one */
+    bool wide;    /* one needs the wide search */
+} CalleesKnown;
+
+static CalleesKnown callees_known(const Check *check, size_t function_id)
 {
     const NLSemanticContext *const c = check->context;
     const size_t count = c->function_count;
@@ -22488,22 +22512,46 @@ static bool callees_known(const Check *check, size_t function_id)
     bool *const met = calloc(count, sizeof(*met));
     size_t *const stack = malloc(count * sizeof(*stack));
     size_t depth = 0;
-    bool found = !calls || !met || !stack || !check->answers;
-    if (!found)
+    CalleesKnown known = {true, true};
+    if (calls && met && stack && check->answers) {
+        known = (CalleesKnown){false, false};
         stack[depth++] = function_id - 1;
-    while (depth && !found) {
+    }
+    while (depth) {
         const size_t at = stack[--depth];
         for (size_t i = 0; i < count; ++i)
             if (calls[at * count + i] && !met[i]) {
                 met[i] = true;
                 stack[depth++] = i;
-                found |= check->answers->of[i + 1] || c->functions[i].wide;
+                known.answers |= check->answers->of[i + 1] != NULL;
+                known.wide |= c->functions[i].wide;
             }
     }
     free(calls);
     free(met);
     free(stack);
-    return found;
+    return known;
+}
+
+/* Checks a definition that was refused before by the plain search, which said
+ * what is in `early`. It says the same again while no more is known of the
+ * functions that it calls. An answer that is known by now can only matter to
+ * the first look, which goes by answers. */
+static bool check_early(Check *registration, const Check *early,
+                        size_t function_id)
+{
+    const NLSemanticContext *const c = registration->context;
+    const NLFunctionEntry *const f = &c->functions[function_id - 1];
+    const CalleesKnown known = callees_known(registration, function_id);
+    if (!known.wide && !known.answers)
+        return refused_again(registration, early);
+    if (!known.wide && !early->fewer && !f->summary &&
+        early->status != NL_CHECK_RESOURCE_LIMIT &&
+        !nl_owner_choice_signature(c, f->parameters, f->count, f->result))
+        registration->refused = early;
+    const bool passed = check_definition_searching(registration, function_id);
+    registration->refused = NULL;
+    return passed;
 }
 
 static bool search_callees(Check *registration, DefinitionUnit *unit,
@@ -22516,20 +22564,20 @@ static bool search_callees(Check *registration, DefinitionUnit *unit,
 static bool check_definition(Check *registration, DefinitionUnit *unit,
                              size_t function_id)
 {
-    const bool early = unit && unit->early == function_id;
-    if (early && unit->early_alone) {
-        inherit_check_diagnostic(registration, &unit->early_failure);
+    const EarlyRefusal *const early =
+        registration->early && registration->early->function == function_id
+            ? registration->early
+            : NULL;
+    if (early && early->alone) {
+        inherit_check_diagnostic(registration, &early->failure);
         return false;
     }
     NLUnenteredArms *const known = registration->context->unentered;
     size_t told = known ? known->count : 0;
     const Check before = *registration;
-    if (early && !callees_known(registration, function_id)) {
-        inherit_check_diagnostic(registration, &unit->early_failure);
-        registration->proofs.used += unit->early_failure.proofs.used;
-    } else if (check_definition_searching(registration, function_id)) {
+    if (early ? check_early(registration, &early->failure, function_id)
+              : check_definition_searching(registration, function_id))
         return true;
-    }
     Check refused = *registration;
     size_t asked = refused.proofs.used - before.proofs.used;
     if (refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT || !asked)
@@ -22942,9 +22990,9 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         ok = !all->failed && !all->log.failed && !stopped &&
              trial.status != NL_CHECK_OUT_OF_MEMORY;
         if (!passes && !wide && !all->specialized) {
-            unit->early = d->function;
-            unit->early_failure = trial;
-            unit->early_alone = calls == CALLS_NONE;
+            unit->early = (EarlyRefusal){.function = d->function,
+                                         .failure = trial,
+                                         .alone = calls == CALLS_NONE};
         }
         wide |= check->context->functions[d->function - 1].wide;
         wide |= trial.status == NL_CHECK_ANALYSIS_PRECISION_LIMIT;
@@ -24328,6 +24376,7 @@ register_function_unit(NLSemanticContext *context,
     /* The others are checked in the order of their names, which says what is
      * reported. */
     check.answers = &answers;
+    check.early = &unit.early;
     for (size_t pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < total; ++i) {
             const FunctionDeclaration *d = &declarations[i];
