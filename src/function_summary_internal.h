@@ -546,6 +546,20 @@ static void relations_meet(Relations *all, const Relations *other, bool *failed)
     *all = met;
 }
 
+/* The definition is checked from the start. What it told in a check that was
+ * refused is no part of its summary. */
+static void summary_restart(const NLSemanticContext *c, size_t function)
+{
+    FunctionSummary *const s = c->summaries && c->summaries->collecting
+                                   ? summary_of(c->summaries, function)
+                                   : NULL;
+    if (!s)
+        return;
+    free(s->effects.effects);
+    free(s->relations.parts);
+    *s = (FunctionSummary){0};
+}
+
 static void summary_begin(const Check *definition, const NLFunctionEntry *f,
                           const NLValueId *values, size_t places,
                           SummaryDraft *draft)

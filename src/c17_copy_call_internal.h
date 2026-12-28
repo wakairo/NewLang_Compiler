@@ -2352,7 +2352,9 @@ static bool copy_call_integer_binary(CopyCallPlan *plan, CopyCallFrame *frame,
                     !copy_call_excludes(f, id, body, left, a, integer,
                                         nl_integer_sign(integer)) &&
                     !copy_call_excludes(f, id, body, operands.right, b, integer,
-                                        nl_integer_mask(integer)))
+                                        nl_integer_mask(integer)) &&
+                    !nl_integer_replay_quotient(f, id, body, integer, left,
+                                                operands.right))
                     return false;
             }
         }
@@ -5670,6 +5672,13 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
          plan->uses_heap || plan->calls_foreign ||
          (plan->uses_sum && !plan->uses_usize)) &&
         fputs("#include <stddef.h>\n", stream) < 0)
+        return false;
+    /* The proofs use it as the largest length of a range. */
+    if ((plan->uses_array || plan->uses_heap) &&
+        fprintf(stream,
+                "_Static_assert(PTRDIFF_MAX == INTMAX_C(%td), "
+                "\"NewLang range size mismatch\");\n",
+                PTRDIFF_MAX) < 0)
         return false;
     /* OneBacking is private to the checked success arm. Handles, pointers and
      * links carry the address value. Copying one after its storage ended reads

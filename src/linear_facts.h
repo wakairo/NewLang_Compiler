@@ -35,6 +35,12 @@ typedef struct NLLinearFact {
 /* False when the result has too many terms or leaves the wide range. */
 bool nl_linear_add(NLLinearForm *sum, const NLLinearForm *form, NLWide factor);
 
+/* What is left to show that the goal is at most zero, once the fact says what
+ * it does of this atom. False when the fact bounds it the other way, or when
+ * the rest leaves the wide range, which also sets the flag. */
+bool nl_linear_without(const NLLinearForm *goal, const NLLinearForm *fact,
+                       size_t atom, NLLinearForm *rest, bool *cut);
+
 /* An upper bound of the type of each atom. */
 typedef NLWide (*NLLinearMaximum)(const void *atoms, size_t atom);
 
@@ -47,18 +53,23 @@ typedef enum {
     NL_LINEAR_LIMIT
 } NLLinearAnswer;
 
+/* How to search. */
+typedef struct {
+    NLLinearMaximum maximum;
+    const void *atoms;
+    /* Each time that facts are combined, use that the goal is an integer. */
+    bool rounds;
+    size_t *work; /* NULL, or the steps so far */
+} NLLinearSearch;
+
 /* A yes is a proof from the facts, whatever way it was found. */
 NLLinearAnswer nl_linear_proves(const NLLinearFact *facts,
-                                const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms);
+                                const NLLinearForm *goal, NLLinearSearch);
 /* The same from facts that do not contradict each other. The list may hold
  * others that do, in any order. */
 NLLinearAnswer nl_linear_agreed(const NLLinearFact *facts,
-                                const NLLinearForm *goal,
-                                NLLinearMaximum maximum, const void *atoms);
-NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts,
-                                     NLLinearMaximum maximum,
-                                     const void *atoms);
+                                const NLLinearForm *goal, NLLinearSearch);
+NLLinearAnswer nl_linear_contradicts(const NLLinearFact *facts, NLLinearSearch);
 bool nl_linear_same(const NLLinearForm *a, const NLLinearForm *b);
 
 #endif
