@@ -45,11 +45,23 @@ def main():
         result = SUPPORT["run"](compiler, "--check", path)
         assert result.returncode == 0, (path.stem, result)
 
+    # The caller comes first in the order of the names. Its own error is still
+    # the one that is reported.
+    def check_reported(directory):
+        source = (HERE / "safe" / "bounded_by_least.nl").read_text()
+        changed = Path(directory) / "changed.nl"
+        changed.write_text(source.replace("got == usize(2)", "got == true"))
+        result = SUPPORT["run"](compiler, "--check", changed)
+        assert result.returncode != 0, result
+        assert b"changed.nl:14:" in result.stderr, result
+
     kept = sorted((HERE / "kept").glob("*.nl"))
     assert kept
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(check, programs))
         list(pool.map(check_kept, kept))
+    with TemporaryDirectory(prefix="p2590-") as directory:
+        check_reported(directory)
     print(len(programs), "programs,", sum(map(len, wrong.values())), "changes")
 
 

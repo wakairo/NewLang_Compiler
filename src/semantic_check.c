@@ -22222,23 +22222,65 @@ static bool check_definition_searching(Check *registration, size_t function_id)
             check_definition_paths(registration, function_id, true, 1, NULL));
 }
 
+/* Narrow declaration collection, not a general call graph or module system. */
+typedef struct {
+    const NLSyntaxTree *tree;
+    const NLSyntaxView *syntax;
+    size_t input, function;
+    char *name;
+    char *c_name; /* of a function that C defines */
+    /* Names owned by this collection until copied into a durable body. */
+    NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
+} FunctionDeclaration;
+
+/* The definitions of one unit, which are checked in the order of their names.
+ */
+typedef struct {
+    const FunctionDeclaration *declarations;
+    size_t total;
+    bool *visited; /* it was looked at for a function that calls it */
+    bool *checked; /* and accepted then */
+} DefinitionUnit;
+
+static bool search_callees(Check *registration, DefinitionUnit *unit,
+                           size_t function_id);
+
 /* What is said of a definition that neither search accepts is what the plain
- * one says. */
-static bool check_definition(Check *registration, size_t function_id)
+ * one says. The functions that it calls come first, so that it does not depend
+ * on the names whether the plain search knows which of them need the wide one.
+ */
+static bool check_definition(Check *registration, DefinitionUnit *unit,
+                             size_t function_id)
 {
     NLUnenteredArms *const known = registration->context->unentered;
-    const size_t told = known ? known->count : 0;
+    size_t told = known ? known->count : 0;
     const Check before = *registration;
     if (check_definition_searching(registration, function_id))
         return true;
-    const Check refused = *registration;
-    const size_t asked = refused.proofs.used - before.proofs.used;
+    Check refused = *registration;
+    size_t asked = refused.proofs.used - before.proofs.used;
     if (refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT || !asked)
         return false;
-    const NLUnenteredArms arms = known ? *known : (NLUnenteredArms){0};
+    NLUnenteredArms arms = known ? *known : (NLUnenteredArms){0};
     if (known)
         known->count = told;
     *registration = before;
+    if (unit && search_callees(registration, unit, function_id)) {
+        told = known ? known->count : 0;
+        if (check_definition_searching(registration, function_id))
+            return true;
+        refused = *registration;
+        asked = refused.proofs.used - before.proofs.used;
+        if (refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT || !asked)
+            return false;
+        if (known) {
+            arms = *known;
+            known->count = told;
+        }
+        *registration = before;
+    }
+    if (registration->status == NL_CHECK_OUT_OF_MEMORY)
+        return false;
     registration->wide = true;
     registration->proofs = wide_proofs(asked);
     const bool passed = check_definition_searching(registration, function_id);
@@ -22312,7 +22354,7 @@ NLCheckStatus nl_semantic_register_function_body(
     if (!host(&check, registered, root->span))
         goto failure;
     const size_t function_id = check.context->function_count;
-    if (!check_definition(&check, function_id))
+    if (!check_definition(&check, NULL, function_id))
         goto failure;
     if (!host(&check, nl_sem_validate(check.context), root->span) ||
         !host(&check, nl_raw_validate(check.context), root->span))
@@ -22330,17 +22372,6 @@ failure:
         *diagnostic = check.diagnostic;
     return check.status;
 }
-
-/* Narrow declaration collection, not a general call graph or module system. */
-typedef struct {
-    const NLSyntaxTree *tree;
-    const NLSyntaxView *syntax;
-    size_t input, function;
-    char *name;
-    char *c_name; /* of a function that C defines */
-    /* Names owned by this collection until copied into a durable body. */
-    NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
-} FunctionDeclaration;
 
 static const FunctionDeclaration *
 declaration_of(const Check *check, const FunctionDeclaration *declarations,
@@ -22368,7 +22399,7 @@ faulty_definition(Check *check, const FunctionDeclaration *declarations,
                 declaration_of(check, declarations, total,
                                failure.diagnostic_path.steps[step].body);
             if (d && d != refused && d->input == refused->input &&
-                !check_definition(check, d->function))
+                !check_definition(check, NULL, d->function))
                 inner = d;
         }
         if (!inner) {
@@ -22430,6 +22461,47 @@ static void place_unentered(NLUnenteredArms *known,
         known->arms[known->placed].condition.start_byte += start;
         known->arms[known->placed].condition.end_byte += start;
     }
+}
+
+/* Checks the functions that this one calls and that were not looked at yet, the
+ * ones that they call before them. True if one of them needs the wide search.
+ */
+static bool search_callees(Check *registration, DefinitionUnit *unit,
+                           size_t function_id)
+{
+    const NLFunctionBody *const body =
+        registration->context->functions[function_id - 1].body;
+    if (!body || body->foreign)
+        return false;
+    bool found = false;
+    for (const NLSyntaxNode *n = body->syntax->nodes; n; n = n->owned_next) {
+        size_t i = unit->total;
+        if (n->view.kind == NL_SYNTAX_EXPR_CALL)
+            for (i = 0; i < unit->total; ++i)
+                if (nl_array4_word(body->source, n->view.data.call.callee,
+                                   unit->declarations[i].name))
+                    break;
+        if (i == unit->total || unit->visited[i])
+            continue;
+        const FunctionDeclaration *const d = &unit->declarations[i];
+        unit->visited[i] = true;
+        found |= search_callees(registration, unit, d->function);
+        if (unit->checked[i] || registration->status != NL_CHECK_OK)
+            continue;
+        NLUnenteredArms *const known = registration->context->unentered;
+        const NLUnenteredArms arms = known ? *known : (NLUnenteredArms){0};
+        const Check before = *registration;
+        unit->checked[i] = check_definition(registration, unit, d->function);
+        if (unit->checked[i]) {
+            place_unentered(known, d);
+            found |= registration->context->functions[d->function - 1].wide;
+        } else if (registration->status != NL_CHECK_OUT_OF_MEMORY) {
+            *registration = before;
+            if (known)
+                *known = arms;
+        }
+    }
+    return found && registration->status == NL_CHECK_OK;
 }
 
 static int declaration_order(const void *a, const void *b)
@@ -23176,6 +23248,7 @@ register_function_unit(NLSemanticContext *context,
     size_t recursive_input = 0, avs_input = 0, family_input = 0;
     size_t total = 0, type_count = 0, product_count = 0, input = 0;
     bool has_sum = false;
+    DefinitionUnit unit = {0};
     if (context->nominal_family) {
         fail(&check, NL_CHECK_SEMANTIC_UNSUPPORTED, (NLSourceSpan){0},
              "NOMINAL-UNIT-PROFILE",
@@ -23711,12 +23784,22 @@ register_function_unit(NLSemanticContext *context,
     /* Symbolic obligations are checked before any ordinary definition walks a
      * known call, independent of declaration/name order or favorable callers.
      */
+    unit = (DefinitionUnit){.declarations = declarations,
+                            .total = total,
+                            .visited = calloc(total + 1, sizeof(bool)),
+                            .checked = calloc(total + 1, sizeof(bool))};
+    if (!unit.visited || !unit.checked) {
+        (void)host(&check, NL_CHECK_OUT_OF_MEMORY, (NLSourceSpan){0});
+        goto failure;
+    }
     CallAnswers answers = {0};
     check.answers = &answers;
     check.answer_types = check.context->type_count;
     for (size_t pass = 0; pass < 2; ++pass)
         for (size_t i = 0; i < total; ++i) {
             const FunctionDeclaration *d = &declarations[i];
+            if (unit.checked[i])
+                continue;
             if ((d->syntax == five_writer ||
                  check.context->functions[d->function - 1].owner_receiver ||
                  nl_owner_choice_signature(
@@ -23727,13 +23810,14 @@ register_function_unit(NLSemanticContext *context,
                 (pass == 0))
                 continue;
             input = d->input;
-            if (!check_definition(&check, d->function)) {
+            if (!check_definition(&check, &unit, d->function)) {
                 d = faulty_definition(&check, declarations, total, d);
                 unit_diagnostic_path(&check, declarations, total, d, path);
                 answers_free(&answers);
                 goto failure;
             }
             place_unentered(check.context->unentered, d);
+            unit.checked[i] = true;
         }
     answers_free(&answers);
     check.answers = NULL;
@@ -23752,6 +23836,8 @@ failure:
             free((void *)declarations[i].parameters[j].name);
     }
     free(declarations);
+    free(unit.visited);
+    free(unit.checked);
     for (size_t i = 0; i < type_count; ++i)
         free(types[i].name);
     free(types);

@@ -1,4 +1,5 @@
 {
+"bounded_by_least": [["least(n, len(s))", "least(n, n)"], ["a < b", "b < a"]],
 "count_from_one": [["lines + usize(1", "lines + usize(3"], ["= usize(1", "= usize(18446744073709551614"], ["else { continue(i + usize(1), lines", "else { continue(i, lines + usize(1)"]],
 "count_from_zero": [["lines + usize(1", "lines + usize(3"]],
 "digits": [["< u32(2", "< u32(1"], ["u32(0)", "value"], ["rest / base", "rest"]],
