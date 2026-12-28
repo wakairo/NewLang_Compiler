@@ -25,6 +25,7 @@
 "heap_sift": [["> at + usize(1)", "> at"], ["(left + usize(1) ", "(left "]],
 "heap_up": [[">=", ">"]],
 "insertion_sort": [["break j", "break j + usize(1)"], ["= i", "= i + usize(1)"]],
+"known_part": [["(a < b)", "(b < a)"], ["usize(37)", "usize(20)"], ["cursor = usize(21)", "cursor = usize(38)"]],
 "known_product_let": [["usize(63) < bound", "usize(97) < bound"], ["usize(23)", "usize(18446744073709551614)"]],
 "known_product_named": [["usize(63) < bound", "usize(97) < bound"], ["usize(23)", "usize(18446744073709551614)"]],
 "known_product_tail": [["usize(63) < bound", "usize(97) < bound"], ["usize(23)", "usize(18446744073709551614)"]],

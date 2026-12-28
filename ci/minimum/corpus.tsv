@@ -1340,7 +1340,7 @@ tests/p1673/source/overflow-reverse.nl	3	USIZE-MULTIPLICATION-OVERFLOW
 tests/p1673/source/overflow.nl	3	USIZE-MULTIPLICATION-OVERFLOW
 tests/p1673/source/product.nl	0	-
 tests/p1673/source/unknown-zero.nl	0	-
-tests/p1673/source/unknown.nl	0	-
+tests/p1673/source/unknown.nl	3	USIZE-MULTIPLICATION-PRECISION
 tests/p1673/source/wrong-type.nl	3	USIZE-MULTIPLICATION-TYPE
 tests/p1677/mixed-reverse.nl	0	-
 tests/p1677/mixed.nl	0	-
@@ -1356,7 +1356,7 @@ tests/p1682/source/repeated.nl	0	-
 tests/p1682/source/right-named.nl	0	-
 tests/p1682/source/tail-discard.nl	0	-
 tests/p1682/source/tail-let.nl	0	-
-tests/p1682/source/unknown.nl	0	-
+tests/p1682/source/unknown.nl	3	USIZE-MULTIPLICATION-PRECISION
 tests/p1682/source/wrong-type.nl	3	USIZE-MULTIPLICATION-TYPE
 tests/p1682/source/zero.nl	0	-
 tests/p1687/source/boundary.nl	0	-
@@ -1367,7 +1367,7 @@ tests/p1687/source/explicit-return.nl	0	-
 tests/p1687/source/overflow.nl	3	USIZE-MULTIPLICATION-OVERFLOW
 tests/p1687/source/same-value-decoy.nl	0	-
 tests/p1687/source/two-products.nl	0	-
-tests/p1687/source/unknown.nl	0	-
+tests/p1687/source/unknown.nl	3	USIZE-MULTIPLICATION-PRECISION
 tests/p1687/source/wrong-type.nl	3	USIZE-MULTIPLICATION-TYPE
 tests/p1687/source/zero.nl	0	-
 tests/p1694/source/boundary.nl	0	-
@@ -2381,7 +2381,6 @@ tests/p2590/kept/72-2222.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-2223.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-267.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-2881.nl	3	P3-UNKNOWN-CALLEE
-tests/p2590/kept/72-2909.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-2962.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-3195.nl	3	P3-UNKNOWN-CALLEE
 tests/p2590/kept/72-3284.nl	3	P3-UNKNOWN-CALLEE
@@ -2426,6 +2425,10 @@ tests/p2590/safe/grid_sized.nl	0	-
 tests/p2590/safe/heap_sift.nl	0	-
 tests/p2590/safe/heap_up.nl	0	-
 tests/p2590/safe/insertion_sort.nl	0	-
+tests/p2590/safe/known_part.nl	0	-
+tests/p2590/safe/known_product_let.nl	0	-
+tests/p2590/safe/known_product_named.nl	0	-
+tests/p2590/safe/known_product_tail.nl	0	-
 tests/p2590/safe/least_part.nl	0	-
 tests/p2590/safe/levels_twice.nl	0	-
 tests/p2590/safe/lines_skipped.nl	0	-

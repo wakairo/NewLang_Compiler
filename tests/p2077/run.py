@@ -329,9 +329,9 @@ def check_residual_preflight(compiler, host, sanitizer, root):
                      ("main", "carry_verdict"), trace)
     for name, text, diagnostic in (
         ("underflow", preflight_source("named-call", ">=", 20), b"[USIZE-SUBTRACTION-UNDERFLOW]"),
-        ("unknown", fit.replace("let extent = usize(37);", "let a = usize(1);\n"
-                                "    let b = usize(2);\n"
-                                "    let extent = if (a < b) { usize(37) } else { usize(20) };"),
+        ("unknown", fit.replace("fn main() -> unit", "fn part(a: usize, b: usize) -> unit").replace(
+            "let extent = usize(37);", "let extent = if (a < b) { usize(37) } else { usize(20) };")
+         + "\nfn main() -> unit {\n    unit\n}\n",
          b"[USIZE-SUBTRACTION-PRECISION]"),
     ):
         folder = root / name
