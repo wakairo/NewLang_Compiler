@@ -55,14 +55,12 @@ static bool cycle_owner(const NLSemanticContext *c, NLTypeId type)
     return true;
 }
 
-/* A ref or a span of such data. A ref to read can also lend an owner: no body
- * can release, exchange or write what it names by way of this ref. */
+/* A ref or a span of such data, or a ref to an owner of it. */
 static bool cycle_range(const NLSemanticContext *c, NLTypeId type)
 {
     const NLSemanticTypeView t = c->types[type - 1].view;
     if (t.kind == NL_TYPE_REF && !t.is_exclusive)
-        return cycle_data(c, t.target) ||
-               (t.access != NL_ACCESS_WRITE && cycle_owner(c, t.target));
+        return cycle_data(c, t.target) || cycle_owner(c, t.target);
     return t.kind == NL_TYPE_SPAN && cycle_data(c, t.target);
 }
 
