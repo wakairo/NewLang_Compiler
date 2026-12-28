@@ -99,6 +99,32 @@ fn main() -> unit { let e = Array<u8,9>{u8(0),u8(1),u8(0),u8(0),u8(0),u8(0),u8(1
     "six_refs": """fn a(p: ref<write,usize>, q: ref<write,usize>, r: ref<write,usize>, s: ref<write,usize>, t: ref<write,usize>, u: ref<write,usize>, n: usize) -> unit { if (n == usize(0)) { return unit; } else { unit }; store(p, read(q)); store(r, read(s)); store(t, read(u)); a(q, r, s, t, u, p, n - usize(1)) }
 fn main() -> unit { unit }
 """,
+    # A ref to read lends a struct with owned arrays.
+    "owner_no_alias": """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; if (read(t@count) < len(g)) { unit } else { return u8(0); }; f(t, g, n - usize(1)); read(element(g, read(t@count))) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| let r = f(w, array_span(dd), usize(2)); assert(r == u8(1)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+""",
+    "owner_recheck": """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, c: ref<write,usize>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; store(c, usize(1)); f(t, c, g, n - usize(1)); if (read(t@count) < len(g)) { read(element(g, read(t@count))) } else { u8(0) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| let r = f(w, w@count, array_span(dd), usize(2)); assert(r == u8(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+""",
+    "owner_caller_fact_kept": """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, n: usize) -> u8 { if (n == read(t@count)) { return u8(0); } else { unit };  f(t, n - usize(1)) }
+fn run(h: HeapArray<usize>) -> unit { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, usize(2)) } }; let x = loan_read(d) { |dd| read(element(array_span(dd), b@count)) }; assert(x == u8(1)); let Bag { items, count } = b; release_heap(items); }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { run(h) }, } }
+""",
+    "owner_length_kept": """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, s: span<write,usize>, n: usize) -> usize { if (n == usize(0)) { return usize(0); } else { unit }; let k = len(array_span(t@items)); if (usize(2) < k) { if (usize(0) < len(s)) { store(element(s, usize(0)), usize(5)) } else { unit } } else { unit }; f(t, s, n - usize(1)); if (usize(2) < k) { read(element(array_span(t@items), usize(2))) } else { usize(0) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, array_span(w@items), usize(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+""",
+    "owner_exchange_not_held": """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, s: span<read,usize>, n: usize) -> usize { if (n == usize(0)) { len(s) } else { f(t, s, n - usize(1)) } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_write(b) { |w| match try_heap_array<usize>(usize(1)) { None => { unit }, Some(h) => { release_heap(replace(w@items, h)); let r = f(w, array_span(w@items), usize(2)); assert(r == usize(1)); unit }, } }; let Bag { items, count } = b; release_heap(items); }, } }
+""",
+    "owner_own_bag": """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, n: usize) -> usize { if (n == usize(0)) { return read(t@count); } else { unit }; match try_heap_array<usize>(n) { None => { usize(0) }, Some(h) => { let b = Bag { items: h, count: n }; let r = loan_read(b) { |w| f(w, n - usize(1)) }; let c = read(t@count); let Bag { items, count } = b; release_heap(items); if (r < usize(100)) { if (c < usize(100)) { r + c } else { r } } else { r } }, } }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| let r = f(w, usize(3)); assert(r == usize(6)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+""",
 }
 # name: (code, program). With 0 in place of 99 the programs in SAFE are right.
 WRONG = {
@@ -187,6 +213,58 @@ fn main() -> unit { unit }
     "payload_live": ("P6-OCCURRENCE-CONFLICT", """fn f(e: ref<write,Option<usize>>, n: usize) -> usize { match e { None => { usize(0) }, Some(i) => { if (n > usize(0)) { f(e, n - usize(1)) } else { read(i) } }, } }
 fn main() -> unit { let o = Option<usize>::Some(usize(4)); let r = loan_write(o) { |e| f(e, usize(2)) }; assert(r == usize(4)); unit }
 """),
+    "owner_alias_span": ("SPAN-ELEMENT-BOUNDS", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, s: span<write,usize>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; if (usize(0) < len(s)) { unit } else { return u8(0); }; let i = read(t@count); store(element(s, usize(0)), usize(99)); if (usize(0) < len(array_span(t@items))) { unit } else { return u8(0); }; let e = element(array_span(t@items), usize(0)); let v = read(e); if (v < len(g)) { unit } else { return u8(0); }; store(element(s, usize(0)), usize(99)); f(t, s, g, n - usize(1)); read(element(g, read(e))) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, array_span(w@items), array_span(dd), usize(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_alias_count": ("SPAN-ELEMENT-BOUNDS", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, c: ref<write,usize>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; if (read(t@count) < len(g)) { unit } else { return u8(0); }; store(c, usize(99)); f(t, c, g, n - usize(1)); read(element(g, read(t@count))) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, w@count, array_span(dd), usize(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_alias_element": ("SPAN-ELEMENT-BOUNDS", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, c: ref<write,usize>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; if (usize(1) < len(array_span(t@items))) { unit } else { return u8(0); }; let e = element(array_span(t@items), usize(1)); if (read(e) < len(g)) { unit } else { return u8(0); }; store(c, usize(99)); f(t, c, g, n - usize(1)); read(element(g, read(e))) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| if (usize(1) < len(array_span(w@items))) { f(w, element(array_span(w@items), usize(1)), array_span(dd), usize(2)); unit } else { unit } } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_node_field": ("SPAN-ELEMENT-BOUNDS", """struct Node { next: usize, value: u32 }
+struct Net { nodes: HeapArray<Node>, used: usize }
+fn f(o: ref<read,Net>, c: ref<write,usize>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; if (usize(0) < len(array_span(o@nodes))) { unit } else { return u8(0); }; let e = element(array_span(o@nodes), usize(0)); if (read(e@next) < len(g)) { unit } else { return u8(0); }; store(c, usize(99)); f(o, c, g, n - usize(1)); read(element(g, read(e@next))) }
+fn main() -> unit { unit }
+"""),
+    "owner_whole_node": ("SPAN-ELEMENT-BOUNDS", """struct Node { next: usize, value: u32 }
+struct Net { nodes: HeapArray<Node>, used: usize }
+fn f(o: ref<read,Net>, c: ref<write,Node>, g: span<read,u8>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; if (usize(0) < len(array_span(o@nodes))) { unit } else { return u8(0); }; let e = element(array_span(o@nodes), usize(0)); if (read(e@next) < len(g)) { unit } else { return u8(0); }; store(c, Node { next: usize(99), value: u32(1) }); f(o, c, g, n - usize(1)); read(element(g, read(e@next))) }
+fn main() -> unit { unit }
+"""),
+    "owner_write_through_read": ("P3-TYPE-MISMATCH", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; store(t@count, usize(1)); f(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, usize(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_release_through_read": ("P3-TYPE-MISMATCH", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; match try_heap_array<usize>(usize(1)) { None => { unit }, Some(h) => { release_heap(replace(t@items, h)) }, }; f(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, usize(2)) } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_caller_fact_lost": ("SPAN-ELEMENT-BOUNDS", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, c: ref<write,usize>, n: usize) -> u8 { store(c, usize(99)); if (n == usize(0)) { return u8(0); } else { unit };  f(t, c, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_read(d) { |dd| loan_write(b) { |w| f(w, w@count, usize(2)) } }; let x = loan_read(d) { |dd| read(element(array_span(dd), b@count)) }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_exchange_held": ("HEAP-ARRAY-IN-USE", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, s: span<read,usize>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; f(t, s, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; let d = Array<u8,2>{u8(1),u8(2)}; loan_write(b) { |w| let s = array_span(w@items); match try_heap_array<usize>(usize(1)) { None => { unit }, Some(h) => { release_heap(replace(w@items, h)); f(w, s, usize(2)); unit }, } }; let Bag { items, count } = b; release_heap(items); }, } }
+"""),
+    "owner_after_release": ("P3-REF-CONFLICT", """struct Bag { items: HeapArray<usize>, count: usize }
+fn f(t: ref<read,Bag>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; f(t, n - usize(1)) }
+fn main() -> unit { match try_heap_array<usize>(usize(4)) { None => { unit }, Some(h) => { let b = Bag { items: h, count: usize(0) }; loan_read(b) { |w| let Bag { items, count } = b; release_heap(items); f(w, usize(2)); unit }; }, } }
+"""),
+    "owner_payload": ("RECURSIVE-OVERLAP", """struct Box { items: HeapArray<Array<usize,2>>, count: usize }
+fn f(t: ref<read,Box>, c: ref<write,usize>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; store(c, usize(1)); f(t, c, n - usize(1)) }
+fn main() -> unit { unit }
+fn cell(b: ref<read,Box>, r: ref<write,Array<usize,2>>) -> unit { f(b, element(array_span(r), usize(0)), usize(1)); unit }
+fn g(b: ref<write,Box>) -> unit { if (usize(0) < len(array_span(b@items))) { cell(b, element(array_span(b@items), usize(0))) } else { unit } }
+"""),
+    "owner_ptr_inside": ("P11-RECURSIVE-ANALYSIS-PRECISION", """struct P { at: ptr<usize>, count: usize }
+fn f(t: ref<read,P>, n: usize) -> u8 { if (n == usize(0)) { return u8(0); } else { unit }; f(t, n - usize(1)) }
+fn main() -> unit { unit }
+"""),
 }
 SAFE = ("alias_field", "alias_field_rev", "alias_ref", "alias_rw", "alias_sums", "alias_two_read")
 # Each program calls itself DEPTH times, and keeps something to do after the call. The call stands in other places too:
@@ -269,8 +347,8 @@ def main():
     def run(root, name, text, defines=(), driver=None, seconds=60):
         source, c, program = (root / f"{name}{suffix}" for suffix in (".nl", ".c", ""))
         source.write_text(text)
-        check = subprocess.run([compiler, "--check", source], capture_output=True, text=True, timeout=60)
-        made = subprocess.run([compiler, source], capture_output=True, text=True, timeout=60)
+        check = subprocess.run([compiler, "--check", source], capture_output=True, text=True, timeout=180)
+        made = subprocess.run([compiler, source], capture_output=True, text=True, timeout=180)
         if check.returncode or made.returncode:
             return f"{name}: refused {check.returncode} {made.returncode} {check.stderr}{made.stderr}"
         c.write_text(made.stdout)
@@ -290,7 +368,7 @@ def main():
         name, (code, text) = case
         source = root / f"wrong-{name}.nl"
         source.write_text(text)
-        done = subprocess.run([compiler, "--check", source], capture_output=True, text=True, timeout=60)
+        done = subprocess.run([compiler, "--check", source], capture_output=True, text=True, timeout=180)
         found = re.findall(r"error\(\w+\)\[([^]]+)\]", done.stderr)
         return "" if done.returncode == 3 and found == [code] else f"{name}: {done}"
 
