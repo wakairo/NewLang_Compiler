@@ -412,6 +412,7 @@ typedef struct {
     size_t fact_count, atom_count, rows, columns;
     size_t *row_names, *column_names; /* atoms first, then the rows */
     NLWide *cells; /* a row: multiple, constant, then one factor a column */
+    bool *failed;
 } Tableau;
 
 static void tableau_free(Tableau *t)
@@ -438,8 +439,10 @@ static bool add_atoms(Tableau *t, const NLLinearForm *form, size_t *capacity)
         if (t->atom_count == *capacity) {
             const size_t more = *capacity ? *capacity * 2 : 32;
             size_t *const atoms = realloc(t->atoms, more * sizeof(*atoms));
-            if (!atoms)
+            if (!atoms) {
+                *t->failed = true;
                 return false;
+            }
             t->atoms = atoms;
             *capacity = more;
         }
@@ -534,6 +537,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     for (const NLLinearFact *f = search->facts; f; f = f->next)
         count += !f->unequal;
     t->facts = malloc((count + 1) * sizeof(*t->facts));
+    *t->failed |= !t->facts;
     if (!t->facts || (goal && !add_atoms(t, goal, &capacity)))
         return false;
     for (const NLLinearFact *f = search->facts; f; f = f->next)
@@ -546,6 +550,7 @@ static bool tableau_start(Tableau *t, const Search *search,
     t->rows = t->fact_count + t->atom_count + (goal != NULL);
     t->row_names = malloc((t->rows + t->columns) * sizeof(*t->row_names));
     t->cells = calloc(t->rows * (t->columns + 2) + 1, sizeof(*t->cells));
+    *t->failed |= !t->row_names || !t->cells;
     if (!t->row_names || !t->cells)
         return false;
     t->column_names = t->row_names + t->rows;
@@ -602,6 +607,7 @@ static bool proof_holds(const Tableau *t, const Search *search, size_t row,
     const NLWide *const cells = &t->cells[row * (t->columns + 2)];
     NLWide *const sum = calloc(t->atom_count + 1, sizeof(*sum));
     bool holds = sum != NULL;
+    *t->failed |= !holds;
     *used_count = 0;
     for (size_t i = 0; holds && i <= t->columns; ++i) {
         const size_t name = i ? t->column_names[i - 1] : t->row_names[row];
@@ -650,6 +656,7 @@ static bool values_hold(const Tableau *t, const Search *search,
     const size_t width = t->columns + 2;
     NLWide *const values = calloc(t->atom_count + 1, sizeof(*values));
     bool holds = values != NULL;
+    *t->failed |= !holds;
     for (size_t r = 0; holds && r < t->rows; ++r) {
         const NLWide *const cells = &t->cells[r * width];
         if (t->row_names[r] >= t->columns)
@@ -682,6 +689,7 @@ static void keep_example(const Tableau *t, NLLinearExamples *examples)
     const size_t width = t->columns + 2;
     const size_t count = t->atom_count ? t->atoms[t->atom_count - 1] + 1 : 0;
     NLWide *const values = calloc(count + 1, sizeof(*values));
+    *t->failed |= !values;
     if (!values)
         return;
     for (size_t r = 0; r < t->rows; ++r)
@@ -744,7 +752,7 @@ static bool kept_example(const Search *search, const NLLinearForm *goal)
 
 static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
 {
-    Tableau t = {0};
+    Tableau t = {.failed = search->how.failed};
     size_t row = 0, used_count = 0;
     NLLinearAnswer answer = NL_LINEAR_LIMIT;
     if (!tableau_start(&t, search, goal))
@@ -757,6 +765,7 @@ static NLLinearAnswer decide(const Search *search, const NLLinearForm *goal)
     if (found == TABLEAU_PROOF) {
         NLLinearFact *const used =
             search->used ? malloc((t.fact_count + 1) * sizeof(*used)) : NULL;
+        *search->how.failed |= search->used && !used;
         if ((!search->used || used) &&
             proof_holds(&t, search, row, goal, used, &used_count)) {
             answer = NL_LINEAR_YES;
@@ -779,16 +788,22 @@ done:
     return answer;
 }
 
+static void spend(size_t *room, size_t facts)
+{
+    *room -= facts < *room ? facts : *room;
+}
+
 /* The same facts without those that another one of them already says. A path
  * that is read again brings most of them twice, and every row of the exact
  * decision makes all of its steps longer. Without memory for this, the facts
  * stay as they are. */
-static NLLinearFact *distinct_facts(const NLLinearFact *facts)
+static NLLinearFact *distinct_facts(const NLLinearFact *facts, bool *failed)
 {
     size_t count = 0, kept = 0;
     for (const NLLinearFact *f = facts; f; f = f->next)
         ++count;
     NLLinearFact *const all = count ? malloc(count * sizeof(*all)) : NULL;
+    *failed |= count && !all;
     for (const NLLinearFact *f = facts; all && f; f = f->next) {
         size_t i = 0;
         while (i < kept &&
@@ -809,20 +824,37 @@ static NLLinearFact *distinct_facts(const NLLinearFact *facts)
 /* The short search has most proofs, and has them quickly. */
 static NLLinearAnswer answer_of(Search *search, const NLLinearForm *goal)
 {
-    if (kept_example(search, goal))
+    size_t *const room = search->how.room, *const work = search->how.work;
+    const size_t before = work ? *work : 0;
+    size_t facts = 1;
+    if (room && !*room)
+        return NL_LINEAR_LIMIT;
+    for (const NLLinearFact *f = room ? search->facts : NULL; f; f = f->next)
+        ++facts;
+    const bool kept = kept_example(search, goal);
+    if (room && work)
+        spend(room, (*work - before) * facts);
+    if (kept)
         return NL_LINEAR_NO;
     const NLLinearAnswer early = search_all(search, goal, MAX_COMBINATIONS);
-    if (search->how.work)
-        *search->how.work += search->combinations;
-    if (early != NL_LINEAR_LIMIT)
+    if (work)
+        *work += search->combinations;
+    if (room)
+        spend(room, (search->combinations + 1) * facts);
+    if (early != NL_LINEAR_LIMIT || (room && !*room))
         return early;
     NLLinearFact *const distinct =
-        search->how.rounds ? distinct_facts(search->facts) : NULL;
+        search->how.rounds ? distinct_facts(search->facts, search->how.failed)
+                           : NULL;
+    if (room && distinct)
+        spend(room, facts * facts);
     if (distinct)
         search->facts = distinct;
     /* Both answers were checked against the facts, so the order is only a
      * matter of cost. */
     NLLinearAnswer exact = decide(search, goal);
+    if (room && work)
+        spend(room, *work - before);
     if (exact == NL_LINEAR_LIMIT && has_example(search, goal))
         exact = NL_LINEAR_NO;
     free(distinct);

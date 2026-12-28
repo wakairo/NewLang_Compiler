@@ -53,6 +53,8 @@ static NLWide maximum_of(const void *atoms, size_t atom)
     return ((const NLWide *)atoms)[atom];
 }
 
+static bool ran_out; /* the last answer missed memory */
+
 static const NLLinearFact *list_of(Question *q)
 {
     for (size_t i = 0; i < q->count; ++i)
@@ -67,8 +69,11 @@ static const NLLinearFact *list_of(Question *q)
 static NLLinearAnswer ask(Question *q)
 {
     const NLLinearFact *const facts = list_of(q);
-    const NLLinearSearch how = {
-        .maximum = maximum_of, .atoms = q->maximum, .rounds = q->rounds};
+    const NLLinearSearch how = {.maximum = maximum_of,
+                                .atoms = q->maximum,
+                                .rounds = q->rounds,
+                                .failed = &ran_out};
+    ran_out = false;
     return q->kind == 0   ? nl_linear_proves(facts, &q->goal, how)
            : q->kind == 1 ? nl_linear_agreed(facts, &q->goal, how)
                           : nl_linear_contradicts(facts, how);
@@ -137,9 +142,10 @@ static void check_limits(void)
     for (size_t round = 0; round < 2500; ++round) {
         make(&q);
         NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-        Search search = {.facts = list_of(&q),
-                         .how = {maximum_of, q.maximum, q.rounds, NULL, NULL},
-                         .used = q.kind == 1 ? used : NULL};
+        Search search = {
+            .facts = list_of(&q),
+            .how = {maximum_of, q.maximum, q.rounds, NULL, NULL, &ran_out},
+            .used = q.kind == 1 ? used : NULL};
         const NLLinearForm *const goal = q.kind == 2 ? NULL : &q.goal;
         const NLLinearAnswer answer = search_all(&search, goal, ENOUGH);
         const size_t needed = search.combinations;
@@ -189,7 +195,7 @@ static void check_example(void)
     q.count = 2;
     const Search search = {
         .facts = list_of(&q),
-        .how = {maximum_of, q.maximum, q.rounds, NULL, NULL}};
+        .how = {maximum_of, q.maximum, q.rounds, NULL, NULL, &ran_out}};
     const NLLinearForm wrong = form(1, -1, 0, 0, 4);
     for (int x = -2; x < 13; ++x)
         for (int y = -2; y < 13; ++y) {
@@ -221,9 +227,10 @@ static void check_answer(const char *what, Question *q, int kind, bool fits,
     q->kind = kind;
     require(ask(q) == answer, what);
     NLLinearFact used[MAX_COMBINED_FACTS] = {0};
-    Search search = {.facts = list_of(q),
-                     .how = {maximum_of, q->maximum, q->rounds, NULL, NULL},
-                     .used = kind == 1 ? used : NULL};
+    Search search = {
+        .facts = list_of(q),
+        .how = {maximum_of, q->maximum, q->rounds, NULL, NULL, &ran_out},
+        .used = kind == 1 ? used : NULL};
     require(search_all(&search, kind == 2 ? NULL : &q->goal, 20000) ==
                 (fits ? answer : NL_LINEAR_LIMIT),
             what);
@@ -360,7 +367,7 @@ static void check_values(void)
         }
         const Search search = {
             .facts = list_of(&q),
-            .how = {maximum_of, q.maximum, q.rounds, NULL, NULL}};
+            .how = {maximum_of, q.maximum, q.rounds, NULL, NULL, &ran_out}};
         for (int kind = 0; kind < 3; kind += 2) {
             const NLLinearForm *const goal = kind ? NULL : &q.goal;
             const NLLinearAnswer answer = decide(&search, goal);
@@ -406,8 +413,11 @@ static void check_kept(void)
             }
             q.goal.constant += (NLWide)below(3) - 1;
             const NLLinearFact *const facts = list_of(&q);
-            const NLLinearSearch how = {maximum_of, q.maximum, true, NULL,
-                                        &examples};
+            const NLLinearSearch how = {.maximum = maximum_of,
+                                        .atoms = q.maximum,
+                                        .rounds = true,
+                                        .failed = &ran_out,
+                                        .examples = &examples};
             for (int kind = 0; kind < KINDS; kind += 2) {
                 const NLLinearForm *const goal = kind ? NULL : &q.goal;
                 const Search search = {.facts = facts, .how = how};
@@ -419,7 +429,7 @@ static void check_kept(void)
                 require(!seen || has_values(&q, atoms, goal, false),
                         "kept: other values");
                 /* Without what another fact says, nothing is lost. */
-                NLLinearFact *const distinct = distinct_facts(facts);
+                NLLinearFact *const distinct = distinct_facts(facts, &ran_out);
                 const Search fewer = {.facts = distinct, .how = how};
                 require(decide(&fewer, goal) + decide(&search, goal) !=
                             NL_LINEAR_NO + NL_LINEAR_YES,
@@ -495,8 +505,8 @@ static void check_rows(void)
         make_small(&q, &atoms);
         const Search search = {
             .facts = list_of(&q),
-            .how = {maximum_of, q.maximum, q.rounds, NULL, NULL}};
-        Tableau t = {0};
+            .how = {maximum_of, q.maximum, q.rounds, NULL, NULL, &ran_out}};
+        Tableau t = {.failed = &ran_out};
         require(tableau_start(&t, &search, &q.goal), "rows: start");
         /* The row of a value below zero is no proof while a column can help. */
         const bool wrong = has_values(&q, atoms, &q.goal, false);
@@ -566,7 +576,7 @@ static void check_decisions(void)
     q.count = 2;
     const Search search = {
         .facts = list_of(&q),
-        .how = {maximum_of, q.maximum, q.rounds, NULL, NULL}};
+        .how = {maximum_of, q.maximum, q.rounds, NULL, NULL, &ran_out}};
     require(decide(&search, NULL) == NL_LINEAR_LIMIT, "no integers");
     /* x0 <= x1 <= x2, and x0 <= x2 as the goal: both facts, but no other. */
     memset(q.facts, 0, sizeof(q.facts));
@@ -576,7 +586,7 @@ static void check_decisions(void)
     q.count = 3;
     (void)list_of(&q);
     q.goal = form(0, 1, 2, -1, 0);
-    Tableau t = {0};
+    Tableau t = {.failed = &ran_out};
     NLLinearFact used[3];
     size_t row = 0, count = 0;
     require(tableau_start(&t, &search, &q.goal) &&
@@ -613,6 +623,7 @@ static void check_memory(void)
                     require(answer == NL_LINEAR_YES, "memory: enough");
                 else
                     require(answer == NL_LINEAR_LIMIT, "memory: too little");
+                require(ran_out == (allocations >= fail_from), "memory: told");
                 failed += answer == NL_LINEAR_LIMIT;
             }
         }

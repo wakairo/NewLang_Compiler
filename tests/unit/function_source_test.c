@@ -525,14 +525,15 @@ static bool limits(void)
     nl_syntax_tree_destroy(tree);
     nl_source_destroy(source);
     static char chain[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS * 40];
+    /* The body of each function is checked again for a call with a pointer. */
     for (size_t i = 0; i < NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS; ++i) {
         char declaration[80];
         if (i + 1 == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn f%zu()->unit{{{unit}}}", i);
+                           "fn f%zu(p:ptr<u8>)->unit{}", i);
         else
             (void)snprintf(declaration, sizeof(declaration),
-                           "fn f%zu()->unit{f%zu()}", i, i + 1);
+                           "fn f%zu(p:ptr<u8>)->unit{f%zu(p)}", i, i + 1);
         strcat(chain, declaration);
     }
     CHECK(unit_register(f.context, chain, NL_CHECK_RESOURCE_LIMIT,
@@ -552,6 +553,19 @@ static bool limits(void)
     }
     CHECK(unit_register(f.context, chain, NL_CHECK_RESOURCE_LIMIT,
                         "P3-RESOURCE-LIMIT"));
+    /* Other calls go by the summary of the function, however deep they go. */
+    chain[0] = 0;
+    for (size_t i = 0; i < NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS; ++i) {
+        char declaration[80];
+        if (i + 1 == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
+            (void)snprintf(declaration, sizeof(declaration),
+                           "fn f%zu()->unit{{{unit}}}", i);
+        else
+            (void)snprintf(declaration, sizeof(declaration),
+                           "fn f%zu()->unit{f%zu()}", i, i + 1);
+        strcat(chain, declaration);
+    }
+    CHECK(unit_register(f.context, chain, NL_CHECK_OK, NULL));
     nl_semantic_destroy(f.context);
     return true;
 }

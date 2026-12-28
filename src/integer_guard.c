@@ -2766,8 +2766,7 @@ typedef struct {
     bool begins_wrong; /* a trial that failed before any step */
 } LinearRelation;
 
-/* The one that a check began with. It counts the work of all its questions. */
-static NLCheckedFragment *first_fragment(const NLCheckedFragment *f)
+NLCheckedFragment *nl_checked_first_fragment(const NLCheckedFragment *f)
 {
     f = function_fragment(f);
     while (f->value_caller)
@@ -2846,6 +2845,7 @@ struct NLIntegerLinear {
     bool asked;
     bool versions, failed;
     size_t work;                 /* facts and steps, a measure of the time */
+    size_t *room;                /* for the question, or NULL */
     bool wide;                   /* the second way of searching, see below */
     NLLinearExamples examples;   /* only of that way */
     const NLLinearFact *lengths; /* of the spans in the forms just read */
@@ -2855,6 +2855,10 @@ struct NLIntegerLinear {
     bool crowded;   /* failed only because the wide search had too many facts */
     bool undecided; /* the inquiry failed only because of a limit */
     bool unentered; /* the answer is yes because nothing gets here */
+    bool contradicted; /* the facts here cannot all be true */
+    bool concluded;    /* a join said that the question holds */
+    /* To look at why each edge of a join says so, and what comes of it. */
+    bool judges, emptied;
 };
 
 static NLWide linear_maximum(const void *atoms, size_t atom)
@@ -2871,6 +2875,8 @@ static NLLinearSearch linear_search(NLIntegerLinear *l)
                             .atoms = l->atoms,
                             .rounds = l->wide,
                             .work = &l->work,
+                            .room = l->room,
+                            .failed = &l->failed,
                             .examples = l->wide ? &l->examples : NULL};
 }
 
@@ -3061,8 +3067,18 @@ static const NLLinearFact *linear_strict(NLIntegerLinear *,
 static const NLLinearFact *linear_asked(NLIntegerLinear *,
                                         const NLLinearFact *);
 
+/* Whether these facts, which contradict each other, are all that answers the
+ * question. */
+static bool linear_empty(NLIntegerLinear *l, const NLLinearFact *facts)
+{
+    return linear_contradicts(l, facts) == NL_LINEAR_YES &&
+           (l->emptied || nl_linear_agreed(facts, &l->goal, linear_search(l)) !=
+                              NL_LINEAR_YES);
+}
+
 /* If an edge was taken, the other conditions on the path can say more. */
-static bool linear_taken(NLIntegerLinear *l, const NLLinearFact *edge)
+static bool linear_taken(NLIntegerLinear *l, const NLLinearFact *edge,
+                         bool *empty)
 {
     const NLIntegerPath *const path = l->path;
     if (!path || l->failed)
@@ -3077,8 +3093,11 @@ static bool linear_taken(NLIntegerLinear *l, const NLLinearFact *edge)
     l->facts = facts;
     l->beside = beside;
     l->path = path;
-    return !l->failed && (linear_proves(l, all, &l->goal) == NL_LINEAR_YES ||
-                          linear_contradicts(l, all) == NL_LINEAR_YES);
+    const bool proves =
+        !l->failed && (linear_proves(l, all, &l->goal) == NL_LINEAR_YES ||
+                       linear_contradicts(l, all) == NL_LINEAR_YES);
+    *empty = l->judges && proves && linear_empty(l, all);
+    return proves;
 }
 
 /* Only what holds on both edges remains after them. Each edge can answer the
@@ -3093,12 +3112,17 @@ linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
         l->beside ? linear_meet(l, a, l->beside) : a,
         l->beside ? linear_meet(l, b, l->beside) : b};
     const NLLinearFact *both = NULL;
-    for (size_t i = 0; i < 2; ++i)
+    for (size_t i = 0; i < 2; ++i) {
+        /* Everything follows from facts that contradict each other. */
+        const bool beside =
+            l->beside && !(l->judges && linear_contradicts(l, known[1 - i]) ==
+                                            NL_LINEAR_YES);
         for (const NLLinearFact *f = edges[i]; f; f = f->next)
             if (linear_entails(l, edges[1 - i], f) ||
-                (l->beside && linear_entails(l, known[1 - i], f)))
+                (beside && linear_entails(l, known[1 - i], f)))
                 both = linear_cell(l, f->form, f->unequal, both);
-    bool proves[2];
+    }
+    bool proves[2], empty[2];
     for (size_t i = 0; i < 2; ++i) {
         const NLLinearFact *const facts =
             linear_strict(l, linear_asked(l, known[i]));
@@ -3107,10 +3131,14 @@ linear_join(NLIntegerLinear *l, const NLLinearFact *a, const NLLinearFact *b)
         /* What is known beside this edge can say that it was not taken. */
         proves[i] |= l->wide && l->beside && !proves[i] &&
                      linear_contradicts(l, facts) == NL_LINEAR_YES;
-        proves[i] |= !proves[i] && linear_taken(l, facts);
+        empty[i] = l->judges && proves[i] && linear_empty(l, facts);
+        proves[i] |= !proves[i] && linear_taken(l, facts, &empty[i]);
     }
-    if (proves[0] && proves[1])
+    if (proves[0] && proves[1]) {
+        l->concluded = true;
+        l->emptied |= empty[0] && empty[1];
         return linear_fact(l, l->goal, false, both);
+    }
     if (proves[0] || proves[1])
         l->open = edges[proves[0]];
     return both;
@@ -4468,6 +4496,11 @@ static const NLLinearFact *linear_edge(NLIntegerLinear *l,
     }
     for (size_t i = 0; i < l->atom_count && !l->failed; ++i) {
         const LinearScope *outer = scope.outer;
+        /* No more facts for a question that gets no answer now. */
+        if (l->room && !*l->room) {
+            l->incomplete = true;
+            break;
+        }
         if (l->atoms[i].asked || l->atoms[i].entered)
             continue;
         while (outer && !linear_evaluated(l, i, outer->edge))
@@ -4680,7 +4713,9 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     /* Every fact holds in every execution that comes here. Where they
      * contradict each other, none does. */
     if (linear_contradicts(l, facts) == NL_LINEAR_YES) {
+        l->contradicted = true;
         l->unentered =
+            l->emptied ||
             nl_linear_agreed(facts, &goal, linear_search(l)) != NL_LINEAR_YES;
         return true;
     }
@@ -4715,7 +4750,9 @@ static bool linear_inquiry(NLIntegerLinear *l, const LinearGoal *wanted,
     if (proves != NL_LINEAR_YES)
         return false;
     if (linear_contradicts(l, carried) == NL_LINEAR_YES) {
+        l->contradicted = true;
         l->unentered =
+            l->emptied ||
             nl_linear_agreed(carried, &goal, linear_search(l)) != NL_LINEAR_YES;
         return true;
     }
@@ -4744,7 +4781,7 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
     const LinearScope site = {.edge = goal->fragment};
     bool contradictory = true;
     *found = false;
-    NLCheckedFragment *const first = first_fragment(goal->fragment);
+    NLCheckedFragment *const first = nl_checked_first_fragment(goal->fragment);
     /* The rest of the check then ends soon, without an answer to this. */
     if (first->proof_limit && first->proof_work >= first->proof_limit) {
         if (path.limited)
@@ -4759,6 +4796,7 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
             .home = goal->home ? goal->home : function_fragment(goal->fragment),
             .site = goal->fragment,
             .scope = &site,
+            .room = first->proof_room,
             .wide = searches_wide(goal->fragment)};
         *found = linear_inquiry(&l, goal, path, &contradictory);
         if (!*found && !contradictory && path.finds && !l.failed && l.asked &&
@@ -4773,6 +4811,27 @@ static bool linear_proved(const LinearGoal *goal, NLIntegerPath path,
         }
         success = !l.failed;
         limited |= l.undecided;
+        /* What a join says of the question looks like any other fact. It says
+         * it of a place that nothing gets to as well. */
+        const bool judges = success && *found && !l.unentered && l.concluded &&
+                            l.contradicted && path.unentered;
+        if (judges) {
+            NLIntegerLinear again = {.versions = l.versions,
+                                     .home = l.home,
+                                     .site = l.site,
+                                     .scope = &site,
+                                     .room = l.room,
+                                     .wide = l.wide,
+                                     .judges = true};
+            bool ignored;
+            (void)linear_inquiry(&again, goal, path, &ignored);
+            first->proof_work += again.work;
+            linear_free(&again);
+            /* Too many facts leave open why the answer is yes. The proof stays,
+             * and there is only nothing to tell of this place. */
+            success = again.crowded || !again.failed;
+            l.unentered = !again.crowded && again.unentered;
+        }
         if (success && l.unentered && path.unentered)
             path.unentered(path.context);
     }

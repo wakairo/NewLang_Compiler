@@ -75,7 +75,9 @@ typedef struct {
     const void *atoms;
     /* Each time that facts are combined, use that the goal is an integer. */
     bool rounds;
-    size_t *work;               /* NULL, or the steps so far */
+    size_t *work; /* NULL, or the steps so far */
+    size_t *room; /* NULL, or how many facts may still be looked at */
+    bool *failed; /* set where memory ran out, which answers LIMIT */
     NLLinearExamples *examples; /* NULL, or those of this inquiry */
 } NLLinearSearch;
 
