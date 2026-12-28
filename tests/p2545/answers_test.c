@@ -380,6 +380,70 @@ static void check_values(void)
            decided[NL_LINEAR_LIMIT]);
 }
 
+/* Questions of one inquiry, over the same atoms. Values that are kept from the
+ * earlier ones answer only what has such values. */
+static void check_kept(void)
+{
+    static Question q, all;
+    size_t kept = 0, asked = 0;
+    for (size_t round = 0; round < 600; ++round) {
+        size_t atoms;
+        make_small(&all, &atoms);
+        NLLinearExamples examples = {0};
+        for (size_t turn = 0; turn < 12; ++turn) {
+            /* Some of the facts, and one of them again with another bound. */
+            q = all;
+            q.count = 0;
+            for (size_t i = 0; i < all.count; ++i)
+                if (below(4))
+                    q.facts[q.count++] = all.facts[i];
+            if (q.count) {
+                q.facts[q.count] = q.facts[below(q.count)];
+                q.facts[q.count++].form.constant += (NLWide)below(3) - 1;
+            }
+            q.goal.constant += (NLWide)below(3) - 1;
+            for (size_t i = 0; i < q.count; ++i)
+                q.facts[i].next = i + 1 < q.count ? &q.facts[i + 1] : NULL;
+            const NLLinearFact *const facts = q.count ? q.facts : NULL;
+            const NLLinearSearch how = {.maximum = maximum_of,
+                                        .atoms = q.maximum,
+                                        .rounds = true,
+                                        .failed = &ran_out,
+                                        .examples = &examples};
+            for (int kind = 0; kind < KINDS; kind += 2) {
+                const NLLinearForm *const goal = kind ? NULL : &q.goal;
+                const Search search = {.facts = facts, .how = how};
+                const bool seen = kept_example(&search, goal);
+                const NLLinearAnswer answer =
+                    kind ? nl_linear_contradicts(facts, how)
+                         : nl_linear_proves(facts, goal, how);
+                require(!seen || answer == NL_LINEAR_NO, "kept: not used");
+                require(!seen || has_values(&q, atoms, goal, false),
+                        "kept: other values");
+                /* Without what another fact says, nothing is lost. */
+                NLLinearFact *const distinct = distinct_facts(facts, &ran_out);
+                const Search fewer = {.facts = distinct, .how = how};
+                require(decide(&fewer, goal) + decide(&search, goal) !=
+                            NL_LINEAR_NO + NL_LINEAR_YES,
+                        "kept: a fact is missing");
+                free(distinct);
+                require(decide(&search, goal) != NL_LINEAR_NO ||
+                            kept_example(&search, goal),
+                        "kept: not for the same question");
+                require(answer != NL_LINEAR_YES ||
+                            !has_values(&q, atoms, goal, true),
+                        "kept: a proof of what is wrong");
+                kept += seen;
+                ++asked;
+            }
+        }
+        nl_linear_forget(&examples);
+        require(!examples.kept[0].values, "kept: forgotten");
+    }
+    printf("kept: %zu of %zu answered by earlier values\n", kept, asked);
+    require(kept && kept < asked, "kept: seen");
+}
+
 /* Facts that contradict each other prove anything, but nothing that agrees. */
 static void check_agreed(void)
 {
@@ -567,6 +631,7 @@ int main(void)
     check_sizes();
     check_limits();
     check_values();
+    check_kept();
     check_agreed();
     check_rows();
     check_decisions();
