@@ -212,6 +212,12 @@ bool nl_owner_product_type(const NLSemanticContext *c, NLTypeId type)
     return owns;
 }
 
+bool nl_selectable_product_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_product_type(c, type) ||
+           nl_owner_product_type(c, type);
+}
+
 /* A result is loose and an installed aggregate names its actual local place.
  * Each resolved member belongs to its actual parent in this same world. */
 static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,
@@ -279,6 +285,30 @@ bool nl_ordinary_copy_package(const NLSemanticContext *c, NLTypeId type,
     return ordinary_package(c, type, id, place, owner, 0);
 }
 
+bool nl_selectable_package(const NLSemanticContext *c, NLTypeId type,
+                           NLValueId id, NLPlaceId place)
+{
+    if (!nl_owner_product_type(c, type))
+        return ordinary_package(c, type, id, place, 0, 0);
+    NLSemanticValueView value;
+    if (!nl_semantic_value_view(c, id, &value) || value.type != type ||
+        value.carrier != NL_CARRIER_PLACE || value.owner_place != place ||
+        value.field_count != c->types[type - 1].view.field_count)
+        return false;
+    for (size_t i = 0; i < value.field_count; ++i) {
+        const NLTypeId member = c->types[type - 1].field_types[i];
+        NLSemanticValueView held;
+        if (nl_ordinary_copy_member_type(c, member)
+                ? !ordinary_package(c, member, value.fields[i], 0, id, 1)
+                : !nl_semantic_value_view(c, value.fields[i], &held) ||
+                      held.type != member ||
+                      held.carrier != NL_CARRIER_AGGREGATE ||
+                      held.aggregate_owner != id)
+            return false;
+    }
+    return true;
+}
+
 bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
                                     NLValueId id)
 {
@@ -290,7 +320,16 @@ bool nl_ordinary_copy_loose_product(const NLSemanticContext *c, NLTypeId type,
 bool nl_fixed_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_recursive_local_type(c, type) || nl_fixed_array_type(c, type) ||
-           nl_ordinary_copy_product_type(c, type);
+           nl_selectable_product_type(c, type);
+}
+
+/* A definition knows nothing of a struct that owns something and that only a
+ * pointer names. */
+static bool unknown_owner(const NLSemanticContext *c, NLTypeId type,
+                          NLSemanticValueView held)
+{
+    return !held.field_count && held.type == type &&
+           nl_owner_product_type(c, type);
 }
 
 static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
@@ -304,6 +343,8 @@ static NLCheckStatus attach_fixed(NLSemanticContext *c, NLPlaceId root,
     if (!p.current_value || p.current_value > c->value_count)
         return NL_CHECK_INTERNAL_ERROR;
     const NLSemanticValueView v = c->values[p.current_value - 1];
+    if (unknown_owner(c, p.type, v))
+        return NL_CHECK_OK;
     if (v.type != p.type ||
         v.field_count != c->types[p.type - 1].view.field_count ||
         !nl_list_holds(v.fields, v.field_count) || p.fixed_field_count != 0)
@@ -602,6 +643,24 @@ static NLCheckStatus replace_member(NLSemanticContext *c, NLPlaceId place,
     return NL_CHECK_OK;
 }
 
+/* Issue every package around a member again, and then the sum whose payload
+ * the outermost one is. */
+NLCheckStatus nl_fixed_member_changed(NLSemanticContext *c, NLPlaceId at,
+                                      NLValueId value)
+{
+    size_t depth = 0;
+    for (NLPlaceId whole; (whole = c->places[at - 1].parent_aggregate);
+         at = whole) {
+        if (++depth > NL_SEMANTIC_MAX_DEPTH)
+            return NL_CHECK_RESOURCE_LIMIT;
+        const NLCheckStatus s = replace_member(
+            c, whole, c->places[at - 1].parent_field_index, value, &value);
+        if (s != NL_CHECK_OK)
+            return s;
+    }
+    return nl_sum_payload_changed(c, at);
+}
+
 NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
                               NLValueId incoming, bool discard)
 {
@@ -627,17 +686,9 @@ NLCheckStatus nl_fixed_change(NLSemanticContext *c, NLPlaceId child,
     /* The aggregate remains the sole owner of the Option package. Its fixed
      * child hosts a conditional occurrence, which whole-Option Change ends. */
     nl_sum_detach(c, child);
-    NLValueId value = incoming;
-    size_t depth = 0;
-    for (NLPlaceId at = child, whole;
-         (whole = c->places[at - 1].parent_aggregate); at = whole) {
-        if (++depth > NL_SEMANTIC_MAX_DEPTH)
-            return NL_CHECK_RESOURCE_LIMIT;
-        s = replace_member(c, whole, c->places[at - 1].parent_field_index,
-                           value, &value);
-        if (s != NL_CHECK_OK)
-            return s;
-    }
+    s = nl_fixed_member_changed(c, child, incoming);
+    if (s != NL_CHECK_OK)
+        return s;
     c->values[p.current_value - 1].carrier =
         discard ? NL_CARRIER_ENDED : NL_CARRIER_LOOSE;
     c->values[p.current_value - 1].aggregate_owner = 0;
@@ -685,7 +736,8 @@ NLCheckStatus nl_fixed_validate(const NLSemanticContext *c)
             !nl_list_holds(p.fixed_fields, p.fixed_field_count))
             return NL_CHECK_INTERNAL_ERROR;
         if ((nl_fixed_type(c, p.type) || nl_nominal_instance(c, p.type)) &&
-            p.fixed_field_count != c->types[p.type - 1].view.field_count)
+            p.fixed_field_count != c->types[p.type - 1].view.field_count &&
+            !unknown_owner(c, p.type, c->values[p.current_value - 1]))
             return NL_CHECK_INTERNAL_ERROR;
         for (size_t f = 0; f < p.fixed_field_count; ++f) {
             const NLPlaceId id = p.fixed_fields[f];

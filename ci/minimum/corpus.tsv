@@ -248,7 +248,7 @@ tests/generated/p2290/1b527f8f0029.nl	3	NUMERIC-CONVERSION-PRECISION
 tests/generated/p2290/240f99124f36.nl	3	P3-TYPE-MISMATCH
 tests/generated/p2290/7873bc61e137.nl	3	P8-EXIT-DEPENDENCY
 tests/generated/p2290/b02c9a759caf.nl	3	NUMERIC-CONVERSION-RANGE
-tests/generated/p2297/2fd12136ec1d.nl	4	V1-BACKEND-UNSUPPORTED
+tests/generated/p2297/2fd12136ec1d.nl	0	-
 tests/generated/p2297/491f8ed49131.nl	3	USIZE-SUBTRACTION-PRECISION
 tests/generated/p2297/b02022a58620.nl	3	USIZE-SUBTRACTION-PRECISION
 tests/generated/p2297/c28f0365e8f8.nl	3	USIZE-SUBTRACTION-UNDERFLOW
@@ -1008,7 +1008,7 @@ tests/p1339/A-input67.nl	0	-
 tests/p1339/B-input109.nl	0	-
 tests/p1339/N-argument-type.nl	3	P3-TYPE-MISMATCH
 tests/p1339/N-ended-ref.nl	3	P8-EXIT-DEPENDENCY
-tests/p1339/N-formal-write.nl	3	LOCAL-LOAN-PROFILE
+tests/p1339/N-formal-write.nl	0	-
 tests/p1339/N-two-input-calls.nl	0	-
 tests/p1343/A-caller-live.nl	0	-
 tests/p1343/B-index1.nl	0	-
@@ -1126,7 +1126,7 @@ tests/p1492/N-overflow-bound.nl	3	USIZE-ADDITION-PRECISION
 tests/p1492/Q-next-occupancy.nl	0	-
 tests/p1499/A-offset-composition.nl	0	-
 tests/p1499/B-repeat-advance.nl	0	-
-tests/p1499/N-changed-formal.nl	3	LOCAL-LOAN-PROFILE
+tests/p1499/N-changed-formal.nl	3	USIZE-ADDITION-OVERFLOW
 tests/p1499/N-overflow-consumer.nl	3	USIZE-ADDITION-PRECISION
 tests/p1499/N-wrong-formal.nl	3	USIZE-ADDITION-PRECISION
 tests/p1499/history/N-changed-formal-v1-parser-red.nl	3	LOCAL-LOAN-PROFILE

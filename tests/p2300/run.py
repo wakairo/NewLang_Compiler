@@ -35,6 +35,10 @@ def positives(source):
         "cursor = usize(8)", "phase = usize(11), cursor = usize(8)"
     ).replace("continue(usize(3))", "continue(usize(0), usize(3))")
     yield "division-copy-second-slot", two_carries, 8, 2
+    unit = source.replace(
+        "cursor = usize(8)", "cursor = usize(8), extra = unit"
+    ).replace("continue(usize(3))", "continue(usize(3), unit)")
+    yield "division-beside-unit", unit, 8, 2
 
     both = source.replace(
         "        if (cursor", "        let difference = cursor - usize(2);\n"
@@ -67,10 +71,6 @@ def refusals(source):
     yield "shadow-zero", source.replace(
         "/ cursor;", "/ { let cursor = usize(0); cursor };"
     ), b"USIZE-DIVISION-ZERO", 3
-    mixed = source.replace("cursor = usize(8)", "cursor = usize(8), extra = unit").replace(
-        "continue(usize(3))", "continue(usize(3), unit)"
-    )
-    yield "mixed-unit", mixed, nonzero, 3
     yield "loan-continue-zero", within_loan(source).replace("continue(usize(3))", "continue(usize(0))"), (
         b"USIZE-DIVISION-NONZERO"), 3
     sequential = source.replace(
