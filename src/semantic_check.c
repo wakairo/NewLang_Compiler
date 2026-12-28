@@ -6656,14 +6656,28 @@ static bool forget_place(Check *check, NLPlaceId place, NLSourceSpan span)
 static bool heap_arrays_idle(Check *check, NLPlaceId place, NLSourceSpan span)
 {
     const NLSemanticContext *const c = check->context;
-    if (nl_heap_array_type(c, c->places[place - 1].type))
-        return heap_array_idle(check, place, span);
-    if (c->types[c->places[place - 1].type - 1].view.owns_heap)
-        for (size_t i = 0; i < c->places[place - 1].fixed_field_count; ++i)
-            if (!heap_arrays_idle(check, c->places[place - 1].fixed_fields[i],
-                                  span))
-                return false;
-    return true;
+    const NLSemanticPlaceView root = c->places[place - 1];
+    if (!c->types[root.type - 1].view.owns_heap)
+        return true;
+    if (nl_heap_array_type(c, root.type)) {
+        if (heap_array_idle(check, place, span))
+            return true;
+        check->diagnostic.diagnostic.message =
+            "this recursive call can replace a heap array that a span or an "
+            "element ref in scope names; end its scope before the call, and "
+            "take it again after";
+        return false;
+    }
+    for (size_t i = 0; i < root.fixed_field_count; ++i)
+        if (!heap_arrays_idle(check, c->places[place - 1].fixed_fields[i],
+                              span))
+            return false;
+    if (root.fixed_field_count)
+        return true;
+    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+         "P11-RECURSIVE-ANALYSIS-PRECISION",
+         "the heap arrays that this recursive call can replace are not known");
+    return false;
 }
 
 /* The effect of C on one argument. What C receives to read keeps its facts: the
@@ -6700,13 +6714,8 @@ static bool foreign_effect(Check *check, NLValueId argument, NLTypeId parameter,
             const bool part = t.kind == NL_TYPE_SPAN &&
                               !c->types[place.type - 1].view.unknown_extent;
             if (!pass && t.kind == NL_TYPE_REF &&
-                !heap_arrays_idle(check, root, span)) {
-                check->diagnostic.diagnostic.message =
-                    "this recursive call can replace a heap array that a span "
-                    "or an element ref in scope names; end its scope before "
-                    "the call, and take it again after";
+                !heap_arrays_idle(check, root, span))
                 return false;
-            }
             const size_t count = part    ? v.span_length
                                  : array ? place.fixed_field_count
                                          : 1;
