@@ -43,6 +43,7 @@ typedef struct {
     /* Does what the summary tells, for the calls that go by it. */
     NLFunctionBody *body;
     bool by_bodies; /* the summaries of its callees do not prove it */
+    bool told_wide; /* they do, but only with the wide search */
 } FunctionSummary;
 
 enum {
@@ -105,6 +106,7 @@ struct NLSummaries {
      * in the end: a definition is also tried in ways that give up more. */
     SummaryReasons denied;
     /* Of the compared calls. */
+    size_t told_wide; /* of a function that the summaries prove only so */
     size_t confirmed;
     SummaryReasons wrong;   /* the check of the body says something else */
     SummaryReasons open;    /* the check of the body does not know */
@@ -954,7 +956,7 @@ static void summary_complete(const NLSemanticContext *c, size_t function)
     s->collected = true;
     if (c->summaries->lines)
         summary_write(c->summaries->lines, c, f, s);
-    else if (!summary_body(c, f, s))
+    if (!summary_body(c, f, s))
         c->summaries->failed = true;
 }
 
@@ -1223,6 +1225,54 @@ static void compare_storage(const Check *check, const NLFunctionEntry *f,
     }
 }
 
+/* The type of what a path of an effect leads to, or zero. */
+static NLTypeId type_along(const NLSemanticContext *c, NLTypeId type,
+                           const EffectPath *path)
+{
+    for (size_t i = 0; type && i < path->depth; ++i) {
+        const NLTypeEntry *const t = &c->types[type - 1];
+        const size_t step = path->steps[i];
+        type = step == EFFECT_ELEMENT            ? t->view.target
+               : step == EFFECT_PAYLOAD          ? 0
+               : t->view.kind == NL_TYPE_SUM     ? t->variant_types[step]
+               : t->view.kind != NL_TYPE_NOMINAL ? 0
+               : step < t->view.field_count      ? t->field_types[step]
+                                                 : 0;
+    }
+    return type;
+}
+
+/* Whether the summary has an effect around this place, or on every part of it.
+ * A definition that was proved by the summaries of what it calls can name the
+ * fields where its body writes the whole. */
+static bool effect_told(const NLSemanticContext *c, const EffectSet *effects,
+                        size_t parameter, EffectKind kind,
+                        const EffectPath *path, NLTypeId type)
+{
+    for (size_t i = 0; i < effects->count; ++i)
+        if (effects->effects[i].parameter == parameter &&
+            effects->effects[i].kind == kind &&
+            path_begins(path, &effects->effects[i].path))
+            return true;
+    const NLSemanticTypeView t =
+        type ? c->types[type - 1].view : (NLSemanticTypeView){0};
+    const size_t parts = t.kind == NL_TYPE_NOMINAL ? t.field_count
+                         : t.kind == NL_TYPE_ARRAY ? 1
+                                                   : 0;
+    if (!parts || path->depth == EFFECT_DEPTH)
+        return false;
+    for (size_t i = 0; i < parts; ++i) {
+        EffectPath part = *path;
+        const bool element = t.kind == NL_TYPE_ARRAY;
+        part.steps[part.depth++] = element ? EFFECT_ELEMENT : i;
+        if (!effect_told(c, effects, parameter, kind, &part,
+                         element ? t.target
+                                 : c->types[type - 1].field_types[i]))
+            return false;
+    }
+    return true;
+}
+
 /* The effects of this call, noted on the way. */
 static void compare_effects(const Check *check, const NLFunctionEntry *f,
                             SummaryCall *call, const EffectSet *effects)
@@ -1239,10 +1289,9 @@ static void compare_effects(const Check *check, const NLFunctionEntry *f,
             EffectPath from;
             if (!path_from(lent, e->root, &e->path, &from))
                 continue;
-            for (size_t j = 0; !told && j < effects->count; ++j)
-                told = effects->effects[j].parameter == lent->parameter &&
-                       effects->effects[j].kind == e->kind &&
-                       path_begins(&from, &effects->effects[j].path);
+            told = effect_told(c, effects, lent->parameter, e->kind, &from,
+                               type_along(c, c->places[e->root - 1].type,
+                                          from.depth ? &e->path : &lent->path));
         }
         if (!told)
             summary_wrong(c, call, f,
@@ -1431,6 +1480,7 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
             summary_count(&all->denied, call->denied = code);
     }
     all->compared += !call->skipped;
+    all->told_wide += !call->skipped && s && s->told_wide;
     all->answered += passed && n.answered;
     all->confirmed += call->confirmed;
     reasons_add(&all->wrong, &call->wrong);
@@ -1466,7 +1516,8 @@ bool nl_summaries_render(NLSummaries *all, bool accepted, FILE *out,
     reasons_write(lines, "unused", &all->unused);
     reasons_write(lines, "refused", &all->refused);
     reasons_write(lines, "stopped", &all->stopped);
-    fprintf(lines, ",\"confirmed\":%zu", all->confirmed);
+    fprintf(lines, ",\"told_wide\":%zu,\"confirmed\":%zu", all->told_wide,
+            all->confirmed);
     reasons_write(lines, "denied", &all->denied);
     reasons_write(lines, "wrong", &all->wrong);
     reasons_write(lines, "open", &all->open);
