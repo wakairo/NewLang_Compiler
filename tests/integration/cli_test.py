@@ -5,6 +5,7 @@ import sys
 HELP = (
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
+    "       newlangc --audit-summaries SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
     "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
     "       newlangc --experimental-c17-u8-export FUNCTION SOURCE\n"
@@ -12,6 +13,10 @@ HELP = (
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
+    "  --audit-summaries SOURCE\n"
+    "             Compare what each definition tells of its calls with the\n"
+    "             check of each call. Write one JSON object in each line. The\n"
+    "             result is that of --check, or 5 if a summary is wrong.\n"
     "  SOURCE          Emit supported checked-profile C17 to stdout.\n"
     "  --contracts=check|assume\n"
     "             Check assertions at runtime by default. Assume mode can\n"

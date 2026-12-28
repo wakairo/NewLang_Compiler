@@ -285,18 +285,12 @@ done:
     return result;
 }
 
-/* Marks the functions that the calls between them can enter again. */
-static NLCheckStatus cycle_mark(NLSemanticContext *c)
+/* For each two functions, whether a call in the first one names the second. */
+static bool *cycle_calls(const NLSemanticContext *c)
 {
     const size_t count = c->function_count;
-    bool *const reach = calloc(count * count, sizeof(*reach));
-    size_t *const stack = malloc(count * sizeof(*stack));
     bool *const calls = calloc(count * count, sizeof(*calls));
-    const NLCheckStatus status =
-        reach && stack && calls ? NL_CHECK_OK : NL_CHECK_OUT_OF_MEMORY;
-    if (status != NL_CHECK_OK)
-        goto done;
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; calls && i < count; ++i) {
         const NLFunctionBody *const body = c->functions[i].body;
         if (!body || body->foreign)
             continue;
@@ -308,6 +302,20 @@ static NLCheckStatus cycle_mark(NLSemanticContext *c)
                                    c->functions[j].name))
                     calls[i * count + j] = true;
     }
+    return calls;
+}
+
+/* Marks the functions that the calls between them can enter again. */
+static NLCheckStatus cycle_mark(NLSemanticContext *c)
+{
+    const size_t count = c->function_count;
+    bool *const reach = calloc(count * count, sizeof(*reach));
+    size_t *const stack = malloc(count * sizeof(*stack));
+    bool *const calls = cycle_calls(c);
+    const NLCheckStatus status =
+        reach && stack && calls ? NL_CHECK_OK : NL_CHECK_OUT_OF_MEMORY;
+    if (status != NL_CHECK_OK)
+        goto done;
     for (size_t i = 0; i < count; ++i) {
         size_t depth = 0;
         stack[depth++] = i;
@@ -333,6 +341,48 @@ done:
     free(stack);
     free(calls);
     return status;
+}
+
+/* Lists all functions so that each one follows those that it calls. */
+static size_t *callees_first(const NLSemanticContext *c)
+{
+    const size_t count = c->function_count;
+    bool *const calls = cycle_calls(c);
+    bool *const met = calloc(count, sizeof(*met));
+    size_t *const order = malloc(count * sizeof(*order));
+    size_t *const stack = malloc(count * sizeof(*stack));
+    size_t *const next = calloc(count, sizeof(*next));
+    size_t listed = 0;
+    const bool ok = calls && met && order && stack && next;
+    for (size_t i = 0; ok && i < count; ++i) {
+        size_t depth = 0;
+        if (met[i])
+            continue;
+        met[i] = true;
+        stack[depth++] = i;
+        while (depth) {
+            const size_t at = stack[depth - 1];
+            size_t *const j = &next[at];
+            while (*j < count && (!calls[at * count + *j] || met[*j]))
+                ++*j;
+            if (*j == count) {
+                order[listed++] = at + 1;
+                --depth;
+            } else {
+                met[*j] = true;
+                stack[depth++] = *j;
+            }
+        }
+    }
+    free(calls);
+    free(met);
+    free(stack);
+    free(next);
+    if (!ok) {
+        free(order);
+        return NULL;
+    }
+    return order;
 }
 
 #endif
