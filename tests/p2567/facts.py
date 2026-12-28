@@ -107,6 +107,10 @@ NEVER = {
 QUIET = {
     "proved": "fn f(x: u8) -> u8 { assert(x < u8(5)); if (x < u8(9)) { u8(0) } else { x + u8(1) } }",
     "empty": "fn f(x: u8) -> u8 { assert(x < u8(5)); if (x < u8(9)) { u8(0) } else { u8(1) } }",
+    # Nothing gets behind the loop, but the condition around it can be true.
+    "endless": "fn f(n: usize) -> usize { if (usize(3) <= n) { let k = loop (i = usize(0)) { if (n == i) { "
+               "return usize(0); } else { unit }; if (i == usize(1)) { break i; } else { unit }; continue(i); }; "
+               "k - usize(9) } else { usize(0) } }",
 }
 
 
