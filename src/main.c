@@ -47,6 +47,7 @@
 static const char help[] =
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
+    "       newlangc --audit-summaries SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
     "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
     "       newlangc --experimental-c17-u8-export FUNCTION SOURCE\n"
@@ -54,6 +55,10 @@ static const char help[] =
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
+    "  --audit-summaries SOURCE\n"
+    "             Compare what each definition tells of its calls with the\n"
+    "             check of each call. Write one JSON object in each line. The\n"
+    "             result is that of --check, or 5 if a summary is wrong.\n"
     "  SOURCE          Emit supported checked-profile C17 to stdout.\n"
     "  --contracts=check|assume\n"
     "             Check assertions at runtime by default. Assume mode can\n"
@@ -6715,6 +6720,7 @@ typedef struct {
     bool recursive; /* output: only the ordinary reading has its functions */
     NLCheckStatus status;      /* output: why CHECK or C17 refused the unit */
     NLUnenteredArms unentered; /* output: what to tell where it is accepted */
+    NLSummaries *summaries;    /* input: to audit, or NULL */
 } UnitReading;
 
 /* An accepted unit that does not become C. A main with another result is one of
@@ -6820,6 +6826,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     context->ordinary_only = reading->ordinary;
     context->specialized = &reading->specialized;
     context->unentered = &reading->unentered;
+    context->summaries = reading->summaries;
 
     const NLSyntaxTree *inputs[] = {unit};
     NLFunctionUnitDiagnostic unit_diagnostic = {0};
@@ -7306,7 +7313,7 @@ static bool close_stage(DiagnosticStage *stage, FILE *stream)
 static int compile_unit(const char *path, const NLSource *source,
                         bool check_only, const char *export_name, FILE *output,
                         const ExportLibrary *library, bool assume_contracts,
-                        FILE *stream, NLRefusal *refusal)
+                        FILE *stream, NLRefusal *refusal, FILE *audit)
 {
     UnitReading readings[2] = {{.source = source},
                                {.source = source, .ordinary = true}};
@@ -7320,10 +7327,17 @@ static int compile_unit(const char *path, const NLSource *source,
     }
     enum {
         CHECK_REFUSED = 3,
-        GENERATION_REFUSED = 4
+        GENERATION_REFUSED = 4,
+        SUMMARY_DENIED = 5
     };
     kept_source = source;
     for (size_t i = 0; i < 2; ++i) {
+        if (audit && !(readings[i].summaries = nl_summaries_create())) {
+            results[i] =
+                report_error("SUMMARY-AUDIT", "out of memory", path, 1);
+            selected = i;
+            break;
+        }
         diagnostics = stages[i].stream;
         kept_refusal = &refusals[i];
         results[i] =
@@ -7353,6 +7367,17 @@ static int compile_unit(const char *path, const NLSource *source,
     if (!results[selected] && stream)
         (void)nl_unentered_arms_render(stream, source,
                                        &readings[selected].unentered);
+    if (readings[selected].summaries) {
+        size_t wrong;
+        if (!nl_summaries_render(readings[selected].summaries,
+                                 !results[selected], audit, &wrong))
+            results[selected] = report_error("SUMMARY-AUDIT",
+                                             "cannot tell the result", path, 1);
+        else if (wrong)
+            results[selected] = SUMMARY_DENIED;
+    }
+    for (size_t i = 0; i < 2; ++i)
+        nl_summaries_destroy(readings[i].summaries);
     return results[selected];
 }
 
@@ -7367,7 +7392,7 @@ static NLRecheck check_copy(void *context, const NLSource *copy, NLRefusal *out)
 {
     const CopyCheck *const check = context;
     const int result = compile_unit(check->path, copy, true, NULL, NULL, NULL,
-                                    check->assume_contracts, NULL, out);
+                                    check->assume_contracts, NULL, out, NULL);
     return result == 0 ? NL_RECHECK_ACCEPTED
            : result == 3 && out->diagnostic.diagnostic.code ? NL_RECHECK_REFUSED
                                                             : NL_RECHECK_FAILED;
@@ -7418,13 +7443,25 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
         return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
     const int result =
         compile_unit(path, source, check_only, export_name, output, library,
-                     assume_contracts, stderr, &refusal);
+                     assume_contracts, stderr, &refusal, NULL);
     if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
         CopyCheck check = {path, assume_contracts};
         show_more(source, &refusal, &check);
     }
     nl_source_destroy(source);
     return result;
+}
+
+static int audit_summaries(const char *path)
+{
+    NLSource *source = NULL;
+    NLRefusal refusal = {0};
+    if (nl_source_load(path, &source) != NL_SOURCE_OK)
+        return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
+    const int result = compile_unit(path, source, true, NULL, stdout, NULL,
+                                    false, stderr, &refusal, stdout);
+    nl_source_destroy(source);
+    return fflush(stdout) == 0 ? result : 1;
 }
 
 static int compile_v0_to(const char *path, bool check_only,
@@ -7714,6 +7751,9 @@ int main(int argc, char **argv)
         arguments[2][0] != '-') {
         return compile_v0(arguments[2], true, NULL);
     }
+    if (argc == 3 && strcmp(arguments[1], "--audit-summaries") == 0 &&
+        arguments[2][0] != '-')
+        return audit_summaries(arguments[2]);
     if (argc == 4 && strcmp(arguments[1], "--emit-c17-to") == 0 &&
         arguments[2][0] != '-' && arguments[3][0] != '-') {
         return assume_contracts ? emit_c17_to_with_contracts(arguments[2],

@@ -2372,6 +2372,7 @@ tests/p2567/shared/p2014-direct-early-less-current-5-index1.nl	0	-
 tests/p2567/shared/p2014-direct-late-less-current-3-index1.nl	0	-
 tests/p2567/shared/p2014-inline-late-less-current-3-index0.nl	0	-
 tests/p2567/shared/p2014-named-late-equal-current-5-index1.nl	0	-
+tests/p2596/two_paths.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-
 tests/p471/asymmetric.nl	0	-

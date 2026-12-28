@@ -234,7 +234,16 @@ struct NLSemanticContext {
     bool ordinary_only;
     bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
     NLUnenteredArms *unentered; /* borrowed, or NULL */
+    /* Borrowed, or NULL: an audit compares what each definition tells of its
+     * calls with what the check of each call finds. */
+    struct NLSummaries *summaries;
 };
+typedef struct NLSummaries NLSummaries;
+NLSummaries *nl_summaries_create(void);
+void nl_summaries_destroy(NLSummaries *);
+/* Writes one JSON object in each line: the summary of each function, each
+ * answer of the check that the summary denies, and the counts. */
+bool nl_summaries_render(NLSummaries *, bool accepted, FILE *, size_t *wrong);
 /* Binds one name for each parameter of the function, to a value of which only
  * the type is known. A call with these names stands for every call from C. */
 NLCheckStatus nl_semantic_bind_external_arguments(NLSemanticContext *context,
@@ -594,6 +603,9 @@ NLCheckedNodeId nl_checked_issued(const NLCheckedFragment *, NLValueId,
 NLCheckedNodeId nl_checked_package_copy(const NLCheckedFragment *,
                                         NLCheckedNodeId before);
 void nl_checked_reissue(NLCheckedFragment *);
+/* Takes back the nodes after the first `count`. The index of what issued a
+ * value then starts again, so nothing else may lower the count. */
+void nl_checked_drop(NLCheckedFragment *, size_t count);
 /* Lets go of the rooms that were taken after this one. */
 void nl_checked_leave_joins(NLCheckedFragment *, NLJoinRoom *);
 NLCheckStatus nl_checked_add(NLCheckedFragment *, NLCheckedNodeView,
