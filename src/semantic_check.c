@@ -3465,8 +3465,9 @@ static bool checked_linear_facts(void *context, NLIntegerLinear *linear)
 }
 
 /* Remembers the condition that nothing gets past. It is the first one on the
- * path that contradicts those before it. One call that does not enter an arm
- * is nothing to tell. */
+ * path that contradicts those before it. Where the conditions agree, nothing
+ * gets here for another reason, such as a loop that does not end, and none of
+ * them is to blame. One call that does not enter an arm is nothing to tell. */
 static void note_unentered(void *context)
 {
     const Check *const check = context;
@@ -3488,10 +3489,9 @@ static void note_unentered(void *context)
         found = p;
     }
     if (!found)
-        found = check->integer_guard_path;
+        return;
     const NLCheckedNodeView *const site =
-        found ? nl_checked_node_view(found->guard.owner, found->guard.site)
-              : NULL;
+        nl_checked_node_view(found->guard.owner, found->guard.site);
     if (!site || found->guard.arm == NL_INTEGER_GUARD_JOIN)
         return;
     const NLCheckedNodeView *const condition =
