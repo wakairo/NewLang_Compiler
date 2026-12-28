@@ -23,6 +23,9 @@ option(NEWLANG_REUSE_ANSWERS "OFF checks the body of a function again for every 
 set(NEWLANG_SUMMARY_RETURN "needed" CACHE STRING
     "never, needed or always: when a definition is checked again with the bodies that it calls (#2596)")
 set_property(CACHE NEWLANG_SUMMARY_RETURN PROPERTY STRINGS never needed always)
+set(NEWLANG_SUMMARY_ENTRIES "needed" CACHE STRING
+    "never, needed or always: when the entries and the C go by the summaries first (#2596)")
+set_property(CACHE NEWLANG_SUMMARY_ENTRIES PROPERTY STRINGS never needed always)
 set(NEWLANG_SANITIZER "none" CACHE STRING "none, address, or undefined")
 set_property(CACHE NEWLANG_SANITIZER PROPERTY STRINGS none address undefined)
 add_library(newlang_options INTERFACE)
@@ -35,6 +38,11 @@ if(NOT NEWLANG_SUMMARY_RETURN MATCHES "^(never|needed|always)$")
 endif()
 target_compile_definitions(newlang_options INTERFACE
     NL_SUMMARY_RETURN=RETURN_$<UPPER_CASE:${NEWLANG_SUMMARY_RETURN}>)
+if(NOT NEWLANG_SUMMARY_ENTRIES MATCHES "^(never|needed|always)$")
+    message(FATAL_ERROR "Unsupported NEWLANG_SUMMARY_ENTRIES=${NEWLANG_SUMMARY_ENTRIES}")
+endif()
+target_compile_definitions(newlang_options INTERFACE
+    NL_SUMMARY_ENTRIES=ENTRIES_$<UPPER_CASE:${NEWLANG_SUMMARY_ENTRIES}>)
 if(NOT NEWLANG_SANITIZER STREQUAL "none")
     if(NOT NEWLANG_SANITIZER MATCHES "^(address|undefined)$")
         message(FATAL_ERROR "Unsupported NEWLANG_SANITIZER=${NEWLANG_SANITIZER}")
@@ -2751,9 +2759,22 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2596_audit.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit.py"
         "$<TARGET_FILE:newlangc>")
+    if(NEWLANG_SANITIZER STREQUAL "none")
+        foreach(part RANGE 3)
+            add_test(NAME p2596_audit_inputs_${part}.integration
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit_inputs.py"
+                "$<TARGET_FILE:newlangc>" ${part} 4 1000)
+        endforeach()
+    endif()
     add_test(NAME p2596_told.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/told.py"
         "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2596_effects.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/effects.py"
+        "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2596_entries.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/entries.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
     add_test(NAME p2567_branches.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/branches.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
@@ -3279,6 +3300,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         PROPERTIES TIMEOUT 180)
     set_tests_properties(p2524_checked_calls.integration PROPERTIES TIMEOUT 180)
     set_tests_properties(p2506_field_reads.integration PROPERTIES TIMEOUT 180)
+    if(NEWLANG_SANITIZER STREQUAL "none")
+        foreach(part RANGE 3)
+            set_tests_properties(p2596_audit_inputs_${part}.integration PROPERTIES PROCESSORS 2)
+        endforeach()
+    endif()
     foreach(part RANGE 5)
         set_tests_properties(p2506_loop_relations_${part}.integration PROPERTIES TIMEOUT 180)
     endforeach()

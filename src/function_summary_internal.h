@@ -42,6 +42,7 @@ typedef struct {
     Relations relations;
     /* Does what the summary tells, for the calls that go by it. */
     NLFunctionBody *body;
+    bool by_bodies; /* the summaries of its callees do not prove it */
 } FunctionSummary;
 
 enum {
