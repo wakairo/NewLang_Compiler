@@ -521,7 +521,10 @@ static Paths *open_paths(const Check *check)
 }
 
 /* Whether a check along one path would have taken this chance to differ from
- * a check with joined worlds. No other chance matters after the first. */
+ * a check with joined worlds. No other chance matters after the first. A chance
+ * that is not marked can refuse a sound definition. No test finds that the
+ * mark is missing from an answer, from the call that uses the answer again, or
+ * from the arms of a match on a known variant. */
 static bool may_part(const Check *check)
 {
     return check->parted && !*check->parted && !check->loop &&
@@ -22753,7 +22756,9 @@ static bool check_definition(Check *registration, DefinitionUnit *unit,
         registration->limited = true;
     }
     const Check refused = *registration;
-    const size_t asked = refused.proofs.used - before.proofs.used;
+    /* Both looks of the plain search count, the one with answers as well. */
+    const size_t asked = brief.proofs.used - before.proofs.used +
+                         refused.proofs.used - before.proofs.used;
     if (!brief.cut || wide_proofs(asked).limit == wide_proofs(0).limit ||
         refused.status != NL_CHECK_ANALYSIS_PRECISION_LIMIT)
         return false;
