@@ -49,6 +49,7 @@ typedef struct LoopControl {
     NLSemanticContext *normal_context;
     NLCheckedResult normal_result;
     NLTypeId types[NL_CONTROL_MAX_SLOTS];
+    NLValueId slots[NL_CONTROL_MAX_SLOTS]; /* what the loop received */
     size_t count, bindings, places, scopes;
 } LoopControl;
 
@@ -1945,7 +1946,8 @@ static bool ordinary_product_place(const NLSemanticContext *c,
                                    NLSemanticPlaceView place)
 {
     if (place.independent_root)
-        return nl_ordinary_copy_product_type(c, place.type);
+        return nl_ordinary_copy_product_type(c, place.type) ||
+               nl_fixed_array_type(c, place.type);
     const NLPlaceId parent = place.parent_aggregate;
     return parent && parent <= c->place_count &&
            nl_selectable_product_type(c, c->places[parent - 1].type) &&
@@ -12579,49 +12581,6 @@ static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
     return true;
 }
 
-/* While every edge keeps the occurrence of the entry, only its payload has
- * changed. The refs that depend on that occurrence then stay current. */
-static bool join_copy_sum(Check *check, NLPlaceId place,
-                          const CopyIncoming *incoming, size_t count,
-                          NLSourceSpan span)
-{
-    NLSemanticContext *c = check->context;
-    const NLOccurrenceId kept = c->places[place - 1].payload_occurrence;
-    size_t same = 0;
-    while (kept && same < count &&
-           incoming[same].world->places[place - 1].payload_occurrence == kept)
-        ++same;
-    if (!kept || same != count) {
-        const NLValueId next = join_copy_packages(check, incoming, count, span);
-        return next && set_match_sum(check, place, next, span);
-    }
-    const NLPlaceId payload = c->occurrences[kept - 1].payload_place;
-    CopyIncoming *const members =
-        join_room(check, count, sizeof(*members), span);
-    if (!members)
-        return false;
-    for (size_t i = 0; i < count; ++i)
-        members[i] = (CopyIncoming){
-            incoming[i].world,
-            incoming[i].world->places[payload - 1].current_value};
-    if (nl_ordinary_copy_sum_type(c, c->places[payload - 1].type))
-        return join_copy_sum(check, payload, members, count, span);
-    const NLValueId next = join_copy_packages(check, members, count, span);
-    if (!next ||
-        !host(check, nl_sem_fresh_fact(c, &c->places[payload - 1].current_fact),
-              span))
-        return false;
-    nl_sem_end_value(c, c->places[payload - 1].current_value);
-    c->places[payload - 1].current_value = next;
-    c->values[next - 1].carrier = NL_CARRIER_PLACE;
-    c->values[next - 1].owner_place = payload;
-    if (!host(check, nl_fixed_refresh_product(c, payload), span) ||
-        !host(check, nl_sum_payload_changed(c, payload), span))
-        return false;
-    refresh_sum_bindings(check, payload);
-    return true;
-}
-
 /* The last value and value fact from before the edges of a join parted. Newer
  * ones can have one number on each edge, and what is known of a newer value
  * can depend on the edge. */
@@ -12666,6 +12625,58 @@ static bool part_same_on_edges(const NLSemanticContext *c, NLPlaceId place,
     return false;
 }
 
+static bool join_copy_place(Check *, NLPlaceId, const CopyIncoming *, size_t,
+                            EdgesParted, NLSourceSpan);
+
+/* While every edge keeps the occurrence of the entry, only its payload has
+ * changed. The refs that depend on that occurrence then stay current. */
+static bool join_copy_sum(Check *check, NLPlaceId place,
+                          const CopyIncoming *incoming, size_t count,
+                          EdgesParted parted, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLOccurrenceId kept = c->places[place - 1].payload_occurrence;
+    size_t same = 0;
+    while (kept && same < count &&
+           incoming[same].world->places[place - 1].payload_occurrence == kept)
+        ++same;
+    if (!kept || same != count) {
+        const NLValueId next = join_copy_packages(check, incoming, count, span);
+        return next && set_match_sum(check, place, next, span);
+    }
+    const NLPlaceId payload = c->occurrences[kept - 1].payload_place;
+    CopyIncoming *const members =
+        join_room(check, count, sizeof(*members), span);
+    if (!members)
+        return false;
+    for (size_t i = 0; i < count; ++i)
+        members[i] = (CopyIncoming){
+            incoming[i].world,
+            incoming[i].world->places[payload - 1].current_value};
+    if (nl_ordinary_copy_sum_type(c, c->places[payload - 1].type))
+        return join_copy_sum(check, payload, members, count, parted, span);
+    if (part_same_on_edges(c, payload, members, count, parted)) {
+        if (!join_copy_place(check, payload, members, count, parted, span))
+            return false;
+        refresh_sum_bindings(check, payload);
+        return true;
+    }
+    const NLValueId next = join_copy_packages(check, members, count, span);
+    if (!next ||
+        !host(check, nl_sem_fresh_fact(c, &c->places[payload - 1].current_fact),
+              span))
+        return false;
+    nl_sem_end_value(c, c->places[payload - 1].current_value);
+    c->places[payload - 1].current_value = next;
+    c->values[next - 1].carrier = NL_CARRIER_PLACE;
+    c->values[next - 1].owner_place = payload;
+    if (!host(check, nl_fixed_refresh_product(c, payload), span) ||
+        !host(check, nl_sum_payload_changed(c, payload), span))
+        return false;
+    refresh_sum_bindings(check, payload);
+    return true;
+}
+
 static bool join_copy_place(Check *check, NLPlaceId place,
                             const CopyIncoming *incoming, size_t count,
                             EdgesParted parted, NLSourceSpan span)
@@ -12693,7 +12704,7 @@ static bool join_copy_place(Check *check, NLPlaceId place,
     }
     if (!c->places[place - 1].parent_aggregate &&
         nl_ordinary_copy_sum_type(c, c->places[place - 1].type))
-        return join_copy_sum(check, place, incoming, count, span);
+        return join_copy_sum(check, place, incoming, count, parted, span);
     const NLPlaceId parent = c->places[place - 1].parent_aggregate;
     if (parent && !host(check, nl_fixed_change_dependencies(c, place, 0), span))
         return false;
@@ -14397,12 +14408,39 @@ static bool join_if_function_exits(Check *check)
     return true;
 }
 
+/* A Return hands on an owner that the function received, as it is. */
+static bool passes_owner(const Check *check, const NLControlExitView *edge)
+{
+    const NLSemanticContext *const c =
+        nl_control_state_context((NLControlState *)edge->state);
+    const NLValueId id = edge->values[0].value;
+    return edge->count == 1 && id && id <= check->function_value_prefix &&
+           !c->types[c->values[id - 1].type - 1].view.is_copy &&
+           c->values[id - 1].carrier == NL_CARRIER_LOOSE &&
+           c->values[id - 1].dependencies == NL_DEPENDENCY_FREE;
+}
+
+/* The one owner that every Return hands on, or 0. */
+static NLValueId passed_owner(const Check *check)
+{
+    const NLControlExits *const exits = check->artifact->exits;
+    NLValueId passed = 0;
+    for (size_t k = 0; k < nl_control_exits_count(exits); ++k) {
+        const NLControlExitView *e = nl_control_exit_view(exits, k);
+        if (!passes_owner(check, e) || (k && e->values[0].value != passed))
+            return 0;
+        passed = e->values[0].value;
+    }
+    return passed;
+}
+
 /* Every way out was a Return. Each has settled every local of its own world,
  * and some of them leave before a later local exists. Only this frame, which
  * no path reaches, is left to close. */
 static bool close_returned_frame(Check *check, NLSourceSpan span)
 {
     const NLSemanticContext *c = check->context;
+    const NLValueId passed = passed_owner(check);
     for (size_t j = check->function_binding_floor; j < c->binding_count; ++j)
         if (!c->bindings[j].hidden &&
             c->bindings[j].view.availability == NL_AVAILABLE &&
@@ -14410,7 +14448,8 @@ static bool close_returned_frame(Check *check, NLSourceSpan span)
             const NLCheckedNodeId use = binding_use(check, j + 1, span, span);
             if (use == 0)
                 return false;
-            end_temporary(check, view(check, use)->results[0].value);
+            if (view(check, use)->results[0].value != passed)
+                end_temporary(check, view(check, use)->results[0].value);
         }
     return end_bindings(check, check->function_binding_floor, span);
 }
@@ -14459,8 +14498,9 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     NLSemanticContext *c = check->context;
     const bool product = member_package_type(c, declared);
     const bool pointer = joins_exit_pointer(check, declared);
+    const NLValueId passed = passed_owner(check);
     if (!product && !flat_copy(c, declared) &&
-        !nl_ordinary_copy_sum_type(c, declared) && !pointer)
+        !nl_ordinary_copy_sum_type(c, declared) && !pointer && !passed)
         goto precision;
     end_returned_owners(check);
     for (size_t k = 0; k < nl_control_exits_count(check->artifact->exits);
@@ -14511,7 +14551,7 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
         return false;
     for (size_t j = 0; j < c->value_count; ++j) {
         if (c->types[c->values[j].type - 1].view.is_copy ||
-            c->values[j].carrier != NL_CARRIER_LOOSE)
+            c->values[j].carrier != NL_CARRIER_LOOSE || j + 1 == passed)
             continue;
         if (j >= check->function_value_prefix)
             goto precision;
@@ -14530,7 +14570,8 @@ static bool zero_normal_returns(Check *check, NLTypeId declared,
     }
     check->returned = (NLCheckedResult){
         declared,
-        product ? unknown_product_member(check, declared, span, 0)
+        passed    ? passed
+        : product ? unknown_product_member(check, declared, span, 0)
         : declared == 1
             ? 0
             : new_value(check, (NLSemanticValueView){.type = declared}, span)};
@@ -14627,6 +14668,15 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
             fail(check, NL_CHECK_SEMANTIC_ERROR, syntax->span,
                  "P14-CONTINUE-TYPE",
                  "continue value must have the exact parameter static type");
+            return 0;
+        }
+        if (continuing && results[i].value != loop->slots[i] &&
+            nl_owner_product_type(check->context, loop->types[i])) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, view(check, child)->span,
+                 "P14-LOOP-CARRY",
+                 "a loop hands on a struct that owns something only as it "
+                 "received it; keep the struct outside the loop and change "
+                 "its fields there with loan_write");
             return 0;
         }
         if (continuing)
@@ -14731,7 +14781,8 @@ static bool loop_return_frame(Check *check, const LoopControl *loop,
     /* The function boundary joins what the Returns of an ordinary body leave
      * in the places of the caller, the same as for a Return below an IF. */
     if (ordinary_loop_control(loop) &&
-        joined_return_type(a, edge->values[0].type))
+        (joined_return_type(a, edge->values[0].type) ||
+         passes_owner(check, edge)))
         return true;
     if (!flat_copy(a, edge->values[0].type))
         goto precision;
@@ -16384,12 +16435,13 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         if (check->context->types[value.type - 1].view.owns_heap) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, param->span,
                  "HEAP-ARRAY-LOOP-PARAMETER",
-                 "a heap array stays outside the loop parameters");
+                 "a heap array stays outside the loop parameters; the loop can "
+                 "change it there with loan_write");
             goto cleanup;
         }
         initials[i] = init;
         loop.types[i] = value.type;
-        slots[i] = value.value;
+        slots[i] = loop.slots[i] = value.value;
     }
     NLSemanticContext *c = check->context;
     loop.bindings = c->binding_count;

@@ -3,8 +3,9 @@
 usage: places.py NEWLANGC CC SANITIZER
 
 The fields of a struct inside a matched sum, scalars of every kind, the Copy fields of a struct that owns something, a
-LifetimeDomain that governs nothing yet, a loop that carries unit, and a loop that ends its owners and returns. The
-refused twins use a fact that a write has ended, or an owner that a loan, a move or a call has taken."""
+LifetimeDomain that governs nothing yet, a loop that carries unit, a loop that ends its owners and returns, and a
+whole Array that is read and written through a ref. The refused twins use a fact that a write has ended, or an owner
+that a loan, a move or a call has taken."""
 import subprocess
 import sys
 import tempfile
@@ -237,6 +238,62 @@ fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => {
 fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> unit { loop (i = u8(0)) { if (i < n) { continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; finalize_domain(d); deallocate(a, erase_slot<P>(v)); return unit; } } }
 fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d = lifetime_domain(); let p = loan_read(d) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let r = f(u8(3), d, p, allocation); unit }, } }
 """,
+    "array_swap": """fn swap2(x: ref<write,Array<u8,3>>, y: ref<write,Array<u8,3>>) -> unit { let t = read_w(x); let u = read_w(y); store(x, u); store(y, t); }
+fn read_w(w: ref<write,Array<u8,3>>) -> Array<u8,3> { read(w) }
+fn el(a: Array<u8,3>, i: usize) -> u8 { if (i < usize(3)) { loan_read(a) { |r| read(element(array_span(r), i)) } } else { u8(255) } }
+fn main() -> unit { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; let b = Array<u8,3>{u8(4), u8(5), u8(6)}; loan_write(a) { |x| loan_write(b) { |y| swap2(x, y) } }; let a0 = el(a, usize(0)); assert(a0 == u8(4)); let a1 = el(a, usize(1)); assert(a1 == u8(5)); let a2 = el(a, usize(2)); assert(a2 == u8(6));let b0 = el(b, usize(0)); assert(b0 == u8(1)); let b1 = el(b, usize(1)); assert(b1 == u8(2)); let b2 = el(b, usize(2)); assert(b2 == u8(3)); }
+""",
+    "array_loop": """fn el(a: Array<u8,3>, i: usize) -> u8 { if (i < usize(3)) { loan_read(a) { |r| read(element(array_span(r), i)) } } else { u8(255) } }
+fn main() -> unit { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; let b = Array<u8,3>{u8(4), u8(5), u8(6)}; loop (i = usize(0)) { if (i < usize(3)) { let t = loan_read(a) { |r| read(r) }; let u = loan_write(b) { |w| replace(w, t) }; loan_write(a) { |w| store(w, u) }; continue(i + usize(1)); } else { break unit; } }; let a0 = el(a, usize(0)); assert(a0 == u8(4)); let a1 = el(a, usize(1)); assert(a1 == u8(5)); let a2 = el(a, usize(2)); assert(a2 == u8(6));let b0 = el(b, usize(0)); assert(b0 == u8(1)); let b1 = el(b, usize(1)); assert(b1 == u8(2)); let b2 = el(b, usize(2)); assert(b2 == u8(3)); }
+""",
+    "array_sums": """sum W { E, V(u8), K(P) }
+struct P { x: u8, y: u8 }
+fn val(w: W) -> u8 { match w { E => { u8(0) }, V(v) => { v }, K(p) => { p@y } } }
+fn main() -> unit { let a = Array<W,2>{W::V(u8(3)), W::K(P { x: u8(1), y: u8(9) })}; let b = loan_read(a) { |r| read(r) }; loan_write(a) { |w| store(w, Array<W,2>{W::E, W::E}) }; let x = loan_read(b) { |r| val(read(element(array_span(r), usize(1)))) }; assert(x == u8(9)); let y = loan_read(a) { |r| val(read(element(array_span(r), usize(1)))) }; assert(y == u8(0)); }
+""",
+    "array_structs": """struct P { x: u8, y: u8 }
+fn main() -> unit { let a = Array<P,2>{P { x: u8(1), y: u8(2) }, P { x: u8(3), y: u8(4) }}; let b = loan_write(a) { |w| replace(w, Array<P,2>{P { x: u8(5), y: u8(6) }, P { x: u8(7), y: u8(8) }}) }; let x = loan_read(b) { |r| { let e = read(element(array_span(r), usize(1))); e@y } }; assert(x == u8(4)); let y = loan_read(a) { |r| { let e = read(element(array_span(r), usize(0))); e@x } }; assert(y == u8(5)); }
+""",
+    "array_heap": """fn get(r: ref<read,Array<u8,3>>) -> Array<u8,3> { read(r) }
+fn el(a: Array<u8,3>, i: usize) -> u8 { if (i < usize(3)) { loan_read(a) { |r| read(element(array_span(r), i)) } } else { u8(255) } }
+fn main() -> unit { match try_allocate_one<Array<u8,3>>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<Array<u8,3>>(raw); let d = lifetime_domain(); let q = loan_read(d) { |s| initialize(e, Array<u8,3>{u8(1), u8(2), u8(3)}, s) }; let b = loan_read(d) { |s| let w = ref_from_ptr(write, q, s); let o = read(w); store(w, Array<u8,3>{u8(4), u8(5), u8(6)}); o }; let c = loan_read(d) { |s| let w = ref_from_ptr(read, q, s); get(w) }; let b0 = el(b, usize(0)); assert(b0 == u8(1)); let b1 = el(b, usize(1)); assert(b1 == u8(2)); let b2 = el(b, usize(2)); assert(b2 == u8(3)); let c0 = el(c, usize(0)); assert(c0 == u8(4)); let c1 = el(c, usize(1)); assert(c1 == u8(5)); let c2 = el(c, usize(2)); assert(c2 == u8(6)); let v = loan_exclusive_read(d) { |w| destroy(q, w) }; deallocate(allocation, erase_slot<Array<u8,3>>(v)); finalize_domain(d); unit }, } }
+""",
+    "array_known": """fn f(k: usize) -> u8 { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; let b = Array<u8,3>{u8(4), u8(5), u8(6)}; loan_write(a) { |w| store(w, b) }; let z = loan_read(a) { |r| read(element(array_span(r), usize(0))) }; u8(8) / z }
+fn main() -> unit { let x = f(usize(0)); assert(x == u8(2)); }
+""",
+    "array_early": """fn el(a: Array<u8,3>, i: usize) -> u8 { if (i < usize(3)) { loan_read(a) { |r| read(element(array_span(r), i)) } } else { u8(255) } }
+fn f(c: bool, w: ref<write,Array<u8,3>>) -> Array<u8,3> { let o = read(w); if (c) { return o; } else { }; store(w, Array<u8,3>{u8(9), u8(9), u8(9)}); read(w) }
+fn main() -> unit { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; let b = loan_write(a) { |w| f(true, w) }; let c = loan_write(a) { |w| f(false, w) }; let b0 = el(b, usize(0)); assert(b0 == u8(1)); let b1 = el(b, usize(1)); assert(b1 == u8(2)); let b2 = el(b, usize(2)); assert(b2 == u8(3));let c0 = el(c, usize(0)); assert(c0 == u8(9)); let c1 = el(c, usize(1)); assert(c1 == u8(9)); let c2 = el(c, usize(2)); assert(c2 == u8(9));let a0 = el(a, usize(0)); assert(a0 == u8(9)); let a1 = el(a, usize(1)); assert(a1 == u8(9)); let a2 = el(a, usize(2)); assert(a2 == u8(9)); }
+""",
+    "array_usize": """fn main() -> unit { let a = Array<usize,2>{usize(1), usize(2)}; let b = loan_read(a) { |r| read(r) }; loan_write(a) { |w| store(w, b) }; let c = loan_read(a) { |r| read(element(array_span(r), usize(1))) }; assert(c == usize(2)); }
+""",
+    "array_loose": """fn el(a: Array<u8,3>, i: usize) -> u8 { if (i < usize(3)) { loan_read(a) { |r| read(element(array_span(r), i)) } } else { u8(255) } }
+fn main() -> unit { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; let b = loan_read(a) { |r| el(read(r), usize(2)) }; assert(b == u8(3)); }
+""",
+    "array_recur": """fn el(a: Array<u8,3>, i: usize) -> u8 { if (i < usize(3)) { loan_read(a) { |r| read(element(array_span(r), i)) } } else { u8(255) } }
+fn f(n: u8, w: ref<write,Array<u8,3>>) -> u8 { if (n == u8(0)) { return u8(0); } else { }; let o = read(w); store(w, Array<u8,3>{n, n, el(o, usize(0))}); let r = f(n - u8(1), w); r }
+fn main() -> unit { let a = Array<u8,3>{u8(5), u8(6), u8(7)}; let r = loan_write(a) { |w| f(u8(3), w) }; assert(r == u8(0)); let a0 = el(a, usize(0)); assert(a0 == u8(1)); let a1 = el(a, usize(1)); assert(a1 == u8(1)); let a2 = el(a, usize(2)); assert(a2 == u8(2)); }
+""",
+    "array_apart": """fn f(x: ref<write,Array<u8,3>>, y: ref<read,Array<u8,3>>, b: Array<u8,3>) -> u8 { let e = element(array_span(y), usize(0)); if (read(e) == u8(0)) { return u8(0); } else { }; store(x, b); u8(8) / read(e) }
+fn main() -> unit { let a = Array<u8,3>{u8(1),u8(2),u8(3)}; let b = Array<u8,3>{u8(2),u8(2),u8(3)}; let r = loan_write(a) { |w| loan_read(b) { |q| f(w, q, Array<u8,3>{u8(0),u8(0),u8(0)}) } }; assert(r == u8(4)); }
+""",
+    "return_received_whole": """struct P { x: u8, y: u8 }
+struct Q { d: LifetimeDomain, a: Allocation, p: ptr<P> }
+fn f(n: u8, q: Q) -> Q { loop (i = u8(0)) { if (i < n) { continue(i + u8(1)); } else { return q; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let q = f(u8(3), Q { d: d0, a: allocation, p: p }); let Q { d, a, p: p2 } = q; let v = loan_exclusive_read(d) { |w| destroy(p2, w) }; deallocate(a, erase_slot<P>(v)); finalize_domain(d); unit }, } }
+""",
+    "return_received_domain": """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain) -> LifetimeDomain { loop (i = u8(0)) { if (i < n) { continue(i + u8(1)); } else { return d; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0); let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(allocation, erase_slot<P>(v)); finalize_domain(d); unit }, } }
+""",
+    "return_received_two_ways": """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) {  continue(i + u8(1)); } else { if (n == u8(3)) { return d; } else { return d; } } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0); let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(allocation, erase_slot<P>(v)); finalize_domain(d); unit }, } }
+""",
+    "return_received_after_the_node": """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) {  continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(a, erase_slot<P>(v)); return d; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0, p, allocation); finalize_domain(d); unit }, } }
+""",
 }
 
 # The code of the first diagnostic.
@@ -362,6 +419,52 @@ fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => {
     "return_freed_twice": ("P3-USE-AFTER-CONSUME", """struct P { x: u8, y: u8 }
 fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> u8 { loop (i = u8(0)) { if (i < n) { continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; finalize_domain(d); deallocate(a, erase_slot<P>(v)); return i; } } }
 fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d = lifetime_domain(); let p = loan_read(d) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let r = f(u8(3), d, p, allocation); deallocate(allocation, raw); unit }, } }
+"""),
+    "array_zero": ("INTEGER-DIVISOR-ZERO", """fn f() -> u8 { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; let b = Array<u8,3>{u8(0), u8(5), u8(6)}; loan_write(a) { |w| store(w, b) }; let z = loan_read(a) { |r| read(element(array_span(r), usize(0))) }; u8(8) / z }
+fn main() -> unit { let x = f(); }
+"""),
+    "array_zero_in_a_call": ("INTEGER-ARITHMETIC-PRECISION", """fn put(w: ref<write,Array<u8,3>>, b: Array<u8,3>) -> unit { store(w, b); }
+fn f(b: Array<u8,3>) -> u8 { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; loan_write(a) { |w| put(w, b) }; let z = loan_read(a) { |r| read(element(array_span(r), usize(0))) }; u8(8) / z }
+fn main() -> unit {  }
+"""),
+    "array_alias": ("INTEGER-DIVISOR-ZERO", """fn f(x: ref<write,Array<u8,3>>, y: ref<read,Array<u8,3>>, b: Array<u8,3>) -> u8 { let e = element(array_span(y), usize(0)); if (read(e) == u8(0)) { return u8(0); } else { }; store(x, b); u8(8) / read(e) }
+fn main() -> unit { let a = Array<u8,3>{u8(1),u8(2),u8(3)}; let r = loan_write(a) { |w| g(w) }; }
+fn g(w: ref<write,Array<u8,3>>) -> u8 { f(w, w, Array<u8,3>{u8(0),u8(0),u8(0)}) }
+"""),
+    "array_loop": ("INTEGER-ARITHMETIC-PRECISION", """fn f(b: Array<u8,3>, n: usize) -> u8 { let a = Array<u8,3>{u8(1), u8(2), u8(3)}; loop (i = usize(0)) { if (i < n) { loan_write(a) { |w| store(w, b) }; continue(i + usize(1)); } else { break unit; } }; let z = loan_read(a) { |r| read(element(array_span(r), usize(0))) }; u8(8) / z }
+fn main() -> unit {  }
+"""),
+    "array_len": ("P3-TYPE-MISMATCH", """fn f(r: ref<write,Array<u8,3>>) -> unit { store(r, Array<u8,2>{u8(1), u8(2)}); }
+fn main() -> unit {  }
+"""),
+    "array_match": ("MATCH-ELEMENT-WRITE", """sum W { E, V(u8), K(P) }
+struct P { x: u8, y: u8 }
+fn f(w: ref<write,Array<W,2>>) -> u8 { match element(array_span(w), usize(0)) { E => { u8(0) }, V(v) => { store(w, Array<W,2>{W::E, W::E}); read(v) }, K(p) => { u8(1) } } }
+fn main() -> unit {  }
+"""),
+    "array_ended": ("P3-STALE-POINTER", """fn main() -> unit { match try_allocate_one<Array<u8,3>>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<Array<u8,3>>(raw); let d = lifetime_domain(); let q = loan_read(d) { |s| initialize(e, Array<u8,3>{u8(1), u8(2), u8(3)}, s) }; let v = loan_exclusive_read(d) { |w| destroy(q, w) }; let b = loan_read(d) { |s| let w = ref_from_ptr(write, q, s); read(w) }; deallocate(allocation, erase_slot<Array<u8,3>>(v)); finalize_domain(d); unit }, } }
+"""),
+    "return_received_finalized": ("P3-USE-AFTER-CONSUME", """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) {  continue(i + u8(1)); } else { finalize_domain(d); return d; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0); let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(allocation, erase_slot<P>(v)); finalize_domain(d); unit }, } }
+"""),
+    "return_received_node_twice": ("P3-STALE-POINTER", """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) {  continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(a, erase_slot<P>(v)); return d; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0, p, allocation); let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(allocation, erase_slot<P>(v)); finalize_domain(d); unit }, } }
+"""),
+    "return_received_dead_node": ("P3-STALE-POINTER", """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) {  continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(a, erase_slot<P>(v)); return d; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0, p, allocation); let k = loan_read(d) { |s| let w = ref_from_ptr(read, p, s); read(w@x) }; finalize_domain(d); unit }, } }
+"""),
+    "return_received_one_keeps_the_node": ("P5-SCOPE-OBLIGATION", """struct P { x: u8, y: u8 }
+fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) { if (i == u8(1)) { return d; } else { }; continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(a, erase_slot<P>(v)); return d; } } }
+fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0, p, allocation); finalize_domain(d); unit }, } }
+"""),
+    "carry_rebuilt_owner": ("P14-LOOP-CARRY", """struct N { v: u8 }
+struct S { al: Allocation, p: ptr<N>, d: LifetimeDomain, n: usize }
+fn end(s: S) -> unit { let S { al, p, d, n } = s; let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(al, erase_slot<N>(v)); finalize_domain(d); unit }
+fn main() -> unit { match try_allocate_one<N>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<N>(raw); let d0 = lifetime_domain(); let q = loan_read(d0) { |w| initialize(e, N { v: u8(5) }, w) };
+let s = S { al: allocation, p: q, d: d0, n: usize(0) }; loop (s = s) { let S { al, p, d, n } = s; if (n < usize(3)) { continue(S { al: al, p: p, d: d, n: n + usize(1) }); } else { end(S { al: al, p: p, d: d, n: n }); break unit; } } } } }
 """),
 }
 

@@ -2,10 +2,10 @@
 
 usage: after_calls.py NEWLANGC
 
-The places are the fields of a struct inside a matched sum, a bool, a byte and a parameter that are lent, and the Copy
-fields of a struct that owns a heap array. In each pair the first function uses what it knew before the call, and has to
-be refused. The second one differs in the call or in the use, and has to be accepted. No one calls these functions, so
-only the check of their definitions decides."""
+The places are the fields of a struct inside a matched sum, a bool, a byte and a parameter that are lent, a whole Array,
+and the Copy fields of a struct that owns a heap array. In each pair the first function uses what it knew before the
+call, and has to be refused. The second one differs in the call or in the use, and has to be accepted. No one calls
+these functions, so only the check of their definitions decides."""
 import re
 import subprocess
 import sys
@@ -36,6 +36,8 @@ fn beside(w: ref<write,W>, n: usize) -> unit { store(w@k, n) }
 fn flag(r: ref<write,bool>, c: bool) -> unit { store(r, c) }
 fn flags(r: ref<write,bool>, c: bool) -> unit { let o = replace(r, c); }
 fn trade(r: ref<write,bool>, q: ref<write,bool>) -> unit { swap(r, q) }
+fn all(r: ref<write,Array<usize,3>>, a: Array<usize,3>) -> unit { store(r, a) }
+fn change(r: ref<write,Array<usize,3>>, a: Array<usize,3>) -> unit { let o = replace(r, a); }
 fn raw(r: ref<write,byte>, c: byte) -> unit { store(r, c) }
 """
 
@@ -105,6 +107,11 @@ def one_byte(name):
             f"loan_write({name}) {{ |r| raw(r, c) }}; u8(9) / u8(a) }}")
 
 
+def array(call):
+    return ("fn tried(g: ref<write,Array<usize,3>>, h: ref<write,Array<usize,3>>, a: Array<usize,3>, s: span<read,u8>) -> u8 { "
+            f"let o = array_span(g); {below('read(element(o, usize(1)))', call)} }}")
+
+
 def parameter(name):
     return ("fn tried(a: usize, z: usize, s: span<read,u8>, n: usize) -> u8 { "
             f"{below('a', f'loan_write({name}) {{ |r| number(r, n) }}')} }}")
@@ -147,6 +154,20 @@ for call in ("stores", "replaces", "lends"):
     }
 for call in ("number(p@j, n)", "inner(p, n)", "store(p@j, n)"):
     PAIRS[f"{call} in an arm, and then the sum"] = (local_sum(arm(call), "j"), local_sum(arm(call), "i"))
+# One arm of an if writes a part of the payload, and the two arms meet before the use.
+for name, number, call, other in (
+        ("a field", "read(p@j)", "store(p@j, n)", "store(p@i, n)"),
+        ("a call", "read(p@i)", "number(p@i, n)", "inner(p, n)"),
+        ("the whole", "read(p@j)", "store(p, P { i: n, j: n })", "store(p@i, n)")):
+    PAIRS[f"{name}, in one arm"] = tuple(
+        matched(below(number, f"if (n > usize(3)) {{ {write} }} else {{ unit }}")) for write in (call, other))
+PAIRS["a struct in a payload, in one arm"] = tuple(
+    matched(two=below("read(a@j)", f"if (n > usize(3)) {{ {write} }} else {{ unit }}"))
+    for write in ("inner(a, n)", "store(q@k, n)"))
+PAIRS["a local sum, in one arm"] = tuple(
+    local_sum(arm(f"if (n > usize(3)) {{ {write} }} else {{ unit }}"), "j") for write in ("inner(p, n)", "store(p@i, n)"))
+for call in ("all", "change"):
+    PAIRS[f"{call} of an Array"] = (array(f"{call}(g, a)"), array(f"{call}(h, a)"))
 for call in ("flag", "flags"):
     PAIRS[f"{call}, a condition"] = (condition(f"loan_write(a) {{ |r| {call}(r, c) }}"),
                                      condition(f"loan_write(z) {{ |r| {call}(r, c) }}"))
