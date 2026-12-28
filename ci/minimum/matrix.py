@@ -133,6 +133,13 @@ def plan():
         add("example-suite/corpus", "all tracked .nl inputs: exit and first diagnostic only",
             {"cli:tracked-inputs"}, config)
 
+    # Nothing else would notice a summary that promises too much: a call does not open the body (#2596).
+    for part in range(4):
+        add(f"p2596_audit_inputs_{part}.integration",
+            "all tracked .nl inputs: each summary against the body, at each call", {f"cli:summaries-{part}"})
+    add("p2596_effects.integration", "refuse each caller that a forgotten effect, relation or premise makes wrong",
+        {"cli:summary-effects"})
+
     for name, reason in CASES.items():
         add("example-suite/" + name, reason, {"training:" + name})
 
