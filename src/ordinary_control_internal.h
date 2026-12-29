@@ -40,6 +40,16 @@ static inline bool nl_ordinary_scalar_loan_type(const NLSemanticContext *c,
            type == nl_semantic_core_type(c, NL_TYPE_ADDR);
 }
 
+/* The loan of this place applies to the slot holding the pointer token. */
+static inline bool nl_local_pointer_slot(const NLSemanticContext *c,
+                                         NLSemanticPlaceView place)
+{
+    return place.implicit_local && place.independent_root && !place.stand_in &&
+           !place.parent_aggregate && !place.parent_sum &&
+           !place.governing_domain && !place.placement.region &&
+           nl_root_pointer_type(c, place.type);
+}
+
 static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
                                            const NLCheckedNodeView *loop)
 {
@@ -164,6 +174,9 @@ static inline NLCheckStatus nl_control_profile_tree(
                     nl_semantic_place_view(world, loan->place, &place);
                 const bool integer =
                     lexical && nl_ordinary_scalar_loan_type(world, place.type);
+                const bool pointer_slot = lexical && !loan->from_ptr &&
+                                          loan->access == NL_ACCESS_WRITE &&
+                                          nl_local_pointer_slot(world, place);
                 const bool sum = lexical && !loan->from_ptr &&
                                  nl_ordinary_copy_sum_type(world, place.type);
                 const bool array = lexical && !loan->from_ptr &&
@@ -172,7 +185,7 @@ static inline NLCheckStatus nl_control_profile_tree(
                     lexical && !loan->from_ptr &&
                     nl_selectable_product_type(world, place.type);
                 profile->retained_loan |=
-                    (!integer && !sum && !array && !product) ||
+                    (!integer && !pointer_slot && !sum && !array && !product) ||
                     (loan->from_ptr && loan->access != NL_ACCESS_READ);
             } else if (loan->access != NL_ACCESS_WRITE && !product_field) {
                 profile->retained_loan = true;
