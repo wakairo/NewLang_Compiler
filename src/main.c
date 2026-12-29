@@ -57,8 +57,8 @@ static const char help[] =
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
-    "  --fix SOURCE    Apply safe spelling edits to a copy and write the\n"
-    "                 verified source to stdout.\n"
+    "  --fix SOURCE    Check spelling edits in a copy, write the verified\n"
+    "                 source to stdout and list the edits on stderr.\n"
     "  --trace-definition-proofs SOURCE\n"
     "             Run --check and write tab-separated definition attempts:\n"
     "             name, call route, search, result, and proof work units.\n"
@@ -7610,7 +7610,9 @@ static void show_check_notes(const char *path, const NLSource *source,
                              const NLRefusal *refusal, bool assume_contracts)
 {
     nl_diagnose_arithmetic_hint(stderr, source, refusal);
-    if (findings != 1 && refusal->diagnostic.diagnostic.code) {
+    if (findings == 1) {
+        nl_diagnose_first(stderr, source, refusal);
+    } else if (refusal->diagnostic.diagnostic.code) {
         CopyCheck check = {path, assume_contracts};
         show_more(source, refusal, &check);
     }
@@ -7697,7 +7699,8 @@ static int fix_source(const char *path)
     if (nl_source_load(path, &source) != NL_SOURCE_OK)
         return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
     CopyCheck check = {.path = path};
-    const NLRecheck result = nl_fix_source(stdout, source, check_copy, &check);
+    const NLRecheck result =
+        nl_fix_source(stdout, stderr, source, check_copy, &check);
     int status;
     if (result == NL_RECHECK_REFUSED) {
         NLRefusal refusal = {0};

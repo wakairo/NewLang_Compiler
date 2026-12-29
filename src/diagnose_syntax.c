@@ -36,6 +36,7 @@ typedef struct {
     NLFixTrust trust;
     const char *hint; /* words of its own, or NULL */
     bool removes;     /* it leaves something out, so facts may miss later */
+    bool apply_if_checked;
 } Draft;
 
 typedef struct {
@@ -703,6 +704,7 @@ static bool number(Repairer *r, size_t token)
         return false;
     edit(r, t.start, t.end, "%s(%.*s)", guessed_type(r, token, name),
          TEXT(r, token, token));
+    r->out->apply_if_checked = true;
     return done(r, NL_FIX_LIKELY);
 }
 
@@ -802,6 +804,7 @@ static bool repair(Repairer *r, size_t i, NLSourceSpan at, const char *code)
         edit(r, r->tokens[i - 1].start, t.start, "%s", "");
         r->out->whole =
             (NLSourceSpan){r->tokens[i > 1 ? i - 2 : i - 1].start, t.end};
+        r->out->apply_if_checked = true;
         return done(r, NL_FIX_LIKELY);
     }
     if ((CODE("P9-RETURN-SEMICOLON") || CODE("P14-CONTROL-SEMICOLON")) && i &&
@@ -953,6 +956,9 @@ static void tell(Repairer *r, NLRepair *repair)
     }
     for (size_t i = 0; i < out->count; ++i)
         nl_fix_edit(repair, out->edits[i].at, "%s", out->edits[i].text);
+    if (repair->fix_count)
+        repair->fixes[repair->fix_count - 1].apply_if_checked =
+            out->apply_if_checked;
 }
 
 /* The line of a declaration, up to its body or its end. */

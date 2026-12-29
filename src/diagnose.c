@@ -1,3 +1,6 @@
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #include "diagnose.h"
 #include "newlang/parser.h"
 #include "syntax_internal.h"
@@ -487,13 +490,12 @@ static bool proof_code(const NLRefusal *r)
 
 /* Only words and texts to write. The first line of the diagnostic stays that
  * of a check that stops there. */
-static bool show_fixes(const More *more, const NLRepair *r)
+static bool show_fixes(FILE *stream, const NLRepair *r)
 {
     static const char *const trust[] = {"fix: ", "likely fix: ", ""};
     for (size_t i = 0; i < r->fix_count; ++i) {
         const NLFix *const fix = &r->fixes[i];
-        if (fprintf(more->stream, "note: %s%s\n", trust[fix->trust],
-                    fix->words) < 0)
+        if (fprintf(stream, "note: %s%s\n", trust[fix->trust], fix->words) < 0)
             return false;
     }
     return true;
@@ -657,7 +659,54 @@ static bool copy_source(const NLSourceView *source, Copy *copy)
     return true;
 }
 
-NLRecheck nl_fix_source(FILE *stream, const NLSource *source,
+void nl_diagnose_first(FILE *stream, const NLSource *source,
+                       const NLRefusal *first)
+{
+    NLSourceView all;
+    Copy copy = {0};
+    const size_t length = nl_source_length(source);
+    if (!first->diagnostic.diagnostic.code ||
+        !nl_source_view(source, (NLSourceSpan){0, length}, &all) ||
+        !copy_source(&all, &copy))
+        return;
+    NLRefusal refusal = *first;
+    refusal.text = copy.text;
+    refusal.length = copy.length;
+    refusal.origin = copy.origin;
+    refusal.source = copy.text;
+    for (size_t i = 0; i < sizeof(repairers) / sizeof(*repairers); ++i) {
+        NLRepair repair = {0};
+        (void)repairers[i](&refusal, 0, &repair);
+        const bool finished = repair.failed || repair.fix_count;
+        if (!repair.failed && repair.fix_count)
+            (void)show_fixes(stream, &repair);
+        nl_repair_clear(&repair);
+        if (finished)
+            break;
+    }
+    copy_free(&copy);
+}
+
+static bool record_fix(FILE *stream, const NLSource *source,
+                       const NLRefusal *refusal, const NLFix *fix)
+{
+    const size_t at = nl_original_place(refusal, fix->edits[0].at).start_byte;
+    size_t line = 1, column = 1;
+    for (size_t i = 0; i < at; ++i) {
+        if (refusal->source[i] == '\n') {
+            ++line;
+            column = 1;
+        } else {
+            ++column;
+        }
+    }
+    return fprintf(stream, "%s:%zu:%zu: note: applied %sspelling fix: %s\n",
+                   nl_source_name(source), line, column,
+                   fix->trust == NL_FIX_LIKELY ? "likely " : "",
+                   fix->words) >= 0;
+}
+
+NLRecheck nl_fix_source(FILE *stream, FILE *notes, const NLSource *source,
                         NLRechecker *recheck, void *context)
 {
     NLSourceView all;
@@ -666,6 +715,14 @@ NLRecheck nl_fix_source(FILE *stream, const NLSource *source,
     if (!nl_source_view(source, (NLSourceSpan){0, length}, &all) ||
         !copy_source(&all, &text))
         return NL_RECHECK_FAILED;
+
+    char *applied = NULL;
+    size_t applied_length = 0;
+    FILE *const report = open_memstream(&applied, &applied_length);
+    if (!report) {
+        copy_free(&text);
+        return NL_RECHECK_FAILED;
+    }
 
     NLRecheck result = NL_RECHECK_REFUSED;
     for (size_t attempt = 0; attempt < MAX_CHECKS; ++attempt) {
@@ -686,27 +743,39 @@ NLRecheck nl_fix_source(FILE *stream, const NLSource *source,
         refusal.source = (const char *)all.bytes;
         NLRepair repair = {0};
         (void)nl_diagnose_syntax(&refusal, 0, &repair);
-        const NLFix *safe = NULL;
+        const NLFix *chosen = NULL;
         for (size_t i = 0; i < repair.fix_count; ++i) {
             const NLFix *const fix = &repair.fixes[i];
-            if (fix->kind == NL_FIX_SPELLING && fix->trust == NL_FIX_SAFE &&
-                fix->edit_count)
-                safe = fix;
+            if (fix->kind == NL_FIX_SPELLING && fix->edit_count &&
+                (fix->trust == NL_FIX_SAFE || fix->apply_if_checked)) {
+                chosen = fix;
+                break;
+            }
         }
         Copy next = {0};
         if (repair.failed ||
-            (safe && !copy_edited(&text, safe->edits, safe->edit_count, &next)))
+            (chosen &&
+             (!copy_edited(&text, chosen->edits, chosen->edit_count, &next) ||
+              !record_fix(report, source, &refusal, chosen))))
             result = NL_RECHECK_FAILED;
         nl_repair_clear(&repair);
-        if (!next.text)
+        if (result == NL_RECHECK_FAILED || !next.text) {
+            copy_free(&next);
             break;
+        }
         copy_free(&text);
         text = next;
     }
+    if (fclose(report) != 0)
+        result = NL_RECHECK_FAILED;
     if (result == NL_RECHECK_ACCEPTED &&
         (fwrite(text.text, 1, text.length, stream) != text.length ||
-         fflush(stream) != 0))
+         fflush(stream) != 0 ||
+         (applied_length &&
+          (fwrite(applied, 1, applied_length, notes) != applied_length ||
+           fflush(notes) != 0))))
         result = NL_RECHECK_FAILED;
+    free(applied);
     copy_free(&text);
     return result;
 }
@@ -776,7 +845,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
                 }
                 if (!told && repair.fix_count) {
                     told = true;
-                    if (!show_fixes(more, &repair))
+                    if (!show_fixes(more->stream, &repair))
                         step = STEP_STOP;
                 }
                 /* Another spelling is quickly written. The limit is for what
