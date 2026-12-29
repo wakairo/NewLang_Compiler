@@ -2368,6 +2368,12 @@ tests/p2557/owner-continue/owner-break-replacement.nl	3	P14-LOOP-PRECISION
 tests/p2557/owner-continue/owner-continue-duplicate.nl	3	P3-USE-AFTER-CONSUME
 tests/p2557/owner-continue/owner-continue-replacement.nl	3	P14-LOOP-CARRY
 tests/p2557/owner-continue/owner-continue-unsettled.nl	3	P5-SCOPE-OBLIGATION
+tests/p2557/owner-continue/owner-counter-overflow.nl	3	USIZE-ADDITION-PRECISION
+tests/p2557/owner-continue/owner-counter-raw-break.nl	0	-
+tests/p2557/owner-continue/owner-counter-raw-uninitialized.nl	3	P4-UNSPECIFIED-READ
+tests/p2557/owner-continue/owner-independent-counter.nl	0	-
+tests/p2557/owner-continue/owner-root-tuple-continue.nl	0	-
+tests/p2557/owner-continue/owner-root-wrong-domain.nl	3	P14-LOOP-CARRY
 tests/p2557/owner-continue/owner-second-iteration-overflow.nl	3	USIZE-ADDITION-PRECISION
 tests/p2557/owner-continue/owner-two-continues.nl	0	-
 tests/p2557/owner-continue/rebuild-owner-continue.nl	0	-
@@ -2478,6 +2484,10 @@ tests/p2596/exchange-cases/bad_stale_len.nl	3	SPAN-ELEMENT-BOUNDS
 tests/p2596/exchange-cases/bad_stale_len2.nl	3	SPAN-ELEMENT-BOUNDS
 tests/p2596/exchange-cases/ok_alias.nl	0	-
 tests/p2596/exchange-cases/ok_fresh.nl	0	-
+tests/p2596/owner-result-cases/exchange.nl	0	-
+tests/p2596/owner-result-cases/foreign.nl	4	EXTERN-HEADER
+tests/p2596/owner-result-cases/mixed.nl	0	-
+tests/p2596/owner-result-cases/transfer.nl	0	-
 tests/p2596/two_paths.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-

@@ -81,7 +81,8 @@ typedef bool NLRepairer(const NLRefusal *refusal, unsigned attempt,
 NLRepairer nl_diagnose_syntax; /* spelling, names and types */
 NLRepairer nl_diagnose_proof;  /* conditions without a proof */
 
-/* Show a bound for a refused arithmetic operation with a typed constant. */
+/* Show bounds from the failed proof, plus the comparison for a typed constant.
+ */
 void nl_diagnose_arithmetic_hint(FILE *stream, const NLSource *source,
                                  const NLRefusal *refusal);
 
@@ -113,6 +114,10 @@ typedef enum {
 } NLRecheck;
 typedef NLRecheck NLRechecker(void *context, const NLSource *copy,
                               NLRefusal *out);
+
+/* Writes the source only when its safe spelling edits leave a checked unit. */
+NLRecheck nl_fix_source(FILE *stream, const NLSource *source,
+                        NLRechecker *recheck, void *context);
 
 /* Reports what else is refused after `first`, which has been reported. At most
  * `each` findings of one function are shown; zero shows all of them. */

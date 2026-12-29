@@ -398,6 +398,26 @@ static void call_effects_again(Check *caller, const NLFunctionEntry *f,
 
 /* ---- The parts of a summary ---- */
 
+/* The result is moved as a whole. Each variant can hold what an ordinary
+ * result can already hold. A caller that needs an owner's identity or length
+ * can still check the actual body. */
+static bool summary_result_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (lent_data(c, type, 0))
+        return true;
+    if (!nl_ordinary_sum_type(c, type))
+        return false;
+    const NLTypeEntry *const entry = &c->types[type - 1];
+    if (!entry->view.owns_heap)
+        return false;
+    for (size_t i = 0; i < entry->view.variant_count; ++i) {
+        const NLTypeId payload = entry->variant_types[i];
+        if (payload && !lent_data(c, payload, 0))
+            return false;
+    }
+    return true;
+}
+
 /* Why the signature does not tell all premises, or NULL. */
 static const char *summary_unused(const NLSemanticContext *c,
                                   const NLFunctionEntry *f)
@@ -426,7 +446,7 @@ static const char *summary_unused(const NLSemanticContext *c,
             return c->types[t.target - 1].view.owns_heap ? "lends another owner"
                                                          : "lends a link";
     }
-    if (!lent_data(c, f->result, 0)) {
+    if (!summary_result_type(c, f->result)) {
         const NLSemanticTypeView t = c->types[f->result - 1].view;
         return t.owns_heap             ? "returns a heap array"
                : t.kind == NL_TYPE_PTR ? "returns a ptr"
@@ -632,7 +652,7 @@ static bool number_at_most(const Check *check, NLCheckedNodeId low,
     if (told == NL_INTEGER_PROVEN)
         return true;
     const bool holds = integer_precondition_on_path(
-        &probe, type, NL_INTEGER_SUB, told, high, low, a, b);
+        &probe, type, NL_INTEGER_SUB, told, high, low, a, b, NULL);
     c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
     return holds;
 }

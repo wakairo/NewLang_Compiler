@@ -39,7 +39,7 @@ typedef struct LoopControl {
     NLControlState *entry;
     NLLoopHeader *header;
     bool unrepeated;    /* no header: a second iteration has no rule yet */
-    bool rebuilt_owner; /* same Domain, with a different product and scalars */
+    size_t rebuilt_owner; /* one-based slot of the rewrapped Domain product */
     const NLCheckedFragment
         *replay_body; /* ordered control and generic C17 nodes */
     bool stuttering;  /* private whole-source relation, not generic closure */
@@ -341,7 +341,8 @@ static void fail(Check *check, NLCheckStatus status, NLSourceSpan span,
     }
     check->status = status;
     check->diagnostic = (NLCheckDiagnostic){
-        {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0}, span};
+        .diagnostic = {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0},
+        .span = span};
     check->diagnostic_path = (BodyDiagnosticPath){0};
 }
 
@@ -5582,12 +5583,10 @@ static bool ordinary_usize_arithmetic_entry(const Check *check)
     return !loop || (ordinary_loop_entry(loop) && !check->recursive_grant);
 }
 
-static bool integer_interval_precondition(Check *check,
-                                          const NLIntegerType *type,
-                                          NLIntegerOp op, NLCheckedNodeId left,
-                                          NLCheckedNodeId right,
-                                          NLSemanticValueView a,
-                                          NLSemanticValueView b)
+static bool integer_interval_precondition(
+    Check *check, const NLIntegerType *type, NLIntegerOp op,
+    NLCheckedNodeId left, NLCheckedNodeId right, NLSemanticValueView a,
+    NLSemanticValueView b, NLArithmeticProofDiagnostic *bounds)
 {
     NLIntegerRange lhs = nl_integer_type_range(type), rhs = lhs;
     const NLCheckedFragment *owner = check->artifact;
@@ -5613,9 +5612,9 @@ static bool integer_interval_precondition(Check *check,
                                      checked_expression_range, check, &rhs)) {
         return host(check, NL_CHECK_OUT_OF_MEMORY, lhs_node->span);
     }
-    if (nl_integer_arithmetic_range_fits(type, op,
-                                         nl_integer_value_range(type, a, lhs),
-                                         nl_integer_value_range(type, b, rhs)))
+    lhs = nl_integer_value_range(type, a, lhs);
+    rhs = nl_integer_value_range(type, b, rhs);
+    if (nl_integer_arithmetic_range_fits(type, op, lhs, rhs))
         return true;
     bool fits;
     if (check->status != NL_CHECK_OK)
@@ -5623,6 +5622,17 @@ static bool integer_interval_precondition(Check *check,
     if (!nl_integer_linear_arithmetic(owner, world, type, op, left, right,
                                       checked_path(check), &fits))
         return host(check, NL_CHECK_OUT_OF_MEMORY, lhs_node->span);
+    if (!fits && bounds && nl_integer_bounded_arithmetic(op) &&
+        !nl_integer_range_empty(lhs) && !nl_integer_range_empty(rhs)) {
+        *bounds = (NLArithmeticProofDiagnostic){
+            .type = type->kind,
+            .operation = nl_integer_operators[op][0],
+            .lhs_min = lhs.lower,
+            .lhs_max = lhs.upper,
+            .rhs_min = rhs.lower,
+            .rhs_max = rhs.upper,
+        };
+    }
     return fits;
 }
 
@@ -5630,7 +5640,8 @@ static bool
 integer_precondition_on_path(Check *check, const NLIntegerType *type,
                              NLIntegerOp op, NLIntegerEvaluation status,
                              NLCheckedNodeId left, NLCheckedNodeId right,
-                             NLSemanticValueView a, NLSemanticValueView b)
+                             NLSemanticValueView a, NLSemanticValueView b,
+                             NLArithmeticProofDiagnostic *bounds)
 {
     if (status == NL_INTEGER_PROVEN || status == NL_INTEGER_FORBIDDEN ||
         !nl_integer_arithmetic(op) || !nl_integer_operand_bits_fit(type, a) ||
@@ -5644,7 +5655,8 @@ integer_precondition_on_path(Check *check, const NLIntegerType *type,
     if (usize && !ordinary_usize_arithmetic_entry(check))
         return false;
     if (bounded || nl_integer_divrem(op)) {
-        if (integer_interval_precondition(check, type, op, left, right, a, b))
+        if (integer_interval_precondition(check, type, op, left, right, a, b,
+                                          bounds))
             return true;
         if (bounded || check->status != NL_CHECK_OK)
             return false;
@@ -5735,8 +5747,9 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
     check->proof_limited = false;
     NLIntegerEvaluation result =
         nl_integer_eval(integer, op, a, b, &known, &bits);
+    NLArithmeticProofDiagnostic bounds = {0};
     if (integer_precondition_on_path(check, integer, op, result, left, right, a,
-                                     b)) {
+                                     b, &bounds)) {
         known = false;
         bits = 0;
         result = NL_INTEGER_PROVEN;
@@ -5752,6 +5765,7 @@ static NLCheckedNodeId integer_binary(Check *check, const NLSyntaxView *syntax,
         if (result == NL_INTEGER_UNPROVEN) {
             unproved(check, operator, "INTEGER-ARITHMETIC-PRECISION",
                      "the integer arithmetic precondition cannot be proved");
+            check->diagnostic.arithmetic = bounds;
             return 0;
         }
         fail(check, NL_CHECK_SEMANTIC_ERROR, operator,
@@ -6269,6 +6283,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                             !multiplication &&
                             (stutter_quantity(check, source, left, right) ||
                              current_quantity(check, source, left, right));
+    NLArithmeticProofDiagnostic bounds = {0};
     if (!dependent && !guarded && !loop_proof &&
         (!known || check->integer_guard_path)) {
         const NLIntegerType *integer = nl_integer_kind(NL_TYPE_USIZE);
@@ -6281,7 +6296,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
             nl_integer_eval(integer, op, a, b, &known_result, &bits);
         if ((!known && status == NL_INTEGER_PROVEN) ||
             integer_precondition_on_path(check, integer, op, status, left,
-                                         right, a, b))
+                                         right, a, b, &bounds))
             return integer_binary(check, syntax, left, right);
         if (check->status != NL_CHECK_OK)
             return 0;
@@ -6298,6 +6313,7 @@ static NLCheckedNodeId usize_arithmetic(Check *check,
                        "quantity operands in this profile"
                      : "addition needs known dependency-free quantity "
                        "operands in this profile");
+        check->diagnostic.arithmetic = bounds;
         return 0;
     }
     if (multiplication &&
@@ -12582,11 +12598,13 @@ static bool ordinary_copy_arm_post(const Check *check,
 
 bool nl_copy_edge_changes(const NLSemanticContext *entry,
                           const NLSemanticContext *edge, const bool *allowed,
+                          NLValueId moved_from, NLValueId moved_to,
                           bool *updates)
 {
     const Check frame = {.context = (NLSemanticContext *)entry,
                          .replayed_changes = allowed};
-    return ordinary_copy_arm_post(&frame, edge, 0, 0, updates);
+    return ordinary_arm_post(&frame, edge, moved_from, moved_to, moved_to,
+                             updates);
 }
 
 /* Only the outgoing product can differ affinely, and no outer place is
@@ -14713,7 +14731,11 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         }
         if (continuing && results[i].value != loop->slots[i] &&
             nl_owner_product_type(check->context, loop->types[i])) {
-            if (loop->count != 1 || loop->parent || check->loan_in_loop ||
+            bool other_slots_are_copy = true;
+            for (size_t j = 0; j < loop->count; ++j)
+                if (j != i && !flat_copy(check->context, loop->types[j]))
+                    other_slots_are_copy = false;
+            if (!other_slots_are_copy || loop->parent || check->loan_in_loop ||
                 !nl_control_same_domain_product(
                     nl_control_state_context(loop->entry), loop->slots[i],
                     check->context, results[i].value)) {
@@ -14724,7 +14746,7 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
                      "change its fields there with loan_write");
                 return 0;
             }
-            loop->rebuilt_owner = true;
+            loop->rebuilt_owner = i + 1;
         }
         if (continuing)
             operand = nl_syntax_next_argument(operand);
@@ -16288,7 +16310,7 @@ static bool freshen_owner_scalars(Check *check, NLValueId owner,
     for (size_t i = 0; i < old.field_count; ++i) {
         const NLValueId member = old.fields[i];
         const NLTypeId type = c->values[member - 1].type;
-        if (type == nl_semantic_domain_type(c)) {
+        if (!nl_ordinary_scalar_loan_type(c, type)) {
             fields[i] = member;
             continue;
         }
@@ -16369,7 +16391,7 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         settle_package(c, values[i], last, last ? values[i] : 0, forget);
     }
     if (previous && loop->rebuilt_owner &&
-        !freshen_owner_scalars(body, slots[0], span))
+        !freshen_owner_scalars(body, slots[loop->rebuilt_owner - 1], span))
         return false;
     for (size_t i = 0; i < loop->count; ++i) {
         NLSymbolId symbol = 0;
@@ -16409,10 +16431,11 @@ static bool continue_changes(const Check *check, const LoopControl *loop,
             continue;
         const NLSemanticContext *post =
             nl_control_state_context((NLControlState *)edge->state);
+        const size_t owner = loop->rebuilt_owner ? loop->rebuilt_owner - 1 : 0;
         if (!(loop->rebuilt_owner
                   ? nl_control_domain_product_frame(check->context,
-                                                    loop->slots[0], post,
-                                                    edge->values[0].value)
+                                                    loop->slots[owner], post,
+                                                    edge->values[owner].value)
                   : ordinary_copy_arm_post(check, post, 0, 0, changes)))
             return false;
     }
@@ -16456,8 +16479,9 @@ static NLValueId exit_domain_product(Check *check, NLValueId initial,
     if (!fields || !incoming)
         return 0;
     for (size_t i = 0; i < original.field_count; ++i) {
-        if (original.fields[i] == domain) {
-            fields[i] = domain;
+        const NLValueId member = original.fields[i];
+        if (!nl_ordinary_scalar_loan_type(c, c->values[member - 1].type)) {
+            fields[i] = member;
             continue;
         }
         for (size_t edge = 0; edge < count; ++edge)
@@ -16866,8 +16890,10 @@ check_body:
                          "availability");
                     goto cleanup;
                 }
+        const size_t owner = loop.rebuilt_owner ? loop.rebuilt_owner - 1 : 0;
         const NLValueId moved_domain_product =
-            loop.rebuilt_owner && type == loop.types[0] ? loop.slots[0] : 0;
+            loop.rebuilt_owner && type == loop.types[owner] ? loop.slots[owner]
+                                                          : 0;
         if (moved_domain_product)
             for (i = 0; i < post_count; ++i)
                 if (!nl_control_domain_product_frame(
@@ -21593,9 +21619,10 @@ failure:
     if (check.status == NL_CHECK_OUT_OF_MEMORY &&
         check.diagnostic.diagnostic.code == NULL)
         check.diagnostic = (NLCheckDiagnostic){
-            {NL_DIAG_ERROR, "host", "P3-OUT-OF-MEMORY",
-             "host allocation failed during semantic checking", NULL, NULL, 0},
-            root->span};
+            .diagnostic = {NL_DIAG_ERROR, "host", "P3-OUT-OF-MEMORY",
+                           "host allocation failed during semantic checking",
+                           NULL, NULL, 0},
+            .span = root->span};
     if (diagnostic != NULL) {
         *diagnostic = check.diagnostic;
     }

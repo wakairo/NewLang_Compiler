@@ -1,5 +1,6 @@
 #include "diagnose.h"
 #include "newlang/parser.h"
+#include "ordinary_integer_internal.h"
 #include "syntax_internal.h"
 
 #include <inttypes.h>
@@ -684,6 +685,44 @@ static bool arithmetic_precision(const char *code)
            !strcmp(code, "USIZE-MULTIPLICATION-PRECISION");
 }
 
+static void show_endpoint(FILE *stream, const NLIntegerType *type,
+                          uint64_t endpoint)
+{
+    const uint64_t sign = nl_integer_sign(type);
+    if (endpoint < sign)
+        fprintf(stream, "-%" PRIu64, sign - endpoint);
+    else
+        fprintf(stream, "%" PRIu64, endpoint - sign);
+}
+
+static void show_range(FILE *stream, const NLIntegerType *type, uint64_t lower,
+                       uint64_t upper)
+{
+    fputc('[', stream);
+    show_endpoint(stream, type, lower);
+    fputs(", ", stream);
+    show_endpoint(stream, type, upper);
+    fputc(']', stream);
+}
+
+static void show_proved_ranges(FILE *stream,
+                               const NLArithmeticProofDiagnostic *bounds)
+{
+    if (!bounds->operation)
+        return;
+    const NLIntegerType *const type = nl_integer_kind(bounds->type);
+    fputs("note: on this path the left operand is bounded by ", stream);
+    show_range(stream, type, bounds->lhs_min, bounds->lhs_max);
+    fputs(" and the right operand by ", stream);
+    show_range(stream, type, bounds->rhs_min, bounds->rhs_max);
+    fprintf(stream,
+            "\nnote: prove that the mathematical result of `left %c "
+            "right` fits in %s ",
+            bounds->operation, type->name);
+    show_range(stream, type, 0, nl_integer_mask(type));
+    fputc('\n', stream);
+}
+
 /* A typed literal tells the exact type without guessing which definition a
  * name refers to. Only repeat a plain name, so the comparison itself does
  * not run a call or move anything. */
@@ -720,6 +759,7 @@ void nl_diagnose_arithmetic_hint(FILE *stream, const NLSource *source,
     const char *const code = refusal->diagnostic.diagnostic.code;
     if (!refusal->parsed || !code || !arithmetic_precision(code))
         return;
+    show_proved_ranges(stream, &refusal->diagnostic.arithmetic);
     NLSourceView all;
     const size_t length = nl_source_length(source);
     if (!nl_source_view(source, (NLSourceSpan){0, length}, &all))
