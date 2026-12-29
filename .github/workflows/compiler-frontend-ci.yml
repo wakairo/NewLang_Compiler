@@ -84,6 +84,20 @@ jobs:
           cmake --build build-frontend --parallel "$detected_nproc"
           echo "T762 build_wall_seconds=$(( $(date +%s) - build_started ))"
 
+      - name: Run the two controls fixed by Track F
+        if: github.event_name == 'workflow_dispatch' && env.LANE == 'f1' && github.ref == 'refs/heads/cycle25/f-ownership-ci-probes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=5bca166c4cddc64d53c780bc1cdaad7722109ae0
+          test "$(git rev-parse HEAD^)" = "$base"
+          test "$(git rev-parse "$base^{tree}")" = a59fcd11878d13bbe503890a15dd67ce988b3f01
+          git diff --exit-code "$base" HEAD -- src include cmake scripts CMakeLists.txt ci/minimum/corpus.tsv
+          git diff --name-only "$base" HEAD
+          git log -1 --format='F_RUNNER %H %P %T'
+          sha256sum build-frontend/newlangc tests/p2557/f_cycle25_controls.py
+          python3 -B tests/p2557/f_cycle25_controls.py ./build-frontend/newlangc gcc-14
+
       - name: Inventory all CTests and assert Production CHECK, C17/native and public validators
         shell: bash
         run: |
