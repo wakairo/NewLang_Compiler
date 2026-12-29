@@ -1499,9 +1499,15 @@ ordinary_name:
         }
     }
     if (punct(parser, '.')) {
-        fail(parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
-             "SOURCE-DOT-RESERVED",
-             ". is reserved; use bounded local@field or SumType::Variant");
+        NLParser ahead = *parser;
+        consume(&ahead);
+        fail(
+            parser, NL_PARSE_SYNTAX_UNSUPPORTED, parser->token.span,
+            "SOURCE-DOT-RESERVED",
+            word(&ahead, "len")
+                ? ".len is reserved. Use `value@len` for a field named "
+                  "`len`, or `len(span)` for the length of a borrowed span"
+                : ". is reserved; use bounded local@field or SumType::Variant");
         goto done;
     }
     if (qualified_type == NULL && punct(parser, '@')) {

@@ -839,8 +839,12 @@ static bool repair(Repairer *r, size_t i, NLSourceSpan at, const char *code)
     /* The rest is told by what stands there. */
     if (t.kind == NUMBER)
         return number(r, i);
-    if (is(r, i, "."))
+    if (is(r, i, ".")) {
+        /* The diagnostic describes both meanings of .len. */
+        if (CODE("SOURCE-DOT-RESERVED") && is(r, i + 1, "len"))
+            return false;
         return member(r, i);
+    }
     if (groups(r, i))
         return true;
     return assignment(r, i);
