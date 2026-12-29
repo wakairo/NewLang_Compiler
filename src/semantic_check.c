@@ -1512,13 +1512,33 @@ static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
+static bool domain_terminal_sum(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!nl_ordinary_sum_type(c, type))
+        return false;
+    const NLTypeEntry *const entry = &c->types[type - 1];
+    if (!entry->name || entry->view.is_copy || entry->view.variant_count < 2)
+        return false;
+    bool domain = false;
+    for (size_t i = 0; i < entry->view.variant_count; ++i) {
+        const NLTypeId payload = entry->variant_types[i];
+        if (!payload)
+            continue;
+        if (domain || payload != nl_semantic_domain_type(c))
+            return false;
+        domain = true;
+    }
+    return domain;
+}
+
 static bool custody_terminal_signature(const NLSemanticContext *c,
                                        const NLTypeId *parameters, size_t count,
                                        NLTypeId result)
 {
-    return count == 1 && nl_custody_sum_type(c, parameters[0]) &&
-           (result == nl_semantic_unit_type(c) ||
-            nl_ordinary_scalar_loan_type(c, result));
+    const bool unit = result == nl_semantic_unit_type(c);
+    return count == 1 && ((nl_custody_sum_type(c, parameters[0]) &&
+                           (unit || nl_ordinary_scalar_loan_type(c, result))) ||
+                          (unit && domain_terminal_sum(c, parameters[0])));
 }
 
 /* A scalar pointer without a Domain in the signature can also name a lexical
@@ -1587,6 +1607,10 @@ static bool custody_terminal_layout(const NLSemanticContext *c, NLTypeId type,
         const NLTypeId payload = sum->variant_types[i];
         if (!payload)
             continue;
+        if (payload == nl_semantic_domain_type(c)) {
+            *terminal = (NLCustodyTerminal){.variant = i + 1};
+            return true;
+        }
         if (!nl_custody_owner_fields(c, payload, terminal->fields))
             return false;
         terminal->variant = i + 1;
@@ -1636,6 +1660,19 @@ static bool custody_terminal_actual(Check *check,
     const NLSemanticValueView sum = c->values[value - 1];
     if (sum.variant != terminal->variant)
         return true;
+    if (!terminal->target) {
+        const NLValueId authority = sum.sum_payload;
+        const NLDomainId domain = c->values[authority - 1].domain;
+        if (!c->domains[domain - 1].live ||
+            c->domains[domain - 1].value != authority) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P3-DEAD-DOMAIN",
+                 "the payload must carry its original live LifetimeDomain");
+            return false;
+        }
+        exit->authority = authority;
+        exit->domain = domain;
+        return true;
+    }
     const NLValueId *const fields = c->values[sum.sum_payload - 1].fields;
     const NLValueId members[] = {fields[terminal->fields[0]],
                                  fields[terminal->fields[1]],
@@ -1670,20 +1707,22 @@ static bool custody_terminal_closed(const NLSemanticContext *c,
     if (exit.sum > c->value_count ||
         c->values[exit.sum - 1].carrier != NL_CARRIER_ENDED)
         return false;
+    if (exit.domain &&
+        (exit.domain > c->domain_count || exit.authority > c->value_count ||
+         c->domains[exit.domain - 1].live ||
+         c->values[exit.authority - 1].carrier != NL_CARRIER_ENDED))
+        return false;
     if (!exit.root)
         return true;
     if (exit.root > c->place_count || exit.backing > c->region_count ||
-        exit.domain > c->domain_count || exit.allocation > c->value_count ||
-        exit.authority > c->value_count)
+        exit.allocation > c->value_count)
         return false;
     const NLSemanticPlaceView root = c->places[exit.root - 1];
     return !root.live && root.incarnation == exit.incarnation &&
            !root.current_value && !root.current_fact &&
            !root.placement.region && !root.governing_domain &&
            c->values[exit.allocation - 1].carrier == NL_CARRIER_ENDED &&
-           !c->regions[exit.backing - 1].view.live &&
-           c->values[exit.authority - 1].carrier == NL_CARRIER_ENDED &&
-           !c->domains[exit.domain - 1].live;
+           !c->regions[exit.backing - 1].view.live;
 }
 
 static bool custody_terminal_exits(Check *check, CustodyExit exit,
@@ -4124,6 +4163,10 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         function.body &&
         affine_sum_relay_signature(c, function.parameters, function.count,
                                    function.result);
+    const bool custody_terminal =
+        function.body && function.body->custody_cases &&
+        custody_terminal_signature(c, function.parameters, function.count,
+                                   function.result);
     const bool owner_selector =
         function.body && check->owner_choice &&
         !check->owner_choice->selected &&
@@ -4201,6 +4244,7 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
         }
         if (function.kind == NL_CHECKED_REGISTERED_CALL &&
             !function.owner_receiver && !affine_relay && !owner_selector &&
+            !custody_terminal &&
             !(ordinary_resource_body(c, &function) &&
               ordinary_resource_owner(c, expected)) &&
             (expected == 2 ||
@@ -22797,9 +22841,16 @@ static bool check_definition_path(Check *registration, size_t function_id,
         if (custody_terminal) {
             value.variant = arm + 1;
             const NLTypeId payload = c->types[type - 1].variant_types[arm];
-            if (payload && !(value.sum_payload = unknown_owner_product(
-                                 &definition, payload, span)))
+            if (payload == nl_semantic_domain_type(c)) {
+                if (!host(&definition,
+                          nl_sem_new_domain(c, &definition.symbolic_domains,
+                                            &value.sum_payload),
+                          span))
+                    goto failure;
+            } else if (payload && !(value.sum_payload = unknown_owner_product(
+                                        &definition, payload, span))) {
                 goto failure;
+            }
             values[i] = new_value(&definition, value, span);
             if (!values[i])
                 goto failure;
@@ -22945,7 +22996,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         const NLCustodyTerminal *const terminal =
             &function.body->custody_terminal;
         const NLValueId payload = c->values[values[0] - 1].sum_payload;
-        if ((payload &&
+        if ((payload && terminal->target &&
              !custody_model_payload(&definition, terminal, payload, span)) ||
             !custody_terminal_actual(&definition, terminal,
                                      function.parameters[0], values[0], span,

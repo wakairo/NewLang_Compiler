@@ -179,7 +179,7 @@ typedef struct {
 typedef struct {
     size_t variant; /* the payload case, with the fields of its formal */
     size_t fields[3];
-    NLTypeId target;
+    NLTypeId target; /* zero for a Domain payload without a root */
 } NLCustodyTerminal;
 typedef struct NLFunctionBody {
     size_t owners;
