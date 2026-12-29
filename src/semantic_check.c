@@ -1378,6 +1378,8 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
         array_child_root(c, original.references[0].place);
     const bool joined_link_copy =
         original.reference_count && nl_root_pointer_type(c, binding.type);
+    const bool pointer_slot_copy =
+        binding.place && nl_local_pointer_slot(c, c->places[binding.place - 1]);
     const NLCheckedNodeId id = add(
         check,
         (NLCheckedNodeView){
@@ -1393,7 +1395,8 @@ static NLCheckedNodeId binding_use(Check *check, NLSymbolId symbol,
                          type.kind == NL_TYPE_ADDR ||
                          type.kind == NL_TYPE_ARRAY ||
                          type.kind == NL_TYPE_SPAN || array_point_copy ||
-                         joined_link_copy || nl_integer_kind(type.kind) ||
+                         joined_link_copy || pointer_slot_copy ||
+                         nl_integer_kind(type.kind) ||
                          nl_ordinary_copy_sum_type(c, binding.type) ||
                          nl_ordinary_copy_product_type(c, binding.type))
                     ? binding.value
@@ -2582,6 +2585,13 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                  "Array loan cannot produce a pointer");
             return false;
         }
+        if (nl_local_pointer_slot(c, c->places[ref.reference.place - 1])) {
+            fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, span,
+                 "P3-POINTER-SLOT-POINTER-PROFILE",
+                 "creating a pointer to a local pointer slot requires "
+                 "additional backend support");
+            return false;
+        }
         if (ref.dependencies != NL_DEPENDENCY_FREE) {
             fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
                  "P3-DEPENDENCIES-UNSUPPORTED",
@@ -2898,8 +2908,10 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                                    NL_ACCESS_WRITE);
         const bool allocated_copy = allocated_copy_root(check, old);
         const bool ordinary_product = ordinary_product_place(c, old);
+        const bool pointer_slot =
+            kind != NL_CHECKED_SWAP && nl_local_pointer_slot(c, old);
         if (!copy_child && !ordinary_payload && !allocated_copy &&
-            !ordinary_product && !heap_exchange &&
+            !ordinary_product && !heap_exchange && !pointer_slot &&
             !scalar_root_type(check, old.type, view(check, args[0])->span)) {
             return false;
         }
@@ -5339,6 +5351,7 @@ static NLCheckedNodeId ordinary_copy_read(Check *check, const NLSyntaxView *s)
     const bool sum_loan = ordinary_sum_loan_root(check, reference, type.access);
     if (!array_root && !sum_loan && !allocated_copy && !ordinary_product &&
         !linked_read && !lexical_scalar_root(c, place) &&
+        !nl_local_pointer_slot(c, place) &&
         !symbolic_domain_root(check, place) &&
         !(unplaced_independent_root(place) &&
           ordinary_scalar_ref(c, capability.type) &&
@@ -8398,6 +8411,7 @@ static NLCheckedNodeId source_binding(Check *check, const NLSyntaxView *syntax)
         if (product_receiver ||
             (!destructure &&
              (nl_ordinary_scalar_loan_type(check->context, received) ||
+              nl_root_pointer_type(check->context, received) ||
               nl_fixed_type(check->context, received) ||
               nl_ordinary_sum_type(check->context, received) ||
               nl_owner_product_type(check->context, received) ||
@@ -20278,6 +20292,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
                      c->values[root.current_value - 1].occupancy.region;
     const bool supported_type =
         field || raw || nl_ordinary_scalar_loan_type(c, root.type) ||
+        (write && !s->data.loan.from_ptr && nl_local_pointer_slot(c, root)) ||
         fixed_array || nl_selectable_product_type(c, root.type) ||
         (!s->data.loan.from_ptr &&
          (nl_ordinary_copy_sum_type(c, root.type) ||
@@ -20326,19 +20341,21 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
         !host(check, nl_sem_bind_in_scope(c, name, ref, bindings, &ref_symbol),
               s->data.loan.binding))
         goto cleanup;
-    id = add(check,
-             (NLCheckedNodeView){.kind = NL_CHECKED_LOAN_HEADER,
-                                 .span = s->span,
-                                 .field = field_evidence,
-                                 .loan = {.source = source,
-                                          .place = place,
-                                          .incarnation = root.incarnation,
-                                          .scope = scope,
-                                          .access = s->data.loan.access,
-                                          .prevent_lifetime_end = true,
-                                          .implicit_local = true,
-                                          .from_ptr = s->data.loan.from_ptr,
-                                          .ref_symbol = ref_symbol}});
+    id =
+        add(check, (NLCheckedNodeView){
+                       .kind = NL_CHECKED_LOAN_HEADER,
+                       .span = s->span,
+                       .copied_from = s->data.loan.from_ptr ? binding.value : 0,
+                       .field = field_evidence,
+                       .loan = {.source = source,
+                                .place = place,
+                                .incarnation = root.incarnation,
+                                .scope = scope,
+                                .access = s->data.loan.access,
+                                .prevent_lifetime_end = true,
+                                .implicit_local = true,
+                                .from_ptr = s->data.loan.from_ptr,
+                                .ref_symbol = ref_symbol}});
     if (id == 0)
         goto cleanup;
     /* Body locals (including the generated binder) end at the block boundary.

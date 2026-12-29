@@ -119,6 +119,60 @@ def main() -> None:
         ):
             raise SystemExit("stable-root Checked-C authority boundary lost")
 
+        pointer_slot = """fn main() -> unit {
+    let x = u8(11);
+    let y = u8(22);
+    let z = u8(33);
+    let p = loan_read(x) { |r| ptr_from_ref(r) };
+    let q = loan_read(y) { |r| ptr_from_ref(r) };
+    let last = loan_read(z) { |r| ptr_from_ref(r) };
+    let first_copy = p;
+    let before = loan_read_ptr(p) { |r| read(r) };
+    let old = loan_write(p) { |slot| replace(slot, q) };
+    let second_copy = loan_write(p) { |slot| read(slot) };
+    let after = loan_read_ptr(p) { |r| read(r) };
+    loan_write(p) { |slot| store(slot, last) };
+    let current = loan_read_ptr(p) { |r| read(r) };
+    let original_copy = loan_read_ptr(first_copy) { |r| read(r) };
+    let replaced = loan_read_ptr(old) { |r| read(r) };
+    let saved = loan_read_ptr(second_copy) { |r| read(r) };
+    assert(before == u8(11));
+    assert(after == u8(22));
+    assert(current == u8(33));
+    assert(original_copy == u8(11));
+    assert(replaced == u8(11));
+    assert(saved == u8(22));
+}
+"""
+        positive(root, compiler, cc, "pointer_slot", pointer_slot)
+        branch_slot = """fn choose(change: bool) -> u8 {
+    let x = u8(31);
+    let y = u8(59);
+    let p = loan_read(x) { |r| ptr_from_ref(r) };
+    let q = loan_read(y) { |r| ptr_from_ref(r) };
+    if (change) {
+        loan_write(p) { |slot| store(slot, q) };
+        return loan_read_ptr(p) { |r| read(r) };
+    } else {};
+    loan_read_ptr(p) { |r| read(r) }
+}
+fn main() -> unit {
+    let changed = choose(true);
+    let unchanged = choose(false);
+    assert(changed == u8(59));
+    assert(unchanged == u8(31));
+}
+"""
+        positive(root, compiler, cc, "pointer_slot_branch", branch_slot)
+        slot_prefix = "fn main()->unit{let x=u8(7);let p=loan_read(x){|r|ptr_from_ref(r)};"
+        for name, body, diagnostic in (
+            ("slot_type", "loan_write(p){|w|store(w,u8(9))};", "P3-TYPE-MISMATCH"),
+            ("slot_escape", "let bad=loan_write(p){|w|w};", "P8-EXIT-DEPENDENCY"),
+            ("slot_address", "loan_write(p){|w|ptr_from_ref(w)};",
+             "P3-POINTER-SLOT-POINTER-PROFILE"),
+        ):
+            negative(root, compiler, name, slot_prefix + body + "unit}\n", diagnostic)
+
         # Ordinary ptr Copy use and discarded ptr-producing loan remain bounded.
         positive(root, compiler, cc, "copy", "fn main()->unit{let x=u8(7);let p=loan_read(x){|r|ptr_from_ref(r)};let q=p;loan_read_ptr(q){|s|ptr_from_ref(s);unit};unit}\n")
         positive(root, compiler, cc, "discard", "fn main()->unit{let x=u8(7);loan_read(x){|r|ptr_from_ref(r)};unit}\n")

@@ -480,6 +480,7 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
              (type.access == NL_ACCESS_READ &&
               nl_ordinary_sum_type(c, root.type)) ||
              nl_fixed_array_type(c, root.type) ||
+             nl_local_pointer_slot(c, root) ||
              nl_ordinary_scalar_loan_type(c, root.type)) &&
             copy_call_root_loan(frame, &ref));
 }
@@ -906,14 +907,32 @@ static const NLCheckedFragment *copy_call_visible(const CopyCallPlan *plan,
     return NULL;
 }
 
-static bool copy_call_scalar_local(const NLSemanticContext *c,
-                                   NLSymbolId symbol, NLTypeId type,
-                                   NLSemanticPlaceView *root)
+static bool copy_call_local_value(const NLSemanticContext *c, NLSymbolId symbol,
+                                  NLTypeId type, NLSemanticPlaceView *root)
 {
     NLSemanticBindingView binding;
     return nl_semantic_binding_view(c, symbol, &binding) &&
            binding.type == type &&
-           copy_call_scalar_root(c, binding.place, type, root);
+           (copy_call_scalar_root(c, binding.place, type, root) ||
+            (nl_semantic_place_view(c, binding.place, root) &&
+             root->type == type && root->incarnation &&
+             nl_local_pointer_slot(c, *root)));
+}
+
+/* A changed pointer local names the same slot in both worlds. A new package
+ * outside the inherited prefix must come from a write in this world. */
+static bool copy_call_written_pointer_slot(const NLCheckedFragment *f,
+                                           const NLCheckedFragment *owner,
+                                           NLSymbolId symbol, NLTypeId type,
+                                           NLValueId input)
+{
+    NLSemanticPlaceView actual, declared;
+    return copy_call_local_value(f->context, symbol, type, &actual) &&
+           copy_call_local_value(owner->context, symbol, type, &declared) &&
+           actual.incarnation == declared.incarnation &&
+           copy_call_written(owner, symbol) &&
+           (owner == f || input <= f->branch_value_prefix ||
+            copy_call_written(f, symbol));
 }
 
 static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
@@ -955,12 +974,18 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
                                  &before) &&
                copy_call_same_package(c, node->copied_from,
                                       node->results[0].value, 0);
-    if (nl_root_pointer_type(c, node->type))
-        return plan->world_sealed && decl->view.value == original &&
-               copy_call_package(c, node->type, original, 0, &before) &&
-               /* CHECK records the source of a copy of several targets. */
-               node->copied_from == (before.reference_count ? original : 0) &&
-               copy_call_same_package(c, original, node->results[0].value, 0);
+    if (nl_root_pointer_type(c, node->type)) {
+        const bool written = copy_call_written_pointer_slot(
+            f, owner, symbol, node->type, node->copied_from);
+        const NLValueId input = written ? node->copied_from : original;
+        return plan->world_sealed &&
+               (written || decl->view.value == original) &&
+               copy_call_package(c, node->type, input, 0, &before) &&
+               /* An old immutable pointer may have no recorded input. */
+               (node->copied_from == input ||
+                (!before.reference_count && !node->copied_from)) &&
+               copy_call_same_package(c, input, node->results[0].value, 0);
+    }
     if (c->types[node->type - 1].view.kind == NL_TYPE_SPAN) {
         if (!plan->world_sealed || decl->view.value != original ||
             node->copied_from != original ||
@@ -992,9 +1017,9 @@ static bool copy_call_copy(const CopyCallPlan *plan, const CopyCallFrame *frame,
     }
     NLSemanticPlaceView root, declared_root;
     if (plan->world_sealed &&
-        copy_call_scalar_local(c, symbol, node->type, &root) &&
-        copy_call_scalar_local(owner->context, symbol, node->type,
-                               &declared_root) &&
+        copy_call_local_value(c, symbol, node->type, &root) &&
+        copy_call_local_value(owner->context, symbol, node->type,
+                              &declared_root) &&
         root.incarnation == declared_root.incarnation &&
         copy_call_written(owner, symbol))
         /* The sealed Copy belongs to this read, possibly before a later
@@ -1075,7 +1100,7 @@ static bool copy_call_receive(CopyCallPlan *plan, const CopyCallFrame *frame,
            !nl_fixed_array_type(f->context, type) &&
            !copy_call_sum_local(f->context, binding->view.place, type, &root) &&
            (!plan->world_sealed ||
-            !copy_call_scalar_local(f->context, symbol, type, &root))) ||
+            !copy_call_local_value(f->context, symbol, type, &root))) ||
           !copy_call_written(f, symbol))) ||
         copy_call_visible(plan, frame, symbol) ||
         !predicate_name(f, receiver->name, binding->name))
@@ -1535,6 +1560,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     NLSemanticTypeView type;
     if (!plan->world_sealed || !copy_call_ref_type(c, ref->type, &type) ||
         (!nl_ordinary_copy_member_type(c, type.target) &&
+         !nl_root_pointer_type(c, type.target) &&
          !copy_call_value_product(c, type.target) &&
          !nl_ordinary_copy_sum_type(c, type.target) &&
          !(type.access == NL_ACCESS_READ &&
@@ -1585,6 +1611,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
             nl_fixed_array_type(c, type.target)) &&
            copy_call_root_loan(frame, actual)) &&
          !((nl_link_type(c, type.target) ||
+            nl_root_pointer_type(c, type.target) ||
             nl_fixed_array_type(c, type.target)) &&
            copy_call_aggregate_reference(frame, ref, &member))) ||
         !owner)
@@ -3466,14 +3493,20 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         if (loan->from_ptr) {
             NLSemanticValueView pointer, original;
-            if (binding.value != declared.value ||
-                (owner != f && binding.value > f->branch_value_prefix) ||
-                !copy_call_package(f->context, binding.type, binding.value, 0,
+            const bool written = copy_call_written_pointer_slot(
+                f, owner, loan->source, binding.type, node->copied_from);
+            const NLValueId input = written ? node->copied_from : binding.value;
+            if (!copy_call_package(f->context, binding.type, input, 0,
                                    &pointer) ||
-                !copy_call_package(owner->context, declared.type,
-                                   declared.value, 0, &original) ||
-                pointer.reference_count ||
-                !copy_call_reference_copy(original, pointer) ||
+                (node->copied_from && node->copied_from != input) ||
+                (!written &&
+                 (binding.value != declared.value ||
+                  (owner != f && binding.value > f->branch_value_prefix) ||
+                  !copy_call_package(owner->context, declared.type,
+                                     declared.value, 0, &original) ||
+                  !copy_call_reference_copy(original, pointer))) ||
+                loan->access != NL_ACCESS_READ || pointer.reference_count ||
+                !pointer.reference.readable ||
                 pointer.reference.place != loan->place ||
                 pointer.reference.incarnation != loan->incarnation ||
                 !nl_semantic_place_view(f->context, loan->place, &root) ||
@@ -3502,8 +3535,8 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 (sum && !f->context->types[binding.type - 1].view.is_copy &&
                  loan->access != NL_ACCESS_READ) ||
                 (!local_aggregate && !sum && !raw &&
-                 !copy_call_scalar_local(f->context, loan->source, binding.type,
-                                         &root)) ||
+                 !copy_call_local_value(f->context, loan->source, binding.type,
+                                        &root)) ||
                 root.incarnation != loan->incarnation)
                 return false;
             plan->uses_sum |= sum;
