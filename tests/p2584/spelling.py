@@ -98,7 +98,7 @@ def main():
         likely_fixed = "fn f() -> unit { let k = usize(12); unit }\n"
         arithmetic = "fn f(a: u8, b: u8) -> u8 { a / b }\n"
         for original, expected, edits in (
-            (source, fixed, 2),
+            (source, fixed, 3),
             (fixed, fixed, 0),
             (likely, likely_fixed, 2),
             (likely + arithmetic.replace("fn f(", "fn h("), "", 0),

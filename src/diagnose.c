@@ -690,20 +690,25 @@ void nl_diagnose_first(FILE *stream, const NLSource *source,
 static bool record_fix(FILE *stream, const NLSource *source,
                        const NLRefusal *refusal, const NLFix *fix)
 {
-    const size_t at = nl_original_place(refusal, fix->edits[0].at).start_byte;
-    size_t line = 1, column = 1;
-    for (size_t i = 0; i < at; ++i) {
-        if (refusal->source[i] == '\n') {
-            ++line;
-            column = 1;
-        } else {
-            ++column;
+    for (size_t edit = 0; edit < fix->edit_count; ++edit) {
+        const size_t at =
+            nl_original_place(refusal, fix->edits[edit].at).start_byte;
+        size_t line = 1, column = 1;
+        for (size_t i = 0; i < at; ++i) {
+            if (refusal->source[i] == '\n') {
+                ++line;
+                column = 1;
+            } else {
+                ++column;
+            }
         }
+        if (fprintf(stream, "%s:%zu:%zu: note: applied %sspelling fix: %s\n",
+                    nl_source_name(source), line, column,
+                    fix->trust == NL_FIX_LIKELY ? "likely " : "",
+                    fix->words) < 0)
+            return false;
     }
-    return fprintf(stream, "%s:%zu:%zu: note: applied %sspelling fix: %s\n",
-                   nl_source_name(source), line, column,
-                   fix->trust == NL_FIX_LIKELY ? "likely " : "",
-                   fix->words) >= 0;
+    return true;
 }
 
 NLRecheck nl_fix_source(FILE *stream, FILE *notes, const NLSource *source,
