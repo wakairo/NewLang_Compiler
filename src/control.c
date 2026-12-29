@@ -1077,7 +1077,8 @@ bool nl_control_affine_sum_package(const NLSemanticContext *c, NLTypeId type,
 {
     NLSemanticValueView v;
     return nl_ordinary_sum_type(c, type) && !c->types[type - 1].view.is_copy &&
-           !c->types[type - 1].view.owns_heap && nl_sum_authority(c, type) &&
+           !c->types[type - 1].view.owns_heap &&
+           (nl_sum_authority(c, type) || nl_custody_sum_type(c, type)) &&
            nl_semantic_value_view(c, value, &v) && v.variant &&
            nl_ordinary_sum_package(c, type, value);
 }

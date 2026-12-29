@@ -49,6 +49,48 @@ def reject(compiler, source, code, output):
         raise SystemExit(f"{source.name}: changed a named output on rejection")
 
 
+def verify_loop_custody(compiler, cc, flags, exact, output):
+    tail = """                    let first_key = empty_or_end(displaced);
+                    let second_key = empty_or_end(custody);
+                    assert(first_key == u8(17) && second_key == u8(23));"""
+    if exact.count(tail) != 1:
+        raise SystemExit("missing the two deposits and their holders")
+    unchanged = """                    let first_key = empty_or_end(displaced);
+                    let transported = loop (holding = custody, again = true) {
+                        if (again) {
+                            continue(holding, false);
+                        } else {
+                            break holding;
+                        };
+                    };
+                    let second_key = empty_or_end(transported);
+                    assert(first_key == u8(17) && second_key == u8(23));"""
+    accepted = exact.replace(tail, unchanged)
+    source = output / "holding-through-loop.nl"
+    source.write_text(accepted)
+    native(compiler, cc, flags, source, 40, output)
+
+    source = output / "holding-dropped-in-loop.nl"
+    source.write_text(accepted.replace("continue(holding, false);",
+                                       "continue(Holding::Empty, false);"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+    swapped = """                    let transported = loop (holding = custody, spare = displaced, again = true) {
+                        if (again) {
+                            continue(spare, holding, false);
+                        } else {
+                            let spare_key = empty_or_end(spare);
+                            assert(spare_key == u8(23));
+                            break holding;
+                        };
+                    };
+                    let transported_key = empty_or_end(transported);
+                    assert(transported_key == u8(17));"""
+    source = output / "holding-owner-slot-swap.nl"
+    source.write_text(exact.replace(tail, swapped))
+    reject(compiler, source, "P14-LOOP-PRECISION", output)
+
+
 def main():
     compiler, cc, sanitizer = sys.argv[1:]
     flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-O2"]
@@ -73,6 +115,7 @@ def main():
         source = output / "explicit-return.nl"
         source.write_text(explicit)
         native(compiler, cc, flags, source, 40, output)
+        verify_loop_custody(compiler, cc, flags, exact, output)
 
         for filename, code in (
             ("unreleased-definition.nl", "P5-SCOPE-OBLIGATION"),
