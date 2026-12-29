@@ -3,6 +3,7 @@
 #include "fixed_field_internal.h"
 #include "h_origin_internal.h"
 #include "integer_guard_internal.h"
+#include "ordinary_control_internal.h"
 #include "semantic_internal.h"
 #include "stutter_control_internal.h"
 
@@ -1093,6 +1094,67 @@ static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
             return false;
     return true;
 }
+/* Compare the same original affine member, ignoring only the identity of
+ * the enclosing aggregate that now holds it. Other fields are plain scalars. */
+NLValueId nl_control_same_domain_product(const NLSemanticContext *a,
+                                         NLValueId before,
+                                         const NLSemanticContext *b,
+                                         NLValueId after)
+{
+    if (!before || before > a->value_count || !after || after > b->value_count)
+        return 0;
+    const NLSemanticValueView x = a->values[before - 1];
+    const NLSemanticValueView y = b->values[after - 1];
+    if (before != after &&
+        (after <= a->value_count || before > b->value_count ||
+         b->values[before - 1].carrier != NL_CARRIER_ENDED))
+        return 0;
+    if (x.type != y.type || !nl_owner_product_type(a, x.type) ||
+        x.carrier != NL_CARRIER_LOOSE || y.carrier != NL_CARRIER_LOOSE ||
+        x.owner_place || y.owner_place || x.aggregate_owner ||
+        y.aggregate_owner || x.sum_owner || y.sum_owner ||
+        x.dependencies != NL_DEPENDENCY_FREE ||
+        y.dependencies != NL_DEPENDENCY_FREE ||
+        x.field_count != y.field_count ||
+        x.field_count != a->types[x.type - 1].view.field_count ||
+        !nl_list_holds(x.fields, x.field_count) ||
+        !nl_list_holds(y.fields, y.field_count))
+        return 0;
+    NLValueId kept = 0;
+    for (size_t i = 0; i < x.field_count; ++i) {
+        const NLValueId member = x.fields[i], received = y.fields[i];
+        if (!member || member > a->value_count || !received ||
+            received > b->value_count)
+            return 0;
+        NLSemanticValueView original = a->values[member - 1];
+        const NLSemanticValueView actual = b->values[received - 1];
+        if (original.type != a->types[x.type - 1].field_types[i] ||
+            original.type != actual.type ||
+            original.dependencies != NL_DEPENDENCY_FREE ||
+            actual.dependencies != NL_DEPENDENCY_FREE ||
+            original.carrier != NL_CARRIER_AGGREGATE ||
+            actual.carrier != NL_CARRIER_AGGREGATE ||
+            original.aggregate_owner != before ||
+            actual.aggregate_owner != after)
+            return 0;
+        if (nl_ordinary_scalar_loan_type(a, original.type))
+            continue;
+        if (kept || original.type != nl_semantic_domain_type(a) ||
+            member != received || !original.domain ||
+            original.domain > a->domain_count ||
+            original.domain > b->domain_count)
+            return 0;
+        const NLSemanticDomainView first = a->domains[original.domain - 1];
+        const NLSemanticDomainView last = b->domains[original.domain - 1];
+        original.aggregate_owner = after;
+        if (!first.live || !last.live || first.value != member ||
+            last.value != member || !nl_node_value_same(original, actual))
+            return 0;
+        kept = member;
+    }
+    return kept;
+}
+
 static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
                            size_t count)
 {
@@ -1320,8 +1382,16 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy) {
             if (h->slots[i] != ids[i] || ids[i] > o->values ||
-                !same_owner(a, b, ids[i], 0))
+                !same_owner(a, b, ids[i], 0)) {
+                if (count == 1 && h->iteration && !h->change_count &&
+                    nl_control_domain_product_frame(a, h->slots[i], b,
+                                                    ids[i]) &&
+                    nl_raw_includes(h->iteration->context, b) &&
+                    package_includes(h->iteration->context, h->slots[i], b,
+                                     ids[i], 0))
+                    return NL_CHECK_OK;
                 return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+            }
         } else if (!h->wide && x.scalar_known && y.scalar_known &&
                    x.scalar_value != y.scalar_value) {
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
