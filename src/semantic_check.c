@@ -16470,26 +16470,32 @@ static bool enter_loop(const Check *check, NLCheckedFragment *body)
     return body->loop_relations != NULL;
 }
 
-/* Every normal Break must return the same original field authorities. Two
- * slots can have the same static type, so the type only filters candidates. */
-static NLValueId break_owner_origin(const NLSemanticContext *entry,
-                                    const LoopControl *loop, NLTypeId type,
-                                    const NLSemanticContext *const *posts,
-                                    const NLValueId *values, size_t count)
+/* A Break that returns a rebuilt product must keep the same original field
+ * authorities on every exit. The static type only filters possible origins. */
+static bool break_owner_origin(const NLSemanticContext *entry,
+                               const LoopControl *loop, NLTypeId type,
+                               const NLSemanticContext *const *posts,
+                               const NLValueId *values, size_t count,
+                               NLValueId *origin)
 {
+    bool rebuilt_type = false;
+    *origin = 0;
     for (size_t slot = 0; slot < loop->count; ++slot) {
         if (!(loop->rebuilt_owners & (UINT32_C(1) << slot)) ||
             loop->types[slot] != type)
             continue;
+        rebuilt_type = true;
         const NLValueId initial = loop->slots[slot];
         size_t edge = 0;
         while (edge < count && nl_control_same_owner_product(
                                    entry, initial, posts[edge], values[edge]))
             ++edge;
-        if (edge == count)
-            return initial;
+        if (edge == count) {
+            *origin = initial;
+            return true;
+        }
     }
-    return 0;
+    return !rebuilt_type;
 }
 
 /* Join only Copy data. The caller has matched each authority and pointer at
@@ -16922,8 +16928,12 @@ check_body:
                          "availability");
                     goto cleanup;
                 }
-        const NLValueId moved_owner =
-            break_owner_origin(c, &loop, type, posts, break_values, post_count);
+        NLValueId moved_owner = 0;
+        if (!break_owner_origin(c, &loop, type, posts, break_values, post_count,
+                                &moved_owner)) {
+            loop_precision(check, syntax->span);
+            goto cleanup;
+        }
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         if (moved_owner)
             for (i = 0; i < post_count; ++i) {
