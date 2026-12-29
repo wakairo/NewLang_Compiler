@@ -28,10 +28,10 @@ def verify(compiler, folder, source, control=None):
     old.write_bytes(b"/* prior complete C17 output */\n")
     original = state(old)
     if control is not None:
-        token, diagnostic, last = control
+        token, diagnostic, last, notes = control
         offset = source.rindex(token) if last else source.index(token)
         span = f"{position(source, offset)}-{position(source, offset + len(token))}"
-        expected = f"{path}:{span}: {diagnostic}\n".encode()
+        expected = "\n".join((f"{path}:{span}: {diagnostic}", *notes, "")).encode()
     commands = (
         [compiler, "--check", path],
         [compiler, path],
@@ -66,7 +66,14 @@ def main(compiler):
         "error(precision)[NUMERIC-CONVERSION-PRECISION]: "
         "evaluated integer is not proved to fit the destination type",
         False,
+        (
+            "note: needed here: impressions must fit in u8; "
+            "compare it in an if before this, and choose what the other branch does",
+            "note: or, if other values are a mistake that must stop the program, "
+            "write before this statement: assert(impressions <= usize(255));",
+        ),
     )
+    declaration = ("note: it is declared as `fn stamp_code(impressions: usize) -> u8`",)
     cases = (
         ("caller-first", original, precision),
         ("callee-first", replacement, precision),
@@ -74,9 +81,11 @@ def main(compiler):
         ("valid", valid, None),
         ("valid-renamed", valid.replace(b"stamp_code", b"a_stamp_code"), None),
         ("actual-arity", valid.replace(b"stamp_code(impression_count)", b"stamp_code()"),
-         (b"stamp_code", "error(semantic)[P3-ARITY]: argument count differs from resolved signature", True)),
+         (b"stamp_code", "error(semantic)[P3-ARITY]: argument count differs from resolved signature",
+          True, declaration)),
         ("actual-type", valid.replace(b"stamp_code(impression_count)", b"stamp_code(u8(91))"),
-         (b"u8(91)", "error(semantic)[P3-TYPE-MISMATCH]: argument semantic type does not match selected parameter", True)),
+         (b"u8(91)", "error(semantic)[P3-TYPE-MISMATCH]: argument semantic type does not match selected parameter",
+          True, declaration)),
     )
     with TemporaryDirectory(prefix="p1968-") as folder:
         for name, data, expectation in cases:
