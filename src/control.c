@@ -1324,14 +1324,15 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
 /* A Continue leaves the entry's frame, apart from the contents of the places
  * that the iteration already takes as changed. */
 static bool changed_loop_frame(const NLLoopHeader *h,
-                               const NLControlState *state)
+                               const NLControlState *state,
+                               NLValueId moved_from, NLValueId moved_to)
 {
     const NLSemanticContext *a = h->entry->context, *b = state->context,
                             *start = h->iteration->context;
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(a, b, h->changes, updates) ||
+    if (!nl_copy_edge_changes(a, b, h->changes, moved_from, moved_to, updates) ||
         !nl_raw_includes(start, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
@@ -1376,7 +1377,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         (!copy_slots_exact_memory || !nl_copy_same_arm_types(b, a)))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     size_t owner_count = 0;
-    bool rebuilt_owner = false;
+    NLValueId moved_from = 0, moved_to = 0;
     for (size_t i = 0; i < count; ++i) {
         NLSemanticValueView x = a->values[h->slots[i] - 1],
                             y = b->values[ids[i] - 1];
@@ -1386,14 +1387,14 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
             ++owner_count;
             if (h->slots[i] != ids[i] || ids[i] > o->values ||
                 !same_owner(a, b, ids[i], 0)) {
-                if (!h->iteration || h->change_count ||
-                    !nl_control_domain_product_frame(a, h->slots[i], b,
+                if (!h->iteration || h->change_count || moved_from ||
+                    !nl_control_same_domain_product(a, h->slots[i], b,
                                                      ids[i]) ||
-                    !nl_raw_includes(h->iteration->context, b) ||
                     !package_includes(h->iteration->context, h->slots[i], b,
                                       ids[i], 0))
                     return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-                rebuilt_owner = true;
+                moved_from = h->slots[i];
+                moved_to = ids[i];
             }
         } else if (!h->wide && x.scalar_known && y.scalar_known &&
                    x.scalar_value != y.scalar_value) {
@@ -1410,7 +1411,8 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
             copy_slots_exact_memory &&
-            nl_copy_edge_changes(a, b, NULL, updates) && nl_raw_includes(a, b))
+            nl_copy_edge_changes(a, b, NULL, 0, 0, updates) &&
+            nl_raw_includes(a, b))
             status = NL_CHECK_OK;
         return status;
     }
@@ -1419,16 +1421,16 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
             !package_includes(h->iteration->context, ++assumed, b, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (rebuilt_owner)
-        return owner_count == 1 ? NL_CHECK_OK
-                                : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (!h->change_count) {
+    if (moved_from && owner_count != 1)
+        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (!h->change_count && !moved_from) {
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_OK)
             return status;
     }
-    return changed_loop_frame(h, state) ? NL_CHECK_OK
-                                        : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    return changed_loop_frame(h, state, moved_from, moved_to)
+               ? NL_CHECK_OK
+               : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
 }
 
 static NLCheckStatus loop_header_frame(const NLLoopHeader *h,

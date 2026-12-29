@@ -12582,11 +12582,13 @@ static bool ordinary_copy_arm_post(const Check *check,
 
 bool nl_copy_edge_changes(const NLSemanticContext *entry,
                           const NLSemanticContext *edge, const bool *allowed,
+                          NLValueId moved_from, NLValueId moved_to,
                           bool *updates)
 {
     const Check frame = {.context = (NLSemanticContext *)entry,
                          .replayed_changes = allowed};
-    return ordinary_copy_arm_post(&frame, edge, 0, 0, updates);
+    return ordinary_arm_post(&frame, edge, moved_from, moved_to, moved_to,
+                             updates);
 }
 
 /* Only the outgoing product can differ affinely, and no outer place is
