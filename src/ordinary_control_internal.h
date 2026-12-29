@@ -58,6 +58,9 @@ static inline bool nl_ordinary_loop_result(const NLSemanticContext *c,
            loop->type == nl_semantic_core_type(c, NL_TYPE_BOOL) ||
            nl_ordinary_copy_product_type(c, loop->type) ||
            nl_ordinary_copy_sum_type(c, loop->type) ||
+           (loop->result_count == 1 && loop->results[0].type == loop->type &&
+            nl_control_affine_sum_package(c, loop->type,
+                                          loop->results[0].value)) ||
            nl_heap_array_type(c, loop->type) ||
            nl_fixed_array_type(c, loop->type) ||
            nl_owner_product_type(c, loop->type) ||

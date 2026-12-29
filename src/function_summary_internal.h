@@ -398,10 +398,10 @@ static void call_effects_again(Check *caller, const NLFunctionEntry *f,
 
 /* ---- The parts of a summary ---- */
 
-/* The result is moved as a whole. Each variant can hold what an ordinary
- * result can already hold. A caller that needs an owner's identity or length
- * can still check the actual body. */
-static bool summary_result_type(const NLSemanticContext *c, NLTypeId type)
+/* An argument or result is moved as a whole. Each variant can hold what an
+ * ordinary value can already hold. A caller that needs an owner's identity
+ * or length can still check the actual body. */
+static bool summarized_value_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (lent_data(c, type, 0))
         return true;
@@ -432,7 +432,7 @@ static const char *summary_unused(const NLSemanticContext *c,
                                      ? c->types[type - 1].option_target
                                      : type;
         const NLSemanticTypeView t = c->types[carrier - 1].view;
-        if (lent_data(c, type, 0))
+        if (summarized_value_type(c, type))
             continue;
         if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
             return t.kind == NL_TYPE_PTR ? "takes a ptr"
@@ -446,7 +446,7 @@ static const char *summary_unused(const NLSemanticContext *c,
             return c->types[t.target - 1].view.owns_heap ? "lends another owner"
                                                          : "lends a link";
     }
-    if (!summary_result_type(c, f->result)) {
+    if (!summarized_value_type(c, f->result)) {
         const NLSemanticTypeView t = c->types[f->result - 1].view;
         return t.owns_heap             ? "returns a heap array"
                : t.kind == NL_TYPE_PTR ? "returns a ptr"

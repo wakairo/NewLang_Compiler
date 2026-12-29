@@ -218,6 +218,48 @@ bool nl_selectable_product_type(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
+/* A concrete carrier for section 18.1c. This is a layout test only. The
+ * terminal operations still check the actual pointer and its authorities. */
+bool nl_custody_owner_type(const NLSemanticContext *c, NLTypeId type)
+{
+    size_t fields[3];
+    return nl_custody_owner_fields(c, type, fields);
+}
+
+bool nl_custody_owner_fields(const NLSemanticContext *c, NLTypeId type,
+                             size_t fields[3])
+{
+    if (!nl_owner_product_type(c, type))
+        return false;
+    const NLTypeEntry *entry = &c->types[type - 1];
+    if (!entry->name || entry->one_backing_target)
+        return false;
+    for (size_t i = 0; i < 3; ++i)
+        fields[i] = entry->view.field_count;
+    for (size_t i = 0; i < entry->view.field_count; ++i) {
+        const NLTypeId member = entry->field_types[i];
+        const NLSemanticTypeKind kind = c->types[member - 1].view.kind;
+        size_t role;
+        if (nl_root_pointer_type(c, member))
+            role = 0;
+        else if (kind == NL_TYPE_ALLOCATION)
+            role = 1;
+        else if (member == nl_semantic_domain_type(c))
+            role = 2;
+        else {
+            if (!nl_ordinary_copy_member_type(c, member))
+                return false;
+            continue;
+        }
+        if (fields[role] != entry->view.field_count)
+            return false;
+        fields[role] = i;
+    }
+    return fields[0] < entry->view.field_count &&
+           fields[1] < entry->view.field_count &&
+           fields[2] < entry->view.field_count;
+}
+
 /* A result is loose and an installed aggregate names its actual local place.
  * Each resolved member belongs to its actual parent in this same world. */
 static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,

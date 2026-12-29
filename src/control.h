@@ -151,11 +151,18 @@ NLCheckStatus nl_loop_header_open(NLLoopHeader *,
 bool nl_loop_header_changes_place(const NLLoopHeader *);
 const NLSemanticContext *nl_loop_header_iteration(const NLLoopHeader *);
 bool nl_control_carried_package(const NLSemanticContext *, NLTypeId, NLValueId);
-/* A scalar product may move the same live Domain into a new whole value. */
-NLValueId nl_control_same_domain_product(const NLSemanticContext *, NLValueId,
-                                         const NLSemanticContext *, NLValueId);
-bool nl_control_domain_product_frame(const NLSemanticContext *, NLValueId,
-                                     const NLSemanticContext *, NLValueId);
+bool nl_control_affine_sum_package(const NLSemanticContext *, NLTypeId,
+                                   NLValueId);
+bool nl_control_affine_sum_slot(const NLSemanticContext *, NLTypeId, NLValueId);
+bool nl_control_same_owner_value(const NLSemanticContext *,
+                                 const NLSemanticContext *, NLValueId);
+bool nl_control_owner_copy_field(const NLSemanticContext *, NLTypeId);
+typedef struct {
+    NLValueId from, to;
+} NLOwnerMove;
+/* The two products retain the same authority at every field. */
+bool nl_control_same_owner_product(const NLSemanticContext *, NLValueId,
+                                   const NLSemanticContext *, NLValueId);
 void nl_loop_header_destroy(NLLoopHeader *);
 NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
                                       const NLControlState *, const NLValueId *,

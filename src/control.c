@@ -1071,6 +1071,38 @@ bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
             c->values[value - 1].type == type &&
             nl_link_pointer_package(c, type, c->values[value - 1]));
 }
+
+bool nl_control_affine_sum_package(const NLSemanticContext *c, NLTypeId type,
+                                   NLValueId value)
+{
+    NLSemanticValueView v;
+    return nl_ordinary_sum_type(c, type) && !c->types[type - 1].view.is_copy &&
+           !c->types[type - 1].view.owns_heap &&
+           (nl_sum_authority(c, type) || nl_custody_sum_type(c, type)) &&
+           nl_semantic_value_view(c, value, &v) && v.variant &&
+           nl_ordinary_sum_package(c, type, value);
+}
+
+/* A known affine sum can continue with the original variant and payload.
+ * Its package is checked in place and never passed to the Copy join. */
+bool nl_control_affine_sum_slot(const NLSemanticContext *c, NLTypeId type,
+                                NLValueId value)
+{
+    if (!nl_control_affine_sum_package(c, type, value))
+        return false;
+    const NLSemanticValueView v = c->values[value - 1];
+    return v.carrier == NL_CARRIER_LOOSE && !v.owner_place && !v.sum_owner &&
+           !v.aggregate_owner;
+}
+
+/* Rewrapping may change Copy data, while direct pointers retain their exact
+ * referent and authority relation. The product type has already been checked.
+ */
+bool nl_control_owner_copy_field(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_member_type(c, type) &&
+           c->types[type - 1].view.is_copy;
+}
 /* An owner is carried when every Continue hands on the value that its
  * iteration received (section 27.5). Its responsibility then stays one, and
  * the frame around the loop shows that nothing it owns has changed. */
@@ -1092,59 +1124,90 @@ static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
     for (size_t i = 0; i < a->values[id - 1].field_count; ++i)
         if (!same_owner(a, b, a->values[id - 1].fields[i], depth + 1))
             return false;
-    return true;
+    const NLValueId payload = a->values[id - 1].sum_payload;
+    return !payload || same_owner(a, b, payload, depth + 1);
 }
-/* Every world must still have the same live root from the same backing and
- * Domain. A pointer copy is allowed when it proves this exact reference. */
+
+bool nl_control_same_owner_value(const NLSemanticContext *a,
+                                 const NLSemanticContext *b, NLValueId value)
+{
+    return same_owner(a, b, value, 0);
+}
+/* A pointer field still names a live root with the same incarnation, range,
+ * governing Domain and backing. Its owners must actually be in this product.
+ * Their identity was checked before reaching this relation. */
 static bool same_owner_root(const NLSemanticContext *a,
-                            const NLSemanticContext *b, NLValueId pointer,
-                            NLValueId allocation, NLValueId domain)
+                            const NLSemanticContext *b,
+                            NLSemanticValueView product, NLValueId pointer)
 {
     const NLSemanticValueView p = a->values[pointer - 1];
     const NLReferenceFacts ref = p.reference;
-    const NLDomainId governing = a->values[domain - 1].domain;
-    const NLBackingRegionId backing =
-        a->values[allocation - 1].allocation_region;
     if (p.reference_count || !ref.place || ref.place > a->place_count ||
         ref.place > b->place_count || !ref.incarnation || ref.scope ||
         ref.occurrence_dependency || ref.provenance != NL_PROVENANCE_VALID ||
-        !ref.readable || !backing || backing > a->region_count ||
-        backing > b->region_count)
+        !ref.readable)
         return false;
     const NLSemanticPlaceView first = a->places[ref.place - 1];
     const NLSemanticPlaceView last = b->places[ref.place - 1];
-    return first.live && last.live && first.independent_root &&
-           last.independent_root && !first.parent_sum && !last.parent_sum &&
-           !first.parent_aggregate && !last.parent_aggregate &&
-           first.type == a->types[p.type - 1].view.target &&
-           last.type == first.type && first.incarnation == ref.incarnation &&
-           last.incarnation == ref.incarnation &&
-           first.governing_domain == governing &&
-           last.governing_domain == governing &&
-           first.placement.region == backing &&
-           last.placement.region == backing &&
-           first.placement.start == last.placement.start &&
-           first.placement.length == last.placement.length &&
-           a->regions[backing - 1].view.live &&
-           nl_raw_same_backing(&a->regions[backing - 1],
-                               &b->regions[backing - 1]);
+    if (!first.live || !last.live || !first.independent_root ||
+        !last.independent_root || first.stand_in || last.stand_in ||
+        first.unreached || last.unreached || first.parent_sum ||
+        last.parent_sum || first.parent_aggregate || last.parent_aggregate ||
+        first.type != a->types[p.type - 1].view.target ||
+        last.type != first.type || first.incarnation != ref.incarnation ||
+        last.incarnation != ref.incarnation || !first.governing_domain ||
+        first.governing_domain != last.governing_domain ||
+        !first.placement.region ||
+        first.placement.region != last.placement.region ||
+        first.placement.start != last.placement.start ||
+        first.placement.length != last.placement.length)
+        return false;
+    bool domain = false, allocation = false;
+    for (size_t i = 0; i < product.field_count; ++i) {
+        const NLSemanticValueView member = a->values[product.fields[i] - 1];
+        domain |= member.type == nl_semantic_domain_type(a) &&
+                  member.domain == first.governing_domain;
+        allocation |=
+            a->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION &&
+            member.allocation_region == first.placement.region;
+    }
+    return domain && allocation;
 }
 
-/* Compare the actual owner members, ignoring only their enclosing wrapper
- * and the plain Copy scalars. The other allowed members form one live tuple. */
-NLValueId nl_control_same_domain_product(const NLSemanticContext *a,
-                                         NLValueId before,
-                                         const NLSemanticContext *b,
-                                         NLValueId after)
+static bool same_owner_authority(const NLSemanticContext *a,
+                                 const NLSemanticContext *b, NLValueId member)
+{
+    const NLSemanticValueView v = a->values[member - 1];
+    if (v.type == nl_semantic_domain_type(a))
+        return v.domain && v.domain <= a->domain_count &&
+               v.domain <= b->domain_count && a->domains[v.domain - 1].live &&
+               b->domains[v.domain - 1].live &&
+               a->domains[v.domain - 1].value == member &&
+               b->domains[v.domain - 1].value == member;
+    const NLSemanticTypeKind kind = a->types[v.type - 1].view.kind;
+    const NLBackingRegionId region =
+        kind == NL_TYPE_ALLOCATION ? v.allocation_region : v.occupancy.region;
+    return (kind == NL_TYPE_ALLOCATION || kind == NL_TYPE_STORAGE) && region &&
+           region <= a->region_count && region <= b->region_count &&
+           a->regions[region - 1].view.live &&
+           nl_raw_same_backing(&a->regions[region - 1],
+                               &b->regions[region - 1]);
+}
+
+/* Match each authority field against the same position in the outgoing
+ * product. Compare direct pointer data exactly, then establish its actual
+ * root relation. The Copy data is checked separately by package inclusion. */
+bool nl_control_same_owner_product(const NLSemanticContext *a, NLValueId before,
+                                   const NLSemanticContext *b, NLValueId after)
 {
     if (!before || before > a->value_count || !after || after > b->value_count)
-        return 0;
+        return false;
     const NLSemanticValueView x = a->values[before - 1];
     const NLSemanticValueView y = b->values[after - 1];
     if (before != after &&
         (after <= a->value_count || before > b->value_count ||
          b->values[before - 1].carrier != NL_CARRIER_ENDED))
-        return 0;
+        return false;
     if (x.type != y.type || !nl_owner_product_type(a, x.type) ||
         x.carrier != NL_CARRIER_LOOSE || y.carrier != NL_CARRIER_LOOSE ||
         x.owner_place || y.owner_place || x.aggregate_owner ||
@@ -1155,13 +1218,12 @@ NLValueId nl_control_same_domain_product(const NLSemanticContext *a,
         x.field_count != a->types[x.type - 1].view.field_count ||
         !nl_list_holds(x.fields, x.field_count) ||
         !nl_list_holds(y.fields, y.field_count))
-        return 0;
-    NLValueId kept = 0, pointer = 0, allocation = 0;
+        return false;
     for (size_t i = 0; i < x.field_count; ++i) {
         const NLValueId member = x.fields[i], received = y.fields[i];
         if (!member || member > a->value_count || !received ||
             received > b->value_count)
-            return 0;
+            return false;
         NLSemanticValueView original = a->values[member - 1];
         const NLSemanticValueView actual = b->values[received - 1];
         if (original.type != a->types[x.type - 1].field_types[i] ||
@@ -1172,42 +1234,21 @@ NLValueId nl_control_same_domain_product(const NLSemanticContext *a,
             actual.carrier != NL_CARRIER_AGGREGATE ||
             original.aggregate_owner != before ||
             actual.aggregate_owner != after)
-            return 0;
-        if (nl_ordinary_scalar_loan_type(a, original.type))
+            return false;
+        if (nl_control_owner_copy_field(a, original.type))
             continue;
         original.aggregate_owner = after;
         if (!nl_node_value_same(original, actual))
-            return 0;
-        if (nl_root_pointer_type(a, original.type)) {
-            if (pointer)
-                return 0;
-            pointer = member;
-            continue;
-        }
-        if (a->types[original.type - 1].view.kind == NL_TYPE_ALLOCATION) {
-            if (allocation || member != received)
-                return 0;
-            allocation = member;
-            continue;
-        }
-        if (kept || original.type != nl_semantic_domain_type(a) ||
-            member != received || !original.domain ||
-            original.domain > a->domain_count ||
-            original.domain > b->domain_count)
-            return 0;
-        const NLSemanticDomainView first = a->domains[original.domain - 1];
-        const NLSemanticDomainView last = b->domains[original.domain - 1];
-        if (!first.live || !last.live || first.value != member ||
-            last.value != member)
-            return 0;
-        kept = member;
+            return false;
+        if (!nl_root_pointer_type(a, original.type) &&
+            (member != received || !same_owner_authority(a, b, member)))
+            return false;
     }
-    if (pointer || allocation)
-        return kept && pointer && allocation &&
-                       same_owner_root(a, b, pointer, allocation, kept)
-                   ? kept
-                   : 0;
-    return kept;
+    for (size_t i = 0; i < x.field_count; ++i)
+        if (nl_root_pointer_type(a, a->values[x.fields[i] - 1].type) &&
+            !same_owner_root(a, b, x, x.fields[i]))
+            return false;
+    return true;
 }
 
 static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
@@ -1380,15 +1421,14 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
  * that the iteration already takes as changed. */
 static bool changed_loop_frame(const NLLoopHeader *h,
                                const NLControlState *state,
-                               NLValueId moved_from, NLValueId moved_to)
+                               const NLOwnerMove *moves, size_t move_count)
 {
     const NLSemanticContext *a = h->entry->context, *b = state->context,
                             *start = h->iteration->context;
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(a, b, h->changes, moved_from, moved_to,
-                              updates) ||
+    if (!nl_copy_edge_changes(a, b, h->changes, moves, move_count, updates) ||
         !nl_raw_includes(start, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
@@ -1432,25 +1472,22 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
     if (a->type_count != b->type_count &&
         (!copy_slots_exact_memory || !nl_copy_same_arm_types(b, a)))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    size_t owner_count = 0;
-    NLValueId moved_from = 0, moved_to = 0;
+    NLOwnerMove moves[NL_CONTROL_MAX_SLOTS];
+    size_t move_count = 0;
     for (size_t i = 0; i < count; ++i) {
         NLSemanticValueView x = a->values[h->slots[i] - 1],
                             y = b->values[ids[i] - 1];
         if (x.type != y.type)
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy) {
-            ++owner_count;
             if (h->slots[i] != ids[i] || ids[i] > o->values ||
                 !same_owner(a, b, ids[i], 0)) {
-                if (!h->iteration || h->change_count || moved_from ||
-                    !nl_control_same_domain_product(a, h->slots[i], b,
-                                                    ids[i]) ||
+                if (!h->iteration ||
+                    !nl_control_same_owner_product(a, h->slots[i], b, ids[i]) ||
                     !package_includes(h->iteration->context, h->slots[i], b,
                                       ids[i], 0))
                     return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-                moved_from = h->slots[i];
-                moved_to = ids[i];
+                moves[move_count++] = (NLOwnerMove){h->slots[i], ids[i]};
             }
         } else if (!h->wide && x.scalar_known && y.scalar_known &&
                    x.scalar_value != y.scalar_value) {
@@ -1467,7 +1504,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
             copy_slots_exact_memory &&
-            nl_copy_edge_changes(a, b, NULL, 0, 0, updates) &&
+            nl_copy_edge_changes(a, b, NULL, NULL, 0, updates) &&
             nl_raw_includes(a, b))
             status = NL_CHECK_OK;
         return status;
@@ -1477,14 +1514,12 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
             !package_includes(h->iteration->context, ++assumed, b, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (moved_from && owner_count != 1)
-        return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
-    if (!h->change_count && !moved_from) {
+    if (!h->change_count && !move_count) {
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_OK)
             return status;
     }
-    return changed_loop_frame(h, state, moved_from, moved_to)
+    return changed_loop_frame(h, state, moves, move_count)
                ? NL_CHECK_OK
                : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
 }
@@ -1659,7 +1694,8 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
     for (size_t i = 0; i < header->count; ++i) {
         const NLTypeId slot = entry->values[header->slots[i] - 1].type;
         const NLSemanticTypeView type = entry->types[slot - 1].view;
-        if (carried_owner(entry, slot))
+        if (carried_owner(entry, slot) ||
+            nl_control_affine_sum_slot(entry, slot, header->slots[i]))
             continue;
         if (!type.is_copy ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
@@ -1710,7 +1746,8 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         const NLValueId initial = header->slots[i];
         const NLTypeId type = entry->values[initial - 1].type;
         /* An owner enters each iteration as itself. */
-        const bool owned = carried_owner(entry, type);
+        const bool owned = carried_owner(entry, type) ||
+                           nl_control_affine_sum_slot(entry, type, initial);
         NLSemanticBindingView binding;
         NLSemanticValueView value;
         /* An expression of type unit need not have a value of its own. */

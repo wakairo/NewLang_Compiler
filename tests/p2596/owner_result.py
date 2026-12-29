@@ -82,6 +82,10 @@ def main_sources():
                          "A1:4x1 F1 N2:4x1 A3:1x1 F3",
                          "A1:4x1 F1 A2:4x1 F2 N3:3x1")),
     }
+    delivery = (CASES / "delivery.nl").read_text()
+    normal["delivery"] = (delivery, ("A1:3x1 F1 A2:3x1 F2",
+                                     "N1:3x1 A2:3x1 F2",
+                                     "A1:3x1 F1 N2:3x1"))
     refused = {
         "prior-return-bound": (replaced, "SPAN-ELEMENT-BOUNDS"),
         "prior-field-bound": (exchange.replace("usize(3) < len(after)", "usize(3) < before"),
@@ -92,6 +96,8 @@ def main_sources():
                             "P5-SCOPE-OBLIGATION"),
         "unreleased-boxed": (mixed.replace("release_heap(data); used", "used"),
                              "P5-SCOPE-OBLIGATION"),
+        "unreleased-delivery": (delivery.replace("release_heap(array); u8(2)", "u8(2)"),
+                                "P5-SCOPE-OBLIGATION"),
     }
     return normal, refused
 
@@ -99,7 +105,8 @@ def main_sources():
 def audit(compiler, sources):
     for source, names in ((sources / "same-release.nl", ("route", "forwarded")),
                           (sources / "exchange.nl", ("replace_owner", "forward")),
-                          (sources / "mixed.nl", ("make",))):
+                          (sources / "mixed.nl", ("make",)),
+                          (sources / "delivery.nl", ("relay", "finish"))):
         output = succeed(compiler, "--audit-summaries", source)
         records = [json.loads(line) for line in output.splitlines()]
         definitions = {record["function"]: record for record in records if "function" in record}
