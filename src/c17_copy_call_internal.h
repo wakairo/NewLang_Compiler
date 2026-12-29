@@ -11,6 +11,7 @@ typedef struct {
     size_t id;
     const NLCheckedFragment *body;
     NLSymbolId first_formal;
+    size_t instance; /* an actual body with a custody case, or zero */
 } CopyCallFunction;
 
 /* The check of a later entry replaces the tables of the shared context. */
@@ -22,11 +23,12 @@ static const NLFunctionEntry *copy_call_declaration(const CopyCallFunction *fn)
 typedef struct {
     NLSymbolId visible[NL_SEMANTIC_MAX_ENTRIES];
     size_t visible_count;
-    CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
-    size_t count, entry_function;
+    CopyCallFunction functions[NL_SEMANTIC_MAX_ENTRIES];
+    size_t count, entry_function, custody_sites;
     /* Called with the answer of a body that the walk has yet to meet. The
      * functions that need no declaration have numbers too. */
     bool awaited[NL_SEMANTIC_MAX_ENTRIES];
+    bool needs_shared_body[NL_SEMANTIC_MAX_ENTRIES];
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
     NLTypeId unit, u8, u16, byte, usize, boolean, address;
@@ -477,6 +479,7 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
     return copy_call_grant_scope(frame, ref, root) ||
            (root.implicit_local &&
             (nl_ordinary_copy_sum_type(c, root.type) ||
+             nl_custody_sum_type(c, root.type) ||
              (type.access == NL_ACCESS_READ &&
               nl_ordinary_sum_type(c, root.type)) ||
              nl_fixed_array_type(c, root.type) ||
@@ -627,7 +630,8 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     if (value->sum_owner) {
         NLSemanticValueView owner;
         if (!nl_semantic_value_view(c, value->sum_owner, &owner) ||
-            !nl_ordinary_copy_sum_type(c, owner.type) ||
+            !(nl_ordinary_copy_sum_type(c, owner.type) ||
+              (owning && nl_custody_sum_type(c, owner.type))) ||
             owner.sum_payload != id)
             return false;
         plain.sum_owner = 0;
@@ -932,6 +936,23 @@ static bool copy_call_written_pointer_slot(const NLCheckedFragment *f,
            actual.incarnation == declared.incarnation &&
            copy_call_written(owner, symbol) &&
            (owner == f || input <= f->branch_value_prefix ||
+            copy_call_written(f, symbol));
+}
+
+/* A later move can take the value that the whole-sum loan installed in the
+ * same lexical place. The frame still proves where that place was declared. */
+static bool copy_call_written_custody(const NLCheckedFragment *f,
+                                      const NLCheckedFragment *owner,
+                                      NLSymbolId symbol, NLTypeId type,
+                                      NLPlaceId place, NLValueId value)
+{
+    NLSemanticPlaceView current, declared;
+    return nl_custody_sum_type(f->context, type) &&
+           copy_call_sum_local(f->context, place, type, &current) &&
+           copy_call_sum_local(owner->context, place, type, &declared) &&
+           current.incarnation == declared.incarnation &&
+           copy_call_written(owner, symbol) &&
+           (owner == f || value <= f->branch_value_prefix ||
             copy_call_written(f, symbol));
 }
 
@@ -1563,6 +1584,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
          !nl_root_pointer_type(c, type.target) &&
          !copy_call_value_product(c, type.target) &&
          !nl_ordinary_copy_sum_type(c, type.target) &&
+         !nl_custody_sum_type(c, type.target) &&
          !(type.access == NL_ACCESS_READ &&
            nl_ordinary_sum_type(c, type.target)) &&
          !copy_call_storage_read_type(c, ref->type) &&
@@ -1605,6 +1627,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     if ((!copy_call_scalar(plan, c, type.target) && !payload &&
          !copy_call_value_product(c, type.target) &&
          !((nl_ordinary_copy_sum_type(c, type.target) ||
+            nl_custody_sum_type(c, type.target) ||
             (type.access == NL_ACCESS_READ &&
              nl_ordinary_sum_type(c, type.target)) ||
             copy_call_storage_read_type(c, ref->type) ||
@@ -1837,6 +1860,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     if (call->answered) {
         plan->awaited[call->function - 1] = true;
+        plan->needs_shared_body[call->function - 1] = true;
         return !arg;
     }
     if (arg || ++frame->calls > f->body_count ||
@@ -1852,20 +1876,29 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     CopyCallFunction fn = {
         .id = call->function, .body = body, .first_formal = first};
     entered.function = &fn;
+    const size_t sites = plan->custody_sites;
     if (!copy_call_body(plan, &entered, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
     plan->recurses |= decl->summary != NULL;
     plan->told[call->function - 1] |= decl->summary || summary;
-    if (summary)
+    if (summary) {
+        plan->needs_shared_body[call->function - 1] = true;
         return true;
-    /* All invocations above are checked even though identical registered
-     * syntax needs just one C function. Its formals and locals are symbolic. */
+    }
+    /* A custody case fixes an actual variant, including through a callee.
+     * Keep its entire checked invocation separate from shared source bodies. */
+    const bool instance = frame->function && sites != plan->custody_sites;
     for (size_t i = 0; i < plan->count; ++i)
-        if (plan->functions[i].id == call->function)
+        if (plan->functions[i].id == call->function &&
+            (instance ? (plan->functions[i].instance &&
+                         plan->functions[i].body == body)
+                      : !plan->functions[i].instance))
             return true;
-    if (plan->count == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
+    if (plan->count == NL_SEMANTIC_MAX_ENTRIES)
         return false;
+    if (instance)
+        fn.instance = plan->count + 1;
     plan->functions[plan->count++] = fn;
     return true;
 }
@@ -2171,8 +2204,18 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLTypeEntry *sum = &f->context->types[type - 1];
     if (borrowed && !sum->view.is_copy && mode.access != NL_ACCESS_READ)
         return false;
-    if (match->item_count != sum->view.variant_count)
+    const bool custody_case =
+        !borrowed && match->item_count == 1 && match->variant &&
+        match->variant == value.variant &&
+        !f->context->definition_owner_values &&
+        nl_custody_sum_type(f->context, type) && frame->function &&
+        input->kind == NL_CHECKED_IDENTIFIER &&
+        input->symbol == frame->function->first_formal &&
+        (copy_call_declaration(frame->function)->body->custody_cases &
+         nl_sem_variant_bit(match->variant));
+    if (match->item_count != sum->view.variant_count && !custody_case)
         return false;
+    plan->custody_sites += custody_case;
     if (!borrowed && !joined_change &&
         (match->normal_arms == 1 || owned_replay)) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, match->tail);
@@ -2192,6 +2235,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!arm || arm->h_origin != f->h_origin || arm->source != f->source ||
             !copy_call_context(arm->context) || arm->context == f->context ||
             !root || root->kind != NL_CHECKED_MATCH_ARM || !root->variant ||
+            (custody_case && (root->variant != match->variant ||
+                              arm->context->definition_owner_values)) ||
             root->variant > sum->view.variant_count || seen[root->variant - 1])
             return false;
         if (arm->result_match_parent != f || arm->result_match_node != id ||
@@ -3533,6 +3578,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 copy_call_raw_local(f->context, loan, binding.type, &root);
             if (binding.place != loan->place ||
                 (sum && !f->context->types[binding.type - 1].view.is_copy &&
+                 !nl_custody_sum_type(f->context, binding.type) &&
                  loan->access != NL_ACCESS_READ) ||
                 (!local_aggregate && !sum && !raw &&
                  !copy_call_local_value(f->context, loan->source, binding.type,
@@ -3585,7 +3631,10 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         actual.type != node->type || declared.type != actual.type ||
         declared.place != actual.place ||
         (actual.value != declared.value &&
-         !(owning && copy_call_written(owner, node->symbol))))
+         !(owning && copy_call_written(owner, node->symbol)) &&
+         !(authority_sum &&
+           copy_call_written_custody(frame->fragment, owner, node->symbol,
+                                     node->type, actual.place, actual.value))))
         return false;
     if (owning) {
         /* The move ends the binding with the package that it holds then. */
@@ -4332,11 +4381,28 @@ static bool copy_call_emit_actuals(FILE *stream, const NLCheckedFragment *f,
     return true;
 }
 
+static size_t copy_call_instance(const CopyCallPlan *plan,
+                                 const NLCheckedFragment *body)
+{
+    for (size_t i = 0; body && i < plan->count; ++i)
+        if (plan->functions[i].body == body && plan->functions[i].instance)
+            return plan->functions[i].instance;
+    return 0;
+}
+
+static bool copy_call_emit_name(FILE *stream, size_t function, size_t instance)
+{
+    return fprintf(stream, "nl_fn_%zu", function) >= 0 &&
+           (!instance || fprintf(stream, "_%zu", instance) >= 0);
+}
+
 static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
                                       NLCheckedNodeId id, size_t depth,
                                       const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    const size_t instance =
+        copy_call_instance(plan, nl_h_custody_observe_body(f, id));
     const bool result = call->result_count && call->type != plan->unit;
     if (!copy_call_emit_actuals(stream, f, id, depth, plan))
         return false;
@@ -4344,7 +4410,8 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
         (result && (fputs("const ", stream) < 0 ||
                     !copy_call_emit_type(stream, f->context, call->type) ||
                     fprintf(stream, " nl_call_%zu = ", id) < 0)) ||
-        fprintf(stream, "nl_fn_%zu(", call->function) < 0)
+        !copy_call_emit_name(stream, call->function, instance) ||
+        fputc('(', stream) == EOF)
         return false;
     /* The caller leads to the cycle too, so it has the end of the stack. */
     if (f->context->functions[call->function - 1].enters_cycle &&
@@ -5522,7 +5589,9 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
              ? fputs("void", stream) < 0
              : !copy_call_emit_declaration(stream, f->context, decl->result,
                                            true)) ||
-        fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
+        fputc(' ', stream) == EOF ||
+        !copy_call_emit_name(stream, fn->id, fn->instance) ||
+        fputc('(', stream) == EOF ||
         (decl->enters_cycle ? fprintf(stream, "const uintptr_t nl_stack%s",
                                       decl->count ? ", " : "") < 0
                             : !decl->count && fputs("void", stream) < 0))
@@ -5956,7 +6025,7 @@ static bool copy_call_collect_sum(CopyCallPlan *plan,
         const NLTypeId payload = sum->variant_types[v];
         if (payload)
             copy_call_hold(plan, c, payload);
-        plan->uses_product |= nl_ordinary_copy_product_type(c, payload);
+        plan->uses_product |= copy_call_value_product(c, payload);
         if (nl_ordinary_copy_sum_type(c, payload) &&
             !copy_call_collect_sum(plan, c, payload, state, depth + 1))
             return false;
@@ -6015,8 +6084,13 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     const bool planned = copy_call_expression(plan, &frame, id, 0);
     nl_h_custody_release(entry);
     plan->visible_count = 0;
-    for (size_t i = 0; i < plan->count; ++i)
-        plan->awaited[plan->functions[i].id - 1] = false;
+    for (size_t i = 0; i < plan->count; ++i) {
+        const CopyCallFunction *fn = &plan->functions[i];
+        if (fn->instance && plan->needs_shared_body[fn->id - 1])
+            return COPY_CALL_UNSUPPORTED;
+        if (!fn->instance)
+            plan->awaited[fn->id - 1] = false;
+    }
     for (size_t i = 0; planned && i < c->function_count; ++i)
         if (plan->awaited[i])
             return COPY_CALL_INVALID;
