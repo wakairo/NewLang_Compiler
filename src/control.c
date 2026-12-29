@@ -1072,17 +1072,26 @@ bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
             nl_link_pointer_package(c, type, c->values[value - 1]));
 }
 
-/* A known affine sum can continue with the original variant and payload.
- * Its package is checked in place and never passed to the Copy join. */
-bool nl_control_affine_sum_slot(const NLSemanticContext *c, NLTypeId type,
-                                NLValueId value)
+bool nl_control_affine_sum_package(const NLSemanticContext *c, NLTypeId type,
+                                   NLValueId value)
 {
     NLSemanticValueView v;
     return nl_ordinary_sum_type(c, type) && !c->types[type - 1].view.is_copy &&
            !c->types[type - 1].view.owns_heap && nl_sum_authority(c, type) &&
            nl_semantic_value_view(c, value, &v) && v.variant &&
-           v.carrier == NL_CARRIER_LOOSE && !v.owner_place && !v.sum_owner &&
-           !v.aggregate_owner && nl_ordinary_sum_package(c, type, value);
+           nl_ordinary_sum_package(c, type, value);
+}
+
+/* A known affine sum can continue with the original variant and payload.
+ * Its package is checked in place and never passed to the Copy join. */
+bool nl_control_affine_sum_slot(const NLSemanticContext *c, NLTypeId type,
+                                NLValueId value)
+{
+    if (!nl_control_affine_sum_package(c, type, value))
+        return false;
+    const NLSemanticValueView v = c->values[value - 1];
+    return v.carrier == NL_CARRIER_LOOSE && !v.owner_place && !v.sum_owner &&
+           !v.aggregate_owner;
 }
 
 /* Rewrapping may change Copy data, while direct pointers retain their exact
