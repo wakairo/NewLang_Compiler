@@ -1,5 +1,6 @@
 #ifndef NEWLANG_COPY_BODY_INTERNAL_H
 #define NEWLANG_COPY_BODY_INTERNAL_H
+#include "control.h"
 #include "newlang/copy_body.h"
 #include "semantic_internal.h"
 /* Allocation extents only, not semantic evidence or an authority issuer.
@@ -163,8 +164,8 @@ bool nl_copy_same_types(const NLSemanticContext *, const NLSemanticContext *);
  * False when it changes anything else, or a root without an allowed change. */
 bool nl_copy_edge_changes(const NLSemanticContext *entry,
                           const NLSemanticContext *edge, const bool *allowed,
-                          NLValueId moved_from, NLValueId moved_to,
-                          bool *updates);
+                         const NLOwnerMove *moves, size_t move_count,
+                         bool *updates);
 bool nl_copy_same_arm_types(const NLSemanticContext *,
                             const NLSemanticContext *);
 #endif

@@ -39,7 +39,7 @@ typedef struct LoopControl {
     NLControlState *entry;
     NLLoopHeader *header;
     bool unrepeated;      /* no header: a second iteration has no rule yet */
-    size_t rebuilt_owner; /* one-based slot of the rewrapped Domain product */
+    uint32_t rebuilt_owners; /* slots whose owner wrappers were rebuilt */
     const NLCheckedFragment
         *replay_body; /* ordered control and generic C17 nodes */
     bool stuttering;  /* private whole-source relation, not generic closure */
@@ -12431,9 +12431,19 @@ static bool edge_keeps(const NLSemanticContext *edge, size_t places,
     return false;
 }
 
+static bool owner_move_target(const NLOwnerMove *moves, size_t count,
+                              NLValueId value)
+{
+    for (size_t i = 0; i < count; ++i)
+        if (moves[i].to == value)
+            return true;
+    return false;
+}
+
 static bool ordinary_arm_post(const Check *check, const NLSemanticContext *edge,
                               NLValueId input, NLValueId result,
-                              NLValueId transferred_product, bool *updates)
+                              const NLOwnerMove *moves, size_t move_count,
+                              bool *updates)
 {
     const NLSemanticContext *entry = check->context;
     if (edge->domain_count < entry->domain_count ||
@@ -12461,6 +12471,9 @@ static bool ordinary_arm_post(const Check *check, const NLSemanticContext *edge,
     bool consumed[NL_SEMANTIC_MAX_ENTRIES] = {false};
     if (input && !matched_package(entry, input, 0, 0, consumed, 0))
         return false;
+    for (size_t i = 0; i < move_count; ++i)
+        if (!matched_package(entry, moves[i].from, 0, 0, consumed, 0))
+            return false;
     /* A changed sum can hold another payload place in each world. It is one
      * unit of change, joined at its own place with everything it holds. */
     bool held[NL_SEMANTIC_MAX_ENTRIES] = {false};
@@ -12578,7 +12591,7 @@ static bool ordinary_arm_post(const Check *check, const NLSemanticContext *edge,
             !edge->types[edge->values[i].type - 1].view.is_discardable &&
             !(edge->types[edge->values[i].type - 1].view.owns_heap &&
               edge_keeps(edge, entry->place_count, result, i + 1)) &&
-            i + 1 != transferred_product &&
+            !owner_move_target(moves, move_count, i + 1) &&
             /* A field that changed leaves its owner in a new package at the
              * same place. */
             !(edge->values[i].owner_place &&
@@ -12593,31 +12606,31 @@ static bool ordinary_copy_arm_post(const Check *check,
                                    NLValueId input, NLValueId result,
                                    bool *updates)
 {
-    return ordinary_arm_post(check, edge, input, result, 0, updates);
+    return ordinary_arm_post(check, edge, input, result, NULL, 0, updates);
 }
 
 bool nl_copy_edge_changes(const NLSemanticContext *entry,
                           const NLSemanticContext *edge, const bool *allowed,
-                          NLValueId moved_from, NLValueId moved_to,
+                          const NLOwnerMove *moves, size_t move_count,
                           bool *updates)
 {
     const Check frame = {.context = (NLSemanticContext *)entry,
                          .replayed_changes = allowed};
-    return ordinary_arm_post(&frame, edge, moved_from, moved_to, moved_to,
-                             updates);
+    const NLValueId result = move_count == 1 ? moves[0].to : 0;
+    return ordinary_arm_post(&frame, edge, 0, result, moves, move_count, updates);
 }
 
-/* Only the outgoing product can differ affinely, and no outer place is
- * widened on this path. The usual frame comparison still checks every exit. */
-bool nl_control_domain_product_frame(const NLSemanticContext *entry,
-                                     NLValueId initial,
-                                     const NLSemanticContext *edge,
-                                     NLValueId actual)
+/* A move licenses only its outgoing wrapper. Every other part of the frame
+ * goes through the same check, with no widening of an outer place here. */
+bool nl_control_owner_product_frame(const NLSemanticContext *entry,
+                                    const NLSemanticContext *edge,
+                                    const NLOwnerMove *moves, size_t move_count)
 {
-    const Check frame = {.context = (NLSemanticContext *)entry};
+    for (size_t i = 0; i < move_count; ++i)
+        if (!nl_control_same_owner_product(entry, moves[i].from, edge, moves[i].to))
+            return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_control_same_domain_product(entry, initial, edge, actual) ||
-        !ordinary_arm_post(&frame, edge, initial, actual, actual, updates))
+    if (!nl_copy_edge_changes(entry, edge, NULL, moves, move_count, updates))
         return false;
     for (size_t i = 0; i < entry->place_count; ++i)
         if (updates[i])
@@ -14733,16 +14746,8 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
             nl_owner_product_type(check->context, loop->types[i])) {
             const NLSemanticContext *entry =
                 nl_control_state_context(loop->entry);
-            bool other_slots_are_copy = true;
-            for (size_t j = 0; j < loop->count; ++j)
-                if (j != i &&
-                    !(entry->types[loop->types[j] - 1].view.is_copy &&
-                      (flat_copy(entry, loop->types[j]) ||
-                       nl_control_carried_package(entry, loop->types[j],
-                                                  loop->slots[j]))))
-                    other_slots_are_copy = false;
-            if (!other_slots_are_copy || loop->parent || check->loan_in_loop ||
-                !nl_control_same_domain_product(
+            if (loop->parent || check->loan_in_loop ||
+                !nl_control_same_owner_product(
                     entry, loop->slots[i], check->context, results[i].value)) {
                 fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED,
                      view(check, child)->span, "P14-LOOP-CARRY",
@@ -14751,7 +14756,7 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
                      "change its fields there with loan_write");
                 return 0;
             }
-            loop->rebuilt_owner = i + 1;
+            loop->rebuilt_owners |= UINT32_C(1) << i;
         }
         if (continuing)
             operand = nl_syntax_next_argument(operand);
@@ -16401,9 +16406,11 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         fill_reserved_value(c, values[i], package);
         settle_package(c, values[i], last, last ? values[i] : 0, forget);
     }
-    if (previous && loop->rebuilt_owner &&
-        !freshen_owner_copy_fields(body, slots[loop->rebuilt_owner - 1], span))
-        return false;
+    if (previous)
+        for (size_t i = 0; i < loop->count; ++i)
+            if ((loop->rebuilt_owners & (UINT32_C(1) << i)) &&
+                !freshen_owner_copy_fields(body, slots[i], span))
+                return false;
     for (size_t i = 0; i < loop->count; ++i) {
         NLSymbolId symbol = 0;
         if (!host(body,
@@ -16442,12 +16449,15 @@ static bool continue_changes(const Check *check, const LoopControl *loop,
             continue;
         const NLSemanticContext *post =
             nl_control_state_context((NLControlState *)edge->state);
-        const size_t owner = loop->rebuilt_owner ? loop->rebuilt_owner - 1 : 0;
-        if (!(loop->rebuilt_owner
-                  ? nl_control_domain_product_frame(check->context,
-                                                    loop->slots[owner], post,
-                                                    edge->values[owner].value)
-                  : ordinary_copy_arm_post(check, post, 0, 0, changes)))
+        NLOwnerMove moves[NL_CONTROL_MAX_SLOTS];
+        size_t move_count = 0;
+        for (size_t slot = 0; slot < loop->count; ++slot)
+            if (loop->rebuilt_owners & (UINT32_C(1) << slot))
+                moves[move_count++] =
+                    (NLOwnerMove){loop->slots[slot], edge->values[slot].value};
+        if (!(move_count ? nl_control_owner_product_frame(check->context, post,
+                                                           moves, move_count)
+                         : ordinary_copy_arm_post(check, post, 0, 0, changes)))
             return false;
     }
     return true;
@@ -16469,21 +16479,42 @@ static bool enter_loop(const Check *check, NLCheckedFragment *body)
     return body->loop_relations != NULL;
 }
 
-/* Reissue only the Copy members. The original Domain is moved, not joined
- * or reissued. The caller has already authenticated it at every normal exit. */
-static NLValueId exit_domain_product(Check *check, NLValueId initial,
+/* Every normal Break must return the same original field authorities. Two
+ * slots can have the same static type, so the type only filters candidates. */
+static NLValueId break_owner_origin(const NLSemanticContext *entry,
+                                    const LoopControl *loop, NLTypeId type,
+                                    const NLSemanticContext *const *posts,
+                                    const NLValueId *values, size_t count)
+{
+    for (size_t slot = 0; slot < loop->count; ++slot) {
+        if (!(loop->rebuilt_owners & (UINT32_C(1) << slot)) ||
+            loop->types[slot] != type)
+            continue;
+        const NLValueId initial = loop->slots[slot];
+        size_t edge = 0;
+        while (edge < count &&
+               nl_control_same_owner_product(entry, initial, posts[edge],
+                                             values[edge]))
+            ++edge;
+        if (edge == count)
+            return initial;
+    }
+    return 0;
+}
+
+/* Join only Copy data. The caller has matched each authority and pointer at
+ * every normal exit. Those fields retain their original identity. */
+static NLValueId exit_owner_product(Check *check, NLValueId initial,
                                      const NLSemanticContext *const *posts,
                                      const NLValueId *values, size_t count,
                                      NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     const NLSemanticValueView original = c->values[initial - 1];
-    const NLValueId domain =
-        nl_control_same_domain_product(c, initial, posts[0], values[0]);
     NLValueId *const fields = draft_ids(check, original.field_count, span);
     CopyIncoming *const incoming =
         join_room(check, count, sizeof(*incoming), span);
-    if (!domain) {
+    if (!nl_control_same_owner_product(c, initial, posts[0], values[0])) {
         loop_precision(check, span);
         return 0;
     }
@@ -16644,7 +16675,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         check->allocation_budget ? *check->allocation_budget : 0;
 check_body:
     loop.replay_body = NULL;
-    const bool widened_owner = previous && loop.rebuilt_owner;
+    const uint32_t widened_owners = previous ? loop.rebuilt_owners : 0;
     const bool retain_scalar_control = ordinary_loop_entry(&loop);
     if (!host(check, nl_sem_clone(c, &body_context), syntax->span))
         goto cleanup;
@@ -16701,7 +16732,7 @@ check_body:
          * valid frame is insufficient until the body has checked a header
          * with those fields forgotten, including its previously dead arms. */
         const bool closed =
-            checked && (!loop.rebuilt_owner || widened_owner) &&
+            checked && loop.rebuilt_owners == widened_owners &&
             nl_loop_header_closure(loop.header, body_artifact->exits) ==
                 NL_CHECK_OK;
         /* A body can fail on a fact of the entry alone. Without facts it fails
@@ -16736,7 +16767,7 @@ check_body:
     }
     if (body.artifact->root == 0)
         goto body_failure;
-    if (loop.rebuilt_owner && !widened_owner) {
+    if (loop.rebuilt_owners != widened_owners) {
         loop_precision(&body, syntax->span);
         goto body_failure;
     }
@@ -16901,28 +16932,27 @@ check_body:
                          "availability");
                     goto cleanup;
                 }
-        const size_t owner = loop.rebuilt_owner ? loop.rebuilt_owner - 1 : 0;
-        const NLValueId moved_domain_product =
-            loop.rebuilt_owner && type == loop.types[owner] ? loop.slots[owner]
-                                                            : 0;
-        if (moved_domain_product)
-            for (i = 0; i < post_count; ++i)
-                if (!nl_control_domain_product_frame(
-                        c, moved_domain_product, posts[i], break_values[i])) {
+        const NLValueId moved_owner =
+            break_owner_origin(c, &loop, type, posts, break_values, post_count);
+        if (moved_owner)
+            for (i = 0; i < post_count; ++i) {
+                const NLOwnerMove move = {moved_owner, break_values[i]};
+                if (!nl_control_owner_product_frame(c, posts[i], &move, 1)) {
                     loop_precision(check, syntax->span);
                     goto cleanup;
                 }
+            }
         bool ended = false;
         if (!end_common_originals(check, posts, post_count, value, &ended,
                                   syntax->span))
             goto cleanup;
         bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         size_t ordinary = 0;
-        while (!moved_domain_product && ordinary < post_count &&
+        while (!moved_owner && ordinary < post_count &&
                ordinary_copy_arm_post(check, posts[ordinary], 0,
                                       break_values[ordinary], updates))
             ++ordinary;
-        const bool copy_frame = moved_domain_product || ordinary == post_count;
+        const bool copy_frame = moved_owner || ordinary == post_count;
         NLSemanticValueView ref_join = {.type = type};
         if (type > c->type_count) {
             loop_precision(check, syntax->span);
@@ -16968,7 +16998,7 @@ check_body:
                     loop_precision(check, syntax->span);
                     goto cleanup;
                 }
-            } else if (!flat_copy(c, type) && !moved_domain_product) {
+            } else if (!flat_copy(c, type) && !moved_owner) {
                 /* No affine phi made from static type or coincident private
                  * IDs. */
                 if (value == 0 || value != edge->values[0].value ||
@@ -17010,7 +17040,7 @@ check_body:
         for (size_t j = 0; j < c->value_count; ++j) {
             if (c->types[c->values[j].type - 1].view.is_copy ||
                 c->values[j].carrier != NL_CARRIER_LOOSE ||
-                (!package && j + 1 == value) || j + 1 == moved_domain_product)
+                (!package && j + 1 == value) || j + 1 == moved_owner)
                 continue;
             bool ended = true;
             for (size_t k = 0; k < nl_control_exits_count(body.artifact->exits);
@@ -17036,9 +17066,9 @@ check_body:
             }
             ref_join.reference = ref_join.references[0];
             value = new_value(check, ref_join, syntax->span);
-        } else if (moved_domain_product) {
-            value = exit_domain_product(check, moved_domain_product, posts,
-                                        break_values, post_count, syntax->span);
+        } else if (moved_owner) {
+            value = exit_owner_product(check, moved_owner, posts, break_values,
+                                       post_count, syntax->span);
             if (!value)
                 goto cleanup;
         } else if (package) {
