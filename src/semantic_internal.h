@@ -10,6 +10,8 @@
 #include "newlang/raw_storage.h"
 #include "ordinary_name.h"
 
+#include <stdio.h>
+
 /* Borrowed spelling; only ordinary lexical names, never member labels.
  * Draft 17.14 preserves core/structural reasons without changing lexer tokens.
  */
@@ -267,6 +269,7 @@ struct NLSemanticContext {
     bool *specialized; /* borrowed: a specialized route took a loop, or NULL */
     NLUnenteredArms *unentered; /* borrowed, or NULL */
     NLPromises *promises;       /* borrowed, or NULL */
+    FILE *definition_trace;     /* borrowed, or NULL */
     /* Borrowed, or NULL: an audit compares what each definition tells of its
      * calls with what the check of each call finds. */
     struct NLSummaries *summaries;

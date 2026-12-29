@@ -47,6 +47,7 @@
 static const char help[] =
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
+    "       newlangc --trace-definition-proofs SOURCE\n"
     "       newlangc --audit-summaries SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
     "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
@@ -55,6 +56,9 @@ static const char help[] =
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
+    "  --trace-definition-proofs SOURCE\n"
+    "             Run --check and write tab-separated definition attempts:\n"
+    "             name, call route, search, result, and proof work units.\n"
     "  --audit-summaries SOURCE\n"
     "             Compare what each definition tells of its calls with the\n"
     "             check of each call. Write one JSON object in each line. The\n"
@@ -6807,6 +6811,7 @@ typedef struct {
     const NLSource *source; /* input: loaded once, for both readings */
     bool ordinary;          /* input: the reading to use */
     bool with_bodies;       /* input: no definition goes by a summary */
+    FILE *definition_trace; /* input: optional definition proof attempts */
     bool defined;           /* output: every definition passes, so a refusal is
                              * of an entry that is there */
     bool retained;          /* output: the unit has a bounded declaration */
@@ -6929,6 +6934,7 @@ static int compile_v0_reading(const char *path, bool check_only,
     context->specialized = &reading->specialized;
     context->unentered = &reading->unentered;
     context->promises = &reading->promises;
+    context->definition_trace = reading->definition_trace;
     context->summaries = reading->summaries;
     context->told = &reading->told;
 
@@ -7448,10 +7454,14 @@ static bool close_stage(DiagnosticStage *stage, FILE *stream)
 static int compile_unit(const char *path, const NLSource *source,
                         bool check_only, const char *export_name, FILE *output,
                         const ExportLibrary *library, bool assume_contracts,
-                        FILE *stream, NLRefusal *refusal, FILE *audit)
+                        FILE *stream, NLRefusal *refusal, FILE *audit,
+                        FILE *definition_trace)
 {
-    UnitReading readings[2] = {{.source = source},
-                               {.source = source, .ordinary = true}};
+    UnitReading readings[2] = {
+        {.source = source, .definition_trace = definition_trace},
+        {.source = source,
+         .ordinary = true,
+         .definition_trace = definition_trace}};
     DiagnosticStage stages[2] = {{0}};
     NLRefusal refusals[2] = {{0}};
     int results[2] = {1, 1};
@@ -7491,8 +7501,11 @@ static int compile_unit(const char *path, const NLSource *source,
                 refusals[i] = (NLRefusal){0};
                 nl_summaries_destroy(readings[i].told);
                 free(readings[i].promises.items);
-                readings[i] = (UnitReading){
-                    .source = source, .ordinary = i == 1, .with_bodies = true};
+                readings[i] =
+                    (UnitReading){.source = source,
+                                  .ordinary = i == 1,
+                                  .with_bodies = true,
+                                  .definition_trace = definition_trace};
             }
         }
         const NLCheckStatus status = readings[i].status;
@@ -7547,8 +7560,9 @@ typedef struct {
 static NLRecheck check_copy(void *context, const NLSource *copy, NLRefusal *out)
 {
     const CopyCheck *const check = context;
-    const int result = compile_unit(check->path, copy, true, NULL, NULL, NULL,
-                                    check->assume_contracts, NULL, out, NULL);
+    const int result =
+        compile_unit(check->path, copy, true, NULL, NULL, NULL,
+                     check->assume_contracts, NULL, out, NULL, NULL);
     return result == 0 ? NL_RECHECK_ACCEPTED
            : result == 3 && out->diagnostic.diagnostic.code ? NL_RECHECK_REFUSED
                                                             : NL_RECHECK_FAILED;
@@ -7591,15 +7605,16 @@ static void show_more(const NLSource *source, const NLRefusal *refusal,
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
                                         const ExportLibrary *library,
-                                        bool assume_contracts)
+                                        bool assume_contracts,
+                                        FILE *definition_trace)
 {
     NLSource *source = NULL;
     NLRefusal refusal = {0};
     if (nl_source_load(path, &source) != NL_SOURCE_OK)
         return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
-    const int result =
-        compile_unit(path, source, check_only, export_name, output, library,
-                     assume_contracts, stderr, &refusal, NULL);
+    const int result = compile_unit(path, source, check_only, export_name,
+                                    output, library, assume_contracts, stderr,
+                                    &refusal, NULL, definition_trace);
     if (result == 3)
         nl_diagnose_arithmetic_hint(stderr, source, &refusal);
     if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
@@ -7617,7 +7632,7 @@ static int audit_summaries(const char *path)
     if (nl_source_load(path, &source) != NL_SOURCE_OK)
         return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
     const int result = compile_unit(path, source, true, NULL, stdout, NULL,
-                                    false, stderr, &refusal, stdout);
+                                    false, stderr, &refusal, stdout, NULL);
     nl_source_destroy(source);
     return fflush(stdout) == 0 ? result : 1;
 }
@@ -7626,7 +7641,7 @@ static int compile_v0_to(const char *path, bool check_only,
                          const char *export_name, FILE *output)
 {
     return compile_v0_to_with_contracts(path, check_only, export_name, output,
-                                        NULL, false);
+                                        NULL, false, NULL);
 }
 
 static int compile_v0_with_contracts(const char *path, bool check_only,
@@ -7643,7 +7658,7 @@ static int compile_v0_with_contracts(const char *path, bool check_only,
     if (!stage)
         return report_error("V0-C-OUTPUT", "cannot stage Checked-C", path, 1);
     int result = compile_v0_to_with_contracts(path, false, export_name, stage,
-                                              NULL, assume_contracts);
+                                              NULL, assume_contracts, NULL);
     if (result == 0) {
         char buffer[8192];
         size_t count;
@@ -7781,7 +7796,7 @@ static int emit_c17_to_with_contracts(const char *output, const char *source,
     bool ok = staged_open(&staged, output, source);
     if (ok) {
         result = compile_v0_to_with_contracts(
-            source, false, NULL, staged.stream, NULL, assume_contracts);
+            source, false, NULL, staged.stream, NULL, assume_contracts, NULL);
         ok = staged_close(&staged) || result != 0;
         if (ok && result == 0)
             ok = staged_publish(&staged, source);
@@ -7826,7 +7841,7 @@ static int emit_c_library(const char *output, const char *source,
                                        .headers = headers,
                                        .header_count = header_count};
         result = compile_v0_to_with_contracts(source, false, NULL, NULL,
-                                              &library, assume_contracts);
+                                              &library, assume_contracts, NULL);
         bool closed = true;
         for (size_t i = 0; i < files; ++i)
             closed = staged_close(&staged[i]) && closed;
@@ -7908,6 +7923,12 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(arguments[1], "--check") == 0 &&
         arguments[2][0] != '-') {
         return compile_v0(arguments[2], true, NULL);
+    }
+    if (argc == 3 && strcmp(arguments[1], "--trace-definition-proofs") == 0 &&
+        arguments[2][0] != '-') {
+        const int result = compile_v0_to_with_contracts(
+            arguments[2], true, NULL, stdout, NULL, false, stdout);
+        return fflush(stdout) == 0 && !ferror(stdout) ? result : 1;
     }
     if (argc == 3 && strcmp(arguments[1], "--audit-summaries") == 0 &&
         arguments[2][0] != '-')
