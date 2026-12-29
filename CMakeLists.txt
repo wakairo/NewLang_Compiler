@@ -2900,6 +2900,10 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2584_more_findings.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2584/run.py"
             "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2557_published_examples.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/published_examples.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/reference/NewLang_v0_spec.md")
     foreach(part right wrong 0 1)
         add_test(NAME p2576_raw_bytes_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2576/run.py"
