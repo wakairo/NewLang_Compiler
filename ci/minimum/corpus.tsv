@@ -2363,6 +2363,14 @@ tests/p2507/bi_flush.nl	0	-
 tests/p2507/inflate_dictionary.nl	0	-
 tests/p2514/library.nl	0	-
 tests/p2531/library.nl	4	EXTERN-HEADER
+tests/p2557/owner-continue/owner-break-raw-write.nl	0	-
+tests/p2557/owner-continue/owner-break-replacement.nl	3	P14-LOOP-PRECISION
+tests/p2557/owner-continue/owner-continue-duplicate.nl	3	P3-USE-AFTER-CONSUME
+tests/p2557/owner-continue/owner-continue-replacement.nl	3	P14-LOOP-CARRY
+tests/p2557/owner-continue/owner-continue-unsettled.nl	3	P5-SCOPE-OBLIGATION
+tests/p2557/owner-continue/owner-second-iteration-overflow.nl	3	USIZE-ADDITION-PRECISION
+tests/p2557/owner-continue/owner-two-continues.nl	0	-
+tests/p2557/owner-continue/rebuild-owner-continue.nl	0	-
 tests/p2567/fan_out.nl	0	-
 tests/p2567/shared/p1945-rr-named-eq-high-right-first-forward-known-shared.nl	0	-
 tests/p2567/shared/p1945-rr-named-eq-low-left-first-swapped-known.nl	0	-
