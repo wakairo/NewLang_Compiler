@@ -220,6 +220,7 @@ NLCheckStatus nl_sem_clone(const NLSemanticContext *source,
         .specialized = source->specialized,
         .unentered = source->unentered,
         .promises = source->promises,
+        .definition_trace = source->definition_trace,
         .summaries = source->summaries,
         .told = source->told};
     void *storage = NULL;

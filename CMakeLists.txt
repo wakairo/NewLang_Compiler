@@ -2815,6 +2815,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2596_entries.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/entries.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
+    if(NEWLANG_SUMMARY_RETURN STREQUAL "needed")
+        add_test(NAME p2596_s30_proof_route.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/s30.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    endif()
     add_test(NAME p2567_branches.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/branches.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")

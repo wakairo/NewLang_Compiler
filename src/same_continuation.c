@@ -19,7 +19,7 @@ typedef struct {
 
 /* A member that is added to these views has to be compared below. The reading
  * of the unit (ordinary_only, with_bodies, specialized, unentered, promises,
- * summaries, told) is the same in all its worlds. */
+ * definition_trace, summaries, told) is the same in all its worlds. */
 _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 328 &&
                                        sizeof(NLSemanticPlaceView) == 144 &&
                                        sizeof(NLBindingEntry) == 48 &&
@@ -30,7 +30,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 328 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
                                        sizeof(NLRawRegionEntry) == 200 &&
-                                       sizeof(NLSemanticContext) == 248),
+                                       sizeof(NLSemanticContext) == 256),
                "compare the new member of a semantic view");
 
 static bool same_id(size_t entry, size_t a, size_t b)

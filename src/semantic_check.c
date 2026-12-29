@@ -22258,6 +22258,7 @@ static void clear_definition_state(NLSemanticContext *c)
                              .specialized = c->specialized,
                              .unentered = c->unentered,
                              .promises = c->promises,
+                             .definition_trace = c->definition_trace,
                              .summaries = c->summaries};
 }
 
@@ -23434,6 +23435,16 @@ static bool try_definition(Check *check, size_t function, bool telling,
     const bool passes = search == SEARCH_BOTH
                             ? check_definition(trial, NULL, function)
                             : check_definition_searching(trial, function);
+    if (trial->context->definition_trace) {
+        const char *const mode = search == SEARCH_WIDE    ? "wide"
+                                 : search == SEARCH_PLAIN ? "plain"
+                                                          : "plain-or-wide";
+        fprintf(trial->context->definition_trace, "%s\t%s\t%s\t%s\t%zu\n",
+                trial->context->functions[function - 1].name,
+                telling ? "summaries" : "bodies", mode,
+                passes ? "pass" : "refuse",
+                trial->proofs.used - check->proofs.used);
+    }
     all->telling = false;
     answers_free(&answers);
     trial->wide = check->wide;
