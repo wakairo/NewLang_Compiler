@@ -81,6 +81,10 @@ typedef bool NLRepairer(const NLRefusal *refusal, unsigned attempt,
 NLRepairer nl_diagnose_syntax; /* spelling, names and types */
 NLRepairer nl_diagnose_proof;  /* conditions without a proof */
 
+/* Show a bound for a refused arithmetic operation with a typed constant. */
+void nl_diagnose_arithmetic_hint(FILE *stream, const NLSource *source,
+                                 const NLRefusal *refusal);
+
 /* Both take a printf format and set `failed` when the host has no memory. */
 void nl_repair_edit(NLRepair *repair, NLSourceSpan at, const char *format, ...)
     __attribute__((format(printf, 3, 4)));

@@ -2786,6 +2786,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2596_effects.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/effects.py"
         "$<TARGET_FILE:newlangc>")
+    set(exchange_summary_variants)
     if(NEWLANG_SANITIZER STREQUAL "none")
         # The same compiler, except for the way that the entries go first.
         foreach(first never always)
@@ -2801,7 +2802,13 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/ways.py"
             "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:newlangc_first_never>"
             "$<TARGET_FILE:newlangc_first_always>")
+        set(exchange_summary_variants "$<TARGET_FILE:newlangc_first_never>"
+            "$<TARGET_FILE:newlangc_first_always>")
     endif()
+    add_test(NAME p2596_exchange.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/exchange.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        ${exchange_summary_variants})
     add_test(NAME p2596_entries.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/entries.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
@@ -2900,6 +2907,10 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2584_more_findings.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2584/run.py"
             "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2557_published_examples.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/published_examples.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/reference/NewLang_v0_spec.md")
     foreach(part right wrong 0 1)
         add_test(NAME p2576_raw_bytes_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2576/run.py"

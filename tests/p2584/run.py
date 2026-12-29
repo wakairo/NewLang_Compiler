@@ -3,6 +3,7 @@
 run.py NEWLANGC: the flag never changes the verdict or the first diagnostic,
 and each case reports exactly the places that are written with it.
 """
+import ctypes
 import re
 import subprocess
 import sys
@@ -150,6 +151,12 @@ DOT_LEN = {
         4,
     ),
 }
+USIZE_MAX = ctypes.c_size_t(-1).value
+PROOF_NOTES = (
+    ("usize", "x + usize(1)", ADD, f"x <= usize({USIZE_MAX - 1})"),
+    ("u8", "u8(3) * x", NUM, "x <= u8(85)"),
+    ("u16", "x - u16(3)", NUM, "x >= u16(3)"),
+)
 PLACE = re.compile(r"^[^:\n]*:(\d+):\d+-\d+:\d+: error\([a-z]+\)\[([^]]+)\]", re.M)
 
 
@@ -205,6 +212,25 @@ def main(compiler):
             path.write_text(source % valid)
             expect(name + ", ordinary spelling", run("--check", path.name),
                    (0, "", ""))
+        for kind, expression, code, bound in PROOF_NOTES:
+            function = f"fn f(x: {kind}) -> {kind}"
+            path.write_text(f"{function} {{ {expression} }}\n")
+            plain = run("--check", path.name)
+            expect(expression + ", verdict", plain[:2], (3, ""))
+            expect(expression + ", code", PLACE.findall(plain[2]), [("1", code)])
+            expect(expression + ", bound", f"`assert({bound});`" in plain[2], True)
+            expect(expression + ", edit", "fix:" in plain[2], False)
+            output = Path(directory, "out.c")
+            output.write_text("previous output\n")
+            c17 = run("--emit-c17-to", output.name, path.name)
+            expect(expression + ", C17", c17, plain)
+            expect(expression + ", retained output", output.read_text(), "previous output\n")
+            output.unlink()
+            path.write_text(f"{function} {{ assert({bound}); {expression} }}\n")
+            expect(expression + ", guarded", run("--check", path.name), (0, "", ""))
+        path.write_text("fn f(x: i32) -> i32 { x + i32(1) }\n")
+        expect("signed operation has no unsigned hint",
+               "check this bound" in run("--check", path.name)[2], False)
         path.write_text(MANY)
         for flag, count in ("one", 1), ("some", 5):
             out = run("--check", f"--errors={flag}", path.name)[2]
@@ -212,7 +238,7 @@ def main(compiler):
         path.write_text(RIGHT)
         expect("a right program", run("--check", "--errors=some", path.name),
                (0, "", ""))
-    print("\n".join(wrong) or f"{len(CASES) + len(DOT_LEN) + 2} cases")
+    print("\n".join(wrong) or f"{len(CASES) + len(DOT_LEN) + len(PROOF_NOTES) + 3} cases")
     return bool(wrong)
 
 
