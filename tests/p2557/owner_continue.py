@@ -22,6 +22,9 @@ NEGATIVE = {
     "owner-counter-overflow": "USIZE-ADDITION-PRECISION",
     "owner-root-wrong-domain": "P14-LOOP-CARRY",
     "owner-counter-raw-uninitialized": "P4-UNSPECIFIED-READ",
+    "owner-sum-loop-kept": "P14-LOOP-PRECISION",
+    "owner-sum-loop-rebuilt": "P14-LOOP-PRECISION",
+    "owner-sum-loop-finite": "P14-LOOP-PRECISION",
 }
 SENTINEL = b"named output remains intact\n"
 

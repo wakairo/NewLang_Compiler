@@ -16370,6 +16370,13 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         const NLTypeId type = loop->types[i];
         const bool carried = flat_copy(c, type) ||
                              nl_control_carried_package(entry, type, slots[i]);
+        const NLSemanticTypeView view = c->types[type - 1].view;
+        if (carried && view.kind == NL_TYPE_SUM && !view.is_copy) {
+            fail(body, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                 "P14-LOOP-PRECISION",
+                 "the loop header cannot retain this non-Copy sum package");
+            return false;
+        }
         values[i] =
             carried ? new_value(body, (NLSemanticValueView){.type = type}, span)
                     : slots[i];
