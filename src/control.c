@@ -1448,7 +1448,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (!a->types[x.type - 1].view.is_copy) {
             if (h->slots[i] != ids[i] || ids[i] > o->values ||
                 !same_owner(a, b, ids[i], 0)) {
-                if (!h->iteration || h->change_count ||
+                if (!h->iteration ||
                     !nl_control_same_owner_product(a, h->slots[i], b, ids[i]) ||
                     !package_includes(h->iteration->context, h->slots[i], b,
                                       ids[i], 0))

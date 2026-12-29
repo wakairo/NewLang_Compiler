@@ -12620,24 +12620,6 @@ bool nl_copy_edge_changes(const NLSemanticContext *entry,
     return ordinary_arm_post(&frame, edge, 0, result, moves, move_count, updates);
 }
 
-/* A move licenses only its outgoing wrapper. Every other part of the frame
- * goes through the same check, with no widening of an outer place here. */
-bool nl_control_owner_product_frame(const NLSemanticContext *entry,
-                                    const NLSemanticContext *edge,
-                                    const NLOwnerMove *moves, size_t move_count)
-{
-    for (size_t i = 0; i < move_count; ++i)
-        if (!nl_control_same_owner_product(entry, moves[i].from, edge, moves[i].to))
-            return false;
-    bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(entry, edge, NULL, moves, move_count, updates))
-        return false;
-    for (size_t i = 0; i < entry->place_count; ++i)
-        if (updates[i])
-            return false;
-    return true;
-}
-
 static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
                                   NLSourceSpan span)
 {
@@ -16451,13 +16433,16 @@ static bool continue_changes(const Check *check, const LoopControl *loop,
             nl_control_state_context((NLControlState *)edge->state);
         NLOwnerMove moves[NL_CONTROL_MAX_SLOTS];
         size_t move_count = 0;
-        for (size_t slot = 0; slot < loop->count; ++slot)
-            if (loop->rebuilt_owners & (UINT32_C(1) << slot))
-                moves[move_count++] =
-                    (NLOwnerMove){loop->slots[slot], edge->values[slot].value};
-        if (!(move_count ? nl_control_owner_product_frame(check->context, post,
-                                                           moves, move_count)
-                         : ordinary_copy_arm_post(check, post, 0, 0, changes)))
+        for (size_t slot = 0; slot < loop->count; ++slot) {
+            if (!(loop->rebuilt_owners & (UINT32_C(1) << slot)))
+                continue;
+            const NLOwnerMove move = {loop->slots[slot], edge->values[slot].value};
+            if (!nl_control_same_owner_product(check->context, move.from, post,
+                                               move.to))
+                return false;
+            moves[move_count++] = move;
+        }
+        if (!ordinary_arm_post(check, post, 0, 0, moves, move_count, changes))
             return false;
     }
     return true;
@@ -16934,10 +16919,12 @@ check_body:
                 }
         const NLValueId moved_owner =
             break_owner_origin(c, &loop, type, posts, break_values, post_count);
+        bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         if (moved_owner)
             for (i = 0; i < post_count; ++i) {
                 const NLOwnerMove move = {moved_owner, break_values[i]};
-                if (!nl_control_owner_product_frame(c, posts[i], &move, 1)) {
+                if (!ordinary_arm_post(check, posts[i], 0, break_values[i],
+                                       &move, 1, updates)) {
                     loop_precision(check, syntax->span);
                     goto cleanup;
                 }
@@ -16946,7 +16933,6 @@ check_body:
         if (!end_common_originals(check, posts, post_count, value, &ended,
                                   syntax->span))
             goto cleanup;
-        bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
         size_t ordinary = 0;
         while (!moved_owner && ordinary < post_count &&
                ordinary_copy_arm_post(check, posts[ordinary], 0,

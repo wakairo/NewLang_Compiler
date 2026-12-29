@@ -158,9 +158,6 @@ typedef struct {
 /* The two products retain the same authority at every field. */
 bool nl_control_same_owner_product(const NLSemanticContext *, NLValueId,
                                    const NLSemanticContext *, NLValueId);
-bool nl_control_owner_product_frame(const NLSemanticContext *,
-                                    const NLSemanticContext *,
-                                    const NLOwnerMove *, size_t);
 void nl_loop_header_destroy(NLLoopHeader *);
 NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
                                       const NLControlState *, const NLValueId *,
