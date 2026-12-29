@@ -53,15 +53,16 @@ static void body_order(BodyText *out, const char *compare, uint32_t parameters,
         }
 }
 
-/* Writes the body for the calls. A function that never returns, or that can
- * exchange a heap array, gets none, and a call of it walks its own body. */
+/* Writes the body for the calls. A function with no return or with an effect
+ * that the summary cannot apply needs its own body. */
 static bool summary_body(const NLSemanticContext *c, const NLFunctionEntry *f,
                          FunctionSummary *s)
 {
     if (s->unused || !s->returns)
         return true;
     for (size_t i = 0; i < s->effects.count; ++i)
-        if (s->effects.effects[i].kind != EFFECT_CHANGE)
+        if (s->effects.effects[i].kind != EFFECT_CHANGE &&
+            s->effects.effects[i].kind != EFFECT_EXCHANGE)
             return true;
     char names[NL_SEMANTIC_MAX_PARAMETERS][24];
     NLFunctionParameter parameters[NL_SEMANTIC_MAX_PARAMETERS];
@@ -142,6 +143,32 @@ static bool effect_apply(Check *check, NLPlaceId place, const LentPlace *lent,
     return true;
 }
 
+static bool apply_summary_effect(Check *check, const LentPlace *lent,
+                                 const SummaryEffect *effect, NLSourceSpan span)
+{
+    if (effect->kind != EFFECT_EXCHANGE)
+        return effect_apply(check, lent->place, lent, &effect->path, 0, span);
+
+    NLSemanticContext *const c = check->context;
+    const NLPlaceId place = exchange_place(c, lent, &effect->path);
+    if (!place) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span, "SUMMARY-PREMISE",
+             "the replaced heap array is not a known field of the argument");
+        return false;
+    }
+    if (!element_change_allowed(check, place, lent->value, span) ||
+        !heap_array_idle(check, place, span))
+        return false;
+    /* The actual callee accounts for the old owner and its replacement.
+     * Leave an unknown current array, with its own length and elements. */
+    drop_marks(c, place);
+    if (!forget_element(check, place, c->places[place - 1].type, span))
+        return false;
+    /* Callers of this function need the same loan check and loss of facts. */
+    note_effect(check, place, EFFECT_EXCHANGE);
+    return true;
+}
+
 /* Shows the premises of the call, and then takes its effects. */
 static bool told_effects(Check *check, size_t function, const NLValueId *values,
                          NLSourceSpan span)
@@ -158,8 +185,8 @@ static bool told_effects(Check *check, size_t function, const NLValueId *values,
     for (size_t i = 0; ok && i < s->effects.count; ++i)
         for (size_t j = 0; ok && j < lent.count; ++j)
             if (lent.places[j].parameter == s->effects.effects[i].parameter) {
-                ok = effect_apply(check, lent.places[j].place, &lent.places[j],
-                                  &s->effects.effects[i].path, 0, span);
+                ok = apply_summary_effect(check, &lent.places[j],
+                                          &s->effects.effects[i], span);
                 if (ok)
                     refresh_sum_bindings(check, lent.places[j].place);
             }

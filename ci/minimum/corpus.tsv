@@ -2461,6 +2461,15 @@ tests/p2590/safe/three_ways.nl	0	-
 tests/p2590/safe/trim_end.nl	0	-
 tests/p2590/safe/used_room.nl	0	-
 tests/p2590/safe/words.nl	0	-
+tests/p2596/exchange-cases/bad_alias.nl	3	HEAP-ARRAY-IN-USE
+tests/p2596/exchange-cases/bad_const_len.nl	3	SPAN-ELEMENT-BOUNDS
+tests/p2596/exchange-cases/bad_elem_across.nl	3	HEAP-ARRAY-IN-USE
+tests/p2596/exchange-cases/bad_loop.nl	3	SPAN-ELEMENT-BOUNDS
+tests/p2596/exchange-cases/bad_span_across.nl	3	HEAP-ARRAY-IN-USE
+tests/p2596/exchange-cases/bad_stale_len.nl	3	SPAN-ELEMENT-BOUNDS
+tests/p2596/exchange-cases/bad_stale_len2.nl	3	SPAN-ELEMENT-BOUNDS
+tests/p2596/exchange-cases/ok_alias.nl	0	-
+tests/p2596/exchange-cases/ok_fresh.nl	0	-
 tests/p2596/two_paths.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-

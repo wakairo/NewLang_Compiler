@@ -1007,6 +1007,25 @@ static bool arguments_apart(const NLSemanticContext *c,
     return true;
 }
 
+/* Exchange names the owner slot, never its elements. Only an exact path of
+ * fixed fields from the actual write ref can name such a slot here. */
+static NLPlaceId exchange_place(const NLSemanticContext *c,
+                                const LentPlace *lent, const EffectPath *path)
+{
+    if (lent->span || !lent->writable)
+        return 0;
+    NLPlaceId place = lent->place;
+    for (size_t depth = 0; depth < path->depth; ++depth) {
+        const NLSemanticPlaceView *const parent = &c->places[place - 1];
+        const size_t field = path->steps[depth];
+        if (field >= parent->fixed_field_count)
+            return 0;
+        place = parent->fixed_fields[field];
+    }
+    const NLSemanticPlaceView *const owner = &c->places[place - 1];
+    return heap_field_place(c, *owner) && nl_fixed_live(c, place) ? place : 0;
+}
+
 /* Whether the caller, and every body that is open around it, can take this
  * effect on a place. */
 static bool effect_allowed(Check *probe, NLPlaceId place, const LentPlace *lent,
@@ -1041,6 +1060,18 @@ static bool effect_allowed(Check *probe, NLPlaceId place, const LentPlace *lent,
     return true;
 }
 
+static bool summary_effect_allowed(Check *probe, const LentPlace *lent,
+                                   const SummaryEffect *effect,
+                                   NLSourceSpan span)
+{
+    if (effect->kind != EFFECT_EXCHANGE)
+        return effect_allowed(probe, lent->place, lent, &effect->path, 0, span);
+    const NLSemanticContext *const c = probe->context;
+    const NLPlaceId place = exchange_place(c, lent, &effect->path);
+    return place && element_change_allowed(probe, place, lent->value, span) &&
+           !heap_array_user(c, place);
+}
+
 /* Why the summary alone refuses the call, or NULL. */
 static const char *summary_refuses(const Check *check, const NLFunctionEntry *f,
                                    const FunctionSummary *s, const Lent *lent,
@@ -1061,8 +1092,8 @@ static const char *summary_refuses(const Check *check, const NLFunctionEntry *f,
     for (size_t i = 0; !refused && i < s->effects.count; ++i)
         for (size_t j = 0; !refused && j < lent->count; ++j)
             if (lent->places[j].parameter == s->effects.effects[i].parameter &&
-                !effect_allowed(&probe, lent->places[j].place, &lent->places[j],
-                                &s->effects.effects[i].path, 0, span))
+                !summary_effect_allowed(&probe, &lent->places[j],
+                                        &s->effects.effects[i], span))
                 refused = "an effect meets what the caller still uses";
     check->context->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
     return refused;
