@@ -2375,6 +2375,9 @@ tests/p2557/owner-continue/owner-independent-counter.nl	0	-
 tests/p2557/owner-continue/owner-root-tuple-continue.nl	0	-
 tests/p2557/owner-continue/owner-root-wrong-domain.nl	3	P14-LOOP-CARRY
 tests/p2557/owner-continue/owner-second-iteration-overflow.nl	3	USIZE-ADDITION-PRECISION
+tests/p2557/owner-continue/owner-sum-loop-finite.nl	3	P14-LOOP-PRECISION
+tests/p2557/owner-continue/owner-sum-loop-kept.nl	3	P14-LOOP-PRECISION
+tests/p2557/owner-continue/owner-sum-loop-rebuilt.nl	3	P14-LOOP-PRECISION
 tests/p2557/owner-continue/owner-two-continues.nl	0	-
 tests/p2557/owner-continue/rebuild-owner-continue.nl	0	-
 tests/p2567/fan_out.nl	0	-
