@@ -12,15 +12,20 @@ ARITHMETIC = (
     "error(precision)[INTEGER-ARITHMETIC-PRECISION]: "
     "the integer arithmetic precondition cannot be proved"
 )
+ARITHMETIC_NOTES = (
+    "note: on this path the left operand is bounded by [0, 4294967295] "
+    "and the right operand by [0, 255]",
+    "note: prove that the mathematical result of `left + right` fits in u32 [0, 4294967295]",
+)
 ARITY = "error(semantic)[P3-ARITY]: argument count differs from resolved signature"
 
 
-def check_rejection(compiler, source, directory, diagnostics):
+def check_rejection(compiler, source, directory, diagnostic, notes):
     old = directory / "previous.c"
     old.write_bytes(SUPPORT["PRIOR"])
     initial = old.stat()
     absent = directory / "missing.c"
-    expected = "".join(f"{source}:{line}\n" for line in diagnostics).encode()
+    expected = "\n".join((f"{source}:{diagnostic}", *notes, "")).encode()
     for options in (("--check",), (), ("--emit-c17-to", old), ("--emit-c17-to", absent)):
         result = SUPPORT["run"](compiler, *options, source)
         assert result.returncode == 3 and not result.stdout, result
@@ -29,7 +34,7 @@ def check_rejection(compiler, source, directory, diagnostics):
     assert old.read_bytes() == SUPPORT["PRIOR"]
     assert (initial.st_ino, initial.st_mtime_ns) == (final.st_ino, final.st_mtime_ns)
     assert set(directory.iterdir()) == {source, old}
-    print(f"{source.stem}: {', '.join(diagnostics)}; outputs preserved", flush=True)
+    print(f"{source.stem}: {diagnostic}; outputs preserved", flush=True)
 
 
 def main(compiler, host, sanitizer):
@@ -44,18 +49,18 @@ def main(compiler, host, sanitizer):
     )
     with TemporaryDirectory(prefix="p2362-") as temp:
         root = Path(temp)
-        for name, text, diagnostics in (
+        for name, text, diagnostic, notes in (
             # The definition of sum is refused itself, whoever calls it.
-            ("accumulate", original, (f"5:61-5:62: {ARITHMETIC}",)),
-            ("nested", nested, (f"5:61-5:62: {ARITHMETIC}",)),
+            ("accumulate", original, f"5:61-5:62: {ARITHMETIC}", ARITHMETIC_NOTES),
+            ("nested", nested, f"5:61-5:62: {ARITHMETIC}", ARITHMETIC_NOTES),
             ("nested-arity", nested.replace("{ sum(input) }", "{ sum() }"),
-             (f"9:42-9:45: {ARITY}",)),
+             f"9:42-9:45: {ARITY}", ()),
         ):
             directory = root / name
             directory.mkdir()
             source = directory / f"{name}.nl"
             source.write_text(text)
-            check_rejection(compiler, source, directory, diagnostics)
+            check_rejection(compiler, source, directory, diagnostic, notes)
 
         directory = root / "guarded"
         directory.mkdir()
