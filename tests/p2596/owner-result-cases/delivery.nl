@@ -1,6 +1,6 @@
-sum Delivery { Accepted, Retry(HeapArray<u8>), }
+sum Delivery { Accepted, Retry(HeapArray<byte>), }
 
-fn decide(array: HeapArray<u8>, ready: bool) -> Delivery {
+fn decide(array: HeapArray<byte>, ready: bool) -> Delivery {
     if (ready) {
         release_heap(array);
         Delivery::Accepted
@@ -19,7 +19,7 @@ fn finish(delivery: Delivery) -> u8 {
 }
 
 fn exercise(ready: bool) -> unit {
-    match try_heap_array<u8>(usize(3)) {
+    match try_heap_array<byte>(usize(3)) {
         None => { unit },
         Some(array) => {
             let actual = finish(relay(decide(array, ready)));

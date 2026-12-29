@@ -10073,7 +10073,8 @@ static bool lent_data(const NLSemanticContext *c, NLTypeId type, size_t depth)
 {
     const NLTypeEntry *const e = &c->types[type - 1];
     if (nl_heap_array_type(c, type))
-        return plain_data(c, e->view.target, depth + 1);
+        return c->types[e->view.target - 1].view.kind == NL_TYPE_BYTE ||
+               plain_data(c, e->view.target, depth + 1);
     if (!e->view.owns_heap)
         return plain_data(c, type, depth);
     if (depth > 16 || e->foreign || e->linked ||
