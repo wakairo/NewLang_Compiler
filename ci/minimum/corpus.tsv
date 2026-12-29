@@ -2478,6 +2478,10 @@ tests/p2596/exchange-cases/bad_stale_len.nl	3	SPAN-ELEMENT-BOUNDS
 tests/p2596/exchange-cases/bad_stale_len2.nl	3	SPAN-ELEMENT-BOUNDS
 tests/p2596/exchange-cases/ok_alias.nl	0	-
 tests/p2596/exchange-cases/ok_fresh.nl	0	-
+tests/p2596/owner-result-cases/exchange.nl	0	-
+tests/p2596/owner-result-cases/foreign.nl	4	EXTERN-HEADER
+tests/p2596/owner-result-cases/mixed.nl	0	-
+tests/p2596/owner-result-cases/transfer.nl	0	-
 tests/p2596/two_paths.nl	0	-
 tests/p466/none.nl	0	-
 tests/p466/some.nl	0	-

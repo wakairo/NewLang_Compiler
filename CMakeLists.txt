@@ -2789,7 +2789,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2596_effects.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/effects.py"
         "$<TARGET_FILE:newlangc>")
-    set(exchange_summary_variants)
+    set(owner_summary_variants)
     if(NEWLANG_SANITIZER STREQUAL "none")
         # The same compiler, except for the way that the entries go first.
         foreach(first never always)
@@ -2805,13 +2805,17 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/ways.py"
             "$<TARGET_FILE:newlangc>" "$<TARGET_FILE:newlangc_first_never>"
             "$<TARGET_FILE:newlangc_first_always>")
-        set(exchange_summary_variants "$<TARGET_FILE:newlangc_first_never>"
+        set(owner_summary_variants "$<TARGET_FILE:newlangc_first_never>"
             "$<TARGET_FILE:newlangc_first_always>")
     endif()
     add_test(NAME p2596_exchange.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/exchange.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
-        ${exchange_summary_variants})
+        ${owner_summary_variants})
+    add_test(NAME p2596_owner_result.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/owner_result.py"
+        "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
+        ${owner_summary_variants})
     add_test(NAME p2596_entries.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/entries.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}")
