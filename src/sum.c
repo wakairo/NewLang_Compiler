@@ -39,6 +39,42 @@ bool nl_ordinary_sum_unknown(const NLSemanticContext *c, NLSemanticValueView v)
     return nl_ordinary_copy_sum_type(c, v.type) && unknown_sum(v);
 }
 
+/* A Held occurrence transports the existing member IDs of its actual
+ * product. Semantic world validation still owns the raw and Domain records. */
+static bool custody_payload(const NLSemanticContext *c, NLValueId id,
+                             NLSemanticValueView v)
+{
+    const NLTypeEntry *owner = &c->types[v.type - 1];
+    if (v.field_count != owner->view.field_count ||
+        !nl_list_holds(v.fields, v.field_count))
+        return false;
+    for (size_t i = 0; i < v.field_count; ++i) {
+        NLSemanticValueView member;
+        if (!nl_semantic_value_view(c, v.fields[i], &member) ||
+            member.type != owner->field_types[i] || member.sum_owner ||
+            (v.carrier != NL_CARRIER_ENDED &&
+             (member.aggregate_owner != id ||
+              member.carrier != NL_CARRIER_AGGREGATE)))
+            return false;
+        for (size_t j = 0; j < i; ++j)
+            if (v.fields[i] == v.fields[j])
+                return false;
+        if (nl_root_pointer_type(c, member.type)) {
+            member.aggregate_owner = 0;
+            if (!nl_link_pointer_package(c, member.type, member))
+                return false;
+        } else if (member.type == nl_semantic_domain_type(c)) {
+            if (!member.domain || member.domain > c->domain_count)
+                return false;
+        } else if (c->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION &&
+                   (!member.allocation_region ||
+                    member.allocation_region > c->region_count)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* A transported package keeps exact live member ownership. Ended carriers
  * can still describe historical member IDs in the checked expression. */
 static bool ordinary_transport_package(const NLSemanticContext *c,
@@ -53,7 +89,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
     const bool pointer = nl_link_pointer_type(c, type);
     const bool domain = type == nl_semantic_domain_type(c);
     const bool span = c->types[type - 1].view.kind == NL_TYPE_SPAN;
-    if (!sum && !pointer && !domain && !span &&
+    const bool custody = nl_custody_owner_type(c, type);
+    if (!sum && !pointer && !domain && !span && !custody &&
         !nl_ordinary_copy_member_type(c, type))
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
@@ -81,6 +118,8 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         return nl_link_pointer_package(c, type, value);
     if (span)
         return nl_span_package(c, value);
+    if (custody)
+        return custody_payload(c, id, value);
     NLSemanticValueView expected = {
         .type = type,
         .carrier = value.carrier,

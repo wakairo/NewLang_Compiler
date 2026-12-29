@@ -682,6 +682,7 @@ NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_custody_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,
                                     NLNominalLayout *);
 bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);

@@ -218,6 +218,31 @@ bool nl_selectable_product_type(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
+/* A concrete carrier for section 18.1c. This is a layout test only. The
+ * terminal operations still check the actual pointer and its authorities. */
+bool nl_custody_owner_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!nl_owner_product_type(c, type))
+        return false;
+    const NLTypeEntry *entry = &c->types[type - 1];
+    if (!entry->name || entry->one_backing_target)
+        return false;
+    size_t pointers = 0, allocations = 0, domains = 0;
+    for (size_t i = 0; i < entry->view.field_count; ++i) {
+        const NLTypeId member = entry->field_types[i];
+        const NLSemanticTypeKind kind = c->types[member - 1].view.kind;
+        if (nl_root_pointer_type(c, member))
+            ++pointers;
+        else if (kind == NL_TYPE_ALLOCATION)
+            ++allocations;
+        else if (member == nl_semantic_domain_type(c))
+            ++domains;
+        else if (!nl_ordinary_copy_member_type(c, member))
+            return false;
+    }
+    return pointers == 1 && allocations == 1 && domains == 1;
+}
+
 /* A result is loose and an installed aggregate names its actual local place.
  * Each resolved member belongs to its actual parent in this same world. */
 static bool ordinary_package(const NLSemanticContext *c, NLTypeId type,

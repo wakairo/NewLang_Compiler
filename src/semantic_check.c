@@ -2975,6 +2975,19 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                      "new value type differs from destination");
                 return false;
             }
+            if (nl_custody_sum_type(c, old.type) &&
+                kind == NL_CHECKED_REPLACE &&
+                (!old.implicit_local || !unplaced_independent_root(old) ||
+                 !c->values[first - 1].reference.scope ||
+                 c->values[first - 1].reference.occurrence_dependency ||
+                 !nl_ordinary_sum_package(c, old.type, old.current_value) ||
+                 !nl_ordinary_sum_package(c, old.type, second))) {
+                fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+                     "CUSTODY-REPLACE-ACTUAL",
+                     "custody replace needs a current whole lexical loan "
+                     "and two concrete sum packages");
+                return false;
+            }
             if (kind == NL_CHECKED_STORE &&
                 !c->types[old.type - 1].view.is_discardable) {
                 fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
@@ -19239,7 +19252,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         !array_match && (nl_ordinary_copy_sum_type(c, type) || borrowed_affine);
     const bool owned_match = !borrowed && nl_ordinary_sum_type(c, type) &&
                              !c->types[type - 1].view.is_copy;
-    if (check->in_match_arm && !check->allocated_slice && !result_match) {
+    if (check->in_match_arm && !check->allocated_slice && !result_match &&
+        !(owned_match && nl_custody_sum_type(c, type))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
@@ -20469,6 +20483,7 @@ static NLCheckedNodeId source_local_loan(Check *check, const NLSyntaxView *s)
         fixed_array || nl_selectable_product_type(c, root.type) ||
         (!s->data.loan.from_ptr &&
          (nl_ordinary_copy_sum_type(c, root.type) ||
+          nl_custody_sum_type(c, root.type) ||
           (!write && nl_ordinary_sum_type(c, root.type)))) ||
         (!write && nl_recursive_local_type(c, root.type)) || array_loan;
     if (nl_span_option_type(c, root.type) ||
@@ -22213,6 +22228,24 @@ static bool body_plain_type(const NLSemanticContext *c, NLTypeId type)
             t.kind == NL_TYPE_UNIT || t.kind == NL_TYPE_BYTE ||
             nl_integer_kind(t.kind) || t.kind == NL_TYPE_ADDR);
 }
+
+static bool custody_replace_signature(const NLSemanticContext *c,
+                                      const NLTypeId *parameters, size_t count,
+                                      NLTypeId result)
+{
+    if (count != 2 || !nl_custody_sum_type(c, result) ||
+        !nl_custody_owner_type(c, parameters[1]))
+        return false;
+    const NLSemanticTypeView ref = c->types[parameters[0] - 1].view;
+    if (ref.kind != NL_TYPE_REF || ref.access != NL_ACCESS_WRITE ||
+        ref.is_exclusive || ref.target != result)
+        return false;
+    const NLTypeEntry *sum = &c->types[result - 1];
+    for (size_t i = 0; i < sum->view.variant_count; ++i)
+        if (sum->variant_types[i] == parameters[1])
+            return true;
+    return false;
+}
 static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
                                 bool parameter)
 {
@@ -22348,6 +22381,61 @@ static bool five_tail_writer_definition(Check *check,
     return false;
 }
 
+/* Check the exact relation independently. The actual-body checker performs
+ * the transfer in the instantiated world, through ordinary replace. */
+static bool custody_replace_definition(Check *check,
+                                        const NLFunctionEntry *entry)
+{
+    const NLFunctionBody *plan = entry->body;
+    const NLSyntaxView *block =
+        nl_syntax_node_view(nl_syntax_tree_root(plan->syntax));
+    const NLSyntaxView *call = block->kind == NL_SYNTAX_BLOCK &&
+                                       !block->data.block.item_count
+                                   ? nl_syntax_node_view(block->data.block.tail)
+                                   : NULL;
+    const NLSource *source = check->source;
+    check->source = plan->source;
+    bool valid = false;
+    if (call && call->kind == NL_SYNTAX_EXPR_CALL &&
+        call->data.call.argument_count == 2 &&
+        equal_name(check, call->data.call.callee, "replace") &&
+        strcmp(plan->parameter_names[0], "replace") != 0 &&
+        strcmp(plan->parameter_names[1], "replace") != 0) {
+        const NLSyntaxNode *first = call->data.call.arguments;
+        const NLSyntaxView *ref = nl_syntax_node_view(first);
+        const NLSyntaxView *next =
+            nl_syntax_node_view(nl_syntax_next_argument(first));
+        if (ref->kind == NL_SYNTAX_EXPR_NAME &&
+            equal_name(check, ref->data.name, plan->parameter_names[0]) &&
+            next->kind == NL_SYNTAX_SUM_CONSTRUCTOR &&
+            next->data.constructor.argument_count == 1) {
+            const NLSyntaxView *payload =
+                nl_syntax_node_view(next->data.constructor.arguments);
+            const NLSyntaxView *qualifier =
+                nl_syntax_node_view(next->data.constructor.type);
+            const NLTypeEntry *sum = &check->context->types[entry->result - 1];
+            const bool same_sum =
+                qualifier ? qualifier->kind == NL_SYNTAX_TYPE_NAME &&
+                                equal_name(check, qualifier->data.name, sum->name)
+                          : equal_name(check, next->data.constructor.qualifier,
+                                       sum->name);
+            if (same_sum && payload && payload->kind == NL_SYNTAX_EXPR_NAME &&
+                equal_name(check, payload->data.name, plan->parameter_names[1]))
+                for (size_t i = 0; i < sum->view.variant_count; ++i)
+                    valid |= sum->variant_types[i] == entry->parameters[1] &&
+                             equal_name(check, next->data.constructor.variant,
+                                        sum->variant_names[i]);
+        }
+    }
+    check->source = source;
+    if (!valid && check->status == NL_CHECK_OK)
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, block->span,
+             "CUSTODY-REPLACE-DEFINITION",
+             "custody helper must return the old sum from one whole replace "
+             "with its other formal as the new payload");
+    return valid;
+}
+
 static bool transport_relay_source(const NLFunctionBody *body)
 {
     const NLSyntaxView *block =
@@ -22381,6 +22469,9 @@ static bool check_definition_path(Check *registration, size_t function_id,
                                   const CyclePart *parts)
 {
     NLFunctionEntry *entry = &registration->context->functions[function_id - 1];
+    if (custody_replace_signature(registration->context, entry->parameters,
+                                  entry->count, entry->result))
+        return custody_replace_definition(registration, entry);
     if (nl_five_tail_writer_signature(registration->context, entry->parameters,
                                       entry->count, entry->result))
         return five_tail_writer_definition(registration, entry);
@@ -24855,6 +24946,8 @@ register_function_unit(NLSemanticContext *context,
             affine_sum_relay_signature(check.context, types, parameter, result);
         const bool owner_selector =
             nl_owner_choice_signature(check.context, types, parameter, result);
+        const bool custody =
+            custody_replace_signature(check.context, types, parameter, result);
         if (owner_selector) {
             if (!recursive || count != 1 || !strcmp(d->name, "main"))
                 goto signature_limit;
@@ -24875,14 +24968,14 @@ register_function_unit(NLSemanticContext *context,
                 goto failure;
             }
             ++owner_receivers;
-        } else if ((!affine_relay &&
+        } else if ((!affine_relay && !custody &&
                     !body_signature(check.context, types, parameter, result)) ||
                    (mixed &&
                     nl_ordinary_copy_product_type(check.context, result))) {
             goto signature_limit;
         }
         NLCheckStatus registered;
-        if (relay || affine_relay || owner_selector ||
+        if (relay || affine_relay || owner_selector || custody ||
             nl_fixed_array_type(check.context, result) ||
             nl_ordinary_copy_product_type(check.context, result) ||
             nl_owner_product_type(check.context, result)) {

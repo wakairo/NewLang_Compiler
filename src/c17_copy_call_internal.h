@@ -477,6 +477,7 @@ static bool copy_call_aggregate_reference(const CopyCallFrame *frame,
     return copy_call_grant_scope(frame, ref, root) ||
            (root.implicit_local &&
             (nl_ordinary_copy_sum_type(c, root.type) ||
+             nl_custody_sum_type(c, root.type) ||
              (type.access == NL_ACCESS_READ &&
               nl_ordinary_sum_type(c, root.type)) ||
              nl_fixed_array_type(c, root.type) ||
@@ -627,7 +628,8 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
     if (value->sum_owner) {
         NLSemanticValueView owner;
         if (!nl_semantic_value_view(c, value->sum_owner, &owner) ||
-            !nl_ordinary_copy_sum_type(c, owner.type) ||
+            !(nl_ordinary_copy_sum_type(c, owner.type) ||
+              (owning && nl_custody_sum_type(c, owner.type))) ||
             owner.sum_payload != id)
             return false;
         plain.sum_owner = 0;
@@ -932,6 +934,23 @@ static bool copy_call_written_pointer_slot(const NLCheckedFragment *f,
            actual.incarnation == declared.incarnation &&
            copy_call_written(owner, symbol) &&
            (owner == f || input <= f->branch_value_prefix ||
+            copy_call_written(f, symbol));
+}
+
+/* A later move can take the value that the whole-sum loan installed in the
+ * same lexical place. The frame still proves where that place was declared. */
+static bool copy_call_written_custody(const NLCheckedFragment *f,
+                                      const NLCheckedFragment *owner,
+                                      NLSymbolId symbol, NLTypeId type,
+                                      NLPlaceId place, NLValueId value)
+{
+    NLSemanticPlaceView current, declared;
+    return nl_custody_sum_type(f->context, type) &&
+           copy_call_sum_local(f->context, place, type, &current) &&
+           copy_call_sum_local(owner->context, place, type, &declared) &&
+           current.incarnation == declared.incarnation &&
+           copy_call_written(owner, symbol) &&
+           (owner == f || value <= f->branch_value_prefix ||
             copy_call_written(f, symbol));
 }
 
@@ -1563,6 +1582,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
          !nl_root_pointer_type(c, type.target) &&
          !copy_call_value_product(c, type.target) &&
          !nl_ordinary_copy_sum_type(c, type.target) &&
+         !nl_custody_sum_type(c, type.target) &&
          !(type.access == NL_ACCESS_READ &&
            nl_ordinary_sum_type(c, type.target)) &&
          !copy_call_storage_read_type(c, ref->type) &&
@@ -1605,6 +1625,7 @@ static bool copy_call_reference(const CopyCallPlan *plan,
     if ((!copy_call_scalar(plan, c, type.target) && !payload &&
          !copy_call_value_product(c, type.target) &&
          !((nl_ordinary_copy_sum_type(c, type.target) ||
+            nl_custody_sum_type(c, type.target) ||
             (type.access == NL_ACCESS_READ &&
              nl_ordinary_sum_type(c, type.target)) ||
             copy_call_storage_read_type(c, ref->type) ||
@@ -3533,6 +3554,7 @@ static bool copy_call_loan(CopyCallPlan *plan, CopyCallFrame *frame,
                 copy_call_raw_local(f->context, loan, binding.type, &root);
             if (binding.place != loan->place ||
                 (sum && !f->context->types[binding.type - 1].view.is_copy &&
+                 !nl_custody_sum_type(f->context, binding.type) &&
                  loan->access != NL_ACCESS_READ) ||
                 (!local_aggregate && !sum && !raw &&
                  !copy_call_local_value(f->context, loan->source, binding.type,
@@ -3585,7 +3607,10 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         actual.type != node->type || declared.type != actual.type ||
         declared.place != actual.place ||
         (actual.value != declared.value &&
-         !(owning && copy_call_written(owner, node->symbol))))
+         !(owning && copy_call_written(owner, node->symbol)) &&
+         !(authority_sum && copy_call_written_custody(
+                               frame->fragment, owner, node->symbol,
+                               node->type, actual.place, actual.value))))
         return false;
     if (owning) {
         /* The move ends the binding with the package that it holds then. */
@@ -5956,7 +5981,7 @@ static bool copy_call_collect_sum(CopyCallPlan *plan,
         const NLTypeId payload = sum->variant_types[v];
         if (payload)
             copy_call_hold(plan, c, payload);
-        plan->uses_product |= nl_ordinary_copy_product_type(c, payload);
+        plan->uses_product |= copy_call_value_product(c, payload);
         if (nl_ordinary_copy_sum_type(c, payload) &&
             !copy_call_collect_sum(plan, c, payload, state, depth + 1))
             return false;
