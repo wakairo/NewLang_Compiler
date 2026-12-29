@@ -12,6 +12,8 @@ bool nl_product_owner_member(const NLSemanticContext *, NLTypeId);
 bool nl_product_member_type(const NLSemanticContext *, NLTypeId, bool owning);
 bool nl_owner_product_type(const NLSemanticContext *, NLTypeId);
 bool nl_custody_owner_type(const NLSemanticContext *, NLTypeId);
+/* Positions of the pointer, Allocation, and LifetimeDomain, in that order. */
+bool nl_custody_owner_fields(const NLSemanticContext *, NLTypeId, size_t[3]);
 /* A completed product whose Copy fields can be selected where it lies. */
 bool nl_selectable_product_type(const NLSemanticContext *, NLTypeId);
 /* The package that a place of such a type holds. */

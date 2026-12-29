@@ -1739,8 +1739,7 @@ bool nl_ordinary_sum_payload_layout(const NLSemanticContext *c, NLTypeId type,
     }
     return (nl_ordinary_copy_sum_type(c, type) ||
             nl_ordinary_copy_member_type(c, type) ||
-            nl_custody_owner_type(c, type) ||
-            nl_link_pointer_type(c, type)) &&
+            nl_custody_owner_type(c, type) || nl_link_pointer_type(c, type)) &&
            nl_nominal_layout(c, &type, 1, layout);
 }
 

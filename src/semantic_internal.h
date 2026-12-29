@@ -176,6 +176,11 @@ typedef struct {
     NLSemanticBindingView view;
     bool hidden; /* lexical scope ended; stable historical IDs remain */
 } NLBindingEntry;
+typedef struct {
+    size_t variant; /* the payload case, with the fields of its formal */
+    size_t fields[3];
+    NLTypeId target;
+} NLCustodyTerminal;
 typedef struct NLFunctionBody {
     size_t owners;
     NLSource *source;
@@ -186,6 +191,7 @@ typedef struct NLFunctionBody {
     char *foreign; /* its name in C, or NULL (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
     uint64_t custody_cases; /* independently checked variants of formal zero */
+    NLCustodyTerminal custody_terminal;
 } NLFunctionBody; /* immutable plan; only ownership count is mutable */
 
 typedef struct {
@@ -551,6 +557,10 @@ NLCheckStatus nl_owner_definition(const NLSemanticContext *, NLFunctionBody *,
 NLCheckStatus nl_owner_relations(const NLSemanticContext *, const NLValueId *,
                                  const NLTypedOwnerDefinition *, NLSourceSpan,
                                  NLCheckDiagnostic *);
+NLCheckStatus nl_owner_package_relations(const NLSemanticContext *,
+                                         const NLValueId *, NLTypeId,
+                                         NLValueId aggregate, NLSourceSpan,
+                                         NLCheckDiagnostic *);
 /* Surviving packages after body/parameter cleanup may not reference newly
  * ending local scopes/places. Used by registration, real calls and fixtures. */
 NLCheckStatus nl_sem_function_exit(const NLSemanticContext *,

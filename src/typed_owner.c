@@ -348,9 +348,20 @@ NLCheckStatus nl_owner_relations(const NLSemanticContext *c,
                                  NLSourceSpan span,
                                  NLCheckDiagnostic *diagnostic)
 {
-    if (c == NULL || values == NULL || d == NULL || !d->definition_checked ||
-        d->target == 0 || d->target > c->type_count ||
+    if (d == NULL || !d->definition_checked ||
         d->requirements != NL_OWNER_ALL_REQUIREMENTS)
+        return NL_CHECK_INTERNAL_ERROR;
+    return nl_owner_package_relations(c, values, d->target, 0, span,
+                                      diagnostic);
+}
+
+NLCheckStatus nl_owner_package_relations(const NLSemanticContext *c,
+                                         const NLValueId *values,
+                                         NLTypeId target, NLValueId aggregate,
+                                         NLSourceSpan span,
+                                         NLCheckDiagnostic *diagnostic)
+{
+    if (!c || !values || !target || target > c->type_count)
         return NL_CHECK_INTERNAL_ERROR;
     for (size_t i = 0; i < 3; ++i) {
         if (values[i] == 0 || values[i] > c->value_count)
@@ -378,12 +389,12 @@ NLCheckStatus nl_owner_relations(const NLSemanticContext *c,
                               "P193-CALL-ROOT",
                               "pointer origin is not current");
     const NLSemanticPlaceView root = c->places[f.place - 1];
-    const NLSemanticTypeView h = c->types[d->target - 1].view;
-    if (root.type != d->target || !root.independent_root ||
-        root.parent_sum != 0 || root.parent_aggregate != 0 ||
-        root.placement.region == 0 || root.placement.region > c->region_count ||
-        !h.layout_known || !h.is_discardable || root.current_value == 0 ||
-        !f.readable || f.occurrence_dependency != 0) {
+    const NLSemanticTypeView h = c->types[target - 1].view;
+    if (root.type != target || !root.independent_root || root.parent_sum != 0 ||
+        root.parent_aggregate != 0 || root.placement.region == 0 ||
+        root.placement.region > c->region_count || !h.layout_known ||
+        !h.is_discardable || root.current_value == 0 || !f.readable ||
+        f.occurrence_dependency != 0) {
         return relation_error(
             diagnostic, NL_CHECK_SEMANTIC_ERROR, span, "P193-CALL-ROOT",
             "entry requires the current complete allocated H root");
@@ -402,11 +413,16 @@ NLCheckStatus nl_owner_relations(const NLSemanticContext *c,
             "input Allocation does not own the root's BackingRegion");
     }
     const NLSemanticBackingView r = c->regions[root.placement.region - 1].view;
+    const NLValueCarrier carrier =
+        aggregate ? NL_CARRIER_AGGREGATE : NL_CARRIER_LOOSE;
     if (!r.live || !r.ordinary_read || !r.ordinary_write ||
         root.placement.start != 0 || root.placement.length != h.size ||
         root.placement.length != r.size || h.alignment == 0 ||
-        r.alignment < h.alignment || a.carrier != NL_CARRIER_LOOSE ||
-        domain.carrier != NL_CARRIER_LOOSE) {
+        r.alignment < h.alignment || a.carrier != carrier ||
+        domain.carrier != carrier ||
+        (aggregate && (p.carrier != carrier || p.aggregate_owner != aggregate ||
+                       a.aggregate_owner != aggregate ||
+                       domain.aggregate_owner != aggregate))) {
         return relation_error(
             diagnostic, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
             "P193-CALL-RECOVERY",

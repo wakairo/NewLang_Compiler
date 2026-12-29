@@ -1,0 +1,101 @@
+"""Check the actual variant, displacement, and terminal responsibilities."""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+INPUTS = Path(__file__).with_name("holding")
+TRACE = INPUTS.parent.parent / "p2507" / "trace.c"
+SENTINEL = b"named output remains intact\n"
+
+
+def run(*argv, expected=0, env=None):
+    result = subprocess.run(argv, capture_output=True, env=env, timeout=30)
+    if result.returncode != expected:
+        raise SystemExit(f"{argv}: expected exit {expected}, got {result}")
+    return result
+
+
+def native(compiler, cc, flags, source, size, output):
+    generated = output / f"{source.stem}.c"
+    binary = output / source.stem
+    run(compiler, "--check", source)
+    run(compiler, "--emit-c17-to", generated, source)
+    run(cc, *flags, generated, TRACE,
+        "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
+    expected = (
+        f"A1:{size} A2:{size} F1 F2",
+        f"N1:{size}",
+        f"A1:{size} N2:{size} F1",
+    )
+    for failed, trace in enumerate(expected):
+        env = dict(os.environ, P2507_FAIL=str(failed))
+        result = run(binary, env=env)
+        if result.stderr or result.stdout.split() != trace.encode().split():
+            raise SystemExit(f"{source.name} allocation {failed}: "
+                             f"expected {trace}, got {result}")
+
+
+def reject(compiler, source, code, output):
+    generated = output / f"{source.stem}.c"
+    generated.write_bytes(SENTINEL)
+    for flags in (("--check",), ("--emit-c17-to", generated)):
+        result = run(compiler, *flags, source, expected=3)
+        if result.stdout or f"[{code}]".encode() not in result.stderr:
+            raise SystemExit(f"{source.name} {flags[0]}: expected {code}, got {result}")
+    if generated.read_bytes() != SENTINEL:
+        raise SystemExit(f"{source.name}: changed a named output on rejection")
+
+
+def main():
+    compiler, cc, sanitizer = sys.argv[1:]
+    flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-O2"]
+    if sanitizer != "none":
+        flags.extend([f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"])
+
+    with tempfile.TemporaryDirectory(prefix="newlang-holding-") as directory:
+        output = Path(directory)
+        for filename, size in (("exact-native.nl", 40), ("letter_case.pank", 1),
+                               ("corresponding.nl", 40)):
+            native(compiler, cc, flags, INPUTS / filename, size, output)
+
+        # A Return edge and different declaration order use the same proof.
+        exact = (INPUTS / "exact-native.nl").read_text()
+        head, rest = exact.split("    match value {", 1)
+        arms, main = rest.split("\n    }\n}\n\nfn main()", 1)
+        explicit = head + "    return match value {" + arms + "\n    };\n}\n\nfn main()" + main
+        explicit = explicit.replace(
+            "original: ptr<Node>, capacity: Allocation, life: LifetimeDomain",
+            "life: LifetimeDomain, original: ptr<Node>, capacity: Allocation",
+        ).replace("sum Holding { Empty, Held(Owner), }", "sum Holding { Held(Owner), Empty, }")
+        source = output / "explicit-return.nl"
+        source.write_text(explicit)
+        native(compiler, cc, flags, source, 40, output)
+
+        for filename, code in (
+            ("unreleased-definition.nl", "P5-SCOPE-OBLIGATION"),
+            ("wildcard-definition.nl", "P6-PAYLOAD-DISCARD"),
+        ):
+            reject(compiler, INPUTS / filename, code, output)
+
+        # Exchange just one authority between two live, same-typed owners.
+        text = (INPUTS / "corresponding.nl").read_text()
+        left = "let owner_a = Owner { original: pointer, capacity: a, life: life };"
+        right = "let owner_b = Owner { original: pointer_b, capacity: b, life: life_b };"
+        if text.count(left) != 1 or text.count(right) != 1:
+            raise SystemExit("missing the two-owner comparison")
+        for name, a, b, code in (
+            ("other-allocation", "capacity: a", "capacity: b", "P193-CALL-BACKING"),
+            ("other-domain", "life: life ", "life: life_b ", "P193-CALL-DOMAIN"),
+        ):
+            source = output / f"{name}.nl"
+            source.write_text(text.replace(left, left.replace(a, b)).replace(
+                right, right.replace(b, a)
+            ))
+            reject(compiler, source, code, output)
+
+
+if __name__ == "__main__":
+    main()
