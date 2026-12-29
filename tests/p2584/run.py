@@ -131,6 +131,25 @@ MANY = "fn f(%s) -> usize {\n%s    usize(0)\n}\n" % (
     "".join(f"    let b{i} = a{i} - usize(3);\n" for i in range(8)),
 )
 RIGHT = "fn f(a: usize, b: usize) -> usize { if (b < a) { a - b } else { b } }\n"
+DOT_LEN = {
+    "array length": (
+        "fn main() -> unit {\n"
+        "    let x = Array<u8,2>{u8(1), u8(2)};\n"
+        "    let n = %s;\n"
+        "    assert(n == usize(2));\n}\n",
+        "loan_read(x) { |r| len(array_span(r)) }",
+        3,
+    ),
+    "field named len": (
+        "struct Counts { len: usize }\n"
+        "fn main() -> unit {\n"
+        "    let x = Counts{len: usize(2)};\n"
+        "    let n = %s;\n"
+        "    assert(n == usize(2));\n}\n",
+        "x@len",
+        4,
+    ),
+}
 PLACE = re.compile(r"^[^:\n]*:(\d+):\d+-\d+:\d+: error\([a-z]+\)\[([^]]+)\]", re.M)
 
 
@@ -165,6 +184,27 @@ def main(compiler):
             expect(name + ", C", (status, sorted(p.name for p in
                                                  Path(directory).iterdir())),
                    (before[0], [path.name]))
+        for name, (source, valid, line) in DOT_LEN.items():
+            path.write_text(source % "x.len")
+            plain = run("--check", path.name)
+            expect(name + ", verdict", plain[:2], (3, ""))
+            expect(name + ", location", PLACE.findall(plain[2]),
+                   [(str(line), "SOURCE-DOT-RESERVED")])
+            advice = "Use `value@len` for a field named `len`, or `len(span)`"
+            expect(name + ", advice", advice in plain[2], True)
+            for entry in [("--check",), ("--emit-c17-to", "out.c"),
+                          ("--emit-c-library", "out")]:
+                found = run("--errors=some", *entry, path.name)
+                expect(f"{name}, {entry}, verdict", found[:2], plain[:2])
+                expect(f"{name}, {entry}, first", found[2].startswith(plain[2]),
+                       True)
+                expect(f"{name}, {entry}, edit", "fix:" in found[2], False)
+            expect(name + ", outputs", sorted(p.name for p in
+                                             Path(directory).iterdir()),
+                   [path.name])
+            path.write_text(source % valid)
+            expect(name + ", ordinary spelling", run("--check", path.name),
+                   (0, "", ""))
         path.write_text(MANY)
         for flag, count in ("one", 1), ("some", 5):
             out = run("--check", f"--errors={flag}", path.name)[2]
@@ -172,7 +212,7 @@ def main(compiler):
         path.write_text(RIGHT)
         expect("a right program", run("--check", "--errors=some", path.name),
                (0, "", ""))
-    print("\n".join(wrong) or f"{len(CASES) + 2} cases")
+    print("\n".join(wrong) or f"{len(CASES) + len(DOT_LEN) + 2} cases")
     return bool(wrong)
 
 
