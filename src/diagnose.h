@@ -44,7 +44,8 @@ typedef struct {
     NLFixTrust trust;
     NLEdit edits[NL_REPAIR_EDITS];
     size_t edit_count;
-    char *words; /* owned; may be NULL */
+    char *words;           /* owned; may be NULL */
+    bool apply_if_checked; /* a supported likely spelling for --fix */
 } NLFix;
 
 typedef struct {
@@ -115,9 +116,13 @@ typedef enum {
 typedef NLRecheck NLRechecker(void *context, const NLSource *copy,
                               NLRefusal *out);
 
-/* Writes the source only when its safe spelling edits leave a checked unit. */
-NLRecheck nl_fix_source(FILE *stream, const NLSource *source,
+/* Writes the checked unit and lists the spelling edits that were applied. */
+NLRecheck nl_fix_source(FILE *stream, FILE *notes, const NLSource *source,
                         NLRechecker *recheck, void *context);
+
+/* Reports advice for the original refusal without checking edited copies. */
+void nl_diagnose_first(FILE *stream, const NLSource *source,
+                       const NLRefusal *first);
 
 /* Reports what else is refused after `first`, which has been reported. At most
  * `each` findings of one function are shown; zero shows all of them. */

@@ -16,8 +16,15 @@ ARITHMETIC_NOTES = (
     "note: on this path the left operand is bounded by [0, 4294967295] "
     "and the right operand by [0, 255]",
     "note: prove that the mathematical result of `left + right` fits in u32 [0, 4294967295]",
+    "note: needed here: acc + u32(read(element(view, i))) must fit in u32; "
+    "compare it in an if before this, and choose what the other branch does",
+    "note: or compute in a wider type, if larger values are valid",
+    "note: or, if other values are a mistake that must stop the program, "
+    "write before this statement: let part = u32(read(element(view, i))); "
+    "assert(acc <= u32(4294967295) - part); and use the new name here",
 )
 ARITY = "error(semantic)[P3-ARITY]: argument count differs from resolved signature"
+ARITY_NOTES = ("note: it is declared as `fn sum(input: Array<u8,4>) -> u32`",)
 
 
 def check_rejection(compiler, source, directory, diagnostic, notes):
@@ -54,7 +61,7 @@ def main(compiler, host, sanitizer):
             ("accumulate", original, f"5:61-5:62: {ARITHMETIC}", ARITHMETIC_NOTES),
             ("nested", nested, f"5:61-5:62: {ARITHMETIC}", ARITHMETIC_NOTES),
             ("nested-arity", nested.replace("{ sum(input) }", "{ sum() }"),
-             f"9:42-9:45: {ARITY}", ()),
+             f"9:42-9:45: {ARITY}", ARITY_NOTES),
         ):
             directory = root / name
             directory.mkdir()

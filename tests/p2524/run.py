@@ -240,7 +240,12 @@ def lines(compiler, work):
         source.write_text(faulty.replace("NAME", name))
         result = run(compiler, "--check", source)
         refused(result, source, "SPAN-ELEMENT-BOUNDS", 2)
-        assert result.stderr.count("\n") == 1, result
+        assert result.stderr.splitlines()[1:] == [
+            "note: needed here: at must be below len(s); "
+            "compare it in an if before this, and choose what the other branch does",
+            "note: or, if other values are a mistake that must stop the program, "
+            "write before this statement: assert(at < len(s));",
+        ], result
     # The end of the block where the owner is left, and not the whole block.
     source.write_text("fn left() -> unit {\n    match try_heap_array<u8>(usize(8)) {\n"
                       "        None => { unit },\n        Some(w) => {\n            unit\n        },\n    }\n}\n"
