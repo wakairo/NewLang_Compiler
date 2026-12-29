@@ -16294,7 +16294,7 @@ static bool freshen_owner_scalars(Check *check, NLValueId owner,
     for (size_t i = 0; i < old.field_count; ++i) {
         const NLValueId member = old.fields[i];
         const NLTypeId type = c->values[member - 1].type;
-        if (type == nl_semantic_domain_type(c)) {
+        if (!nl_ordinary_scalar_loan_type(c, type)) {
             fields[i] = member;
             continue;
         }
@@ -16463,8 +16463,9 @@ static NLValueId exit_domain_product(Check *check, NLValueId initial,
     if (!fields || !incoming)
         return 0;
     for (size_t i = 0; i < original.field_count; ++i) {
-        if (original.fields[i] == domain) {
-            fields[i] = domain;
+        const NLValueId member = original.fields[i];
+        if (!nl_ordinary_scalar_loan_type(c, c->values[member - 1].type)) {
+            fields[i] = member;
             continue;
         }
         for (size_t edge = 0; edge < count; ++edge)
