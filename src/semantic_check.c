@@ -38,7 +38,7 @@ typedef struct LoopControl {
     NLControlTarget *target;
     NLControlState *entry;
     NLLoopHeader *header;
-    bool unrepeated;      /* no header: a second iteration has no rule yet */
+    bool unrepeated;         /* no header: a second iteration has no rule yet */
     uint32_t rebuilt_owners; /* slots whose owner wrappers were rebuilt */
     const NLCheckedFragment
         *replay_body; /* ordered control and generic C17 nodes */
@@ -12617,7 +12617,8 @@ bool nl_copy_edge_changes(const NLSemanticContext *entry,
     const Check frame = {.context = (NLSemanticContext *)entry,
                          .replayed_changes = allowed};
     const NLValueId result = move_count == 1 ? moves[0].to : 0;
-    return ordinary_arm_post(&frame, edge, 0, result, moves, move_count, updates);
+    return ordinary_arm_post(&frame, edge, 0, result, moves, move_count,
+                             updates);
 }
 
 static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
@@ -16363,6 +16364,10 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
                              nl_control_carried_package(entry, type, slots[i]);
         const NLSemanticTypeView view = c->types[type - 1].view;
         if (carried && view.kind == NL_TYPE_SUM && !view.is_copy) {
+            if (nl_control_affine_sum_slot(entry, type, slots[i])) {
+                values[i] = slots[i];
+                continue;
+            }
             fail(body, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
                  "P14-LOOP-PRECISION",
                  "the loop header cannot retain this non-Copy sum package");
@@ -16436,7 +16441,8 @@ static bool continue_changes(const Check *check, const LoopControl *loop,
         for (size_t slot = 0; slot < loop->count; ++slot) {
             if (!(loop->rebuilt_owners & (UINT32_C(1) << slot)))
                 continue;
-            const NLOwnerMove move = {loop->slots[slot], edge->values[slot].value};
+            const NLOwnerMove move = {loop->slots[slot],
+                                      edge->values[slot].value};
             if (!nl_control_same_owner_product(check->context, move.from, post,
                                                move.to))
                 return false;
@@ -16477,9 +16483,8 @@ static NLValueId break_owner_origin(const NLSemanticContext *entry,
             continue;
         const NLValueId initial = loop->slots[slot];
         size_t edge = 0;
-        while (edge < count &&
-               nl_control_same_owner_product(entry, initial, posts[edge],
-                                             values[edge]))
+        while (edge < count && nl_control_same_owner_product(
+                                   entry, initial, posts[edge], values[edge]))
             ++edge;
         if (edge == count)
             return initial;
@@ -16490,9 +16495,9 @@ static NLValueId break_owner_origin(const NLSemanticContext *entry,
 /* Join only Copy data. The caller has matched each authority and pointer at
  * every normal exit. Those fields retain their original identity. */
 static NLValueId exit_owner_product(Check *check, NLValueId initial,
-                                     const NLSemanticContext *const *posts,
-                                     const NLValueId *values, size_t count,
-                                     NLSourceSpan span)
+                                    const NLSemanticContext *const *posts,
+                                    const NLValueId *values, size_t count,
+                                    NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     const NLSemanticValueView original = c->values[initial - 1];

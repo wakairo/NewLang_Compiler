@@ -1072,8 +1072,22 @@ bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
             nl_link_pointer_package(c, type, c->values[value - 1]));
 }
 
+/* A known affine sum can continue with the original variant and payload.
+ * Its package is checked in place and never passed to the Copy join. */
+bool nl_control_affine_sum_slot(const NLSemanticContext *c, NLTypeId type,
+                                NLValueId value)
+{
+    NLSemanticValueView v;
+    return nl_ordinary_sum_type(c, type) && !c->types[type - 1].view.is_copy &&
+           !c->types[type - 1].view.owns_heap && nl_sum_authority(c, type) &&
+           nl_semantic_value_view(c, value, &v) && v.variant &&
+           v.carrier == NL_CARRIER_LOOSE && !v.owner_place && !v.sum_owner &&
+           !v.aggregate_owner && nl_ordinary_sum_package(c, type, value);
+}
+
 /* Rewrapping may change Copy data, while direct pointers retain their exact
- * referent and authority relation. The product type has already been checked. */
+ * referent and authority relation. The product type has already been checked.
+ */
 bool nl_control_owner_copy_field(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_member_type(c, type) &&
@@ -1100,7 +1114,8 @@ static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
     for (size_t i = 0; i < a->values[id - 1].field_count; ++i)
         if (!same_owner(a, b, a->values[id - 1].fields[i], depth + 1))
             return false;
-    return true;
+    const NLValueId payload = a->values[id - 1].sum_payload;
+    return !payload || same_owner(a, b, payload, depth + 1);
 }
 /* A pointer field still names a live root with the same incarnation, range,
  * governing Domain and backing. Its owners must actually be in this product.
@@ -1120,12 +1135,14 @@ static bool same_owner_root(const NLSemanticContext *a,
     const NLSemanticPlaceView last = b->places[ref.place - 1];
     if (!first.live || !last.live || !first.independent_root ||
         !last.independent_root || first.stand_in || last.stand_in ||
-        first.unreached || last.unreached || first.parent_sum || last.parent_sum ||
-        first.parent_aggregate || last.parent_aggregate ||
-        first.type != a->types[p.type - 1].view.target || last.type != first.type ||
-        first.incarnation != ref.incarnation || last.incarnation != ref.incarnation ||
-        !first.governing_domain || first.governing_domain != last.governing_domain ||
-        !first.placement.region || first.placement.region != last.placement.region ||
+        first.unreached || last.unreached || first.parent_sum ||
+        last.parent_sum || first.parent_aggregate || last.parent_aggregate ||
+        first.type != a->types[p.type - 1].view.target ||
+        last.type != first.type || first.incarnation != ref.incarnation ||
+        last.incarnation != ref.incarnation || !first.governing_domain ||
+        first.governing_domain != last.governing_domain ||
+        !first.placement.region ||
+        first.placement.region != last.placement.region ||
         first.placement.start != last.placement.start ||
         first.placement.length != last.placement.length)
         return false;
@@ -1134,8 +1151,9 @@ static bool same_owner_root(const NLSemanticContext *a,
         const NLSemanticValueView member = a->values[product.fields[i] - 1];
         domain |= member.type == nl_semantic_domain_type(a) &&
                   member.domain == first.governing_domain;
-        allocation |= a->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION &&
-                      member.allocation_region == first.placement.region;
+        allocation |=
+            a->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION &&
+            member.allocation_region == first.placement.region;
     }
     return domain && allocation;
 }
@@ -1153,10 +1171,11 @@ static bool same_owner_authority(const NLSemanticContext *a,
     const NLSemanticTypeKind kind = a->types[v.type - 1].view.kind;
     const NLBackingRegionId region =
         kind == NL_TYPE_ALLOCATION ? v.allocation_region : v.occupancy.region;
-    return (kind == NL_TYPE_ALLOCATION || kind == NL_TYPE_STORAGE) &&
-           region && region <= a->region_count && region <= b->region_count &&
+    return (kind == NL_TYPE_ALLOCATION || kind == NL_TYPE_STORAGE) && region &&
+           region <= a->region_count && region <= b->region_count &&
            a->regions[region - 1].view.live &&
-           nl_raw_same_backing(&a->regions[region - 1], &b->regions[region - 1]);
+           nl_raw_same_backing(&a->regions[region - 1],
+                               &b->regions[region - 1]);
 }
 
 /* Match each authority field against the same position in the outgoing
@@ -1393,8 +1412,7 @@ static bool changed_loop_frame(const NLLoopHeader *h,
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(a, b, h->changes, moves, move_count,
-                              updates) ||
+    if (!nl_copy_edge_changes(a, b, h->changes, moves, move_count, updates) ||
         !nl_raw_includes(start, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
@@ -1660,7 +1678,8 @@ bool nl_control_ordinary_loop_header(const NLLoopHeader *header)
     for (size_t i = 0; i < header->count; ++i) {
         const NLTypeId slot = entry->values[header->slots[i] - 1].type;
         const NLSemanticTypeView type = entry->types[slot - 1].view;
-        if (carried_owner(entry, slot))
+        if (carried_owner(entry, slot) ||
+            nl_control_affine_sum_slot(entry, slot, header->slots[i]))
             continue;
         if (!type.is_copy ||
             (!nl_integer_kind(type.kind) && type.kind != NL_TYPE_BOOL &&
@@ -1711,7 +1730,8 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         const NLValueId initial = header->slots[i];
         const NLTypeId type = entry->values[initial - 1].type;
         /* An owner enters each iteration as itself. */
-        const bool owned = carried_owner(entry, type);
+        const bool owned = carried_owner(entry, type) ||
+                           nl_control_affine_sum_slot(entry, type, initial);
         NLSemanticBindingView binding;
         NLSemanticValueView value;
         /* An expression of type unit need not have a value of its own. */

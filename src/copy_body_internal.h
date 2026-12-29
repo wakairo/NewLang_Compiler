@@ -164,8 +164,8 @@ bool nl_copy_same_types(const NLSemanticContext *, const NLSemanticContext *);
  * False when it changes anything else, or a root without an allowed change. */
 bool nl_copy_edge_changes(const NLSemanticContext *entry,
                           const NLSemanticContext *edge, const bool *allowed,
-                         const NLOwnerMove *moves, size_t move_count,
-                         bool *updates);
+                          const NLOwnerMove *moves, size_t move_count,
+                          bool *updates);
 bool nl_copy_same_arm_types(const NLSemanticContext *,
                             const NLSemanticContext *);
 #endif
