@@ -185,6 +185,7 @@ typedef struct NLFunctionBody {
     size_t count;
     char *foreign; /* its name in C, or NULL (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
+    uint64_t custody_cases; /* independently checked variants of formal zero */
 } NLFunctionBody; /* immutable plan; only ownership count is mutable */
 
 typedef struct {

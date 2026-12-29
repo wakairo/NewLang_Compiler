@@ -2192,7 +2192,16 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLTypeEntry *sum = &f->context->types[type - 1];
     if (borrowed && !sum->view.is_copy && mode.access != NL_ACCESS_READ)
         return false;
-    if (match->item_count != sum->view.variant_count)
+    const bool custody_case =
+        !borrowed && match->item_count == 1 && match->variant &&
+        match->variant == value.variant &&
+        !f->context->definition_owner_values &&
+        nl_custody_sum_type(f->context, type) && frame->function &&
+        input->kind == NL_CHECKED_IDENTIFIER &&
+        input->symbol == frame->function->first_formal &&
+        (copy_call_declaration(frame->function)->body->custody_cases &
+         nl_sem_variant_bit(match->variant));
+    if (match->item_count != sum->view.variant_count && !custody_case)
         return false;
     if (!borrowed && !joined_change &&
         (match->normal_arms == 1 || owned_replay)) {
@@ -2213,6 +2222,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!arm || arm->h_origin != f->h_origin || arm->source != f->source ||
             !copy_call_context(arm->context) || arm->context == f->context ||
             !root || root->kind != NL_CHECKED_MATCH_ARM || !root->variant ||
+            (custody_case && (root->variant != match->variant ||
+                              arm->context->definition_owner_values)) ||
             root->variant > sum->view.variant_count || seen[root->variant - 1])
             return false;
         if (arm->result_match_parent != f || arm->result_match_node != id ||
@@ -3608,9 +3619,9 @@ static bool copy_grant_identifier(const CopyCallPlan *plan,
         declared.place != actual.place ||
         (actual.value != declared.value &&
          !(owning && copy_call_written(owner, node->symbol)) &&
-         !(authority_sum && copy_call_written_custody(
-                               frame->fragment, owner, node->symbol,
-                               node->type, actual.place, actual.value))))
+         !(authority_sum &&
+           copy_call_written_custody(frame->fragment, owner, node->symbol,
+                                     node->type, actual.place, actual.value))))
         return false;
     if (owning) {
         /* The move ends the binding with the package that it holds then. */

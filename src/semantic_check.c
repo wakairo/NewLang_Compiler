@@ -1512,6 +1512,15 @@ static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
+static bool custody_terminal_signature(const NLSemanticContext *c,
+                                       const NLTypeId *parameters, size_t count,
+                                       NLTypeId result)
+{
+    return count == 1 && nl_custody_sum_type(c, parameters[0]) &&
+           (result == nl_semantic_unit_type(c) ||
+            nl_ordinary_scalar_loan_type(c, result));
+}
+
 /* A scalar pointer without a Domain in the signature can also name a lexical
  * object. Its definition keeps one symbolic target of its own. */
 static bool relative_root_pointer(const NLSemanticContext *c,
@@ -1530,7 +1539,9 @@ static bool ordinary_resource_body(const NLSemanticContext *c,
      * even when it has owner formals. */
     if (!function->body || function->owner_receiver)
         return false;
-    if (ordinary_resource_owner(c, function->result))
+    if (ordinary_resource_owner(c, function->result) ||
+        custody_terminal_signature(c, function->parameters, function->count,
+                                   function->result))
         return true;
     for (size_t i = 0; i < function->count; ++i)
         if (ordinary_resource_owner(c, function->parameters[i]))
@@ -19196,6 +19207,47 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
                : checked_match(check, syntax, init, input);
 }
 
+/* Check all tags in independent definitions. An actual case uses only the
+ * entered arm of the same formal; its whole value still comes from the caller.
+ */
+static const NLSyntaxView *custody_terminal_match(const NLFunctionBody *body)
+{
+    const NLSyntaxView *block =
+        nl_syntax_node_view(nl_syntax_tree_root(body->syntax));
+    if (!block || block->kind != NL_SYNTAX_BLOCK)
+        return NULL;
+    const NLSyntaxView *value = nl_syntax_node_view(block->data.block.tail);
+    if (!value && block->data.block.item_count == 1) {
+        const NLSyntaxView *item = nl_syntax_node_view(block->data.block.items);
+        if (item && item->kind == NL_SYNTAX_RETURN)
+            value = nl_syntax_node_view(item->data.statement.expression);
+    } else if (block->data.block.item_count) {
+        return NULL;
+    }
+    return value && value->kind == NL_SYNTAX_MATCH ? value : NULL;
+}
+
+static bool custody_formal_match(const Check *check, const NLSyntaxView *match,
+                                 NLCheckedNodeId input, NLTypeId type,
+                                 size_t variant)
+{
+    if (!variant || !check->body_function)
+        return false;
+    const NLSemanticContext *c = check->context;
+    const NLFunctionEntry *function = &c->functions[check->body_function - 1];
+    const NLCheckedNodeView *actual =
+        nl_checked_node_view(check->artifact, input);
+    return function->body &&
+           custody_terminal_signature(c, function->parameters, function->count,
+                                      function->result) &&
+           custody_terminal_match(function->body) == match &&
+           function->parameters[0] == type &&
+           actual->kind == NL_CHECKED_IDENTIFIER &&
+           actual->symbol == check->function_binding_floor + 1 &&
+           ((check->definition && !check->body_call) ||
+            (function->body->custody_cases & nl_sem_variant_bit(variant)));
+}
+
 static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                      NLCheckedNodeId init, NLValueId input)
 {
@@ -19252,6 +19304,9 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         !array_match && (nl_ordinary_copy_sum_type(c, type) || borrowed_affine);
     const bool owned_match = !borrowed && nl_ordinary_sum_type(c, type) &&
                              !c->types[type - 1].view.is_copy;
+    const bool custody_case =
+        owned_match &&
+        custody_formal_match(check, syntax, init, type, value.variant);
     if (check->in_match_arm && !check->allocated_slice && !result_match &&
         !(owned_match && nl_custody_sum_type(c, type))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
@@ -19352,13 +19407,14 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                      "use");
                 return 0;
             }
-    NLCheckedNodeId id =
-        add(check, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH,
-                                       .span = syntax->span,
-                                       .initializer = init,
-                                       .borrowed_match = borrowed,
-                                       .match_binding_prefix = c->binding_count,
-                                       .item_count = count});
+    NLCheckedNodeId id = add(
+        check, (NLCheckedNodeView){.kind = NL_CHECKED_MATCH,
+                                   .span = syntax->span,
+                                   .initializer = init,
+                                   .borrowed_match = borrowed,
+                                   .variant = custody_case ? value.variant : 0,
+                                   .match_binding_prefix = c->binding_count,
+                                   .item_count = custody_case ? 1 : count});
     if (id == 0)
         return 0;
 
@@ -19382,6 +19438,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool impossible = paths && paths->impossible;
     PathChoices choices[NL_SEMANTIC_MAX_VARIANTS] = {{0}};
     for (size_t i = 0; i < count; ++i) {
+        if (custody_case && variants[i] != value.variant)
+            continue;
         if (variants[i] == value.variant)
             actual_index = i;
         const NLSyntaxView *a = nl_syntax_node_view(arms[i]);
@@ -19416,6 +19474,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                 result_match || owned_match ? c->value_count : 0,
             .branch_fact_prefix =
                 result_match || owned_match ? c->last_value_fact : 0};
+        if (custody_case)
+            branch.artifact->result_match_arm_index = 0;
         if (!host(&branch,
                   nl_h_custody_attach(check->artifact, branch.artifact),
                   a->span))
@@ -19627,7 +19687,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     }
     const NLCheckedFragment *selected_owner =
         owned_match && value.variant && actual_index < count
-            ? nl_checked_match_arm(check->artifact, id, actual_index)
+            ? nl_checked_match_arm(check->artifact, id,
+                                   custody_case ? 0 : actual_index)
             : NULL;
     const bool known_owner_arm =
         selected_owner &&
@@ -19688,7 +19749,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool normal_replay =
         result_match || (!array_update && (check->definition || check->loop));
     size_t chosen_index =
-        known_owner_arm
+        known_owner_arm || custody_case
             ? actual_index
             : (normal_replay ? (normal == 0 ? 0 : normal_index) : actual_index);
     const NLSyntaxView *chosen_arm = nl_syntax_node_view(arms[chosen_index]);
@@ -22384,15 +22445,15 @@ static bool five_tail_writer_definition(Check *check,
 /* Check the exact relation independently. The actual-body checker performs
  * the transfer in the instantiated world, through ordinary replace. */
 static bool custody_replace_definition(Check *check,
-                                        const NLFunctionEntry *entry)
+                                       const NLFunctionEntry *entry)
 {
     const NLFunctionBody *plan = entry->body;
     const NLSyntaxView *block =
         nl_syntax_node_view(nl_syntax_tree_root(plan->syntax));
-    const NLSyntaxView *call = block->kind == NL_SYNTAX_BLOCK &&
-                                       !block->data.block.item_count
-                                   ? nl_syntax_node_view(block->data.block.tail)
-                                   : NULL;
+    const NLSyntaxView *call =
+        block->kind == NL_SYNTAX_BLOCK && !block->data.block.item_count
+            ? nl_syntax_node_view(block->data.block.tail)
+            : NULL;
     const NLSource *source = check->source;
     check->source = plan->source;
     bool valid = false;
@@ -22415,10 +22476,11 @@ static bool custody_replace_definition(Check *check,
                 nl_syntax_node_view(next->data.constructor.type);
             const NLTypeEntry *sum = &check->context->types[entry->result - 1];
             const bool same_sum =
-                qualifier ? qualifier->kind == NL_SYNTAX_TYPE_NAME &&
-                                equal_name(check, qualifier->data.name, sum->name)
-                          : equal_name(check, next->data.constructor.qualifier,
-                                       sum->name);
+                qualifier
+                    ? qualifier->kind == NL_SYNTAX_TYPE_NAME &&
+                          equal_name(check, qualifier->data.name, sum->name)
+                    : equal_name(check, next->data.constructor.qualifier,
+                                 sum->name);
             if (same_sum && payload && payload->kind == NL_SYNTAX_EXPR_NAME &&
                 equal_name(check, payload->data.name, plan->parameter_names[1]))
                 for (size_t i = 0; i < sum->view.variant_count; ++i)
@@ -22518,6 +22580,8 @@ static bool check_definition_path(Check *registration, size_t function_id,
     NLSemanticContext *c = definition.context;
     clear_definition_state(c);
     const NLFunctionEntry function = c->functions[function_id - 1];
+    const bool custody_terminal = custody_terminal_signature(
+        c, function.parameters, function.count, function.result);
     const bool model_owners = ordinary_resource_body(c, &function);
     definition.allocated_slice = model_owners;
     definition.function_result = function.result;
@@ -22544,6 +22608,22 @@ static bool check_definition_path(Check *registration, size_t function_id,
         const NLTypeId type = function.parameters[i];
         const NLSemanticTypeView t = c->types[type - 1].view;
         NLSemanticValueView value = {.type = type};
+        if (custody_terminal) {
+            value.variant = arm + 1;
+            const NLTypeId payload = c->types[type - 1].variant_types[arm];
+            if (payload && !(value.sum_payload = unknown_owner_product(
+                                 &definition, payload, span)))
+                goto failure;
+            values[i] = new_value(&definition, value, span);
+            if (!values[i])
+                goto failure;
+            if (value.sum_payload) {
+                NLSemanticValueView *member = &c->values[value.sum_payload - 1];
+                member->carrier = NL_CARRIER_SUM;
+                member->sum_owner = values[i];
+            }
+            continue;
+        }
         NLValueId domain = 0;
         if (ordinary_domain_read_ref(c, type) ||
             type == nl_semantic_domain_type(c)) {
@@ -23033,6 +23113,38 @@ static bool check_definition_searching(Check *registration, size_t function_id)
     summary_restart(registration->context, function_id);
     const bool owner_selector = nl_owner_choice_signature(
         registration->context, entry->parameters, entry->count, entry->result);
+    if (custody_terminal_signature(registration->context, entry->parameters,
+                                   entry->count, entry->result)) {
+        NLFunctionBody *const body = entry->body;
+        if (entry->summary || entry->cycle || entry->enters_cycle) {
+            fail(registration, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+                 nl_syntax_node_view(nl_syntax_tree_root(body->syntax))->span,
+                 "P11-RECURSIVE-ANALYSIS-PRECISION",
+                 "a custody terminal needs a finite direct call body");
+            return false;
+        }
+        if (!custody_terminal_match(body)) {
+            fail(registration, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
+                 nl_syntax_node_view(nl_syntax_tree_root(body->syntax))->span,
+                 "CUSTODY-TERMINAL-MATCH",
+                 "a custody terminal needs a whole match at function exit");
+            return false;
+        }
+        const size_t count =
+            registration->context->types[entry->parameters[0] - 1]
+                .view.variant_count;
+        uint64_t cases = 0;
+        body->custody_cases = 0;
+        for (size_t i = 0; i < count; ++i) {
+            if (!check_definition_paths(registration, function_id, false, i,
+                                        NULL))
+                return false;
+            cases |= nl_sem_variant_bit(i + 1);
+        }
+        body->custody_cases = cases;
+        summary_complete(registration->context, function_id);
+        return true;
+    }
     if (!(entry->summary ? check_cycle_definition(registration, function_id)
                          : check_definition_paths(registration, function_id,
                                                   owner_selector, 0, NULL) &&
@@ -24948,6 +25060,8 @@ register_function_unit(NLSemanticContext *context,
             nl_owner_choice_signature(check.context, types, parameter, result);
         const bool custody =
             custody_replace_signature(check.context, types, parameter, result);
+        const bool custody_terminal =
+            custody_terminal_signature(check.context, types, parameter, result);
         if (owner_selector) {
             if (!recursive || count != 1 || !strcmp(d->name, "main"))
                 goto signature_limit;
@@ -24968,7 +25082,7 @@ register_function_unit(NLSemanticContext *context,
                 goto failure;
             }
             ++owner_receivers;
-        } else if ((!affine_relay && !custody &&
+        } else if ((!affine_relay && !custody && !custody_terminal &&
                     !body_signature(check.context, types, parameter, result)) ||
                    (mixed &&
                     nl_ordinary_copy_product_type(check.context, result))) {
@@ -24976,7 +25090,7 @@ register_function_unit(NLSemanticContext *context,
         }
         NLCheckStatus registered;
         if (relay || affine_relay || owner_selector || custody ||
-            nl_fixed_array_type(check.context, result) ||
+            custody_terminal || nl_fixed_array_type(check.context, result) ||
             nl_ordinary_copy_product_type(check.context, result) ||
             nl_owner_product_type(check.context, result)) {
             NLFunctionBody *body = NULL;

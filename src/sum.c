@@ -42,7 +42,7 @@ bool nl_ordinary_sum_unknown(const NLSemanticContext *c, NLSemanticValueView v)
 /* A Held occurrence transports the existing member IDs of its actual
  * product. Semantic world validation still owns the raw and Domain records. */
 static bool custody_payload(const NLSemanticContext *c, NLValueId id,
-                             NLSemanticValueView v)
+                            NLSemanticValueView v)
 {
     const NLTypeEntry *owner = &c->types[v.type - 1];
     if (v.field_count != owner->view.field_count ||
@@ -66,10 +66,11 @@ static bool custody_payload(const NLSemanticContext *c, NLValueId id,
         } else if (member.type == nl_semantic_domain_type(c)) {
             if (!member.domain || member.domain > c->domain_count)
                 return false;
-        } else if (c->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION &&
-                   (!member.allocation_region ||
-                    member.allocation_region > c->region_count)) {
-            return false;
+        } else if (c->types[member.type - 1].view.kind == NL_TYPE_ALLOCATION) {
+            const bool formal = v.fields[i] <= c->definition_owner_values;
+            if ((!member.allocation_region && !formal) ||
+                member.allocation_region > c->region_count)
+                return false;
         }
     }
     return true;
