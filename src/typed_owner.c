@@ -50,11 +50,12 @@ static Role error(Infer *i, NLSourceSpan span, NLCheckStatus status,
     if (i->status == NL_CHECK_OK) {
         i->status = status;
         i->diagnostic = (NLCheckDiagnostic){
-            {NL_DIAG_ERROR,
-             status == NL_CHECK_ANALYSIS_PRECISION_LIMIT ? "precision"
-                                                         : "semantic",
-             code, message, NULL, NULL, 0},
-            span};
+            .diagnostic = {NL_DIAG_ERROR,
+                           status == NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                               ? "precision"
+                               : "semantic",
+                           code, message, NULL, NULL, 0},
+            .span = span};
     }
     return U;
 }
@@ -329,12 +330,13 @@ static NLCheckStatus relation_error(NLCheckDiagnostic *out,
                                     const char *code, const char *message)
 {
     if (out != NULL)
-        *out = (NLCheckDiagnostic){{NL_DIAG_ERROR,
-                                    status == NL_CHECK_ANALYSIS_PRECISION_LIMIT
-                                        ? "precision"
-                                        : "semantic",
-                                    code, message, NULL, NULL, 0},
-                                   span};
+        *out = (NLCheckDiagnostic){
+            .diagnostic = {NL_DIAG_ERROR,
+                           status == NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                               ? "precision"
+                               : "semantic",
+                           code, message, NULL, NULL, 0},
+            .span = span};
     return status;
 }
 

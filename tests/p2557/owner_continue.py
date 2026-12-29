@@ -9,6 +9,9 @@ POSITIVE = (
     "rebuild-owner-continue",
     "owner-two-continues",
     "owner-break-raw-write",
+    "owner-independent-counter",
+    "owner-counter-raw-break",
+    "owner-root-tuple-continue",
 )
 NEGATIVE = {
     "owner-continue-duplicate": "P3-USE-AFTER-CONSUME",
@@ -16,6 +19,9 @@ NEGATIVE = {
     "owner-continue-unsettled": "P5-SCOPE-OBLIGATION",
     "owner-break-replacement": "P14-LOOP-PRECISION",
     "owner-second-iteration-overflow": "USIZE-ADDITION-PRECISION",
+    "owner-counter-overflow": "USIZE-ADDITION-PRECISION",
+    "owner-root-wrong-domain": "P14-LOOP-CARRY",
+    "owner-counter-raw-uninitialized": "P4-UNSPECIFIED-READ",
 }
 SENTINEL = b"named output remains intact\n"
 

@@ -89,7 +89,8 @@ static NLCheckStatus load(const char *path, NLCheckedFragment **out,
         goto done;
     NLParseDiagnostic parsed = {0};
     if (nl_parser_parse_function_unit(parser, &unit, &parsed) != NL_PARSE_OK) {
-        *diagnostic = (NLCheckDiagnostic){parsed.diagnostic, parsed.span};
+        *diagnostic = (NLCheckDiagnostic){.diagnostic = parsed.diagnostic,
+                                          .span = parsed.span};
         s = NL_CHECK_SEMANTIC_UNSUPPORTED;
         goto done;
     }

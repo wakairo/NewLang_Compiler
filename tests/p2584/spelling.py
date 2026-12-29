@@ -63,6 +63,33 @@ def main():
             for k, row in enumerate(part, 1):
                 if k not in lines:
                     failures.append(f"together: {row[0]} is not reported")
+
+        foreign = {
+            "fn f(a: u8) -> bool { if (a = u8(1)) { true } else { false } }\n":
+                "write `==` to compare values",
+            "fn f(x: u8) -> unit { let r = &x; unit }\n":
+                "`loan_read(value) { |r| ... }`",
+            "fn f() -> unit { const k = u8(1); unit }\n":
+                "`let name = value`",
+        }
+        for source, words in foreign.items():
+            if words not in run(source, words):
+                failures.append(f"missing advice: {words}")
+
+        source = ("fn f(x: u8) -> u8 { if (x == u8(1)) { x } "
+                  "else if (x == u8(2)) { x } else { u8(0) } }\n"
+                  "fn g() -> u8 { return u8(1) }\n")
+        fixed = source.replace("else if", "else { if", 1).replace(
+            "else { u8(0) } }", "else { u8(0) } } }", 1).replace(
+                "return u8(1) }", "return u8(1); }", 1)
+        for original, expected in ((source, fixed), (fixed, fixed),
+                                   (source + next(iter(foreign)).replace("fn f(", "fn h("), "")):
+            pathlib.Path(path).write_text(original)
+            result = subprocess.run([compiler, "--fix", path], capture_output=True,
+                                    text=True, timeout=60)
+            if (result.returncode, result.stdout, pathlib.Path(path).read_text()) != (
+                    0 if expected else 3, expected, original):
+                failures.append(f"--fix: unexpected verdict or output: {result}")
     print("\n".join(failures) or f"{len(rows)} rows passed")
     return bool(failures)
 

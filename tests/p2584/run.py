@@ -228,9 +228,25 @@ def main(compiler):
             output.unlink()
             path.write_text(f"{function} {{ assert({bound}); {expression} }}\n")
             expect(expression + ", guarded", run("--check", path.name), (0, "", ""))
-        path.write_text("fn f(x: i32) -> i32 { x + i32(1) }\n")
-        expect("signed operation has no unsigned hint",
-               "check this bound" in run("--check", path.name)[2], False)
+        intervals = [
+            ("fn f(x: i32, y: i32) -> i32 { "
+             "if (x >= i32(-100) && x <= i32(400)) { x + y } else { i32(0) } }",
+             "[-100, 400]", "[-2147483648, 2147483647]", "+", "i32"),
+            ("fn f(x: i64) -> i64 { x * i64(-1) }",
+             "[-9223372036854775808, 9223372036854775807]", "[-1, -1]", "*", "i64"),
+            ("struct S { n: u8 }\nfn pass(x: u8) -> u8 { x }\n"
+             "fn f(r: ref<read,S>, y: u8) -> u8 { read(r@n) + pass(y) }",
+             "[0, 255]", "[0, 255]", "+", "u8"),
+        ]
+        for source, left, right, operation, kind in intervals:
+            path.write_text(source + "\n")
+            plain = run("--check", path.name)
+            expect(kind + ", interval refusal", plain[:2], (3, ""))
+            words = f"left operand is bounded by {left} and the right operand by {right}"
+            expect(kind + ", proved intervals", words in plain[2], True)
+            expect(kind + ", obligation", f"`left {operation} right` fits in {kind}" in plain[2],
+                   True)
+            expect(kind + ", no assertion suggestion", "check this bound" in plain[2], False)
         path.write_text(MANY)
         for flag, count in ("one", 1), ("some", 5):
             out = run("--check", f"--errors={flag}", path.name)[2]
@@ -238,7 +254,7 @@ def main(compiler):
         path.write_text(RIGHT)
         expect("a right program", run("--check", "--errors=some", path.name),
                (0, "", ""))
-    print("\n".join(wrong) or f"{len(CASES) + len(DOT_LEN) + len(PROOF_NOTES) + 3} cases")
+    print("\n".join(wrong) or f"{len(CASES) + len(DOT_LEN) + len(PROOF_NOTES) + len(intervals) + 2} cases")
     return bool(wrong)
 
 

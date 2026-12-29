@@ -47,6 +47,7 @@
 static const char help[] =
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
+    "       newlangc --fix SOURCE\n"
     "       newlangc --trace-definition-proofs SOURCE\n"
     "       newlangc --audit-summaries SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
@@ -56,6 +57,8 @@ static const char help[] =
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
+    "  --fix SOURCE    Apply safe spelling edits to a copy and write the\n"
+    "                 verified source to stdout.\n"
     "  --trace-definition-proofs SOURCE\n"
     "             Run --check and write tab-separated definition attempts:\n"
     "             name, call route, search, result, and proof work units.\n"
@@ -6424,8 +6427,9 @@ static int render_parse_failure(const NLSource *source,
 {
     if (kept_refusal && source == kept_source &&
         diagnostic->diagnostic.code != NULL)
-        *kept_refusal = (NLRefusal){
-            .diagnostic = {diagnostic->diagnostic, diagnostic->span}};
+        *kept_refusal =
+            (NLRefusal){.diagnostic = {.diagnostic = diagnostic->diagnostic,
+                                       .span = diagnostic->span}};
     if (diagnostic->diagnostic.code != NULL &&
         nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
                                    diagnostic))
@@ -7602,6 +7606,16 @@ static void show_more(const NLSource *source, const NLRefusal *refusal,
                     : ", because of a failure in the compiler");
 }
 
+static void show_check_notes(const char *path, const NLSource *source,
+                             const NLRefusal *refusal, bool assume_contracts)
+{
+    nl_diagnose_arithmetic_hint(stderr, source, refusal);
+    if (findings != 1 && refusal->diagnostic.diagnostic.code) {
+        CopyCheck check = {path, assume_contracts};
+        show_more(source, refusal, &check);
+    }
+}
+
 static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                         const char *export_name, FILE *output,
                                         const ExportLibrary *library,
@@ -7616,11 +7630,7 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
                                     output, library, assume_contracts, stderr,
                                     &refusal, NULL, definition_trace);
     if (result == 3)
-        nl_diagnose_arithmetic_hint(stderr, source, &refusal);
-    if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
-        CopyCheck check = {path, assume_contracts};
-        show_more(source, &refusal, &check);
-    }
+        show_check_notes(path, source, &refusal, assume_contracts);
     nl_source_destroy(source);
     return result;
 }
@@ -7679,6 +7689,31 @@ static int compile_v0(const char *path, bool check_only,
                       const char *export_name)
 {
     return compile_v0_with_contracts(path, check_only, export_name, false);
+}
+
+static int fix_source(const char *path)
+{
+    NLSource *source = NULL;
+    if (nl_source_load(path, &source) != NL_SOURCE_OK)
+        return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
+    CopyCheck check = {.path = path};
+    const NLRecheck result = nl_fix_source(stdout, source, check_copy, &check);
+    int status;
+    if (result == NL_RECHECK_REFUSED) {
+        NLRefusal refusal = {0};
+        status = compile_unit(path, source, true, NULL, NULL, NULL, false,
+                              stderr, &refusal, NULL, NULL);
+        if (status == 3)
+            show_check_notes(path, source, &refusal, false);
+    } else if (result == NL_RECHECK_ACCEPTED) {
+        status = 0;
+    } else {
+        status =
+            report_error("V0-SOURCE-FIX",
+                         "cannot verify or write corrected source", path, 1);
+    }
+    nl_source_destroy(source);
+    return status;
 }
 
 /* Local POSIX files only. The compiler never changes cwd. Parent resolution
@@ -7924,6 +7959,9 @@ int main(int argc, char **argv)
         arguments[2][0] != '-') {
         return compile_v0(arguments[2], true, NULL);
     }
+    if (argc == 3 && strcmp(arguments[1], "--fix") == 0 &&
+        arguments[2][0] != '-')
+        return fix_source(arguments[2]);
     if (argc == 3 && strcmp(arguments[1], "--trace-definition-proofs") == 0 &&
         arguments[2][0] != '-') {
         const int result = compile_v0_to_with_contracts(

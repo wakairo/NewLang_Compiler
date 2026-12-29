@@ -294,6 +294,12 @@ fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => {
 fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) {  continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(a, erase_slot<P>(v)); return d; } } }
 fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0, p, allocation); finalize_domain(d); unit }, } }
 """,
+    "carry_rebuilt_owner": """struct N { v: u8 }
+struct S { al: Allocation, p: ptr<N>, d: LifetimeDomain, n: usize }
+fn end(s: S) -> unit { let S { al, p, d, n } = s; let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(al, erase_slot<N>(v)); finalize_domain(d); unit }
+fn main() -> unit { match try_allocate_one<N>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<N>(raw); let d0 = lifetime_domain(); let q = loan_read(d0) { |w| initialize(e, N { v: u8(5) }, w) };
+let s = S { al: allocation, p: q, d: d0, n: usize(0) }; loop (s = s) { let S { al, p, d, n } = s; if (n < usize(3)) { continue(S { al: al, p: p, d: d, n: n + usize(1) }); } else { end(S { al: al, p: p, d: d, n: n }); break unit; } } } } }
+""",
 }
 
 # The code of the first diagnostic.
@@ -459,12 +465,6 @@ fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => {
     "return_received_one_keeps_the_node": ("P5-SCOPE-OBLIGATION", """struct P { x: u8, y: u8 }
 fn f(n: u8, d: LifetimeDomain, p: ptr<P>, a: Allocation) -> LifetimeDomain {  loop (i = u8(0)) { if (i < n) { if (i == u8(1)) { return d; } else { }; continue(i + u8(1)); } else { let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(a, erase_slot<P>(v)); return d; } } }
 fn main() -> unit { match try_allocate_one<P>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<P>(raw); let d0 = lifetime_domain(); let p = loan_read(d0) { |w| initialize(e, P { x: u8(5), y: u8(6) }, w) }; let d = f(u8(3), d0, p, allocation); finalize_domain(d); unit }, } }
-"""),
-    "carry_rebuilt_owner": ("P14-LOOP-CARRY", """struct N { v: u8 }
-struct S { al: Allocation, p: ptr<N>, d: LifetimeDomain, n: usize }
-fn end(s: S) -> unit { let S { al, p, d, n } = s; let v = loan_exclusive_read(d) { |w| destroy(p, w) }; deallocate(al, erase_slot<N>(v)); finalize_domain(d); unit }
-fn main() -> unit { match try_allocate_one<N>() { None => { unit }, Some(g) => { let OneBacking { allocation, raw } = g; let e = into_slot<N>(raw); let d0 = lifetime_domain(); let q = loan_read(d0) { |w| initialize(e, N { v: u8(5) }, w) };
-let s = S { al: allocation, p: q, d: d0, n: usize(0) }; loop (s = s) { let S { al, p, d, n } = s; if (n < usize(3)) { continue(S { al: al, p: p, d: d, n: n + usize(1) }); } else { end(S { al: al, p: p, d: d, n: n }); break unit; } } } } }
 """),
 }
 
