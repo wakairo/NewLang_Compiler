@@ -154,6 +154,8 @@ bool nl_control_carried_package(const NLSemanticContext *, NLTypeId, NLValueId);
 bool nl_control_affine_sum_package(const NLSemanticContext *, NLTypeId,
                                    NLValueId);
 bool nl_control_affine_sum_slot(const NLSemanticContext *, NLTypeId, NLValueId);
+bool nl_control_same_owner_value(const NLSemanticContext *,
+                                 const NLSemanticContext *, NLValueId);
 bool nl_control_owner_copy_field(const NLSemanticContext *, NLTypeId);
 typedef struct {
     NLValueId from, to;

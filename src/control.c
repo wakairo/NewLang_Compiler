@@ -1126,6 +1126,12 @@ static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
     const NLValueId payload = a->values[id - 1].sum_payload;
     return !payload || same_owner(a, b, payload, depth + 1);
 }
+
+bool nl_control_same_owner_value(const NLSemanticContext *a,
+                                 const NLSemanticContext *b, NLValueId value)
+{
+    return same_owner(a, b, value, 0);
+}
 /* A pointer field still names a live root with the same incarnation, range,
  * governing Domain and backing. Its owners must actually be in this product.
  * Their identity was checked before reaching this relation. */

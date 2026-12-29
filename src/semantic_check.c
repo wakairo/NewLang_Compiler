@@ -17008,7 +17008,9 @@ check_body:
                     c->values[value - 1].dependencies != NL_DEPENDENCY_FREE ||
                     post->values[value - 1].dependencies !=
                         NL_DEPENDENCY_FREE ||
-                    post->values[value - 1].carrier != NL_CARRIER_LOOSE) {
+                    post->values[value - 1].carrier != NL_CARRIER_LOOSE ||
+                    (nl_control_affine_sum_package(c, type, value) &&
+                     !nl_control_same_owner_value(c, post, value))) {
                     loop_precision(check, syntax->span);
                     goto cleanup;
                 }
