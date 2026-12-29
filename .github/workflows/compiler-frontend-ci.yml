@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
       - name: Determine required CTest scope
         run: python3 .github/ctest-shards/scope.py
 
@@ -83,6 +83,30 @@ jobs:
           build_started=$(date +%s)
           cmake --build build-frontend --parallel "$detected_nproc"
           echo "T762 build_wall_seconds=$(( $(date +%s) - build_started ))"
+
+      - name: Execute the independently supplied Track F driver
+        if: github.event_name == 'pull_request' && github.base_ref == 'cycle25/f-hosted-review-seed' && github.head_ref == 'cycle25/f-independent-witness' && env.LANE == 'f1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          primary=5bca166c4cddc64d53c780bc1cdaad7722109ae0
+          domain=b9575be3a15a33a664e8d3190246cafc4bed8dac
+          driver=tests/p2557/f_independent_cycle25.py
+          test "$(git rev-parse HEAD^1^)" = "$domain"
+          test "$(git rev-parse "$domain^2")" = "$primary"
+          test "$(git rev-parse "$domain^{tree}")" = 2f29711e9723bf1a2e4b0af645adb8c1f7ed0f9e
+          test "$(git rev-parse "$primary^{tree}")" = a59fcd11878d13bbe503890a15dd67ce988b3f01
+          git diff --exit-code "$domain" HEAD -- . ":!$driver" ':!.github/workflows/compiler-frontend-ci.yml'
+          git diff --exit-code HEAD^1 HEAD -- . ":!$driver"
+          git log -1 --format='F_INDEPENDENT %H %P %T'
+          git worktree add --detach "$RUNNER_TEMP/track-f-primary" "$primary"
+          CC=gcc cmake -S "$RUNNER_TEMP/track-f-primary" -B "$RUNNER_TEMP/track-f-primary-build" \
+            -DCMAKE_BUILD_TYPE=Debug -DNEWLANG_FRONTEND_ONLY=ON
+          cmake --build "$RUNNER_TEMP/track-f-primary-build" --target newlangc --parallel "$(nproc)"
+          clang --version | sed -n '1p'
+          sha256sum "$RUNNER_TEMP/track-f-primary-build/newlangc" build-frontend/newlangc "$driver"
+          python3 -B "$driver" "$RUNNER_TEMP/track-f-primary-build/newlangc" \
+            "$GITHUB_WORKSPACE/build-frontend/newlangc" "$RUNNER_TEMP/track-f-primary" "$GITHUB_WORKSPACE"
 
       - name: Inventory all CTests and assert Production CHECK, C17/native and public validators
         shell: bash
