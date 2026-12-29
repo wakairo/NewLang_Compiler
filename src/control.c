@@ -1375,22 +1375,25 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
     if (a->type_count != b->type_count &&
         (!copy_slots_exact_memory || !nl_copy_same_arm_types(b, a)))
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    size_t owner_count = 0;
+    bool rebuilt_owner = false;
     for (size_t i = 0; i < count; ++i) {
         NLSemanticValueView x = a->values[h->slots[i] - 1],
                             y = b->values[ids[i] - 1];
         if (x.type != y.type)
             return NL_CHECK_SEMANTIC_ERROR;
         if (!a->types[x.type - 1].view.is_copy) {
+            ++owner_count;
             if (h->slots[i] != ids[i] || ids[i] > o->values ||
                 !same_owner(a, b, ids[i], 0)) {
-                if (count == 1 && h->iteration && !h->change_count &&
-                    nl_control_domain_product_frame(a, h->slots[i], b,
-                                                    ids[i]) &&
-                    nl_raw_includes(h->iteration->context, b) &&
-                    package_includes(h->iteration->context, h->slots[i], b,
-                                     ids[i], 0))
-                    return NL_CHECK_OK;
-                return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+                if (!h->iteration || h->change_count ||
+                    !nl_control_domain_product_frame(a, h->slots[i], b,
+                                                     ids[i]) ||
+                    !nl_raw_includes(h->iteration->context, b) ||
+                    !package_includes(h->iteration->context, h->slots[i], b,
+                                      ids[i], 0))
+                    return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+                rebuilt_owner = true;
             }
         } else if (!h->wide && x.scalar_known && y.scalar_known &&
                    x.scalar_value != y.scalar_value) {
@@ -1416,6 +1419,9 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
             !package_includes(h->iteration->context, ++assumed, b, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+    if (rebuilt_owner)
+        return owner_count == 1 ? NL_CHECK_OK
+                                : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (!h->change_count) {
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_OK)

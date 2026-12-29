@@ -39,7 +39,7 @@ typedef struct LoopControl {
     NLControlState *entry;
     NLLoopHeader *header;
     bool unrepeated;    /* no header: a second iteration has no rule yet */
-    bool rebuilt_owner; /* same Domain, with a different product and scalars */
+    size_t rebuilt_owner; /* one-based slot of the rewrapped Domain product */
     const NLCheckedFragment
         *replay_body; /* ordered control and generic C17 nodes */
     bool stuttering;  /* private whole-source relation, not generic closure */
@@ -14713,7 +14713,11 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         }
         if (continuing && results[i].value != loop->slots[i] &&
             nl_owner_product_type(check->context, loop->types[i])) {
-            if (loop->count != 1 || loop->parent || check->loan_in_loop ||
+            bool other_slots_are_copy = true;
+            for (size_t j = 0; j < loop->count; ++j)
+                if (j != i && !flat_copy(check->context, loop->types[j]))
+                    other_slots_are_copy = false;
+            if (!other_slots_are_copy || loop->parent || check->loan_in_loop ||
                 !nl_control_same_domain_product(
                     nl_control_state_context(loop->entry), loop->slots[i],
                     check->context, results[i].value)) {
@@ -14724,7 +14728,7 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
                      "change its fields there with loan_write");
                 return 0;
             }
-            loop->rebuilt_owner = true;
+            loop->rebuilt_owner = i + 1;
         }
         if (continuing)
             operand = nl_syntax_next_argument(operand);
@@ -16369,7 +16373,7 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         settle_package(c, values[i], last, last ? values[i] : 0, forget);
     }
     if (previous && loop->rebuilt_owner &&
-        !freshen_owner_scalars(body, slots[0], span))
+        !freshen_owner_scalars(body, slots[loop->rebuilt_owner - 1], span))
         return false;
     for (size_t i = 0; i < loop->count; ++i) {
         NLSymbolId symbol = 0;
@@ -16409,10 +16413,11 @@ static bool continue_changes(const Check *check, const LoopControl *loop,
             continue;
         const NLSemanticContext *post =
             nl_control_state_context((NLControlState *)edge->state);
+        const size_t owner = loop->rebuilt_owner ? loop->rebuilt_owner - 1 : 0;
         if (!(loop->rebuilt_owner
                   ? nl_control_domain_product_frame(check->context,
-                                                    loop->slots[0], post,
-                                                    edge->values[0].value)
+                                                    loop->slots[owner], post,
+                                                    edge->values[owner].value)
                   : ordinary_copy_arm_post(check, post, 0, 0, changes)))
             return false;
     }
@@ -16866,8 +16871,10 @@ check_body:
                          "availability");
                     goto cleanup;
                 }
+        const size_t owner = loop.rebuilt_owner ? loop.rebuilt_owner - 1 : 0;
         const NLValueId moved_domain_product =
-            loop.rebuilt_owner && type == loop.types[0] ? loop.slots[0] : 0;
+            loop.rebuilt_owner && type == loop.types[owner] ? loop.slots[owner]
+                                                          : 0;
         if (moved_domain_product)
             for (i = 0; i < post_count; ++i)
                 if (!nl_control_domain_product_frame(
