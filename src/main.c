@@ -6427,8 +6427,9 @@ static int render_parse_failure(const NLSource *source,
 {
     if (kept_refusal && source == kept_source &&
         diagnostic->diagnostic.code != NULL)
-        *kept_refusal = (NLRefusal){
-            .diagnostic = {diagnostic->diagnostic, diagnostic->span}};
+        *kept_refusal =
+            (NLRefusal){.diagnostic = {.diagnostic = diagnostic->diagnostic,
+                                       .span = diagnostic->span}};
     if (diagnostic->diagnostic.code != NULL &&
         nl_parse_diagnostic_render(diagnostics ? diagnostics : stderr, source,
                                    diagnostic))
