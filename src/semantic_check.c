@@ -20010,11 +20010,13 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     }
     const size_t used =
         begin_path_replay(paths, choices[chosen_index], unreached);
+    /* The checked terminal arm already owns its projected exits. */
     NLCheckedNodeId body =
-        result_match ? replay_branch_state(&chosen, chosen_arm->data.arm.body,
-                                           sites[chosen_index])
-                     : replay_arm_body(&chosen, chosen_arm->data.arm.body,
-                                       sites[chosen_index]);
+        result_match || custody_case
+            ? replay_branch_state(&chosen, chosen_arm->data.arm.body,
+                                  sites[chosen_index])
+            : replay_arm_body(&chosen, chosen_arm->data.arm.body,
+                              sites[chosen_index]);
     if (body == 0)
         goto chosen_failure;
     end_path_replay(paths, choices[chosen_index], used);
