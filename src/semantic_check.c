@@ -16958,7 +16958,9 @@ check_body:
                                    body.artifact->exits, NL_EXIT_BREAK, j + 1,
                                    syntax->span)))
                 goto cleanup;
-        if (copy_frame && !moved_domain_product &&
+        /* An unchanged place frame can still carry raw writes. Join every
+         * normal Break's bytes before transferring the result package. */
+        if (copy_frame &&
             !join_copy_changes(
                 check, posts, post_count,
                 nl_control_state_context(loop.entry)->value_count, NULL,

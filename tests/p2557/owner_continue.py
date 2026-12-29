@@ -5,7 +5,11 @@ import sys
 import tempfile
 
 
-POSITIVE = ("rebuild-owner-continue", "owner-two-continues")
+POSITIVE = (
+    "rebuild-owner-continue",
+    "owner-two-continues",
+    "owner-break-raw-write",
+)
 NEGATIVE = {
     "owner-continue-duplicate": "P3-USE-AFTER-CONSUME",
     "owner-continue-replacement": "P14-LOOP-CARRY",
