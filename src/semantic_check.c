@@ -38,7 +38,7 @@ typedef struct LoopControl {
     NLControlTarget *target;
     NLControlState *entry;
     NLLoopHeader *header;
-    bool unrepeated;    /* no header: a second iteration has no rule yet */
+    bool unrepeated;      /* no header: a second iteration has no rule yet */
     size_t rebuilt_owner; /* one-based slot of the rewrapped Domain product */
     const NLCheckedFragment
         *replay_body; /* ordered control and generic C17 nodes */
@@ -16893,7 +16893,7 @@ check_body:
         const size_t owner = loop.rebuilt_owner ? loop.rebuilt_owner - 1 : 0;
         const NLValueId moved_domain_product =
             loop.rebuilt_owner && type == loop.types[owner] ? loop.slots[owner]
-                                                          : 0;
+                                                            : 0;
         if (moved_domain_product)
             for (i = 0; i < post_count; ++i)
                 if (!nl_control_domain_product_frame(

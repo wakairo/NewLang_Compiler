@@ -1097,14 +1097,14 @@ static bool same_owner(const NLSemanticContext *a, const NLSemanticContext *b,
 /* Every world must still have the same live root from the same backing and
  * Domain. A pointer copy is allowed when it proves this exact reference. */
 static bool same_owner_root(const NLSemanticContext *a,
-                            const NLSemanticContext *b,
-                            NLValueId pointer, NLValueId allocation,
-                            NLValueId domain)
+                            const NLSemanticContext *b, NLValueId pointer,
+                            NLValueId allocation, NLValueId domain)
 {
     const NLSemanticValueView p = a->values[pointer - 1];
     const NLReferenceFacts ref = p.reference;
     const NLDomainId governing = a->values[domain - 1].domain;
-    const NLBackingRegionId backing = a->values[allocation - 1].allocation_region;
+    const NLBackingRegionId backing =
+        a->values[allocation - 1].allocation_region;
     if (p.reference_count || !ref.place || ref.place > a->place_count ||
         ref.place > b->place_count || !ref.incarnation || ref.scope ||
         ref.occurrence_dependency || ref.provenance != NL_PROVENANCE_VALID ||
@@ -1121,11 +1121,13 @@ static bool same_owner_root(const NLSemanticContext *a,
            last.incarnation == ref.incarnation &&
            first.governing_domain == governing &&
            last.governing_domain == governing &&
-           first.placement.region == backing && last.placement.region == backing &&
+           first.placement.region == backing &&
+           last.placement.region == backing &&
            first.placement.start == last.placement.start &&
            first.placement.length == last.placement.length &&
            a->regions[backing - 1].view.live &&
-           nl_raw_same_backing(&a->regions[backing - 1], &b->regions[backing - 1]);
+           nl_raw_same_backing(&a->regions[backing - 1],
+                               &b->regions[backing - 1]);
 }
 
 /* Compare the actual owner members, ignoring only their enclosing wrapper
@@ -1385,7 +1387,8 @@ static bool changed_loop_frame(const NLLoopHeader *h,
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
-    if (!nl_copy_edge_changes(a, b, h->changes, moved_from, moved_to, updates) ||
+    if (!nl_copy_edge_changes(a, b, h->changes, moved_from, moved_to,
+                              updates) ||
         !nl_raw_includes(start, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
@@ -1442,7 +1445,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
                 !same_owner(a, b, ids[i], 0)) {
                 if (!h->iteration || h->change_count || moved_from ||
                     !nl_control_same_domain_product(a, h->slots[i], b,
-                                                     ids[i]) ||
+                                                    ids[i]) ||
                     !package_includes(h->iteration->context, h->slots[i], b,
                                       ids[i], 0))
                     return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
