@@ -11,6 +11,7 @@ typedef struct {
     size_t id;
     const NLCheckedFragment *body;
     NLSymbolId first_formal;
+    size_t instance; /* an actual body with a custody case, or zero */
 } CopyCallFunction;
 
 /* The check of a later entry replaces the tables of the shared context. */
@@ -22,11 +23,12 @@ static const NLFunctionEntry *copy_call_declaration(const CopyCallFunction *fn)
 typedef struct {
     NLSymbolId visible[NL_SEMANTIC_MAX_ENTRIES];
     size_t visible_count;
-    CopyCallFunction functions[NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS];
-    size_t count, entry_function;
+    CopyCallFunction functions[NL_SEMANTIC_MAX_ENTRIES];
+    size_t count, entry_function, custody_sites;
     /* Called with the answer of a body that the walk has yet to meet. The
      * functions that need no declaration have numbers too. */
     bool awaited[NL_SEMANTIC_MAX_ENTRIES];
+    bool needs_shared_body[NL_SEMANTIC_MAX_ENTRIES];
     NLTypeId sum_types[NL_SEMANTIC_MAX_ENTRIES];
     size_t sum_count;
     NLTypeId unit, u8, u16, byte, usize, boolean, address;
@@ -1858,6 +1860,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     }
     if (call->answered) {
         plan->awaited[call->function - 1] = true;
+        plan->needs_shared_body[call->function - 1] = true;
         return !arg;
     }
     if (arg || ++frame->calls > f->body_count ||
@@ -1873,20 +1876,29 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     CopyCallFunction fn = {
         .id = call->function, .body = body, .first_formal = first};
     entered.function = &fn;
+    const size_t sites = plan->custody_sites;
     if (!copy_call_body(plan, &entered, call, depth + 1))
         return false;
     plan->visible_count = entered.first_local;
     plan->recurses |= decl->summary != NULL;
     plan->told[call->function - 1] |= decl->summary || summary;
-    if (summary)
+    if (summary) {
+        plan->needs_shared_body[call->function - 1] = true;
         return true;
-    /* All invocations above are checked even though identical registered
-     * syntax needs just one C function. Its formals and locals are symbolic. */
+    }
+    /* A custody case fixes an actual variant, including through a callee.
+     * Keep its entire checked invocation separate from shared source bodies. */
+    const bool instance = frame->function && sites != plan->custody_sites;
     for (size_t i = 0; i < plan->count; ++i)
-        if (plan->functions[i].id == call->function)
+        if (plan->functions[i].id == call->function &&
+            (instance ? (plan->functions[i].instance &&
+                         plan->functions[i].body == body)
+                      : !plan->functions[i].instance))
             return true;
-    if (plan->count == NL_SEMANTIC_MAX_FUNCTION_DECLARATIONS)
+    if (plan->count == NL_SEMANTIC_MAX_ENTRIES)
         return false;
+    if (instance)
+        fn.instance = plan->count + 1;
     plan->functions[plan->count++] = fn;
     return true;
 }
@@ -2203,6 +2215,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
          nl_sem_variant_bit(match->variant));
     if (match->item_count != sum->view.variant_count && !custody_case)
         return false;
+    plan->custody_sites += custody_case;
     if (!borrowed && !joined_change &&
         (match->normal_arms == 1 || owned_replay)) {
         const NLCheckedNodeView *replay = nl_checked_node_view(f, match->tail);
@@ -4368,11 +4381,28 @@ static bool copy_call_emit_actuals(FILE *stream, const NLCheckedFragment *f,
     return true;
 }
 
+static size_t copy_call_instance(const CopyCallPlan *plan,
+                                 const NLCheckedFragment *body)
+{
+    for (size_t i = 0; body && i < plan->count; ++i)
+        if (plan->functions[i].body == body && plan->functions[i].instance)
+            return plan->functions[i].instance;
+    return 0;
+}
+
+static bool copy_call_emit_name(FILE *stream, size_t function, size_t instance)
+{
+    return fprintf(stream, "nl_fn_%zu", function) >= 0 &&
+           (!instance || fprintf(stream, "_%zu", instance) >= 0);
+}
+
 static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
                                       NLCheckedNodeId id, size_t depth,
                                       const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    const size_t instance =
+        copy_call_instance(plan, nl_h_custody_observe_body(f, id));
     const bool result = call->result_count && call->type != plan->unit;
     if (!copy_call_emit_actuals(stream, f, id, depth, plan))
         return false;
@@ -4380,7 +4410,8 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
         (result && (fputs("const ", stream) < 0 ||
                     !copy_call_emit_type(stream, f->context, call->type) ||
                     fprintf(stream, " nl_call_%zu = ", id) < 0)) ||
-        fprintf(stream, "nl_fn_%zu(", call->function) < 0)
+        !copy_call_emit_name(stream, call->function, instance) ||
+        fputc('(', stream) == EOF)
         return false;
     /* The caller leads to the cycle too, so it has the end of the stack. */
     if (f->context->functions[call->function - 1].enters_cycle &&
@@ -5558,7 +5589,9 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
              ? fputs("void", stream) < 0
              : !copy_call_emit_declaration(stream, f->context, decl->result,
                                            true)) ||
-        fprintf(stream, " nl_fn_%zu(", fn->id) < 0 ||
+        fputc(' ', stream) == EOF ||
+        !copy_call_emit_name(stream, fn->id, fn->instance) ||
+        fputc('(', stream) == EOF ||
         (decl->enters_cycle ? fprintf(stream, "const uintptr_t nl_stack%s",
                                       decl->count ? ", " : "") < 0
                             : !decl->count && fputs("void", stream) < 0))
@@ -6051,8 +6084,13 @@ static CopyCallAdmission copy_call_enter(CopyCallPlan *plan,
     const bool planned = copy_call_expression(plan, &frame, id, 0);
     nl_h_custody_release(entry);
     plan->visible_count = 0;
-    for (size_t i = 0; i < plan->count; ++i)
-        plan->awaited[plan->functions[i].id - 1] = false;
+    for (size_t i = 0; i < plan->count; ++i) {
+        const CopyCallFunction *fn = &plan->functions[i];
+        if (fn->instance && plan->needs_shared_body[fn->id - 1])
+            return COPY_CALL_UNSUPPORTED;
+        if (!fn->instance)
+            plan->awaited[fn->id - 1] = false;
+    }
     for (size_t i = 0; planned && i < c->function_count; ++i)
         if (plan->awaited[i])
             return COPY_CALL_INVALID;
