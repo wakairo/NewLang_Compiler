@@ -251,9 +251,19 @@ typedef struct {
     NLValueFactId last_value_fact;
     size_t backing_regions, raw_intervals, occurrences;
 } NLSemanticSnapshot;
+
+typedef struct {
+    NLSemanticTypeKind type;
+    char operation; /* +, -, or *, or zero when no intervals were obtained */
+    /* Endpoints in increasing mathematical order, biased by the type minimum.
+     */
+    uint64_t lhs_min, lhs_max, rhs_min, rhs_max;
+} NLArithmeticProofDiagnostic;
+
 typedef struct {
     NLDiagnostic diagnostic;
     NLSourceSpan span;
+    NLArithmeticProofDiagnostic arithmetic;
 } NLCheckDiagnostic;
 
 /* Draft17.27 §18.1a closed conditional definition of a terminal receiver.

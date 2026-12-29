@@ -1052,6 +1052,22 @@ static size_t called(const Repairer *r, size_t i)
     return NONE;
 }
 
+static const char *foreign_spelling(Repairer *r, size_t i, const char *code)
+{
+    if (is(r, i, "=") && (!strcmp(code, "P13-IF-CLOSE") ||
+                          (!strcmp(code, "P5-EXPRESSION-UNSUPPORTED") &&
+                           is(r, called(r, i), "if"))))
+        return "write `==` to compare values; `=` introduces a binding";
+    if (is(r, i, "&") && !pair(r, i, "&&") && !(i && pair(r, i - 1, "&&")))
+        return "use `loan_read(value) { |r| ... }` or "
+               "`loan_write(value) { |w| ... }` for a scoped reference";
+    const size_t start = statement_start(r, i);
+    if (is(r, i, "const") || (is(r, start, "const") && word(r, start + 1)))
+        return "use `let name = value` for a local binding or "
+               "`ref<read,T>` for a read reference";
+    return NULL;
+}
+
 /* Words for a refusal that has no text to try. */
 static void advise(Repairer *r, NLRepair *repair, size_t i, const char *code)
 {
@@ -1189,9 +1205,13 @@ bool nl_diagnose_syntax(const NLRefusal *refusal, unsigned attempt,
     while (i < r.count && r.tokens[i].end <= at.start_byte)
         ++i;
     bool found = true;
+    const char *const foreign =
+        refusal->parsed ? NULL : foreign_spelling(&r, i, code);
     if (attempt) {
         found = without_body(&r, out, i);
         out->leaves = found;
+    } else if (foreign) {
+        (void)nl_repair_fix(out, NL_FIX_SPELLING, NL_FIX_PERSON, "%s", foreign);
     } else if (repair(&r, i, at, code) && !r.failed) {
         tell(&r, out);
         for (size_t k = 0; k < draft.count; ++k)

@@ -746,8 +746,10 @@ static NLCheckStatus reject(Raw *raw, NLCheckStatus status, NLSourceSpan span,
         : status == NL_CHECK_INTERNAL_ERROR ? "internal"
                                             : "semantic";
     if (raw->diagnostic != NULL) {
-        *raw->diagnostic = (NLCheckDiagnostic){
-            {NL_DIAG_ERROR, category, code, message, NULL, NULL, 0}, span};
+        *raw->diagnostic =
+            (NLCheckDiagnostic){.diagnostic = {NL_DIAG_ERROR, category, code,
+                                               message, NULL, NULL, 0},
+                                .span = span};
     }
     return status;
 }

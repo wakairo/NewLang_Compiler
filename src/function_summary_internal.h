@@ -632,7 +632,7 @@ static bool number_at_most(const Check *check, NLCheckedNodeId low,
     if (told == NL_INTEGER_PROVEN)
         return true;
     const bool holds = integer_precondition_on_path(
-        &probe, type, NL_INTEGER_SUB, told, high, low, a, b);
+        &probe, type, NL_INTEGER_SUB, told, high, low, a, b, NULL);
     c->summaries->failed |= probe.status == NL_CHECK_OUT_OF_MEMORY;
     return holds;
 }

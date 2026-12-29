@@ -645,6 +645,72 @@ static Step declare_type(More *more, const NLRefusal *before,
 
 static NLRepairer *const repairers[] = {nl_diagnose_syntax, nl_diagnose_proof};
 
+static bool copy_source(const NLSourceView *source, Copy *copy)
+{
+    if (!copy_make(copy, source->length))
+        return false;
+    if (source->length)
+        memcpy(copy->text, source->bytes, source->length);
+    copy->text[source->length] = '\0';
+    for (size_t i = 0; i <= source->length; ++i)
+        copy->origin[i] = i;
+    return true;
+}
+
+NLRecheck nl_fix_source(FILE *stream, const NLSource *source,
+                        NLRechecker *recheck, void *context)
+{
+    NLSourceView all;
+    Copy text = {0};
+    const size_t length = nl_source_length(source);
+    if (!nl_source_view(source, (NLSourceSpan){0, length}, &all) ||
+        !copy_source(&all, &text))
+        return NL_RECHECK_FAILED;
+
+    NLRecheck result = NL_RECHECK_REFUSED;
+    for (size_t attempt = 0; attempt < MAX_CHECKS; ++attempt) {
+        NLSource *copy = NULL;
+        if (nl_source_create(text.text, text.length, nl_source_name(source),
+                             &copy) != NL_SOURCE_OK) {
+            result = NL_RECHECK_FAILED;
+            break;
+        }
+        NLRefusal refusal = {0};
+        result = recheck(context, copy, &refusal);
+        nl_source_destroy(copy);
+        if (result != NL_RECHECK_REFUSED)
+            break;
+        refusal.text = text.text;
+        refusal.length = text.length;
+        refusal.origin = text.origin;
+        refusal.source = (const char *)all.bytes;
+        NLRepair repair = {0};
+        (void)nl_diagnose_syntax(&refusal, 0, &repair);
+        const NLFix *safe = NULL;
+        for (size_t i = 0; i < repair.fix_count; ++i) {
+            const NLFix *const fix = &repair.fixes[i];
+            if (fix->kind == NL_FIX_SPELLING && fix->trust == NL_FIX_SAFE &&
+                fix->edit_count)
+                safe = fix;
+        }
+        Copy next = {0};
+        if (repair.failed ||
+            (safe && !copy_edited(&text, safe->edits, safe->edit_count, &next)))
+            result = NL_RECHECK_FAILED;
+        nl_repair_clear(&repair);
+        if (!next.text)
+            break;
+        copy_free(&text);
+        text = next;
+    }
+    if (result == NL_RECHECK_ACCEPTED &&
+        (fwrite(text.text, 1, text.length, stream) != text.length ||
+         fflush(stream) != 0))
+        result = NL_RECHECK_FAILED;
+    copy_free(&text);
+    return result;
+}
+
 void nl_diagnose_more(FILE *stream, const NLSource *source,
                       const NLRefusal *first, size_t each, NLRechecker *recheck,
                       void *context)
@@ -653,7 +719,7 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
     NLSourceView all;
     const size_t length = nl_source_length(source);
     if (!more || !nl_source_view(source, (NLSourceSpan){0, length}, &all) ||
-        !copy_make(&more->copy, length))
+        !copy_source(&all, &more->copy))
         goto done;
     more->stream = stream;
     more->source = source;
@@ -661,12 +727,6 @@ void nl_diagnose_more(FILE *stream, const NLSource *source,
     more->each = each;
     more->recheck = recheck;
     more->context = context;
-    if (length)
-        memcpy(more->copy.text, all.bytes, length);
-    more->copy.text[length] = '\0';
-    for (size_t i = 0; i <= length; ++i)
-        more->copy.origin[i] = i;
-
     NLRefusal now = *first;
     now.text = more->copy.text;
     now.length = length;
