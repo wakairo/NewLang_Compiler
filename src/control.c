@@ -1071,6 +1071,14 @@ bool nl_control_carried_package(const NLSemanticContext *c, NLTypeId type,
             c->values[value - 1].type == type &&
             nl_link_pointer_package(c, type, c->values[value - 1]));
 }
+
+/* Rewrapping may change Copy data, while direct pointers retain their exact
+ * referent and authority relation. The product type has already been checked. */
+bool nl_control_owner_copy_field(const NLSemanticContext *c, NLTypeId type)
+{
+    return nl_ordinary_copy_member_type(c, type) &&
+           c->types[type - 1].view.is_copy;
+}
 /* An owner is carried when every Continue hands on the value that its
  * iteration received (section 27.5). Its responsibility then stays one, and
  * the frame around the loop shows that nothing it owns has changed. */
@@ -1173,7 +1181,7 @@ NLValueId nl_control_same_domain_product(const NLSemanticContext *a,
             original.aggregate_owner != before ||
             actual.aggregate_owner != after)
             return 0;
-        if (nl_ordinary_scalar_loan_type(a, original.type))
+        if (nl_control_owner_copy_field(a, original.type))
             continue;
         original.aggregate_owner = after;
         if (!nl_node_value_same(original, actual))

@@ -14731,14 +14731,19 @@ static NLCheckedNodeId source_control(Check *check, const NLSyntaxView *syntax)
         }
         if (continuing && results[i].value != loop->slots[i] &&
             nl_owner_product_type(check->context, loop->types[i])) {
+            const NLSemanticContext *entry =
+                nl_control_state_context(loop->entry);
             bool other_slots_are_copy = true;
             for (size_t j = 0; j < loop->count; ++j)
-                if (j != i && !flat_copy(check->context, loop->types[j]))
+                if (j != i &&
+                    !(entry->types[loop->types[j] - 1].view.is_copy &&
+                      (flat_copy(entry, loop->types[j]) ||
+                       nl_control_carried_package(entry, loop->types[j],
+                                                  loop->slots[j]))))
                     other_slots_are_copy = false;
             if (!other_slots_are_copy || loop->parent || check->loan_in_loop ||
                 !nl_control_same_domain_product(
-                    nl_control_state_context(loop->entry), loop->slots[i],
-                    check->context, results[i].value)) {
+                    entry, loop->slots[i], check->context, results[i].value)) {
                 fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED,
                      view(check, child)->span, "P14-LOOP-CARRY",
                      "a loop cannot rebuild a struct with a different or "
@@ -16296,11 +16301,11 @@ static void fill_reserved_value(NLSemanticContext *c, NLValueId reserved,
         (NLSemanticValueView){.type = value->type, .carrier = NL_CARRIER_ENDED};
 }
 
-/* A new iteration preserves the affine member's identity. Its scalars
- * need fresh value identities as well as empty bounds: source facts of the
- * entry are attached to its original scalar identities. */
-static bool freshen_owner_scalars(Check *check, NLValueId owner,
-                                  NLSourceSpan span)
+/* A new iteration preserves the affine fields and their pointer witnesses.
+ * Copy data needs fresh identities at every depth; facts of the entry belong
+ * to the previous values, including scalars inside a Copy product. */
+static bool freshen_owner_copy_fields(Check *check, NLValueId owner,
+                                      NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     const NLSemanticValueView old = c->values[owner - 1];
@@ -16310,12 +16315,11 @@ static bool freshen_owner_scalars(Check *check, NLValueId owner,
     for (size_t i = 0; i < old.field_count; ++i) {
         const NLValueId member = old.fields[i];
         const NLTypeId type = c->values[member - 1].type;
-        if (!nl_ordinary_scalar_loan_type(c, type)) {
+        if (!nl_control_owner_copy_field(c, type)) {
             fields[i] = member;
             continue;
         }
-        const NLValueId fresh =
-            new_value(check, (NLSemanticValueView){.type = type}, span);
+        const NLValueId fresh = unknown_product_member(check, type, span, 0);
         if (!fresh)
             return false;
         c->values[fresh - 1].carrier = NL_CARRIER_AGGREGATE;
@@ -16398,7 +16402,7 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         settle_package(c, values[i], last, last ? values[i] : 0, forget);
     }
     if (previous && loop->rebuilt_owner &&
-        !freshen_owner_scalars(body, slots[loop->rebuilt_owner - 1], span))
+        !freshen_owner_copy_fields(body, slots[loop->rebuilt_owner - 1], span))
         return false;
     for (size_t i = 0; i < loop->count; ++i) {
         NLSymbolId symbol = 0;
@@ -16487,7 +16491,7 @@ static NLValueId exit_domain_product(Check *check, NLValueId initial,
         return 0;
     for (size_t i = 0; i < original.field_count; ++i) {
         const NLValueId member = original.fields[i];
-        if (!nl_ordinary_scalar_loan_type(c, c->values[member - 1].type)) {
+        if (!nl_control_owner_copy_field(c, c->values[member - 1].type)) {
             fields[i] = member;
             continue;
         }
