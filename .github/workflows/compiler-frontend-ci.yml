@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Determine required CTest scope
         run: python3 .github/ctest-shards/scope.py
 
@@ -83,6 +83,27 @@ jobs:
           build_started=$(date +%s)
           cmake --build build-frontend --parallel "$detected_nproc"
           echo "T762 build_wall_seconds=$(( $(date +%s) - build_started ))"
+
+      - name: Run the Domain controls fixed by Track F
+        if: github.event_name == 'workflow_dispatch' && env.LANE == 'f1' && github.ref == 'refs/heads/cycle25/f-domain-ci-probes'
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=b9575be3a15a33a664e8d3190246cafc4bed8dac
+          base=5bca166c4cddc64d53c780bc1cdaad7722109ae0
+          test "$(git rev-parse HEAD^)" = "$candidate"
+          test "$(git rev-parse "$candidate^{tree}")" = 2f29711e9723bf1a2e4b0af645adb8c1f7ed0f9e
+          test "$(git merge-base "$candidate" "$base")" = "$base"
+          git diff --exit-code "$candidate" HEAD -- src include cmake scripts CMakeLists.txt ci/minimum/corpus.tsv
+          git diff --name-only "$candidate" HEAD
+          git log -1 --format='F_RUNNER %H %P %T'
+          git worktree add --detach "$RUNNER_TEMP/track-f-baseline" "$base"
+          CC=gcc cmake -S "$RUNNER_TEMP/track-f-baseline" -B "$RUNNER_TEMP/track-f-base-build" \
+            -DCMAKE_BUILD_TYPE=Debug -DNEWLANG_FRONTEND_ONLY=ON
+          cmake --build "$RUNNER_TEMP/track-f-base-build" --target newlangc --parallel "$(nproc)"
+          clang --version | sed -n '1p'
+          sha256sum build-frontend/newlangc "$RUNNER_TEMP/track-f-base-build/newlangc" tests/p2557/f_cycle25_domain_controls.py
+          python3 -B tests/p2557/f_cycle25_domain_controls.py ./build-frontend/newlangc "$RUNNER_TEMP/track-f-base-build/newlangc" gcc-14 clang
 
       - name: Inventory all CTests and assert Production CHECK, C17/native and public validators
         shell: bash
