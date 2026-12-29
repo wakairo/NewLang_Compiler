@@ -5,6 +5,7 @@ import sys
 HELP = (
     "Usage: newlangc [--version | --help | SOURCE]\n"
     "       newlangc --check SOURCE\n"
+    "       newlangc --trace-definition-proofs SOURCE\n"
     "       newlangc --audit-summaries SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
     "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
@@ -13,6 +14,9 @@ HELP = (
     "  --version  Print the deterministic compiler version.\n"
     "  --help     Print this help.\n"
     "  --check SOURCE  Validate source without backend emission.\n"
+    "  --trace-definition-proofs SOURCE\n"
+    "             Run --check and write tab-separated definition attempts:\n"
+    "             name, call route, search, result, and proof work units.\n"
     "  --audit-summaries SOURCE\n"
     "             Compare what each definition tells of its calls with the\n"
     "             check of each call. Write one JSON object in each line. The\n"
