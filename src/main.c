@@ -7600,6 +7600,8 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     const int result =
         compile_unit(path, source, check_only, export_name, output, library,
                      assume_contracts, stderr, &refusal, NULL);
+    if (result == 3)
+        nl_diagnose_arithmetic_hint(stderr, source, &refusal);
     if (result == 3 && findings != 1 && refusal.diagnostic.diagnostic.code) {
         CopyCheck check = {path, assume_contracts};
         show_more(source, &refusal, &check);

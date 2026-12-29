@@ -3,6 +3,7 @@
 #include "syntax_internal.h"
 
 #include <inttypes.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -26,9 +27,15 @@ typedef struct {
 } Number;
 
 static const Number numbers[] = {
-    {"usize", 64, false}, {"u8", 8, false},   {"u16", 16, false},
-    {"u32", 32, false},   {"u64", 64, false}, {"i8", 8, true},
-    {"i16", 16, true},    {"i32", 32, true},  {"i64", 64, true},
+    {"usize", sizeof(size_t) * CHAR_BIT, false},
+    {"u8", 8, false},
+    {"u16", 16, false},
+    {"u32", 32, false},
+    {"u64", 64, false},
+    {"i8", 8, true},
+    {"i16", 16, true},
+    {"i32", 32, true},
+    {"i64", 64, true},
 };
 enum {
     NUMBERS = sizeof(numbers) / sizeof(*numbers)
@@ -667,6 +674,81 @@ static bool asked(const char *code)
         if (!strcmp(code, codes[i]))
             return true;
     return false;
+}
+
+static bool arithmetic_precision(const char *code)
+{
+    return !strcmp(code, "INTEGER-ARITHMETIC-PRECISION") ||
+           !strcmp(code, "USIZE-ADDITION-PRECISION") ||
+           !strcmp(code, "USIZE-SUBTRACTION-PRECISION") ||
+           !strcmp(code, "USIZE-MULTIPLICATION-PRECISION");
+}
+
+/* A typed literal tells the exact type without guessing which definition a
+ * name refers to. Only repeat a plain name, so the comparison itself does
+ * not run a call or move anything. */
+static void show_constant_bound(FILE *stream, Writer *w, const NLSyntaxView *v)
+{
+    const bool commutes = v->kind == NL_SYNTAX_USIZE_ADDITION ||
+                          v->kind == NL_SYNTAX_USIZE_MULTIPLICATION;
+    const NLSyntaxNode *constant = v->data.equality.right;
+    const NLSyntaxNode *name = v->data.equality.left;
+    if (commutes && constant->view.kind == NL_SYNTAX_EXPR_NAME) {
+        constant = name;
+        name = v->data.equality.right;
+    }
+    bool negative;
+    uint64_t amount;
+    if (name->view.kind != NL_SYNTAX_EXPR_NAME ||
+        !literal(&w->text, constant, &negative, &amount) || negative ||
+        amount == 0)
+        return;
+    const Number *const n = number_of(&w->text, constant);
+    if (!n || n->is_signed || n->bits > 64 || amount > largest(n) ||
+        !arithmetic(w, v, n, false) || w->out->failed || w->used == 0)
+        return;
+    (void)fprintf(stream,
+                  "note: check this bound on the path that evaluates the "
+                  "operation. If a false condition should stop execution, "
+                  "use `%.*s`\n",
+                  (int)w->used - 1, w->lines);
+}
+
+void nl_diagnose_arithmetic_hint(FILE *stream, const NLSource *source,
+                                 const NLRefusal *refusal)
+{
+    const char *const code = refusal->diagnostic.diagnostic.code;
+    if (!refusal->parsed || !code || !arithmetic_precision(code))
+        return;
+    NLSourceView all;
+    const size_t length = nl_source_length(source);
+    if (!nl_source_view(source, (NLSourceSpan){0, length}, &all))
+        return;
+    NLRefusal original = *refusal;
+    original.text = (const char *)all.bytes;
+    original.length = length;
+    NLParser *parser = NULL;
+    NLSyntaxTree *tree = NULL;
+    NLParseDiagnostic ignored = {0};
+    NLRepair unused = {0};
+    if (nl_parser_create(source, &parser) == NL_PARSE_OK &&
+        nl_parser_parse_function_unit(parser, &tree, &ignored) == NL_PARSE_OK) {
+        Writer w = {.text = {&original, tree}, .out = &unused};
+        for (const NLSyntaxNode *n = tree->nodes; n; n = n->owned_next) {
+            const NLSyntaxView *const v = &n->view;
+            if ((v->kind == NL_SYNTAX_USIZE_ADDITION ||
+                 v->kind == NL_SYNTAX_USIZE_SUBTRACTION ||
+                 v->kind == NL_SYNTAX_USIZE_MULTIPLICATION) &&
+                same_span(v->data.equality.operator_span,
+                          refusal->diagnostic.span)) {
+                show_constant_bound(stream, &w, v);
+                break;
+            }
+        }
+    }
+    nl_repair_clear(&unused);
+    nl_syntax_tree_destroy(tree);
+    nl_parser_destroy(parser);
 }
 
 /* The parser gives the right side of && and || a block without braces. */
