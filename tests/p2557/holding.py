@@ -208,6 +208,18 @@ def main():
         reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
         verify_refusal(compiler, cc, flags, output)
         verify_factory_outcome(compiler, cc, flags, output)
+        withdrawal = INPUTS / "withdraw-owner.pank"
+        native(compiler, cc, flags, withdrawal, output, two_allocation_traces(1))
+        text = withdrawal.read_text()
+        replace = "{ replace(slot, Cabinet::Vacant) }"
+        assert text.count(replace) == 1
+        source = output / "withdraw-return.pank"
+        source.write_text(text.replace(replace, "{ return replace(slot, Cabinet::Vacant); }"))
+        native(compiler, cc, flags, source, output, two_allocation_traces(1))
+        source = output / "withdraw-unforwarded.pank"
+        source.write_text(text.replace(replace,
+            "{ let old = replace(slot, Cabinet::Vacant); Cabinet::Vacant }"))
+        reject(compiler, source, "CUSTODY-REPLACE-DEFINITION", output)
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()

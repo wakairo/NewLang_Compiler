@@ -22770,16 +22770,17 @@ static bool custody_replace_signature(const NLSemanticContext *c,
                                       const NLTypeId *parameters, size_t count,
                                       NLTypeId result)
 {
-    if (count != 2 || !nl_custody_sum_type(c, result) ||
-        !nl_custody_owner_type(c, parameters[1]))
+    if (!count || count > 2 || !nl_custody_sum_type(c, result) ||
+        (count == 2 && !nl_custody_owner_type(c, parameters[1])))
         return false;
     const NLSemanticTypeView ref = c->types[parameters[0] - 1].view;
     if (ref.kind != NL_TYPE_REF || ref.access != NL_ACCESS_WRITE ||
         ref.is_exclusive || ref.target != result)
         return false;
     const NLTypeEntry *sum = &c->types[result - 1];
+    const NLTypeId incoming = count == 2 ? parameters[1] : 0;
     for (size_t i = 0; i < sum->view.variant_count; ++i)
-        if (sum->variant_types[i] == parameters[1])
+        if (sum->variant_types[i] == incoming)
             return true;
     return false;
 }
@@ -22927,10 +22928,17 @@ static bool custody_replace_definition(Check *check,
     const NLFunctionBody *plan = entry->body;
     const NLSyntaxView *block =
         nl_syntax_node_view(nl_syntax_tree_root(plan->syntax));
-    const NLSyntaxView *call =
-        block->kind == NL_SYNTAX_BLOCK && !block->data.block.item_count
-            ? nl_syntax_node_view(block->data.block.tail)
-            : NULL;
+    const NLSyntaxView *call = NULL;
+    if (block->kind == NL_SYNTAX_BLOCK) {
+        if (!block->data.block.item_count)
+            call = nl_syntax_node_view(block->data.block.tail);
+        else if (!block->data.block.tail && block->data.block.item_count == 1) {
+            const NLSyntaxView *item =
+                nl_syntax_node_view(block->data.block.items);
+            if (item->kind == NL_SYNTAX_RETURN)
+                call = nl_syntax_node_view(item->data.statement.expression);
+        }
+    }
     const NLSource *source = check->source;
     check->source = plan->source;
     bool valid = false;
@@ -22938,7 +22946,8 @@ static bool custody_replace_definition(Check *check,
         call->data.call.argument_count == 2 &&
         equal_name(check, call->data.call.callee, "replace") &&
         strcmp(plan->parameter_names[0], "replace") != 0 &&
-        strcmp(plan->parameter_names[1], "replace") != 0) {
+        (entry->count == 1 ||
+         strcmp(plan->parameter_names[1], "replace") != 0)) {
         const NLSyntaxNode *first = call->data.call.arguments;
         const NLSyntaxView *ref = nl_syntax_node_view(first);
         const NLSyntaxView *next =
@@ -22946,7 +22955,7 @@ static bool custody_replace_definition(Check *check,
         if (ref->kind == NL_SYNTAX_EXPR_NAME &&
             equal_name(check, ref->data.name, plan->parameter_names[0]) &&
             next->kind == NL_SYNTAX_SUM_CONSTRUCTOR &&
-            next->data.constructor.argument_count == 1) {
+            next->data.constructor.argument_count == entry->count - 1) {
             const NLSyntaxView *payload =
                 nl_syntax_node_view(next->data.constructor.arguments);
             const NLSyntaxView *qualifier =
@@ -22958,10 +22967,16 @@ static bool custody_replace_definition(Check *check,
                           equal_name(check, qualifier->data.name, sum->name)
                     : equal_name(check, next->data.constructor.qualifier,
                                  sum->name);
-            if (same_sum && payload && payload->kind == NL_SYNTAX_EXPR_NAME &&
-                equal_name(check, payload->data.name, plan->parameter_names[1]))
+            const bool uses_payload =
+                entry->count == 1 ||
+                (payload && payload->kind == NL_SYNTAX_EXPR_NAME &&
+                 equal_name(check, payload->data.name,
+                            plan->parameter_names[1]));
+            const NLTypeId incoming =
+                entry->count == 2 ? entry->parameters[1] : 0;
+            if (same_sum && uses_payload)
                 for (size_t i = 0; i < sum->view.variant_count; ++i)
-                    valid |= sum->variant_types[i] == entry->parameters[1] &&
+                    valid |= sum->variant_types[i] == incoming &&
                              equal_name(check, next->data.constructor.variant,
                                         sum->variant_names[i]);
         }
@@ -22971,7 +22986,7 @@ static bool custody_replace_definition(Check *check,
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, block->span,
              "CUSTODY-REPLACE-DEFINITION",
              "custody helper must return the old sum from one whole replace "
-             "with its other formal as the new payload");
+             "with an empty variant or its available payload formal");
     return valid;
 }
 
