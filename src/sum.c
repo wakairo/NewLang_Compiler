@@ -76,6 +76,46 @@ static bool custody_payload(const NLSemanticContext *c, NLValueId id,
     return true;
 }
 
+/* A whole optional owner carries its possible payload before the tag is
+ * selected. It has no unconditional payload occurrence. */
+bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
+                                size_t *owned_variant, size_t *empty_variant)
+{
+    NLSemanticValueView value, payload;
+    if (!nl_semantic_value_view(c, id, &value) || value.variant ||
+        !nl_custody_sum_type(c, value.type) ||
+        !nl_semantic_value_view(c, value.sum_payload, &payload) ||
+        !nl_custody_owner_type(c, payload.type) ||
+        (value.carrier != NL_CARRIER_ENDED &&
+         (payload.carrier != NL_CARRIER_SUM || payload.sum_owner != id)) ||
+        !custody_payload(c, value.sum_payload, payload))
+        return false;
+    NLSemanticValueView carrier = value;
+    carrier.sum_payload = 0;
+    if (!unknown_sum(carrier) || carrier.payload_bounds)
+        return false;
+    const NLTypeEntry *type = &c->types[value.type - 1];
+    size_t owned = 0, empty = 0;
+    for (size_t i = 0; i < type->view.variant_count; ++i) {
+        if (nl_sem_absent_variant(&value, i + 1))
+            continue;
+        const NLTypeId item = type->variant_types[i];
+        if (!item && !empty)
+            empty = i + 1;
+        else if (item == payload.type && !owned)
+            owned = i + 1;
+        else
+            return false;
+    }
+    if (!owned || !empty)
+        return false;
+    if (owned_variant)
+        *owned_variant = owned;
+    if (empty_variant)
+        *empty_variant = empty;
+    return true;
+}
+
 /* A transported package keeps exact live member ownership. Ended carriers
  * can still describe historical member IDs in the checked expression. */
 static bool ordinary_transport_package(const NLSemanticContext *c,
@@ -249,7 +289,10 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *c, NLPlaceId root)
     const NLSemanticValueView v = c->values[r.current_value - 1];
     if (v.variant == 0)
         return (nl_sum_unknown_node_option(c, v) ||
-                nl_ordinary_sum_unknown(c, v))
+                nl_ordinary_sum_unknown(c, v) ||
+                (r.independent_root && !r.governing_domain &&
+                 !r.placement.region &&
+                 nl_custody_conditional_sum(c, r.current_value, NULL, NULL)))
                    ? NL_CHECK_OK /* no unconditionally present occurrence */
                    : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (v.sum_payload == 0)
@@ -334,7 +377,8 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         const NLTypeEntry *t = &c->types[v.type - 1];
         if (v.carrier == NL_CARRIER_ENDED || t->view.kind != NL_TYPE_SUM)
             continue;
-        if (nl_sum_unknown_node_option(c, v) || nl_ordinary_sum_unknown(c, v))
+        if (nl_sum_unknown_node_option(c, v) || nl_ordinary_sum_unknown(c, v) ||
+            nl_custody_conditional_sum(c, i + 1, NULL, NULL))
             continue;
         if (v.variant == 0 || v.variant > t->view.variant_count)
             return NL_CHECK_INTERNAL_ERROR;
@@ -380,7 +424,10 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
             (!field_owned &&
              (v.carrier != NL_CARRIER_PLACE || v.owner_place != i + 1)))
             return NL_CHECK_INTERNAL_ERROR;
-        if ((v.sum_payload == 0) != (r.payload_occurrence == 0))
+        if ((v.sum_payload == 0) != (r.payload_occurrence == 0) &&
+            !(r.independent_root && !r.governing_domain &&
+              !r.placement.region && !r.payload_occurrence &&
+              nl_custody_conditional_sum(c, r.current_value, NULL, NULL)))
             return NL_CHECK_INTERNAL_ERROR;
         if (r.payload_occurrence != 0) {
             if (r.payload_occurrence > c->occurrence_count)
