@@ -65,7 +65,7 @@
 | 保管場所からの取出し §18.1c、E4 | 06の直接関数が、保管先を空の値で一度置き換え、実際の旧値を返す。 |
 | 旧§18.1cの正例 | 既知の空から到達しない `Held` の腕でも全体分解を型検査し、存在しない実payloadの来歴を要求しない。 |
 | 通常CHECKとC17の判定の一致 §§8.4、26.11、34.8 | 条件を中継する固定原本はCHECK終了0、名前付きC17は `P13-JOIN-PRECISION` で終了3。原本の観測を保持し、確保失敗側も仕様を満たす正例で両入口と実際の各結果を照合する。13の修復と同じ原因でも、確認結果はこの行にも記録する。 [固定原本](https://github.com/wakairo/NewLang_Evidence/blob/608e9dc2d49c54ebcb0364cfce885d2bd3e151ad/advisor-probes/compiler-c7881021/check-accepts-c17-refuses.nl) · [両方の実行結果を許すMの正例と観測](https://github.com/wakairo/NewLang_Evidence/tree/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m) |
-| 保証根拠の追加確認 §§14.5–6、18.1d–e、34.2–34.3 | #2270で、通常のcarrierの移転をloanの終了前後で比較し、actual・formal・resultの来歴が同じ到達辺に属することを独立に照合する。 [独立審査の範囲](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8209786266) |
+| 保証根拠の追加確認 §§14.5–6、18.1d–e、34.2–34.3 | 固定した通常carrierはloan内で移転を拒否し、終了後に成功した。二つの到達辺でactual・formal・resultの来歴を独立照合した。拒否時の非公開の元の状態と、公開前の呼出し結果認証全体は保留。 [Fの固定対照と残件](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8210421182) |
 
 ### 三つの完成の評価
 
@@ -83,6 +83,7 @@ Minus 0.7の締めは、既知の適合不足と、仕様内の組合せの両�
 
 | 項目 | 得られた根拠 | 残る不確実性 |
 | --- | --- | --- |
+| [#2270の通常carrier](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8210421182) | 独立Fで通常CHECK・名前付きC17は10受理・8拒否。実移転後の値の保全と一度の解放、各到達辺の対応と別辺の拒否を確認した。 | 競合拒否時の非公開の元の状態、合流後の代表値が保持する根拠、呼出し結果の公開前認証全体。旧 #2201 の12件は `NOT_RUN`。 |
 | [#2628の特殊ループ](https://github.com/wakairo/NewLang_Compiler/issues/2628) | 公開対照では、通常の要約判定中に特殊経路へ入った観測は0件。防御を維持する。 | 一般に到達しないことの証明と、該当経路の誤りを検出する対照が揃っていない。 |
 
 この一覧は適合台帳の行数から独立に残す。使用の前提は [Pankの検査と責任の境界](NewLang_Guarantees.md) を参照。
