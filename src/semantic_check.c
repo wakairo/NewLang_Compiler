@@ -1781,8 +1781,8 @@ static bool custody_terminal_actual(Check *check, NLTypeId type,
     return true;
 }
 
-static bool custody_resources_closed(const NLSemanticContext *c,
-                                     CustodyExit exit)
+static bool custody_closed_resources(const NLSemanticContext *c,
+                                     CustodyExit exit, bool dropped_root)
 {
     if (exit.domain &&
         (exit.domain > c->domain_count || exit.authority > c->value_count ||
@@ -1791,23 +1791,34 @@ static bool custody_resources_closed(const NLSemanticContext *c,
         return false;
     if (!exit.root)
         return true;
-    if (exit.root > c->place_count || exit.backing > c->region_count ||
-        exit.allocation > c->value_count)
+    if (exit.backing > c->region_count || exit.allocation > c->value_count ||
+        c->values[exit.allocation - 1].carrier != NL_CARRIER_ENDED ||
+        c->regions[exit.backing - 1].view.live)
         return false;
+    if (exit.root > c->place_count)
+        return dropped_root;
     const NLSemanticPlaceView root = c->places[exit.root - 1];
     return !root.live && root.incarnation == exit.incarnation &&
            !root.current_value && !root.current_fact &&
-           !root.placement.region && !root.governing_domain &&
-           c->values[exit.allocation - 1].carrier == NL_CARRIER_ENDED &&
-           !c->regions[exit.backing - 1].view.live;
+           !root.placement.region && !root.governing_domain;
+}
+
+static bool custody_resources_closed(const NLSemanticContext *c,
+                                     CustodyExit exit)
+{
+    return custody_closed_resources(c, exit, false);
+}
+
+static bool custody_sum_ended(const NLSemanticContext *c, CustodyExit exit)
+{
+    return exit.sum && exit.sum <= c->value_count &&
+           c->values[exit.sum - 1].carrier == NL_CARRIER_ENDED;
 }
 
 static bool custody_terminal_closed(const NLSemanticContext *c,
                                     CustodyExit exit)
 {
-    return exit.sum && exit.sum <= c->value_count &&
-           c->values[exit.sum - 1].carrier == NL_CARRIER_ENDED &&
-           custody_resources_closed(c, exit);
+    return custody_sum_ended(c, exit) && custody_resources_closed(c, exit);
 }
 
 static bool custody_closed_exits(const NLControlExits *exits, CustodyExit exit,
@@ -1819,7 +1830,10 @@ static bool custody_closed_exits(const NLControlExits *exits, CustodyExit exit,
             nl_control_state_context((NLControlState *)edge->state);
         const bool returning = edge->kind == NL_EXIT_RETURN;
         if ((every_exit || returning) && !(returning && c->unreached_return) &&
-            !custody_terminal_closed(c, exit))
+            (!custody_sum_ended(c, exit) ||
+             !custody_closed_resources(
+                 c, exit,
+                 nl_control_state_dropped_place(edge->state, exit.root))))
             return false;
     }
     return true;
