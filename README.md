@@ -33,6 +33,8 @@ successfully without printing output. [Example source](examples/device_settings_
 
 ## Explore
 
-- Read source examples and C interoperability guidance. [Pank idioms](docs/Pankish_Style.md) · [Moving from C to Pank](docs/NewLang_C_Migration.md)
+- Write and run a first program. [Tutorial](docs/NewLang_Tutorial.md)
+- See the scope and assumptions of the checks. [What Pank checks](docs/NewLang_Guarantees.md)
+- Read source examples and C interoperability guidance. [Pankish Style](docs/Pankish_Style.md) · [Moving from C to Pank](docs/NewLang_C_Migration.md)
 - Set up supported host tools, run the test suite, or install the pinned LLVM SDK for infrastructure validation. [Build and validation](docs/NewLang_Compiler_Build.md)
 - Find the language rules, project goals, and contribution workflow. [Project Compass](docs/NewLang_Project_Compass.md) · [Development process](docs/NewLang_Project_Development_Process.md)
