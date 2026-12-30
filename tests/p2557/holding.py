@@ -185,6 +185,15 @@ def verify_factory_outcome(compiler, cc, flags, output):
     direct = INPUTS / "fallible-owner-inline.pank"
     native(compiler, cc, flags, direct, output, trial)
     text = direct.read_text()
+    declarations, main = text.split("fn main() -> unit {")
+    returns = main.replace("let n = match c", "match c").replace(
+        "Vacant => { u8(0) }", "Vacant => { return unit; }").replace(
+            "            letter@seal",
+            "            assert(letter@seal == u8(5));\n            return unit;").replace(
+                "    assert(n == u8(5) || n == u8(0))\n", "")
+    source = output / "direct-match-returns.pank"
+    source.write_text(declarations + "fn main() -> unit {" + returns)
+    native(compiler, cc, flags, source, output, trial)
     source = output / "direct-match-beside-owner.pank"
     source.write_text(text.replace("let c = open_letter(u8(5));",
                                    "let first = open_letter(u8(3));\n    "
@@ -242,6 +251,10 @@ def main():
         unentered = INPUTS / "unentered-old-value.nl"
         native(compiler, cc, flags, unentered, output, ("A1:2 F1", "N1:2"))
         text = unentered.read_text()
+        source = output / "unentered-old-value-return.nl"
+        source.write_text(text.replace("{ replace(s, T::Held(o)) }",
+                                       "{ return replace(s, T::Held(o)); }"))
+        native(compiler, cc, flags, source, output, ("A1:2 F1", "N1:2"))
         for name, before, after, diagnostic in (
             ("field", "p: q3, a: a3, d: d3", "missing: q3, a: a3, d: d3",
              "P5-AGGREGATE-FIELD"),
