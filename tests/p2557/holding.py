@@ -208,6 +208,8 @@ def main():
         reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
         verify_refusal(compiler, cc, flags, output)
         verify_factory_outcome(compiler, cc, flags, output)
+        native(compiler, cc, flags, INPUTS / "fallible-owner-exchange.pank", output,
+               ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()

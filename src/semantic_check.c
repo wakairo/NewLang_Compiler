@@ -3214,12 +3214,15 @@ static bool primitive(Check *check, NLCheckedNodeId call,
                 (!old.implicit_local || !unplaced_independent_root(old) ||
                  !c->values[first - 1].reference.scope ||
                  c->values[first - 1].reference.occurrence_dependency ||
-                 !nl_ordinary_sum_package(c, old.type, old.current_value) ||
-                 !nl_ordinary_sum_package(c, old.type, second))) {
+                 !(nl_ordinary_sum_package(c, old.type, old.current_value) ||
+                   nl_custody_conditional_sum(c, old.current_value, NULL,
+                                              NULL)) ||
+                 !(nl_ordinary_sum_package(c, old.type, second) ||
+                   nl_custody_conditional_sum(c, second, NULL, NULL)))) {
                 fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
                      "CUSTODY-REPLACE-ACTUAL",
                      "custody replace needs a current whole lexical loan "
-                     "and two concrete sum packages");
+                     "and two complete sum packages");
                 return false;
             }
             if (kind == NL_CHECKED_STORE &&
@@ -18718,16 +18721,12 @@ static bool replay_grant_arm(Check *check, NLCheckedNodeId id,
                 span);
 }
 
-/* Compare the failure world with the success world after removing only the
- * fresh package. This projection is for checking a possible absent outcome. */
+/* Compare both outcomes to the entry after removing only this fresh package.
+ * Other packages, including those with an undecided tag, stay in that frame. */
 static bool fresh_custody_frame(Check *check, NLCheckedNodeId id, NLTypeId type,
                                 NLSourceSpan span, uint64_t *possible)
 {
     const NLSemanticContext *const entry = check->context;
-    for (size_t i = 0; i < entry->value_count; ++i)
-        if (entry->values[i].carrier != NL_CARRIER_ENDED &&
-            nl_custody_conditional_sum(entry, i + 1, NULL, NULL))
-            return false;
     const NLCheckedFragment *miss =
         nl_checked_match_arm(check->artifact, id, 0);
     const NLCheckedFragment *made =
