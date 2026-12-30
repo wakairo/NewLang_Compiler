@@ -1,4 +1,5 @@
 #include "fixed_field_internal.h"
+#include "ordinary_control_internal.h"
 #include "semantic_internal.h"
 
 #include <stdlib.h>
@@ -76,10 +77,41 @@ static bool custody_payload(const NLSemanticContext *c, NLValueId id,
     return true;
 }
 
+static bool ordinary_transport_package(const NLSemanticContext *, NLTypeId,
+                                       NLValueId, size_t);
+
+/* A non-owning outcome can carry a scalar without lending any authority. */
+bool nl_custody_copy_payload(const NLSemanticContext *c, NLTypeId type,
+                             NLValueId id)
+{
+    return type == 0 ? id == 0
+                     : (nl_ordinary_scalar_loan_type(c, type) ||
+                        type == nl_semantic_unit_type(c)) &&
+                           ordinary_transport_package(c, type, id, 0);
+}
+
+bool nl_custody_same_copy_payload(const NLSemanticContext *a, NLValueId left,
+                                  const NLSemanticContext *b, NLValueId right,
+                                  NLTypeId type)
+{
+    if (!nl_custody_copy_payload(a, type, left) ||
+        !nl_custody_copy_payload(b, type, right))
+        return false;
+    if (!type)
+        return true;
+    const NLSemanticValueView x = a->values[left - 1], y = b->values[right - 1];
+    const NLScalarBounds m = x.scalar_bounds, n = y.scalar_bounds;
+    return x.scalar_known == y.scalar_known &&
+           x.scalar_value == y.scalar_value && m.present == n.present &&
+           m.unentered == n.unentered && m.excludes_zero == n.excludes_zero &&
+           m.excludes_ones == n.excludes_ones && m.lower == n.lower &&
+           m.upper == n.upper;
+}
+
 /* A whole optional owner carries its possible payload before the tag is
  * selected. It has no unconditional payload occurrence. */
 bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
-                                size_t *owned_variant, size_t *empty_variant)
+                                size_t *owned_variant, size_t *other_variant)
 {
     NLSemanticValueView value, payload;
     if (!nl_semantic_value_view(c, id, &value) || value.variant ||
@@ -92,27 +124,32 @@ bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
         return false;
     NLSemanticValueView carrier = value;
     carrier.sum_payload = 0;
-    if (!unknown_sum(carrier) || carrier.payload_bounds)
+    if (!unknown_sum(carrier))
         return false;
     const NLTypeEntry *type = &c->types[value.type - 1];
-    size_t owned = 0, empty = 0;
+    size_t owned = 0, other = 0;
     for (size_t i = 0; i < type->view.variant_count; ++i) {
-        if (nl_sem_absent_variant(&value, i + 1))
+        const NLValueId proof = nl_sem_payload_bounds(&value, i + 1);
+        if (nl_sem_absent_variant(&value, i + 1)) {
+            if (proof)
+                return false;
             continue;
+        }
         const NLTypeId item = type->variant_types[i];
-        if (!item && !empty)
-            empty = i + 1;
-        else if (item == payload.type && !owned)
+        if (item == payload.type && !owned && !proof)
             owned = i + 1;
+        else if (!other && nl_custody_copy_payload(c, item, proof) &&
+                 (!proof || c->values[proof - 1].carrier == NL_CARRIER_ENDED))
+            other = i + 1;
         else
             return false;
     }
-    if (!owned || !empty)
+    if (!owned || !other)
         return false;
     if (owned_variant)
         *owned_variant = owned;
-    if (empty_variant)
-        *empty_variant = empty;
+    if (other_variant)
+        *other_variant = other;
     return true;
 }
 

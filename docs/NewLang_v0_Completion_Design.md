@@ -54,6 +54,46 @@
 
 #2201の旧12件は履歴上すべて `NOT_RUN`。通常sourceでは元のAllocation・Domain違いとEndRoot後の再貸出しを既存の境界対照で拒否する。`OneBacking` の実Allocation・全範囲rawが一緒に組み立つことは閉じた構造を照合する。実移転の前後における元・先の貸出しと、別worldの同じIDを組み合わせないことの独立確認を #2270 に残す。 [#2201の引継ぎ裁定](https://github.com/wakairo/NewLang_Compiler/issues/2201#issuecomment-7701074221) · [旧12件と残る責務の対応表](https://github.com/wakairo/NewLang_Evidence/blob/bc5bca80b37958a27685508bfea0459e34a65426/cycle26_m/judgment/2201-crosswalk.md)
 
+### 第27回の開始時点の未達
+
+基線は `c7881021ab61c7154c15f9a3f8b850da4ad28a8e`。第26回の109行のうち、既知Domainの終端、同じ所有者の包み返し、複数のpayloadを持つ名義直和の3行を完了へ移した。既に成功した単一の条件付き確保（09）と、既知条件での返却（11）を維持する。第27回は検査と生成の食い違いを独立した確認行に加え、**110行中、完了102、修復対象5、未裁定errata 0、許容精度1、Deferred 1、保証根拠不足1**から始める。 [第26回の採用後照合](https://github.com/wakairo/NewLang_Evidence/blob/2308b7597045fbe25edeaac224dba4ff9fc34132/cycle26/c-candidate-ledger/RESULT.md) · [第27回の固定対照](https://github.com/wakairo/NewLang_Evidence/tree/608e9dc2d49c54ebcb0364cfce885d2bd3e151ad/advisor-probes/compiler-c7881021)
+
+| 残る行 | 確認する形 |
+| --- | --- |
+| 条件付き確保の一般化 §§13.5c、18.1a、26.1 | 未確定の所有者を同時に複数保持する10と、呼出し側で09の結果を直接 `match` する形。実際の各結果と所有者・後始末の対応を確認する。 |
+| 受取拒否時の返却 §§18.1a、26.1、26.11 | 13の実行時条件で、返却辺では未消費の同じ所有者を返し、受取辺では先方が責務を終える。 |
+| 保管場所からの取出し §18.1c、E4 | 06の直接関数が、保管先を空の値で一度置き換え、実際の旧値を返す。 |
+| 旧§18.1cの正例 | 既知の空から到達しない `Held` の腕でも全体分解を型検査し、存在しない実payloadの来歴を要求しない。 |
+| 通常CHECKとC17の判定の一致 §§8.4、26.11、34.8 | 条件を中継する固定原本はCHECK終了0、名前付きC17は `P13-JOIN-PRECISION` で終了3。原本の観測を保持し、確保失敗側も仕様を満たす正例で両入口と実際の各結果を照合する。13の修復と同じ原因でも、確認結果はこの行にも記録する。 [固定原本](https://github.com/wakairo/NewLang_Evidence/blob/608e9dc2d49c54ebcb0364cfce885d2bd3e151ad/advisor-probes/compiler-c7881021/check-accepts-c17-refuses.nl) · [両方の実行結果を許すMの正例と観測](https://github.com/wakairo/NewLang_Evidence/tree/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m) |
+| 保証根拠の追加確認 §§14.5–6、18.1d–e、34.2–34.3 | 固定した通常carrierはloan内で移転を拒否し、終了後に成功した。二つの到達辺でactual・formal・resultの来歴を独立照合した。拒否時の非公開の元の状態と、公開前の呼出し結果認証全体は保留。 [Fの固定対照と残件](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8210421182) |
+
+### 第27回の候補で照合した範囲
+
+固定した修復の5行を通常CHECKと名前付きC17で確認した。13は通常の実行時条件で、受け取る腕で元を一度処理し、拒否する腕で同じ元を返す。入口差の原本は両入口が成功し、実行結果の照合には、確保の成否に応じて83と9を期待するMの対照を使った。06、09・10、旧§18.1cにも別の対照があり、実保管場所の旧値、発行済みの各所有者の責務、到達しない腕の型検査を確認した。 [固定入力とMの裁定](https://github.com/wakairo/NewLang_Evidence/tree/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m)
+
+18組の固定対照は `ptr` 側18/18、`HeapArray` 側17/18で、両側が版内の17組は両形式とも17/17。15の `HeapArray` 側は既存のDeferred。独立Fが示した直接MATCHの片腕だけがReturnする別対照は、終了腕を関数退出として照合し、唯一の通常腕からMATCH後へ進めることで受理する。実確保の成功時は元領域を一度解放し、確保失敗時は空腕が通常の値を返す。追加対照は固定18組の集計と分けて記録した。 [Fの原本](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8210699313) · [Mの裁定と先行候補での再現](https://github.com/wakairo/NewLang_Evidence/blob/9c9581d66e2711dcf87f58f6e26dd9ed2c8d765e/cycle27_m/supplement/README.md)
+
+### 三つの完成の評価
+
+| 評価 | 判定に使う観測 |
+| --- | --- |
+| 既知の適合不足の解消 | 台帳の修復・未裁定errata・保証根拠不足が0行。 |
+| 仕様内の自然な組合せ | 同じ要求で所有者の型だけを替えた固定対照で評価する。18組の生の結果、両方が版内の組、`ptr`側が版内の片側対照を記録する。普通のソースで仕様が要求する組合せを実行まで確認する。 |
+| 実用規模での利用 | 独立した利用例で、要求、失敗経路、保守・再監査で必要だった作業を記録する。 |
+
+Minus 0.7の締めは、既知の適合不足と、仕様内の組合せの両方で判定する。実用規模の結果と、本体を遮断したときの受理率は別の指標として版ごとに記録する。 この基線では、公開550本のうち通常受理421本、呼出し先の本体を遮断した定義検査で十分だったもの411本。観測器の有無による通常判定・先頭診断の差は0。 [固定入力と本体非参照の観測](https://github.com/wakairo/NewLang_Evidence/blob/71785eae2952a53df18a819a1ad795090f206c99/cycle27/c-body-observer/RESULT.md)
+
+固定18組は、`ptr`・`Allocation`・`LifetimeDomain` 側がすべて版内。15番の `HeapArray` 側だけは、§§3.2c、26.26a で直和全体の貸出し・置換が既に Deferred とされる。生の18組の判定、両側が版内の17組、`ptr`側の版内18本をそれぞれ保持する。 [Mの行別裁定](https://github.com/wakairo/NewLang_Evidence/blob/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m/pair-scope.tsv)
+
+### 残存する保証上の不確実性
+
+| 項目 | 得られた根拠 | 残る不確実性 |
+| --- | --- | --- |
+| [#2270の通常carrier](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8210421182) | 独立Fで通常CHECK・名前付きC17は10受理・8拒否。実移転後の値の保全と一度の解放、各到達辺の対応と別辺の拒否を確認した。 | 競合拒否時の非公開の元の状態、合流後の代表値が保持する根拠、呼出し結果の公開前認証全体。旧 #2201 の12件は `NOT_RUN`。 |
+| [#2628の特殊ループ](https://github.com/wakairo/NewLang_Compiler/issues/2628) | 公開対照では、通常の要約判定中に特殊経路へ入った観測は0件。防御を維持する。 | 一般に到達しないことの証明と、該当経路の誤りを検出する対照が揃っていない。 |
+
+この一覧は適合台帳の行数から独立に残す。使用の前提は [Pankの検査と責任の境界](NewLang_Guarantees.md) を参照。
+
 ### 下限と本体参照を分ける
 
 [§34.8とE8](reference/NewLang_Minus_0_7_Errata.md#errata) により、非循環の既知のPank直接呼出しは、同じ意味的コンパイル単位の本体を利用できる通常検査で下限を判定する。十分な要約で同じ判定を得ることもできる。循環の引数・結果・効果・重なりの保守的条件は§34.8に従う。

@@ -130,6 +130,76 @@ def verify_refusal(compiler, cc, flags, output):
     reject(compiler, source, "P3-USE-AFTER-CONSUME", output)
 
 
+def verify_runtime_refusal(compiler, cc, flags, output):
+    native(compiler, cc, flags, INPUTS / "refused-owner-runtime.pank", output,
+           ("A1:1 F1 A2:1 F2", "N1:1 A2:1 F2", "A1:1 F1 N2:1"))
+    caller = INPUTS / "refused-owner-caller.pank"
+    # The first allocation supplies the runtime flag for the next two owners.
+    native(compiler, cc, flags, caller, output,
+           ("A1:1 F1 A2:2 A3:2 F2 F3", "N1:1 A2:2 A3:2 F3 F2",
+            "A1:1 F1 N2:2", "A1:1 F1 A2:2 N3:2 F2"))
+    text = caller.read_text()
+    collection = "let value_b = collect(response_b);"
+    for name, alternative, code in (
+        ("duplicate", collection + " let again = collect(response_b);",
+         "P3-USE-AFTER-CONSUME"),
+        ("dropped", "let value_b = u8(83);", "P5-SCOPE-OBLIGATION"),
+    ):
+        source = output / f"refusal-{name}.pank"
+        source.write_text(text.replace(collection, alternative))
+        reject(compiler, source, code, output)
+
+    first = "let incoming_a = Receipt { life: life_a, token: a, address: ptr_a };"
+    second = "let incoming_b = Receipt { life: life_b, token: b, address: ptr_b };"
+    source = output / "refusal-wrong-backing.pank"
+    source.write_text(text.replace(first, first.replace("token: a", "token: b"))
+                      .replace(second, second.replace("token: b", "token: a")))
+    reject(compiler, source, "P193-CALL-BACKING", output)
+
+
+def verify_custody_input(compiler, cc, flags, output):
+    original = INPUTS / "fallible-owner-input.pank"
+    trial = ("A1:1 F1", "N1:1")
+    native(compiler, cc, flags, original, output, trial)
+    native(compiler, cc, flags, INPUTS / "fallible-owner-input-runtime.pank", output,
+           ("A1:1 F1 A2:1 F2", "N1:1 A2:1 F2", "A1:1 F1 N2:1"))
+    text = original.read_text()
+    source = output / "custody-input-cleared.pank"
+    source.write_text(text.replace("try_put(c, true)", "try_put(c, false)").replace(
+        "assert(n == u8(5) || n == u8(0))", "assert(n == u8(0))"))
+    native(compiler, cc, flags, source, output, trial)
+    source = output / "custody-input-dropped.pank"
+    source.write_text(text.replace("if (full) { c }", "if (full) { Cabinet::Vacant }"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+
+def verify_mixed_custody(compiler, cc, flags, output):
+    original = INPUTS / "mixed-owner-return.pank"
+    traces = ("A1:1 F1 A2:1 A3:1 F3 F2", "N1:1 A2:1 A3:1 F3 F2",
+              "A1:1 F1 N2:1", "A1:1 F1 A2:1 N3:1 F2")
+    native(compiler, cc, flags, original, output, traces)
+    text = original.read_text()
+    source = output / "mixed-owner-return-reversed.pank"
+    source.write_text(text.replace("return u8(11);", "u8(11)")
+                      .replace("            u8(21)\n", "            return u8(21);\n")
+                      .replace("assert(n == u8(21));", "assert(n == u8(11));"))
+    native(compiler, cc, flags, source, output, traces)
+
+    source = output / "mixed-owner-return-unclosed.pank"
+    cleanup = ("            let actual = close_letter(Cabinet::Sealed(claim));\n"
+               "            assert(actual == u8(5));\n")
+    source.write_text(text.replace(cleanup, ""))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+    source = output / "mixed-owner-nested-return-overflow.pank"
+    use = "                let vacant = result == u8(11) && state == u8(41);"
+    source.write_text(text.replace("replace(out, u8(73))", "replace(out, u8(255))")
+                      .replace("replace(out, u8(41))", "replace(out, u8(0))")
+                      .replace("replace(out, u8(71))", "replace(out, u8(0))")
+                      .replace(use, "                let successor = state + u8(1);\n" + use))
+    reject(compiler, source, "INTEGER-ARITHMETIC-PRECISION", output)
+
+
 def verify_factory_outcome(compiler, cc, flags, output):
     original = INPUTS / "fallible-owner.pank"
     trial = ("A1:1 F1", "N1:1")
@@ -182,6 +252,77 @@ def verify_factory_outcome(compiler, cc, flags, output):
     source.write_text(declarations + header + "\n    let c = open_letter(u8(5));\n    unit\n}\n")
     reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
+    native(compiler, cc, flags, INPUTS / "fallible-owner-loop.pank", output,
+           ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3",
+            "A1:1 F1 N2:1 A3:1 F3", "A1:1 F1 A2:1 F2 N3:1"))
+
+    conditional = INPUTS / "fallible-owner-conditional-trial.pank"
+    native(compiler, cc, flags, conditional, output, trial)
+    source = output / "taken-conditional-trial.pank"
+    source.write_text(conditional.read_text().replace("open_letter(u8(5))", "open_letter(u8(0))")
+                      .replace("assert(n == u8(5) || n == u8(0))", "assert(n == u8(0))"))
+    native(compiler, cc, flags, source, output, ("", ""))
+
+    for filename, argument, trace in (
+        ("fallible-owner-return-before-trial.pank", 0, ("", "")),
+        ("fallible-owner-return-after-release.pank", 7, trial),
+    ):
+        original = INPUTS / filename
+        native(compiler, cc, flags, original, output, trial)
+        source = output / f"taken-{filename}"
+        source.write_text(original.read_text().replace(
+            "open_letter(u8(5))", f"open_letter(u8({argument}))").replace(
+                "assert(n == u8(5) || n == u8(0))", "assert(n == u8(0))"))
+        native(compiler, cc, flags, source, output, trace)
+
+    source = output / "unclosed-owner-return.pank"
+    text = (INPUTS / "fallible-owner-return-after-release.pank").read_text()
+    source.write_text(text.replace("deallocate(room, raw); return Cabinet::Vacant;",
+                                   "return Cabinet::Vacant;"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+    terminal = INPUTS / "fallible-owner-terminal-copy.pank"
+    native(compiler, cc, flags, terminal, output, trial)
+    source = output / "owner-terminal-copy-first.pank"
+    source.write_text(terminal.read_text().replace("displaced: Cabinet, none: u8",
+                                                  "none: u8, displaced: Cabinet")
+                      .replace("close_letter(c, u8(0))", "close_letter(u8(0), c)"))
+    native(compiler, cc, flags, source, output, trial)
+
+    error_code = INPUTS / "fallible-owner-error-code.pank"
+    native(compiler, cc, flags, error_code, output, trial)
+    source = output / "error-code-actual-payload.pank"
+    source.write_text(error_code.read_text().replace("Failed(why) => { why }",
+        "Failed(why) => { assert(why == u8(9)); why }").replace(
+            "            letter@seal", "            assert(letter@seal == u8(5));\n            letter@seal"))
+    native(compiler, cc, flags, source, output, trial)
+
+    direct = INPUTS / "fallible-owner-inline.pank"
+    native(compiler, cc, flags, direct, output, trial)
+    text = direct.read_text()
+    declarations, main = text.split("fn main() -> unit {")
+    returns = main.replace("let n = match c", "match c").replace(
+        "Vacant => { u8(0) }", "Vacant => { return unit; }").replace(
+            "            letter@seal",
+            "            assert(letter@seal == u8(5));\n            return unit;").replace(
+                "    assert(n == u8(5) || n == u8(0))\n", "")
+    source = output / "direct-match-returns.pank"
+    source.write_text(declarations + "fn main() -> unit {" + returns)
+    native(compiler, cc, flags, source, output, trial)
+    source = output / "direct-match-beside-owner.pank"
+    source.write_text(text.replace("let c = open_letter(u8(5));",
+                                   "let first = open_letter(u8(3));\n    "
+                                   "let c = open_letter(u8(5));").replace(
+        "assert(n == u8(5) || n == u8(0))",
+        "assert(n == u8(5) || n == u8(0));\n    "
+        "let previous = close_letter(first);\n    "
+        "assert(previous == u8(3) || previous == u8(0))"))
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F2 F1", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    source = output / "direct-match-dropped-backing.pank"
+    source.write_text(text.replace("            deallocate(room, all);", ""))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
 
 def main():
     compiler, cc, sanitizer = sys.argv[1:]
@@ -207,7 +348,40 @@ def main():
             "Returned(parcel) => {", "Returned(_) => {"))
         reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
         verify_refusal(compiler, cc, flags, output)
+        verify_runtime_refusal(compiler, cc, flags, output)
+        verify_custody_input(compiler, cc, flags, output)
+        verify_mixed_custody(compiler, cc, flags, output)
         verify_factory_outcome(compiler, cc, flags, output)
+        native(compiler, cc, flags, INPUTS / "fallible-owner-exchange.pank", output,
+               ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+        withdrawal = INPUTS / "withdraw-owner.pank"
+        native(compiler, cc, flags, withdrawal, output, two_allocation_traces(1))
+        text = withdrawal.read_text()
+        replace = "{ replace(slot, Cabinet::Vacant) }"
+        assert text.count(replace) == 1
+        source = output / "withdraw-return.pank"
+        source.write_text(text.replace(replace, "{ return replace(slot, Cabinet::Vacant); }"))
+        native(compiler, cc, flags, source, output, two_allocation_traces(1))
+        source = output / "withdraw-unforwarded.pank"
+        source.write_text(text.replace(replace,
+            "{ let old = replace(slot, Cabinet::Vacant); Cabinet::Vacant }"))
+        reject(compiler, source, "CUSTODY-REPLACE-DEFINITION", output)
+        unentered = INPUTS / "unentered-old-value.nl"
+        native(compiler, cc, flags, unentered, output, ("A1:2 F1", "N1:2"))
+        text = unentered.read_text()
+        source = output / "unentered-old-value-return.nl"
+        source.write_text(text.replace("{ replace(s, T::Held(o)) }",
+                                       "{ return replace(s, T::Held(o)); }"))
+        native(compiler, cc, flags, source, output, ("A1:2 F1", "N1:2"))
+        for name, before, after, diagnostic in (
+            ("field", "p: q3, a: a3, d: d3", "missing: q3, a: a3, d: d3",
+             "P5-AGGREGATE-FIELD"),
+            ("duty", "finalize_domain(d3); deallocate(a3, r3)",
+             "finalize_domain(d3); unit", "P5-SCOPE-OBLIGATION"),
+        ):
+            source = output / f"unentered-{name}.nl"
+            source.write_text(text.replace(before, after))
+            reject(compiler, source, diagnostic, output)
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()

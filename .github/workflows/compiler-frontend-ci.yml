@@ -220,11 +220,17 @@ jobs:
           jobs = json.loads(os.environ["RESULTS"])
           if set(jobs) != set(os.environ["EXPECTED"].split()):
               raise SystemExit("missing or unexpected shard")
+          problems = []
           plans = set()
           for lane, job in jobs.items():
               outputs = job.get("outputs", {})
-              if job["result"] != "success" or outputs.get("lane") != lane:
-                  raise SystemExit(f"{lane}: {job['result']} or missing evidence")
+              result = job["result"]
+              if result != "success":
+                  problems.append(f"{lane}: shard {result}")
+              elif outputs.get("lane") != lane:
+                  problems.append(f"{lane}: shard succeeded but its receipt is missing or names another lane")
               plans.add(outputs.get("plan", ""))
+          if problems:
+              raise SystemExit("\n".join(problems))
           if len(plans) != 1 or not re.fullmatch("[a-f0-9]{64}", plans.pop()):
               raise SystemExit("missing or inconsistent partition")

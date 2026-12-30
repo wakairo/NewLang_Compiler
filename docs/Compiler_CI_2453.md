@@ -37,6 +37,8 @@ GCC Debug・UBSan・ASan は**各構成別に**次の和集合を追加する。
 - `corpus.tsv` の更新時は[手順](../ci/minimum/README.md#全入力の確認と手入れ)に従い、変更した行の数（追加・削除・既存行の更新）と理由を PR 本文に書く。受理や診断の変化を仕様と照合して審査する。既知の未実装は仕様上の期待を記述し、保留と成功を区別する。
 - main の Full だけが検出した不具合は、最小の再現例を1つ通常 PR に追加し、発見した run、原因、追加した試験を修正 PR または関連 issue に記録する。
 
+手元で全件を実行する場合は、固定版の全追跡ファイルをそろえる。`artifacts.integrity` は `docs/reference/INPUT_ARTIFACTS.json` の歴史版も読むため、sparse checkoutなら各参照先を別途確認する。ASan・UBSan・Productionの集約ログには、分割ごとの `cancelled`、`failure`、`skipped` と、成功した分割の証跡の欠落がそれぞれ出る。集約が成功するには、すべての分割が成功し、同じ計画の証跡が必要。 [第26回の取消と原ログ](https://github.com/wakairo/NewLang_Evidence/tree/cb17d0bd88d2878ca9968cca72a076783161e67a/archive/cycle26-t/superseded-before-2645)
+
 手動での全件確認には同じ ref で compiler-ci と compiler-frontend-ci を両方起動する。必須外の [6構成の試行](../.github/workflows/compiler-trial.yml) は必須側が Full のときも通常 PR の選択を分割なしで計測する。早期 ASan・UBSan は着手判断にのみ使う。毎週日曜 04:23 UTC とリリース前の手動検査では p2429 の forms と random に対し各要求を単独で失敗させる場合と以後も失敗させる場合を全番号で照合する。
 
 ### p2429 の ASan 専用分割
