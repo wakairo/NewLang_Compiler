@@ -383,6 +383,14 @@ def main():
             source.write_text(text.replace(before, after))
             reject(compiler, source, diagnostic, output)
 
+        owner_call = INPUTS / "unentered-owner-call.nl"
+        native(compiler, cc, flags, owner_call, output, ("",))
+        # The discarded arm still checks the direct call's actual type.
+        source = output / "unentered-call-wrong-type.nl"
+        source.write_text(owner_call.read_text().replace(
+            "close_letter(Cabinet::Sealed(claim))", "close_letter(claim)"))
+        reject(compiler, source, "P3-TYPE-MISMATCH", output)
+
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()
         head, rest = exact.split("    match value {", 1)

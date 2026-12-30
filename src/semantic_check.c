@@ -20191,8 +20191,6 @@ static bool model_unentered_owner(Check *branch, NLValueId input,
         return true;
     branch->definition = true;
     branch->allocated_slice = true;
-    branch->origin_root = branch->origin_invocation = NULL;
-    branch->origin_call = 0;
     const NLValueId payload = unknown_owner_product(branch, payload_type, span);
     if (!payload)
         return false;
@@ -20472,10 +20470,16 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         if (unentered) {
             branch.artifact->result_match_parent = NULL;
             branch.artifact->result_match_node = 0;
+            branch.origin_root = branch.origin_invocation = NULL;
+            branch.origin_call = 0;
             branch.paths = NULL;
             branch.parted = NULL;
             branch.result_world = NULL;
-            if (!model_unentered_owner(&branch, input, variants[i], a->span))
+            /* Calls and nested arms still need checked-fragment ownership.
+             * This proof tree belongs to the discarded arm alone. */
+            if (!host(&branch, nl_h_custody_attach(NULL, branch.artifact),
+                      a->span) ||
+                !model_unentered_owner(&branch, input, variants[i], a->span))
                 goto failure;
         } else if (!host(&branch,
                          nl_h_custody_attach(check->artifact, branch.artifact),

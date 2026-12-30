@@ -2366,6 +2366,7 @@ tests/p2531/library.nl	4	EXTERN-HEADER
 tests/p2557/holding/corresponding.nl	0	-
 tests/p2557/holding/exact-native.nl	0	-
 tests/p2557/holding/unentered-old-value.nl	0	-
+tests/p2557/holding/unentered-owner-call.nl	0	-
 tests/p2557/holding/unreleased-definition.nl	3	P5-SCOPE-OBLIGATION
 tests/p2557/holding/wildcard-definition.nl	3	P6-PAYLOAD-DISCARD
 tests/p2557/owner-continue/owner-break-raw-write.nl	0	-
