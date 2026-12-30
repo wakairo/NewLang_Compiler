@@ -67,6 +67,12 @@
 | 通常CHECKとC17の判定の一致 §§8.4、26.11、34.8 | 条件を中継する固定原本はCHECK終了0、名前付きC17は `P13-JOIN-PRECISION` で終了3。原本の観測を保持し、確保失敗側も仕様を満たす正例で両入口と実際の各結果を照合する。13の修復と同じ原因でも、確認結果はこの行にも記録する。 [固定原本](https://github.com/wakairo/NewLang_Evidence/blob/608e9dc2d49c54ebcb0364cfce885d2bd3e151ad/advisor-probes/compiler-c7881021/check-accepts-c17-refuses.nl) · [両方の実行結果を許すMの正例と観測](https://github.com/wakairo/NewLang_Evidence/tree/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m) |
 | 保証根拠の追加確認 §§14.5–6、18.1d–e、34.2–34.3 | 固定した通常carrierはloan内で移転を拒否し、終了後に成功した。二つの到達辺でactual・formal・resultの来歴を独立照合した。拒否時の非公開の元の状態と、公開前の呼出し結果認証全体は保留。 [Fの固定対照と残件](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8210421182) |
 
+### 第27回の候補で照合した範囲
+
+固定した修復の5行を通常CHECKと名前付きC17で確認した。13は通常の実行時条件で、受け取る腕で元を一度処理し、拒否する腕で同じ元を返す。入口差の原本は両入口が成功し、実行結果の照合には、確保の成否に応じて83と9を期待するMの対照を使った。06、09・10、旧§18.1cにも別の対照があり、実保管場所の旧値、発行済みの各所有者の責務、到達しない腕の型検査を確認した。 [固定入力とMの裁定](https://github.com/wakairo/NewLang_Evidence/tree/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m)
+
+18組の固定対照は `ptr` 側18/18、`HeapArray` 側17/18で、両側が版内の17組は両形式とも17/17。15の `HeapArray` 側は既存のDeferred。独立Fが示した直接MATCHの片腕だけがReturnする形は `CUSTODY-MATCH-CONTINUATION` の精度拒否が残る。固定した18組の結果にはこの追加対照を含めていない。 [独立Fの追加対照](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8210699313)
+
 ### 三つの完成の評価
 
 | 評価 | 判定に使う観測 |
