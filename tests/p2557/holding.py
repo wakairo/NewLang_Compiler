@@ -186,6 +186,14 @@ def verify_factory_outcome(compiler, cc, flags, output):
            ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3",
             "A1:1 F1 N2:1 A3:1 F3", "A1:1 F1 A2:1 F2 N3:1"))
 
+    terminal = INPUTS / "fallible-owner-terminal-copy.pank"
+    native(compiler, cc, flags, terminal, output, trial)
+    source = output / "owner-terminal-copy-first.pank"
+    source.write_text(terminal.read_text().replace("displaced: Cabinet, none: u8",
+                                                  "none: u8, displaced: Cabinet")
+                      .replace("close_letter(c, u8(0))", "close_letter(u8(0), c)"))
+    native(compiler, cc, flags, source, output, trial)
+
     error_code = INPUTS / "fallible-owner-error-code.pank"
     native(compiler, cc, flags, error_code, output, trial)
     source = output / "error-code-actual-payload.pank"
