@@ -155,7 +155,7 @@ def verify_owner_result_origins(compiler, cc, flags, output):
     assert text.count(consume) == 1
     source = output / "owner-origin-result-leak.nl"
     source.write_text(text.replace(consume, "unit;"))
-    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
     original = INPUTS / "owner-distinct-return-tags.nl"
     native(compiler, cc, flags, original, output, single)
     source = output / "owner-distinct-return-rejected.nl"
