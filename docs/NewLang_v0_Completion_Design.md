@@ -73,6 +73,28 @@
 
 18組の固定対照は `ptr` 側18/18、`HeapArray` 側17/18で、両側が版内の17組は両形式とも17/17。15の `HeapArray` 側は既存のDeferred。独立Fが示した直接MATCHの片腕だけがReturnする別対照は、終了腕を関数退出として照合し、唯一の通常腕からMATCH後へ進めることで受理する。実確保の成功時は元領域を一度解放し、確保失敗時は空腕が通常の値を返す。追加対照は固定18組の集計と分けて記録した。 [Fの原本](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8210699313) · [Mの裁定と先行候補での再現](https://github.com/wakairo/NewLang_Evidence/blob/9c9581d66e2711dcf87f58f6e26dd9ed2c8d765e/cycle27_m/supplement/README.md)
 
+### 第29回の開始時点に追加した修復対象
+
+固定main `4b8cfdd806ef7efa5b803a83b4ad0ef4301286eb`。以下の公開9例を、現行Minus 0.7の通常入口で修復すべき事例として登録する。A2・B4は本体を使える同一単位での下限に含む。 [所有直和のM裁定](https://github.com/wakairo/NewLang_Evidence/blob/9b8037435f46e76c42dfb61a6a8acc29c562afbf/cycle28_m/README.md) · [A2・B4のM裁定](https://github.com/wakairo/NewLang_Evidence/blob/9b8037435f46e76c42dfb61a6a8acc29c562afbf/cycle28_m/SUMMARY-FLOOR.md)
+
+| 公開原本 | 仕様上必要な処理 | 基線の先頭診断 | 基線の判定 |
+| --- | --- | --- | --- |
+| [h07](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/h07_two_failure_kinds.nl) | Copyの失敗理由、確保失敗、実ownerの別直和への移転 | `RESULT-MATCH-CONTINUATION` | 修復対象 |
+| [m3](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/m3_rewrap_relay.nl) | 同じ実payloadを同じ名義直和に詰め直して返す | `TRANSPORT-DEFINITION-PROFILE` | 修復対象 |
+| [m4](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/m4_convert_sum.nl) | 同じ実payloadを別名義直和に詰め直して返す | `P8-SIGNATURE-PRECISION` | 修復対象 |
+| [m1](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/m1_two_params_close_both.nl) | 二つの独立した所有直和の引数を各実元のもとで終了 | `P8-SIGNATURE-PRECISION` | 修復対象 |
+| [h09](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/h09_choose_one_close_other.nl) | 通常tailのlexical IFで一方の実ownerを終了し、残るwhole値を返す | `P8-SIGNATURE-PRECISION` | 修復対象 |
+| [h06](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/h06_loop_return_on_failure.nl) | 単一active loopのMATCH失敗腕から関数を退出 | `CUSTODY-MATCH-CONTINUATION` | 修復対象 |
+| [h17](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/held-out/own/h17_loop_break_on_failure.nl) | 単一active loopのMATCH失敗腕からループを退出 | `CUSTODY-MATCH-CONTINUATION` | 修復対象 |
+| [A2](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/summaries/A2_param_known.nl) | 既知のCopy条件と選択したHeapArrayの長さを対応させる | `SPAN-ELEMENT-BOUNDS` | 修復対象 |
+| [B4](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/summaries/B4_len_if_ok.nl) | 同じ結果にある成功フラグと新旧HeapArrayの長さを対応させる | `SPAN-ELEMENT-BOUNDS` | 修復対象 |
+
+### 版を締める時点と独立試験
+
+完成判定には、対象の仕様本文・errata・採用tree・判定日を記録する。通常入口での必須処理に対する既知の未解決反例と、重大な保証根拠の不足をそれぞれ0にし、独立審査と同じ採用treeのCIを確認する。重大な不足とは、現行版で提供する権限、寿命、状態、値の保証を成立させる経路で、不正な状態や結果を公開しない根拠が足りないものを指す。
+
+固定回帰は過去の受理・拒否・実行を再検証する。上の公開9例は修復・一般化を進める開発用の集合とする。独立判定は、Mが裁定した所有直和の再梱包、二つの所有引数の独立終了、片方を返す普通のIF、MATCH腕からのbreak、同Return、Copy選択と長さ、成功フラグと長さの7系統で、Rが新作の正例1・負例1ずつを先に固定する。CHECK、名前付きC17、正例の必要なnativeと成功・失敗の経路、負例の理由と出力保全を照合する。失敗した系統を修復したら、新規原本で同じ規模を再判定する。仕様の下限外と精度許容を理由付きで記録し、判定後の有効な反例は版の保証記録に追加する。
+
 ### 三つの完成の評価
 
 | 評価 | 判定に使う観測 |
@@ -89,8 +111,8 @@ Minus 0.7の締めは、既知の適合不足と、仕様内の組合せの両�
 
 | 項目 | 得られた根拠 | 残る不確実性 | 確認状態 |
 | --- | --- | --- | --- |
-| [#2270の通常carrier](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8210421182) | 独立Fで通常CHECK・名前付きC17は10受理・8拒否。実移転後の値の保全と一度の解放、各到達辺の対応と別辺の拒否を確認した。 | 競合拒否時の非公開の元の状態、合流後の代表値が保持する根拠、呼出し結果の公開前認証全体。旧 #2201 の12件は `NOT_RUN`。 [残る観測の判定条件](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8213617282) | 問題がないことを確認した範囲は左欄の固定対照。残る範囲では問題を確認していない。 |
-| [#2628の特殊ループ](https://github.com/wakairo/NewLang_Compiler/issues/2628) | 公開対照では、通常の要約判定中に特殊経路へ入った観測は0件。防御を維持する。 | 一般に到達しないことの証明と、該当経路の誤りを検出する対照が揃っていない。 | 問題を確認していない。該当経路の正しさは未確認。 |
+| [#2270の通常carrier](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8214380457) | 独立Fで通常CHECK・名前付きC17は10受理・8拒否。実移転後の値と一度の解放、各到達辺の対応、競合拒否時の元の状態の保全を確認した。 | 合流後の許可根拠（`foreign_world`）と、呼出し結果の公開前認証の全対象経路。旧 #2201 の12件は履歴上の `NOT_RUN`。 [残る判定条件](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8213617282) | 固定対照は確認済み。残る二条件は、提供する所有権の保証に関わる重大な不足として扱う。 |
+| [#2628の特殊ループ](https://github.com/wakairo/NewLang_Compiler/issues/2628) | 固定版では特殊経路を通常の要約判定より前に除外する守りを実装で照合した。公開対照で該当経路への到達は0件。 | 一般の到達不能の証明、取消し条件を単独で識別する対照、先行する守りを変えたときの性質。 | 現行の守りが維持される固定版では重大な不足に数えず、未確認として追跡する。 [第29回M裁定](https://github.com/wakairo/NewLang_Evidence/blob/3668e5748d06c098c2b37d4f340c00adc39ef260/cycle29_m/VERDICT.md) |
 
 この一覧は適合台帳の行数から独立に残す。使用の前提は [Pankの検査と責任の境界](NewLang_Guarantees.md) を参照。
 
