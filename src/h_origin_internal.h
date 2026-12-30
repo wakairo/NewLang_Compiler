@@ -29,16 +29,11 @@ void nl_h_custody_discard(NLCheckedFragment *parent, NLCheckedFragment *child,
 /* Two CHECK replays of one issued allocation success. The alternate owns a
  * distinct world and borrows the already issued original grants. */
 const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *);
-typedef struct {
-    size_t arm;
-    NLCheckedNodeId body;
-} NLOwnerReplay;
-/* The original IF owns its actual edges. C17 follows this private replay
- * within the individual caller world. */
-NLCheckStatus nl_h_owner_select(NLCheckedFragment *, NLCheckedNodeId,
-                                NLOwnerReplay);
-bool nl_h_owner_replay(const NLCheckedFragment *, NLCheckedNodeId,
-                       NLOwnerReplay *);
+/* A checked owner IF already validated the chosen arm through its
+ * caller-specific replay. Do not also collect its original branch exits. */
+NLCheckStatus nl_h_owner_note_replay(NLCheckedFragment *, NLCheckedNodeId,
+                                     size_t arm, NLCheckedNodeId body);
+bool nl_h_owner_has_replay(const NLCheckedFragment *, NLCheckedNodeId);
 /* CHECK-only result lineage. Seal records the actual call plus its complete
  * owned callee subtree before publication. Validation authenticates those
  * issued bytes; it never mints a value, owner, or source permission. A ptr IF

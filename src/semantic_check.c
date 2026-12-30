@@ -13825,8 +13825,8 @@ static NLCheckedNodeId source_owner_choice(Check *check, NLCheckedNodeId id,
         conditional->results[0] = result[normal_result_arm];
     }
     return host(check,
-                nl_h_owner_select(check->artifact, id,
-                                  (NLOwnerReplay){choice->arm, replay}),
+                nl_h_owner_note_replay(check->artifact, id, choice->arm,
+                                       replay),
                 span)
                ? id
                : 0;
@@ -14898,7 +14898,7 @@ static bool branch_exit_evidence(Check *check,
         if (parent->kind != NL_CHECKED_IF && !grant && !custody &&
             !nl_ordinary_copy_sum_type(world, matched))
             continue;
-        if (nl_h_owner_replay(artifact, artifact->arms[i].match, NULL))
+        if (nl_h_owner_has_replay(artifact, artifact->arms[i].match))
             continue;
         const NLCheckedFragment *arm = artifact->arms[i].artifact;
         const NLCheckedNodeView *result = nl_checked_node_view(arm, arm->root);
