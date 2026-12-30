@@ -52,6 +52,30 @@ def reject(compiler, source, code, output):
         raise SystemExit(f"{source.name}: changed a named output on rejection")
 
 
+def verify_heap_length_choices(compiler, cc, flags, output):
+    traces = ("A1:4x1 A2:8x1 F1 F2", "N1:4x1", "A1:4x1 N2:8x1 F1")
+    selected = INPUTS / "heap-length-selected.nl"
+    conditional = INPUTS / "heap-length-conditioned.nl"
+    for source in (selected, conditional):
+        native(compiler, cc, flags, source, output, traces)
+    choose = "keep(Two { a: a, b: b }, false)"
+    guard = "if (ok) { read(element(span, usize(6))) }"
+    finished = "            let x = loan_read(data)"
+    for original, name, before, after in (
+        (selected, "short", choose, choose.replace("false", "true")),
+        (conditional, "opposite", guard, guard.replace("(ok)", "(!ok)")),
+        (conditional, "unrelated", guard, guard.replace("(ok)", "(true)")),
+        (conditional, "overwritten", finished,
+         "            loan_write(ok) { |w| store(w, true) };\n" + finished),
+        (conditional, "both-true", "data: old, ok: false", "data: old, ok: true"),
+    ):
+        source = output / f"heap-length-{name}.nl"
+        text = original.read_text()
+        assert text.count(before) == 1
+        source.write_text(text.replace(before, after))
+        reject(compiler, source, "SPAN-ELEMENT-BOUNDS", output)
+
+
 def verify_independent_owners(compiler, cc, flags, output):
     original = INPUTS / "independent-owner-inputs.nl"
     traces = ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1")
@@ -88,6 +112,17 @@ def verify_independent_owners(compiler, cc, flags, output):
     reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
 
 
+def verify_single_owner_copy_sum(compiler, cc, flags, output):
+    original = INPUTS / "single-owner-copy-sum.nl"
+    native(compiler, cc, flags, original, output, ("A1:1 F1", "N1:1"))
+    source = output / "single-owner-copy-sum-leak.nl"
+    close = "let seal = delegated_close(Cabinet::Sealed(claim));"
+    text = original.read_text()
+    assert text.count(close) == 1
+    source.write_text(text.replace(close, "let seal = u8(5);"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+
 def verify_owner_loop_exits(compiler, cc, flags, output):
     traces = ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1", "A1:1 F1 N2:1",
               "A1:1 F1 A2:1 F2 N3:1")
@@ -100,6 +135,75 @@ def verify_owner_loop_exits(compiler, cc, flags, output):
         leak = output / f"owner-loop-exit-{exit_kind}-leak.nl"
         leak.write_text(text.replace(close_owner, ""))
         reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
+
+
+def verify_owner_result_origins(compiler, cc, flags, output):
+    single = ("A1:1 F1", "N1:1")
+    native(compiler, cc, flags, INPUTS / "owner-rewrap-result.nl", output, single)
+    original = INPUTS / "owner-origin-result.nl"
+    native(compiler, cc, flags, original, output,
+           ("A1:1 A2:1 F2 F1", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    text = original.read_text()
+    choose = "choose(first, second, true)"
+    assert text.count(choose) == 1
+    source = output / "owner-origin-result-second.nl"
+    source.write_text(text.replace(choose, "choose(first, second, false)")
+                      .replace("seal == u8(5)", "seal == u8(6)"))
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    consume = "let unused = close_letter(second);"
+    assert text.count(consume) == 1
+    source = output / "owner-origin-result-uneven-arms.nl"
+    source.write_text(text.replace(consume, "unit;"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+    # With no branch join, the original owner instead reaches the exit live.
+    start = text.index("    if (pick_first)")
+    stop = text.index("\n}\n\nfn main()", start)
+    after = text[stop:].replace("seal == u8(5)", "seal == u8(6)")
+    source = output / "owner-origin-result-straight.nl"
+    source.write_text(text[:start] +
+                      "    let unused = close_letter(first);\n    second" + after)
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    source = output / "owner-origin-result-live-at-exit.nl"
+    source.write_text(text[:start] + "    second" + after)
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+    original = INPUTS / "owner-distinct-return-tags.nl"
+    native(compiler, cc, flags, original, output, single)
+    source = output / "owner-distinct-return-rejected.nl"
+    text = original.read_text()
+    assert text.count("match request(u8(5))") == 1
+    source.write_text(text.replace("match request(u8(5))", "match request(u8(11))")
+                      .replace("assert(why > u8(9))", "assert(why == u8(11))")
+                      .replace("assert(seal == u8(5))", "assert(seal == u8(11))"))
+    native(compiler, cc, flags, source, output, ("", ""))
+
+
+def verify_nested_owner_loop_exits(compiler, cc, flags, output):
+    original = INPUTS / "nested-owner-loop-exits.nl"
+    text = original.read_text()
+    all_live = "A1:1 A2:1 F1 F2 A3:1 A4:1 F3 F4 A5:1 A6:1 F5 F6"
+    after_outer_failure = "N1:1 A2:1 A3:1 F2 F3 A4:1 A5:1 F4 F5"
+    native(compiler, cc, flags, original, output,
+           (all_live, after_outer_failure, "A1:1 N2:1 F1"))
+    close = "let seal = close_letter(Cabinet::Sealed(first));"
+    exit_arm = close + "\n                            break i;"
+    assert text.count(exit_arm) == 1
+    for kind, successor, traces in (
+        ("continue", "continue(i + u8(1));",
+         (all_live, after_outer_failure,
+          "A1:1 N2:1 F1 A3:1 A4:1 F3 F4 A5:1 A6:1 F5 F6")),
+        ("return", "return i;",
+         (all_live, after_outer_failure, "A1:1 N2:1 F1")),
+    ):
+        source = output / f"nested-owner-{kind}.nl"
+        source.write_text(text.replace(exit_arm, f"{close} {successor}"))
+        native(compiler, cc, flags, source, output, traces)
+    source = output / "nested-owner-break-leak.nl"
+    source.write_text(text.replace(exit_arm, "break i;"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
 
 def verify_loop_custody(compiler, cc, flags, exact, output):
@@ -435,8 +539,12 @@ def main():
 
         owner_call = INPUTS / "unentered-owner-call.nl"
         native(compiler, cc, flags, owner_call, output, ("",))
+        verify_heap_length_choices(compiler, cc, flags, output)
         verify_independent_owners(compiler, cc, flags, output)
+        verify_single_owner_copy_sum(compiler, cc, flags, output)
+        verify_owner_result_origins(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
+        verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.
         source = output / "unentered-call-wrong-type.nl"
         source.write_text(owner_call.read_text().replace(

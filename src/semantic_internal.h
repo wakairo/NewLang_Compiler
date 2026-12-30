@@ -691,6 +691,8 @@ bool nl_custody_copy_payload(const NLSemanticContext *, NLTypeId, NLValueId);
 bool nl_custody_same_copy_payload(const NLSemanticContext *, NLValueId,
                                   const NLSemanticContext *, NLValueId,
                                   NLTypeId);
+bool nl_custody_sum_cases(const NLSemanticContext *, NLValueId, size_t *,
+                          uint64_t *);
 bool nl_custody_conditional_sum(const NLSemanticContext *, NLValueId, size_t *,
                                 size_t *);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);

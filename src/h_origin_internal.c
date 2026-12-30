@@ -80,7 +80,6 @@ typedef struct CustodyParent {
     size_t issued_node_count, issued_node_capacity;
     NLCheckedNodeId issued_root;
     NLCheckedNodeId owner_if;
-    NLOwnerReplay owner_replay;
     NLSymbolId exact_formal_base; /* checked at BODY entry before any Change */
     bool nodes_sealed;
     /* same result receipt, CHECK-issued bytes */
@@ -247,32 +246,26 @@ void nl_h_custody_commit(NLCheckedFragment *parent, NLCheckedFragment *child,
         }
 }
 
-NLCheckStatus nl_h_owner_select(NLCheckedFragment *f, NLCheckedNodeId id,
-                                NLOwnerReplay replay)
+NLCheckStatus nl_h_owner_note_replay(NLCheckedFragment *f, NLCheckedNodeId id,
+                                     size_t arm, NLCheckedNodeId body_id)
 {
     CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
-    if (!p || p->nodes_sealed || p->owner_if || !id || replay.arm >= 2)
+    if (!p || p->nodes_sealed || p->owner_if || !id || arm >= 2)
         return NL_CHECK_INTERNAL_ERROR;
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
-    const NLCheckedNodeView *body = nl_checked_node_view(f, replay.body);
+    const NLCheckedNodeView *body = nl_checked_node_view(f, body_id);
     if (!node || node->kind != NL_CHECKED_IF || node->tail || !body ||
         body->kind != NL_CHECKED_BLOCK || !nl_checked_if_arm(f, id, 0) ||
         !nl_checked_if_arm(f, id, 1))
         return NL_CHECK_INTERNAL_ERROR;
     p->owner_if = id;
-    p->owner_replay = replay;
     return NL_CHECK_OK;
 }
 
-bool nl_h_owner_replay(const NLCheckedFragment *f, NLCheckedNodeId id,
-                       NLOwnerReplay *out)
+bool nl_h_owner_has_replay(const NLCheckedFragment *f, NLCheckedNodeId id)
 {
     const CustodyParent *p = f ? custody_parent(f->h_origin, f) : NULL;
-    if (!p || !id || p->owner_if != id)
-        return false;
-    if (out)
-        *out = p->owner_replay;
-    return true;
+    return p && id && p->owner_if == id;
 }
 
 const NLCheckedFragment *nl_h_owner_alternate(const NLCheckedFragment *f)
