@@ -173,6 +173,33 @@ def verify_custody_input(compiler, cc, flags, output):
     reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
 
 
+def verify_mixed_custody(compiler, cc, flags, output):
+    original = INPUTS / "mixed-owner-return.pank"
+    traces = ("A1:1 F1 A2:1 A3:1 F3 F2", "N1:1 A2:1 A3:1 F3 F2",
+              "A1:1 F1 N2:1", "A1:1 F1 A2:1 N3:1 F2")
+    native(compiler, cc, flags, original, output, traces)
+    text = original.read_text()
+    source = output / "mixed-owner-return-reversed.pank"
+    source.write_text(text.replace("return u8(11);", "u8(11)")
+                      .replace("            u8(21)\n", "            return u8(21);\n")
+                      .replace("assert(n == u8(21));", "assert(n == u8(11));"))
+    native(compiler, cc, flags, source, output, traces)
+
+    source = output / "mixed-owner-return-unclosed.pank"
+    cleanup = ("            let actual = close_letter(Cabinet::Sealed(claim));\n"
+               "            assert(actual == u8(5));\n")
+    source.write_text(text.replace(cleanup, ""))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+    source = output / "mixed-owner-nested-return-overflow.pank"
+    use = "                let vacant = result == u8(11) && state == u8(41);"
+    source.write_text(text.replace("replace(out, u8(73))", "replace(out, u8(255))")
+                      .replace("replace(out, u8(41))", "replace(out, u8(0))")
+                      .replace("replace(out, u8(71))", "replace(out, u8(0))")
+                      .replace(use, "                let successor = state + u8(1);\n" + use))
+    reject(compiler, source, "INTEGER-ARITHMETIC-PRECISION", output)
+
+
 def verify_factory_outcome(compiler, cc, flags, output):
     original = INPUTS / "fallible-owner.pank"
     trial = ("A1:1 F1", "N1:1")
@@ -323,6 +350,7 @@ def main():
         verify_refusal(compiler, cc, flags, output)
         verify_runtime_refusal(compiler, cc, flags, output)
         verify_custody_input(compiler, cc, flags, output)
+        verify_mixed_custody(compiler, cc, flags, output)
         verify_factory_outcome(compiler, cc, flags, output)
         native(compiler, cc, flags, INPUTS / "fallible-owner-exchange.pank", output,
                ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
