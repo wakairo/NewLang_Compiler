@@ -1048,9 +1048,11 @@ NLValueId nl_sem_copied_part(const NLSemanticContext *c, NLValueId package,
 void nl_sem_end_value(NLSemanticContext *c, NLValueId value)
 {
     const NLSemanticValueView original = c->values[value - 1];
-    if (original.sum_payload != 0)
+    /* End only members that still belong to this package. An ended wrapper
+     * keeps its historical contents after the payload moves to another sum. */
+    if (original.sum_payload != 0 &&
+        c->values[original.sum_payload - 1].sum_owner == value)
         nl_sem_end_value(c, original.sum_payload);
-    /* A package that was taken apart no longer owns its members. */
     for (size_t f = 0; f < original.field_count; ++f)
         if (c->values[original.fields[f] - 1].aggregate_owner == value)
             nl_sem_end_value(c, original.fields[f]);

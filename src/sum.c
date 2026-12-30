@@ -110,8 +110,8 @@ bool nl_custody_same_copy_payload(const NLSemanticContext *a, NLValueId left,
 
 /* A whole optional owner carries its possible payload before the tag is
  * selected. It has no unconditional payload occurrence. */
-bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
-                                size_t *owned_variant, size_t *other_variant)
+bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
+                          size_t *owned_variant, uint64_t *other_variants)
 {
     NLSemanticValueView value, payload;
     if (!nl_semantic_value_view(c, id, &value) || value.variant ||
@@ -127,7 +127,8 @@ bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
     if (!unknown_sum(carrier))
         return false;
     const NLTypeEntry *type = &c->types[value.type - 1];
-    size_t owned = 0, other = 0;
+    size_t owned = 0;
+    uint64_t other = 0;
     for (size_t i = 0; i < type->view.variant_count; ++i) {
         const NLValueId proof = nl_sem_payload_bounds(&value, i + 1);
         if (nl_sem_absent_variant(&value, i + 1)) {
@@ -138,9 +139,9 @@ bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
         const NLTypeId item = type->variant_types[i];
         if (item == payload.type && !owned && !proof)
             owned = i + 1;
-        else if (!other && nl_custody_copy_payload(c, item, proof) &&
+        else if (nl_custody_copy_payload(c, item, proof) &&
                  (!proof || c->values[proof - 1].carrier == NL_CARRIER_ENDED))
-            other = i + 1;
+            other |= nl_sem_variant_bit(i + 1);
         else
             return false;
     }
@@ -148,8 +149,27 @@ bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
         return false;
     if (owned_variant)
         *owned_variant = owned;
-    if (other_variant)
+    if (other_variants)
+        *other_variants = other;
+    return true;
+}
+
+bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
+                                size_t *owned_variant, size_t *other_variant)
+{
+    size_t owned;
+    uint64_t others;
+    if (!nl_custody_sum_cases(c, id, &owned, &others) ||
+        (others & (others - 1)))
+        return false;
+    if (owned_variant)
+        *owned_variant = owned;
+    if (other_variant) {
+        size_t other = 1;
+        while (others != nl_sem_variant_bit(other))
+            ++other;
         *other_variant = other;
+    }
     return true;
 }
 
@@ -329,7 +349,7 @@ NLCheckStatus nl_sum_attach(NLSemanticContext *c, NLPlaceId root)
                 nl_ordinary_sum_unknown(c, v) ||
                 (r.independent_root && !r.governing_domain &&
                  !r.placement.region &&
-                 nl_custody_conditional_sum(c, r.current_value, NULL, NULL)))
+                 nl_custody_sum_cases(c, r.current_value, NULL, NULL)))
                    ? NL_CHECK_OK /* no unconditionally present occurrence */
                    : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (v.sum_payload == 0)
@@ -415,7 +435,7 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         if (v.carrier == NL_CARRIER_ENDED || t->view.kind != NL_TYPE_SUM)
             continue;
         if (nl_sum_unknown_node_option(c, v) || nl_ordinary_sum_unknown(c, v) ||
-            nl_custody_conditional_sum(c, i + 1, NULL, NULL))
+            nl_custody_sum_cases(c, i + 1, NULL, NULL))
             continue;
         if (v.variant == 0 || v.variant > t->view.variant_count)
             return NL_CHECK_INTERNAL_ERROR;
@@ -464,7 +484,7 @@ NLCheckStatus nl_sum_validate(const NLSemanticContext *c)
         if ((v.sum_payload == 0) != (r.payload_occurrence == 0) &&
             !(r.independent_root && !r.governing_domain &&
               !r.placement.region && !r.payload_occurrence &&
-              nl_custody_conditional_sum(c, r.current_value, NULL, NULL)))
+              nl_custody_sum_cases(c, r.current_value, NULL, NULL)))
             return NL_CHECK_INTERNAL_ERROR;
         if (r.payload_occurrence != 0) {
             if (r.payload_occurrence > c->occurrence_count)

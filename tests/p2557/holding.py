@@ -137,6 +137,36 @@ def verify_owner_loop_exits(compiler, cc, flags, output):
         reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
 
 
+def verify_owner_result_origins(compiler, cc, flags, output):
+    single = ("A1:1 F1", "N1:1")
+    native(compiler, cc, flags, INPUTS / "owner-rewrap-result.nl", output, single)
+    original = INPUTS / "owner-origin-result.nl"
+    native(compiler, cc, flags, original, output,
+           ("A1:1 A2:1 F2 F1", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    text = original.read_text()
+    choose = "choose(first, second, true)"
+    assert text.count(choose) == 1
+    source = output / "owner-origin-result-second.nl"
+    source.write_text(text.replace(choose, "choose(first, second, false)")
+                      .replace("seal == u8(5)", "seal == u8(6)"))
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    consume = "let unused = close_letter(second);"
+    assert text.count(consume) == 1
+    source = output / "owner-origin-result-leak.nl"
+    source.write_text(text.replace(consume, "unit;"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+    original = INPUTS / "owner-distinct-return-tags.nl"
+    native(compiler, cc, flags, original, output, single)
+    source = output / "owner-distinct-return-rejected.nl"
+    text = original.read_text()
+    assert text.count("match request(u8(5))") == 1
+    source.write_text(text.replace("match request(u8(5))", "match request(u8(11))")
+                      .replace("assert(why > u8(9))", "assert(why == u8(11))")
+                      .replace("assert(seal == u8(5))", "assert(seal == u8(11))"))
+    native(compiler, cc, flags, source, output, ("", ""))
+
+
 def verify_nested_owner_loop_exits(compiler, cc, flags, output):
     original = INPUTS / "nested-owner-loop-exits.nl"
     text = original.read_text()
@@ -498,6 +528,7 @@ def main():
         verify_heap_length_choices(compiler, cc, flags, output)
         verify_independent_owners(compiler, cc, flags, output)
         verify_single_owner_copy_sum(compiler, cc, flags, output)
+        verify_owner_result_origins(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
         verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.

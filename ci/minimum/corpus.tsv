@@ -2370,8 +2370,11 @@ tests/p2557/holding/heap-length-selected.nl	0	-
 tests/p2557/holding/independent-owner-copy-result.nl	0	-
 tests/p2557/holding/independent-owner-inputs.nl	0	-
 tests/p2557/holding/nested-owner-loop-exits.nl	0	-
+tests/p2557/holding/owner-distinct-return-tags.nl	0	-
 tests/p2557/holding/owner-loop-exit-break.nl	0	-
 tests/p2557/holding/owner-loop-exit-return.nl	0	-
+tests/p2557/holding/owner-origin-result.nl	0	-
+tests/p2557/holding/owner-rewrap-result.nl	0	-
 tests/p2557/holding/single-owner-copy-sum.nl	0	-
 tests/p2557/holding/unentered-old-value.nl	0	-
 tests/p2557/holding/unentered-owner-call.nl	0	-
