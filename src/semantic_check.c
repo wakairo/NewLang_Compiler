@@ -19704,6 +19704,34 @@ static bool enter_optional_custody(Check *check, NLValueId input,
     return true;
 }
 
+/* A statically absent arm can check its declared owner's shape and duties
+ * in a private world. Its model never supplies a runtime payload or exit. */
+static bool model_unentered_owner(Check *branch, NLValueId input,
+                                  size_t variant, NLSourceSpan span)
+{
+    NLSemanticContext *const c = branch->context;
+    const NLTypeId type = c->values[input - 1].type;
+    const NLTypeId payload_type = c->types[type - 1].variant_types[variant - 1];
+    if (!nl_custody_owner_type(c, payload_type))
+        return true;
+    branch->definition = true;
+    branch->allocated_slice = true;
+    branch->origin_root = branch->origin_invocation = NULL;
+    branch->origin_call = 0;
+    const NLValueId payload = unknown_owner_product(branch, payload_type, span);
+    if (!payload)
+        return false;
+    c->definition_owner_values = branch->symbolic_owner_values = c->value_count;
+    branch->symbolic_owner_places = c->place_count;
+    if (!custody_model_payload(branch, payload, span))
+        return false;
+    c->values[input - 1].variant = variant;
+    c->values[input - 1].sum_payload = payload;
+    c->values[payload - 1].carrier = NL_CARRIER_SUM;
+    c->values[payload - 1].sum_owner = input;
+    return true;
+}
+
 static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                      NLCheckedNodeId init, NLValueId input)
 {
@@ -19768,6 +19796,13 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool custody_case =
         owned_match &&
         custody_formal_match(check, syntax, init, type, value.variant);
+    const bool known_empty =
+        owned_match && !custody_case && value.variant && !value.sum_payload &&
+        !check->unreached && (check->definition || !check->paths) &&
+        nl_custody_sum_type(c, type) &&
+        nl_ordinary_sum_package(c, type, input) &&
+        !c->types[type - 1].variant_types[value.variant - 1];
+    const bool selected_case = custody_case || known_empty;
     if (check->in_match_arm && !check->allocated_slice && !result_match &&
         !(owned_match && nl_custody_sum_type(c, type))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
@@ -19874,9 +19909,9 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                    .span = syntax->span,
                                    .initializer = init,
                                    .borrowed_match = borrowed,
-                                   .variant = custody_case ? value.variant : 0,
+                                   .variant = selected_case ? value.variant : 0,
                                    .match_binding_prefix = c->binding_count,
-                                   .item_count = custody_case       ? 1
+                                   .item_count = selected_case      ? 1
                                                  : optional_custody ? 2
                                                                     : count});
     if (id == 0)
@@ -19902,6 +19937,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool impossible = paths && paths->impossible;
     PathChoices choices[NL_SEMANTIC_MAX_VARIANTS] = {{0}};
     size_t projected_index = 0;
+    NLTypeId checked_type = 0;
     for (size_t i = 0; i < count; ++i) {
         if (custody_case && variants[i] != value.variant)
             continue;
@@ -19910,6 +19946,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         if (variants[i] == value.variant)
             actual_index = i;
         const NLSyntaxView *a = nl_syntax_node_view(arms[i]);
+        const bool unentered = known_empty && variants[i] != value.variant;
         Check branch = *check;
         branch.context = NULL;
         branch.artifact = NULL;
@@ -19943,15 +19980,23 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                 result_match || owned_match ? c->last_value_fact : 0};
         if (optional_custody)
             branch.artifact->result_match_arm_index = projected_index++;
-        else if (custody_case)
+        else if (selected_case)
             branch.artifact->result_match_arm_index = 0;
-        if (!host(&branch,
-                  nl_h_custody_attach(check->artifact, branch.artifact),
-                  a->span))
-            goto failure;
-        if (!host(&branch,
-                  nl_node_join_fork(check->artifact, id, i, branch.artifact),
-                  a->span))
+        if (unentered) {
+            branch.artifact->result_match_parent = NULL;
+            branch.artifact->result_match_node = 0;
+            branch.paths = NULL;
+            branch.parted = NULL;
+            branch.result_world = NULL;
+            if (!model_unentered_owner(&branch, input, variants[i], a->span))
+                goto failure;
+        } else if (!host(&branch,
+                         nl_h_custody_attach(check->artifact, branch.artifact),
+                         a->span) ||
+                   !host(&branch,
+                         nl_node_join_fork(check->artifact, id, i,
+                                           branch.artifact),
+                         a->span))
             goto failure;
         NLSymbolId binder = 0;
         NLReferenceFacts child = {0};
@@ -20011,20 +20056,26 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             (void)leave_borrowed_arm(&branch, &selected);
         }
         forget_assumed(branch.context, c->place_count);
-        if (!branch.terminated) {
-            ++normal;
-            normal_index = i;
-        }
         const NLCheckedNodeView result = *view(&branch, body);
         if ((result_match || (owned_match && count > 1)) &&
             !branch.terminated) {
-            if ((normal_type && normal_type != result.type) ||
+            if ((checked_type && checked_type != result.type) ||
                 !normal_match_value(branch.context, &result)) {
                 fail(&branch, NL_CHECK_ANALYSIS_PRECISION_LIMIT, a->span,
                      "RESULT-MATCH-CONTINUATION",
                      "normal sum arms require the same Copy result type");
                 goto failure;
             }
+        }
+        if (!branch.terminated)
+            checked_type = result.type;
+        if (unentered) {
+            nl_checked_destroy(branch.artifact);
+            continue;
+        }
+        if (!branch.terminated) {
+            ++normal;
+            normal_index = i;
         }
         if (array_update) {
             const NLCheckedField *change =
@@ -20103,7 +20154,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             nl_semantic_destroy(branch.context);
         return 0;
     }
-    if (borrowed && normal == 0) {
+    if ((borrowed || known_empty) && normal == 0) {
         end_temporary(check, input);
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
@@ -20162,7 +20213,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const NLCheckedFragment *selected_owner =
         owned_match && value.variant && actual_index < count
             ? nl_checked_match_arm(check->artifact, id,
-                                   custody_case ? 0 : actual_index)
+                                   selected_case ? 0 : actual_index)
             : NULL;
     const bool known_owner_arm =
         selected_owner &&
@@ -20223,7 +20274,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool normal_replay =
         result_match || (!array_update && (check->definition || check->loop));
     size_t chosen_index =
-        known_owner_arm || custody_case
+        known_owner_arm || selected_case
             ? actual_index
             : (normal_replay ? (normal == 0 ? 0 : normal_index) : actual_index);
     const NLSyntaxView *chosen_arm = nl_syntax_node_view(arms[chosen_index]);
@@ -20256,7 +20307,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         begin_path_replay(paths, choices[chosen_index], unreached);
     /* The checked terminal arm already owns its projected exits. */
     NLCheckedNodeId body =
-        result_match || custody_case
+        result_match || selected_case
             ? replay_branch_state(&chosen, chosen_arm->data.arm.body,
                                   sites[chosen_index])
             : replay_arm_body(&chosen, chosen_arm->data.arm.body,
