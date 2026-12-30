@@ -686,6 +686,7 @@ void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_custody_copy_payload(const NLSemanticContext *, NLTypeId, NLValueId);
 bool nl_custody_conditional_sum(const NLSemanticContext *, NLValueId, size_t *,
                                 size_t *);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);

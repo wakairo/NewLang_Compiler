@@ -182,6 +182,14 @@ def verify_factory_outcome(compiler, cc, flags, output):
     source.write_text(declarations + header + "\n    let c = open_letter(u8(5));\n    unit\n}\n")
     reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
+    error_code = INPUTS / "fallible-owner-error-code.pank"
+    native(compiler, cc, flags, error_code, output, trial)
+    source = output / "error-code-actual-payload.pank"
+    source.write_text(error_code.read_text().replace("Failed(why) => { why }",
+        "Failed(why) => { assert(why == u8(9)); why }").replace(
+            "            letter@seal", "            assert(letter@seal == u8(5));\n            letter@seal"))
+    native(compiler, cc, flags, source, output, trial)
+
     direct = INPUTS / "fallible-owner-inline.pank"
     native(compiler, cc, flags, direct, output, trial)
     text = direct.read_text()
