@@ -110,6 +110,13 @@ def main():
         # The allocator selects both real Permit tags at runtime.
         native(compiler, cc, flags, INPUTS / "permit-returns.pank", output,
                ("A1:1 F1", "N1:1"))
+        variants = INPUTS / "owner-variants.pank"
+        native(compiler, cc, flags, variants, output,
+               ("A1:1 F1 A2:2 F2", "N1:1 A2:2 F2", "A1:1 F1 N2:2"))
+        discarded = output / "discard-owner-variant.pank"
+        discarded.write_text(variants.read_text().replace(
+            "Returned(parcel) => {", "Returned(_) => {"))
+        reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()
