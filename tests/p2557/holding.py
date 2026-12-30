@@ -182,6 +182,10 @@ def verify_factory_outcome(compiler, cc, flags, output):
     source.write_text(declarations + header + "\n    let c = open_letter(u8(5));\n    unit\n}\n")
     reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
+    native(compiler, cc, flags, INPUTS / "fallible-owner-loop.pank", output,
+           ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3",
+            "A1:1 F1 N2:1 A3:1 F3", "A1:1 F1 A2:1 F2 N3:1"))
+
     error_code = INPUTS / "fallible-owner-error-code.pank"
     native(compiler, cc, flags, error_code, output, trial)
     source = output / "error-code-actual-payload.pank"

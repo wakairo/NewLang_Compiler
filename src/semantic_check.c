@@ -19206,8 +19206,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
     }
     if (ordinary && carries && normal_type != 1) {
         if (normal == 2 && (check->definition || !paths) && !check->loop &&
-            !check->iterating && !check->in_source_loan &&
-            nl_custody_sum_type(c, normal_type) &&
+            !check->in_source_loan && nl_custody_sum_type(c, normal_type) &&
             fresh_custody_frame(check, id, normal_type, syntax->span)) {
             const NLCheckedFragment *const missed =
                 nl_checked_match_arm(check->artifact, id, 0);
