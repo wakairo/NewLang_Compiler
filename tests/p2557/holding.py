@@ -94,6 +94,42 @@ def verify_loop_custody(compiler, cc, flags, exact, output):
     reject(compiler, source, "P14-LOOP-PRECISION", output)
 
 
+def verify_refusal(compiler, cc, flags, output):
+    original = INPUTS / "refused-owner.pank"
+    native(compiler, cc, flags, original, output, ("A1:1 F1", "N1:1"))
+    text = original.read_text()
+    declarations, main_body = text.split("fn main() -> unit {", 1)
+    setup, matched = main_body.split("            match try_put(claim, true) {", 1)
+    closing = "\n        },\n    }\n}\n"
+    assert matched.endswith(closing)
+    terminal = """fn finish(decision: Stored) -> u8 {
+    match decision {
+        Done => { u8(5) },
+        Refused(back) => { close_letter(Cabinet::Sealed(back)) },
+    }
+}
+
+"""
+    bodies = []
+    for name, full in (("accept", "false"), ("decline", "true")):
+        bodies.append(f"fn {name}() -> unit {{" + setup
+                      + f"            let decision = try_put(claim, {full});\n"
+                      + "            let value = finish(decision);\n"
+                      + "            assert(value == u8(5))" + closing)
+    source = output / "both-decisions.pank"
+    source.write_text(declarations + terminal + "\n".join(bodies)
+                      + "\nfn main() -> unit { accept(); decline() }\n")
+    native(compiler, cc, flags, source, output,
+           ("A1:1 F1 A2:1 F2", "N1:1 A2:1 F2", "A1:1 F1 N2:1"))
+
+    source = output / "return-after-close.pank"
+    original_arm = "if (full) { Stored::Refused(claim) }"
+    assert text.count(original_arm) == 1
+    source.write_text(text.replace(original_arm,
+        "if (full) { let used = close_letter(Cabinet::Sealed(claim)); Stored::Refused(claim) }"))
+    reject(compiler, source, "P3-USE-AFTER-CONSUME", output)
+
+
 def main():
     compiler, cc, sanitizer = sys.argv[1:]
     flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-O2"]
@@ -117,6 +153,7 @@ def main():
         discarded.write_text(variants.read_text().replace(
             "Returned(parcel) => {", "Returned(_) => {"))
         reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
+        verify_refusal(compiler, cc, flags, output)
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()
