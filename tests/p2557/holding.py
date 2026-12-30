@@ -186,6 +186,24 @@ def verify_factory_outcome(compiler, cc, flags, output):
            ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3",
             "A1:1 F1 N2:1 A3:1 F3", "A1:1 F1 A2:1 F2 N3:1"))
 
+    for filename, argument, trace in (
+        ("fallible-owner-return-before-trial.pank", 0, ("", "")),
+        ("fallible-owner-return-after-release.pank", 7, trial),
+    ):
+        original = INPUTS / filename
+        native(compiler, cc, flags, original, output, trial)
+        source = output / f"taken-{filename}"
+        source.write_text(original.read_text().replace(
+            "open_letter(u8(5))", f"open_letter(u8({argument}))").replace(
+                "assert(n == u8(5) || n == u8(0))", "assert(n == u8(0))"))
+        native(compiler, cc, flags, source, output, trace)
+
+    source = output / "unclosed-owner-return.pank"
+    text = (INPUTS / "fallible-owner-return-after-release.pank").read_text()
+    source.write_text(text.replace("deallocate(room, raw); return Cabinet::Vacant;",
+                                   "return Cabinet::Vacant;"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
     terminal = INPUTS / "fallible-owner-terminal-copy.pank"
     native(compiler, cc, flags, terminal, output, trial)
     source = output / "owner-terminal-copy-first.pank"
