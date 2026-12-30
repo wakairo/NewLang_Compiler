@@ -239,6 +239,18 @@ def main():
         source.write_text(text.replace(replace,
             "{ let old = replace(slot, Cabinet::Vacant); Cabinet::Vacant }"))
         reject(compiler, source, "CUSTODY-REPLACE-DEFINITION", output)
+        unentered = INPUTS / "unentered-old-value.nl"
+        native(compiler, cc, flags, unentered, output, ("A1:2 F1", "N1:2"))
+        text = unentered.read_text()
+        for name, before, after, diagnostic in (
+            ("field", "p: q3, a: a3, d: d3", "missing: q3, a: a3, d: d3",
+             "P5-AGGREGATE-FIELD"),
+            ("duty", "finalize_domain(d3); deallocate(a3, r3)",
+             "finalize_domain(d3); unit", "P5-SCOPE-OBLIGATION"),
+        ):
+            source = output / f"unentered-{name}.nl"
+            source.write_text(text.replace(before, after))
+            reject(compiler, source, diagnostic, output)
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()

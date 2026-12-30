@@ -2338,11 +2338,16 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const bool custody_case =
         !borrowed && !sum->view.is_copy && match->item_count == 1 &&
         match->variant && match->variant == value.variant &&
-        !f->context->definition_owner_values && terminal && terminal->body &&
-        terminal->count == 1 && terminal->parameters[0] == type &&
-        input->kind == NL_CHECKED_IDENTIFIER &&
-        input->symbol == frame->function->first_formal &&
-        (terminal->body->custody_cases & nl_sem_variant_bit(match->variant));
+        !f->context->definition_owner_values &&
+        ((!value.sum_payload && match->variant <= sum->view.variant_count &&
+          !sum->variant_types[match->variant - 1] &&
+          nl_custody_sum_type(f->context, type)) ||
+         (terminal && terminal->body && terminal->count == 1 &&
+          terminal->parameters[0] == type &&
+          input->kind == NL_CHECKED_IDENTIFIER &&
+          input->symbol == frame->function->first_formal &&
+          (terminal->body->custody_cases &
+           nl_sem_variant_bit(match->variant))));
     size_t owned = 0, empty = 0;
     const bool optional_custody =
         !borrowed && nl_custody_conditional_sum(
