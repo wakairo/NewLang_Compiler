@@ -1,0 +1,11 @@
+sum Ticket { Vacant, Held(LifetimeDomain), Spare(LifetimeDomain), }
+
+fn main() -> unit {
+    let life = lifetime_domain();
+    let ticket = Ticket::Held(life);
+    match ticket {
+        Vacant => { unit },
+        Held(current) => { finalize_domain(current) },
+        Spare(other) => { finalize_domain(other) },
+    }
+}

@@ -2727,24 +2727,30 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             return false;
         }
         const NLDomainId domain = c->values[value - 1].domain;
-        if (domain == 0 || !c->domains[domain - 1].live) {
-            fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
-                 "P3-DEAD-DOMAIN", "cannot finalize a dead domain");
-            return false;
-        }
-        for (size_t i = 0; i < c->place_count; ++i) {
-            if (c->places[i].live && c->places[i].governing_domain == domain &&
-                c->places[i].unreached)
-                nl_raw_forget_root(c, i + 1);
-            if (c->places[i].live && c->places[i].governing_domain == domain) {
+        /* In an unentered arm the typed payload is still consumed, but
+         * there need not be a Domain identity to finalize. */
+        if (domain || !check->unreached) {
+            if (!domain || !c->domains[domain - 1].live) {
+                fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
+                     "P3-DEAD-DOMAIN", "cannot finalize a dead domain");
+                return false;
+            }
+            for (size_t i = 0; i < c->place_count; ++i) {
+                if (!c->places[i].live ||
+                    c->places[i].governing_domain != domain)
+                    continue;
+                if (c->places[i].unreached) {
+                    nl_raw_forget_root(c, i + 1);
+                    continue;
+                }
                 fail(check, NL_CHECK_SEMANTIC_ERROR, view(check, args[0])->span,
                      "P3-GOVERNED-ROOTS-LIVE",
                      "cannot finalize LifetimeDomain while governed live roots "
                      "remain");
                 return false;
             }
+            c->domains[domain - 1].live = false;
         }
-        c->domains[domain - 1].live = false;
     } else if (kind == NL_CHECKED_PTR_FROM_REF) {
         const NLValueId value = one_result(check, args[0]);
         if (value == 0) {

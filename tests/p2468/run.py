@@ -99,6 +99,12 @@ def main(compiler, host, sanitizer):
         ordered = HERE / "ordered.nl"
         native(work, compiler, host, sanitizer, trial)
         native(work, compiler, host, sanitizer, domain)
+        known_domain = HERE / "known_domain_variant.pank"
+        native(work, compiler, host, sanitizer, known_domain, {(0, False): ""})
+        known_text = known_domain.read_text()
+        spare = work / "known-spare.pank"
+        spare.write_text(known_text.replace("Ticket::Held(life)", "Ticket::Spare(life)"))
+        native(work, compiler, host, sanitizer, spare, {(0, False): ""})
         native(work, compiler, host, sanitizer, ticket)
         native(work, compiler, host, sanitizer, borrowed)
         native(work, compiler, host, sanitizer, named_borrowed)
@@ -138,6 +144,10 @@ def main(compiler, host, sanitizer):
             directory.mkdir()
             SUPPORT["reject"](compiler, path, directory, code)
 
+        reject("inactive-domain-type", known_text.replace("finalize_domain(other)",
+               "finalize_domain(u8(1))"), "P3-TYPE-MISMATCH")
+        reject("inactive-domain-drop", known_text.replace("finalize_domain(other)", "unit"),
+               "P5-SCOPE-OBLIGATION")
         reject("consumed-trial", original.replace("None => { unit }",
                "None => { let again = relocated; unit }"), "P3-USE-AFTER-CONSUME")
         reject("consume-during-borrow", borrowed.read_text().replace(
