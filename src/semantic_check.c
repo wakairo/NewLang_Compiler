@@ -13912,15 +13912,17 @@ static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
 
 static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
                                  const NLSemanticContext *const edges[2],
-                                 const NLCheckedResult results[2])
+                                 const NLCheckedResult results[2],
+                                 bool tracked_origins)
 {
     if (!nl_custody_sum_type(c, type))
         return false;
-    bool owns = false;
+    size_t owners = 0;
     for (size_t i = 0; i < 2; ++i) {
         const NLValueId value = results[i].value;
         size_t tag = 0;
-        if (!nl_custody_conditional_sum(edges[i], value, &tag, NULL)) {
+        if (!tracked_origins ||
+            !nl_custody_conditional_sum(edges[i], value, &tag, NULL)) {
             if (!nl_ordinary_sum_package(edges[i], type, value))
                 return false;
             tag = edges[i]->values[value - 1].variant;
@@ -13928,10 +13930,10 @@ static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
         const NLSemanticValueView sum = edges[i]->values[value - 1];
         if (sum.type != type || sum.carrier != NL_CARRIER_LOOSE || !tag)
             return false;
-        owns |=
+        owners +=
             nl_custody_owner_type(c, c->types[type - 1].variant_types[tag - 1]);
     }
-    return owns;
+    return owners == 1 || (tracked_origins && owners != 0);
 }
 
 static bool custody_copy_outcome(const NLSemanticContext *, NLTypeId,
@@ -14428,8 +14430,13 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                                                  cond.type, &condition_value) &&
                            condition_value.scalar_known &&
                            condition_value.scalar_value <= 1;
+        /* Only a checked incoming-owner profile can account for two
+         * alternative owner results with its per-exit origin proof. */
+        const bool tracked_origins =
+            check->body_function &&
+            custody_outcome_body(c, &c->functions[check->body_function - 1]);
         const bool known_results =
-            custody_return_edges(c, types[0], post, results);
+            custody_return_edges(c, types[0], post, results, tracked_origins);
         if ((!known || !known_results) && !check->in_source_loan &&
             (check->definition || !paths)) {
             if (join_custody_result(check, id, types[0], post, results, NULL,
