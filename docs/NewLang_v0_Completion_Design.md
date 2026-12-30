@@ -71,7 +71,7 @@
 
 固定した修復の5行を通常CHECKと名前付きC17で確認した。13は通常の実行時条件で、受け取る腕で元を一度処理し、拒否する腕で同じ元を返す。入口差の原本は両入口が成功し、実行結果の照合には、確保の成否に応じて83と9を期待するMの対照を使った。06、09・10、旧§18.1cにも別の対照があり、実保管場所の旧値、発行済みの各所有者の責務、到達しない腕の型検査を確認した。 [固定入力とMの裁定](https://github.com/wakairo/NewLang_Evidence/tree/1262dcebdb18302bdf9ef4147f77d9d3fcee59fc/cycle27_m)
 
-18組の固定対照は `ptr` 側18/18、`HeapArray` 側17/18で、両側が版内の17組は両形式とも17/17。15の `HeapArray` 側は既存のDeferred。独立Fが示した直接MATCHの片腕だけがReturnする形は `CUSTODY-MATCH-CONTINUATION` の精度拒否が残る。固定した18組の結果にはこの追加対照を含めていない。 [独立Fの追加対照](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8210699313)
+18組の固定対照は `ptr` 側18/18、`HeapArray` 側17/18で、両側が版内の17組は両形式とも17/17。15の `HeapArray` 側は既存のDeferred。独立Fが示した直接MATCHの片腕だけがReturnする別対照は、終了腕を関数退出として照合し、唯一の通常腕からMATCH後へ進めることで受理する。実確保の成功時は元領域を一度解放し、確保失敗時は空腕が通常の値を返す。追加対照は固定18組の集計と分けて記録した。 [Fの原本](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8210699313) · [Mの裁定と先行候補での再現](https://github.com/wakairo/NewLang_Evidence/blob/9c9581d66e2711dcf87f58f6e26dd9ed2c8d765e/cycle27_m/supplement/README.md)
 
 ### 三つの完成の評価
 
