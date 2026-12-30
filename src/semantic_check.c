@@ -1738,12 +1738,9 @@ static bool custody_terminal_actual(Check *check, NLTypeId type,
     return true;
 }
 
-static bool custody_terminal_closed(const NLSemanticContext *c,
-                                    CustodyExit exit)
+static bool custody_resources_closed(const NLSemanticContext *c,
+                                     CustodyExit exit)
 {
-    if (exit.sum > c->value_count ||
-        c->values[exit.sum - 1].carrier != NL_CARRIER_ENDED)
-        return false;
     if (exit.domain &&
         (exit.domain > c->domain_count || exit.authority > c->value_count ||
          c->domains[exit.domain - 1].live ||
@@ -1760,6 +1757,14 @@ static bool custody_terminal_closed(const NLSemanticContext *c,
            !root.placement.region && !root.governing_domain &&
            c->values[exit.allocation - 1].carrier == NL_CARRIER_ENDED &&
            !c->regions[exit.backing - 1].view.live;
+}
+
+static bool custody_terminal_closed(const NLSemanticContext *c,
+                                    CustodyExit exit)
+{
+    return exit.sum && exit.sum <= c->value_count &&
+           c->values[exit.sum - 1].carrier == NL_CARRIER_ENDED &&
+           custody_resources_closed(c, exit);
 }
 
 static bool custody_closed_exits(const NLControlExits *exits, CustodyExit exit,
@@ -13730,6 +13735,116 @@ static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
     return owners == 1;
 }
 
+static bool custody_copy_outcome(const NLSemanticContext *, NLTypeId,
+                                 NLValueId);
+static bool record_custody_outcomes(Check *, NLValueId,
+                                    const NLSemanticContext *, NLValueId,
+                                    NLSourceSpan);
+
+/* A conditional refusal can return the incoming package only while its
+ * original Allocation, root generation and Domain still correspond. */
+static bool custody_incoming_owner(const NLSemanticContext *entry,
+                                   NLTypeId type, CustodyExit kept)
+{
+    if (!kept.root || kept.root > entry->place_count || !kept.allocation ||
+        kept.allocation > entry->value_count || !kept.authority ||
+        kept.authority > entry->value_count || !kept.domain ||
+        kept.domain > entry->domain_count || !kept.backing)
+        return false;
+    const NLSemanticValueView allocation = entry->values[kept.allocation - 1];
+    const NLValueId id = allocation.aggregate_owner;
+    if (!id || id > entry->value_count)
+        return false;
+    const NLSemanticValueView owner = entry->values[id - 1];
+    size_t fields[3];
+    if (owner.type != type || owner.carrier != NL_CARRIER_PLACE ||
+        !owner.owner_place || owner.owner_place > entry->place_count ||
+        !entry->places[owner.owner_place - 1].live ||
+        entry->places[owner.owner_place - 1].current_value != id ||
+        !nl_custody_owner_fields(entry, type, fields) ||
+        owner.fields[fields[1]] != kept.allocation ||
+        owner.fields[fields[2]] != kept.authority)
+        return false;
+    const NLReferenceFacts link =
+        entry->values[owner.fields[fields[0]] - 1].reference;
+    const NLSemanticPlaceView root = entry->places[kept.root - 1];
+    if (link.place != kept.root || link.incarnation != kept.incarnation ||
+        !root.live || root.incarnation != kept.incarnation ||
+        !entry->domains[kept.domain - 1].live ||
+        entry->domains[kept.domain - 1].value != kept.authority)
+        return false;
+    if (!allocation.allocation_region)
+        return kept.allocation <= entry->definition_owner_values;
+    return allocation.allocation_region == kept.backing &&
+           root.placement.region == kept.backing &&
+           root.governing_domain == kept.domain &&
+           kept.backing <= entry->region_count &&
+           entry->regions[kept.backing - 1].view.live;
+}
+
+/* Both original arms were checked. Once the retained package is hidden in
+ * its actual tag, closing that package must leave the same surrounding world
+ * as the arm that really consumed it. */
+static bool join_custody_if(Check *check, NLCheckedNodeId id, NLTypeId type,
+                            const NLSemanticContext *const post[2],
+                            const NLCheckedResult results[2], NLSourceSpan span)
+{
+    NLSemanticContext *const entry = check->context;
+    size_t other = 0;
+    if (!custody_copy_outcome(post[other], type, results[other].value))
+        other = 1;
+    if (!custody_copy_outcome(post[other], type, results[other].value))
+        return false;
+    const size_t owned = 1 - other;
+    const NLValueId result = results[owned].value;
+    NLSemanticContext *kept = NULL, *projected = NULL, *closed = NULL;
+    if (!host(check, nl_sem_clone(post[owned], &kept), span))
+        return false;
+    Check trial = *check;
+    trial.context = kept;
+    const NLSemanticValueView v = kept->values[result - 1];
+    const NLTypeId payload = kept->types[type - 1].variant_types[v.variant - 1];
+    CustodyExit obligation;
+    bool same = false;
+    if (!custody_terminal_actual(&trial, type, result,
+                                 nl_sem_variant_bit(v.variant), span,
+                                 &obligation) ||
+        !custody_incoming_owner(entry, payload, obligation) ||
+        !custody_resources_closed(post[other], obligation) ||
+        !host(check, nl_sem_clone(kept, &projected), span) ||
+        !host(check, nl_sem_clone(post[other], &closed), span))
+        goto done;
+    nl_raw_forget_root(projected, obligation.root);
+    projected->domains[obligation.domain - 1].live = false;
+    nl_sem_end_value(projected, result);
+    nl_sem_end_value(closed, results[other].value);
+    if (nl_raw_validate(projected) != NL_CHECK_OK ||
+        !host(check,
+              nl_sem_same_continuation(entry, projected, 0, closed, 0, &same),
+              span) ||
+        !same)
+        goto done;
+    if (!record_custody_outcomes(&trial, result, post[other],
+                                 results[other].value, span)) {
+        inherit_check_diagnostic(check, &trial);
+        same = false;
+        goto done;
+    }
+    nl_sem_commit(entry, kept);
+    kept = NULL;
+    NLCheckedNodeView *choice = reissue(check, id);
+    choice->type = type;
+    choice->result_count = 1;
+    choice->results[0] = (NLCheckedResult){type, result};
+    if (check->result_world)
+        retain_entry_world(check, check->result_world);
+done:
+    nl_semantic_destroy(kept);
+    nl_semantic_destroy(projected);
+    nl_semantic_destroy(closed);
+    return same;
+}
+
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     const bool logical = syntax->kind == NL_SYNTAX_LOGICAL_IF;
@@ -14026,6 +14141,13 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                                                  cond.type, &condition_value) &&
                            condition_value.scalar_known &&
                            condition_value.scalar_value <= 1;
+        if (!known && !check->in_source_loan && (check->definition || !paths)) {
+            if (join_custody_if(check, id, types[0], post, results,
+                                syntax->span))
+                return id;
+            if (check->status != NL_CHECK_OK)
+                return 0;
+        }
         if (known || (check->definition && part(check, true) && paths)) {
             size_t pick = 0;
             if (known)
