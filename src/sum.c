@@ -90,6 +90,24 @@ bool nl_custody_copy_payload(const NLSemanticContext *c, NLTypeId type,
                            ordinary_transport_package(c, type, id, 0);
 }
 
+bool nl_custody_same_copy_payload(const NLSemanticContext *a, NLValueId left,
+                                  const NLSemanticContext *b, NLValueId right,
+                                  NLTypeId type)
+{
+    if (!nl_custody_copy_payload(a, type, left) ||
+        !nl_custody_copy_payload(b, type, right))
+        return false;
+    if (!type)
+        return true;
+    const NLSemanticValueView x = a->values[left - 1], y = b->values[right - 1];
+    const NLScalarBounds m = x.scalar_bounds, n = y.scalar_bounds;
+    return x.scalar_known == y.scalar_known &&
+           x.scalar_value == y.scalar_value && m.present == n.present &&
+           m.unentered == n.unentered && m.excludes_zero == n.excludes_zero &&
+           m.excludes_ones == n.excludes_ones && m.lower == n.lower &&
+           m.upper == n.upper;
+}
+
 /* A whole optional owner carries its possible payload before the tag is
  * selected. It has no unconditional payload occurrence. */
 bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,

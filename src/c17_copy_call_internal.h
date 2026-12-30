@@ -714,25 +714,6 @@ static bool copy_call_closed_owner(const NLSemanticContext *original,
            post->values[authority - 1].carrier == NL_CARRIER_ENDED;
 }
 
-static bool copy_call_same_custody_scalar(const NLSemanticContext *a,
-                                          NLValueId left,
-                                          const NLSemanticContext *b,
-                                          NLValueId right, NLTypeId type)
-{
-    if (!nl_custody_copy_payload(a, type, left) ||
-        !nl_custody_copy_payload(b, type, right))
-        return false;
-    if (!type)
-        return true;
-    const NLSemanticValueView x = a->values[left - 1], y = b->values[right - 1];
-    const NLScalarBounds m = x.scalar_bounds, n = y.scalar_bounds;
-    return x.scalar_known == y.scalar_known &&
-           x.scalar_value == y.scalar_value && m.present == n.present &&
-           m.unentered == n.unentered && m.excludes_zero == n.excludes_zero &&
-           m.excludes_ones == n.excludes_ones && m.lower == n.lower &&
-           m.upper == n.upper;
-}
-
 static bool copy_call_scalar_value(const NLCheckedFragment *f,
                                    const NLCheckedNodeView *node,
                                    NLSemanticValueView *out)
@@ -1620,7 +1601,7 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
                         post, present, f->context,
                         f->context->values[selected - 1].sum_payload))
                     return false;
-            } else if (!copy_call_same_custody_scalar(
+            } else if (!nl_custody_same_copy_payload(
                            post, post->values[returned - 1].sum_payload,
                            f->context,
                            nl_sem_payload_bounds(
@@ -2067,6 +2048,8 @@ static bool copy_call_conditional_custody(const NLCheckedFragment *f,
     const NLSemanticContext *const c = f->context;
     const NLSemanticValueView outcome = c->values[choice->results[0].value - 1];
     NLValueId retained = 0;
+    size_t value_prefix = 0;
+    bool retained_conditional = false;
     const NLSemanticContext *kept = NULL, *closed = NULL;
     if (choice->tail || choice->normal_arms != 2 || choice->terminates ||
         c->definition_owner_values)
@@ -2075,15 +2058,27 @@ static bool copy_call_conditional_custody(const NLCheckedFragment *f,
         const NLCheckedIfArmParts *const edge = &parts->arms[i];
         const NLSemanticContext *const post = edge->fragment->context;
         const NLValueId id = edge->root->results[0].value;
-        if (edge->root->terminates || edge->root->result_count != 1 ||
-            !nl_ordinary_sum_package(post, choice->type, id))
+        if (edge->root->terminates || edge->root->result_count != 1)
+            return false;
+        size_t possible_owner, possible_other;
+        const bool conditional = nl_custody_conditional_sum(
+            post, id, &possible_owner, &possible_other);
+        if (!conditional && !nl_ordinary_sum_package(post, choice->type, id))
             return false;
         const NLSemanticValueView value = post->values[id - 1];
-        if (value.variant == owned && !kept) {
+        const bool same_cases =
+            conditional && possible_owner == owned && possible_other == other &&
+            nl_custody_same_copy_payload(
+                post, nl_sem_payload_bounds(&value, other), c,
+                nl_sem_payload_bounds(&outcome, other),
+                c->types[choice->type - 1].variant_types[other - 1]);
+        if (!kept && (value.variant == owned || same_cases)) {
             kept = post;
             retained = value.sum_payload;
+            retained_conditional = same_cases;
+            value_prefix = edge->fragment->branch_value_prefix;
         } else if (value.variant == other && !closed &&
-                   copy_call_same_custody_scalar(
+                   nl_custody_same_copy_payload(
                        post, value.sum_payload, c,
                        nl_sem_payload_bounds(&outcome, other),
                        c->types[choice->type - 1].variant_types[other - 1]))
@@ -2091,9 +2086,15 @@ static bool copy_call_conditional_custody(const NLCheckedFragment *f,
         else
             return false;
     }
-    return kept && closed &&
-           copy_call_same_owner(kept, retained, c, outcome.sum_payload) &&
-           copy_call_closed_owner(kept, retained, closed);
+    if (!kept || !closed ||
+        !copy_call_same_owner(kept, retained, c, outcome.sum_payload))
+        return false;
+    const NLSemanticValueView owner = kept->values[retained - 1];
+    size_t fields[3];
+    const bool fresh = retained_conditional &&
+                       nl_custody_owner_fields(kept, owner.type, fields) &&
+                       owner.fields[fields[1]] > value_prefix;
+    return fresh || copy_call_closed_owner(kept, retained, closed);
 }
 
 /* Check the actual forked arms. The normal result and the enclosing
@@ -2476,7 +2477,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                                         arm->context))
                 return false;
             if (root->variant == empty && root->symbol &&
-                !copy_call_same_custody_scalar(
+                !nl_custody_same_copy_payload(
                     f->context, nl_sem_payload_bounds(&value, empty),
                     arm->context, arm->result_match_payload,
                     sum->variant_types[empty - 1]))

@@ -13775,6 +13775,8 @@ static bool custody_copy_outcome(const NLSemanticContext *, NLTypeId,
 static bool record_custody_outcomes(Check *, NLValueId,
                                     const NLSemanticContext *, NLValueId,
                                     NLSourceSpan);
+static bool enter_optional_custody(Check *, NLValueId, size_t, size_t,
+                                   CustodyExit, NLSourceSpan);
 
 /* A conditional refusal can return the incoming package only while its
  * original Allocation, root generation and Domain still correspond. */
@@ -13838,14 +13840,32 @@ static bool join_custody_if(Check *check, NLCheckedNodeId id, NLTypeId type,
     Check trial = *check;
     trial.context = kept;
     const NLSemanticValueView v = kept->values[result - 1];
-    const NLTypeId payload = kept->types[type - 1].variant_types[v.variant - 1];
+    const NLSemanticValueView alternative =
+        post[other]->values[results[other].value - 1];
+    size_t owner_tag = v.variant, other_tag = 0;
+    const bool conditional =
+        nl_custody_conditional_sum(kept, result, &owner_tag, &other_tag);
     CustodyExit obligation;
     bool same = false;
-    if (!custody_terminal_actual(&trial, type, result,
-                                 nl_sem_variant_bit(v.variant), span,
-                                 &obligation) ||
-        !custody_incoming_owner(entry, payload, obligation) ||
-        !custody_resources_closed(post[other], obligation) ||
+    if ((!conditional && !nl_ordinary_sum_package(kept, type, result)) ||
+        !owner_tag ||
+        (conditional &&
+         (other_tag != alternative.variant ||
+          !nl_custody_same_copy_payload(
+              kept, nl_sem_payload_bounds(&v, other_tag), post[other],
+              alternative.sum_payload,
+              kept->types[type - 1].variant_types[other_tag - 1]))) ||
+        !custody_terminal_actual(&trial, type, result,
+                                 nl_sem_variant_bit(owner_tag) |
+                                     nl_sem_variant_bit(alternative.variant),
+                                 span, &obligation))
+        goto done;
+    const bool fresh = conditional && obligation.root > entry->place_count &&
+                       obligation.backing > entry->region_count &&
+                       obligation.domain > entry->domain_count;
+    const NLTypeId payload = kept->types[type - 1].variant_types[owner_tag - 1];
+    if ((!fresh && (!custody_incoming_owner(entry, payload, obligation) ||
+                    !custody_resources_closed(post[other], obligation))) ||
         !host(check, nl_sem_clone(kept, &projected), span) ||
         !host(check, nl_sem_clone(post[other], &closed), span))
         goto done;
@@ -13859,8 +13879,8 @@ static bool join_custody_if(Check *check, NLCheckedNodeId id, NLTypeId type,
               span) ||
         !same)
         goto done;
-    if (!record_custody_outcomes(&trial, result, post[other],
-                                 results[other].value, span)) {
+    if (!conditional && !record_custody_outcomes(&trial, result, post[other],
+                                                 results[other].value, span)) {
         inherit_check_diagnostic(check, &trial);
         same = false;
         goto done;
@@ -14167,7 +14187,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
     if (!same_outer_availability(check, post, 2, syntax->span))
         return 0;
     if (!returning && !check->loop && !check->iterating && counts[0] == 1 &&
-        custody_return_edges(c, types[0], post, results)) {
+        nl_custody_sum_type(c, types[0])) {
         NLSemanticValueView condition_value;
         /* A path chosen while checking a whole body does not establish the
          * condition of an executable invocation. */
@@ -14176,14 +14196,18 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                                                  cond.type, &condition_value) &&
                            condition_value.scalar_known &&
                            condition_value.scalar_value <= 1;
-        if (!known && !check->in_source_loan && (check->definition || !paths)) {
+        const bool known_results =
+            custody_return_edges(c, types[0], post, results);
+        if ((!known || !known_results) && !check->in_source_loan &&
+            (check->definition || !paths)) {
             if (join_custody_if(check, id, types[0], post, results,
                                 syntax->span))
                 return id;
             if (check->status != NL_CHECK_OK)
                 return 0;
         }
-        if (known || (check->definition && part(check, true) && paths)) {
+        if (known_results &&
+            (known || (check->definition && part(check, true) && paths))) {
             size_t pick = 0;
             if (known)
                 pick = condition_value.scalar_value ? 0 : 1;
@@ -14788,11 +14812,6 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
         reissue(check, check->artifact->root)->results[0] = final;
     return true;
 }
-
-static bool custody_copy_outcome(const NLSemanticContext *, NLTypeId,
-                                 NLValueId);
-static bool enter_optional_custody(Check *, NLValueId, size_t, size_t,
-                                   CustodyExit, NLSourceSpan);
 
 /* An early Return can reach the same non-owning tag as the normal tail.
  * Only the tail owns the fresh grant. The actual Return state and the

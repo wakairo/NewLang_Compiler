@@ -213,6 +213,13 @@ def verify_factory_outcome(compiler, cc, flags, output):
            ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3",
             "A1:1 F1 N2:1 A3:1 F3", "A1:1 F1 A2:1 F2 N3:1"))
 
+    conditional = INPUTS / "fallible-owner-conditional-trial.pank"
+    native(compiler, cc, flags, conditional, output, trial)
+    source = output / "taken-conditional-trial.pank"
+    source.write_text(conditional.read_text().replace("open_letter(u8(5))", "open_letter(u8(0))")
+                      .replace("assert(n == u8(5) || n == u8(0))", "assert(n == u8(0))"))
+    native(compiler, cc, flags, source, output, ("", ""))
+
     for filename, argument, trace in (
         ("fallible-owner-return-before-trial.pank", 0, ("", "")),
         ("fallible-owner-return-after-release.pank", 7, trial),

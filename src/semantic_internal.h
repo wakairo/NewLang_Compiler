@@ -185,8 +185,9 @@ typedef struct NLFunctionBody {
     size_t count;
     char *foreign; /* its name in C, or NULL (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
-    uint64_t custody_cases; /* independently checked variants of formal zero */
-} NLFunctionBody; /* immutable plan; only ownership count is mutable */
+    uint64_t
+        custody_cases; /* independently checked variants of the owning formal */
+} NLFunctionBody;      /* immutable plan; only ownership count is mutable */
 
 typedef struct {
     const char *name; /* static for prelude; owned for registered entries */
@@ -687,6 +688,9 @@ NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_custody_copy_payload(const NLSemanticContext *, NLTypeId, NLValueId);
+bool nl_custody_same_copy_payload(const NLSemanticContext *, NLValueId,
+                                  const NLSemanticContext *, NLValueId,
+                                  NLTypeId);
 bool nl_custody_conditional_sum(const NLSemanticContext *, NLValueId, size_t *,
                                 size_t *);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
