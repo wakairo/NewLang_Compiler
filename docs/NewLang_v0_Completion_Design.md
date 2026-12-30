@@ -58,16 +58,20 @@
 
 [§34.8とE8](reference/NewLang_Minus_0_7_Errata.md#errata) により、非循環の既知のPank直接呼出しは、同じ意味的コンパイル単位の本体を利用できる通常検査で下限を判定する。十分な要約で同じ判定を得ることもできる。循環の引数・結果・効果・重なりの保守的条件は§34.8に従う。
 
-旧分類の19定義は、固定した元6本の通常CHECKがすべて成功した。以下は本体参照を止める測定の課題として残し、上の条項・追加行へ足さない。 [19件の個票と根拠](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/lower-bound-19.tsv) [本体参照を止めた固定観測](https://github.com/wakairo/NewLang_Evidence/blob/670e20b610de4e2890e234fa75a28b5d4037e07c/advisor-probes/compiler-569d7452/results/needs-body.txt)
+§§28.8–9に沿って、本体を使う検査では、呼出し側が依存する事実を、実引数・別名の前提、各退出と結果に相対化して記録する。具体例は、戻り値の値と範囲、参照先の元と場所、書込み範囲、ownerの生成・移転・終了、結果tagと出口の相関である。関数内の束縛名、検査時に発行した内部ID、本体の展開手順は呼出し側の契約にしない。
+
+本体なしの入口を採用する際は、同じ観測に必要な事実を表せることを先に確認する。通常の本体付き入力を基準とし、本体を遮断して同等な契約又は検証済み要約を与えた場合は、下限の受理、必要なC17実行、実値と効果を比較する。根拠を減らすか、別の引数・場所・権限・退出に対応させた対照では、根拠なしで受理せず診断と出力保全を確認する。本体の実装を差し替える対照では、同じ実引数・別名の条件で新しい前提を満たし、従来依存した効果の制約と各退出の保証が従うときに、従来の証明を再利用できることを確認する。循環の保守的判定も別に照合する。任意の本体の要約生成、要約の形式、別コンパイルの入口は後の版の選択に委ねる。
+
+旧分類の19定義は、固定した元6本の通常CHECKがすべて成功した。本体なしの入口に移す際の互換性確認として19定義と最初に不足した事実を保持する。現在の下限表では、上の条項・追加行に重ねて数えない。 [19件の個票と根拠](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/lower-bound-19.tsv) [本体参照を止めた固定観測](https://github.com/wakairo/NewLang_Evidence/blob/670e20b610de4e2890e234fa75a28b5d4037e07c/advisor-probes/compiler-569d7452/results/needs-body.txt)
 
 | 仕様の節 | ソースと定義 | 件数 | 行き先 |
 | --- | --- | ---: | --- |
-| §§34.7–8 | G07の `reserve_saved`、`reserve_lines`、`reserve_text`、`count_matches`、`replace_all` | 5 | 通常検査で適合。返る定数とguardを要約で伝える課題。 |
-| §§34.7–8 | V07の `reserve_saved`、`reserve_lines`、`reserve_text`、`count_matches`、`replace_all` | 5 | 通常検査で適合。G07の変更後の計測を残す。 |
-| §34.8 | L3の `compile`、`parse_primary`、`parse_product`、`parse_sum` | 4 | 通常検査で適合。本体を制限した測定の前提と循環の下限を区別する。 |
-| §§25.11、34.6、34.8 | S24の `encode`、`decode`、`main` | 3 | 通常検査で適合。範囲・byteの事実を要約で渡す課題。 |
-| §§31、34.8 | C01の `go_byte` | 1 | 通常検査で適合。C境界の要約の課題。 |
-| §§16.3、18.1a、34.5、34.8 | S20の `linked_pair` | 1 | 通常検査で適合。固定fieldへの `ref` と実配置の対応を要約で伝える課題。 |
+| §§34.7–8 | G07の `reserve_saved`、`reserve_lines`、`reserve_text`、`count_matches`、`replace_all` | 5 | 通常検査で適合。返る定数と、下流のguard・算術に使う値域の事実を伝える。 |
+| §§34.7–8 | V07の `reserve_saved`、`reserve_lines`、`reserve_text`、`count_matches`、`replace_all` | 5 | 通常検査で適合。G07の変更後の対照として、契約の更新時にも値域がつながるかを確認する。 |
+| §34.8 | L3の `compile`、`parse_primary`、`parse_product`、`parse_sum` | 4 | 通常検査で適合。引数・結果の型と、書込み・引数の重なりに関する保守的判定を照合する。循環による結果関係の自動導出は下限外。 |
+| §§25.11、34.6、34.8 | S24の `encode`、`decode`、`main` | 3 | 通常検査で適合。引数と同じspanに相対化した範囲・byteの事実、書込み後に保つ事実を伝える。 |
+| §§31、34.8 | C01の `go_byte` | 1 | 通常検査で適合。C宣言の型、mode、境界で許す読書きの範囲を照合する。 |
+| §§16.3、18.1a、34.5、34.8 | S20の `linked_pair` | 1 | 通常検査で適合。元の実参照・fieldと `ref` の対応、貸出しの範囲と失効条件を伝える。 |
 
 <a id="第一束の解析拡張と観測"></a>
 

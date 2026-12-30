@@ -34,7 +34,7 @@ For a language capability, record the scope and evidence for each question:
 
 - Running implementation: <!-- CHECK, emission, execution, and relevant edge cases -->
 - Use through a function summary: <!-- covered effects, preserved facts, and remaining cases -->
-- Use without a body: <!-- what the author can state in source today, or the specification section that defers it -->
+- Use without a body: <!-- the required facts, what can express them today, and how a future checked interface preserves the acceptance floor -->
 
 Tests / CI evidence:
 Independent Coordination disposition: <!-- reviewer fills during review; do not self-ACCEPT -->
