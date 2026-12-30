@@ -342,7 +342,13 @@ fn pages_now(p: ref<write,Page>, n: usize) -> usize {
 - **`ref` を2つ受け取る時：** `q@size` に書いた後で `p@size` を読み直す関数は、定義だけなら通る。同じ物を2つに渡す呼出し（`f(w, w, n)`）があると、`n` が0でないと分からない限り、その呼出しで断られる。
 - **回避策は要らなくなった。** main `a5341244` では、書いていない欄でも、読み直した値の事実が残らず、名前を付けるしかなかった。[#2569](https://github.com/wakairo/NewLang_Compiler/issues/2569) の直しで、書いていない欄の事実は残る。
 
-## 6. 今は書けない形（将来の機能）
+## 6. 二重バッファは読む側と書く側を切り替える
+
+ループの引数で二つの持ち主を交換する形が `P14-LOOP-PRECISION` で止まったら、元の領域と持ち主は同じ場所に置き、`bool` をループで運んで読む側と書く側を選ぶ。旗を一度反転すれば、次回の役割が交換される。この形なら、各領域の実 `ptr`・`Allocation`・`LifetimeDomain` の対応を維持したまま、処理が終わった後に両方を片づけられる。 [実rootを固定する実行例](https://github.com/wakairo/NewLang_Evidence/blob/3d4b801bbbb5e1e46d486e55a5b5a5dc641ab279/cycle26_m/controls/cases/ptr_roles.pank)
+
+`HeapArray` を持つ構造体でfield自体を交換する必要がある場合は、ループの外に置いた構造体のfieldを、予備の配列と `replace` で順に入れ替える書き方もある。予備配列の確保が失敗した回ではfieldの対応と旗を保ち、交換が成功した回だけ役割を更新する。Flag方式は予備配列の確保が不要で、fieldを交換する方式には予備の確保・解放と失敗経路が加わる。 [確保失敗を含む実行例](https://github.com/wakairo/NewLang_Evidence/blob/3d4b801bbbb5e1e46d486e55a5b5a5dc641ab279/cycle26_m/controls/cases/heap_spare_guarded.pank) [両例の実行記録](https://github.com/wakairo/NewLang_Evidence/blob/3d4b801bbbb5e1e46d486e55a5b5a5dc641ab279/cycle26_m/controls/observed/native.json)
+
+## 7. 今は書けない形（将来の機能）
 
 ここまでの回避策と混ぜないこと。どれも仕様に無く、採否は決まっていない。
 

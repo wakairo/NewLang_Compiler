@@ -30,6 +30,12 @@ Known uncertainty: <!-- missing historical source / unknown -->
 
 ## Validation / review
 
+For a language capability, record the scope and evidence for each question:
+
+- Running implementation: <!-- CHECK, emission, execution, and relevant edge cases -->
+- Use through a function summary: <!-- covered effects, preserved facts, and remaining cases -->
+- Use without a body: <!-- the required facts, what can express them today, and how a future checked interface preserves the acceptance floor -->
+
 Tests / CI evidence:
 Independent Coordination disposition: <!-- reviewer fills during review; do not self-ACCEPT -->
 Known deferred follow-up:

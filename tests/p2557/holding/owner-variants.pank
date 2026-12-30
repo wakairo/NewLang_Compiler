@@ -1,0 +1,60 @@
+struct Letter { mark: u8, }
+struct Parcel { pad: u8, mark: u8, }
+struct LetterOwner { link: ptr<Letter>, room: Allocation, life: LifetimeDomain, }
+struct ParcelOwner { life: LifetimeDomain, link: ptr<Parcel>, room: Allocation, }
+sum Cabinet { Vacant, Filed(LetterOwner), Returned(ParcelOwner), Broken(u8), }
+
+fn file(received: LetterOwner) -> Cabinet { Cabinet::Filed(received) }
+fn return_parcel(received: ParcelOwner) -> Cabinet { Cabinet::Returned(received) }
+
+fn close(cabinet: Cabinet) -> u8 {
+    match cabinet {
+        Vacant => { u8(0) },
+        Broken(why) => { why },
+        Filed(letter) => {
+            let LetterOwner { link, room, life } = letter;
+            let contents = loan_read(life) { |stable| read(ref_from_ptr(read, link, stable)) };
+            let slot = loan_exclusive_read(life) { |ending| destroy(link, ending) };
+            deallocate(room, erase_slot<Letter>(slot));
+            finalize_domain(life);
+            contents@mark
+        },
+        Returned(parcel) => {
+            let ParcelOwner { life, link, room } = parcel;
+            let contents = loan_read(life) { |stable| read(ref_from_ptr(read, link, stable)) };
+            let slot = loan_exclusive_read(life) { |ending| destroy(link, ending) };
+            deallocate(room, erase_slot<Parcel>(slot));
+            finalize_domain(life);
+            contents@mark
+        },
+    }
+}
+
+fn main() -> unit {
+    let code = close(Cabinet::Broken(u8(71)));
+    assert(code == u8(71));
+    match try_allocate_one<Letter>() {
+        None => { unit },
+        Some(granted) => {
+            let OneBacking { allocation: room, raw } = granted;
+            let slot = into_slot<Letter>(raw);
+            let life = lifetime_domain();
+            let link = loan_read(life) { |stable| initialize(slot, Letter { mark: u8(44) }, stable) };
+            let owned = file(LetterOwner { link: link, room: room, life: life });
+            let seen = close(owned);
+            assert(seen == u8(44))
+        },
+    };
+    match try_allocate_one<Parcel>() {
+        None => { unit },
+        Some(granted) => {
+            let OneBacking { allocation: room, raw } = granted;
+            let slot = into_slot<Parcel>(raw);
+            let life = lifetime_domain();
+            let link = loan_read(life) { |stable| initialize(slot, Parcel { pad: u8(1), mark: u8(62) }, stable) };
+            let owned = return_parcel(ParcelOwner { life: life, link: link, room: room });
+            let seen = close(owned);
+            assert(seen == u8(62))
+        },
+    }
+}

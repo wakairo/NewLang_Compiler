@@ -15,6 +15,64 @@
 
 規範と必要な表層の確定後に、P/S/C から独立した作者が代表プログラムを作る。期待結果と拒否理由を先に固定し、その入力と既存の証拠を観測に用いる。約束した規則と観点を行にし、最初に止まる層、理由、根拠、実行済みかどうかを記録する。観測済みの規則単体の成功を、合成・安全性・通常利用の成功として繰り上げない。
 
+## Minus 0.7を締める条件
+
+版の範囲は [Minus 0.7の本文とerrata](reference/NewLang_Minus_0_7_Errata.md) で固定する。固定正例・負例を使い、規則ごとに必要な層を照合する。実行できる正例では通常CHECK、C17、実値・状態と各退出を確認する。負例は目的の規則での拒否と公開出力の保全を確認する。静的な条項やライブラリ境界に必要な根拠は行ごとに示す。
+
+| 分類 | 完成時の扱い |
+| --- | --- |
+| 仕様が要求し、実装と適合根拠が揃う | 完了。 |
+| 仕様が要求するが未実装、または誤った意味診断で拒否 | 実装を修復し、正負と実行を再検証。 |
+| 仕様が要求するが設計上の未裁定がある | errataで採否と文面を裁定し、影響する正負を再検証。 |
+| 仕様が許す証明精度による拒否、または要約だけで完結しない | 通常入口の適合と、書き方・性能・要約の実用上の課題をそれぞれ根拠付きで記録。 |
+| Deferred | 版の完了条件から除外。 |
+| 保証の根拠が不足 | 独立審査、実行、または閉じた構造の照合を追加。 |
+
+完了判定の時点では、固定した一覧の未実装・未裁定errata・保証根拠不足を0行にする。根拠は採用した版のtreeと、必要な独立審査・全件CIで照合する。新しい有効な対照で未達が見つかった場合は一覧へ追加する。
+
+### 第26回の開始時点の一覧
+
+通常CLIの固定基線は `569d7452c85284e4d437b567eda9417f9938abb8`。旧条項表のV/E 99行を再実行し、E7の `consume_array` を除く98行では旧判定を満たす96行、修復1行（§18.1c）、負例の根拠不足1行（§5.3）。この後、Mが§5.3の算術結果の型まで見える対照を追加して基線で実測したので、旧98行に対する判定は **完了97、修復1、根拠不足0**。表の `compiles` と `not asked` は、当該条項で要求する観測の種類を表す。 [全行の実測・分類](https://github.com/wakairo/NewLang_Evidence/blob/f57ea95c35accce64fec24064ec0a67e89ccc5bf/cycle26/c-completion/baseline-matrix.tsv) [§5.3の元と追加の対照](https://github.com/wakairo/NewLang_Evidence/tree/3d4b801bbbb5e1e46d486e55a5b5a5dc641ab279/cycle26_m/controls/modular)
+
+追加の合成・境界は次の11行。§18.1cの旧条項行は上の修復1行に数えた。
+
+| 節 | 確認する形 | 分類 | 根拠 |
+| --- | --- | --- | --- |
+| §§18.1a–c、26.1、26.26a | 旧値を返す保管、両結果での責務を含む六操作 | 完了 | [独立Fの通常・負例・確保失敗](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8203863375) |
+| §§13.5c、18.1a、26.1 | 確保する直接関数が成功時に同じ実ownerを包んで返し、失敗時は空を返す | 修復対象 | [固定正例09と基線結果](https://github.com/wakairo/NewLang_Evidence/tree/670e20b610de4e2890e234fa75a28b5d4037e07c/advisor-probes/compiler-569d7452) |
+| §§18.1a、26.1、26.11 | 受取不可の枝で未消費の同じownerを返し、受取済みの枝と区別する | 修復対象 | [固定正例11・13と基線結果](https://github.com/wakairo/NewLang_Evidence/tree/670e20b610de4e2890e234fa75a28b5d4037e07c/advisor-probes/compiler-569d7452) |
+| §§18.1a、26.1、26.12 | 実ownerを直和で包んで直接呼出しの結果として返す | 修復対象 | [固定正例 `d_wrap` の裁定](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/README.md) |
+| §§16.3.7、26.1、26.28 | 複数の適格なpayload variantを持つ名義直和 | 修復対象 | [固定正例01・03の裁定](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/README.md) |
+| §§14.5–6、26.10–12 | 同じDomain型を持つ二つの腕の型を検査し、実行する腕のDomainを終了する | 修復対象 | [e2の初回 `P3-DEAD-DOMAIN`](https://github.com/wakairo/NewLang_Evidence/blob/670e20b610de4e2890e234fa75a28b5d4037e07c/advisor-probes/compiler-569d7452/controls/e2.nl) |
+| §§18.1c、26.12、E4 | 保管先を空で一回置換し、その実旧値を返す直接関数 | 修復対象 | [固定正例06の裁定](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/README.md) |
+| §§27.5–9、34.9 | 同じ元を保つ所有者のループ運搬 | 完了 | [複数owner・各退出の独立実測](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8203863375) |
+| §§27.5–9、34.9 | 位置間で別ownerを循環交換する自動証明 | 許容される精度拒否。役割を旗で選ぶ道あり | [pointer ownerの実測例](https://github.com/wakairo/NewLang_Evidence/blob/3d4b801bbbb5e1e46d486e55a5b5a5dc641ab279/cycle26_m/controls/cases/ptr_roles.pank) |
+| §§18.1d–e、28.7、34.9 | 内側のループ、明記された別originの汎用相関、別コンパイル | Deferred | [現行規範](reference/NewLang_v0_spec.md#349-反復と制御の退出) |
+| §§3.2、14.5–6、18.1a | #2201から継承した実root・grant・証拠の対応 | 保証根拠の追加確認。実移転の前後における貸出しと別worldの照合 | [残る独立確認 #2270](https://github.com/wakairo/NewLang_Compiler/issues/2270) |
+
+合計は条項98行と追加11行のうち、完了99、修復7、未裁定errata 0、許容精度拒否1、Deferred 1、保証根拠不足1。旧条項の分母から外した `consume_array` はE7に記録している。この表の修復と保証根拠の不足が、基線で確認した締めまでの残件である。
+
+#2201の旧12件は履歴上すべて `NOT_RUN`。通常sourceでは元のAllocation・Domain違いとEndRoot後の再貸出しを既存の境界対照で拒否する。`OneBacking` の実Allocation・全範囲rawが一緒に組み立つことは閉じた構造を照合する。実移転の前後における元・先の貸出しと、別worldの同じIDを組み合わせないことの独立確認を #2270 に残す。 [#2201の引継ぎ裁定](https://github.com/wakairo/NewLang_Compiler/issues/2201#issuecomment-7701074221) · [旧12件と残る責務の対応表](https://github.com/wakairo/NewLang_Evidence/blob/bc5bca80b37958a27685508bfea0459e34a65426/cycle26_m/judgment/2201-crosswalk.md)
+
+### 下限と本体参照を分ける
+
+[§34.8とE8](reference/NewLang_Minus_0_7_Errata.md#errata) により、非循環の既知のPank直接呼出しは、同じ意味的コンパイル単位の本体を利用できる通常検査で下限を判定する。十分な要約で同じ判定を得ることもできる。循環の引数・結果・効果・重なりの保守的条件は§34.8に従う。
+
+§§28.8–9に沿って、本体を使う検査では、呼出し側が依存する事実を、実引数・別名の前提、各退出と結果に相対化して記録する。具体例は、戻り値の値と範囲、参照先の元と場所、書込み範囲、ownerの生成・移転・終了、結果tagと出口の相関である。関数内の束縛名、検査時に発行した内部ID、本体の展開手順は呼出し側の契約にしない。
+
+本体なしの入口を採用する際は、同じ観測に必要な事実を表せることを先に確認する。通常の本体付き入力を基準とし、本体を遮断して同等な契約又は検証済み要約を与えた場合は、下限の受理、必要なC17実行、実値と効果を比較する。根拠を減らすか、別の引数・場所・権限・退出に対応させた対照では、根拠なしで受理せず診断と出力保全を確認する。本体の実装を差し替える対照では、同じ実引数・別名の条件で新しい前提を満たし、従来依存した効果の制約と各退出の保証が従うときに、従来の証明を再利用できることを確認する。循環の保守的判定も別に照合する。任意の本体の要約生成、要約の形式、別コンパイルの入口は後の版の選択に委ねる。
+
+旧分類の19定義は、固定した元6本の通常CHECKがすべて成功した。本体なしの入口に移す際の互換性確認として19定義と最初に不足した事実を保持する。現在の下限表では、上の条項・追加行に重ねて数えない。 [19件の個票と根拠](https://github.com/wakairo/NewLang_Evidence/blob/57d12ed1268b1ea120cba72bbe1f6a389901ac91/cycle26_m/judgment/lower-bound-19.tsv) [本体参照を止めた固定観測](https://github.com/wakairo/NewLang_Evidence/blob/670e20b610de4e2890e234fa75a28b5d4037e07c/advisor-probes/compiler-569d7452/results/needs-body.txt)
+
+| 仕様の節 | ソースと定義 | 件数 | 行き先 |
+| --- | --- | ---: | --- |
+| §§34.7–8 | G07の `reserve_saved`、`reserve_lines`、`reserve_text`、`count_matches`、`replace_all` | 5 | 通常検査で適合。返る定数と、下流のguard・算術に使う値域の事実を伝える。 |
+| §§34.7–8 | V07の `reserve_saved`、`reserve_lines`、`reserve_text`、`count_matches`、`replace_all` | 5 | 通常検査で適合。G07の変更後の対照として、契約の更新時にも値域がつながるかを確認する。 |
+| §34.8 | L3の `compile`、`parse_primary`、`parse_product`、`parse_sum` | 4 | 通常検査で適合。引数・結果の型と、書込み・引数の重なりに関する保守的判定を照合する。循環による結果関係の自動導出は下限外。 |
+| §§25.11、34.6、34.8 | S24の `encode`、`decode`、`main` | 3 | 通常検査で適合。引数と同じspanに相対化した範囲・byteの事実、書込み後に保つ事実を伝える。 |
+| §§31、34.8 | C01の `go_byte` | 1 | 通常検査で適合。C宣言の型、mode、境界で許す読書きの範囲を照合する。 |
+| §§16.3、18.1a、34.5、34.8 | S20の `linked_pair` | 1 | 通常検査で適合。元の実参照・fieldと `ref` の対応、貸出しの範囲と失効条件を伝える。 |
+
 <a id="第一束の解析拡張と観測"></a>
 
 ## raw bytes と範囲の観測

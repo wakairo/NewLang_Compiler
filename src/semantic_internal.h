@@ -176,11 +176,6 @@ typedef struct {
     NLSemanticBindingView view;
     bool hidden; /* lexical scope ended; stable historical IDs remain */
 } NLBindingEntry;
-typedef struct {
-    size_t variant; /* the payload case, with the fields of its formal */
-    size_t fields[3];
-    NLTypeId target; /* zero for a Domain payload without a root */
-} NLCustodyTerminal;
 typedef struct NLFunctionBody {
     size_t owners;
     NLSource *source;
@@ -191,7 +186,6 @@ typedef struct NLFunctionBody {
     char *foreign; /* its name in C, or NULL (section 31.2) */
     NLTypedOwnerDefinition owner_definition;
     uint64_t custody_cases; /* independently checked variants of formal zero */
-    NLCustodyTerminal custody_terminal;
 } NLFunctionBody; /* immutable plan; only ownership count is mutable */
 
 typedef struct {
@@ -692,6 +686,8 @@ void nl_sum_detach(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_sum_payload_changed(NLSemanticContext *, NLPlaceId);
 bool nl_sum_authority(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_custody_conditional_sum(const NLSemanticContext *, NLValueId, size_t *,
+                                size_t *);
 bool nl_ordinary_copy_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_custody_sum_type(const NLSemanticContext *, NLTypeId);
 bool nl_ordinary_sum_payload_layout(const NLSemanticContext *, NLTypeId,

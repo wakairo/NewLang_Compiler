@@ -1703,8 +1703,7 @@ bool nl_ordinary_copy_sum_type(const NLSemanticContext *c, NLTypeId type)
 bool nl_custody_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!nl_ordinary_sum_type(c, type) || !c->types[type - 1].name ||
-        c->types[type - 1].view.is_copy ||
-        c->types[type - 1].view.variant_count < 2)
+        c->types[type - 1].view.is_copy)
         return false;
     const NLTypeEntry *entry = &c->types[type - 1];
     bool owner = false;
@@ -1712,9 +1711,11 @@ bool nl_custody_sum_type(const NLSemanticContext *c, NLTypeId type)
         const NLTypeId payload = entry->variant_types[i];
         if (!payload)
             continue;
-        if (owner || !nl_custody_owner_type(c, payload))
+        if (nl_custody_owner_type(c, payload))
+            owner = true;
+        else if (!c->types[payload - 1].view.is_copy ||
+                 c->types[payload - 1].view.owns_heap)
             return false;
-        owner = true;
     }
     return owner;
 }
@@ -1786,7 +1787,7 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
     NLTypeEntry completed = *entry;
     NLTypeId payloads[NL_SEMANTIC_MAX_VARIANTS];
     bool copy = true, discardable = true, heap = false, packages = true;
-    size_t custody = 0, occupied = 0;
+    bool custody = false, custody_members = true;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId payload = variants[i].payload;
         if (payload) {
@@ -1794,8 +1795,9 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
                 (!entry->name && payload == nl_semantic_domain_type(c)))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
             const NLSemanticTypeView view = c->types[payload - 1].view;
-            ++occupied;
-            custody += nl_custody_owner_type(c, payload);
+            const bool owner = nl_custody_owner_type(c, payload);
+            custody |= owner;
+            custody_members &= owner || (view.is_copy && !view.owns_heap);
             /* Section 26.26a: a sum carries an owner as its own payload. */
             if (view.owns_heap &&
                 (view.kind == NL_TYPE_SUM || entry->ordinary_result))
@@ -1807,9 +1809,7 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
         }
         payloads[i] = payload;
     }
-    /* No arm may hold an authority whose pair a join would have to keep. */
-    if ((heap && !packages) ||
-        (custody && (!entry->name || occupied != 1 || count < 2)))
+    if ((heap && !packages) || (custody && (!entry->name || !custody_members)))
         return NL_CHECK_SEMANTIC_UNSUPPORTED;
     NLSumLayout layout;
     if (!nl_ordinary_sum_layout(c, payloads, count, &layout))
