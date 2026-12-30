@@ -2204,15 +2204,17 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLTypeEntry *sum = &f->context->types[type - 1];
     if (borrowed && !sum->view.is_copy && mode.access != NL_ACCESS_READ)
         return false;
+    const NLFunctionEntry *const terminal =
+        frame->function ? copy_call_declaration(frame->function) : NULL;
     const bool custody_case =
-        !borrowed && match->item_count == 1 && match->variant &&
-        match->variant == value.variant &&
-        !f->context->definition_owner_values &&
-        nl_custody_sum_type(f->context, type) && frame->function &&
+        !borrowed && !sum->view.is_copy && match->item_count == 1 &&
+        match->variant && match->variant == value.variant &&
+        !f->context->definition_owner_values && terminal && terminal->body &&
+        terminal->count == 1 && terminal->parameters[0] == type &&
+        terminal->body->custody_terminal.variant &&
         input->kind == NL_CHECKED_IDENTIFIER &&
         input->symbol == frame->function->first_formal &&
-        (copy_call_declaration(frame->function)->body->custody_cases &
-         nl_sem_variant_bit(match->variant));
+        (terminal->body->custody_cases & nl_sem_variant_bit(match->variant));
     if (match->item_count != sum->view.variant_count && !custody_case)
         return false;
     plan->custody_sites += custody_case;

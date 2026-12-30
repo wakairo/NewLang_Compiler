@@ -18,19 +18,22 @@ def run(*argv, expected=0, env=None):
     return result
 
 
-def native(compiler, cc, flags, source, size, output):
+def two_allocation_traces(size):
+    return (
+        f"A1:{size} A2:{size} F1 F2",
+        f"N1:{size}",
+        f"A1:{size} N2:{size} F1",
+    )
+
+
+def native(compiler, cc, flags, source, output, traces):
     generated = output / f"{source.stem}.c"
     binary = output / source.stem
     run(compiler, "--check", source)
     run(compiler, "--emit-c17-to", generated, source)
     run(cc, *flags, generated, TRACE,
         "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
-    expected = (
-        f"A1:{size} A2:{size} F1 F2",
-        f"N1:{size}",
-        f"A1:{size} N2:{size} F1",
-    )
-    for failed, trace in enumerate(expected):
+    for failed, trace in enumerate(traces):
         env = dict(os.environ, P2507_FAIL=str(failed))
         result = run(binary, env=env)
         if result.stderr or result.stdout.split() != trace.encode().split():
@@ -68,7 +71,7 @@ def verify_loop_custody(compiler, cc, flags, exact, output):
     accepted = exact.replace(tail, unchanged)
     source = output / "holding-through-loop.nl"
     source.write_text(accepted)
-    native(compiler, cc, flags, source, 40, output)
+    native(compiler, cc, flags, source, output, two_allocation_traces(40))
 
     source = output / "holding-dropped-in-loop.nl"
     source.write_text(accepted.replace("continue(holding, false);",
@@ -101,7 +104,12 @@ def main():
         output = Path(directory)
         for filename, size in (("exact-native.nl", 40), ("letter_case.pank", 1),
                                ("corresponding.nl", 40)):
-            native(compiler, cc, flags, INPUTS / filename, size, output)
+            native(compiler, cc, flags, INPUTS / filename, output,
+                   two_allocation_traces(size))
+        native(compiler, cc, flags, INPUTS / "sealed_carry.pank", output, ("",))
+        # The allocator selects both real Permit tags at runtime.
+        native(compiler, cc, flags, INPUTS / "permit-returns.pank", output,
+               ("A1:1 F1", "N1:1"))
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()
@@ -114,12 +122,14 @@ def main():
         ).replace("sum Holding { Empty, Held(Owner), }", "sum Holding { Held(Owner), Empty, }")
         source = output / "explicit-return.nl"
         source.write_text(explicit)
-        native(compiler, cc, flags, source, 40, output)
+        native(compiler, cc, flags, source, output, two_allocation_traces(40))
         verify_loop_custody(compiler, cc, flags, exact, output)
 
         for filename, code in (
             ("unreleased-definition.nl", "P5-SCOPE-OBLIGATION"),
             ("wildcard-definition.nl", "P6-PAYLOAD-DISCARD"),
+            ("permit-live-root.pank", "P3-GOVERNED-ROOTS-LIVE"),
+            ("permit-live-loan.pank", "P3-REF-CONFLICT"),
         ):
             reject(compiler, INPUTS / filename, code, output)
 
