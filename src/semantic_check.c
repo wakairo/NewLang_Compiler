@@ -14842,12 +14842,17 @@ static bool branch_exit_evidence(Check *check,
         const bool grant =
             input && input->kind == NL_CHECKED_TRY_ALLOCATE_ONE &&
             nl_allocated_copy_type(world, input->allocation_target);
+        const bool custody =
+            input && !parent->borrowed_match && parent->normal_arms == 1 &&
+            input->result_count == 1 &&
+            nl_custody_conditional_sum(world, input->results[0].value, NULL,
+                                       NULL);
         NLTypeId matched = input ? input->type : 0;
         NLSemanticTypeView ref;
         if (matched && parent->borrowed_match)
             matched =
                 nl_semantic_type_view(world, matched, &ref) ? ref.target : 0;
-        if (parent->kind != NL_CHECKED_IF && !grant &&
+        if (parent->kind != NL_CHECKED_IF && !grant && !custody &&
             !nl_ordinary_copy_sum_type(world, matched))
             continue;
         if (nl_h_owner_replay(artifact, artifact->arms[i].match, NULL))
@@ -14860,19 +14865,22 @@ static bool branch_exit_evidence(Check *check,
         const NLValueFactId arm_facts = fact_prefix < arm->branch_fact_prefix
                                             ? fact_prefix
                                             : arm->branch_fact_prefix;
-        /* An allocation arm already holds every Return below it, each with its
-         * resources checked closed. Other arms are visited one by one. */
-        if (!grant && (!result->terminates || !result->returned.type ||
-                       !nl_control_exits_only_return(arm->exits,
-                                                     check->function_target))) {
+        /* Allocation and custody arms already hold every Return below them,
+         * each with its resources checked closed. */
+        if (!grant && !custody &&
+            (!result->terminates || !result->returned.type ||
+             !nl_control_exits_only_return(arm->exits,
+                                           check->function_target))) {
             if (!branch_exit_evidence(check, arm, final, arm_prefix, arm_facts,
                                       found, changed, fields))
                 return false;
             continue;
         }
-        *found |= nl_control_exits_count(arm->exits) != 0;
         for (size_t k = 0; k < nl_control_exits_count(arm->exits); ++k) {
             const NLControlExitView *edge = nl_control_exit_view(arm->exits, k);
+            if (custody && edge->kind != NL_EXIT_RETURN)
+                continue;
+            *found = true;
             const NLSemanticContext *post =
                 nl_control_state_context((NLControlState *)edge->state);
             if (edge->count != 1 ||
@@ -20641,13 +20649,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         view(check, id)->terminates = true;
         return id;
     }
-    if (optional_custody && normal == 1) {
-        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
-             "CUSTODY-MATCH-CONTINUATION",
-             "the owner outcomes need a common normal continuation");
-        return 0;
-    }
-    if ((result_match || optional_custody) && normal > 1) {
+    if (optional_custody || (result_match && normal > 1)) {
         const NormalMatch match = {.type = normal_type,
                                    .actual =
                                        value.variant ? actual_index : count,

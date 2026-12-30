@@ -1,0 +1,98 @@
+struct Letter { seal: u8 }
+struct Claim { root: ptr<Letter>, room: Allocation, rule: LifetimeDomain }
+sum Cabinet { Vacant, Sealed(Claim), }
+
+fn close_letter(displaced: Cabinet) -> u8 {
+    match displaced {
+        Vacant => { u8(0) },
+        Sealed(claim) => {
+            let Claim { root, room, rule } = claim;
+            let letter = loan_read(rule) { |stable|
+                let actual = ref_from_ptr(read, root, stable);
+                read(actual)
+            };
+            let open = loan_exclusive_read(rule) { |ending| destroy(root, ending) };
+            let all = erase_slot<Letter>(open);
+            finalize_domain(rule);
+            deallocate(room, all);
+            letter@seal
+        },
+    }
+}
+
+fn open_letter(v: u8) -> Cabinet {
+    match try_allocate_one<Letter>() {
+        None => { Cabinet::Vacant },
+        Some(grant) => {
+            let OneBacking { allocation: room, raw } = grant;
+            let place = into_slot<Letter>(raw);
+            let rule = lifetime_domain();
+            let root = loan_read(rule) { |stable| initialize(place, Letter { seal: v }, stable) };
+            Cabinet::Sealed(Claim { root: root, room: room, rule: rule })
+        },
+    }
+}
+
+fn allocate_flag() -> bool {
+    match try_allocate_one<u8>() {
+        None => { false },
+        Some(grant) => {
+            let OneBacking { allocation, raw } = grant;
+            deallocate(allocation, raw);
+            true
+        },
+    }
+}
+
+fn visit(out: ref<write,u8>, early: bool) -> u8 {
+    let c = open_letter(u8(5));
+    let n = match c {
+        Vacant => {
+            let previous = replace(out, u8(41));
+            assert(previous == u8(1));
+            return u8(11);
+        },
+        Sealed(claim) => {
+            let actual = close_letter(Cabinet::Sealed(claim));
+            assert(actual == u8(5));
+            if (early) {
+                let previous = replace(out, u8(73));
+                assert(previous == u8(1));
+                return u8(31);
+            } else { unit };
+            let previous = replace(out, u8(71));
+            assert(previous == u8(1));
+            u8(21)
+        },
+    };
+    assert(n == u8(21));
+    n
+}
+
+fn main() -> unit {
+    let early = allocate_flag();
+    match try_allocate_one<Letter>() {
+        None => { unit },
+        Some(grant) => {
+            let OneBacking { allocation: saved, raw } = grant;
+            let cold = into_slot<Letter>(raw);
+            let live = lifetime_domain();
+            let root = loan_read(live) { |w| initialize(cold, Letter { seal: u8(19) }, w) };
+            loan_read(live) { |w|
+                let reader = ref_from_ptr(read, root, w);
+                let state = u8(1);
+                let result = loan_write(state) { |destination| visit(destination, early) };
+                let vacant = result == u8(11) && state == u8(41);
+                let received_early = early && result == u8(31) && state == u8(73);
+                let received_normally = if (early) { false } else { result == u8(21) && state == u8(71) };
+                assert(vacant || received_early || received_normally);
+                let current = read(reader);
+                assert(current@seal == u8(19))
+            };
+            let freed = loan_exclusive_read(live) { |w| destroy(root, w) };
+            let raw_again = erase_slot<Letter>(freed);
+            finalize_domain(live);
+            deallocate(saved, raw_again)
+        },
+    }
+}
