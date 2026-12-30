@@ -2412,6 +2412,13 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
     const NLFunctionEntry *const terminal =
         frame->function ? copy_call_declaration(frame->function) : NULL;
+    const size_t formal = terminal && input->kind == NL_CHECKED_IDENTIFIER &&
+                                  input->symbol >= frame->function->first_formal
+                              ? input->symbol - frame->function->first_formal
+                              : SIZE_MAX;
+    const bool held_formal = terminal && terminal->body &&
+                             formal < terminal->count &&
+                             terminal->parameters[formal] == type;
     const bool custody_case =
         !borrowed && !sum->view.is_copy && match->item_count == 1 &&
         match->variant && match->variant == value.variant &&
@@ -2419,12 +2426,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         ((!value.sum_payload && match->variant <= sum->view.variant_count &&
           !sum->variant_types[match->variant - 1] &&
           nl_custody_sum_type(f->context, type)) ||
-         (terminal && terminal->body && terminal->count == 1 &&
-          terminal->parameters[0] == type &&
-          input->kind == NL_CHECKED_IDENTIFIER &&
-          input->symbol == frame->function->first_formal &&
-          (terminal->body->custody_cases &
-           nl_sem_variant_bit(match->variant))));
+         (held_formal && (terminal->body->custody_cases &
+                          nl_sem_variant_bit(match->variant))));
     size_t owned = 0, empty = 0;
     const bool optional_custody =
         !borrowed && nl_custody_conditional_sum(
@@ -2434,10 +2437,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
          f->context->definition_owner_values))
         return false;
     if (optional_custody && match->item_count != sum->view.variant_count &&
-        (!terminal || !terminal->body || terminal->count != 1 ||
-         terminal->parameters[0] != type ||
-         input->kind != NL_CHECKED_IDENTIFIER ||
-         input->symbol != frame->function->first_formal ||
+        (!held_formal ||
          !(terminal->body->custody_cases & nl_sem_variant_bit(owned)) ||
          !(terminal->body->custody_cases & nl_sem_variant_bit(empty))))
         return false;
