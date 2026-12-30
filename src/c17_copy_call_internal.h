@@ -1903,6 +1903,53 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     return true;
 }
 
+/* The selected continuation must carry the same payload as the checked arm
+ * reached by this actual condition. A call using it has its own C17 body. */
+static bool copy_call_custody_outcome(const NLCheckedFragment *f,
+                                      const NLCheckedIfParts *parts,
+                                      NLTypeId boolean)
+{
+    const NLCheckedNodeView *choice = parts->choice;
+    const NLSemanticContext *c = f->context;
+    const NLCheckedNodeView *condition =
+        nl_checked_node_view(f, choice->initializer);
+    NLSemanticValueView actual;
+    if (!choice->tail || choice->normal_arms != 2 ||
+        !copy_call_scalar_value(f, condition, &actual) ||
+        actual.type != boolean || !actual.scalar_known ||
+        actual.scalar_value > 1 ||
+        choice->variant != (actual.scalar_value ? 1 : 2) ||
+        choice->result_count != 1 ||
+        !nl_ordinary_sum_package(c, choice->type, choice->results[0].value))
+        return false;
+    const NLCheckedIfArmParts *edge = &parts->arms[choice->variant - 1];
+    const NLSemanticContext *post = edge->fragment->context;
+    const NLValueId result = edge->root->results[0].value;
+    if (edge->root->terminates || edge->root->result_count != 1 ||
+        !nl_ordinary_sum_package(post, choice->type, result))
+        return false;
+    const NLSemanticValueView selected =
+        c->values[choice->results[0].value - 1];
+    const NLSemanticValueView original = post->values[result - 1];
+    if (!selected.variant || selected.variant != original.variant)
+        return false;
+    const NLTypeId type =
+        c->types[choice->type - 1].variant_types[selected.variant - 1];
+    size_t fields[3];
+    if (!nl_custody_owner_fields(c, type, fields))
+        return true;
+    const NLValueId *from = post->values[original.sum_payload - 1].fields;
+    const NLValueId *to = c->values[selected.sum_payload - 1].fields;
+    return from[fields[1]] == to[fields[1]] &&
+           from[fields[2]] == to[fields[2]] &&
+           nl_same_reference(post->values[from[fields[0]] - 1].reference,
+                             c->values[to[fields[0]] - 1].reference) &&
+           post->values[from[fields[1]] - 1].allocation_region ==
+               c->values[to[fields[1]] - 1].allocation_region &&
+           post->values[from[fields[2]] - 1].domain ==
+               c->values[to[fields[2]] - 1].domain;
+}
+
 /* Check the actual forked arms. The normal result and the enclosing
  * function exit have different destinations; the parent's replay has none. */
 static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -1916,6 +1963,11 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
 
     const NLCheckedNodeView *choice = parts.choice;
+    if (choice->variant && nl_custody_sum_type(f->context, choice->type)) {
+        if (!copy_call_custody_outcome(f, &parts, plan->boolean))
+            return false;
+        ++plan->custody_sites;
+    }
     if (choice->name.start_byte != choice->name.end_byte) {
         NLCheckedNodeId right;
         size_t decisive;
