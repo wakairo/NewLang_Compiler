@@ -1557,7 +1557,8 @@ static size_t custody_terminal_formals(const NLSemanticContext *c,
     if (unit && count == 1 && domain_terminal_sum(c, parameters[0]))
         return 1;
     return unit || nl_ordinary_scalar_loan_type(c, result) ||
-                   nl_ordinary_copy_product_type(c, result)
+                   nl_ordinary_copy_product_type(c, result) ||
+                   nl_ordinary_copy_sum_type(c, result)
                ? custody_owner_formals(c, parameters, count)
                : 0;
 }
@@ -20143,26 +20144,8 @@ static NLCheckedNodeId function_match(Check *check, const NLSyntaxView *syntax)
 /* Check all tags in independent definitions. An actual case uses only the
  * entered arm of the same formal; its whole value still comes from the caller.
  */
-static const NLSyntaxView *custody_terminal_match(const NLFunctionBody *body)
-{
-    const NLSyntaxView *block =
-        nl_syntax_node_view(nl_syntax_tree_root(body->syntax));
-    if (!block || block->kind != NL_SYNTAX_BLOCK)
-        return NULL;
-    const NLSyntaxView *value = nl_syntax_node_view(block->data.block.tail);
-    if (!value && block->data.block.item_count == 1) {
-        const NLSyntaxView *item = nl_syntax_node_view(block->data.block.items);
-        if (item && item->kind == NL_SYNTAX_RETURN)
-            value = nl_syntax_node_view(item->data.statement.expression);
-    } else if (block->data.block.item_count) {
-        return NULL;
-    }
-    return value && value->kind == NL_SYNTAX_MATCH ? value : NULL;
-}
-
-static bool custody_formal_match(const Check *check, const NLSyntaxView *match,
-                                 NLCheckedNodeId input, NLTypeId type,
-                                 size_t variant)
+static bool custody_formal_match(const Check *check, NLCheckedNodeId input,
+                                 NLTypeId type, size_t variant)
 {
     if (!variant || !check->body_function)
         return false;
@@ -20173,7 +20156,6 @@ static bool custody_formal_match(const Check *check, const NLSyntaxView *match,
     const size_t count = custody_terminal_formals(
         c, function->parameters, function->count, function->result);
     if (!function->body || !count ||
-        (count == 1 && custody_terminal_match(function->body) != match) ||
         actual->kind != NL_CHECKED_IDENTIFIER ||
         actual->symbol <= check->function_binding_floor ||
         !((check->definition && !check->body_call) ||
@@ -20301,8 +20283,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
      * independent check already covered them. */
     const bool optional_custody =
         optional && (c->types[type - 1].view.variant_count == 2 ||
-                     (custody_formal_match(check, syntax, init, type, owned) &&
-                      custody_formal_match(check, syntax, init, type, empty)));
+                     (custody_formal_match(check, init, type, owned) &&
+                      custody_formal_match(check, init, type, empty)));
     CustodyExit obligation = {0};
     if (optional_custody &&
         !custody_terminal_actual(check, type, input,
@@ -20312,7 +20294,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         return 0;
     const bool custody_case =
         owned_match &&
-        custody_formal_match(check, syntax, init, type, value.variant);
+        custody_formal_match(check, init, type, value.variant);
     const bool known_empty =
         owned_match && !custody_case && value.variant && !value.sum_payload &&
         !check->unreached && (check->definition || !check->paths) &&
@@ -24227,12 +24209,6 @@ static bool check_definition_searching(Check *registration, size_t function_id)
             fail(registration, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
                  "P11-RECURSIVE-ANALYSIS-PRECISION",
                  "a custody terminal needs a finite direct call body");
-            return false;
-        }
-        if (terminal_formals == 1 && !custody_terminal_match(body)) {
-            fail(registration, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
-                 "CUSTODY-TERMINAL-MATCH",
-                 "a custody terminal needs a whole match at function exit");
             return false;
         }
         size_t worlds = 1;

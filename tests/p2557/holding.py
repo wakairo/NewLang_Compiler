@@ -88,6 +88,17 @@ def verify_independent_owners(compiler, cc, flags, output):
     reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
 
 
+def verify_single_owner_copy_sum(compiler, cc, flags, output):
+    original = INPUTS / "single-owner-copy-sum.nl"
+    native(compiler, cc, flags, original, output, ("A1:1 F1", "N1:1"))
+    source = output / "single-owner-copy-sum-leak.nl"
+    close = "let seal = delegated_close(Cabinet::Sealed(claim));"
+    text = original.read_text()
+    assert text.count(close) == 1
+    source.write_text(text.replace(close, "let seal = u8(5);"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+
 def verify_owner_loop_exits(compiler, cc, flags, output):
     traces = ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1", "A1:1 F1 N2:1",
               "A1:1 F1 A2:1 F2 N3:1")
@@ -436,6 +447,7 @@ def main():
         owner_call = INPUTS / "unentered-owner-call.nl"
         native(compiler, cc, flags, owner_call, output, ("",))
         verify_independent_owners(compiler, cc, flags, output)
+        verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.
         source = output / "unentered-call-wrong-type.nl"
