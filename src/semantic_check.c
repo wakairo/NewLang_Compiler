@@ -1885,24 +1885,27 @@ static bool custody_outcome_exits(Check *check, CustodyExit original,
                                   NLSourceSpan span)
 {
     const NLCheckedNodeView *const root = view(check, check->artifact->root);
-    const NLControlExits *const exits = check->artifact->exits;
+    const NLControlExits *const sets[] = {check->artifact->exits,
+                                          check->artifact->loop_returns};
     if (!check->terminated &&
         (root->result_count != 1 ||
          !custody_owner_outcome(check->context, check->function_result,
                                 root->results[0].value, original)))
         goto refused;
-    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
-        const NLControlExitView *const edge = nl_control_exit_view(exits, i);
-        if (edge->kind != NL_EXIT_RETURN)
-            continue;
-        const NLSemanticContext *const post =
-            nl_control_state_context((NLControlState *)edge->state);
-        if (!post->unreached_return &&
-            (edge->count != 1 ||
-             !custody_owner_outcome(post, check->function_result,
-                                    edge->values[0].value, original)))
-            goto refused;
-    }
+    for (size_t set = 0; set < 2; ++set)
+        for (size_t i = 0; i < nl_control_exits_count(sets[set]); ++i) {
+            const NLControlExitView *const edge =
+                nl_control_exit_view(sets[set], i);
+            if (edge->kind != NL_EXIT_RETURN)
+                continue;
+            const NLSemanticContext *const post =
+                nl_control_state_context((NLControlState *)edge->state);
+            if (!post->unreached_return &&
+                (edge->count != 1 ||
+                 !custody_owner_outcome(post, check->function_result,
+                                        edge->values[0].value, original)))
+                goto refused;
+        }
     return true;
 refused:
     fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
@@ -14982,6 +14985,7 @@ static bool join_custody_returns(Check *check, const NLSemanticContext *entry,
     const NLControlExits *const exits = check->artifact->exits;
     size_t owned, other;
     if (!entry || check->terminated || !nl_control_exits_count(exits) ||
+        nl_control_exits_count(check->artifact->loop_returns) ||
         !nl_control_exits_only_return(exits, check->function_target) ||
         !nl_custody_conditional_sum(check->context, normal.value, &owned,
                                     &other))
