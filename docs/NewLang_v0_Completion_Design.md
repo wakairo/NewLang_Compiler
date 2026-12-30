@@ -89,7 +89,7 @@
 | [A2](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/summaries/A2_param_known.nl) | 既知のCopy条件と選択したHeapArrayの長さを対応させる | `SPAN-ELEMENT-BOUNDS` | 修復対象 |
 | [B4](https://github.com/wakairo/NewLang_Evidence/blob/75054a6e84854054a91eb7cb97f6f9033a369ffb/advisor-probes/compiler-0a4864c9/summaries/B4_len_if_ok.nl) | 同じ結果にある成功フラグと新旧HeapArrayの長さを対応させる | `SPAN-ELEMENT-BOUNDS` | 修復対象 |
 
-第29回の候補は `m1` の固定形と、`h06`・`h17` の単一ループの退出を検査・生成・実行で照合する。二つの所有引数にCopy積の結果を組み合わせる追加の開発用対照は `P8-SIGNATURE-PRECISION` で拒否され、修復対象として追跡する。固定の公開9例と独立Rの分母は当初のまま使う。 [追加のCopy積対照](https://github.com/wakairo/NewLang_Evidence/tree/d840e66a4e5b9f256e387f26b43e4cfabb969549/cycle29/c/ledger/public-extensions)
+第29回の候補は `m1` の固定形と、`h06`・`h17` の単一ループの退出を検査・生成・実行で照合する。二つの所有引数に普通のCopy積の結果を組み合わせた追加の開発用対照も、同じ退出責務の検査で照合する。固定の公開9例と独立Rの分母は当初のまま使う。 [追加のCopy積対照](https://github.com/wakairo/NewLang_Evidence/tree/d840e66a4e5b9f256e387f26b43e4cfabb969549/cycle29/c/ledger/public-extensions)
 
 ### 版を締める時点と独立試験
 
