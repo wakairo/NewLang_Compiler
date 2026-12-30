@@ -9489,10 +9489,11 @@ static bool body_result(Check *check, NLTypeId declared, NLCheckedNodeId body,
 /* Both registered plans and trusted host-known body fixtures use the same
  * source control/result/exit path. Call-site publication remains transactional.
  */
-static bool join_if_function_exits(Check *);
+static bool join_if_function_exits(Check *, const NLSemanticContext *);
 static void if_precision(Check *, NLSourceSpan);
 
-static bool function_block(Check *check, const NLSyntaxView *syntax)
+static bool function_block_impl(Check *check, const NLSyntaxView *syntax,
+                                const NLSemanticContext *custody_entry)
 {
     if (!host(check,
               nl_control_target_create(NL_TARGET_FUNCTION,
@@ -9525,7 +9526,7 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
              "surviving state depends on an ending function-local scope/place");
         return false;
     }
-    if (!join_if_function_exits(check))
+    if (!join_if_function_exits(check, custody_entry))
         return false;
     if (check->terminated && !check->returned.type) {
         if_precision(check, syntax->span);
@@ -9537,6 +9538,17 @@ static bool function_block(Check *check, const NLSyntaxView *syntax)
          i < check->context->scope_count; ++i)
         check->context->scopes[i].active = false;
     return true;
+}
+
+static bool function_block(Check *check, const NLSyntaxView *syntax)
+{
+    NLSemanticContext *entry = NULL;
+    if (nl_custody_sum_type(check->context, check->function_result) &&
+        !host(check, nl_sem_clone(check->context, &entry), syntax->span))
+        return false;
+    const bool passed = function_block_impl(check, syntax, entry);
+    nl_semantic_destroy(entry);
+    return passed;
 }
 
 NLCheckStatus nl_sem_check_function_block(NLSemanticContext *context,
@@ -14777,13 +14789,85 @@ static bool follow_function_exit(Check *check, NLCheckedResult final,
     return true;
 }
 
-static bool join_if_function_exits(Check *check)
+static bool custody_copy_outcome(const NLSemanticContext *, NLTypeId,
+                                 NLValueId);
+static bool enter_optional_custody(Check *, NLValueId, size_t, size_t,
+                                   CustodyExit, NLSourceSpan);
+
+/* An early Return can reach the same non-owning tag as the normal tail.
+ * Only the tail owns the fresh grant. The actual Return state and the
+ * projected tail must leave the same world outside that one result. */
+static bool join_custody_returns(Check *check, const NLSemanticContext *entry,
+                                 NLCheckedResult normal, NLSourceSpan span)
+{
+    const NLControlExits *const exits = check->artifact->exits;
+    size_t owned, other;
+    if (!entry || check->terminated || !nl_control_exits_count(exits) ||
+        !nl_control_exits_only_return(exits, check->function_target) ||
+        !nl_custody_conditional_sum(check->context, normal.value, &owned,
+                                    &other))
+        return false;
+    /* The ordinary normal join owns per-tag Copy facts. It can also cover an
+     * early Return of its payloadless alternative without widening them. */
+    if (check->context->types[normal.type - 1].variant_types[other - 1])
+        return false;
+    NLSemanticContext *world = NULL;
+    if (!host(check, nl_sem_clone(check->context, &world), span))
+        return false;
+    Check projected = *check;
+    projected.context = world;
+    CustodyExit obligation;
+    bool same = false;
+    if (!custody_terminal_actual(&projected, normal.type, normal.value,
+                                 nl_sem_variant_bit(owned) |
+                                     nl_sem_variant_bit(other),
+                                 span, &obligation) ||
+        obligation.root <= entry->place_count ||
+        obligation.backing <= entry->region_count ||
+        obligation.domain <= entry->domain_count ||
+        !enter_optional_custody(&projected, normal.value, other, other,
+                                obligation, span))
+        goto done;
+    nl_sem_end_value(world, normal.value);
+    if (nl_raw_validate(world) != NL_CHECK_OK)
+        goto done;
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const NLControlExitView *const edge = nl_control_exit_view(exits, i);
+        const NLSemanticContext *const post =
+            nl_control_state_context((NLControlState *)edge->state);
+        const NLValueId value = edge->values[0].value;
+        same = false;
+        if (edge->count != 1 || edge->values[0].type != normal.type ||
+            !custody_copy_outcome(post, normal.type, value) ||
+            post->values[value - 1].variant != other)
+            goto done;
+        NLSemanticContext *closed = NULL;
+        if (!host(check, nl_sem_clone(post, &closed), span))
+            goto done;
+        nl_sem_end_value(closed, value);
+        const NLCheckStatus status =
+            nl_sem_same_continuation(entry, world, 0, closed, 0, &same);
+        nl_semantic_destroy(closed);
+        if (!host(check, status, span) || !same)
+            goto done;
+    }
+done:
+    nl_semantic_destroy(world);
+    return same;
+}
+
+static bool join_if_function_exits(Check *check,
+                                   const NLSemanticContext *custody_entry)
 {
     NLCheckedNodeView root = *view(check, check->artifact->root);
     NLCheckedResult final = check->terminated ? check->returned
                             : root.result_count == 0
                                 ? (NLCheckedResult){.type = root.type}
                                 : root.results[0];
+    if (join_custody_returns(check, custody_entry, final, root.span))
+        return true;
+    if (check->status != NL_CHECK_OK)
+        return false;
     bool found = false, changed[NL_SEMANTIC_MAX_ENTRIES] = {false};
     bool fields[NL_SEMANTIC_MAX_ENTRIES] = {false};
     NLPlaceId call_root = nl_if_call_root(check->artifact);
@@ -18610,7 +18694,9 @@ static bool allocated_exits(Check *branch, NLSourceSpan span)
             /* An owner that was already there may leave through this edge.
              * The checks below still end everything this function made. */
             !(normal_match_value(post, &result) ||
-              ordinary_resource_owner(post, result.type)))
+              ordinary_resource_owner(post, result.type) ||
+              (nl_custody_sum_type(post, result.type) &&
+               custody_copy_outcome(post, result.type, edge->values[0].value))))
             return false;
         for (size_t j = branch->function_domain_floor; j < post->domain_count;
              ++j)
