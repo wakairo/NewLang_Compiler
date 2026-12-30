@@ -130,6 +130,33 @@ def verify_refusal(compiler, cc, flags, output):
     reject(compiler, source, "P3-USE-AFTER-CONSUME", output)
 
 
+def verify_runtime_refusal(compiler, cc, flags, output):
+    native(compiler, cc, flags, INPUTS / "refused-owner-runtime.pank", output,
+           ("A1:1 F1 A2:1 F2", "N1:1 A2:1 F2", "A1:1 F1 N2:1"))
+    caller = INPUTS / "refused-owner-caller.pank"
+    # The first allocation supplies the runtime flag for the next two owners.
+    native(compiler, cc, flags, caller, output,
+           ("A1:1 F1 A2:2 A3:2 F2 F3", "N1:1 A2:2 A3:2 F3 F2",
+            "A1:1 F1 N2:2", "A1:1 F1 A2:2 N3:2 F2"))
+    text = caller.read_text()
+    collection = "let value_b = collect(response_b);"
+    for name, alternative, code in (
+        ("duplicate", collection + " let again = collect(response_b);",
+         "P3-USE-AFTER-CONSUME"),
+        ("dropped", "let value_b = u8(83);", "P5-SCOPE-OBLIGATION"),
+    ):
+        source = output / f"refusal-{name}.pank"
+        source.write_text(text.replace(collection, alternative))
+        reject(compiler, source, code, output)
+
+    first = "let incoming_a = Receipt { life: life_a, token: a, address: ptr_a };"
+    second = "let incoming_b = Receipt { life: life_b, token: b, address: ptr_b };"
+    source = output / "refusal-wrong-backing.pank"
+    source.write_text(text.replace(first, first.replace("token: a", "token: b"))
+                      .replace(second, second.replace("token: b", "token: a")))
+    reject(compiler, source, "P193-CALL-BACKING", output)
+
+
 def verify_factory_outcome(compiler, cc, flags, output):
     original = INPUTS / "fallible-owner.pank"
     trial = ("A1:1 F1", "N1:1")
@@ -232,6 +259,7 @@ def main():
             "Returned(parcel) => {", "Returned(_) => {"))
         reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
         verify_refusal(compiler, cc, flags, output)
+        verify_runtime_refusal(compiler, cc, flags, output)
         verify_factory_outcome(compiler, cc, flags, output)
         native(compiler, cc, flags, INPUTS / "fallible-owner-exchange.pank", output,
                ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))

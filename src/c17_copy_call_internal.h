@@ -2059,6 +2059,43 @@ static bool copy_call_custody_outcome(const NLCheckedFragment *f,
                                 selected.sum_payload);
 }
 
+static bool copy_call_conditional_custody(const NLCheckedFragment *f,
+                                          const NLCheckedIfParts *parts,
+                                          size_t owned, size_t other)
+{
+    const NLCheckedNodeView *const choice = parts->choice;
+    const NLSemanticContext *const c = f->context;
+    const NLSemanticValueView outcome = c->values[choice->results[0].value - 1];
+    NLValueId retained = 0;
+    const NLSemanticContext *kept = NULL, *closed = NULL;
+    if (choice->tail || choice->normal_arms != 2 || choice->terminates ||
+        c->definition_owner_values)
+        return false;
+    for (size_t i = 0; i < 2; ++i) {
+        const NLCheckedIfArmParts *const edge = &parts->arms[i];
+        const NLSemanticContext *const post = edge->fragment->context;
+        const NLValueId id = edge->root->results[0].value;
+        if (edge->root->terminates || edge->root->result_count != 1 ||
+            !nl_ordinary_sum_package(post, choice->type, id))
+            return false;
+        const NLSemanticValueView value = post->values[id - 1];
+        if (value.variant == owned && !kept) {
+            kept = post;
+            retained = value.sum_payload;
+        } else if (value.variant == other && !closed &&
+                   copy_call_same_custody_scalar(
+                       post, value.sum_payload, c,
+                       nl_sem_payload_bounds(&outcome, other),
+                       c->types[choice->type - 1].variant_types[other - 1]))
+            closed = post;
+        else
+            return false;
+    }
+    return kept && closed &&
+           copy_call_same_owner(kept, retained, c, outcome.sum_payload) &&
+           copy_call_closed_owner(kept, retained, closed);
+}
+
 /* Check the actual forked arms. The normal result and the enclosing
  * function exit have different destinations; the parent's replay has none. */
 static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
@@ -2074,6 +2111,14 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
     const NLCheckedNodeView *choice = parts.choice;
     if (choice->variant && nl_custody_sum_type(f->context, choice->type)) {
         if (!copy_call_custody_outcome(f, &parts, plan->boolean))
+            return false;
+        ++plan->custody_sites;
+    }
+    size_t owned, other;
+    if (choice->result_count == 1 &&
+        nl_custody_conditional_sum(f->context, choice->results[0].value, &owned,
+                                   &other)) {
+        if (!copy_call_conditional_custody(f, &parts, owned, other))
             return false;
         ++plan->custody_sites;
     }

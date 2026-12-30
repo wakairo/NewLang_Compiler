@@ -1,0 +1,84 @@
+struct Marker { ink: u8, value: u8, }
+struct Receipt { life: LifetimeDomain, token: Allocation, address: ptr<Marker>, }
+sum Slot { Closed, Open(Receipt), }
+sum Answer { Take, Decline(Receipt), }
+
+fn clear(slot: Slot) -> u8 {
+    match slot {
+        Open(receipt) => {
+            let Receipt { address, life, token } = receipt;
+            let m = loan_read(life) { |permit| read(ref_from_ptr(read, address, permit)) };
+            let raw = loan_exclusive_read(life) { |permit| destroy(address, permit) };
+            deallocate(token, erase_slot<Marker>(raw));
+            finalize_domain(life);
+            m@value
+        },
+        Closed => { u8(4) },
+    }
+}
+
+fn handoff(incoming: Receipt, busy: bool) -> Answer {
+    let response = if (busy) {
+        Answer::Decline(incoming)
+    } else {
+        let cleared = clear(Slot::Open(incoming));
+        Answer::Take
+    };
+    return response;
+}
+
+fn collect(answer: Answer) -> u8 {
+    match answer {
+        Decline(incoming) => { clear(Slot::Open(incoming)) },
+        Take => { u8(9) },
+    }
+}
+
+fn exercise(runtime: bool) -> unit {
+    match try_allocate_one<Marker>() {
+        None => { unit },
+        Some(first) => {
+            let OneBacking { allocation: a, raw: raw_a } = first;
+            let slot_a = into_slot<Marker>(raw_a);
+            let life_a = lifetime_domain();
+            let ptr_a = loan_read(life_a) { |guard| initialize(slot_a, Marker { ink: u8(1), value: u8(51) }, guard) };
+            match try_allocate_one<Marker>() {
+                None => {
+                    let response = handoff(Receipt { life: life_a, token: a, address: ptr_a }, true);
+                    let value = collect(response);
+                    assert(value == u8(51));
+                },
+                Some(second) => {
+                    let OneBacking { allocation: b, raw: raw_b } = second;
+                    let slot_b = into_slot<Marker>(raw_b);
+                    let life_b = lifetime_domain();
+                    let ptr_b = loan_read(life_b) { |guard| initialize(slot_b, Marker { ink: u8(2), value: u8(83) }, guard) };
+                    let incoming_a = Receipt { life: life_a, token: a, address: ptr_a };
+                    let incoming_b = Receipt { life: life_b, token: b, address: ptr_b };
+                    let response_b = handoff(incoming_b, runtime);
+                    let response_a = handoff(incoming_a, false);
+                    let value_b = collect(response_b);
+                    let expected = if (runtime) { u8(83) } else { u8(9) };
+                    assert(value_b == expected);
+                    let value_a = collect(response_a);
+                    assert(value_a == u8(9));
+                },
+            }
+        },
+    }
+}
+
+fn flag_from_allocation() -> bool {
+    match try_allocate_one<u8>() {
+        None => { false },
+        Some(grant) => {
+            let OneBacking { allocation, raw } = grant;
+            deallocate(allocation, raw);
+            true
+        },
+    }
+}
+fn main() -> unit {
+    let flag = flag_from_allocation();
+    exercise(flag)
+}
