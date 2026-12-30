@@ -632,7 +632,13 @@ static bool copy_call_package(const NLSemanticContext *c, NLTypeId type,
         NLSemanticValueView owner;
         if (!nl_semantic_value_view(c, value->sum_owner, &owner) ||
             !(nl_ordinary_copy_sum_type(c, owner.type) ||
-              (owning && nl_custody_sum_type(c, owner.type))) ||
+              (nl_custody_sum_type(c, owner.type) &&
+               (owning ||
+                (owner.variant &&
+                 owner.variant <= c->types[owner.type - 1].view.variant_count &&
+                 c->types[owner.type - 1].variant_types[owner.variant - 1] ==
+                     type &&
+                 nl_custody_copy_payload(c, type, id))))) ||
             owner.sum_payload != id)
             return false;
         plain.sum_owner = 0;
@@ -706,6 +712,25 @@ static bool copy_call_closed_owner(const NLSemanticContext *original,
            post->domains[domain - 1].value == authority &&
            post->values[allocation - 1].carrier == NL_CARRIER_ENDED &&
            post->values[authority - 1].carrier == NL_CARRIER_ENDED;
+}
+
+static bool copy_call_same_custody_scalar(const NLSemanticContext *a,
+                                          NLValueId left,
+                                          const NLSemanticContext *b,
+                                          NLValueId right, NLTypeId type)
+{
+    if (!nl_custody_copy_payload(a, type, left) ||
+        !nl_custody_copy_payload(b, type, right))
+        return false;
+    if (!type)
+        return true;
+    const NLSemanticValueView x = a->values[left - 1], y = b->values[right - 1];
+    const NLScalarBounds m = x.scalar_bounds, n = y.scalar_bounds;
+    return x.scalar_known == y.scalar_known &&
+           x.scalar_value == y.scalar_value && m.present == n.present &&
+           m.unentered == n.unentered && m.excludes_zero == n.excludes_zero &&
+           m.excludes_ones == n.excludes_ones && m.lower == n.lower &&
+           m.upper == n.upper;
 }
 
 static bool copy_call_scalar_value(const NLCheckedFragment *f,
@@ -1595,7 +1620,14 @@ static bool copy_call_grant_match(CopyCallPlan *plan, CopyCallFrame *frame,
                         post, present, f->context,
                         f->context->values[selected - 1].sum_payload))
                     return false;
-            }
+            } else if (!copy_call_same_custody_scalar(
+                           post, post->values[returned - 1].sum_payload,
+                           f->context,
+                           nl_sem_payload_bounds(
+                               &f->context->values[selected - 1], empty),
+                           f->context->types[node->type - 1]
+                               .variant_types[empty - 1]))
+                return false;
         }
         CopyCallFrame branch = {.fragment = arm,
                                 .outer = frame,
@@ -2393,11 +2425,18 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
              root->variant != empty) ||
             root->variant > sum->view.variant_count || seen[root->variant - 1])
             return false;
-        if (optional_custody &&
-            ((root->symbol != 0) != (root->variant == owned) ||
-             !copy_call_closed_owner(f->context, value.sum_payload,
-                                     arm->context)))
-            return false;
+        if (optional_custody) {
+            if ((root->variant == owned && !root->symbol) ||
+                !copy_call_closed_owner(f->context, value.sum_payload,
+                                        arm->context))
+                return false;
+            if (root->variant == empty && root->symbol &&
+                !copy_call_same_custody_scalar(
+                    f->context, nl_sem_payload_bounds(&value, empty),
+                    arm->context, arm->result_match_payload,
+                    sum->variant_types[empty - 1]))
+                return false;
+        }
         if (arm->result_match_parent != f || arm->result_match_node != id ||
             arm->result_match_arm_index != i)
             return false;
