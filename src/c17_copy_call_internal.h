@@ -2348,9 +2348,12 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !borrowed && nl_custody_conditional_sum(
                          f->context, input->results[0].value, &owned, &empty);
     if (optional_custody &&
-        (match->item_count != 2 || !joined_change ||
-         f->context->definition_owner_values || !terminal || !terminal->body ||
-         terminal->count != 1 || terminal->parameters[0] != type ||
+        (match->item_count != 2 || (!match->terminates && !joined_change) ||
+         f->context->definition_owner_values))
+        return false;
+    if (optional_custody && match->item_count != sum->view.variant_count &&
+        (!terminal || !terminal->body || terminal->count != 1 ||
+         terminal->parameters[0] != type ||
          input->kind != NL_CHECKED_IDENTIFIER ||
          input->symbol != frame->function->first_formal ||
          !(terminal->body->custody_cases & nl_sem_variant_bit(owned)) ||

@@ -1762,24 +1762,37 @@ static bool custody_terminal_closed(const NLSemanticContext *c,
            !c->regions[exit.backing - 1].view.live;
 }
 
-static bool custody_terminal_exits(Check *check, CustodyExit exit,
-                                   NLSourceSpan span)
+static bool custody_closed_exits(const NLControlExits *exits, CustodyExit exit,
+                                 bool every_exit)
 {
-    if (!exit.sum)
-        return true;
-    if (!check->terminated && !custody_terminal_closed(check->context, exit))
-        goto open;
-    const NLControlExits *const exits = check->artifact->exits;
     for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
         const NLControlExitView *const edge = nl_control_exit_view(exits, i);
         const NLSemanticContext *const c =
             nl_control_state_context((NLControlState *)edge->state);
-        if (edge->kind == NL_EXIT_RETURN && !c->unreached_return &&
+        const bool returning = edge->kind == NL_EXIT_RETURN;
+        if ((every_exit || returning) && !(returning && c->unreached_return) &&
             !custody_terminal_closed(c, exit))
-            goto open;
+            return false;
     }
     return true;
-open:
+}
+
+static bool custody_terminal_exits(Check *check, CustodyExit exit,
+                                   bool every_exit, NLSourceSpan span)
+{
+    if (!exit.sum ||
+        ((check->terminated || custody_terminal_closed(check->context, exit)) &&
+         custody_closed_exits(check->artifact->exits, exit, every_exit) &&
+         (!every_exit ||
+          custody_closed_exits(check->artifact->loop_returns, exit, true))))
+        return true;
+    if (every_exit) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+             "CUSTODY-MATCH-CONTINUATION",
+             "the match needs to establish the original owner's outcome on "
+             "each exit");
+        return false;
+    }
     fail(check, NL_CHECK_SEMANTIC_ERROR, span, "CUSTODY-TERMINAL-POSTSTATE",
          "normal exit must consume the sum and finish the original root, "
          "backing and LifetimeDomain responsibilities");
@@ -11177,7 +11190,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         goto failure;
     if (!function_block(&body, nl_syntax_node_view(nl_syntax_tree_root(
                                    function->body->syntax))) ||
-        !custody_terminal_exits(&body, custody, call_span) ||
+        !custody_terminal_exits(&body, custody, false, call_span) ||
         (owner_selector &&
          !owner_function_result(&body, owner_before, call_span)))
         goto failure;
@@ -19680,19 +19693,13 @@ static bool custody_formal_match(const Check *check, const NLSyntaxView *match,
             (function->body->custody_cases & nl_sem_variant_bit(variant)));
 }
 
-static bool enter_optional_custody(Check *check, NLValueId input,
-                                   size_t variant, size_t owned, size_t empty,
-                                   NLSourceSpan span)
+static void enter_optional_custody(Check *check, NLValueId input,
+                                   size_t variant, size_t empty,
+                                   CustodyExit obligation)
 {
     NLSemanticContext *c = check->context;
     NLSemanticValueView *sum = &c->values[input - 1];
     if (variant == empty) {
-        CustodyExit obligation;
-        if (!custody_terminal_actual(check, sum->type, input,
-                                     nl_sem_variant_bit(owned) |
-                                         nl_sem_variant_bit(empty),
-                                     span, &obligation))
-            return false;
         nl_raw_forget_root(c, obligation.root);
         c->domains[obligation.domain - 1].live = false;
         nl_sem_end_value(c, sum->sum_payload);
@@ -19700,7 +19707,6 @@ static bool enter_optional_custody(Check *check, NLValueId input,
     }
     sum->variant = variant;
     sum->absent_variants = 0;
-    return true;
 }
 
 static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
@@ -19760,10 +19766,21 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
     const bool owned_match = !borrowed && nl_ordinary_sum_type(c, type) &&
                              !c->types[type - 1].view.is_copy;
     size_t owned = 0, empty = 0;
+    const bool optional =
+        owned_match && nl_custody_conditional_sum(c, input, &owned, &empty);
+    /* Other tags may be omitted from this invocation only when the formal's
+     * independent check already covered them. */
     const bool optional_custody =
-        owned_match && nl_custody_conditional_sum(c, input, &owned, &empty) &&
-        custody_formal_match(check, syntax, init, type, owned) &&
-        custody_formal_match(check, syntax, init, type, empty);
+        optional && (c->types[type - 1].view.variant_count == 2 ||
+                     (custody_formal_match(check, syntax, init, type, owned) &&
+                      custody_formal_match(check, syntax, init, type, empty)));
+    CustodyExit obligation = {0};
+    if (optional_custody &&
+        !custody_terminal_actual(check, type, input,
+                                 nl_sem_variant_bit(owned) |
+                                     nl_sem_variant_bit(empty),
+                                 syntax->span, &obligation))
+        return 0;
     const bool custody_case =
         owned_match &&
         custody_formal_match(check, syntax, init, type, value.variant);
@@ -19913,6 +19930,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         branch.context = NULL;
         branch.artifact = NULL;
         branch.in_match_arm = true;
+        branch.allocated_slice |= optional_custody && variants[i] == owned;
         branch.binding_floor = branch.arm_floor = c->binding_count;
         branch.has_arm_floor = true;
         IntegerGuardPath entered = {.world = c,
@@ -19954,10 +19972,9 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             goto failure;
         NLSymbolId binder = 0;
         NLReferenceFacts child = {0};
-        if (optional_custody &&
-            !enter_optional_custody(&branch, input, variants[i], owned, empty,
-                                    a->span))
-            goto failure;
+        if (optional_custody)
+            enter_optional_custody(&branch, input, variants[i], empty,
+                                   obligation);
         if (!(borrowed ? borrowed_function_arm(&branch, a, input, variants[i],
                                                &binder, &child)
                        : function_arm(&branch, a, input, variants[i], true,
@@ -19984,7 +20001,8 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         if (part(check, value.variant && variants[i] != value.variant) && paths)
             paths->impossible = true;
         NLCheckedNodeId body = expression(&branch, a->data.arm.body);
-        if (body == 0)
+        if (body == 0 ||
+            !custody_terminal_exits(&branch, obligation, true, a->span))
             goto failure;
         choices[i].last = paths ? paths->used : 0;
         if (paths)
@@ -20102,12 +20120,18 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             nl_semantic_destroy(branch.context);
         return 0;
     }
-    if (borrowed && normal == 0) {
+    if ((borrowed || optional_custody) && normal == 0) {
         end_temporary(check, input);
         check->terminated = true;
         check->returned = (NLCheckedResult){0};
         view(check, id)->terminates = true;
         return id;
+    }
+    if (optional_custody && normal == 1) {
+        fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
+             "CUSTODY-MATCH-CONTINUATION",
+             "the owner outcomes need a common normal continuation");
+        return 0;
     }
     if ((result_match || optional_custody) && normal > 1) {
         const NormalMatch match = {.type = normal_type,
@@ -23293,7 +23317,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         goto failure;
     if (!function_block(&definition, nl_syntax_node_view(nl_syntax_tree_root(
                                          function.body->syntax))) ||
-        !custody_terminal_exits(&definition, custody, span) ||
+        !custody_terminal_exits(&definition, custody, false, span) ||
         (owner_selector &&
          !owner_function_result(&definition, owner_before, span)))
         goto failure;

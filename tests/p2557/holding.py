@@ -182,6 +182,23 @@ def verify_factory_outcome(compiler, cc, flags, output):
     source.write_text(declarations + header + "\n    let c = open_letter(u8(5));\n    unit\n}\n")
     reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
+    direct = INPUTS / "fallible-owner-inline.pank"
+    native(compiler, cc, flags, direct, output, trial)
+    text = direct.read_text()
+    source = output / "direct-match-beside-owner.pank"
+    source.write_text(text.replace("let c = open_letter(u8(5));",
+                                   "let first = open_letter(u8(3));\n    "
+                                   "let c = open_letter(u8(5));").replace(
+        "assert(n == u8(5) || n == u8(0))",
+        "assert(n == u8(5) || n == u8(0));\n    "
+        "let previous = close_letter(first);\n    "
+        "assert(previous == u8(3) || previous == u8(0))"))
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F2 F1", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    source = output / "direct-match-dropped-backing.pank"
+    source.write_text(text.replace("            deallocate(room, all);", ""))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
 
 def main():
     compiler, cc, sanitizer = sys.argv[1:]
