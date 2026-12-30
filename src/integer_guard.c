@@ -280,6 +280,7 @@ static bool searches_wide(const NLCheckedFragment *f)
 enum {
     PART_DEPTH = 4
 };
+#define HEAP_LENGTH_PART SIZE_MAX
 typedef struct {
     size_t depth, fields[PART_DEPTH];
 } ValuePart;
@@ -289,8 +290,14 @@ static bool find_part(const NLSemanticContext *world, NLValueId package,
 {
     NLSemanticValueView v;
     if (part->depth == PART_DEPTH ||
-        !nl_semantic_value_view(world, package, &v) ||
-        !nl_ordinary_copy_product_type(world, v.type))
+        !nl_semantic_value_view(world, package, &v))
+        return false;
+    if (nl_heap_array_type(world, v.type) && v.length_value == value) {
+        part->fields[part->depth++] = HEAP_LENGTH_PART;
+        return true;
+    }
+    if (!nl_ordinary_copy_product_type(world, v.type) &&
+        !(v.field_count && world->types[v.type - 1].view.owns_heap))
         return false;
     const size_t at = part->depth++;
     for (size_t i = 0; i < v.field_count; ++i) {
@@ -3481,10 +3488,18 @@ static bool linear_given(NLIntegerLinear *l, const NLCheckedFragment *f,
     NLValueId value = node->results[0].value;
     NLSemanticValueView v;
     for (size_t i = 0; i < part->depth; ++i) {
-        if (!nl_semantic_value_view(world, value, &v) ||
-            part->fields[i] >= v.field_count)
+        if (!nl_semantic_value_view(world, value, &v))
             return false;
-        value = v.fields[part->fields[i]];
+        const size_t field = part->fields[i];
+        if (field == HEAP_LENGTH_PART) {
+            if (i + 1 != part->depth || !nl_heap_array_type(world, v.type))
+                return false;
+            value = v.length_value;
+        } else {
+            if (field >= v.field_count)
+                return false;
+            value = v.fields[field];
+        }
     }
     return nl_semantic_value_view(world, value, &v) &&
            linear_issued(l, f, world, value, v.type, 0, out);

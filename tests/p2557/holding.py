@@ -52,6 +52,30 @@ def reject(compiler, source, code, output):
         raise SystemExit(f"{source.name}: changed a named output on rejection")
 
 
+def verify_heap_length_choices(compiler, cc, flags, output):
+    traces = ("A1:4x1 A2:8x1 F1 F2", "N1:4x1", "A1:4x1 N2:8x1 F1")
+    selected = INPUTS / "heap-length-selected.nl"
+    conditional = INPUTS / "heap-length-conditioned.nl"
+    for source in (selected, conditional):
+        native(compiler, cc, flags, source, output, traces)
+    choose = "keep(Two { a: a, b: b }, false)"
+    guard = "if (ok) { read(element(span, usize(6))) }"
+    finished = "            let x = loan_read(data)"
+    for original, name, before, after in (
+        (selected, "short", choose, choose.replace("false", "true")),
+        (conditional, "opposite", guard, guard.replace("(ok)", "(!ok)")),
+        (conditional, "unrelated", guard, guard.replace("(ok)", "(true)")),
+        (conditional, "overwritten", finished,
+         "            loan_write(ok) { |w| store(w, true) };\n" + finished),
+        (conditional, "both-true", "data: old, ok: false", "data: old, ok: true"),
+    ):
+        source = output / f"heap-length-{name}.nl"
+        text = original.read_text()
+        assert text.count(before) == 1
+        source.write_text(text.replace(before, after))
+        reject(compiler, source, "SPAN-ELEMENT-BOUNDS", output)
+
+
 def verify_independent_owners(compiler, cc, flags, output):
     original = INPUTS / "independent-owner-inputs.nl"
     traces = ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1")
@@ -471,6 +495,7 @@ def main():
 
         owner_call = INPUTS / "unentered-owner-call.nl"
         native(compiler, cc, flags, owner_call, output, ("",))
+        verify_heap_length_choices(compiler, cc, flags, output)
         verify_independent_owners(compiler, cc, flags, output)
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)

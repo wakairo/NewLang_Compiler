@@ -14625,8 +14625,20 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (output == 0 ||
             (!link && !join_bounds(check, output, incoming, 2, syntax->span)))
             return 0;
-        keep_common_length(check, output, incoming, 2, parted.value,
-                           syntax->span);
+        NLSemanticValueView selection;
+        if (owning &&
+            nl_guard_scalar_value(c, cond.results[0].value, cond.type,
+                                  &selection) &&
+            selection.scalar_known && selection.scalar_value <= 1) {
+            /* Both worlds satisfied the join above. The evaluated selector
+             * only narrows facts about the result of its reached edge. */
+            keep_common_length(check, output,
+                               &incoming[selection.scalar_value ? 0 : 1], 1,
+                               parted.value, syntax->span);
+        } else {
+            keep_common_length(check, output, incoming, 2, parted.value,
+                               syntax->span);
+        }
     }
     if (opaque) {
         if (!host(check, nl_h_unchecked_prepare(check->artifact), syntax->span))
