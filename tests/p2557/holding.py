@@ -227,6 +227,18 @@ def main():
         verify_factory_outcome(compiler, cc, flags, output)
         native(compiler, cc, flags, INPUTS / "fallible-owner-exchange.pank", output,
                ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+        withdrawal = INPUTS / "withdraw-owner.pank"
+        native(compiler, cc, flags, withdrawal, output, two_allocation_traces(1))
+        text = withdrawal.read_text()
+        replace = "{ replace(slot, Cabinet::Vacant) }"
+        assert text.count(replace) == 1
+        source = output / "withdraw-return.pank"
+        source.write_text(text.replace(replace, "{ return replace(slot, Cabinet::Vacant); }"))
+        native(compiler, cc, flags, source, output, two_allocation_traces(1))
+        source = output / "withdraw-unforwarded.pank"
+        source.write_text(text.replace(replace,
+            "{ let old = replace(slot, Cabinet::Vacant); Cabinet::Vacant }"))
+        reject(compiler, source, "CUSTODY-REPLACE-DEFINITION", output)
 
         # A Return edge and different declaration order use the same proof.
         exact = (INPUTS / "exact-native.nl").read_text()
