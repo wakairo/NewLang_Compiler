@@ -79,6 +79,13 @@ def verify_independent_owners(compiler, cc, flags, output):
         source = output / f"independent-owner-{name}.nl"
         source.write_text(text.replace(right, replacement))
         reject(compiler, source, diagnostic, output)
+    product = INPUTS / "independent-owner-copy-result.nl"
+    native(compiler, cc, flags, product, output, traces)
+    product_text = product.read_text()
+    assert product_text.count(right) == 1
+    leak = output / "independent-owner-copy-result-leak.nl"
+    leak.write_text(product_text.replace(right, "let right = u8(0);"))
+    reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
 
 
 def verify_owner_loop_exits(compiler, cc, flags, output):

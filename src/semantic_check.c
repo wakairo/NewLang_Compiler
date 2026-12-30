@@ -1556,7 +1556,8 @@ static size_t custody_terminal_formals(const NLSemanticContext *c,
     const bool unit = result == nl_semantic_unit_type(c);
     if (unit && count == 1 && domain_terminal_sum(c, parameters[0]))
         return 1;
-    return unit || nl_ordinary_scalar_loan_type(c, result)
+    return unit || nl_ordinary_scalar_loan_type(c, result) ||
+                   nl_ordinary_copy_product_type(c, result)
                ? custody_owner_formals(c, parameters, count)
                : 0;
 }
