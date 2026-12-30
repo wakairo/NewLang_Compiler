@@ -1531,17 +1531,11 @@ static bool domain_terminal_sum(const NLSemanticContext *c, NLTypeId type)
     return domain;
 }
 
-/* Independent variant checking fixes a single affine input. Remaining
- * formals use their ordinary Copy contracts in every variant world. */
-static size_t custody_terminal_formal(const NLSemanticContext *c,
-                                      const NLTypeId *parameters, size_t count,
-                                      NLTypeId result)
+/* Independent variant checking fixes one affine input. The remaining
+ * formals keep their ordinary Copy contracts in every variant world. */
+static size_t custody_owner_formal(const NLSemanticContext *c,
+                                   const NLTypeId *parameters, size_t count)
 {
-    const bool unit = result == nl_semantic_unit_type(c);
-    if (unit && count == 1 && domain_terminal_sum(c, parameters[0]))
-        return 1;
-    if (!unit && !nl_ordinary_scalar_loan_type(c, result))
-        return 0;
     size_t formal = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
@@ -1556,6 +1550,33 @@ static size_t custody_terminal_formal(const NLSemanticContext *c,
             return 0;
     }
     return formal;
+}
+
+static size_t custody_terminal_formal(const NLSemanticContext *c,
+                                      const NLTypeId *parameters, size_t count,
+                                      NLTypeId result)
+{
+    const bool unit = result == nl_semantic_unit_type(c);
+    if (unit && count == 1 && domain_terminal_sum(c, parameters[0]))
+        return 1;
+    return unit || nl_ordinary_scalar_loan_type(c, result)
+               ? custody_owner_formal(c, parameters, count)
+               : 0;
+}
+
+static bool affine_sum_relay_signature(const NLSemanticContext *,
+                                       const NLTypeId *, size_t, NLTypeId);
+
+static size_t custody_outcome_formal(const NLSemanticContext *c,
+                                     const NLTypeId *parameters, size_t count,
+                                     NLTypeId result)
+{
+    /* Identity relays already have an exact transport rule. */
+    if (!nl_custody_sum_type(c, result) ||
+        affine_sum_relay_signature(c, parameters, count, result))
+        return 0;
+    const size_t formal = custody_owner_formal(c, parameters, count);
+    return formal && parameters[formal - 1] == result ? formal : 0;
 }
 
 /* A scalar pointer without a Domain in the signature can also name a lexical
@@ -1818,6 +1839,75 @@ static bool custody_terminal_exits(Check *check, CustodyExit exit,
     fail(check, NL_CHECK_SEMANTIC_ERROR, span, "CUSTODY-TERMINAL-POSTSTATE",
          "normal exit must consume the sum and finish the original root, "
          "backing and LifetimeDomain responsibilities");
+    return false;
+}
+
+static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
+                                  NLValueId id, CustodyExit original)
+{
+    size_t variant = 0;
+    const bool conditional = nl_custody_conditional_sum(c, id, &variant, NULL);
+    if (!conditional && !nl_ordinary_sum_package(c, type, id))
+        return false;
+    const NLSemanticValueView value = c->values[id - 1];
+    if (value.type != type || value.carrier != NL_CARRIER_LOOSE ||
+        (!conditional && !value.variant))
+        return false;
+    const NLTypeId payload_type =
+        c->types[type - 1]
+            .variant_types[(conditional ? variant : value.variant) - 1];
+    if (!conditional &&
+        nl_custody_copy_payload(c, payload_type, value.sum_payload))
+        return custody_resources_closed(c, original);
+    if (!original.root || !value.sum_payload)
+        return false;
+    const NLSemanticValueView owner = c->values[value.sum_payload - 1];
+    size_t fields[3];
+    const NLTypeId target = custody_owner_layout(c, owner.type, fields);
+    if (!target || owner.fields[fields[1]] != original.allocation ||
+        owner.fields[fields[2]] != original.authority)
+        return false;
+    const NLValueId members[] = {owner.fields[fields[0]], original.allocation,
+                                 original.authority};
+    const NLReferenceFacts link = c->values[members[0] - 1].reference;
+    NLCheckDiagnostic unused;
+    return link.place == original.root &&
+           link.incarnation == original.incarnation &&
+           c->values[original.allocation - 1].allocation_region ==
+               original.backing &&
+           c->values[original.authority - 1].domain == original.domain &&
+           nl_owner_package_relations(c, members, target, value.sum_payload,
+                                      (NLSourceSpan){0},
+                                      &unused) == NL_CHECK_OK;
+}
+
+static bool custody_outcome_exits(Check *check, CustodyExit original,
+                                  NLSourceSpan span)
+{
+    const NLCheckedNodeView *const root = view(check, check->artifact->root);
+    const NLControlExits *const exits = check->artifact->exits;
+    if (!check->terminated &&
+        (root->result_count != 1 ||
+         !custody_owner_outcome(check->context, check->function_result,
+                                root->results[0].value, original)))
+        goto refused;
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const NLControlExitView *const edge = nl_control_exit_view(exits, i);
+        if (edge->kind != NL_EXIT_RETURN)
+            continue;
+        const NLSemanticContext *const post =
+            nl_control_state_context((NLControlState *)edge->state);
+        if (!post->unreached_return &&
+            (edge->count != 1 ||
+             !custody_owner_outcome(post, check->function_result,
+                                    edge->values[0].value, original)))
+            goto refused;
+    }
+    return true;
+refused:
+    fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
+         "CUSTODY-RETURN-ORIGIN",
+         "return must transfer or finish the original owner package");
     return false;
 }
 
@@ -4246,8 +4336,10 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                                    function.result);
     const bool custody_terminal =
         function.body && function.body->custody_cases &&
-        custody_terminal_formal(c, function.parameters, function.count,
-                                function.result);
+        (custody_terminal_formal(c, function.parameters, function.count,
+                                 function.result) ||
+         custody_outcome_formal(c, function.parameters, function.count,
+                                function.result));
     const bool owner_selector =
         function.body && check->owner_choice &&
         !check->owner_choice->selected &&
@@ -10871,9 +10963,14 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
     const size_t since = c->summaries ? c->summaries->log.clock : 0;
     const NLSourceSpan call_span = view(caller, call_id)->span;
     CustodyExit custody = {0};
+    const size_t outcome_formal = custody_outcome_formal(
+        c, function->parameters, function->count, function->result);
     if (source->custody_cases) {
-        const size_t formal = custody_terminal_formal(
-            c, function->parameters, function->count, function->result);
+        const size_t formal =
+            outcome_formal
+                ? outcome_formal
+                : custody_terminal_formal(c, function->parameters,
+                                          function->count, function->result);
         if (!formal)
             return host(caller, NL_CHECK_INTERNAL_ERROR, call_span);
         if (!custody_terminal_actual(caller, function->parameters[formal - 1],
@@ -11230,7 +11327,9 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
         goto failure;
     if (!function_block(&body, nl_syntax_node_view(nl_syntax_tree_root(
                                    function->body->syntax))) ||
-        !custody_terminal_exits(&body, custody, false, call_span) ||
+        !(outcome_formal
+              ? custody_outcome_exits(&body, custody, call_span)
+              : custody_terminal_exits(&body, custody, false, call_span)) ||
         (owner_selector &&
          !owner_function_result(&body, owner_before, call_span)))
         goto failure;
@@ -13794,10 +13893,18 @@ static bool custody_incoming_owner(const NLSemanticContext *entry,
         return false;
     const NLSemanticValueView owner = entry->values[id - 1];
     size_t fields[3];
-    if (owner.type != type || owner.carrier != NL_CARRIER_PLACE ||
-        !owner.owner_place || owner.owner_place > entry->place_count ||
-        !entry->places[owner.owner_place - 1].live ||
-        entry->places[owner.owner_place - 1].current_value != id ||
+    const NLValueId holder_id = owner.sum_owner ? owner.sum_owner : id;
+    if (holder_id > entry->value_count)
+        return false;
+    const NLSemanticValueView holder = entry->values[holder_id - 1];
+    if (owner.type != type ||
+        owner.field_count != entry->types[type - 1].view.field_count ||
+        holder.carrier != NL_CARRIER_PLACE || !holder.owner_place ||
+        holder.owner_place > entry->place_count ||
+        !entry->places[holder.owner_place - 1].live ||
+        entry->places[holder.owner_place - 1].current_value != holder_id ||
+        (owner.sum_owner &&
+         (owner.carrier != NL_CARRIER_SUM || holder.sum_payload != id)) ||
         !nl_custody_owner_fields(entry, type, fields) ||
         owner.fields[fields[1]] != kept.allocation ||
         owner.fields[fields[2]] != kept.authority)
@@ -13817,6 +13924,56 @@ static bool custody_incoming_owner(const NLSemanticContext *entry,
            root.governing_domain == kept.domain &&
            kept.backing <= entry->region_count &&
            entry->regions[kept.backing - 1].view.live;
+}
+
+/* Both branches can carry the same non-owning tag without any raw issuer.
+ * End their loose wrappers before comparing every other observable value. */
+static bool join_custody_copy_if(Check *check, NLCheckedNodeId id,
+                                 NLTypeId type,
+                                 const NLSemanticContext *const post[2],
+                                 const NLCheckedResult results[2],
+                                 NLSourceSpan span)
+{
+    NLSemanticContext *const entry = check->context;
+    if (!custody_copy_outcome(post[0], type, results[0].value) ||
+        !custody_copy_outcome(post[1], type, results[1].value))
+        return false;
+    const NLSemanticValueView a = post[0]->values[results[0].value - 1],
+                              b = post[1]->values[results[1].value - 1];
+    if (a.variant != b.variant ||
+        !nl_custody_same_copy_payload(
+            post[0], a.sum_payload, post[1], b.sum_payload,
+            entry->types[type - 1].variant_types[a.variant - 1]))
+        return false;
+    NLSemanticContext *closed[2] = {NULL, NULL};
+    bool same = false;
+    if (!host(check, nl_sem_clone(post[0], &closed[0]), span) ||
+        !host(check, nl_sem_clone(post[1], &closed[1]), span))
+        goto done;
+    for (size_t i = 0; i < 2; ++i)
+        nl_sem_end_value(closed[i], results[i].value);
+    if (!host(
+            check,
+            nl_sem_same_continuation(entry, closed[0], 0, closed[1], 0, &same),
+            span) ||
+        !same)
+        goto done;
+    NLSemanticContext *actual = NULL;
+    if (!host(check, nl_sem_clone(post[0], &actual), span)) {
+        same = false;
+        goto done;
+    }
+    nl_sem_commit(entry, actual);
+    NLCheckedNodeView *const choice = reissue(check, id);
+    choice->type = type;
+    choice->result_count = 1;
+    choice->results[0] = results[0];
+    if (check->result_world)
+        retain_entry_world(check, check->result_world);
+done:
+    nl_semantic_destroy(closed[0]);
+    nl_semantic_destroy(closed[1]);
+    return same;
 }
 
 /* Both original arms were checked. Once the retained package is hidden in
@@ -14201,7 +14358,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if ((!known || !known_results) && !check->in_source_loan &&
             (check->definition || !paths)) {
             if (join_custody_if(check, id, types[0], post, results,
-                                syntax->span))
+                                syntax->span) ||
+                (check->status == NL_CHECK_OK &&
+                 join_custody_copy_if(check, id, types[0], post, results,
+                                      syntax->span)))
                 return id;
             if (check->status != NL_CHECK_OK)
                 return 0;
@@ -23445,8 +23605,13 @@ static bool check_definition_path(Check *registration, size_t function_id,
     NLSemanticContext *c = definition.context;
     clear_definition_state(c);
     const NLFunctionEntry function = c->functions[function_id - 1];
-    const size_t custody_formal = custody_terminal_formal(
+    const size_t outcome_formal = custody_outcome_formal(
         c, function.parameters, function.count, function.result);
+    const size_t custody_formal =
+        outcome_formal
+            ? outcome_formal
+            : custody_terminal_formal(c, function.parameters, function.count,
+                                      function.result);
     const bool model_owners = ordinary_resource_body(c, &function);
     definition.allocated_slice = model_owners;
     definition.function_result = function.result;
@@ -23683,7 +23848,9 @@ static bool check_definition_path(Check *registration, size_t function_id,
         goto failure;
     if (!function_block(&definition, nl_syntax_node_view(nl_syntax_tree_root(
                                          function.body->syntax))) ||
-        !custody_terminal_exits(&definition, custody, false, span) ||
+        !(outcome_formal
+              ? custody_outcome_exits(&definition, custody, span)
+              : custody_terminal_exits(&definition, custody, false, span)) ||
         (owner_selector &&
          !owner_function_result(&definition, owner_before, span)))
         goto failure;
@@ -24001,8 +24168,13 @@ static bool check_definition_searching(Check *registration, size_t function_id)
     summary_restart(registration->context, function_id);
     const bool owner_selector = nl_owner_choice_signature(
         registration->context, entry->parameters, entry->count, entry->result);
-    const size_t formal = custody_terminal_formal(
+    const size_t outcome_formal = custody_outcome_formal(
         registration->context, entry->parameters, entry->count, entry->result);
+    const size_t formal =
+        outcome_formal
+            ? outcome_formal
+            : custody_terminal_formal(registration->context, entry->parameters,
+                                      entry->count, entry->result);
     if (formal) {
         NLFunctionBody *const body = entry->body;
         if (entry->summary || entry->cycle || entry->enters_cycle) {
@@ -24012,7 +24184,7 @@ static bool check_definition_searching(Check *registration, size_t function_id)
                  "a custody terminal needs a finite direct call body");
             return false;
         }
-        if (!custody_terminal_match(body)) {
+        if (!outcome_formal && !custody_terminal_match(body)) {
             fail(registration, NL_CHECK_ANALYSIS_PRECISION_LIMIT,
                  nl_syntax_node_view(nl_syntax_tree_root(body->syntax))->span,
                  "CUSTODY-TERMINAL-MATCH",
@@ -25950,7 +26122,8 @@ register_function_unit(NLSemanticContext *context,
         const bool custody =
             custody_replace_signature(check.context, types, parameter, result);
         const bool custody_terminal =
-            custody_terminal_formal(check.context, types, parameter, result);
+            custody_terminal_formal(check.context, types, parameter, result) ||
+            custody_outcome_formal(check.context, types, parameter, result);
         if (owner_selector) {
             if (!recursive || count != 1 || !strcmp(d->name, "main"))
                 goto signature_limit;

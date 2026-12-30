@@ -157,6 +157,22 @@ def verify_runtime_refusal(compiler, cc, flags, output):
     reject(compiler, source, "P193-CALL-BACKING", output)
 
 
+def verify_custody_input(compiler, cc, flags, output):
+    original = INPUTS / "fallible-owner-input.pank"
+    trial = ("A1:1 F1", "N1:1")
+    native(compiler, cc, flags, original, output, trial)
+    native(compiler, cc, flags, INPUTS / "fallible-owner-input-runtime.pank", output,
+           ("A1:1 F1 A2:1 F2", "N1:1 A2:1 F2", "A1:1 F1 N2:1"))
+    text = original.read_text()
+    source = output / "custody-input-cleared.pank"
+    source.write_text(text.replace("try_put(c, true)", "try_put(c, false)").replace(
+        "assert(n == u8(5) || n == u8(0))", "assert(n == u8(0))"))
+    native(compiler, cc, flags, source, output, trial)
+    source = output / "custody-input-dropped.pank"
+    source.write_text(text.replace("if (full) { c }", "if (full) { Cabinet::Vacant }"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+
 def verify_factory_outcome(compiler, cc, flags, output):
     original = INPUTS / "fallible-owner.pank"
     trial = ("A1:1 F1", "N1:1")
@@ -306,6 +322,7 @@ def main():
         reject(compiler, discarded, "P6-PAYLOAD-DISCARD", output)
         verify_refusal(compiler, cc, flags, output)
         verify_runtime_refusal(compiler, cc, flags, output)
+        verify_custody_input(compiler, cc, flags, output)
         verify_factory_outcome(compiler, cc, flags, output)
         native(compiler, cc, flags, INPUTS / "fallible-owner-exchange.pank", output,
                ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
