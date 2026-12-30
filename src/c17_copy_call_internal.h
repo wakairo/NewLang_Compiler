@@ -1124,7 +1124,25 @@ static const NLCheckedFragment *copy_call_iteration(const NLCheckedFragment *f)
             return f;
         NLCheckedNodeId site;
         size_t arm;
-        f = nl_integer_guard_parent(f, &site, &arm);
+        const NLCheckedFragment *parent =
+            nl_integer_guard_parent(f, &site, &arm);
+        /* Ownership arms contribute no integer predicate, but may carry a
+         * real loop exit. Follow only their committed exit projection. */
+        if (!parent && f->result_match_parent) {
+            const NLCheckedFragment *owner = f->result_match_parent;
+            const NLCheckedNodeView *match =
+                nl_checked_node_view(owner, f->result_match_node);
+            const NLCheckedNodeView *input =
+                match ? nl_checked_node_view(owner, match->initializer) : NULL;
+            size_t first;
+            if (input && !match->borrowed_match &&
+                nl_custody_sum_type(owner->context, input->type) &&
+                nl_h_custody_arm_exit_projection(owner, f->result_match_node,
+                                                 f->result_match_arm_index, f,
+                                                 &first))
+                parent = owner;
+        }
+        f = parent;
     }
     return NULL;
 }

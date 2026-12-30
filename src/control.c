@@ -25,6 +25,7 @@ struct NLControlState {
     Origin *origin;
     NLSemanticContext *context;
     size_t owners;
+    size_t places_before_projection;
 };
 /* Issuance and destruction use private records, never challenged views.
  * Union carries this source binding forward, while cloning its owned state.
@@ -225,6 +226,7 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
     if (status != NL_CHECK_OK)
         return status;
     NLSemanticContext *b = (*out)->context;
+    (*out)->places_before_projection = b->place_count;
     for (size_t i = a->binding_count; i < b->binding_count; ++i)
         free(b->bindings[i].name);
     b->binding_count = a->binding_count;
@@ -237,6 +239,12 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
             nl_root_pointer_type(b, b->values[i].type))
             b->values[i].reference = (NLReferenceFacts){0};
     return NL_CHECK_OK;
+}
+bool nl_control_state_dropped_place(const NLControlState *state,
+                                    NLPlaceId place)
+{
+    return state && place > state->context->place_count &&
+           place <= state->places_before_projection;
 }
 NLSemanticContext *nl_control_state_context(NLControlState *s)
 {

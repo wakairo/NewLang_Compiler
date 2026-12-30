@@ -36,6 +36,9 @@ NLCheckStatus nl_control_state_capture(const NLControlState *,
 NLCheckStatus nl_control_state_project(const NLControlState *,
                                        const NLSemanticContext *,
                                        NLControlState **);
+/* A projected tail contained only ended places. Non-projected states provide
+ * no evidence for an absent historical place. */
+bool nl_control_state_dropped_place(const NLControlState *, NLPlaceId);
 NLSemanticContext *nl_control_state_context(NLControlState *); /* borrowed */
 void nl_control_state_destroy(NLControlState *);
 

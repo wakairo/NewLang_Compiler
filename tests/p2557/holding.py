@@ -52,6 +52,56 @@ def reject(compiler, source, code, output):
         raise SystemExit(f"{source.name}: changed a named output on rejection")
 
 
+def verify_independent_owners(compiler, cc, flags, output):
+    original = INPUTS / "independent-owner-inputs.nl"
+    traces = ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1")
+    native(compiler, cc, flags, original, output, traces)
+    text = original.read_text()
+    left = "let left = close_letter(first);"
+    right = "let right = close_letter(second);"
+    assert text.count(left) == text.count(right) == 1
+    both = output / "match-both-owner-inputs.nl"
+    both.write_text(text.replace(left, """let left = match first {
+        Vacant => { u8(0) },
+        Sealed(owner) => { close_letter(Cabinet::Sealed(owner)) },
+    };""").replace(right, """let right = match second {
+        Sealed(owner) => { close_letter(Cabinet::Sealed(owner)) },
+        Vacant => { u8(0) },
+    };"""))
+    native(compiler, cc, flags, both, output, traces)
+    early = "if (left > limit) { return u8(0); } else { unit };\n    " + right
+    for name, replacement, diagnostic in (
+        ("drop-second", "let right = u8(0);", "P5-SCOPE-OBLIGATION"),
+        ("double-first", "let right = close_letter(first);",
+         "P3-USE-AFTER-CONSUME"),
+        ("early-drop-second", early, "P5-SCOPE-OBLIGATION"),
+    ):
+        source = output / f"independent-owner-{name}.nl"
+        source.write_text(text.replace(right, replacement))
+        reject(compiler, source, diagnostic, output)
+    product = INPUTS / "independent-owner-copy-result.nl"
+    native(compiler, cc, flags, product, output, traces)
+    product_text = product.read_text()
+    assert product_text.count(right) == 1
+    leak = output / "independent-owner-copy-result-leak.nl"
+    leak.write_text(product_text.replace(right, "let right = u8(0);"))
+    reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
+
+
+def verify_owner_loop_exits(compiler, cc, flags, output):
+    traces = ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1", "A1:1 F1 N2:1",
+              "A1:1 F1 A2:1 F2 N3:1")
+    close_owner = "let v = close_letter(Cabinet::Sealed(claim)); "
+    for exit_kind in ("break", "return"):
+        original = INPUTS / f"owner-loop-exit-{exit_kind}.nl"
+        native(compiler, cc, flags, original, output, traces)
+        text = original.read_text()
+        assert text.count(close_owner) == 1
+        leak = output / f"owner-loop-exit-{exit_kind}-leak.nl"
+        leak.write_text(text.replace(close_owner, ""))
+        reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
+
+
 def verify_loop_custody(compiler, cc, flags, exact, output):
     tail = """                    let first_key = empty_or_end(displaced);
                     let second_key = empty_or_end(custody);
@@ -385,6 +435,8 @@ def main():
 
         owner_call = INPUTS / "unentered-owner-call.nl"
         native(compiler, cc, flags, owner_call, output, ("",))
+        verify_independent_owners(compiler, cc, flags, output)
+        verify_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.
         source = output / "unentered-call-wrong-type.nl"
         source.write_text(owner_call.read_text().replace(
