@@ -686,7 +686,8 @@ static bool copy_call_same_owner(const NLSemanticContext *a, NLValueId left,
 }
 
 static bool copy_call_closed_owner(const NLSemanticContext *original,
-                                   NLValueId id, const NLSemanticContext *post)
+                                   NLValueId id, const NLSemanticContext *post,
+                                   const NLControlState *exit)
 {
     const NLSemanticValueView payload = original->values[id - 1];
     size_t fields[3];
@@ -699,19 +700,51 @@ static bool copy_call_closed_owner(const NLSemanticContext *original,
     const NLDomainId domain = original->values[authority - 1].domain;
     const NLBackingRegionId backing =
         original->values[allocation - 1].allocation_region;
-    if (!pointer.place || pointer.place > post->place_count || !domain ||
-        domain > post->domain_count || !backing ||
+    if (!pointer.place || !domain || domain > post->domain_count || !backing ||
         backing > post->region_count || allocation > post->value_count ||
-        authority > post->value_count)
+        authority > post->value_count ||
+        post->regions[backing - 1].view.live ||
+        post->domains[domain - 1].live ||
+        post->domains[domain - 1].value != authority ||
+        post->values[allocation - 1].carrier != NL_CARRIER_ENDED ||
+        post->values[authority - 1].carrier != NL_CARRIER_ENDED)
         return false;
+    if (pointer.place > post->place_count)
+        return nl_control_state_dropped_place(exit, pointer.place);
     const NLSemanticPlaceView root = post->places[pointer.place - 1];
     return !root.live && root.incarnation == pointer.incarnation &&
            !root.current_value && !root.placement.region &&
-           !root.governing_domain && !post->regions[backing - 1].view.live &&
-           !post->domains[domain - 1].live &&
-           post->domains[domain - 1].value == authority &&
-           post->values[allocation - 1].carrier == NL_CARRIER_ENDED &&
-           post->values[authority - 1].carrier == NL_CARRIER_ENDED;
+           !root.governing_domain;
+}
+
+static bool copy_call_closed_owner_exits(const NLSemanticContext *original,
+                                         NLValueId id,
+                                         const NLControlExits *exits)
+{
+    for (size_t i = 0; i < nl_control_exits_count(exits); ++i) {
+        const NLControlExitView *edge = nl_control_exit_view(exits, i);
+        if (!edge)
+            return false;
+        const NLSemanticContext *post =
+            nl_control_state_context((NLControlState *)edge->state);
+        if (!post ||
+            (!(edge->kind == NL_EXIT_RETURN && post->unreached_return) &&
+             !copy_call_closed_owner(original, id, post, edge->state)))
+            return false;
+    }
+    return true;
+}
+
+static bool copy_call_closed_owner_arm(const NLSemanticContext *original,
+                                       NLValueId id, const NLCheckedFragment *arm,
+                                       bool terminates)
+{
+    /* A terminating nested arm retains a representative pre-exit context.
+     * The checked exit records own the post-states of each actual path. */
+    return (terminates || copy_call_closed_owner(original, id, arm->context,
+                                                 NULL)) &&
+           copy_call_closed_owner_exits(original, id, arm->exits) &&
+           copy_call_closed_owner_exits(original, id, arm->loop_returns);
 }
 
 static bool copy_call_scalar_value(const NLCheckedFragment *f,
@@ -2112,7 +2145,7 @@ static bool copy_call_conditional_custody(const NLCheckedFragment *f,
     const bool fresh = retained_conditional &&
                        nl_custody_owner_fields(kept, owner.type, fields) &&
                        owner.fields[fields[1]] > value_prefix;
-    return fresh || copy_call_closed_owner(kept, retained, closed);
+    return fresh || copy_call_closed_owner(kept, retained, closed, NULL);
 }
 
 /* Check the actual forked arms. The normal result and the enclosing
@@ -2491,8 +2524,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
             return false;
         if (optional_custody) {
             if ((root->variant == owned && !root->symbol) ||
-                !copy_call_closed_owner(f->context, value.sum_payload,
-                                        arm->context))
+                !copy_call_closed_owner_arm(f->context, value.sum_payload,
+                                            arm, root->terminates))
                 return false;
             if (root->variant == empty && root->symbol &&
                 !nl_custody_same_copy_payload(

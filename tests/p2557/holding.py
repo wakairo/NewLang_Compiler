@@ -113,6 +113,31 @@ def verify_owner_loop_exits(compiler, cc, flags, output):
         reject(compiler, leak, "P5-SCOPE-OBLIGATION", output)
 
 
+def verify_nested_owner_loop_exits(compiler, cc, flags, output):
+    original = INPUTS / "nested-owner-loop-exits.nl"
+    text = original.read_text()
+    all_live = "A1:1 A2:1 F1 F2 A3:1 A4:1 F3 F4 A5:1 A6:1 F5 F6"
+    after_outer_failure = "N1:1 A2:1 A3:1 F2 F3 A4:1 A5:1 F4 F5"
+    native(compiler, cc, flags, original, output,
+           (all_live, after_outer_failure, "A1:1 N2:1 F1"))
+    close = "let seal = close_letter(Cabinet::Sealed(first));"
+    exit_arm = close + "\n                            break i;"
+    assert text.count(exit_arm) == 1
+    for kind, successor, traces in (
+        ("continue", "continue(i + u8(1));",
+         (all_live, after_outer_failure,
+          "A1:1 N2:1 F1 A3:1 A4:1 F3 F4 A5:1 A6:1 F5 F6")),
+        ("return", "return i;",
+         (all_live, after_outer_failure, "A1:1 N2:1 F1")),
+    ):
+        source = output / f"nested-owner-{kind}.nl"
+        source.write_text(text.replace(exit_arm, f"{close} {successor}"))
+        native(compiler, cc, flags, source, output, traces)
+    source = output / "nested-owner-break-leak.nl"
+    source.write_text(text.replace(exit_arm, "break i;"))
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+
 def verify_loop_custody(compiler, cc, flags, exact, output):
     tail = """                    let first_key = empty_or_end(displaced);
                     let second_key = empty_or_end(custody);
@@ -449,6 +474,7 @@ def main():
         verify_independent_owners(compiler, cc, flags, output)
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
+        verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.
         source = output / "unentered-call-wrong-type.nl"
         source.write_text(owner_call.read_text().replace(
