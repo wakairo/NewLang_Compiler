@@ -153,9 +153,23 @@ def verify_owner_result_origins(compiler, cc, flags, output):
            ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
     consume = "let unused = close_letter(second);"
     assert text.count(consume) == 1
-    source = output / "owner-origin-result-leak.nl"
+    source = output / "owner-origin-result-uneven-arms.nl"
     source.write_text(text.replace(consume, "unit;"))
     reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+    # With no branch join, the original owner instead reaches the exit live.
+    start = text.index("    if (pick_first)")
+    stop = text.index("\n}\n\nfn main()", start)
+    after = text[stop:].replace("seal == u8(5)", "seal == u8(6)")
+    source = output / "owner-origin-result-straight.nl"
+    source.write_text(text[:start] +
+                      "    let unused = close_letter(first);\n    second" + after)
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1"))
+    source = output / "owner-origin-result-live-at-exit.nl"
+    source.write_text(text[:start] + "    second" + after)
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
     original = INPUTS / "owner-distinct-return-tags.nl"
     native(compiler, cc, flags, original, output, single)
     source = output / "owner-distinct-return-rejected.nl"
