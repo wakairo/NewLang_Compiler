@@ -2211,7 +2211,6 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         match->variant && match->variant == value.variant &&
         !f->context->definition_owner_values && terminal && terminal->body &&
         terminal->count == 1 && terminal->parameters[0] == type &&
-        terminal->body->custody_terminal.variant &&
         input->kind == NL_CHECKED_IDENTIFIER &&
         input->symbol == frame->function->first_formal &&
         (terminal->body->custody_cases & nl_sem_variant_bit(match->variant));
