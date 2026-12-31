@@ -142,7 +142,7 @@ static ProofWork wide_proofs(size_t first)
 typedef struct CallAnswers CallAnswers;
 typedef struct {
     bool ordinary_only, shaped;
-    bool wide; /* every function uses the wide search for relations */
+    bool wide;          /* every function uses the wide search for relations */
     bool custody_paths; /* a checked short circuit needs an owner choice */
     ProofWork *proofs;
     CallAnswers *answers; /* of the calls of one entry, or NULL */
