@@ -196,6 +196,42 @@ def verify_owner_result_origins(compiler, cc, flags, output):
     source.write_text(text[:start] + "    second" + after)
     reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
+    finish_first = "    let closed_first = close_letter(first);\n"
+    finish_second = "    let closed_second = close_letter(second);\n"
+    fresh = "    open_letter(u8(7))"
+    after = text[stop:].replace("seal == u8(5)", "seal == u8(7)")
+    traces = ("A1:1 A2:1 F1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3",
+              "A1:1 N2:1 F1 A3:1 F3", "A1:1 A2:1 F1 F2 N3:1")
+    for name, result in (("producer", fresh),
+                         ("producer-bound", "    let made = open_letter(u8(7));\n    made")):
+        source = output / f"owner-origin-result-{name}.nl"
+        source.write_text(text[:start] + finish_first + finish_second + result + after)
+        native(compiler, cc, flags, source, output, traces)
+    source = output / "owner-origin-result-producer-live-input.nl"
+    source.write_text(text[:start] + finish_first + fresh + after)
+    reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
+
+    # An issued call in a selected arm does not precede the owner selection.
+    declarations = text[:text.index("fn choose(")]
+    conditional = output / "owner-origin-result-producer-in-arm.nl"
+    conditional.write_text(declarations + """fn choose(original: Cabinet, i: u8) -> Cabinet {
+    if (i < u8(3)) { original } else {
+        let closed = close_letter(original);
+        open_letter(u8(6))
+    }
+}
+
+fn visit(i: u8) -> u8 {
+    close_letter(choose(open_letter(u8(5)), i))
+}
+
+fn main() -> unit {
+    assert(visit(u8(1)) <= u8(6));
+    assert(visit(u8(7)) <= u8(6))
+}
+""")
+    reject(compiler, conditional, "CUSTODY-RETURN-ORIGIN", output)
+
     original = INPUTS / "owner-distinct-return-tags.nl"
     native(compiler, cc, flags, original, output, single)
     source = output / "owner-distinct-return-rejected.nl"

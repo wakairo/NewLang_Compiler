@@ -1896,9 +1896,85 @@ static bool custody_retains_owner(const NLSemanticContext *c, NLValueId payload,
                                       &unused) == NL_CHECK_OK;
 }
 
+static bool custody_producer_call(const Check *function, NLCheckedNodeId id,
+                                  NLValueId result)
+{
+    const NLCheckedFragment *f = function->artifact;
+    const NLCheckedNodeView *call = nl_checked_node_view(f, id);
+    if (!call || call->kind != NL_CHECKED_REGISTERED_CALL ||
+        !call->body_backed || call->result_count != 1 ||
+        call->results[0].value != result)
+        return false;
+    const NLCheckedFragment *body = nl_h_custody_observe_body(f, id);
+    const NLCheckedNodeView *exit =
+        body ? nl_checked_node_view(body, body->root) : NULL;
+    return exit && exit->result_count == 1 &&
+           exit->results[0].value == result &&
+           exit->results[0].type == call->results[0].type;
+}
+
+/* Observe the producer along the block's normal sequence. Checking or
+ * replaying an IF arm also appends nodes to the fragment; that does not make
+ * those calls producers on this sequence. */
+static bool custody_normal_producer(const Check *function, NLValueId result)
+{
+    const NLCheckedFragment *f = function->artifact;
+    const NLCheckedNodeView *block = nl_checked_node_view(f, f->root);
+    if (custody_producer_call(function, block->tail, result))
+        return true;
+    for (NLCheckedNodeId at = block->first_item; at;) {
+        const NLCheckedNodeView *item = nl_checked_node_view(f, at);
+        if (item->kind == NL_CHECKED_BINDING &&
+            custody_producer_call(function, item->initializer, result))
+            return true;
+        at = item->next_item;
+    }
+    return false;
+}
+
+/* A producer result can leave a call once the received owners are finished.
+ * Authenticate its actual region and Domain in this exit world. A symbolic
+ * formal's modeled backing is not a grant issued by the function. */
+static bool custody_issued_in_function(const Check *function,
+                                       const NLSemanticContext *c,
+                                       NLValueId payload)
+{
+    NLSemanticValueView owner;
+    if (!nl_semantic_value_view(c, payload, &owner))
+        return false;
+    size_t fields[3];
+    const NLTypeId target = custody_owner_layout(c, owner.type, fields);
+    if (!target || owner.field_count <= fields[0] ||
+        owner.field_count <= fields[1] || owner.field_count <= fields[2])
+        return false;
+    const NLValueId members[] = {owner.fields[fields[0]],
+                                 owner.fields[fields[1]],
+                                 owner.fields[fields[2]]};
+    NLSemanticValueView pointer, allocation, domain;
+    if (members[1] <= function->function_value_prefix ||
+        members[2] <= function->function_value_prefix ||
+        !nl_semantic_value_view(c, members[0], &pointer) ||
+        !nl_semantic_value_view(c, members[1], &allocation) ||
+        !nl_semantic_value_view(c, members[2], &domain))
+        return false;
+    const NLPlaceId root = pointer.reference.place;
+    const NLBackingRegionId backing = allocation.allocation_region;
+    NLCheckDiagnostic unused;
+    return root && root <= c->place_count && !pointer.reference.assumed &&
+           !c->places[root - 1].unreached &&
+           backing > function->function_region_floor &&
+           backing <= c->region_count &&
+           !c->regions[backing - 1].definition_allocation &&
+           domain.domain > function->function_domain_floor &&
+           nl_owner_package_relations(c, members, target, payload,
+                                      (NLSourceSpan){0},
+                                      &unused) == NL_CHECK_OK;
+}
+
 static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
                                   NLValueId id, const CustodyExit *original,
-                                  size_t count, const NLControlState *exit)
+                                  size_t count, const NLControlState *exit,
+                                  const Check *function)
 {
     size_t variant = 0;
     const bool conditional = nl_custody_sum_cases(c, id, &variant, NULL);
@@ -1925,7 +2001,10 @@ static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
                  c, owner, nl_control_state_dropped_place(exit, owner.root))))
             return false;
     }
-    return retained == (size_t)!empty;
+    if (empty || retained)
+        return retained == (size_t)!empty;
+    return function && !exit && custody_normal_producer(function, id) &&
+           custody_issued_in_function(function, c, value.sum_payload);
 }
 
 /* A Return leaves the function and can carry the exact owner in its result.
@@ -1942,7 +2021,7 @@ static bool custody_match_exits(const NLControlExits *exits, CustodyExit owner)
                  nl_custody_sum_type(post, edge->values[0].type) &&
                  custody_owner_outcome(post, edge->values[0].type,
                                        edge->values[0].value, &owner, 1,
-                                       edge->state)))
+                                       edge->state, NULL)))
                 continue;
         }
         if (!custody_sum_ended(post, owner) ||
@@ -1963,7 +2042,8 @@ static bool custody_outcome_exits(Check *check, const CustodyExit *original,
     if (!check->terminated &&
         (root->result_count != 1 ||
          !custody_owner_outcome(check->context, check->function_result,
-                                root->results[0].value, original, count, NULL)))
+                                root->results[0].value, original, count, NULL,
+                                check)))
         goto refused;
     for (size_t set = 0; set < 2; ++set)
         for (size_t i = 0; i < nl_control_exits_count(sets[set]); ++i) {
@@ -1977,14 +2057,15 @@ static bool custody_outcome_exits(Check *check, const CustodyExit *original,
                 (edge->count != 1 ||
                  !custody_owner_outcome(post, check->function_result,
                                         edge->values[0].value, original, count,
-                                        edge->state)))
+                                        edge->state, NULL)))
                 goto refused;
         }
     return true;
 refused:
     fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
          "CUSTODY-RETURN-ORIGIN",
-         "return must transfer or finish the original owner package");
+         "return must transfer a proved owner and finish the other original "
+         "owner packages");
     return false;
 }
 
@@ -20911,7 +20992,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
             if (result.result_count != 1 ||
                 !custody_owner_outcome(branch.context, result.type,
                                        result.results[0].value, &obligation, 1,
-                                       NULL) ||
+                                       NULL, NULL) ||
                 !custody_closed_exits(branch.artifact->exits, obligation,
                                       true) ||
                 !custody_closed_exits(branch.artifact->loop_returns, obligation,
