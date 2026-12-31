@@ -1087,8 +1087,9 @@ bool nl_control_affine_sum_package(const NLSemanticContext *c, NLTypeId type,
     return nl_ordinary_sum_type(c, type) && !c->types[type - 1].view.is_copy &&
            !c->types[type - 1].view.owns_heap &&
            (nl_sum_authority(c, type) || nl_custody_sum_type(c, type)) &&
-           nl_semantic_value_view(c, value, &v) && v.variant &&
-           nl_ordinary_sum_package(c, type, value);
+           nl_semantic_value_view(c, value, &v) && v.type == type &&
+           ((v.variant && nl_ordinary_sum_package(c, type, value)) ||
+            nl_custody_sum_cases(c, value, NULL, NULL));
 }
 
 /* A known affine sum can continue with the original variant and payload.
@@ -1274,7 +1275,8 @@ static NLCheckStatus slots(const NLControlState *s, const NLValueId *ids,
             return NL_CHECK_SEMANTIC_ERROR;
         if (v.dependencies != NL_DEPENDENCY_FREE ||
             (!flat(s->context, v.type) && !carried_owner(s->context, v.type) &&
-             !nl_control_carried_package(s->context, v.type, ids[i])))
+             !nl_control_carried_package(s->context, v.type, ids[i]) &&
+             !nl_control_affine_sum_slot(s->context, v.type, ids[i])))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
         if (!s->context->types[v.type - 1].view.is_copy)
             for (size_t j = 0; j < i; ++j)

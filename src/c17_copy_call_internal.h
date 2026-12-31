@@ -2650,6 +2650,27 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                     : !copy_call_closed_owner_arm(f->context, value.sum_payload,
                                                   arm, root->terminates))
                 return false;
+            if (joined_change && !custody_result && !root->terminates &&
+                match->result_count == 1 &&
+                nl_custody_sum_type(f->context, match->type)) {
+                const NLSemanticContext *post = arm->context;
+                NLSemanticValueView joined, reached;
+                if (root->result_count != 1 ||
+                    !nl_ordinary_sum_package(f->context, match->type,
+                                             match->results[0].value) ||
+                    !nl_ordinary_sum_package(post, match->type,
+                                             root->results[0].value) ||
+                    !nl_semantic_value_view(f->context, match->results[0].value,
+                                            &joined) ||
+                    !nl_semantic_value_view(post, root->results[0].value,
+                                            &reached) ||
+                    !joined.variant || reached.variant != joined.variant ||
+                    !nl_custody_same_copy_payload(
+                        f->context, joined.sum_payload, post, reached.sum_payload,
+                        f->context->types[match->type - 1]
+                            .variant_types[joined.variant - 1]))
+                    return false;
+            }
             if (root->variant != owned && root->symbol &&
                 !nl_custody_same_copy_payload(
                     f->context, nl_sem_payload_bounds(&value, root->variant),

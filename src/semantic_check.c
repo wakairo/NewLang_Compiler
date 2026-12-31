@@ -13912,8 +13912,7 @@ static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
 
 static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
                                  const NLSemanticContext *const edges[2],
-                                 const NLCheckedResult results[2],
-                                 bool tracked_origins)
+                                 const NLCheckedResult results[2])
 {
     if (!nl_custody_sum_type(c, type))
         return false;
@@ -13921,8 +13920,7 @@ static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
     for (size_t i = 0; i < 2; ++i) {
         const NLValueId value = results[i].value;
         size_t tag = 0;
-        if (!tracked_origins ||
-            !nl_custody_conditional_sum(edges[i], value, &tag, NULL)) {
+        if (!nl_custody_conditional_sum(edges[i], value, &tag, NULL)) {
             if (!nl_ordinary_sum_package(edges[i], type, value))
                 return false;
             tag = edges[i]->values[value - 1].variant;
@@ -13933,7 +13931,7 @@ static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
         owners +=
             nl_custody_owner_type(c, c->types[type - 1].variant_types[tag - 1]);
     }
-    return owners == 1 || (tracked_origins && owners != 0);
+    return owners != 0;
 }
 
 static bool custody_copy_outcome(const NLSemanticContext *, NLTypeId,
@@ -13995,11 +13993,10 @@ static bool custody_incoming_owner(const NLSemanticContext *entry,
 
 /* Both branches can carry the same non-owning tag without any raw issuer.
  * End their loose wrappers before comparing every other observable value. */
-static bool join_custody_copy_if(Check *check, NLCheckedNodeId id,
-                                 NLTypeId type,
-                                 const NLSemanticContext *const post[2],
-                                 const NLCheckedResult results[2],
-                                 NLSourceSpan span)
+static bool join_closed_custody_result(
+    Check *check, NLCheckedNodeId id, NLTypeId type,
+    const NLSemanticContext *const post[2], const NLCheckedResult results[2],
+    const CustodyExit *matched, NLSourceSpan span)
 {
     NLSemanticContext *const entry = check->context;
     if (!custody_copy_outcome(post[0], type, results[0].value) ||
@@ -14029,6 +14026,10 @@ static bool join_custody_copy_if(Check *check, NLCheckedNodeId id,
     if (!host(check, nl_sem_clone(post[0], &actual), span)) {
         same = false;
         goto done;
+    }
+    if (matched) {
+        actual->values[matched->sum - 1] = entry->values[matched->sum - 1];
+        actual->values[matched->sum - 1].carrier = NL_CARRIER_ENDED;
     }
     nl_sem_commit(entry, actual);
     NLCheckedNodeView *const choice = reissue(check, id);
@@ -14430,30 +14431,23 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                                                  cond.type, &condition_value) &&
                            condition_value.scalar_known &&
                            condition_value.scalar_value <= 1;
-        /* Only a checked incoming-owner profile can account for two
-         * alternative owner results with its per-exit origin proof. */
-        const bool tracked_origins =
-            check->body_function &&
-            custody_outcome_body(c, &c->functions[check->body_function - 1]);
         const bool known_results =
-            custody_return_edges(c, types[0], post, results, tracked_origins);
-        if ((!known || !known_results) && !check->in_source_loan &&
-            (check->definition || !paths)) {
+            custody_return_edges(c, types[0], post, results);
+        if ((!known || !known_results) && !check->in_source_loan) {
             if (join_custody_result(check, id, types[0], post, results, NULL,
                                     syntax->span) ||
                 (check->status == NL_CHECK_OK &&
-                 join_custody_copy_if(check, id, types[0], post, results,
-                                      syntax->span)))
+                 join_closed_custody_result(check, id, types[0], post, results,
+                                            NULL, syntax->span)))
                 return id;
             if (check->status != NL_CHECK_OK)
                 return 0;
         }
-        if (known_results &&
-            (known || (check->definition && part(check, true) && paths))) {
+        if (known_results && (known || (part(check, true) && paths))) {
             size_t pick = 0;
             if (known)
                 pick = condition_value.scalar_value ? 0 : 1;
-            else if (!choose_owner(check, false, 2, &pick, syntax->span))
+            else if (!choose_path(check, false, 2, &pick, syntax->span))
                 return 0;
             const size_t used = begin_path_replay(paths, choices[pick], false);
             const NLCheckedNodeId replay =
@@ -14674,14 +14668,30 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             (!link && !join_bounds(check, output, incoming, 2, syntax->span)))
             return 0;
         NLSemanticValueView selection;
-        if (owning &&
+        const bool selected =
+            (owning || logical) &&
             nl_guard_scalar_value(c, cond.results[0].value, cond.type,
                                   &selection) &&
-            selection.scalar_known && selection.scalar_value <= 1) {
+            selection.scalar_known && selection.scalar_value <= 1;
+        const size_t active = selected && !selection.scalar_value;
+        if (logical) {
+            /* Both operands were checked. Only the evaluated operand supplies
+             * the Boolean result when the left operand is already known. */
+            const NLSemanticValueView a =
+                post[active]->values[results[active].value - 1];
+            const NLSemanticValueView b =
+                post[1 - active]->values[results[1 - active].value - 1];
+            const bool same = b.scalar_known && a.scalar_value == b.scalar_value;
+            c->values[output - 1].scalar_known =
+                a.scalar_known && (selected || same);
+            c->values[output - 1].scalar_value =
+                c->values[output - 1].scalar_known ? a.scalar_value : 0;
+        }
+        if (owning && selected) {
             /* Both worlds satisfied the join above. The evaluated selector
              * only narrows facts about the result of its reached edge. */
             keep_common_length(check, output,
-                               &incoming[selection.scalar_value ? 0 : 1], 1,
+                               &incoming[active], 1,
                                parted.value, syntax->span);
         } else {
             keep_common_length(check, output, incoming, 2, parted.value,
@@ -17262,11 +17272,11 @@ static bool enter_iteration(Check *body, const LoopControl *loop,
         const bool carried = flat_copy(c, type) ||
                              nl_control_carried_package(entry, type, slots[i]);
         const NLSemanticTypeView view = c->types[type - 1].view;
+        if (nl_control_affine_sum_slot(entry, type, slots[i])) {
+            values[i] = slots[i];
+            continue;
+        }
         if (carried && view.kind == NL_TYPE_SUM && !view.is_copy) {
-            if (nl_control_affine_sum_slot(entry, type, slots[i])) {
-                values[i] = slots[i];
-                continue;
-            }
             fail(body, NL_CHECK_ANALYSIS_PRECISION_LIMIT, span,
                  "P14-LOOP-PRECISION",
                  "the loop header cannot retain this non-Copy sum package");
@@ -20821,6 +20831,18 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
                                 custody_results, &obligation, syntax->span)) {
             view(check, id)->normal_arms = normal;
             return id;
+        }
+        if (normal == 2 && custody_post[1] && check->status == NL_CHECK_OK &&
+            join_closed_custody_result(check, id, normal_type, custody_post,
+                                       custody_results, &obligation,
+                                       syntax->span)) {
+            view(check, id)->normal_arms = normal;
+            return host(check,
+                        nl_h_custody_record_copy_match_join(check->artifact, id,
+                                                            c, 0),
+                        syntax->span)
+                       ? id
+                       : 0;
         }
         if (check->status == NL_CHECK_OK)
             fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
