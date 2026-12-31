@@ -23185,9 +23185,14 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
 {
     Check walk = {.status = status, .diagnostic = *diagnostic};
     const Check joined = walk;
+    const NLSyntaxView *root = nl_syntax_node_view(nl_syntax_tree_root(tree));
     PathSites sites = {
         .custody_joins =
             entry == CHECK_EXPRESSION && routes->custody_paths &&
+            !context->external_arguments && root->kind == NL_SYNTAX_EXPR_CALL &&
+            !root->data.call.argument_count &&
+            nl_array4_word(nl_syntax_tree_source(tree), root->data.call.callee,
+                           "main") &&
             status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
             !strcmp(diagnostic->diagnostic.code, "P13-JOIN-PRECISION")};
     Paths paths = {.sites = &sites};

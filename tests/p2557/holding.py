@@ -267,6 +267,33 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
             not in result.stderr or generated.read_bytes() != SENTINEL):
         raise SystemExit(f"{source.name}: expected staged C17 refusal, got {result}")
 
+    export = """fn choose_for_c() -> u8 {
+    let first = open_letter(u8(5));
+    let second = open_letter(u8(6));
+    close_letter(choose(first, second, true))
+}
+"""
+    declarations = selected[:selected.index("fn main()")]
+    source = output / "owner-effectful-experimental-export.nl"
+    source.write_text(declarations + export)
+    refused = run(compiler, "--experimental-c17-u8-export", "choose_for_c",
+                  source, expected=3)
+    if refused.stdout or b"[P13-JOIN-PRECISION]" not in refused.stderr:
+        raise SystemExit(f"{source.name}: expected export precision refusal, got {refused}")
+
+    source = output / "owner-effectful-c-library.nl"
+    source.write_text(declarations + "export(c) " + export)
+    library = output / "owner_effectful_c_library"
+    outputs = [library.with_suffix(ext) for ext in (".c", ".h")]
+    for produced in outputs:
+        produced.write_bytes(SENTINEL)
+    for args in (("--check",), ("--emit-c-library", library)):
+        refused = run(compiler, *args, source, expected=3)
+        if refused.stdout or b"[P13-JOIN-PRECISION]" not in refused.stderr:
+            raise SystemExit(f"{source.name}: expected library precision refusal, got {refused}")
+    if any(produced.read_bytes() != SENTINEL for produced in outputs):
+        raise SystemExit(f"{source.name}: changed a named library output on rejection")
+
 
 def verify_nested_owner_loop_exits(compiler, cc, flags, output):
     original = INPUTS / "nested-owner-loop-exits.nl"
