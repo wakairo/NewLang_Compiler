@@ -105,6 +105,14 @@
 
 独立試験は新作正20・負4を `ptr` 系と `HeapArray` 系で半数ずつ事前に固定し、通常CHECKとC17生成、必要なnative経路、負例の理由と出力保全を照合する。旧正22、旧負5、第29回の旧7系統は同じ最終候補で別回帰とする。旧負5本が拒否されても、目的の規範まで到達した本数を別に記録する。版の宣言は固定treeの証拠と結び、採用後に見つかった版内反例は当該版の既知の不具合として追跡する。 [独立試験の事前固定](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8241723557)
 
+### 第31回に確認した所有者の選択
+
+採用した #2652 の実mainは `9f28497f0b37a52d7af1ddf74085bb57521ac3e1`、treeは `f2c2673a3668f1a3439213428634b4323179c8fb`。各到達辺で選ばれた元と他方の終端を確かめる。同じ規則で、束縛してからの利用、関数からの返却、入れ子IF、MATCH腕、単一active loopの退出を照合した。現行§5.2/A12の優先順位により受理されるk01–03は、この版が追加した構文として旧E2の分母から区分する。 [採用記録](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8242953480) · [固定台帳](https://github.com/wakairo/NewLang_Evidence/blob/9608d9f5aa804edc5dc6df5fd170324679b81ffb/cycle31_m/VERDICT.md)
+
+選んだ元の直接フィールドと実長さ、短絡右項が一時領域を閉じた後の元と後続処理は、#2653・#2654・#2655の公開原本で照合する。無責務の戻りタグが複数ある場合は、タグごとの値と実所有者の終端を別々に確認する。版の判定は、同じ最終treeでの独立審査と実行結果に結ぶ。 [公開原本とC17の裁定](https://github.com/wakairo/NewLang_Compiler/issues/2655#issuecomment-8243245126)
+
+旧負例5本のうち1本は、実AllocationとStorageのBackingRegionが異なるため、狙った検査に達する前に正しい理由で拒否される。この行は拒否と出力保全には数え、目的規範まで到達した行には数えない。旧7系統の内訳はptr 1・HeapArray 6で、両入口、厳格C17、通常・確保失敗の20実行を系統ごとに記録する。 [隔離回帰の手順と中間集計](https://github.com/wakairo/NewLang_Evidence/tree/71b1868426e89deb57ca37770731d8865dc1e257/cycle31/c/ledger/integration-d9d37da)
+
 ### 三つの完成の評価
 
 | 評価 | 判定に使う観測 |
@@ -121,7 +129,7 @@ Minus 0.7の締めは、既知の適合不足と、仕様内の組合せの両�
 
 | 項目 | 得られた根拠 | 残る不確実性 | 確認状態 |
 | --- | --- | --- | --- |
-| [#2270の通常carrier](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8214380457) | 独立Fで通常CHECK・名前付きC17は10受理・8拒否。実移転後の値と一度の解放、各到達辺の対応、競合拒否時の元の状態の保全を確認した。 | 合流後の許可根拠（`foreign_world`）と、呼出し結果の公開前認証の全対象経路。旧 #2201 の12件は履歴上の `NOT_RUN`。 [残る判定条件](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8213617282) | 固定対照は確認済み。残る二条件は、提供する所有権の保証に関わる重大な不足として扱う。 |
+| [#2270の通常carrier](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8220886622) | 第29回の通常結果、実world付き結果、早期退出の3行に加え、第30回の固定treeで公開前に実結果と退出を照合することを確認した。独立Fは固定16本の10受理・6拒否と出力保全、別腕・独立履歴の交差拒否を確認した。 | 旧 #2201 の12件は履歴上の `NOT_RUN`。 | #2270の固定対象は完了。 [第30回の独立審査](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8220096010) |
 | [#2628の特殊ループ](https://github.com/wakairo/NewLang_Compiler/issues/2628) | 固定版では特殊経路を通常の要約判定より前に除外する守りを実装で照合した。公開対照で該当経路への到達は0件。 | 一般の到達不能の証明、取消し条件を単独で識別する対照、先行する守りを変えたときの性質。 | 現行の守りが維持される固定版では重大な不足に数えず、未確認として追跡する。 [第29回M裁定](https://github.com/wakairo/NewLang_Evidence/blob/3668e5748d06c098c2b37d4f340c00adc39ef260/cycle29_m/VERDICT.md) |
 
 この一覧は適合台帳の行数から独立に残す。使用の前提は [Pankの検査と責任の境界](NewLang_Guarantees.md) を参照。
