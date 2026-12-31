@@ -113,6 +113,10 @@
 
 旧負例5本のうち1本は、実AllocationとStorageのBackingRegionが異なるため、狙った検査に達する前に正しい理由で拒否される。この行は拒否と出力保全には数え、目的規範まで到達した行には数えない。旧7系統の内訳はptr 1・HeapArray 6で、両入口、厳格C17、通常・確保失敗の20実行を系統ごとに記録する。 [隔離回帰の手順と中間集計](https://github.com/wakairo/NewLang_Evidence/tree/71b1868426e89deb57ca37770731d8865dc1e257/cycle31/c/ledger/integration-d9d37da)
 
+### 第31回の完了判定後に判明した既知の不具合
+
+Pank Minus 0.7のコンパイラ完成タグ `compiler-minus-0.7`（実main `e32956140c001e4dcfa0234479d8ddaab4a70ba9`）には、実行時に決まる条件で選んだ `ptr` 所有者の由来を合流後に保持できず、§18.1e・§34.2等の下限に入る形を拒否する例がある。条件中の補助関数呼出しの位置や、選択関数をループから呼んだときに挙動が変わる。通常CHECKが受理し、C17生成が拒否する例もある。助言役の公開14対照では、`HeapArray` が14/14、`ptr` が0/14で、`ptr` の4件に入口差があった。第31回の独立24件は当時の出題軸での結果として保全する。第32回は実行時の条件の由来とループ呼出しを別に集計する。 [既知不具合 #2657](https://github.com/wakairo/NewLang_Compiler/issues/2657) · [公開観測原本](https://github.com/wakairo/NewLang_Evidence/tree/acbe556e92a86a170172242c49b6c2cc7a7bcfcc/advisor-probes/compiler-e3295614) · [完成判定の固定記録](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8244880418)
+
 ### 三つの完成の評価
 
 | 評価 | 判定に使う観測 |
