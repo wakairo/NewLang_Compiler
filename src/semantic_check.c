@@ -143,6 +143,7 @@ typedef struct CallAnswers CallAnswers;
 typedef struct {
     bool ordinary_only, shaped;
     bool wide; /* every function uses the wide search for relations */
+    bool custody_paths; /* a checked short circuit needs an owner choice */
     ProofWork *proofs;
     CallAnswers *answers; /* of the calls of one entry, or NULL */
 } LoopRoutes;
@@ -188,6 +189,7 @@ typedef struct {
     bool closing;         /* the paths of the whole body are too many */
     bool changed;         /* this pass only learns */
     bool full;            /* out of host memory */
+    bool custody_joins;   /* keep closed conditional grants on these paths */
 } PathSites;
 
 /* One path through the joins that would mix different links. A body whose
@@ -14479,6 +14481,22 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             if (check->status != NL_CHECK_OK)
                 return 0;
         }
+        if (!known && known_results && !check->definition && !paths &&
+            !check->in_source_loan && check->loop_routes &&
+            check->body_function &&
+            custody_outcome_body(c, &c->functions[check->body_function - 1])) {
+            /* The logical IF already verified the right operand's frame.
+             * An independent call with no actuals cannot take either
+             * incoming owner from the selector. */
+            NLCheckedNodeId right = 0;
+            size_t decisive;
+            const NLCheckedFragment *arm = nl_logical_right_arm(
+                check->artifact, condition, &decisive, &right);
+            const NLCheckedNodeView *rhs = nl_checked_node_view(arm, right);
+            if (rhs && rhs->kind == NL_CHECKED_REGISTERED_CALL &&
+                rhs->argument_count == 0)
+                check->loop_routes->custody_paths = true;
+        }
         if (known_results && (known || (part(check, true) && paths))) {
             size_t pick = 0;
             if (known)
@@ -19921,8 +19939,10 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
         return id;
     }
     if (ordinary && carries && normal_type != 1) {
-        if (normal == 2 && (check->definition || !paths) && !check->loop &&
-            !check->in_source_loan && nl_custody_sum_type(c, normal_type) &&
+        if (normal == 2 &&
+            (check->definition || !paths || paths->sites->custody_joins) &&
+            !check->loop && !check->in_source_loan &&
+            nl_custody_sum_type(c, normal_type) &&
             fresh_custody_frame(check, id, normal_type, syntax->span)) {
             const NLCheckedFragment *const missed =
                 nl_checked_match_arm(check->artifact, id, 0);
@@ -23165,10 +23185,17 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
 {
     Check walk = {.status = status, .diagnostic = *diagnostic};
     const Check joined = walk;
-    PathSites sites = {0};
+    PathSites sites = {
+        .custody_joins =
+            entry == CHECK_EXPRESSION && routes->custody_paths &&
+            status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
+            !strcmp(diagnostic->diagnostic.code, "P13-JOIN-PRECISION")};
     Paths paths = {.sites = &sites};
     walk.paths = &paths;
     size_t worlds = 0;
+    NLCheckedFragment *retained[PATH_WORLDS] = {0};
+    size_t count = 0;
+    bool again;
     do {
         NLSemanticContext *world = NULL;
         NLCheckedFragment *artifact = NULL;
@@ -23176,14 +23203,48 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
         if (walk.status == NL_CHECK_OK)
             walk.status = check_fragment_by(routes, walk.paths, world, tree,
                                             &artifact, &walk.diagnostic, entry);
+        if (sites.custody_joins && artifact && !sites.closing &&
+            paths.used == paths.known && !paths.limited && !sites.changed) {
+            artifact->destroy_context = nl_semantic_destroy;
+            retained[count++] = artifact;
+            artifact = NULL;
+            world = NULL;
+        }
         nl_checked_destroy(artifact);
         nl_semantic_destroy(world);
-    } while (another_path(&walk, &joined, &worlds));
+        again = another_path(&walk, &joined, &worlds);
+        if (!worlds)
+            while (count)
+                nl_checked_destroy(retained[--count]);
+    } while (again);
+    if (sites.custody_joins && walk.status == NL_CHECK_OK &&
+        (count != worlds || count < 2))
+        inherit_check_diagnostic(&walk, &joined);
     if (walk.status == NL_CHECK_OK) {
+        /* Each trial checked the complete invocation. Keep the other worlds
+         * so lowering can require one program that works on every path. */
+        NLCheckedFragment **alternatives = NULL;
+        if (count > 1) {
+            alternatives = malloc((count - 1) * sizeof(*alternatives));
+            if (!alternatives)
+                (void)host(&walk, NL_CHECK_OUT_OF_MEMORY,
+                           joined.diagnostic.span);
+        }
         paths = (Paths){.sites = &sites};
-        walk.status = check_fragment_by(routes, walk.paths, context, tree, out,
-                                        &walk.diagnostic, entry);
+        if (walk.status == NL_CHECK_OK)
+            walk.status = check_fragment_by(routes, walk.paths, context, tree,
+                                            out, &walk.diagnostic, entry);
+        if (walk.status == NL_CHECK_OK && alternatives) {
+            memcpy(alternatives, retained + 1,
+                   (count - 1) * sizeof(*alternatives));
+            (*out)->custody_paths = alternatives;
+            (*out)->custody_path_count = count - 1;
+            count = 1;
+        } else
+            free(alternatives);
     }
+    while (count)
+        nl_checked_destroy(retained[--count]);
     free(sites.sites);
     if (walk.status != NL_CHECK_OK)
         *diagnostic = walk.diagnostic;

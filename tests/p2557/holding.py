@@ -207,6 +207,67 @@ def verify_owner_result_origins(compiler, cc, flags, output):
     native(compiler, cc, flags, source, output, ("", ""))
 
 
+def verify_effectful_owner_choice(compiler, cc, flags, output):
+    original = (INPUTS / "owner-origin-result.nl").read_text()
+    probe = """fn probe() -> bool {
+    match try_heap_array<u8>(usize(2)) {
+        None => { false },
+        Some(scratch) => { release_heap(scratch); true },
+    }
+}
+
+"""
+    original = original.replace("fn choose(", probe + "fn choose(")
+    original = original.replace("seal == u8(5) || seal == u8(0)", "seal <= u8(6)")
+    tried = ("A1:1 A2:1 A3:2x1 F3 F2 F1",
+             "N1:1 A2:1 A3:2x1 F3 F2",
+             "A1:1 N2:1 A3:2x1 F3 F1", "A1:1 A2:1 N3:2x1 F1 F2")
+    skipped = ("N1:1 A2:1 F2", "A1:1 N2:1 F1")
+    for operator, left, traces in (
+        ("&&", "true", tried),
+        ("&&", "false", ("A1:1 A2:1 F1 F2", *skipped)),
+        ("||", "true", ("A1:1 A2:1 F2 F1", *skipped)),
+        ("||", "false", tried),
+    ):
+        name = "and" if operator == "&&" else "or"
+        source = output / f"owner-effectful-{name}-{left}.nl"
+        source.write_text(original.replace("if (pick_first)",
+                                           f"if (pick_first {operator} probe())")
+                          .replace("choose(first, second, true)",
+                                   f"choose(first, second, {left})"))
+        native(compiler, cc, flags, source, output, traces)
+
+    selected = original.replace("if (pick_first)", "if (pick_first && probe())")
+    source = output / "owner-effectful-leak.nl"
+    source.write_text(selected.replace("let unused = close_letter(second);", "unit;"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+    # This invocation can return a known Sealed tag or a conditional package.
+    # A later call gets different specialized bodies, so neither may be used
+    # as a common C17 continuation even though both paths CHECK successfully.
+    source = output / "owner-effectful-incompatible-c17.nl"
+    source.write_text(selected[:selected.index("fn main()")] + """fn main() -> unit {
+    let first = open_letter(u8(5));
+    let second = open_letter(u8(6));
+    match second {
+        Vacant => { let n = close_letter(first); assert(n <= u8(5)) },
+        Sealed(claim) => {
+            let chosen = choose(first, Cabinet::Sealed(claim), true);
+            let seal = close_letter(chosen);
+            assert(seal <= u8(6))
+        },
+    }
+}
+""")
+    run(compiler, "--check", source)
+    generated = output / f"{source.stem}.c"
+    generated.write_bytes(SENTINEL)
+    result = run(compiler, "--emit-c17-to", generated, source, expected=4)
+    if (result.stdout or b"owner continuations need different C17 plans"
+            not in result.stderr or generated.read_bytes() != SENTINEL):
+        raise SystemExit(f"{source.name}: expected staged C17 refusal, got {result}")
+
+
 def verify_nested_owner_loop_exits(compiler, cc, flags, output):
     original = INPUTS / "nested-owner-loop-exits.nl"
     text = original.read_text()
@@ -570,6 +631,7 @@ def main():
         verify_independent_owners(compiler, cc, flags, output)
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_result_origins(compiler, cc, flags, output)
+        verify_effectful_owner_choice(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
         verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.

@@ -37,6 +37,7 @@ typedef struct {
     bool uses_heap, tries_heap, releases_heap;
     bool copies_elements, copies_raw_bytes;
     bool world_sealed;
+    bool compare_custody_paths; /* emission is staged until every case agrees */
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
     bool calls_foreign; /* section 31.2 */
@@ -2174,7 +2175,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
  * reached by this actual condition. A call using it has its own C17 body. */
 static bool copy_call_custody_outcome(const NLCheckedFragment *f,
                                       const NLCheckedIfParts *parts,
-                                      NLTypeId boolean)
+                                      const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *choice = parts->choice;
     const NLSemanticContext *c = f->context;
@@ -2183,10 +2184,12 @@ static bool copy_call_custody_outcome(const NLCheckedFragment *f,
     NLSemanticValueView actual;
     if (!choice->tail || choice->normal_arms != 2 ||
         !copy_call_scalar_value(f, condition, &actual) ||
-        actual.type != boolean || !actual.scalar_known ||
-        actual.scalar_value > 1 ||
-        choice->variant != (actual.scalar_value ? 1 : 2) ||
-        choice->result_count != 1)
+        actual.type != plan->boolean ||
+        (!actual.scalar_known && !plan->compare_custody_paths) ||
+        (actual.scalar_known &&
+         (actual.scalar_value > 1 ||
+          choice->variant != (actual.scalar_value ? 1 : 2))) ||
+        !choice->variant || choice->variant > 2 || choice->result_count != 1)
         return false;
     const NLCheckedIfArmParts *edge = &parts->arms[choice->variant - 1];
     const NLSemanticContext *post = edge->fragment->context;
@@ -2298,7 +2301,7 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
 
     const NLCheckedNodeView *choice = parts.choice;
     if (choice->variant && nl_custody_sum_type(f->context, choice->type)) {
-        if (!copy_call_custody_outcome(f, &parts, plan->boolean))
+        if (!copy_call_custody_outcome(f, &parts, plan))
             return false;
         ++plan->custody_sites;
     }
