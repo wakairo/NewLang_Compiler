@@ -76,6 +76,32 @@ def verify_heap_length_choices(compiler, cc, flags, output):
         reject(compiler, source, "SPAN-ELEMENT-BOUNDS", output)
 
 
+def verify_returned_owner_field_length(compiler, cc, flags, output):
+    source = INPUTS / "heap-length-owner-field.nl"
+    traces = (
+        "A1:13x1 A2:4x1 F2 F1 A3:13x1 A4:4x1 F3 F4",
+        "N1:13x1 A2:13x1 A3:4x1 F2 F3",
+        "A1:13x1 N2:4x1 F1 A3:13x1 A4:4x1 F3 F4",
+        "A1:13x1 A2:4x1 F2 F1 N3:13x1",
+        "A1:13x1 A2:4x1 F2 F1 A3:13x1 N4:4x1 F3",
+    )
+    native(compiler, cc, flags, source, output, traces)
+    observed = "let observed = through_copy(flag);"
+    index = "element(s, usize(12))"
+    text = source.read_text()
+    assert text.count(observed) == text.count(index) == 1
+    direct = output / "heap-length-direct-owner-field.nl"
+    direct.write_text(text.replace(observed, "let observed = flag;"))
+    native(compiler, cc, flags, direct, output, traces)
+    unrelated = output / "heap-length-unrelated-owner-field.nl"
+    unrelated.write_text(text.replace(observed, "let observed = true;"))
+    reject(compiler, unrelated, "SPAN-ELEMENT-BOUNDS", output)
+    invalid_type = output / "heap-length-invalid-skipped-index.nl"
+    invalid_type.write_text(text.replace(observed, "let observed = false;")
+                            .replace(index, "element(s, false)"))
+    reject(compiler, invalid_type, "SPAN-INDEX-TYPE", output)
+
+
 def verify_independent_owners(compiler, cc, flags, output):
     original = INPUTS / "independent-owner-inputs.nl"
     traces = ("A1:1 A2:1 F1 F2", "N1:1 A2:1 F2", "A1:1 N2:1 F1")
@@ -540,6 +566,7 @@ def main():
         owner_call = INPUTS / "unentered-owner-call.nl"
         native(compiler, cc, flags, owner_call, output, ("",))
         verify_heap_length_choices(compiler, cc, flags, output)
+        verify_returned_owner_field_length(compiler, cc, flags, output)
         verify_independent_owners(compiler, cc, flags, output)
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_result_origins(compiler, cc, flags, output)

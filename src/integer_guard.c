@@ -3390,13 +3390,7 @@ static bool linear_truth(NLIntegerLinear *l, const NLCheckedFragment *f,
                          NLLinearForm *out)
 {
     const NLTypeId type = nl_semantic_core_type(world, NL_TYPE_BOOL);
-    size_t otherwise;
-    PredicateOrigin from;
     *out = (NLLinearForm){0};
-    if (fixed_value(f, world, value, type, &otherwise, &from)) {
-        out->constant = !otherwise;
-        return true;
-    }
     LinearAtom atom = {.owner = f, .world = world, .maximum = 1, .truth = true};
     atom.producer = predicate_of(&atom.owner, world, value);
     if (atom.producer) {
@@ -3407,6 +3401,15 @@ static bool linear_truth(NLIntegerLinear *l, const NLCheckedFragment *f,
         atom.value = copy_origin_from(l->home, &atom.owner, world, value, type);
         if (!atom.value)
             return false;
+        /* A called choice can test a literal supplied by the caller. Its
+         * origin must stay within the function asking this question. */
+        size_t otherwise;
+        PredicateOrigin from;
+        if (fixed_value(atom.owner, world, atom.value, type, &otherwise,
+                        &from)) {
+            out->constant = !otherwise;
+            return true;
+        }
         atom.producer = linear_producer(atom.owner, atom.value, type);
         if (!atom.producer)
             atom.producer =
@@ -4346,9 +4349,13 @@ static const NLLinearFact *linear_known(NLIntegerLinear *l,
                                         NLCheckedNodeId condition, bool truth)
 {
     NLLinearForm form;
-    if (!l->wide || !linear_value(l, f, world, condition, 0, &form) ||
-        !form.count)
+    if (!l->wide || !linear_value(l, f, world, condition, 0, &form))
         return NULL;
+    /* A copied literal excludes the opposite edge even without a Bool atom. */
+    if (!form.count)
+        return (form.constant != 0) != truth
+                   ? linear_fact(l, (NLLinearForm){.constant = 1}, false, NULL)
+                   : NULL;
     return linear_fact(l, linear_is(l, form.terms[0].atom, truth), false, NULL);
 }
 

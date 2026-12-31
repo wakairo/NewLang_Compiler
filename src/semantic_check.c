@@ -14703,16 +14703,15 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (output == 0 ||
             (!link && !join_bounds(check, output, incoming, 2, syntax->span)))
             return 0;
-        NLSemanticValueView selection;
-        const bool selected = (owning || logical) &&
-                              nl_guard_scalar_value(c, cond.results[0].value,
-                                                    cond.type, &selection) &&
-                              selection.scalar_known &&
-                              selection.scalar_value <= 1;
-        const size_t active = selected && !selection.scalar_value;
         if (logical) {
             /* Both operands were checked. Only the evaluated operand supplies
              * the Boolean result when the left operand is already known. */
+            NLSemanticValueView selection;
+            const bool selected =
+                nl_guard_scalar_value(c, cond.results[0].value, cond.type,
+                                      &selection) &&
+                selection.scalar_known && selection.scalar_value <= 1;
+            const size_t active = selected && !selection.scalar_value;
             const NLSemanticValueView a =
                 post[active]->values[results[active].value - 1];
             const NLSemanticValueView b =
@@ -14724,15 +14723,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             c->values[output - 1].scalar_value =
                 c->values[output - 1].scalar_known ? a.scalar_value : 0;
         }
-        if (owning && selected) {
-            /* Both worlds satisfied the join above. The evaluated selector
-             * only narrows facts about the result of its reached edge. */
-            keep_common_length(check, output, &incoming[active], 1,
-                               parted.value, syntax->span);
-        } else {
-            keep_common_length(check, output, incoming, 2, parted.value,
-                               syntax->span);
-        }
+        /* A length shared by both arms can keep its original. Otherwise keep
+         * the joined length so a later proof can follow each supplying arm. */
+        keep_common_length(check, output, incoming, 2, parted.value,
+                           syntax->span);
     }
     if (opaque) {
         if (!host(check, nl_h_unchecked_prepare(check->artifact), syntax->span))

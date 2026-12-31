@@ -2366,6 +2366,7 @@ tests/p2531/library.nl	4	EXTERN-HEADER
 tests/p2557/holding/corresponding.nl	0	-
 tests/p2557/holding/exact-native.nl	0	-
 tests/p2557/holding/heap-length-conditioned.nl	0	-
+tests/p2557/holding/heap-length-owner-field.nl	0	-
 tests/p2557/holding/heap-length-selected.nl	0	-
 tests/p2557/holding/independent-owner-copy-result.nl	0	-
 tests/p2557/holding/independent-owner-inputs.nl	0	-
