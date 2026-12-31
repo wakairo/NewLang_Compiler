@@ -364,6 +364,65 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
         raise SystemExit(f"{source.name}: changed a named library output on rejection")
 
 
+def verify_terminal_owner_choice(compiler, cc, flags, output):
+    origin = (INPUTS / "owner-origin-result.nl").read_text()
+    declarations = origin[:origin.index("fn choose(")]
+    export = """export(c) fn pick(i: u8) -> u8 {
+    let a = open_letter(u8(5));
+    let b = open_letter(u8(6));
+    BODY
+}
+"""
+    choice = """if (i < u8(3)) { let x = close_letter(b); a }
+    else { let y = close_letter(a); b }"""
+    driver = output / "terminal-owner-driver.c"
+    driver.write_text("""#include "terminal-owner.h"
+#include <stdio.h>
+int main(int argc, char **argv)
+{
+    if (argc != 2)
+        return 2;
+    const uint8_t i = argv[1][0] == '1' ? 1 : 7;
+    printf("R%u", (unsigned)pick(i));
+    return 0;
+}
+""")
+    library = output / "terminal-owner"
+    binary = output / "terminal-owner-native"
+    emit = ("--emit-c-library", library)
+    generated = library.with_suffix(".c")
+    header = library.with_suffix(".h")
+    for name, body in (("inline", f"close_letter({choice})"),
+                       ("bound", f"let selected = {choice}; close_letter(selected)")):
+        source = output / f"terminal-owner-{name}.nl"
+        source.write_text(declarations + export.replace("BODY", body))
+        run(compiler, "--check", source)
+        run(compiler, *emit, source)
+        run(cc, *flags, generated, driver, TRACE,
+            "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
+        for i, failed, expected in (
+            ("1", 0, "A1:1 A2:1 F2 F1 R5"),
+            ("7", 0, "A1:1 A2:1 F1 F2 R6"),
+            ("1", 1, "N1:1 A2:1 F2 R0"),
+            ("7", 2, "A1:1 N2:1 F1 R0"),
+        ):
+            result = run(binary, i, env=dict(os.environ, P2507_FAIL=str(failed)))
+            if result.stderr or result.stdout.split() != expected.encode().split():
+                raise SystemExit(f"{source.name} {i}/{failed}: expected {expected}, got {result}")
+
+    source = output / "terminal-owner-unclosed.nl"
+    source.write_text(declarations + export.replace(
+        "BODY", f"close_letter({choice.replace('let x = close_letter(b); ', '')})"))
+    for file in (generated, header):
+        file.write_bytes(SENTINEL)
+    for entry in (("--check",), emit):
+        result = run(compiler, *entry, source, expected=3)
+        if result.stdout or b"[P6-AVAILABILITY-JOIN]" not in result.stderr:
+            raise SystemExit(f"{source.name} {entry[0]}: expected P6, got {result}")
+    if any(file.read_bytes() != SENTINEL for file in (generated, header)):
+        raise SystemExit(f"{source.name}: changed a named library output on rejection")
+
+
 def verify_nested_owner_loop_exits(compiler, cc, flags, output):
     original = INPUTS / "nested-owner-loop-exits.nl"
     text = original.read_text()
@@ -728,6 +787,7 @@ def main():
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_result_origins(compiler, cc, flags, output)
         verify_effectful_owner_choice(compiler, cc, flags, output)
+        verify_terminal_owner_choice(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
         verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.

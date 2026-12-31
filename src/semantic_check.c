@@ -154,6 +154,12 @@ typedef struct {
     NLCheckedNodeId trial;
 } BoundAllocation;
 
+typedef struct {
+    const NLSyntaxView *call;
+    size_t function;
+    NLTypeId expected_result;
+} TerminalConsumer;
+
 /* Each choice on a path leaves at least one other path. More choices than
  * this are therefore on more paths than are checked. */
 enum {
@@ -4454,9 +4460,26 @@ static NLFunctionEntry called_function(const Check *check, size_t function_id)
 }
 
 static bool without_numbers(const Check *check);
-static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
-                                     NLTypeId expected_parameter,
-                                     size_t function_id)
+static NLCheckedNodeId source_if_with_consumer(Check *, const NLSyntaxView *,
+                                               const TerminalConsumer *);
+
+static bool custody_consumer(const Check *check, size_t function_id,
+                             const NLFunctionEntry *function)
+{
+    const NLSemanticContext *c = check->context;
+    return !check->paths && !check->parted &&
+           function->kind == NL_CHECKED_REGISTERED_CALL && function->body &&
+           function->body == c->functions[function_id - 1].body &&
+           function->body->custody_cases && function->count == 1 &&
+           nl_ordinary_scalar_loan_type(c, function->result) &&
+           nl_custody_sum_type(c, function->parameters[0]);
+}
+
+static NLCheckedNodeId call_resolved_by(Check *check,
+                                        const NLSyntaxView *syntax,
+                                        NLTypeId expected_parameter,
+                                        size_t function_id,
+                                        NLCheckedNodeId supplied)
 {
     NLSemanticContext *const c = check->context;
     NLFunctionEntry function = called_function(check, function_id);
@@ -4538,6 +4561,17 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
              "summary");
         return 0;
     }
+    const NLSyntaxView *sole = nl_syntax_node_view(syntax->data.call.arguments);
+    if (!supplied && sole && sole->kind == NL_SYNTAX_IF &&
+        custody_consumer(check, function_id, &function)) {
+        const TerminalConsumer consumer = {syntax, function_id,
+                                           expected_parameter};
+        return source_if_with_consumer(check, sole, &consumer);
+    }
+    if (supplied && function.count != 1) {
+        (void)host(check, NL_CHECK_INTERNAL_ERROR, syntax->span);
+        return 0;
+    }
     const NLCheckedNodeId id =
         add(check, (NLCheckedNodeView){.kind = function.kind,
                                        .span = syntax->span,
@@ -4601,7 +4635,8 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
                  "summary");
             return 0;
         }
-        arguments[i] = argument(check, argument_syntax, expected);
+        arguments[i] = supplied ? parameter_match(check, supplied, expected)
+                                : argument(check, argument_syntax, expected);
         if (arguments[i] == 0)
             return 0;
         /* The argument may have replaced the world and its function table. */
@@ -4725,6 +4760,13 @@ static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
     }
     return id;
 }
+static NLCheckedNodeId call_resolved(Check *check, const NLSyntaxView *syntax,
+                                     NLTypeId expected_parameter,
+                                     size_t function_id)
+{
+    return call_resolved_by(check, syntax, expected_parameter, function_id, 0);
+}
+
 static size_t core_operation(const NLSemanticContext *c, NLCheckedKind kind)
 {
     for (size_t i = 0; i < c->function_count; ++i)
@@ -4876,6 +4918,15 @@ static NLCheckedNodeId release_heap(Check *check, const NLSyntaxView *s)
                           .argument_count = 1});
 }
 
+static size_t named_function(Check *check, NLSourceSpan name)
+{
+    const NLSemanticContext *c = check->context;
+    for (size_t i = 0; i < c->function_count; ++i)
+        if (equal_name(check, name, c->functions[i].name))
+            return i + 1;
+    return 0;
+}
+
 static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                             NLTypeId expected_parameter)
 {
@@ -4922,13 +4973,7 @@ static NLCheckedNodeId call(Check *check, const NLSyntaxView *syntax,
                                            .span = syntax->span});
         return id != 0 && primitive(check, id, NULL) ? id : 0;
     }
-    size_t function_id = 0;
-    for (size_t i = 0; i < c->function_count; ++i) {
-        if (equal_name(check, syntax->data.call.callee, c->functions[i].name)) {
-            function_id = i + 1;
-            break;
-        }
-    }
+    const size_t function_id = named_function(check, syntax->data.call.callee);
     if (function_id == 0) {
         if (assertion)
             return core_assertion(check, syntax);
@@ -9493,6 +9538,30 @@ static NLCheckedNodeId start_bound_allocation(Check *check,
                                           .initializer = pending->trial});
 }
 
+/* A single-use binding at the end of a block leaves no use of the selected
+ * owner other than its immediate terminal call. Resolve the actual use
+ * before checking the IF; matching the name is not evidence of custody. */
+static size_t terminal_after_binding(Check *check, const NLSyntaxView *binding,
+                                     const NLSyntaxView *tail)
+{
+    if (!tail || tail->kind != NL_SYNTAX_EXPR_CALL || tail->data.call.type ||
+        tail->data.call.argument_count != 1 || qualified_active(check))
+        return 0;
+    const NLSyntaxView *actual = nl_syntax_node_view(tail->data.call.arguments);
+    const NLSourceSpan callee = tail->data.call.callee;
+    if (!actual || actual->kind != NL_SYNTAX_EXPR_NAME ||
+        !same_source_name(check, actual->data.name,
+                          binding->data.binding.name) ||
+        same_source_name(check, callee, binding->data.binding.name) ||
+        lexical_binding(check, callee))
+        return 0;
+    const size_t id = named_function(check, callee);
+    if (!id)
+        return 0;
+    const NLFunctionEntry function = called_function(check, id);
+    return custody_consumer(check, id, &function) ? id : 0;
+}
+
 static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
 {
     NLSemanticContext *c = check->context;
@@ -9517,7 +9586,7 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
                    .kind = NL_CHECKED_BLOCK, .span = syntax->span, .type = 1});
     if (id == 0)
         goto cleanup;
-    NLCheckedNodeId previous = 0;
+    NLCheckedNodeId previous = 0, consumed_tail = 0;
     for (const NLSyntaxNode *item = syntax->data.block.items; item != NULL;
          item = nl_syntax_next_argument(item)) {
         const NLSyntaxView *v = nl_syntax_node_view(item);
@@ -9525,6 +9594,25 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
             v->kind == NL_SYNTAX_BINDING
                 ? nl_syntax_node_view(v->data.binding.initializer)
                 : NULL;
+        if (init && init->kind == NL_SYNTAX_IF &&
+            !nl_syntax_next_argument(item)) {
+            const NLSyntaxView *tail =
+                nl_syntax_node_view(syntax->data.block.tail);
+            const size_t terminal = terminal_after_binding(check, v, tail);
+            if (terminal) {
+                const NLSourceSpan span = v->data.binding.name;
+                char *name = source_name_copy(check, span);
+                const bool fresh = name && fresh_name(check, name, span);
+                free(name);
+                if (!fresh)
+                    goto cleanup;
+                const TerminalConsumer consumer = {tail, terminal, 0};
+                consumed_tail = source_if_with_consumer(check, init, &consumer);
+                if (!consumed_tail)
+                    goto cleanup;
+                break;
+            }
+        }
         if (init && check->bound_allocation == &pending &&
             init->kind == NL_SYNTAX_EXPR_NAME &&
             same_source_name(check, pending.name, init->data.name)) {
@@ -9632,7 +9720,9 @@ static NLCheckedNodeId source_block(Check *check, const NLSyntaxView *syntax)
             break;
     }
     if (!check->terminated && syntax->data.block.tail != NULL) {
-        const NLCheckedNodeId tail = expression(check, syntax->data.block.tail);
+        const NLCheckedNodeId tail =
+            consumed_tail ? consumed_tail
+                          : expression(check, syntax->data.block.tail);
         if (tail == 0)
             goto cleanup;
         const NLCheckedNodeView result = *view(check, tail);
@@ -14317,7 +14407,33 @@ static bool widen_custody_path_result(Check *check, NLCheckedResult *result,
                 span);
 }
 
-static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
+/* Evaluate the original checked arm and pass its result once to the original
+ * terminal call. The surrounding checked block returns only the terminal's
+ * scalar result, so the normal join compares the completed arm states. */
+static NLCheckedNodeId finish_selected_owner(Check *branch,
+                                             const TerminalConsumer *terminal,
+                                             NLCheckedNodeId arm)
+{
+    const NLSourceSpan span = view(branch, arm)->span;
+    const NLCheckedNodeId call =
+        call_resolved_by(branch, terminal->call, terminal->expected_result,
+                         terminal->function, arm);
+    if (!call)
+        return 0;
+    const NLCheckedNodeView result = *view(branch, call);
+    return add(branch, (NLCheckedNodeView){.kind = NL_CHECKED_BLOCK,
+                                           .span = span,
+                                           .tail = call,
+                                           .type = result.type,
+                                           .result_count = result.result_count,
+                                           .results = {result.results[0]},
+                                           .terminates = branch->terminated,
+                                           .returned = branch->returned});
+}
+
+static NLCheckedNodeId source_if_with_consumer(Check *check,
+                                               const NLSyntaxView *syntax,
+                                               const TerminalConsumer *terminal)
 {
     const bool logical = syntax->kind == NL_SYNTAX_LOGICAL_IF;
     if (check->branch_budget == NULL)
@@ -14407,6 +14523,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         sites[i] = allocation_sites(check);
         choices[i].first = paths ? paths->used : 0;
         NLCheckedNodeId body = expression(&branch, arms[i]);
+        if (body && terminal && !branch.terminated)
+            body = finish_selected_owner(&branch, terminal, body);
         if (body == 0)
             goto failure;
         choices[i].last = paths ? paths->used : 0;
@@ -14554,6 +14672,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         NLCheckedNodeId body =
             replay_branch_state(check, arms[sole], sites[sole]);
         end_path_replay(paths, choices[sole], used);
+        if (body && terminal && !check->terminated)
+            body = finish_selected_owner(check, terminal, body);
         check->integer_guard_path = edge->outer;
         if (body == 0)
             return 0;
@@ -14952,6 +15072,11 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         check->result_world)
         retain_entry_world(check, check->result_world);
     return id;
+}
+
+static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
+{
+    return source_if_with_consumer(check, syntax, NULL);
 }
 
 static NLPlaceId enclosing_root(const NLSemanticContext *c, NLPlaceId place)
