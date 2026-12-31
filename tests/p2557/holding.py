@@ -364,6 +364,104 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
         raise SystemExit(f"{source.name}: changed a named library output on rejection")
 
 
+def verify_terminal_owner_choice(compiler, cc, flags, output):
+    origin = (INPUTS / "owner-origin-result.nl").read_text()
+    declarations = origin[:origin.index("fn choose(")]
+    export = """export(c) fn pick(i: u8) -> u8 {
+    let a = open_letter(u8(5));
+    let b = open_letter(u8(6));
+    BODY
+}
+"""
+    choice = """if (i < u8(3)) { let x = close_letter(b); a }
+    else { let y = close_letter(a); b }"""
+    driver = output / "terminal-owner-driver.c"
+    driver.write_text("""#include "terminal-owner.h"
+#include <stdio.h>
+int main(int argc, char **argv)
+{
+    if (argc != 2)
+        return 2;
+    const uint8_t i = argv[1][0] == '1' ? 1 : 7;
+    printf("R%u", (unsigned)pick(i));
+    return 0;
+}
+""")
+    library = output / "terminal-owner"
+    binary = output / "terminal-owner-native"
+    emit = ("--emit-c-library", library)
+    generated = library.with_suffix(".c")
+    header = library.with_suffix(".h")
+    for name, body in (("inline", f"close_letter({choice})"),
+                       ("bound", f"let selected = {choice}; close_letter(selected)"),
+                       ("scalar", f"let selected = {choice}; "
+                        "let value = close_letter(selected); assert(value <= u8(6)); value")):
+        source = output / f"terminal-owner-{name}.nl"
+        source.write_text(declarations + export.replace("BODY", body))
+        run(compiler, "--check", source)
+        run(compiler, *emit, source)
+        run(cc, *flags, generated, driver, TRACE,
+            "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
+        for i, failed, expected in (
+            ("1", 0, "A1:1 A2:1 F2 F1 R5"),
+            ("7", 0, "A1:1 A2:1 F1 F2 R6"),
+            ("1", 1, "N1:1 A2:1 F2 R0"),
+            ("7", 2, "A1:1 N2:1 F1 R0"),
+        ):
+            result = run(binary, i, env=dict(os.environ, P2507_FAIL=str(failed)))
+            if result.stderr or result.stdout.split() != expected.encode().split():
+                raise SystemExit(f"{source.name} {i}/{failed}: expected {expected}, got {result}")
+
+    received = f"let selected = {choice}; let value = close_letter(selected); "
+    for name, body, code in (
+        ("unclosed", f"close_letter({choice.replace('let x = close_letter(b); ', '')})",
+         "P6-AVAILABILITY-JOIN"),
+        ("reuse", received + "close_letter(selected)", "P3-USE-AFTER-CONSUME"),
+        ("duplicate", received + "let selected = u8(0); value", "P5-DUPLICATE-BINDING"),
+        ("as-callee", received + "selected(value)", "P3-NOT-CALLABLE"),
+    ):
+        source = output / f"terminal-owner-{name}.nl"
+        function = ("fn selected(value: u8) -> u8 { value }\n"
+                    if name == "as-callee" else "")
+        source.write_text(declarations + function + export.replace("BODY", body))
+        for file in (generated, header):
+            file.write_bytes(SENTINEL)
+        for entry in (("--check",), emit):
+            result = run(compiler, *entry, source, expected=3)
+            if result.stdout or f"[{code}]".encode() not in result.stderr:
+                raise SystemExit(f"{source.name} {entry[0]}: expected {code}, got {result}")
+        if any(file.read_bytes() != SENTINEL for file in (generated, header)):
+            raise SystemExit(f"{source.name}: changed a named library output on rejection")
+
+    source = output / "terminal-owner-loop.nl"
+    source.write_text(declarations + """fn visit(i: u8) -> u8 {
+    loop (j = u8(0)) {
+        if (j < u8(3)) {
+            let a = open_letter(u8(5));
+            let b = open_letter(u8(6));
+            let selected = if (j == i) { let x = close_letter(b); a }
+                           else { let y = close_letter(a); b };
+            let value = close_letter(selected);
+            assert(value <= u8(6));
+            continue(j + u8(1));
+        } else {
+            break j;
+        }
+    }
+}
+fn main() -> unit {
+    let first = visit(u8(1));
+    let second = visit(u8(7));
+    assert(first == u8(3) && second == u8(3))
+}
+""")
+    remaining = ("A3:1 A4:1 F4 F3 A5:1 A6:1 F5 F6 "
+                 "A7:1 A8:1 F7 F8 A9:1 A10:1 F9 F10 A11:1 A12:1 F11 F12")
+    native(compiler, cc, flags, source, output,
+           ("A1:1 A2:1 F1 F2 " + remaining, "N1:1 A2:1 F2 " + remaining,
+            "A1:1 N2:1 F1 " + remaining))
+
+
 def verify_nested_owner_loop_exits(compiler, cc, flags, output):
     original = INPUTS / "nested-owner-loop-exits.nl"
     text = original.read_text()
@@ -728,6 +826,7 @@ def main():
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_result_origins(compiler, cc, flags, output)
         verify_effectful_owner_choice(compiler, cc, flags, output)
+        verify_terminal_owner_choice(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
         verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.
