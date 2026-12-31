@@ -5898,9 +5898,14 @@ static bool copy_call_emit_grant_operation(FILE *stream,
         !v0_indent(stream, depth))
         return false;
     if (node->kind == NL_CHECKED_DEALLOCATE)
-        return fputs("nl_release_one((void *)", stream) >= 0 &&
-               copy_call_emit_value(stream, f, left, depth) &&
-               fputs(");\n", stream) >= 0;
+        return fputs("{\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
+               fputs("void (*volatile nl_release_one)(void *) = free;\n",
+                     stream) >= 0 &&
+               v0_indent(stream, depth + 1) &&
+               fputs("nl_release_one((void *)", stream) >= 0 &&
+               copy_call_emit_value(stream, f, left, depth + 1) &&
+               fputs(");\n", stream) >= 0 && v0_indent(stream, depth) &&
+               fputs("}\n", stream) >= 0;
     return fputs("*(", stream) >= 0 &&
            copy_call_emit_type(stream, f->context,
                                nl_checked_node_view(f, right)->type) &&
@@ -6363,8 +6368,7 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
         fputs("typedef struct { uintptr_t f0, f1; } nl_grant_bundle;\n"
               "/* Preserve actual allocator outcomes through host "
               "optimization. */\n"
-              "static void *(*volatile nl_allocate_one)(size_t) = malloc;\n"
-              "static void (*volatile nl_release_one)(void *) = free;\n",
+              "static void *(*volatile nl_allocate_one)(size_t) = malloc;\n",
               stream) < 0)
         return false;
     /* Every heap array has this carrier. An empty one holds no allocation, so
