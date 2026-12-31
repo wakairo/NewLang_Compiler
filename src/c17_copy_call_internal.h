@@ -21,6 +21,11 @@ static const NLFunctionEntry *copy_call_declaration(const CopyCallFunction *fn)
 }
 
 typedef struct {
+    size_t count;
+    NLSymbolId number[NL_SEMANTIC_MAX_ENTRIES + 1];
+} CopyCallLocalNames;
+
+typedef struct {
     NLSymbolId visible[NL_SEMANTIC_MAX_ENTRIES];
     size_t visible_count;
     CopyCallFunction functions[NL_SEMANTIC_MAX_ENTRIES];
@@ -38,6 +43,7 @@ typedef struct {
     bool copies_elements, copies_raw_bytes;
     bool world_sealed;
     bool compare_custody_paths; /* emission is staged until every case agrees */
+    CopyCallLocalNames *local_names; /* optional function-local C numbering */
     bool uses_assertion, uses_division_trap, range_oom, uses_grants;
     bool assume_contracts;
     bool calls_foreign; /* section 31.2 */
@@ -2175,7 +2181,7 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
  * reached by this actual condition. A call using it has its own C17 body. */
 static bool copy_call_custody_outcome(const NLCheckedFragment *f,
                                       const NLCheckedIfParts *parts,
-                                      const CopyCallPlan *plan)
+                                      const CopyCallPlan *plan, bool *widened)
 {
     const NLCheckedNodeView *choice = parts->choice;
     const NLSemanticContext *c = f->context;
@@ -2200,12 +2206,37 @@ static bool copy_call_custody_outcome(const NLCheckedFragment *f,
     size_t owned, other;
     if (nl_custody_conditional_sum(c, selected_id, &owned, &other)) {
         size_t original_owned, original_other;
+        const NLSemanticValueView selected = c->values[selected_id - 1];
+        const NLSemanticValueView original = post->values[result - 1];
+        if (plan->compare_custody_paths && !actual.scalar_known &&
+            original.variant == owned &&
+            !c->types[choice->type - 1].variant_types[other - 1]) {
+            const NLCheckedIfArmParts *peer = &parts->arms[2 - choice->variant];
+            const NLCheckedNodeView *replay =
+                nl_checked_node_view(f, choice->tail);
+            const NLValueId previous = replay ? replay->results[0].value : 0;
+            /* The reached arm closed its peer. The other arm determines
+             * the additional empty tag. Widening the wrapper must not
+             * disturb the reached arm's exact payload or its constructor. */
+            *widened =
+                peer->root->result_count == 1 &&
+                nl_custody_conditional_sum(peer->fragment->context,
+                                           peer->root->results[0].value,
+                                           &original_owned, &original_other) &&
+                owned == original_owned && other == original_other &&
+                nl_ordinary_sum_package(post, choice->type, result) &&
+                nl_ordinary_sum_package(c, choice->type, previous) &&
+                c->values[previous - 1].variant == owned &&
+                c->values[previous - 1].carrier == NL_CARRIER_ENDED &&
+                c->values[previous - 1].sum_payload == selected.sum_payload &&
+                copy_call_same_owner(post, original.sum_payload, c,
+                                     selected.sum_payload);
+            return *widened;
+        }
         if (!nl_custody_conditional_sum(post, result, &original_owned,
                                         &original_other) ||
             owned != original_owned || other != original_other)
             return false;
-        const NLSemanticValueView selected = c->values[selected_id - 1];
-        const NLSemanticValueView original = post->values[result - 1];
         return copy_call_same_owner(post, original.sum_payload, c,
                                     selected.sum_payload) &&
                nl_custody_same_copy_payload(
@@ -2300,8 +2331,9 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         return false;
 
     const NLCheckedNodeView *choice = parts.choice;
+    bool widened = false;
     if (choice->variant && nl_custody_sum_type(f->context, choice->type)) {
-        if (!copy_call_custody_outcome(f, &parts, plan))
+        if (!copy_call_custody_outcome(f, &parts, plan, &widened))
             return false;
         ++plan->custody_sites;
     }
@@ -2326,7 +2358,8 @@ static bool copy_call_selection(CopyCallPlan *plan, CopyCallFrame *frame,
         if (!replay || replay->kind != NL_CHECKED_BLOCK || replay->terminates ||
             replay->type != choice->type ||
             replay->result_count != choice->result_count ||
-            !copy_call_same_result(replay->results[0], choice->results[0]))
+            (!widened &&
+             !copy_call_same_result(replay->results[0], choice->results[0])))
             return false;
     }
     frame->arms += 2;
@@ -4689,8 +4722,21 @@ static bool copy_call_emit_loop_name(FILE *stream, const char *name,
            (!outer || fprintf(stream, "_in%zu", outer) >= 0);
 }
 
+/* Use one injective map per emitted function. Checked symbol numbers remain
+ * untouched and every reference uses the same C name as its declaration. */
+static NLSymbolId copy_call_local(const CopyCallPlan *plan, NLSymbolId symbol)
+{
+    CopyCallLocalNames *names = plan->local_names;
+    if (!names || !symbol || symbol > NL_SEMANTIC_MAX_ENTRIES)
+        return symbol;
+    if (!names->number[symbol])
+        names->number[symbol] = ++names->count;
+    return names->number[symbol];
+}
+
 static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
-                                 NLCheckedNodeId id, size_t depth)
+                                 NLCheckedNodeId id, size_t depth,
+                                 const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     if (node->type == nl_semantic_unit_type(f->context))
@@ -4705,7 +4751,8 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
     if (node->kind == NL_CHECKED_INTO_SLOT ||
         node->kind == NL_CHECKED_ERASE_SLOT ||
         node->kind == NL_CHECKED_DESTROY || node->kind == NL_CHECKED_INITIALIZE)
-        return copy_call_emit_value(stream, f, node->first_argument, depth);
+        return copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan);
     if (node->kind == NL_CHECKED_REF_FROM_PTR)
         return fprintf(stream, "nl_grant_ref_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_FIELD_REF)
@@ -4741,11 +4788,13 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         const NLIntegerType *target =
             copy_call_integer_type(f->context, node->type);
         return fprintf(stream, "(%s)", target->c_type) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth);
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan);
     }
     if (nl_ordinary_octet_conversion(f, f->context, node))
         return fputs("(uint8_t)", stream) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth);
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan);
     if (node->kind == NL_CHECKED_LOAN_HEADER)
         return fprintf(stream, "nl_loan_result_%zu", id) >= 0;
     if (node->kind == NL_CHECKED_BLOCK)
@@ -4768,16 +4817,25 @@ static bool copy_call_emit_value(FILE *stream, const NLCheckedFragment *f,
         return fprintf(stream, "nl_read_%zu", id) >= 0;
     /* A pointer is carried as its address value. */
     if (node->kind == NL_CHECKED_ADDR_FROM_PTR)
-        return copy_call_emit_value(stream, f, node->first_argument, depth);
+        return copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan);
     if (node->kind == NL_CHECKED_PTR_FROM_REF)
         return fputs("(uintptr_t)", stream) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth);
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan);
     if (node->kind == NL_CHECKED_INTEGER_BINARY ||
         node->kind == NL_CHECKED_INTEGER_NEGATION ||
         node->kind == NL_CHECKED_BOOL_NEGATION ||
         copy_call_address_comparison(node->kind) ||
         nl_if_field_scalar_operation(node->kind))
         return fprintf(stream, "nl_binary_%zu", id) >= 0;
+    if (node->kind == NL_CHECKED_IDENTIFIER)
+        return fprintf(stream, "nl_local_%zu",
+                       copy_call_local(plan, node->symbol)) >= 0;
+    if (node->kind == NL_CHECKED_FIELD_READ)
+        return fprintf(stream, "nl_local_%zu.f%zu",
+                       copy_call_local(plan, node->field.base),
+                       node->field.index) >= 0;
     return v1_emit_scalar(stream, node);
 }
 
@@ -4865,7 +4923,7 @@ static bool copy_call_emit_actuals(FILE *stream, const NLCheckedFragment *f,
             !copy_call_emit_declaration(stream, f->context, actual->type,
                                         false) ||
             fprintf(stream, " nl_actual_%zu_%zu = ", id, i) < 0 ||
-            !copy_call_emit_value(stream, f, arg, depth) ||
+            !copy_call_emit_value(stream, f, arg, depth, plan) ||
             fputs(";\n", stream) < 0)
             return false;
         arg = actual->next_argument;
@@ -4931,13 +4989,14 @@ static bool copy_call_emit_invocation(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
                                    NLCheckedNodeId id,
-                                   const NLCheckedNodeView *item, size_t depth)
+                                   const NLCheckedNodeView *item, size_t depth,
+                                   const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *init = nl_checked_node_view(f, item->initializer);
     if (!v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
         !copy_call_emit_type(stream, f->context, init->type) ||
         fprintf(stream, " nl_pattern_%zu = ", id) < 0 ||
-        !copy_call_emit_value(stream, f, item->initializer, depth) ||
+        !copy_call_emit_value(stream, f, item->initializer, depth, plan) ||
         fputs(";\n", stream) < 0)
         return false;
     for (NLCheckedNodeId r = item->first_argument; r;) {
@@ -4947,9 +5006,11 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
                 stream, f->context, receiver->type,
                 copy_call_written(f, receiver->symbol)) ||
             fprintf(stream, " nl_local_%zu = nl_pattern_%zu.f%zu;\n",
-                    receiver->symbol, id, receiver->field_index) < 0 ||
+                    copy_call_local(plan, receiver->symbol), id,
+                    receiver->field_index) < 0 ||
             !v0_indent(stream, depth) ||
-            fprintf(stream, "(void)nl_local_%zu;\n", receiver->symbol) < 0)
+            fprintf(stream, "(void)nl_local_%zu;\n",
+                    copy_call_local(plan, receiver->symbol)) < 0)
             return false;
         r = receiver->next_argument;
     }
@@ -4958,14 +5019,14 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
 
 static bool copy_call_emit_return(FILE *stream, const NLCheckedFragment *f,
                                   NLCheckedNodeId id, size_t depth,
-                                  NLTypeId unit)
+                                  const CopyCallPlan *plan)
 {
     if (!v0_indent(stream, depth) || fputs("return", stream) < 0)
         return false;
     const NLCheckedNodeView *value = nl_checked_node_view(f, id);
-    if (value && value->type != unit &&
+    if (value && value->type != plan->unit &&
         (fputc(' ', stream) == EOF ||
-         !copy_call_emit_value(stream, f, id, depth)))
+         !copy_call_emit_value(stream, f, id, depth, plan)))
         return false;
     return fputs(";\n", stream) >= 0;
 }
@@ -5006,7 +5067,7 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
             fputc(' ', stream) == EOF ||
             !copy_call_emit_carry(stream, f, id, i) ||
             fputs(" = ", stream) < 0 ||
-            !copy_call_emit_value(stream, f, arg, depth) ||
+            !copy_call_emit_value(stream, f, arg, depth, plan) ||
             fputs(";\n", stream) < 0)
             return false;
         arg = input->next_argument;
@@ -5020,10 +5081,12 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
         if (!v0_indent(stream, depth + 1) ||
             !copy_call_emit_declaration(stream, iteration->context, type,
                                         copy_call_written(iteration, symbol)) ||
-            fprintf(stream, " nl_local_%zu = ", symbol) < 0 ||
+            fprintf(stream, " nl_local_%zu = ", copy_call_local(plan, symbol)) <
+                0 ||
             !copy_call_emit_carry(stream, f, id, i) ||
             fputs(";\n", stream) < 0 || !v0_indent(stream, depth + 1) ||
-            fprintf(stream, "(void)nl_local_%zu;\n", symbol) < 0)
+            fprintf(stream, "(void)nl_local_%zu;\n",
+                    copy_call_local(plan, symbol)) < 0)
             return false;
     }
     return copy_call_emit_block(stream, iteration, root, depth + 1, plan) &&
@@ -5046,7 +5109,7 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
                 (v0_indent(stream, depth) &&
                  copy_call_emit_loop_name(stream, "value", owner, loop) &&
                  fputs(" = ", stream) >= 0 &&
-                 copy_call_emit_value(stream, f, arg, depth) &&
+                 copy_call_emit_value(stream, f, arg, depth, plan) &&
                  fputs(";\n", stream) >= 0)) &&
                v0_indent(stream, depth) && fputs("break;\n", stream) >= 0;
     }
@@ -5058,7 +5121,7 @@ static bool copy_call_emit_loop_exit(FILE *stream, const NLCheckedFragment *f,
             !v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
             !copy_call_emit_type(stream, f->context, value->type) ||
             fprintf(stream, " nl_loop_next_%zu_%zu = ", id, i) < 0 ||
-            !copy_call_emit_value(stream, f, arg, depth) ||
+            !copy_call_emit_value(stream, f, arg, depth, plan) ||
             fputs(";\n", stream) < 0)
             return false;
         arg = value->next_argument;
@@ -5084,10 +5147,11 @@ static bool copy_call_emit_nested_block(FILE *stream,
                         fprintf(stream, " nl_block_result_%zu;\n", id) >= 0)) &&
            v0_indent(stream, depth) && fputs("{\n", stream) >= 0 &&
            copy_call_emit_block(stream, f, block, inside, plan) &&
-           (!result || (v0_indent(stream, inside) &&
-                        fprintf(stream, "nl_block_result_%zu = ", id) >= 0 &&
-                        copy_call_emit_value(stream, f, block->tail, inside) &&
-                        fputs(";\n", stream) >= 0)) &&
+           (!result ||
+            (v0_indent(stream, inside) &&
+             fprintf(stream, "nl_block_result_%zu = ", id) >= 0 &&
+             copy_call_emit_value(stream, f, block->tail, inside, plan) &&
+             fputs(";\n", stream) >= 0)) &&
            v0_indent(stream, depth) && fputs("}\n", stream) >= 0;
 }
 
@@ -5105,18 +5169,23 @@ static bool copy_call_emit_take(FILE *stream, const NLCheckedFragment *f,
            v0_indent(stream, depth) &&
            copy_call_emit_declaration(stream, f->context, take->type,
                                       copy_call_written(f, old->symbol)) &&
-           fprintf(stream, " nl_local_%zu = *(", old->symbol) >= 0 &&
+           fprintf(stream, " nl_local_%zu = *(",
+                   copy_call_local(plan, old->symbol)) >= 0 &&
            copy_call_emit_type(stream, f->context, take->type) &&
            fputs(" *)", stream) >= 0 &&
-           copy_call_emit_value(stream, f, pointer, depth) &&
+           copy_call_emit_value(stream, f, pointer, depth, plan) &&
            fputs(";\n", stream) >= 0 && v0_indent(stream, depth) &&
            copy_call_emit_declaration(stream, f->context, empty->type, false) &&
-           fprintf(stream, " nl_local_%zu = ", empty->symbol) >= 0 &&
-           copy_call_emit_value(stream, f, pointer, depth) &&
+           fprintf(stream,
+                   " nl_local_%zu = ", copy_call_local(plan, empty->symbol)) >=
+               0 &&
+           copy_call_emit_value(stream, f, pointer, depth, plan) &&
            fputs(";\n", stream) >= 0 && v0_indent(stream, depth) &&
-           fprintf(stream, "(void)nl_local_%zu;\n", old->symbol) >= 0 &&
+           fprintf(stream, "(void)nl_local_%zu;\n",
+                   copy_call_local(plan, old->symbol)) >= 0 &&
            v0_indent(stream, depth) &&
-           fprintf(stream, "(void)nl_local_%zu;\n", empty->symbol) >= 0;
+           fprintf(stream, "(void)nl_local_%zu;\n",
+                   copy_call_local(plan, empty->symbol)) >= 0;
 }
 
 static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
@@ -5143,7 +5212,7 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
         if (!copy_call_emit_expression(stream, f, init, depth, plan))
             return false;
         if (item->kind == NL_CHECKED_RETURN)
-            return copy_call_emit_return(stream, f, init, depth, plan->unit);
+            return copy_call_emit_return(stream, f, init, depth, plan);
         if (value->terminates)
             return true;
         if (item->kind == NL_CHECKED_BINDING && value->type != plan->unit) {
@@ -5151,17 +5220,19 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
                 !copy_call_emit_declaration(
                     stream, f->context, value->type,
                     copy_call_written(f, item->symbol)) ||
-                fprintf(stream, " nl_local_%zu = ", item->symbol) < 0 ||
-                !copy_call_emit_value(stream, f, init, depth) ||
+                fprintf(stream, " nl_local_%zu = ",
+                        copy_call_local(plan, item->symbol)) < 0 ||
+                !copy_call_emit_value(stream, f, init, depth, plan) ||
                 fputs(";\n", stream) < 0 || !v0_indent(stream, depth) ||
-                fprintf(stream, "(void)nl_local_%zu;\n", item->symbol) < 0)
+                fprintf(stream, "(void)nl_local_%zu;\n",
+                        copy_call_local(plan, item->symbol)) < 0)
                 return false;
         } else if (item->kind == NL_CHECKED_AGGREGATE_BINDING) {
-            if (!copy_call_emit_pattern(stream, f, id, item, depth))
+            if (!copy_call_emit_pattern(stream, f, id, item, depth, plan))
                 return false;
         } else if (value->type != plan->unit &&
                    (!v0_indent(stream, depth) || fputs("(void)", stream) < 0 ||
-                    !copy_call_emit_value(stream, f, init, depth) ||
+                    !copy_call_emit_value(stream, f, init, depth, plan) ||
                     fputs(";\n", stream) < 0)) {
             return false;
         }
@@ -5194,7 +5265,7 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
           !copy_call_emit_type(stream, f->context, node->type) ||
           fprintf(stream, " nl_if_value_%zu_%zu;\n", depth, id) < 0)) ||
         !v0_indent(stream, depth) || fputs("if (", stream) < 0 ||
-        !copy_call_emit_value(stream, f, node->initializer, depth) ||
+        !copy_call_emit_value(stream, f, node->initializer, depth, plan) ||
         fputs(") {\n", stream) < 0)
         return false;
     const size_t inside = depth + 1;
@@ -5207,7 +5278,7 @@ static bool copy_call_emit_selection(FILE *stream, const NLCheckedFragment *f,
             (!v0_indent(stream, inside) ||
              fprintf(stream, "nl_if_value_%zu_%zu = ", depth, id) < 0 ||
              !copy_call_emit_value(stream, arm->fragment, arm->block->tail,
-                                   inside) ||
+                                   inside, plan) ||
              fputs(";\n", stream) < 0))
             return false;
         if (!v0_indent(stream, depth) ||
@@ -5243,7 +5314,7 @@ static bool copy_call_emit_sum(FILE *stream, const NLCheckedFragment *f,
         (fputs(", .", stream) < 0 ||
          !copy_call_emit_variant_field(stream, sum, index) ||
          fputs(" = ", stream) < 0 ||
-         !copy_call_emit_value(stream, f, node->initializer, depth)))
+         !copy_call_emit_value(stream, f, node->initializer, depth, plan)))
         return false;
     return fputs("};\n", stream) >= 0;
 }
@@ -5264,7 +5335,7 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
         !v0_indent(stream, depth) ||
         !copy_call_emit_declaration(stream, f->context, input->type, false) ||
         fprintf(stream, " nl_matched_%zu_%zu = ", depth, id) < 0 ||
-        !copy_call_emit_value(stream, f, node->initializer, depth) ||
+        !copy_call_emit_value(stream, f, node->initializer, depth, plan) ||
         fputs(";\n", stream) < 0 ||
         (result &&
          (!v0_indent(stream, depth) ||
@@ -5300,7 +5371,8 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
                 !copy_call_emit_declaration(
                     stream, arm->context, bound,
                     !borrowed && copy_call_written(arm, root->symbol)) ||
-                fprintf(stream, " nl_local_%zu = ", root->symbol) < 0)
+                fprintf(stream, " nl_local_%zu = ",
+                        copy_call_local(plan, root->symbol)) < 0)
                 return false;
             /* Domain loans are static witnesses, including this projection
              * of the actual held payload. Their C carrier is zero. */
@@ -5314,7 +5386,8 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
                 return false;
             }
             if (fputs(";\n", stream) < 0 || !v0_indent(stream, inside) ||
-                fprintf(stream, "(void)nl_local_%zu;\n", root->symbol) < 0)
+                fprintf(stream, "(void)nl_local_%zu;\n",
+                        copy_call_local(plan, root->symbol)) < 0)
                 return false;
         }
         if (!copy_call_emit_block(stream, arm, body, inside, plan))
@@ -5322,7 +5395,7 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
         if (result && !root->terminates &&
             (!v0_indent(stream, inside) ||
              fprintf(stream, "nl_match_value_%zu_%zu = ", depth, id) < 0 ||
-             !copy_call_emit_value(stream, arm, body->tail, inside) ||
+             !copy_call_emit_value(stream, arm, body->tail, inside, plan) ||
              fputs(";\n", stream) < 0))
             return false;
         if ((!in_loop && !root->terminates &&
@@ -5381,7 +5454,7 @@ static bool copy_call_emit_integer_binary(FILE *stream,
             !v0_indent(stream, depth) ||
             fprintf(stream, "const %s nl_int_%zu_%zu = ",
                     shift && i ? "size_t" : integer->c_type, id, i) < 0 ||
-            !copy_call_emit_value(stream, f, actuals[i], depth) ||
+            !copy_call_emit_value(stream, f, actuals[i], depth, plan) ||
             fputs(";\n", stream) < 0)
             return false;
     const bool signed_type = integer->family == NL_INTEGER_SIGNED;
@@ -5461,11 +5534,12 @@ static bool copy_call_zero_constant(const NLCheckedFragment *f,
 
 static bool copy_call_emit_operand(FILE *stream, const NLCheckedFragment *f,
                                    NLCheckedNodeId id, size_t depth,
-                                   const char *side, NLCheckedNodeId operand)
+                                   const char *side, NLCheckedNodeId operand,
+                                   const CopyCallPlan *plan)
 {
     return v0_indent(stream, depth) &&
            fprintf(stream, "const size_t nl_%s_%zu = ", side, id) >= 0 &&
-           copy_call_emit_value(stream, f, operand, depth) &&
+           copy_call_emit_value(stream, f, operand, depth, plan) &&
            fputs(";\n", stream) >= 0;
 }
 
@@ -5519,18 +5593,19 @@ static bool copy_call_emit_binary(FILE *stream, const NLCheckedFragment *f,
                                right->kind != NL_CHECKED_USIZE_LITERAL);
     const bool capture_right = order && copy_call_zero_constant(f, rhs);
     return (!capture_left ||
-            copy_call_emit_operand(stream, f, id, depth, "left", lhs)) &&
+            copy_call_emit_operand(stream, f, id, depth, "left", lhs, plan)) &&
            copy_call_emit_expression(stream, f, rhs, depth, plan) &&
            (!capture_right ||
-            copy_call_emit_operand(stream, f, id, depth, "right", rhs)) &&
+            copy_call_emit_operand(stream, f, id, depth, "right", rhs, plan)) &&
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, node->type) &&
            fprintf(stream, " nl_binary_%zu = ", id) >= 0 &&
            (capture_left ? fprintf(stream, "nl_left_%zu", id) >= 0
-                         : copy_call_emit_value(stream, f, lhs, depth)) &&
+                         : copy_call_emit_value(stream, f, lhs, depth, plan)) &&
            fprintf(stream, " %s ", op) >= 0 &&
-           (capture_right ? fprintf(stream, "nl_right_%zu", id) >= 0
-                          : copy_call_emit_value(stream, f, rhs, depth)) &&
+           (capture_right
+                ? fprintf(stream, "nl_right_%zu", id) >= 0
+                : copy_call_emit_value(stream, f, rhs, depth, plan)) &&
            fputs(";\n", stream) >= 0;
 }
 
@@ -5549,7 +5624,7 @@ static bool copy_call_emit_product(FILE *stream, const NLCheckedFragment *f,
             !copy_call_emit_declaration(stream, f->context, field->type,
                                         false) ||
             fprintf(stream, " nl_member_%zu = ", a) < 0 ||
-            !copy_call_emit_value(stream, f, field->initializer, depth) ||
+            !copy_call_emit_value(stream, f, field->initializer, depth, plan) ||
             fputs(";\n", stream) < 0)
             return false;
         a = field->next_argument;
@@ -5584,7 +5659,7 @@ static bool copy_call_emit_array(FILE *stream, const NLCheckedFragment *f,
             !v0_indent(stream, depth) || fputs("const ", stream) < 0 ||
             !copy_call_emit_type(stream, f->context, member) ||
             fprintf(stream, " nl_element_%zu = ", a) < 0 ||
-            !copy_call_emit_value(stream, f, a, depth) ||
+            !copy_call_emit_value(stream, f, a, depth, plan) ||
             fputs(";\n", stream) < 0)
             return false;
         a = init->next_argument;
@@ -5615,19 +5690,19 @@ static bool copy_call_emit_change(FILE *stream, const NLCheckedFragment *f,
            v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, type) &&
            fprintf(stream, " nl_incoming_%zu = ", id) >= 0 &&
-           copy_call_emit_value(stream, f, incoming, depth) &&
+           copy_call_emit_value(stream, f, incoming, depth, plan) &&
            fputs(";\n", stream) >= 0 &&
            (node->kind == NL_CHECKED_STORE ||
             (v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
              copy_call_emit_type(stream, f->context, type) &&
              fprintf(stream, " nl_replace_old_%zu = *", id) >= 0 &&
-             copy_call_emit_value(stream, f, ref, depth) &&
+             copy_call_emit_value(stream, f, ref, depth, plan) &&
              fputs(";\n", stream) >= 0 &&
              (type != plan->unit ||
               (v0_indent(stream, depth) &&
                fprintf(stream, "(void)nl_replace_old_%zu;\n", id) >= 0)))) &&
            v0_indent(stream, depth) && fputc('*', stream) != EOF &&
-           copy_call_emit_value(stream, f, ref, depth) &&
+           copy_call_emit_value(stream, f, ref, depth, plan) &&
            fprintf(stream, " = nl_incoming_%zu;\n", id) >= 0;
 }
 
@@ -5764,7 +5839,7 @@ static bool copy_call_emit_heap(FILE *stream, const NLCheckedFragment *f,
         return false;
     if (node->kind == NL_CHECKED_RELEASE_HEAP)
         return fputs("nl_release_heap(", stream) >= 0 &&
-               copy_call_emit_value(stream, f, arg, depth) &&
+               copy_call_emit_value(stream, f, arg, depth, plan) &&
                fputs(");\n", stream) >= 0;
     const NLTypeEntry *sum = &f->context->types[node->type - 1];
     const NLTypeId element =
@@ -5775,7 +5850,7 @@ static bool copy_call_emit_heap(FILE *stream, const NLCheckedFragment *f,
            fprintf(stream, "if (nl_try_heap_array(&nl_result_%zu.", id) >= 0 &&
            copy_call_emit_variant_field(stream, sum, 1) &&
            fputs(", ", stream) >= 0 &&
-           copy_call_emit_value(stream, f, arg, depth) &&
+           copy_call_emit_value(stream, f, arg, depth, plan) &&
            fputs(", sizeof(", stream) >= 0 &&
            copy_call_emit_type(stream, f->context, element) &&
            fputs(")))\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
@@ -5835,18 +5910,19 @@ static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
                 arm->context->bindings[root->symbol - 1].view.type;
             if (!v0_indent(stream, inside) || fputs("const ", stream) < 0 ||
                 !copy_call_emit_type(stream, arm->context, bundle) ||
-                fprintf(stream,
-                        " nl_local_%zu = {nl_grant_%zu, nl_grant_%zu};\n",
-                        root->symbol, handle, handle) < 0 ||
+                fprintf(
+                    stream, " nl_local_%zu = {nl_grant_%zu, nl_grant_%zu};\n",
+                    copy_call_local(plan, root->symbol), handle, handle) < 0 ||
                 !v0_indent(stream, inside) ||
-                fprintf(stream, "(void)nl_local_%zu;\n", root->symbol) < 0)
+                fprintf(stream, "(void)nl_local_%zu;\n",
+                        copy_call_local(plan, root->symbol)) < 0)
                 return false;
         }
         if (!copy_call_emit_block(stream, arm, block, inside, plan) ||
             (value && !block->terminates &&
              (!v0_indent(stream, inside) ||
               fprintf(stream, "nl_match_value_%zu_%zu = ", depth, id) < 0 ||
-              !copy_call_emit_value(stream, arm, block->tail, inside) ||
+              !copy_call_emit_value(stream, arm, block->tail, inside, plan) ||
               fputs(";\n", stream) < 0)) ||
             !v0_indent(stream, depth) ||
             fputs(i == 0 ? "} else {\n" : "}\n", stream) < 0)
@@ -5870,7 +5946,7 @@ static bool copy_call_emit_grant_operation(FILE *stream,
     if (node->kind == NL_CHECKED_DOMAIN_FINALIZE)
         return nl_checked_node_view(f, left)->kind == NL_CHECKED_IDENTIFIER ||
                (v0_indent(stream, depth) && fputs("(void)", stream) >= 0 &&
-                copy_call_emit_value(stream, f, left, depth) &&
+                copy_call_emit_value(stream, f, left, depth, plan) &&
                 fputs(";\n", stream) >= 0);
     switch (node->kind) {
     case NL_CHECKED_INTO_SLOT:
@@ -5890,7 +5966,7 @@ static bool copy_call_emit_grant_operation(FILE *stream,
                        ref.access == NL_ACCESS_WRITE ? "" : "const ") >= 0 &&
                copy_call_emit_type(stream, f->context, ref.target) &&
                fputs(" *)", stream) >= 0 &&
-               copy_call_emit_value(stream, f, left, depth) &&
+               copy_call_emit_value(stream, f, left, depth, plan) &&
                fputs(";\n", stream) >= 0;
     }
     default:
@@ -5906,16 +5982,16 @@ static bool copy_call_emit_grant_operation(FILE *stream,
                      stream) >= 0 &&
                v0_indent(stream, depth + 1) &&
                fputs("nl_release_one((void *)", stream) >= 0 &&
-               copy_call_emit_value(stream, f, left, depth + 1) &&
+               copy_call_emit_value(stream, f, left, depth + 1, plan) &&
                fputs(");\n", stream) >= 0 && v0_indent(stream, depth) &&
                fputs("}\n", stream) >= 0;
     return fputs("*(", stream) >= 0 &&
            copy_call_emit_type(stream, f->context,
                                nl_checked_node_view(f, right)->type) &&
            fputs(" *)", stream) >= 0 &&
-           copy_call_emit_value(stream, f, left, depth) &&
+           copy_call_emit_value(stream, f, left, depth, plan) &&
            fputs(" = ", stream) >= 0 &&
-           copy_call_emit_value(stream, f, right, depth) &&
+           copy_call_emit_value(stream, f, right, depth, plan) &&
            fputs(";\n", stream) >= 0;
 }
 
@@ -5939,24 +6015,28 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
         (!v0_indent(stream, depth + 1) ||
          (loan->access == NL_ACCESS_READ && fputs("const ", stream) < 0) ||
          !copy_call_emit_type(stream, f->context, target) ||
-         fprintf(stream, " *const nl_local_%zu = ", loan->ref_symbol) < 0 ||
+         fprintf(stream, " *const nl_local_%zu = ",
+                 copy_call_local(plan, loan->ref_symbol)) < 0 ||
          (loan->from_ptr
               ? fputs("(const ", stream) < 0 ||
                     !copy_call_emit_type(stream, f->context, target) ||
                     fputs(" *)", stream) < 0
               : fputs("&", stream) < 0) ||
-         fprintf(stream, "nl_local_%zu", loan->source) < 0 ||
+         fprintf(stream, "nl_local_%zu", copy_call_local(plan, loan->source)) <
+             0 ||
          (node->field.present &&
           fprintf(stream, ".f%zu", node->field.index) < 0) ||
          fputs(";\n", stream) < 0 || !v0_indent(stream, depth + 1) ||
-         fprintf(stream, "(void)nl_local_%zu;\n", loan->ref_symbol) < 0))
+         fprintf(stream, "(void)nl_local_%zu;\n",
+                 copy_call_local(plan, loan->ref_symbol)) < 0))
         return false;
     if (!copy_call_emit_block(stream, f, body, depth + 1, plan))
         return false;
-    if (result && (!v0_indent(stream, depth + 1) ||
-                   fprintf(stream, "nl_loan_result_%zu = ", id) < 0 ||
-                   !copy_call_emit_value(stream, f, body->tail, depth + 1) ||
-                   fputs(";\n", stream) < 0))
+    if (result &&
+        (!v0_indent(stream, depth + 1) ||
+         fprintf(stream, "nl_loan_result_%zu = ", id) < 0 ||
+         !copy_call_emit_value(stream, f, body->tail, depth + 1, plan) ||
+         fputs(";\n", stream) < 0))
         return false;
     return v0_indent(stream, depth) && fputs("}\n", stream) >= 0;
 }
@@ -5977,7 +6057,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                (copy_call_emit_expression(stream, f, node->initializer, depth,
                                           plan) &&
                 v0_indent(stream, depth) && fputs("if (!(", stream) >= 0 &&
-                copy_call_emit_value(stream, f, node->initializer, depth) &&
+                copy_call_emit_value(stream, f, node->initializer, depth,
+                                     plan) &&
                 fputs(")) {\n", stream) >= 0 && v0_indent(stream, depth + 1) &&
                 fputs("fputs(\"NewLang: assertion failed\\n\", stderr);\n",
                       stream) >= 0 &&
@@ -6015,7 +6096,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                copy_call_emit_declaration(stream, f->context, node->type,
                                           false) &&
                fprintf(stream, " nl_field_ref_%zu = &(", id) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan) &&
                fprintf(stream, "->f%zu);\n", node->field.index) >= 0;
     if (kind == NL_CHECKED_DOMAIN_CREATE ||
         kind == NL_CHECKED_DOMAIN_FINALIZE || kind == NL_CHECKED_INTO_SLOT ||
@@ -6029,7 +6111,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                v0_indent(stream, depth) && fputs("const ", stream) >= 0 &&
                copy_call_emit_type(stream, f->context, node->type) &&
                fprintf(stream, " nl_read_%zu = *", id) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan) &&
                fputs(";\n", stream) >= 0 &&
                /* A unit result has no later use in the generated C. */
                (node->type != plan->unit ||
@@ -6056,7 +6139,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                                          plan) &&
                v0_indent(stream, depth) &&
                fprintf(stream, "const _Bool nl_binary_%zu = !", id) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan) &&
                fputs(";\n", stream) >= 0;
     if (kind == NL_CHECKED_INTEGER_NEGATION)
         return copy_call_emit_expression(stream, f, node->first_argument, depth,
@@ -6066,7 +6150,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
                fprintf(stream, " nl_binary_%zu = (", id) >= 0 &&
                copy_call_emit_type(stream, f->context, node->type) &&
                fputs(")(UINTMAX_C(0) - (uintmax_t)", stream) >= 0 &&
-               copy_call_emit_value(stream, f, node->first_argument, depth) &&
+               copy_call_emit_value(stream, f, node->first_argument, depth,
+                                    plan) &&
                fputs(");\n", stream) >= 0;
     if (nl_if_field_scalar_operation(kind) ||
         copy_call_address_comparison(kind))
@@ -6079,6 +6164,8 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
 static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
                                     const CopyCallPlan *plan, bool definition)
 {
+    if (plan->local_names)
+        *plan->local_names = (CopyCallLocalNames){0};
     const NLCheckedFragment *f = fn->body;
     const NLFunctionEntry *decl = copy_call_declaration(fn);
     if (fputs("static ", stream) < 0 ||
@@ -6098,15 +6185,16 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
             !copy_call_emit_declaration(
                 stream, f->context, decl->parameters[i],
                 copy_call_written(f, fn->first_formal + i)) ||
-            fprintf(stream, " nl_local_%zu", fn->first_formal + i) < 0)
+            fprintf(stream, " nl_local_%zu",
+                    copy_call_local(plan, fn->first_formal + i)) < 0)
             return false;
     if (!definition)
         return fputs(");\n", stream) >= 0;
     if (fputs(")\n{\n", stream) < 0)
         return false;
     for (size_t i = 0; i < decl->count; ++i)
-        if (fprintf(stream, "    (void)nl_local_%zu;\n", fn->first_formal + i) <
-            0)
+        if (fprintf(stream, "    (void)nl_local_%zu;\n",
+                    copy_call_local(plan, fn->first_formal + i)) < 0)
             return false;
     if (decl->enters_cycle && !decl->summary &&
         fputs("    (void)nl_stack;\n", stream) < 0)
@@ -6122,7 +6210,7 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
     if (!copy_call_emit_block(stream, f, root, 1, plan))
         return false;
     if (!root->terminates &&
-        !copy_call_emit_return(stream, f, root->tail, 1, plan->unit))
+        !copy_call_emit_return(stream, f, root->tail, 1, plan))
         return false;
     return fputs("}\n\n", stream) >= 0;
 }

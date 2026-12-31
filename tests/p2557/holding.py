@@ -242,10 +242,10 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
     source.write_text(selected.replace("let unused = close_letter(second);", "unit;"))
     reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
 
-    # This invocation can return a known Sealed tag or a conditional package.
-    # A later call gets different specialized bodies, so neither may be used
-    # as a common C17 continuation even though both paths CHECK successfully.
-    source = output / "owner-effectful-incompatible-c17.nl"
+    # The reached path carries the same real owner as before. Its returned
+    # tag can use the other path's empty tag as well, so both checked calls
+    # to close_letter contain the complete runtime match.
+    source = output / "owner-effectful-widened-c17.nl"
     source.write_text(selected[:selected.index("fn main()")] + """fn main() -> unit {
     let first = open_letter(u8(5));
     let second = open_letter(u8(6));
@@ -259,13 +259,8 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
     }
 }
 """)
-    run(compiler, "--check", source)
-    generated = output / f"{source.stem}.c"
-    generated.write_bytes(SENTINEL)
-    result = run(compiler, "--emit-c17-to", generated, source, expected=4)
-    if (result.stdout or b"owner continuations need different C17 plans"
-            not in result.stderr or generated.read_bytes() != SENTINEL):
-        raise SystemExit(f"{source.name}: expected staged C17 refusal, got {result}")
+    native(compiler, cc, flags, source, output,
+           (tried[0], tried[1], "A1:1 N2:1 F1", tried[3]))
 
     export = """fn choose_for_c() -> u8 {
     let first = open_letter(u8(5));

@@ -6890,7 +6890,10 @@ static int emit_custody_paths(FILE *output, const NLCheckedFragment *entry,
         const NLCheckedFragment *world =
             i ? entry->custody_paths[i - 1] : entry;
         const NLEntryEvidence evidence = nl_h_custody_entry_evidence(world);
-        CopyCallPlan plan = {.compare_custody_paths = true, .source = source};
+        CopyCallLocalNames names;
+        CopyCallPlan plan = {.compare_custody_paths = true,
+                             .source = source,
+                             .local_names = &names};
         const CopyCallAdmission admission =
             copy_call_prepare(&plan, world, evidence, true);
         if (admission != COPY_CALL_READY) {

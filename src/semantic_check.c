@@ -14173,6 +14173,38 @@ done:
     return same;
 }
 
+/* Widen just the returned tag. The existing payload, its Allocation and
+ * Domain, and the constructor witness stay attached to their own origins. */
+static bool widen_custody_path_result(Check *check, NLCheckedResult *result,
+                                      const NLSemanticContext *peer,
+                                      NLValueId other, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLValueId original = result->value;
+    NLSemanticValueView value = c->values[original - 1];
+    size_t owner, empty;
+    if (!nl_custody_conditional_sum(peer, other, &owner, &empty) ||
+        value.variant != owner || value.carrier != NL_CARRIER_LOOSE ||
+        !value.sum_payload ||
+        c->types[value.type - 1].variant_types[empty - 1] ||
+        !nl_ordinary_sum_package(c, value.type, original))
+        return true;
+    value.variant = 0;
+    value.absent_variants =
+        ~(nl_sem_variant_bit(owner) | nl_sem_variant_bit(empty));
+    const NLValueId widened = new_value(check, value, span);
+    if (!widened)
+        return false;
+    c->values[value.sum_payload - 1].sum_owner = widened;
+    nl_sem_end_value(c, original);
+    result->value = widened;
+    return host(check,
+                nl_custody_conditional_sum(c, widened, NULL, NULL)
+                    ? NL_CHECK_OK
+                    : NL_CHECK_INTERNAL_ERROR,
+                span);
+}
+
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
 {
     const bool logical = syntax->kind == NL_SYNTAX_LOGICAL_IF;
@@ -14464,11 +14496,12 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         NLSemanticValueView condition_value;
         /* A path chosen while checking a whole body does not establish the
          * condition of an executable invocation. */
-        const bool known = (check->definition || !check->paths) &&
-                           nl_guard_scalar_value(c, cond.results[0].value,
-                                                 cond.type, &condition_value) &&
-                           condition_value.scalar_known &&
-                           condition_value.scalar_value <= 1;
+        const bool condition_known =
+            nl_guard_scalar_value(c, cond.results[0].value, cond.type,
+                                  &condition_value) &&
+            condition_value.scalar_known && condition_value.scalar_value <= 1;
+        const bool known =
+            condition_known && (check->definition || !check->paths);
         const bool known_results =
             custody_return_edges(c, types[0], post, results);
         if ((!known || !known_results) && !check->in_source_loan) {
@@ -14481,7 +14514,8 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             if (check->status != NL_CHECK_OK)
                 return 0;
         }
-        if (!known && known_results && !check->definition && !paths &&
+        bool runtime_owner_choice = false;
+        if (!condition_known && known_results && !check->definition &&
             !check->in_source_loan && check->loop_routes &&
             check->body_function &&
             custody_outcome_body(c, &c->functions[check->body_function - 1])) {
@@ -14493,8 +14527,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             const NLCheckedFragment *arm = nl_logical_right_arm(
                 check->artifact, condition, &decisive, &right);
             const NLCheckedNodeView *rhs = nl_checked_node_view(arm, right);
-            if (rhs && rhs->kind == NL_CHECKED_REGISTERED_CALL &&
-                rhs->argument_count == 0)
+            runtime_owner_choice = rhs &&
+                                   rhs->kind == NL_CHECKED_REGISTERED_CALL &&
+                                   rhs->argument_count == 0;
+            if (runtime_owner_choice && !paths)
                 check->loop_routes->custody_paths = true;
         }
         if (known_results && (known || (part(check, true) && paths))) {
@@ -14510,12 +14546,18 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             if (!replay)
                 return 0;
             const NLCheckedNodeView selected = *view(check, replay);
+            NLCheckedResult result = selected.results[0];
+            if (runtime_owner_choice && paths && paths->sites->custody_joins &&
+                !widen_custody_path_result(check, &result, post[1 - pick],
+                                           results[1 - pick].value,
+                                           syntax->span))
+                return 0;
             NLCheckedNodeView *choice = reissue(check, id);
             choice->tail = replay;
             choice->type = selected.type;
             choice->variant = pick + 1;
             choice->result_count = selected.result_count;
-            choice->results[0] = selected.results[0];
+            choice->results[0] = result;
             if (!host(check, nl_if_return_finish(check->artifact, id, c),
                       syntax->span))
                 return 0;
