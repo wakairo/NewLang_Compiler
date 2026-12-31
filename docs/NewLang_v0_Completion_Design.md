@@ -97,6 +97,14 @@
 
 固定回帰は過去の受理・拒否・実行を再検証する。上の公開9例は修復・一般化を進める開発用の集合とする。独立判定は、Mが裁定した所有直和の再梱包、二つの所有引数の独立終了、片方を返す普通のIF、MATCH腕からのbreak、同Return、Copy選択と長さ、成功フラグと長さの7系統で、Rが新作の正例1・負例1ずつを先に固定する。CHECK、名前付きC17、正例の必要なnativeと成功・失敗の経路、負例の理由と出力保全を照合する。失敗した系統を修復したら、新規原本で同じ規模を再判定する。仕様の下限外と精度許容を理由付きで記録し、判定後の有効な反例は版の保証記録に追加する。
 
+### 第31回の基線と追加判定
+
+実main `677dd17f97d34cbd6e2dc51e4d7571594906e103`、tree `0f08e1c4a8bc2ce56892aa6b72dbb6820a3b33f2` を基線にする。第29回の公開9行は #2650・#2651で修復し、第30回の公開台帳で各値・責務・退出を照合した。第30回に単一所有者の終了、Copy直和の返却、a10の未消費実引数の返却、i1・i2・i5の入れ子MATCHからの退出を採用した。#2270は同じ採用treeの独立審査で、公開前認証と拒否後の元状態保全を照合した。旧#2201の12件は履歴の `NOT_RUN` とする。 [公開台帳](https://github.com/wakairo/NewLang_Evidence/blob/fc30485d86866b4a3d04a99201393733881df36d/cycle30/c/ledger/README.md) · [#2270の独立審査](https://github.com/wakairo/NewLang_Compiler/issues/2270#issuecomment-8220096010) · [第30回実mainの検証](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8224311570)
+
+追加の版内判定には、分岐で選んだ実所有者の `let` 後の利用、関数結果への移転、入れ子IF、短絡条件、MATCH腕の結果と終了、単一active loopからの実所有者のReturnと同一元の運搬を含める。各到達辺について、選んだ実元、その元を運ぶ値、他方の責務の終了を、通常CHECKと名前付きC17の両方で確かめる。公開原本は開発用として使う。 [基線台帳](https://github.com/wakairo/NewLang_Evidence/blob/691062cafb36e10c87d8b4e02bebfe0c6cfc7e3f/cycle31/c/ledger/BASELINE.md) · [公開入力の規範裁定](https://github.com/wakairo/NewLang_Evidence/tree/c65caa4dee0d6f9a0b3f9856b2ce097d9f26042b/cycle31_m)
+
+独立試験は新作正20・負4を `ptr` 系と `HeapArray` 系で半数ずつ事前に固定し、通常CHECKとC17生成、必要なnative経路、負例の理由と出力保全を照合する。旧正22、旧負5、第29回の旧7系統は同じ最終候補で別回帰とする。旧負5本が拒否されても、目的の規範まで到達した本数を別に記録する。版の宣言は固定treeの証拠と結び、採用後に見つかった版内反例は当該版の既知の不具合として追跡する。 [独立試験の事前固定](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8241723557)
+
 ### 三つの完成の評価
 
 | 評価 | 判定に使う観測 |
