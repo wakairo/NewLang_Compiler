@@ -26,14 +26,14 @@ def two_allocation_traces(size):
     )
 
 
-def native(compiler, cc, flags, source, output, traces):
+def native(compiler, cc, flags, source, output, traces, *, first_failure=0):
     generated = output / f"{source.stem}.c"
     binary = output / source.stem
     run(compiler, "--check", source)
     run(compiler, "--emit-c17-to", generated, source)
     run(cc, *flags, generated, TRACE,
         "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
-    for failed, trace in enumerate(traces):
+    for failed, trace in enumerate(traces, start=first_failure):
         env = dict(os.environ, P2507_FAIL=str(failed))
         result = run(binary, env=env)
         if result.stderr or result.stdout.split() != trace.encode().split():
@@ -261,6 +261,44 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
 """)
     native(compiler, cc, flags, source, output,
            (tried[0], tried[1], "A1:1 N2:1 F1", tried[3]))
+
+    variants = selected.replace("Vacant, Sealed(Claim)", "Vacant, Denied, Sealed(Claim)")
+    variants = variants.replace("Vacant => { u8(0) },",
+                                "Vacant => { u8(0) },\n        Denied => { u8(1) },")
+    start = variants.index("fn open_letter(")
+    stop = variants.index("fn probe()", start)
+    second = variants[start:stop].replace("open_letter(", "open_denied(")
+    second = second.replace("Cabinet::Vacant", "Cabinet::Denied")
+    variants = variants[:stop] + second + variants[stop:]
+    variants = variants.replace("let second = open_letter(u8(6));",
+                                "let second = open_denied(u8(6));")
+    source = output / "owner-effectful-distinct-tags.nl"
+    source.write_text(variants)
+    native(compiler, cc, flags, source, output, tried)
+
+    source = output / "owner-effectful-vacant.nl"
+    source.write_text(variants.replace("assert(seal <= u8(6))",
+                                       "assert(seal == u8(0))"))
+    native(compiler, cc, flags, source, output, (tried[1],), first_failure=1)
+
+    denied = variants.replace("choose(first, second, true)",
+                              "choose(second, first, true)")
+    denied = denied.replace("assert(seal <= u8(6))", "assert(seal == u8(1))")
+    denied_trace = (tried[2],)
+    source = output / "owner-effectful-denied.nl"
+    source.write_text(denied)
+    native(compiler, cc, flags, source, output, denied_trace, first_failure=2)
+
+    source = output / "owner-effectful-denied-payload.nl"
+    source.write_text(denied.replace("Denied, Sealed(Claim)",
+                                     "Denied(u8), Sealed(Claim)")
+                      .replace("Denied => { u8(1) }", "Denied(code) => { code }")
+                      .replace("Cabinet::Denied }", "Cabinet::Denied(u8(1)) }"))
+    native(compiler, cc, flags, source, output, denied_trace, first_failure=2)
+
+    source = output / "owner-effectful-distinct-tags-leak.nl"
+    source.write_text(variants.replace("let unused = close_letter(second);", "unit;"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
 
     export = """fn choose_for_c() -> u8 {
     let first = open_letter(u8(5));

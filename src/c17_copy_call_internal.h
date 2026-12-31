@@ -1748,7 +1748,9 @@ static bool copy_call_custody_return_join(const NLCheckedFragment *f,
     if (!tail || tail->result_count != 1 || tail->type != root->type)
         return false;
     const NLValueId normal = tail->results[0].value;
-    if (normal == result && !(others & (others - 1)))
+    /* A tail with no separate Return already has its own checked tag set. */
+    if (normal == result &&
+        (!nl_control_exits_count(f->exits) || !(others & (others - 1))))
         return true;
     NLSemanticValueView follow;
     if (!nl_semantic_value_view(c, normal, &follow))
@@ -2177,6 +2179,22 @@ static bool copy_call_invocation(CopyCallPlan *plan, CopyCallFrame *frame,
     return true;
 }
 
+/* A known owner contributes only its owning tag. Conditional carriers also
+ * contribute the independently checked set of tags with no owner. */
+static bool copy_call_custody_path_tags(const NLSemanticContext *c,
+                                        NLTypeId type, NLValueId id,
+                                        size_t owner, uint64_t *others)
+{
+    NLSemanticValueView value;
+    if (!nl_semantic_value_view(c, id, &value) || value.type != type)
+        return false;
+    size_t actual_owner;
+    if (nl_custody_sum_cases(c, id, &actual_owner, others))
+        return actual_owner == owner;
+    *others = 0;
+    return value.variant == owner && nl_ordinary_sum_package(c, type, id);
+}
+
 /* The selected continuation must carry the same payload as the checked arm
  * reached by this actual condition. A call using it has its own C17 body. */
 static bool copy_call_custody_outcome(const NLCheckedFragment *f,
@@ -2203,46 +2221,61 @@ static bool copy_call_custody_outcome(const NLCheckedFragment *f,
     if (edge->root->terminates || edge->root->result_count != 1)
         return false;
     const NLValueId selected_id = choice->results[0].value;
-    size_t owned, other;
-    if (nl_custody_conditional_sum(c, selected_id, &owned, &other)) {
-        size_t original_owned, original_other;
+    size_t owned;
+    uint64_t others;
+    if (nl_custody_sum_cases(c, selected_id, &owned, &others)) {
         const NLSemanticValueView selected = c->values[selected_id - 1];
+        uint64_t original_tags;
+        if (selected.type != choice->type ||
+            !copy_call_custody_path_tags(post, choice->type, result, owned,
+                                         &original_tags) ||
+            (original_tags & ~others))
+            return false;
         const NLSemanticValueView original = post->values[result - 1];
-        if (plan->compare_custody_paths && !actual.scalar_known &&
-            original.variant == owned &&
-            !c->types[choice->type - 1].variant_types[other - 1]) {
-            const NLCheckedIfArmParts *peer = &parts->arms[2 - choice->variant];
+        if (!copy_call_same_owner(post, original.sum_payload, c,
+                                  selected.sum_payload))
+            return false;
+        const NLCheckedIfArmParts *peer = &parts->arms[2 - choice->variant];
+        const NLSemanticContext *peer_world = peer->fragment->context;
+        NLSemanticValueView peer_value = {0};
+        const uint64_t peer_only = others & ~original_tags;
+        if (peer_only) {
             const NLCheckedNodeView *replay =
                 nl_checked_node_view(f, choice->tail);
             const NLValueId previous = replay ? replay->results[0].value : 0;
-            /* The reached arm closed its peer. The other arm determines
-             * the additional empty tag. Widening the wrapper must not
-             * disturb the reached arm's exact payload or its constructor. */
-            *widened =
-                peer->root->result_count == 1 &&
-                nl_custody_conditional_sum(peer->fragment->context,
-                                           peer->root->results[0].value,
-                                           &original_owned, &original_other) &&
-                owned == original_owned && other == original_other &&
-                nl_ordinary_sum_package(post, choice->type, result) &&
-                nl_ordinary_sum_package(c, choice->type, previous) &&
-                c->values[previous - 1].variant == owned &&
-                c->values[previous - 1].carrier == NL_CARRIER_ENDED &&
-                c->values[previous - 1].sum_payload == selected.sum_payload &&
-                copy_call_same_owner(post, original.sum_payload, c,
-                                     selected.sum_payload);
-            return *widened;
+            const NLValueId alternative = peer->root->results[0].value;
+            uint64_t peer_tags, previous_tags;
+            /* The peer supplies only additional tags. Its payload cannot
+             * replace the reached arm's exact Allocation, root or Domain. */
+            if (!plan->compare_custody_paths || actual.scalar_known ||
+                peer->root->terminates || peer->root->result_count != 1 ||
+                !copy_call_custody_path_tags(peer_world, choice->type,
+                                             alternative, owned, &peer_tags) ||
+                others != (original_tags | peer_tags) ||
+                !copy_call_custody_path_tags(c, choice->type, previous, owned,
+                                             &previous_tags) ||
+                previous_tags != original_tags ||
+                c->values[previous - 1].carrier != NL_CARRIER_ENDED ||
+                c->values[previous - 1].sum_payload != selected.sum_payload)
+                return false;
+            peer_value = peer_world->values[alternative - 1];
         }
-        if (!nl_custody_conditional_sum(post, result, &original_owned,
-                                        &original_other) ||
-            owned != original_owned || other != original_other)
-            return false;
-        return copy_call_same_owner(post, original.sum_payload, c,
-                                    selected.sum_payload) &&
-               nl_custody_same_copy_payload(
-                   post, nl_sem_payload_bounds(&original, other), c,
-                   nl_sem_payload_bounds(&selected, other),
-                   c->types[choice->type - 1].variant_types[other - 1]);
+        const NLTypeEntry *type = &c->types[choice->type - 1];
+        for (size_t tag = 1; tag <= type->view.variant_count; ++tag) {
+            const uint64_t bit = nl_sem_variant_bit(tag);
+            if (!(others & bit))
+                continue;
+            const bool import = (peer_only & bit) != 0;
+            if (!nl_custody_same_copy_payload(
+                    import ? peer_world : post,
+                    nl_sem_payload_bounds(import ? &peer_value : &original,
+                                          tag),
+                    c, nl_sem_payload_bounds(&selected, tag),
+                    type->variant_types[tag - 1]))
+                return false;
+        }
+        *widened = peer_only != 0;
+        return true;
     }
     if (!nl_ordinary_sum_package(c, choice->type, selected_id) ||
         !nl_ordinary_sum_package(post, choice->type, result))

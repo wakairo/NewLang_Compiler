@@ -13948,17 +13948,19 @@ static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
     return nl_h_custody_merge_arm_exits(owner, choice, arm);
 }
 
-static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
+static bool custody_return_edges(const Check *check, NLTypeId type,
                                  const NLSemanticContext *const edges[2],
                                  const NLCheckedResult results[2])
 {
+    const NLSemanticContext *c = check->context;
     if (!nl_custody_sum_type(c, type))
         return false;
+    size_t tags[2];
     size_t owners = 0;
     for (size_t i = 0; i < 2; ++i) {
         const NLValueId value = results[i].value;
         size_t tag = 0;
-        if (!nl_custody_conditional_sum(edges[i], value, &tag, NULL)) {
+        if (!nl_custody_sum_cases(edges[i], value, &tag, NULL)) {
             if (!nl_ordinary_sum_package(edges[i], type, value))
                 return false;
             tag = edges[i]->values[value - 1].variant;
@@ -13966,10 +13968,13 @@ static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
         const NLSemanticValueView sum = edges[i]->values[value - 1];
         if (sum.type != type || sum.carrier != NL_CARRIER_LOOSE || !tag)
             return false;
+        tags[i] = tag;
         owners +=
             nl_custody_owner_type(c, c->types[type - 1].variant_types[tag - 1]);
     }
-    return owners != 0;
+    /* A definition also checks pairs of non-owning formals. Different tags
+     * still have separate exits even though neither can carry an owner. */
+    return owners != 0 || (check->definition && tags[0] != tags[1]);
 }
 
 static bool record_custody_outcomes(Check *, NLValueId,
@@ -14182,24 +14187,50 @@ static bool widen_custody_path_result(Check *check, NLCheckedResult *result,
     NLSemanticContext *c = check->context;
     const NLValueId original = result->value;
     NLSemanticValueView value = c->values[original - 1];
-    size_t owner, empty;
-    if (!nl_custody_conditional_sum(peer, other, &owner, &empty) ||
-        value.variant != owner || value.carrier != NL_CARRIER_LOOSE ||
-        !value.sum_payload ||
-        c->types[value.type - 1].variant_types[empty - 1] ||
-        !nl_ordinary_sum_package(c, value.type, original))
+    size_t owner, selected_owner;
+    uint64_t peer_tags, selected_tags = 0;
+    if (!nl_custody_sum_cases(peer, other, &owner, &peer_tags) ||
+        value.carrier != NL_CARRIER_LOOSE || !value.sum_payload)
         return true;
+    if (nl_custody_sum_cases(c, original, &selected_owner, &selected_tags)
+            ? selected_owner != owner
+            : value.variant != owner ||
+                  !nl_ordinary_sum_package(c, value.type, original))
+        return true;
+    if (!(peer_tags & ~selected_tags))
+        return true;
+    const NLSemanticValueView peer_value = peer->values[other - 1];
+    NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
+    const size_t tags = c->types[value.type - 1].view.variant_count;
+    for (size_t tag = 1; tag <= tags; ++tag) {
+        const uint64_t bit = nl_sem_variant_bit(tag);
+        if (selected_tags & bit)
+            bounds[tag - 1] = nl_sem_payload_bounds(&value, tag);
+        else if (peer_tags & bit) {
+            const NLValueId proof = nl_sem_payload_bounds(&peer_value, tag);
+            if (!proof)
+                continue;
+            const CopyIncoming source = {peer, proof};
+            bounds[tag - 1] = join_copy_packages(check, &source, 1, span);
+            if (!bounds[tag - 1])
+                return false;
+            nl_sem_end_value(c, bounds[tag - 1]);
+        }
+    }
     value.variant = 0;
     value.absent_variants =
-        ~(nl_sem_variant_bit(owner) | nl_sem_variant_bit(empty));
+        ~(nl_sem_variant_bit(owner) | selected_tags | peer_tags);
     const NLValueId widened = new_value(check, value, span);
-    if (!widened)
+    if (!widened ||
+        !host(check,
+              nl_sem_set_payload_bounds(c, &c->values[widened - 1], bounds),
+              span))
         return false;
     c->values[value.sum_payload - 1].sum_owner = widened;
     nl_sem_end_value(c, original);
     result->value = widened;
     return host(check,
-                nl_custody_conditional_sum(c, widened, NULL, NULL)
+                nl_custody_sum_cases(c, widened, NULL, NULL)
                     ? NL_CHECK_OK
                     : NL_CHECK_INTERNAL_ERROR,
                 span);
@@ -14503,7 +14534,7 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         const bool known =
             condition_known && (check->definition || !check->paths);
         const bool known_results =
-            custody_return_edges(c, types[0], post, results);
+            custody_return_edges(check, types[0], post, results);
         if ((!known || !known_results) && !check->in_source_loan) {
             if (join_custody_result(check, id, types[0], post, results, NULL,
                                     syntax->span) ||
