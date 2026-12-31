@@ -26,14 +26,14 @@ def two_allocation_traces(size):
     )
 
 
-def native(compiler, cc, flags, source, output, traces):
+def native(compiler, cc, flags, source, output, traces, *, first_failure=0):
     generated = output / f"{source.stem}.c"
     binary = output / source.stem
     run(compiler, "--check", source)
     run(compiler, "--emit-c17-to", generated, source)
     run(cc, *flags, generated, TRACE,
         "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
-    for failed, trace in enumerate(traces):
+    for failed, trace in enumerate(traces, start=first_failure):
         env = dict(os.environ, P2507_FAIL=str(failed))
         result = run(binary, env=env)
         if result.stderr or result.stdout.split() != trace.encode().split():
@@ -74,6 +74,32 @@ def verify_heap_length_choices(compiler, cc, flags, output):
         assert text.count(before) == 1
         source.write_text(text.replace(before, after))
         reject(compiler, source, "SPAN-ELEMENT-BOUNDS", output)
+
+
+def verify_returned_owner_field_length(compiler, cc, flags, output):
+    source = INPUTS / "heap-length-owner-field.nl"
+    traces = (
+        "A1:13x1 A2:4x1 F2 F1 A3:13x1 A4:4x1 F3 F4",
+        "N1:13x1 A2:13x1 A3:4x1 F2 F3",
+        "A1:13x1 N2:4x1 F1 A3:13x1 A4:4x1 F3 F4",
+        "A1:13x1 A2:4x1 F2 F1 N3:13x1",
+        "A1:13x1 A2:4x1 F2 F1 A3:13x1 N4:4x1 F3",
+    )
+    native(compiler, cc, flags, source, output, traces)
+    observed = "let observed = through_copy(flag);"
+    index = "element(s, usize(12))"
+    text = source.read_text()
+    assert text.count(observed) == text.count(index) == 1
+    direct = output / "heap-length-direct-owner-field.nl"
+    direct.write_text(text.replace(observed, "let observed = flag;"))
+    native(compiler, cc, flags, direct, output, traces)
+    unrelated = output / "heap-length-unrelated-owner-field.nl"
+    unrelated.write_text(text.replace(observed, "let observed = true;"))
+    reject(compiler, unrelated, "SPAN-ELEMENT-BOUNDS", output)
+    invalid_type = output / "heap-length-invalid-skipped-index.nl"
+    invalid_type.write_text(text.replace(observed, "let observed = false;")
+                            .replace(index, "element(s, false)"))
+    reject(compiler, invalid_type, "SPAN-INDEX-TYPE", output)
 
 
 def verify_independent_owners(compiler, cc, flags, output):
@@ -179,6 +205,127 @@ def verify_owner_result_origins(compiler, cc, flags, output):
                       .replace("assert(why > u8(9))", "assert(why == u8(11))")
                       .replace("assert(seal == u8(5))", "assert(seal == u8(11))"))
     native(compiler, cc, flags, source, output, ("", ""))
+
+
+def verify_effectful_owner_choice(compiler, cc, flags, output):
+    original = (INPUTS / "owner-origin-result.nl").read_text()
+    probe = """fn probe() -> bool {
+    match try_heap_array<u8>(usize(2)) {
+        None => { false },
+        Some(scratch) => { release_heap(scratch); true },
+    }
+}
+
+"""
+    original = original.replace("fn choose(", probe + "fn choose(")
+    original = original.replace("seal == u8(5) || seal == u8(0)", "seal <= u8(6)")
+    tried = ("A1:1 A2:1 A3:2x1 F3 F2 F1",
+             "N1:1 A2:1 A3:2x1 F3 F2",
+             "A1:1 N2:1 A3:2x1 F3 F1", "A1:1 A2:1 N3:2x1 F1 F2")
+    skipped = ("N1:1 A2:1 F2", "A1:1 N2:1 F1")
+    for operator, left, traces in (
+        ("&&", "true", tried),
+        ("&&", "false", ("A1:1 A2:1 F1 F2", *skipped)),
+        ("||", "true", ("A1:1 A2:1 F2 F1", *skipped)),
+        ("||", "false", tried),
+    ):
+        name = "and" if operator == "&&" else "or"
+        source = output / f"owner-effectful-{name}-{left}.nl"
+        source.write_text(original.replace("if (pick_first)",
+                                           f"if (pick_first {operator} probe())")
+                          .replace("choose(first, second, true)",
+                                   f"choose(first, second, {left})"))
+        native(compiler, cc, flags, source, output, traces)
+
+    selected = original.replace("if (pick_first)", "if (pick_first && probe())")
+    source = output / "owner-effectful-leak.nl"
+    source.write_text(selected.replace("let unused = close_letter(second);", "unit;"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+    # The reached path carries the same real owner as before. Its returned
+    # tag can use the other path's empty tag as well, so both checked calls
+    # to close_letter contain the complete runtime match.
+    source = output / "owner-effectful-widened-c17.nl"
+    source.write_text(selected[:selected.index("fn main()")] + """fn main() -> unit {
+    let first = open_letter(u8(5));
+    let second = open_letter(u8(6));
+    match second {
+        Vacant => { let n = close_letter(first); assert(n <= u8(5)) },
+        Sealed(claim) => {
+            let chosen = choose(first, Cabinet::Sealed(claim), true);
+            let seal = close_letter(chosen);
+            assert(seal <= u8(6))
+        },
+    }
+}
+""")
+    native(compiler, cc, flags, source, output,
+           (tried[0], tried[1], "A1:1 N2:1 F1", tried[3]))
+
+    variants = selected.replace("Vacant, Sealed(Claim)", "Vacant, Denied, Sealed(Claim)")
+    variants = variants.replace("Vacant => { u8(0) },",
+                                "Vacant => { u8(0) },\n        Denied => { u8(1) },")
+    start = variants.index("fn open_letter(")
+    stop = variants.index("fn probe()", start)
+    second = variants[start:stop].replace("open_letter(", "open_denied(")
+    second = second.replace("Cabinet::Vacant", "Cabinet::Denied")
+    variants = variants[:stop] + second + variants[stop:]
+    variants = variants.replace("let second = open_letter(u8(6));",
+                                "let second = open_denied(u8(6));")
+    source = output / "owner-effectful-distinct-tags.nl"
+    source.write_text(variants)
+    native(compiler, cc, flags, source, output, tried)
+
+    source = output / "owner-effectful-vacant.nl"
+    source.write_text(variants.replace("assert(seal <= u8(6))",
+                                       "assert(seal == u8(0))"))
+    native(compiler, cc, flags, source, output, (tried[1],), first_failure=1)
+
+    denied = variants.replace("choose(first, second, true)",
+                              "choose(second, first, true)")
+    denied = denied.replace("assert(seal <= u8(6))", "assert(seal == u8(1))")
+    denied_trace = (tried[2],)
+    source = output / "owner-effectful-denied.nl"
+    source.write_text(denied)
+    native(compiler, cc, flags, source, output, denied_trace, first_failure=2)
+
+    source = output / "owner-effectful-denied-payload.nl"
+    source.write_text(denied.replace("Denied, Sealed(Claim)",
+                                     "Denied(u8), Sealed(Claim)")
+                      .replace("Denied => { u8(1) }", "Denied(code) => { code }")
+                      .replace("Cabinet::Denied }", "Cabinet::Denied(u8(1)) }"))
+    native(compiler, cc, flags, source, output, denied_trace, first_failure=2)
+
+    source = output / "owner-effectful-distinct-tags-leak.nl"
+    source.write_text(variants.replace("let unused = close_letter(second);", "unit;"))
+    reject(compiler, source, "P6-AVAILABILITY-JOIN", output)
+
+    export = """fn choose_for_c() -> u8 {
+    let first = open_letter(u8(5));
+    let second = open_letter(u8(6));
+    close_letter(choose(first, second, true))
+}
+"""
+    declarations = selected[:selected.index("fn main()")]
+    source = output / "owner-effectful-experimental-export.nl"
+    source.write_text(declarations + export)
+    refused = run(compiler, "--experimental-c17-u8-export", "choose_for_c",
+                  source, expected=3)
+    if refused.stdout or b"[P13-JOIN-PRECISION]" not in refused.stderr:
+        raise SystemExit(f"{source.name}: expected export precision refusal, got {refused}")
+
+    source = output / "owner-effectful-c-library.nl"
+    source.write_text(declarations + "export(c) " + export)
+    library = output / "owner_effectful_c_library"
+    outputs = [library.with_suffix(ext) for ext in (".c", ".h")]
+    for produced in outputs:
+        produced.write_bytes(SENTINEL)
+    for args in (("--check",), ("--emit-c-library", library)):
+        refused = run(compiler, *args, source, expected=3)
+        if refused.stdout or b"[P13-JOIN-PRECISION]" not in refused.stderr:
+            raise SystemExit(f"{source.name}: expected library precision refusal, got {refused}")
+    if any(produced.read_bytes() != SENTINEL for produced in outputs):
+        raise SystemExit(f"{source.name}: changed a named library output on rejection")
 
 
 def verify_nested_owner_loop_exits(compiler, cc, flags, output):
@@ -540,9 +687,11 @@ def main():
         owner_call = INPUTS / "unentered-owner-call.nl"
         native(compiler, cc, flags, owner_call, output, ("",))
         verify_heap_length_choices(compiler, cc, flags, output)
+        verify_returned_owner_field_length(compiler, cc, flags, output)
         verify_independent_owners(compiler, cc, flags, output)
         verify_single_owner_copy_sum(compiler, cc, flags, output)
         verify_owner_result_origins(compiler, cc, flags, output)
+        verify_effectful_owner_choice(compiler, cc, flags, output)
         verify_owner_loop_exits(compiler, cc, flags, output)
         verify_nested_owner_loop_exits(compiler, cc, flags, output)
         # The discarded arm still checks the direct call's actual type.

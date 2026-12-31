@@ -6876,6 +6876,73 @@ static int report_unsupported(const NLSource *source, const NLSyntaxTree *unit,
     return report_error("V1-BACKEND-UNSUPPORTED", message, path, 4);
 }
 
+/* CHECK retained each complete path, including the continuation that receives
+ * the selected owner. Publish one C17 program only if every authenticated
+ * graph lowers to it. In particular, a tag-specialized callee cannot stand
+ * for another path that needs different code. */
+static int emit_custody_paths(FILE *output, const NLCheckedFragment *entry,
+                              const NLSource *source, const char *path)
+{
+    char *common = NULL;
+    size_t length = 0;
+    int result = 0;
+    for (size_t i = 0; i <= entry->custody_path_count; ++i) {
+        const NLCheckedFragment *world =
+            i ? entry->custody_paths[i - 1] : entry;
+        const NLEntryEvidence evidence = nl_h_custody_entry_evidence(world);
+        CopyCallLocalNames names;
+        CopyCallPlan plan = {.compare_custody_paths = true,
+                             .source = source,
+                             .local_names = &names};
+        const CopyCallAdmission admission =
+            copy_call_prepare(&plan, world, evidence, true);
+        if (admission != COPY_CALL_READY) {
+            if (admission == COPY_CALL_INVALID)
+                result = report_error(
+                    "V0-C-EVIDENCE", "invalid checked entry evidence", path, 1);
+            else if (admission == COPY_CALL_RESOURCE)
+                result = report_error(
+                    "V0-C-RESOURCE",
+                    "integer range replay workspace unavailable", path, 1);
+            else
+                result = report_error(
+                    "V1-BACKEND-UNSUPPORTED",
+                    "an owner continuation has no checked C17 plan", path, 4);
+            break;
+        }
+        char *text = NULL;
+        size_t size = 0;
+        FILE *stage = open_memstream(&text, &size);
+        bool emitted = false;
+        if (stage) {
+            nl_h_custody_hold(world);
+            emitted = copy_call_emit(stage, &plan, plan.entry_function);
+            nl_h_custody_release(world);
+            emitted = fclose(stage) == 0 && emitted;
+        }
+        if (!emitted)
+            result = report_error("V0-C-OUTPUT", "failed to stage Checked-C",
+                                  path, 1);
+        else if (!common) {
+            common = text;
+            length = size;
+            text = NULL;
+        } else if (size != length || memcmp(common, text, size))
+            result = report_error(
+                "V1-BACKEND-UNSUPPORTED",
+                "owner continuations need different C17 plans", path, 4);
+        free(text);
+        if (result)
+            break;
+    }
+    if (!result &&
+        (fwrite(common, 1, length, output) != length || fflush(output) != 0))
+        result =
+            report_error("V0-C-OUTPUT", "failed to emit Checked-C", path, 1);
+    free(common);
+    return result;
+}
+
 /* The contract modes differ only in an assertion. Every one that the unit
  * writes counts, also one in a function that nothing calls. */
 static bool unit_asserts(const NLSyntaxTree *unit)
@@ -7112,6 +7179,12 @@ static int compile_v0_reading(const char *path, bool check_only,
         goto invalid_evidence;
 
     const bool refuses_assume = assume_contracts && unit_asserts(unit);
+    if (entry->custody_path_count) {
+        if (refuses_assume)
+            goto unsupported_contracts;
+        result = emit_custody_paths(output, entry, source, path);
+        goto cleanup;
+    }
     const NLCheckedNodeId root = nl_checked_root(entry);
     const NLCheckedNodeView *root_view = nl_checked_node_view(entry, root);
     const NLCheckedFragment *entry_body = nl_checked_call_body(entry, root);

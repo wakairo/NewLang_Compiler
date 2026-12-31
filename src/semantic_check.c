@@ -142,7 +142,8 @@ static ProofWork wide_proofs(size_t first)
 typedef struct CallAnswers CallAnswers;
 typedef struct {
     bool ordinary_only, shaped;
-    bool wide; /* every function uses the wide search for relations */
+    bool wide;          /* every function uses the wide search for relations */
+    bool custody_paths; /* a checked short circuit needs an owner choice */
     ProofWork *proofs;
     CallAnswers *answers; /* of the calls of one entry, or NULL */
 } LoopRoutes;
@@ -188,6 +189,7 @@ typedef struct {
     bool closing;         /* the paths of the whole body are too many */
     bool changed;         /* this pass only learns */
     bool full;            /* out of host memory */
+    bool custody_joins;   /* keep closed conditional grants on these paths */
 } PathSites;
 
 /* One path through the joins that would mix different links. A body whose
@@ -13946,17 +13948,19 @@ static NLCheckStatus merge_arm_exits(Check *check, NLCheckedNodeId choice,
     return nl_h_custody_merge_arm_exits(owner, choice, arm);
 }
 
-static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
+static bool custody_return_edges(const Check *check, NLTypeId type,
                                  const NLSemanticContext *const edges[2],
                                  const NLCheckedResult results[2])
 {
+    const NLSemanticContext *c = check->context;
     if (!nl_custody_sum_type(c, type))
         return false;
+    size_t tags[2];
     size_t owners = 0;
     for (size_t i = 0; i < 2; ++i) {
         const NLValueId value = results[i].value;
         size_t tag = 0;
-        if (!nl_custody_conditional_sum(edges[i], value, &tag, NULL)) {
+        if (!nl_custody_sum_cases(edges[i], value, &tag, NULL)) {
             if (!nl_ordinary_sum_package(edges[i], type, value))
                 return false;
             tag = edges[i]->values[value - 1].variant;
@@ -13964,10 +13968,13 @@ static bool custody_return_edges(const NLSemanticContext *c, NLTypeId type,
         const NLSemanticValueView sum = edges[i]->values[value - 1];
         if (sum.type != type || sum.carrier != NL_CARRIER_LOOSE || !tag)
             return false;
+        tags[i] = tag;
         owners +=
             nl_custody_owner_type(c, c->types[type - 1].variant_types[tag - 1]);
     }
-    return owners != 0;
+    /* A definition also checks pairs of non-owning formals. Different tags
+     * still have separate exits even though neither can carry an owner. */
+    return owners != 0 || (check->definition && tags[0] != tags[1]);
 }
 
 static bool record_custody_outcomes(Check *, NLValueId,
@@ -14169,6 +14176,64 @@ done:
     nl_semantic_destroy(projected);
     nl_semantic_destroy(closed);
     return same;
+}
+
+/* Widen just the returned tag. The existing payload, its Allocation and
+ * Domain, and the constructor witness stay attached to their own origins. */
+static bool widen_custody_path_result(Check *check, NLCheckedResult *result,
+                                      const NLSemanticContext *peer,
+                                      NLValueId other, NLSourceSpan span)
+{
+    NLSemanticContext *c = check->context;
+    const NLValueId original = result->value;
+    NLSemanticValueView value = c->values[original - 1];
+    size_t owner, selected_owner;
+    uint64_t peer_tags, selected_tags = 0;
+    if (!nl_custody_sum_cases(peer, other, &owner, &peer_tags) ||
+        value.carrier != NL_CARRIER_LOOSE || !value.sum_payload)
+        return true;
+    if (nl_custody_sum_cases(c, original, &selected_owner, &selected_tags)
+            ? selected_owner != owner
+            : value.variant != owner ||
+                  !nl_ordinary_sum_package(c, value.type, original))
+        return true;
+    if (!(peer_tags & ~selected_tags))
+        return true;
+    const NLSemanticValueView peer_value = peer->values[other - 1];
+    NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
+    const size_t tags = c->types[value.type - 1].view.variant_count;
+    for (size_t tag = 1; tag <= tags; ++tag) {
+        const uint64_t bit = nl_sem_variant_bit(tag);
+        if (selected_tags & bit)
+            bounds[tag - 1] = nl_sem_payload_bounds(&value, tag);
+        else if (peer_tags & bit) {
+            const NLValueId proof = nl_sem_payload_bounds(&peer_value, tag);
+            if (!proof)
+                continue;
+            const CopyIncoming source = {peer, proof};
+            bounds[tag - 1] = join_copy_packages(check, &source, 1, span);
+            if (!bounds[tag - 1])
+                return false;
+            nl_sem_end_value(c, bounds[tag - 1]);
+        }
+    }
+    value.variant = 0;
+    value.absent_variants =
+        ~(nl_sem_variant_bit(owner) | selected_tags | peer_tags);
+    const NLValueId widened = new_value(check, value, span);
+    if (!widened ||
+        !host(check,
+              nl_sem_set_payload_bounds(c, &c->values[widened - 1], bounds),
+              span))
+        return false;
+    c->values[value.sum_payload - 1].sum_owner = widened;
+    nl_sem_end_value(c, original);
+    result->value = widened;
+    return host(check,
+                nl_custody_sum_cases(c, widened, NULL, NULL)
+                    ? NL_CHECK_OK
+                    : NL_CHECK_INTERNAL_ERROR,
+                span);
 }
 
 static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
@@ -14462,13 +14527,14 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         NLSemanticValueView condition_value;
         /* A path chosen while checking a whole body does not establish the
          * condition of an executable invocation. */
-        const bool known = (check->definition || !check->paths) &&
-                           nl_guard_scalar_value(c, cond.results[0].value,
-                                                 cond.type, &condition_value) &&
-                           condition_value.scalar_known &&
-                           condition_value.scalar_value <= 1;
+        const bool condition_known =
+            nl_guard_scalar_value(c, cond.results[0].value, cond.type,
+                                  &condition_value) &&
+            condition_value.scalar_known && condition_value.scalar_value <= 1;
+        const bool known =
+            condition_known && (check->definition || !check->paths);
         const bool known_results =
-            custody_return_edges(c, types[0], post, results);
+            custody_return_edges(check, types[0], post, results);
         if ((!known || !known_results) && !check->in_source_loan) {
             if (join_custody_result(check, id, types[0], post, results, NULL,
                                     syntax->span) ||
@@ -14478,6 +14544,25 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
                 return id;
             if (check->status != NL_CHECK_OK)
                 return 0;
+        }
+        bool runtime_owner_choice = false;
+        if (!condition_known && known_results && !check->definition &&
+            !check->in_source_loan && check->loop_routes &&
+            check->body_function &&
+            custody_outcome_body(c, &c->functions[check->body_function - 1])) {
+            /* The logical IF already verified the right operand's frame.
+             * An independent call with no actuals cannot take either
+             * incoming owner from the selector. */
+            NLCheckedNodeId right = 0;
+            size_t decisive;
+            const NLCheckedFragment *arm = nl_logical_right_arm(
+                check->artifact, condition, &decisive, &right);
+            const NLCheckedNodeView *rhs = nl_checked_node_view(arm, right);
+            runtime_owner_choice = rhs &&
+                                   rhs->kind == NL_CHECKED_REGISTERED_CALL &&
+                                   rhs->argument_count == 0;
+            if (runtime_owner_choice && !paths)
+                check->loop_routes->custody_paths = true;
         }
         if (known_results && (known || (part(check, true) && paths))) {
             size_t pick = 0;
@@ -14492,12 +14577,18 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             if (!replay)
                 return 0;
             const NLCheckedNodeView selected = *view(check, replay);
+            NLCheckedResult result = selected.results[0];
+            if (runtime_owner_choice && paths && paths->sites->custody_joins &&
+                !widen_custody_path_result(check, &result, post[1 - pick],
+                                           results[1 - pick].value,
+                                           syntax->span))
+                return 0;
             NLCheckedNodeView *choice = reissue(check, id);
             choice->tail = replay;
             choice->type = selected.type;
             choice->variant = pick + 1;
             choice->result_count = selected.result_count;
-            choice->results[0] = selected.results[0];
+            choice->results[0] = result;
             if (!host(check, nl_if_return_finish(check->artifact, id, c),
                       syntax->span))
                 return 0;
@@ -14703,16 +14794,15 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
         if (output == 0 ||
             (!link && !join_bounds(check, output, incoming, 2, syntax->span)))
             return 0;
-        NLSemanticValueView selection;
-        const bool selected = (owning || logical) &&
-                              nl_guard_scalar_value(c, cond.results[0].value,
-                                                    cond.type, &selection) &&
-                              selection.scalar_known &&
-                              selection.scalar_value <= 1;
-        const size_t active = selected && !selection.scalar_value;
         if (logical) {
             /* Both operands were checked. Only the evaluated operand supplies
              * the Boolean result when the left operand is already known. */
+            NLSemanticValueView selection;
+            const bool selected =
+                nl_guard_scalar_value(c, cond.results[0].value, cond.type,
+                                      &selection) &&
+                selection.scalar_known && selection.scalar_value <= 1;
+            const size_t active = selected && !selection.scalar_value;
             const NLSemanticValueView a =
                 post[active]->values[results[active].value - 1];
             const NLSemanticValueView b =
@@ -14724,15 +14814,10 @@ static NLCheckedNodeId source_if(Check *check, const NLSyntaxView *syntax)
             c->values[output - 1].scalar_value =
                 c->values[output - 1].scalar_known ? a.scalar_value : 0;
         }
-        if (owning && selected) {
-            /* Both worlds satisfied the join above. The evaluated selector
-             * only narrows facts about the result of its reached edge. */
-            keep_common_length(check, output, &incoming[active], 1,
-                               parted.value, syntax->span);
-        } else {
-            keep_common_length(check, output, incoming, 2, parted.value,
-                               syntax->span);
-        }
+        /* A length shared by both arms can keep its original. Otherwise keep
+         * the joined length so a later proof can follow each supplying arm. */
+        keep_common_length(check, output, incoming, 2, parted.value,
+                           syntax->span);
     }
     if (opaque) {
         if (!host(check, nl_h_unchecked_prepare(check->artifact), syntax->span))
@@ -19927,8 +20012,10 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
         return id;
     }
     if (ordinary && carries && normal_type != 1) {
-        if (normal == 2 && (check->definition || !paths) && !check->loop &&
-            !check->in_source_loan && nl_custody_sum_type(c, normal_type) &&
+        if (normal == 2 &&
+            (check->definition || !paths || paths->sites->custody_joins) &&
+            !check->loop && !check->in_source_loan &&
+            nl_custody_sum_type(c, normal_type) &&
             fresh_custody_frame(check, id, normal_type, syntax->span)) {
             const NLCheckedFragment *const missed =
                 nl_checked_match_arm(check->artifact, id, 0);
@@ -23171,10 +23258,22 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
 {
     Check walk = {.status = status, .diagnostic = *diagnostic};
     const Check joined = walk;
-    PathSites sites = {0};
+    const NLSyntaxView *root = nl_syntax_node_view(nl_syntax_tree_root(tree));
+    PathSites sites = {
+        .custody_joins =
+            entry == CHECK_EXPRESSION && routes->custody_paths &&
+            !context->external_arguments && root->kind == NL_SYNTAX_EXPR_CALL &&
+            !root->data.call.argument_count &&
+            nl_array4_word(nl_syntax_tree_source(tree), root->data.call.callee,
+                           "main") &&
+            status == NL_CHECK_ANALYSIS_PRECISION_LIMIT &&
+            !strcmp(diagnostic->diagnostic.code, "P13-JOIN-PRECISION")};
     Paths paths = {.sites = &sites};
     walk.paths = &paths;
     size_t worlds = 0;
+    NLCheckedFragment *retained[PATH_WORLDS] = {0};
+    size_t count = 0;
+    bool again;
     do {
         NLSemanticContext *world = NULL;
         NLCheckedFragment *artifact = NULL;
@@ -23182,14 +23281,48 @@ static NLCheckStatus check_fragment_paths(LoopRoutes *routes,
         if (walk.status == NL_CHECK_OK)
             walk.status = check_fragment_by(routes, walk.paths, world, tree,
                                             &artifact, &walk.diagnostic, entry);
+        if (sites.custody_joins && artifact && !sites.closing &&
+            paths.used == paths.known && !paths.limited && !sites.changed) {
+            artifact->destroy_context = nl_semantic_destroy;
+            retained[count++] = artifact;
+            artifact = NULL;
+            world = NULL;
+        }
         nl_checked_destroy(artifact);
         nl_semantic_destroy(world);
-    } while (another_path(&walk, &joined, &worlds));
+        again = another_path(&walk, &joined, &worlds);
+        if (!worlds)
+            while (count)
+                nl_checked_destroy(retained[--count]);
+    } while (again);
+    if (sites.custody_joins && walk.status == NL_CHECK_OK &&
+        (count != worlds || count < 2))
+        inherit_check_diagnostic(&walk, &joined);
     if (walk.status == NL_CHECK_OK) {
+        /* Each trial checked the complete invocation. Keep the other worlds
+         * so lowering can require one program that works on every path. */
+        NLCheckedFragment **alternatives = NULL;
+        if (count > 1) {
+            alternatives = malloc((count - 1) * sizeof(*alternatives));
+            if (!alternatives)
+                (void)host(&walk, NL_CHECK_OUT_OF_MEMORY,
+                           joined.diagnostic.span);
+        }
         paths = (Paths){.sites = &sites};
-        walk.status = check_fragment_by(routes, walk.paths, context, tree, out,
-                                        &walk.diagnostic, entry);
+        if (walk.status == NL_CHECK_OK)
+            walk.status = check_fragment_by(routes, walk.paths, context, tree,
+                                            out, &walk.diagnostic, entry);
+        if (walk.status == NL_CHECK_OK && alternatives) {
+            memcpy(alternatives, retained + 1,
+                   (count - 1) * sizeof(*alternatives));
+            (*out)->custody_paths = alternatives;
+            (*out)->custody_path_count = count - 1;
+            count = 1;
+        } else
+            free(alternatives);
     }
+    while (count)
+        nl_checked_destroy(retained[--count]);
     free(sites.sites);
     if (walk.status != NL_CHECK_OK)
         *diagnostic = walk.diagnostic;

@@ -368,6 +368,8 @@ typedef struct NLJoinRoom {
 } NLJoinRoom;
 struct NLCheckedFragment {
     NLJoinRoom *join_rooms; /* owned, for the joins under way */
+    struct NLCheckedFragment **custody_paths; /* other checked entry worlds */
+    size_t custody_path_count;
     struct NLHOriginOwner *h_origin;
     struct NLIfFieldProof *if_fields;
     void (*destroy_if_fields)(NLCheckedFragment *);

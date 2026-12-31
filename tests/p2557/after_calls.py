@@ -92,8 +92,8 @@ def apart(call):
             "if (usize(0) < len(s)) { read(element(s, a)) } else { u8(0) } }")
 
 
-def condition(call):
-    return ("fn tried(c: bool, x: usize, s: span<read,u8>) -> u8 { let a = x < len(s); let z = false; "
+def condition(call, initial="false"):
+    return (f"fn tried(c: bool, x: usize, s: span<read,u8>) -> u8 {{ let a = x < len(s); let z = {initial}; "
             f"{call}; if (a) {{ read(element(s, x)) }} else {{ u8(0) }} }}")
 
 
@@ -124,6 +124,9 @@ def carried(name):
             "if (i < n) { continue(i + usize(1), usize(0)); } else { break v; } } else { break u8(0); } } }")
 
 
+SWAP_FLAGS = "loan_write(a) { |r| loan_write(z) { |q| trade(r, q) } }"
+
+
 PAIRS = {
     "inner, a payload": (matched(below("read(p@j)", "inner(p, n)")), matched(below("read(p@i)", "inner(p, n)"))),
     "a field of a payload": (matched(below("read(p@j)", "number(p@j, n)")), matched(below("read(p@i)", "number(p@j, n)"))),
@@ -137,7 +140,7 @@ PAIRS = {
     "a local owner": (local_owner("t", "used(r, n)"), local_owner("t", "turns(r, true)")),
     "a field of a local owner": (local_owner("t@used", "number(r, n)"), local_owner("t@on", "flag(r, true)")),
     "an owner that is taken apart": (apart("used(r, n)"), apart("turns(r, true)")),
-    "two bools that are exchanged": (condition("loan_write(a) { |r| loan_write(z) { |q| trade(r, q) } }"),
+    "two bools that are exchanged": (condition(SWAP_FLAGS, initial="c"),
                                      condition("loan_write(z) { |r| flag(r, c) }")),
     "a bool that a ref names": (lent_flag("flag(a, c)"), lent_flag("flag(z, c)")),
     "a swap of what two refs name": (lent_flag("trade(z, a)"), lent_flag("flags(z, c)")),
@@ -186,6 +189,8 @@ def check(case):
 
 
 cases = [(name, wanted, tried) for name, pair in PAIRS.items() for wanted, tried in zip((3, 0), pair)]
+# Swapping in a known false makes the access unreachable.
+cases.append(("a swap makes the guard false", 0, condition(SWAP_FLAGS)))
 with ThreadPoolExecutor(4) as pool:
     faults = [fault for found in pool.map(check, cases) for fault in found]
 print("\n".join(faults) or f"{len(cases)} functions as expected")
