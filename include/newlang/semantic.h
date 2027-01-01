@@ -264,6 +264,10 @@ typedef struct {
     NLDiagnostic diagnostic;
     NLSourceSpan span;
     NLArithmeticProofDiagnostic arithmetic;
+    /* Set where an operator is refused although its two sides have one type,
+     * which has the kind operand_type. */
+    bool same_operands;
+    NLSemanticTypeKind operand_type;
 } NLCheckDiagnostic;
 
 /* Draft17.27 §18.1a closed conditional definition of a terminal receiver.
