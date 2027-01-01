@@ -14634,11 +14634,21 @@ static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
     choice->results[0] = (NLCheckedResult){type, result};
     if (check->result_world)
         retain_entry_world(check, check->result_world);
-    same =
-        edges[0].payload || edges[1].payload ||
-        host(check,
-             nl_h_custody_record_copy_match_join(check->artifact, id, entry, 0),
-             span);
+    /* Where neither arm hands on an owner, they have to give the same. */
+    const NLSemanticValueView *const empty = &entry->values[result - 1];
+    same = edges[0].payload || edges[1].payload;
+    if (!same && empty->variant) {
+        same = true;
+        for (size_t i = 0; same && i < 2; ++i)
+            same = nl_custody_same_copy_payload(
+                entry, empty->sum_payload, edges[i].checked,
+                edges[i].checked->values[results[i].value - 1].sum_payload,
+                entry->types[type - 1].variant_types[empty->variant - 1]);
+        same = same && host(check,
+                            nl_h_custody_record_copy_match_join(check->artifact,
+                                                                id, entry, 0),
+                            span);
+    }
 done:
     forget_selected_owners(edges, 2);
     return same;

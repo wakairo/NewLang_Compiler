@@ -198,6 +198,12 @@ MORE = (
     ("known and given back by both arms of a match", TWO, "",
      "match open(u8(2)) { Vacant => { u8(0) }, Sealed(a) => { let k = Cabinet::Sealed(a); "
      "let j = match open(u8(4)) { Vacant => { k }, Sealed(y) => { let w = shut(y); k }, }; close(j) }, }", None),
+    ("no owner under either tag", THREE, "",
+     "let k = if (q == u8(1)) { Cabinet::Vacant } else { Cabinet::Refused(u8(3)) }; close(k)", None),
+    ("no owner from a match that ends one", TWO + "sum Box { Gone(u8), Kept(Claim), Lost }\n", "fn end(b: Box) -> u8 { "
+     "match b { Gone(v) => { v }, Kept(z) => { shut(z) }, Lost => { u8(0) }, } }",
+     "let k = match open(u8(2)) { Vacant => { Box::Gone(u8(1)) }, Sealed(y) => { let w = shut(y); Box::Gone(u8(2)) }, }; "
+     "end(k)", "CUSTODY-MATCH-CONTINUATION"),
     ("one arm ends what it carries", TWO, "", ROUND % (
         "a", "if (p == u8(1)) { l } else { let x = close(l); l }"), "P3-USE-AFTER-CONSUME"),
     ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "CUSTODY-MATCH-CONTINUATION"),

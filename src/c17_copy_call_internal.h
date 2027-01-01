@@ -2613,7 +2613,8 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
     if ((custody_result && (!optional_custody || entered != 2)) ||
         (optional_custody &&
          (match->item_count != entered ||
-          (!match->terminates && !joined_change && !custody_result) ||
+          (!match->terminates && !joined_change && !custody_result &&
+           (owned || !match->normal_frame_unchanged)) ||
           f->context->definition_owner_values)))
         return false;
     if (optional_custody && match->item_count != sum->view.variant_count &&
