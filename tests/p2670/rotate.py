@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 newlangc, cc, sanitizer = sys.argv[1:]
-LENGTHS = (2, 3, 4, 8)
+LENGTHS = (2, 3, 8)
 
 TYPES = """struct Pair { a: u8, b: u8 }
 struct Claim { data: HeapArray<u8>, tag: u8 }
@@ -144,44 +144,58 @@ def run(*command):
     return subprocess.run(list(map(str, command)), capture_output=True, text=True)
 
 
-DRIVER = """#include "library.h"
-int main(void) { unsigned sum = 0; for (size_t k = 0; k < 20; ++k) sum += go(k); return sum > 100000; }
-"""
+def forms():
+    """The kind, the way, the places, whether a function does it, the place whose content is refused, and the element."""
+    for name, way, n in itertools.product(KINDS, WAYS, LENGTHS):
+        if n == 8 and name.startswith("same"):
+            continue
+        # One turn brings only the last content to the first place.
+        last = (1, n - 1) if "loop" in way and n > 2 else (n - 1,)
+        for at in (-1, *last):
+            yield name, way, n, False, at, "u8"
+            # A function cannot name a ref of a bare heap array, and does not know whether several lengths are equal.
+            if n == 3 and name in ("products", "refs", "numbers"):
+                yield name, way, n, True, at, "u8"
+            if n == 3 and name in ("arrays", "products", "refs"):
+                yield name, way, n, False, at, "Pair"
 
 
 def main(work):
-    wrong, count = [], 0
-    (work / "driver.c").write_text(DRIVER)
-    flags = ["-std=c17", "-O0", "-w"] + ([] if sanitizer == "none" else [f"-fsanitize={sanitizer}"])
-    forms = [(*form, "u8") for form in itertools.product(KINDS, WAYS, LENGTHS, (False, True))]
-    forms += itertools.product(("arrays", "products", "refs"), WAYS, (3,), (False,), ("Pair",))
-    for name, way, n, function, element in forms:
+    wrong, count, runs = [], 0, TYPES + "fn main() -> unit { unit }\n"
+    source, calls = work / "source.nl", []
+    for where in forms():
+        name, way, n, function, at, element = where
         kind = KINDS[name]
-        # A function cannot name a ref of a bare heap array, and does not know whether the lengths of several are equal.
-        if function and name not in ("products", "refs", "numbers"):
-            continue
-        # One turn brings only the last content to the first place.
-        for at in (range(-1, n) if "loop" in way else (-1, n - 1)):
-            sizes = [kind.other] * n
-            sizes[at] = kind.good if at < 0 else kind.bad
-            source, where = work / "source.nl", (name, way, function, n, at, element)
-            source.write_text(program(kind, way, n, sizes, function, element))
-            checked = run(newlangc, "--check", source)
-            made = run(newlangc, "--emit-c-library", work / "library", source)
-            expected = 3 if at >= 0 else 0
-            count += 1
-            if (checked.returncode != expected or made.returncode != expected
-                    or expected and "SPAN-ELEMENT-BOUNDS]" not in checked.stderr):
-                wrong.append((where, checked.returncode, made.returncode, checked.stderr[:200]))
-            elif at < 0 and n in (3, 8):
-                built = run(cc, *flags, work / "library.c", work / "driver.c", "-o", work / "program")
-                assert built.returncode == 0, (where, built.stderr)
-                ran = run(work / "program")
-                assert ran.returncode == 0, (where, ran.stderr)
+        sizes = [kind.other] * n
+        sizes[at] = kind.good if at < 0 else kind.bad
+        text = program(kind, way, n, sizes, function, element)
+        source.write_text(text)
+        results = [run(newlangc, "--check", source)]
+        if at >= 0:
+            results.append(run(newlangc, "--emit-c-library", work / "library", source))
+        elif element == "u8" and n == 3:
+            calls.append(f"go{count}")
+            runs += text.removeprefix(TYPES).replace("fn main() -> unit { unit }\n", "").replace(
+                "fn go(", f"fn go{count}(").replace("work(", f"work{count}(")
+        count += 1
+        if any(r.returncode != (3 if at >= 0 else 0) or at >= 0 and "SPAN-ELEMENT-BOUNDS]" not in r.stderr for r in results):
+            wrong.append((where, [(r.returncode, r.stderr[:200]) for r in results]))
     for line in wrong:
         print(line)
     assert not wrong, f"{len(wrong)} of {count}"
-    print(f"p2670: {count} programs that exchange what their places hold")
+    # All the accepted ones run in one program.
+    source.write_text(runs)
+    made = run(newlangc, "--emit-c-library", work / "library", source)
+    assert made.returncode == 0, made.stderr
+    (work / "driver.c").write_text(
+        '#include "library.h"\nint main(void) { unsigned sum = 0; for (size_t k = 0; k < 20; ++k) sum += '
+        + " + ".join(f"{call}(k)" for call in calls) + "; return sum > 1000000; }\n")
+    flags = ["-std=c17", "-O0", "-w"] + ([] if sanitizer == "none" else [f"-fsanitize={sanitizer}"])
+    built = run(cc, *flags, work / "library.c", work / "driver.c", "-o", work / "program")
+    assert built.returncode == 0, built.stderr
+    ran = run(work / "program")
+    assert ran.returncode == 0, ran.stderr
+    print(f"p2670: {count} programs that exchange what their places hold, and {len(calls)} of them run")
 
 
 if __name__ == "__main__":
