@@ -113,6 +113,9 @@ PASSES = {
 }
 TAKEN = "match %s { Vacant => { Cabinet::Vacant }, Sealed(z) => { %s }, }"
 PICKED = "if (p == u8(1)) { %s } else { let x = shut(z); Cabinet::Vacant }"
+BOTH = "if (p == u8(1)) { %s } else { Cabinet::Sealed(z) }"
+PARTS = "r: ptr<Letter>, o: Allocation, d: LifetimeDomain, t: u8, p: u8"
+WHOLE = "let z = Claim { root: r, room: o, rule: d, tag: t }; "
 PLACES = (
     ("in a function", "fn step(k: Cabinet) -> Cabinet { " + TAKEN % ("k", "%s") + " }", "close(step(open(u8(2))))"),
     ("in place", "", "let k = open(u8(2)); let j = " + TAKEN % ("k", "%s") + "; close(j)"),
@@ -122,32 +125,74 @@ PLACES = (
      "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { close(step(z, p)) }, }"),
     ("in an arm in a match", "fn step(k: Cabinet, p: u8) -> Cabinet { " + TAKEN % ("k", PICKED) + " }",
      "close(step(open(u8(2)), p))"),
+    ("in an arm of a known match", "fn step(k: Cabinet, p: u8) -> Cabinet { " + TAKEN % ("k", PICKED) + " }",
+     "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { close(step(Cabinet::Sealed(z), p)) }, }"),
+    ("in one of two arms", "", "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { let j = " + BOTH
+     + "; close(j) }, }"),
+    ("in one of two arms of a function", "fn step(z: Claim, p: u8) -> Cabinet { " + BOTH + " }",
+     "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { close(step(z, p)) }, }"),
+    ("in an arm of parts", "fn step(" + PARTS + ") -> Cabinet { " + WHOLE + PICKED + " }",
+     "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { " + TAKE + "close(step(root, room, rule, tag, p)) }, }"),
+    ("in one of two arms of parts", "fn step(" + PARTS + ") -> Cabinet { " + WHOLE + BOTH + " }",
+     "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { " + TAKE + "close(step(root, room, rule, tag, p)) }, }"),
+    ("in one of two arms of its allocation", "fn step(p: u8) -> Cabinet { match try_allocate_one<Letter>() { "
+     "None => { Cabinet::Vacant }, Some(grant) => { let OneBacking { allocation: o, raw: bytes } = grant; "
+     "let place = into_slot<Letter>(bytes); let d = lifetime_domain(); let r = loan_read(d) { |s| "
+     "initialize(place, Letter { seal: u8(2), mark: u8(1) }, s) }; "
+     "let z = Claim { root: r, room: o, rule: d, tag: u8(1) }; " + BOTH + " }, } }", "close(step(p))"),
 )
 # A match refuses these today, whoever gives the owner.
 REFUSED_IN_MATCH = ("a new slot", "a new Domain")
+MATCHES = ("in a function", "in place", "on a result", "in an arm in a match")
 # The definition uses the members of its formal as one owner. Every call has to give one.
 CROSSED = ("fn step(z: Claim, p: u8) -> Cabinet { " + PICKED % PASSES["a new slot"] + " }",
            "let Claim { root: ar, room: ao, rule: ad, tag: at } = a0; "
            "let Claim { root: br, room: bo, rule: bd, tag: bt } = b0; "
            "let x = close(step(Claim { root: ar, room: %s, rule: %s, tag: at }, p)); "
            "close(step(Claim { root: br, room: %s, rule: %s, tag: bt }, p))")
+CROSSED_PARTS = ("fn step(" + PARTS + ") -> Cabinet { " + WHOLE + PICKED % PASSES["as it is"] + " }",
+                 "let Claim { root: ar, room: ao, rule: ad, tag: at } = a0; "
+                 "let Claim { root: br, room: bo, rule: bd, tag: bt } = b0; "
+                 "let x = close(step(ar, %s, %s, at, p)); close(step(br, %s, %s, bt, p))")
+
+
+# The other outcome of the allocation adds its tag to what the arm selected, and an arm of a
+# match can give an owner of its own once the matched one has ended.
+MADE = ("fn step(p: u8) -> Cabinet { match try_allocate_one<Letter>() { None => { Cabinet::Refused(u8(7)) }, "
+        "Some(grant) => { let OneBacking { allocation: o, raw: bytes } = grant; "
+        "let place = into_slot<Letter>(bytes); let d = lifetime_domain(); let r = loan_read(d) { |s| "
+        "initialize(place, Letter { seal: u8(2), mark: u8(1) }, s) }; "
+        "let z = Claim { root: r, room: o, rule: d, tag: u8(1) }; "
+        "if (p == u8(1)) { Cabinet::Sealed(z) } else { %s Cabinet::%s } }, } }")
+OTHER = ("match open(u8(2)) { Vacant => { u8(0) }, Sealed(b) => { let j = match open(u8(3)) { "
+         "Vacant => { %s Cabinet::Vacant }, Sealed(z) => { %s Cabinet::Sealed(b) }, }; close(j) }, }")
+MORE = (
+    ("one other tag", THREE, MADE % ("let x = shut(z);", "Refused(u8(1))"), "close(step(p))", None),
+    ("two other tags", THREE, MADE % ("let x = shut(z);", "Vacant"), "close(step(p))", None),
+    ("not ended in the arm", THREE, MADE % ("", "Vacant"), "close(step(p))", "P6-AVAILABILITY-JOIN"),
+    ("another owner", TWO, "", OTHER % ("let y = shut(b);", "let x = shut(z);"), None),
+    ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "CUSTODY-MATCH-CONTINUATION"),
+    ("another owner for one that stays", TWO, "", OTHER % ("let y = shut(b);", ""), "P5-SCOPE-OBLIGATION"),
+)
 
 
 def one_owner():
     """(name, program without main, code) for each way through and each place."""
     for passed, body in PASSES.items():
         for place, step, text in PLACES:
-            if passed in REFUSED_IN_MATCH and place not in ("in an arm", "in an arm of a function"):
+            if passed in REFUSED_IN_MATCH and place in MATCHES:
                 continue
             step, text = (step.replace("%s", body), text.replace("%s", body))
             yield f"{passed} {place}", f"{step}\nfn f(p: u8, q: u8) -> u8 {{ {text} }}", None
     for name, given, code in (("whole", ("ao", "ad", "bo", "bd"), None),
                               ("Allocation", ("bo", "ad", "ao", "bd"), "P4-ALLOCATION-MISMATCH"),
                               ("Domain", ("ao", "bd", "bo", "ad"), "P3-DOMAIN-MISMATCH")):
-        step, text = CROSSED
-        yield (f"crossed {name}", f"{step}\nfn f(p: u8, q: u8) -> u8 {{ match open(u8(2)) {{ Vacant => {{ u8(0) }}, "
-               f"Sealed(a0) => {{ match open(u8(3)) {{ Vacant => {{ shut(a0) }}, Sealed(b0) => {{ {text % given} }}, "
-               "} }, } }", code)
+        for kind, (step, text) in (("", CROSSED), (" parts", CROSSED_PARTS)):
+            if kind and name == "Domain":  # the callee reads through the pointer first
+                code = "ALLOCATED-DOMAIN-MISMATCH"
+            yield (f"crossed {name}{kind}", f"{step}\nfn f(p: u8, q: u8) -> u8 {{ match open(u8(2)) {{ "
+                   "Vacant => { u8(0) }, Sealed(a0) => { match open(u8(3)) { Vacant => { shut(a0) }, "
+                   f"Sealed(b0) => {{ {text % given} }}, }} }}, }} }}", code)
 
 
 class Program:
@@ -336,8 +381,10 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         output = Path(name)
         programs = [(case, f"fn f(p: u8, q: u8) -> u8 {{ {body} }}", code) for case, body, code in HAND]
-        for case, body, code in (*programs, *one_owner()):
-            text = TWO + body
+        programs = [(case, TWO + body, code) for case, body, code in (*programs, *one_owner())]
+        programs += [(case, f"{prelude}{step}\nfn f(p: u8, q: u8) -> u8 {{ {body} }}", code)
+                     for case, prelude, step, body, code in MORE]
+        for case, text, code in programs:
             check(compiler, cc, flags, output, case, text + call, code, 4)
             # No caller gives a library entry the values that decide the selection.
             library(compiler, cc, flags, output, case, text, code)
