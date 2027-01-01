@@ -82,6 +82,17 @@ CASES = (
     ("next-generation", "", "let c = FULL[n0]; END let n2 = loan_read(d) "
      "{ |s| initialize(x0, VALUE[5], s) }; USE[c|d|5] let n0 = n2;",
      "P3-STALE-POINTER"),
+    # A write through the choice can reach each of its roots. An index of 200
+    # read from either root is out of range, and an index of 1 is in range.
+    ("write-first", "", "let c = if (some) { FULL[n0] } else { FULL[n1] }; "
+     "WRITE[c, 200] INDEX[n0]", "P7-SINGULAR-REF-PRECISION"),
+    ("write-second", "", "let c = if (some) { FULL[n0] } else { FULL[n1] }; "
+     "WRITE[c, 200] INDEX[n1]", "P7-SINGULAR-REF-PRECISION"),
+    ("write-first-small", "", "let c = if (some) { FULL[n0] } else "
+     "{ FULL[n1] }; WRITE[c, 1] INDEX[n0]", None),
+    ("write-second-small", "", "let c = if (some) { FULL[n0] } else "
+     "{ FULL[n1] }; WRITE[c, 1] INDEX[n1]", None),
+    ("write-other", "", "let c = FULL[n0]; WRITE[c, 200] INDEX[n1]", None),
     # Section 16.4 keeps a field of a Copy product without a ptr. The link of
     # a node, an Option of a pointer to a struct, is the one exception.
     ("field", "struct F { a: X, b: u8 }\n", "", "PRODUCT-MEMBER-TYPE"),
@@ -145,6 +156,17 @@ def text(carrier, target, form):
                  r"let r = ref_from_ptr(read, p, s); READ }]; "
                  r"assert(v\1 == u16(\3));", out)
 
+    out = re.sub(r"WRITE\[(\w+), (\d+)\]",
+                 lambda m: f"let w{m[1]} = MATCH[{m[1]}|u8(0)|p|loan_read(d) "
+                 "{ |s| let t = ref_from_ptr(write, p, s); "
+                 f"store(t, {value % int(m[2])}) }}; u8(1)];", out)
+    out = re.sub(r"INDEX\[(\w+)\]",
+                 r"let i = loan_read(d) { |s| "
+                 r"let r = ref_from_ptr(read, \1, s); READ }; "
+                 r"let bytes = Array<u8, 8>{ZEROS}; let b = loan_read(bytes) "
+                 r"{ |q| read(element(array_span(q), usize(i))) };", out)
+    out = out.replace("ZEROS", ", ".join(["u8(0)"] * 8))
+
     def arms(found):
         subject, none, binder, some = found.groups()
         none, some = none.strip(), some.strip()
@@ -153,7 +175,7 @@ def text(carrier, target, form):
                        zip(parts, (subject, none, binder, some, "")))
     out = re.sub(r"FULL\[(\w+)\]", lambda m: full % m[1], out)
     out = re.sub(r"MATCH\[(\w+)\|([^|]*)\|(\w+)\|((?:[^\]\[])*)\]", arms, out)
-    out = re.sub(r"VALUE\[(\d)\]", lambda m: value % int(m[1]), out)
+    out = re.sub(r"VALUE\[(\d+)\]", lambda m: value % int(m[1]), out)
     out = out.replace("READ", read).replace("NIL", nil)
     out = struct + declare + re.sub(r"\bX\b", lambda _: name, out) \
         if name != "X" else struct + declare + out

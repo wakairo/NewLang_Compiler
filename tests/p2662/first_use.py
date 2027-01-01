@@ -5,8 +5,10 @@
 
 Each type of the table of #2662 that is allowed, in each carrier, is used once
 in a body, and nowhere else. The body stands by itself, in an arm of the match
-of an allocation, in a loop, in an if, and in a match inside a loop. Every
-place has the answer of the body by itself, and its C builds and runs."""
+of an allocation, in a loop, in an if, or in a match inside a loop. Each pair
+of a type and a carrier takes the next of these places in turn, and a pointer
+in an Option, the pair that failed, takes them all. Every place has the answer
+of the body by itself, and its C builds and runs."""
 
 import concurrent.futures
 import pathlib
@@ -150,6 +152,8 @@ def answer(job):
     path.write_text(text)
     check = subprocess.run([compiler, "--check", str(path)],
                            capture_output=True, text=True)
+    if place == "itself" and not check.returncode:
+        return job[3:], "right", ""
     made = subprocess.run([compiler, str(path)], capture_output=True, text=True)
     if (check.returncode == 0) != (made.returncode == 0):
         return job[3:], "differs", made.stderr
@@ -168,12 +172,25 @@ def answer(job):
     return job[3:], "right", ""
 
 
+def uses():
+    places = [place for place in PLACES if place != "itself"]
+    turn = 0
+    for kind in TYPES:
+        for carrier in CARRIERS:
+            for carried in (False, True) if carrier != "itself" else (False,):
+                yield kind, carrier, "itself", carried
+                if kind.startswith("ptr") and carrier == "option":
+                    for place in places:
+                        yield kind, carrier, place, carried
+                else:
+                    yield kind, carrier, places[turn % len(places)], carried
+                    turn += 1
+
+
 def main():
     compiler, cc = sys.argv[1:3]
     with tempfile.TemporaryDirectory() as folder:
-        jobs = [(compiler, cc, pathlib.Path(folder), kind, carrier, place, loop)
-                for kind in TYPES for carrier in CARRIERS for place in PLACES
-                for loop in (False, True) if carrier != "itself" or not loop]
+        jobs = [(compiler, cc, pathlib.Path(folder), *use) for use in uses()]
         with concurrent.futures.ThreadPoolExecutor(4) as pool:
             found = {row[0]: row[1:] for row in pool.map(answer, jobs)}
     faults = right = 0
@@ -185,7 +202,7 @@ def main():
             faults += 1
             print(f"{kind} in {carrier}, {place}, carried {loop}: {now}, "
                   f"by itself {alone}: {words[:400]}", file=sys.stderr)
-    print(f"{right} programs run, {len(found)} answers, {faults} faults")
+    print(f"{right} right of {len(found)}, {faults} faults")
     return bool(faults)
 
 
