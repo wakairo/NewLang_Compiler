@@ -1681,6 +1681,23 @@ static bool custody_model_payload(Check *definition, NLValueId payload,
     return true;
 }
 
+/* Match a formal Allocation to the backing that the definition modeled when
+ * it used the root or the Storage. The real call compares its originals. */
+static void match_definition_allocation(Check *check, NLValueId allocation,
+                                        NLBackingRegionId region)
+{
+    NLSemanticContext *const c = check->context;
+    if (!check->definition || allocation > check->symbolic_owner_values ||
+        c->values[allocation - 1].allocation_region || !region ||
+        region > c->region_count)
+        return;
+    const NLValueId model = c->regions[region - 1].definition_allocation;
+    if (model && c->values[model - 1].carrier == NL_CARRIER_LOOSE) {
+        c->values[allocation - 1].allocation_region = region;
+        nl_sem_end_value(c, model);
+    }
+}
+
 /* A direct terminal in a definition can require the correspondence of a
  * received product's members. Only that product's originals may supply the
  * model, and an actual invocation must still check its real relationship. */
@@ -1735,6 +1752,10 @@ static bool custody_owner_actual(Check *check, NLValueId value,
                                  parts[fields[2]]};
     if (!custody_model_received(check, payload, members, span))
         return false;
+    const NLPlaceId root = c->values[members[0] - 1].reference.place;
+    if (root && root <= c->place_count)
+        match_definition_allocation(check, members[1],
+                                    c->places[root - 1].placement.region);
     check->status = nl_owner_package_relations(c, members, target, payload,
                                                span, &check->diagnostic);
     if (check->status != NL_CHECK_OK)
@@ -1744,9 +1765,7 @@ static bool custody_owner_actual(Check *check, NLValueId value,
     const NLBackingRegionId backing =
         c->values[members[1] - 1].allocation_region;
     if (c->regions[backing - 1].definition_allocation &&
-        (!check->definition || link.place > check->symbolic_owner_places ||
-         domain > check->symbolic_domains ||
-         members[1] > check->symbolic_owner_values))
+        (!check->definition || members[1] > check->symbolic_owner_values))
         return host(check, NL_CHECK_INTERNAL_ERROR, span);
     *exit = (CustodyExit){.sum = value,
                           .allocation = members[1],
@@ -14024,15 +14043,17 @@ static NLDomainId owner_origin(const NLSemanticContext *c, NLDomainId domain)
 
 /* One normal edge of a join. `checked` is the world of the edge, and `rest`
  * is the same world without the result. Without a payload the edge hands on
- * no owner, only a tag of the sum. `before`, in the first edge only, is the
- * world before the join, and is there where no edge hands on an owner other
- * than one that it has. */
+ * no owner, only a tag of the sum. `before`, in the first edge only, is a world
+ * that has the owner as it is after the join: it is there where the result can
+ * only be that one owner. */
 typedef struct {
     NLSemanticContext *checked, *rest, *before;
     CustodyExit owner;
     NLValueId payload;
     uint64_t tags;
-    bool deferred; /* In the first edge: section 18.1e defers this selection. */
+    /* Both in the first edge: section 18.1e defers this selection, and the one
+     * edge that supplies the owner of `before` has changed its contents. */
+    bool deferred, changed;
 } SelectedOwner;
 
 static void forget_selected_owners(SelectedOwner *edges, size_t count)
@@ -14076,9 +14097,10 @@ static bool selected_owner(Check *edge_check, NLTypeId type, NLValueId id,
                                    &edge->owner);
 }
 
-/* Whether this edge hands on an owner from before the join as it was. */
-static bool kept_owner(const NLSemanticContext *before,
-                       const SelectedOwner *edge)
+/* Whether this edge hands on an owner from before the join, with contents that
+ * it can have changed. */
+static bool same_owner_root(const NLSemanticContext *before,
+                            const SelectedOwner *edge)
 {
     const NLSemanticContext *const c = edge->checked;
     const CustodyExit owner = edge->owner;
@@ -14089,9 +14111,20 @@ static bool kept_owner(const NLSemanticContext *before,
         return false;
     const NLBackingRegionId region =
         before->places[owner.root - 1].placement.region;
-    if (region &&
-        !same_region(&before->regions[region - 1], &c->regions[region - 1]))
+    return before->places[owner.root - 1].incarnation == owner.incarnation &&
+           (!region ||
+            same_region(&before->regions[region - 1], &c->regions[region - 1]));
+}
+
+/* Whether this edge hands on an owner from before the join as it was. */
+static bool kept_owner(const NLSemanticContext *before,
+                       const SelectedOwner *edge)
+{
+    if (!same_owner_root(before, edge))
         return false;
+    const NLSemanticContext *const c = edge->checked;
+    const CustodyExit owner = edge->owner;
+    const bool region = before->places[owner.root - 1].placement.region != 0;
     for (size_t i = 0; i < before->place_count; ++i) {
         NLSemanticPlaceView old = before->places[i];
         if (!nl_fixed_contains(before, owner.root, i + 1))
@@ -14147,14 +14180,16 @@ static bool take_selected_owners(Check *check, NLTypeId type,
         if (nl_raw_validate(edge->rest) != NL_CHECK_OK)
             goto none;
     }
-    if (first && one && kept) {
+    size_t supplied = 0;
+    for (size_t i = 0; i < count; ++i)
+        supplied += edges[i].payload != 0;
+    if (first && one &&
+        (kept || (supplied == 1 && same_owner_root(entry, first)))) {
+        edges->changed = !kept;
         if (!host(check, nl_sem_clone(entry, &edges->before), span))
             goto none;
         return true;
     }
-    size_t supplied = 0;
-    for (size_t i = 0; i < count; ++i)
-        supplied += edges[i].payload != 0;
     for (size_t i = 0; supplied > 1 && i < count; ++i)
         if (edges[i].payload &&
             (edges[i].owner.domain <= entry->domain_count
@@ -14266,6 +14301,26 @@ static void restore_owner_product(NLSemanticContext *c,
     c->values[product - 1].sum_owner = 0;
 }
 
+/* Bring the contents that one edge gave to a root into the world after the
+ * join, where the root is as it was before. */
+static bool join_owner_contents(Check *check, const NLSemanticContext *edge,
+                                const NLSemanticContext *before, NLPlaceId root,
+                                NLSourceSpan span)
+{
+    const NLSemanticPlaceView place = before->places[root - 1];
+    const NLPlaceId *const parts =
+        place.fixed_field_count ? place.fixed_fields : &root;
+    const size_t count = place.fixed_field_count ? place.fixed_field_count : 1;
+    const EdgesParted parted = {before->value_count, before->last_value_fact};
+    for (size_t i = 0; i < count; ++i) {
+        const CopyIncoming incoming = {
+            edge, edge->places[parts[i] - 1].current_value};
+        if (!join_copy_place(check, parts[i], &incoming, 1, parted, span))
+            return false;
+    }
+    return true;
+}
+
 /* After the join the selected owner is one value. If it can only be one owner
  * from before the join, it is still that owner. Otherwise it gets one identity
  * of its own: a root, an Allocation and a Domain that correspond to each
@@ -14325,6 +14380,9 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
         c->domains[domain - 1] = before->domains[domain - 1];
         c->values[authority - 1] = before->values[authority - 1];
         c->values[allocation - 1] = before->values[allocation - 1];
+        if (edges->changed && !join_owner_contents(check, edge->checked, before,
+                                                   link.place, span))
+            return 0;
         if (whole && product <= before->value_count) {
             restore_owner_product(c, before, product);
             return type != carried
@@ -14386,7 +14444,7 @@ static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
 {
     NLSemanticContext *const entry = check->context;
     SelectedOwner edges[2] = {{0}};
-    NLSemanticContext *joined = NULL;
+    NLSemanticContext *joined = NULL, *given = NULL;
     bool same = false;
     if (!take_selected_owners(check, type, post, results, edges, 2, span) ||
         (edges[0].payload && edges[1].payload) ||
@@ -14397,10 +14455,18 @@ static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
         !same)
         goto done;
     same = false;
-    if (!host(check,
-              nl_sem_clone(edges[edges[1].payload ? 1 : 0].rest, &joined),
-              span))
+    /* The world of the arm that hands on the owner goes on, so the owner stays
+     * the same one there, also where that arm has changed it. */
+    const SelectedOwner *const edge = &edges[edges[1].payload ? 1 : 0];
+    if (!host(check, nl_sem_clone(edge->rest, &joined), span) ||
+        (edge->payload &&
+         !host(check, nl_sem_clone(edge->checked, &given), span))) {
+        nl_semantic_destroy(joined);
         goto done;
+    }
+    nl_semantic_destroy(edges->before);
+    edges->before = given;
+    edges->changed = false;
     joined->values[matched.sum - 1] = entry->values[matched.sum - 1];
     joined->values[matched.sum - 1].carrier = NL_CARRIER_ENDED;
     nl_sem_commit(entry, joined);
@@ -22391,22 +22457,9 @@ static NLCheckedNodeId allocated_raw(Check *check, const NLSyntaxView *syntax,
                   syntax->span))
             return 0;
     }
-    if (kind == NL_RAW_DEALLOCATE && check->definition &&
-        inputs[0] <= check->symbolic_owner_values &&
-        !c->values[inputs[0] - 1].allocation_region) {
-        const NLBackingRegionId region =
-            c->values[inputs[1] - 1].occupancy.region;
-        const NLValueId model =
-            region && region <= c->region_count
-                ? c->regions[region - 1].definition_allocation
-                : 0;
-        if (model && c->values[model - 1].carrier == NL_CARRIER_LOOSE) {
-            /* Match the formal to the recovered range in this definition.
-             * The real call compares its original Allocation and Storage. */
-            c->values[inputs[0] - 1].allocation_region = region;
-            end_temporary(check, model);
-        }
-    }
+    if (kind == NL_RAW_DEALLOCATE)
+        match_definition_allocation(check, inputs[0],
+                                    c->values[inputs[1] - 1].occupancy.region);
     check->status = nl_raw_apply(c, &operation, inputs, reissue(check, id),
                                  &check->diagnostic);
     if (check->status != NL_CHECK_OK)

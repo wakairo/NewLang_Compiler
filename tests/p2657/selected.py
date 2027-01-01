@@ -97,6 +97,59 @@ HAND = (
 )
 
 
+# One owner goes through a match or through one arm of an IF, and changes there.
+TAKE = "let Claim { root, room, rule, tag } = z; "
+EMPTY = TAKE + "let e = loan_exclusive_read(rule) { |w| destroy(root, w) }; "
+AGAIN = EMPTY + "let raw = erase_slot<Letter>(e); let slot = into_slot<Letter>(raw); "
+NEW = "let n = loan_read({}) {{ |s| initialize({}, Letter {{ seal: u8(1), mark: u8(1) }}, s) }}; "
+PASSES = {
+    "as it is": "Cabinet::Sealed(z)",
+    "written": TAKE + "loan_read(rule) { |s| let w = ref_from_ptr(write, root, s); store(w@seal, u8(1)) }; "
+               "Cabinet::Sealed(Claim { root: root, room: room, rule: rule, tag: tag })",
+    "a new slot": AGAIN + NEW.format("rule", "slot")
+                  + "Cabinet::Sealed(Claim { root: n, room: room, rule: rule, tag: tag })",
+    "a new Domain": AGAIN + "finalize_domain(rule); let fresh = lifetime_domain(); " + NEW.format("fresh", "slot")
+                    + "Cabinet::Sealed(Claim { root: n, room: room, rule: fresh, tag: tag })",
+}
+TAKEN = "match %s { Vacant => { Cabinet::Vacant }, Sealed(z) => { %s }, }"
+PICKED = "if (p == u8(1)) { %s } else { let x = shut(z); Cabinet::Vacant }"
+PLACES = (
+    ("in a function", "fn step(k: Cabinet) -> Cabinet { " + TAKEN % ("k", "%s") + " }", "close(step(open(u8(2))))"),
+    ("in place", "", "let k = open(u8(2)); let j = " + TAKEN % ("k", "%s") + "; close(j)"),
+    ("on a result", "", "let j = " + TAKEN % ("open(u8(2))", "%s") + "; close(j)"),
+    ("in an arm", "", "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { let j = " + PICKED + "; close(j) }, }"),
+    ("in an arm of a function", "fn step(z: Claim, p: u8) -> Cabinet { " + PICKED + " }",
+     "match open(u8(2)) { Vacant => { u8(0) }, Sealed(z) => { close(step(z, p)) }, }"),
+    ("in an arm in a match", "fn step(k: Cabinet, p: u8) -> Cabinet { " + TAKEN % ("k", PICKED) + " }",
+     "close(step(open(u8(2)), p))"),
+)
+# A match refuses these today, whoever gives the owner.
+REFUSED_IN_MATCH = ("a new slot", "a new Domain")
+# The definition uses the members of its formal as one owner. Every call has to give one.
+CROSSED = ("fn step(z: Claim, p: u8) -> Cabinet { " + PICKED % PASSES["a new slot"] + " }",
+           "let Claim { root: ar, room: ao, rule: ad, tag: at } = a0; "
+           "let Claim { root: br, room: bo, rule: bd, tag: bt } = b0; "
+           "let x = close(step(Claim { root: ar, room: %s, rule: %s, tag: at }, p)); "
+           "close(step(Claim { root: br, room: %s, rule: %s, tag: bt }, p))")
+
+
+def one_owner():
+    """(name, program without main, code) for each way through and each place."""
+    for passed, body in PASSES.items():
+        for place, step, text in PLACES:
+            if passed in REFUSED_IN_MATCH and place not in ("in an arm", "in an arm of a function"):
+                continue
+            step, text = (step.replace("%s", body), text.replace("%s", body))
+            yield f"{passed} {place}", f"{step}\nfn f(p: u8, q: u8) -> u8 {{ {text} }}", None
+    for name, given, code in (("whole", ("ao", "ad", "bo", "bd"), None),
+                              ("Allocation", ("bo", "ad", "ao", "bd"), "P4-ALLOCATION-MISMATCH"),
+                              ("Domain", ("ao", "bd", "bo", "ad"), "P3-DOMAIN-MISMATCH")):
+        step, text = CROSSED
+        yield (f"crossed {name}", f"{step}\nfn f(p: u8, q: u8) -> u8 {{ match open(u8(2)) {{ Vacant => {{ u8(0) }}, "
+               f"Sealed(a0) => {{ match open(u8(3)) {{ Vacant => {{ shut(a0) }}, Sealed(b0) => {{ {text % given} }}, "
+               "} }, } }", code)
+
+
 class Program:
     """A random chain of selections between owners that are all ended."""
 
@@ -282,8 +335,9 @@ def main():
     call = MAIN.format("let x = f(u8(1), u8(1)); let y = f(u8(2), u8(1));")
     with tempfile.TemporaryDirectory() as name:
         output = Path(name)
-        for case, body, code in HAND:
-            text = TWO + f"fn f(p: u8, q: u8) -> u8 {{ {body} }}"
+        programs = [(case, f"fn f(p: u8, q: u8) -> u8 {{ {body} }}", code) for case, body, code in HAND]
+        for case, body, code in (*programs, *one_owner()):
+            text = TWO + body
             check(compiler, cc, flags, output, case, text + call, code, 4)
             # No caller gives a library entry the values that decide the selection.
             library(compiler, cc, flags, output, case, text, code)
