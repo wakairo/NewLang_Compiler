@@ -72,7 +72,7 @@ const NLCheckedFragment *nl_integer_guard_parent(const NLCheckedFragment *arm,
                   : 0;
     return match && match->kind == NL_CHECKED_MATCH &&
                    *index < match->item_count &&
-                   nl_ordinary_copy_sum_type(nl_fragment_world(parent), sum) &&
+                   nl_ordinary_sum_type(nl_fragment_world(parent), sum) &&
                    nl_checked_match_arm(parent, *site, *index) == arm
                ? parent
                : NULL;

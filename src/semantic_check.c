@@ -207,7 +207,18 @@ typedef struct {
     NLCheckDiagnostic failure;
 } Paths;
 
+/* The Domain formals that govern formal roots, as their first uses show. With
+ * them known from the start, a use in one arm or iteration changes nothing. */
+typedef struct {
+    struct {
+        NLPlaceId root;
+        NLDomainId domain;
+    } known[NL_SEMANTIC_MAX_PARAMETERS];
+    size_t count;
+} FormalGovernors;
+
 typedef struct Check {
+    FormalGovernors *governors; /* borrowed, or NULL outside definitions */
     CallAnswers *answers; /* borrowed while definitions are checked, or NULL */
     size_t answer_types;  /* the types that every definition knows */
     Paths *paths;         /* borrowed while one path of a body is checked */
@@ -1543,7 +1554,9 @@ static bool owner_sum_type(const NLSemanticContext *c, NLTypeId type)
     return owner;
 }
 
-/* Non-custody inputs retain their Copy contracts in every variant world. */
+static bool body_signature_type(const NLSemanticContext *, NLTypeId, bool);
+
+/* The other inputs are the same in every variant world. */
 static size_t custody_owner_formals(const NLSemanticContext *c,
                                     const NLTypeId *parameters, size_t count)
 {
@@ -1552,11 +1565,9 @@ static size_t custody_owner_formals(const NLSemanticContext *c,
         const NLTypeId type = parameters[i];
         if (owner_sum_type(c, type)) {
             ++formals;
-        } else if (!(nl_ordinary_scalar_loan_type(c, type) ||
-                     nl_ordinary_copy_product_type(c, type) ||
-                     (nl_ordinary_sum_type(c, type) &&
-                      c->types[type - 1].view.is_copy)))
+        } else if (!body_signature_type(c, type, true)) {
             return 0;
+        }
     }
     return formals;
 }
@@ -1644,6 +1655,17 @@ static void govern_symbolic_root(NLSemanticContext *c, NLPlaceId place,
     c->places[place - 1].governing_domain = domain;
     for (size_t i = 0; i < c->places[place - 1].fixed_field_count; ++i)
         govern_symbolic_root(c, c->places[place - 1].fixed_fields[i], domain);
+}
+
+static void learn_governor(Check *check, NLPlaceId root, NLDomainId domain)
+{
+    FormalGovernors *const g = check->governors;
+    if (g && !check->context->places[root - 1].governing_domain &&
+        g->count < sizeof(g->known) / sizeof(*g->known)) {
+        g->known[g->count].root = root;
+        g->known[g->count++].domain = domain;
+    }
+    govern_symbolic_root(check->context, root, domain);
 }
 
 /* These identities belong to the world in which the case is checked. */
@@ -3308,7 +3330,7 @@ static bool primitive(Check *check, NLCheckedNodeId call,
             /* The symbolic root has an identity before it has a backing.
              * Model the full occupied range for this definition only. The
              * actual operation below always uses the caller's original root. */
-            govern_symbolic_root(c, place, domain);
+            learn_governor(check, place, domain);
             if (!host(check, nl_raw_model_definition_root(c, place), span))
                 return false;
         }
@@ -11316,6 +11338,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                   .branch_budget = caller->branch_budget,
                   .depth = caller->depth,
                   .definition = caller->definition,
+                  .governors = caller->governors,
                   .symbolic_domains =
                       caller->definition ? caller->symbolic_domains : 0,
                   .symbolic_owner_values =
@@ -13001,9 +13024,14 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
     const bool granted = before.independent_root && before.governing_domain &&
                          before.placement.region && !before.parent_sum &&
                          nl_allocated_copy_type(entry, before.type);
+    /* A definition has no backing for a formal root. Who allowed the change
+     * there has seen that the Domain is a formal one. */
+    const bool formal = replayed && before.independent_root &&
+                        before.governing_domain && !before.parent_sum &&
+                        !before.parent_aggregate && !before.placement.region;
     if (!before.live ||
         !(granted || symbolic_domain_root(check, before) ||
-          (eligible && unplaced_independent_root(before))) ||
+          (eligible && (formal || unplaced_independent_root(before)))) ||
         !same_place_frame(before, after) ||
         after.current_fact <= entry->last_value_fact ||
         !nl_selectable_package(entry, before.type, before.current_value,
@@ -13598,6 +13626,9 @@ static bool end_common_originals(Check *check,
             ++ended;
         if (!c->regions[i].view.live || ended != count)
             continue;
+        /* The Allocation that stood beside a formal one goes with it. */
+        if (c->regions[i].definition_allocation)
+            nl_sem_end_value(c, c->regions[i].definition_allocation);
         nl_raw_end_region(c, i + 1);
         *changed = true;
     }
@@ -18712,6 +18743,11 @@ static bool function_arm(Check *check, const NLSyntaxView *arm, NLValueId input,
             (void)host(check, NL_CHECK_INTERNAL_ERROR, arm->span);
             return false;
         }
+        /* Nothing in this arm ends the payload of the known case, and no name
+         * reaches it. An owner there stays whole with the package, so that the
+         * backing, which is live, still has its Allocation. */
+        if (payload && !c->types[c->values[payload - 1].type - 1].view.is_copy)
+            c->values[sum - 1].sum_payload = 0;
         nl_sem_end_value(c, sum);
         payload = payload_type == 0
                       ? 0
@@ -22770,7 +22806,7 @@ checked_allocated_ref(Check *check, const NLSyntaxView *syntax, bool *assumed)
                  "access requires a corresponding Domain formal");
             return 0;
         }
-        govern_symbolic_root(c, facts.place, domain);
+        learn_governor(check, facts.place, domain);
     } else if (promised) {
         *assumed = true;
         if (!unnamed_root(check, pt.target, domain, &facts, syntax->span))
@@ -24435,6 +24471,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
             registration->context->functions[function_id - 1].body->source,
         .in_function_body = true,
         .definition = true,
+        .governors = registration->governors,
         .closure_probe = registration->closure_probe,
         .body_function = function_id,
         .has_arm_floor = true};
@@ -24638,6 +24675,10 @@ static bool check_definition_path(Check *registration, size_t function_id,
         definition.symbolic_owner_values = c->value_count;
         c->definition_owner_values = c->value_count;
         definition.symbolic_owner_places = place_floor;
+        const FormalGovernors *const g = definition.governors;
+        for (size_t i = 0; g && i < g->count; ++i)
+            if (!c->places[g->known[i].root - 1].governing_domain)
+                govern_symbolic_root(c, g->known[i].root, g->known[i].domain);
     }
     CustodyExit custody[NL_SEMANTIC_MAX_PARAMETERS];
     size_t custody_count = 0;
@@ -24853,6 +24894,29 @@ static bool bodies_may_tell(const Check *refused)
     return true;
 }
 
+static bool check_definition_governed(Check *registration, size_t function_id,
+                                      bool owner_selector, size_t arm,
+                                      const CyclePart *parts)
+{
+    FormalGovernors governors = {0};
+    registration->governors = &governors;
+    const Check before = *registration;
+    bool passed;
+    /* A check ends at its first refusal. The next one can learn of more. */
+    for (size_t known = 0;; known = governors.count) {
+        passed = check_definition_path(registration, function_id,
+                                       owner_selector, arm, parts);
+        if (passed || governors.count == known ||
+            registration->status != NL_CHECK_ANALYSIS_PRECISION_LIMIT)
+            break;
+        const size_t used = registration->proofs.used;
+        *registration = before;
+        registration->proofs.used = used;
+    }
+    registration->governors = NULL;
+    return passed;
+}
+
 static bool check_definition_paths(Check *registration, size_t function_id,
                                    bool owner_selector, size_t arm,
                                    const CyclePart *parts)
@@ -24863,8 +24927,8 @@ static bool check_definition_paths(Check *registration, size_t function_id,
     bool parted = false;
     if (!registration->wide)
         registration->parted = &parted;
-    const bool passed = check_definition_path(registration, function_id,
-                                              owner_selector, arm, parts);
+    const bool passed = check_definition_governed(registration, function_id,
+                                                  owner_selector, arm, parts);
     registration->parted = NULL;
     if (passed)
         return true;
