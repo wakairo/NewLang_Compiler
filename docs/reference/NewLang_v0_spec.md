@@ -4597,13 +4597,15 @@ Copy の選択値による exhaustive match でも、各正常辺は実 incoming
 
 raw grant の選択は lexical IF 内、又は同じ具体型の実 grant を値で受け取る independently checked な ordinary non-generic direct helper 内で行える。helper の他の入力は選択に使う eligible Copy 値であり、caller に見えるすべての効果は、選んだ元の grant の移転と、選ばなかった元の grant の明示的な解放に限る。定義は symbolic packages と相対条件で検査し、実 call で actual binding、別個の backing、元の権限、各効果と実結果を対応づける。
 
-同じ live root の IF は lexical IF で扱う。どの到達辺も同じ元の実 live root と対応する権限を保つ。終了する貸出や元の place への依存が残る移転は拒否する。IF の実結果には通常の全体分解・移転・端末操作を使える。この IF 専用の helper signature は選ばず、§18.1d の transparent relay を使える。
+同じ live root の IF では、どの到達辺も同じ元の実 live root と対応する権限を保つ。終了する貸出や元の place への依存が残る移転は拒否する。IF の実結果には通常の全体分解・移転・端末操作を使える。この IF 専用の helper signature は選ばず、§18.1d の transparent relay を使える。
 
 条件と実行する腕は §27.4 に従う。正常に終わる腕は実際に Available な全体を IF の新しい置き場所へ移す。§19.1 の許す `return expression;` は enclosing function の実結果に全体を移し、退出する lexical construct の正常結果・可用性・memory の合流には入らない。正常辺が一つならその辺の状態で続き、ゼロなら正常結果も継続も存在しない。Return と通常の tail completion の両方で §§18.5–8、27.9 の退出責務を確認する。貸出と nonescaping callable の Return 境界には既存の規則を適用する。
 
 各正常辺で外側の non-Copy 束縛の可用性を一致させる。result と package の由来、依存関係、lifecycle と caller-visible memory は同じ incoming edge に対応づけ、実 call の結果と post-state に対しても同じ対応を保つ。後続操作は到達可能な全 world で、それぞれの実際の元の権限を用いて成立させる。§13.5a の合流を近似する場合、別辺の事実・同じ型・数値アドレス又は相関を失った `Unknown` から、現在の権限の証明を得ることはできない。
 
-元の raw grant を選ぶ場合、各該当出口で実際に選んだ元の全体が続き、他の実 grant は正しい元の Allocation と全範囲の Storage を用いて明示的に解放する。pre-slot 解放は §3.2 の live BackingRegion、全範囲の一致、有効な slot・typed root・競合する claim や依存関係の不在を要する。最初の失敗で grant は生じず、後続 allocation の失敗では、それまでに成功した grant の責務が残る。二回の試行なら、実際に成功した 0／1／2 個に対応する責務をそれぞれ一度処理する。選んだ全体を受け取った側は、既存の exact slot から初期化して終端まで責務を果たすか、上記の pre-slot 解放を行う。異なる live root を持つ完結した package のうち一つは、lexical IF の正常に終わる腕の tail から全体で返せる。選べる package は、その IF の前から Available で、その腕の中で分解も内容の変更もしていないものに限る。選ばなかった package の責務は、その腕の中で既存の操作により終える。この IF は ordinary function の本体にも置ける。これ以外の、異なる live typed root の選択（選んだ package を `return expression;` で返す形、腕の中で構成し直した、新しく作った、又は内容を変えた package を返す形を含む）、別 origin を相関させる汎用 MATCH／loop の ownership result、新しい core grant の発行、consume 後の refund は Deferred。この制限は、本節の live root と raw grant の package についてのものである。§26.26a の持ち主を運ぶ値の IF・MATCH・Return には §§26.24–26、27.3–4、27.9 を適用する。失敗の腕で持ち主を返すことは refund ではない。呼ばれた側が、消費していない値を、結果として移し返すだけである。§16.3.7 の通常の carrier 構築と §27 の同じ affine package の移転は各節に従う。
+元の raw grant を選ぶ場合、各該当出口で実際に選んだ元の全体が続き、他の実 grant は正しい元の Allocation と全範囲の Storage を用いて明示的に解放する。pre-slot 解放は §3.2 の live BackingRegion、全範囲の一致、有効な slot・typed root・競合する claim や依存関係の不在を要する。最初の失敗で grant は生じず、後続 allocation の失敗では、それまでに成功した grant の責務が残る。二回の試行なら、実際に成功した 0／1／2 個に対応する責務をそれぞれ一度処理する。選んだ全体を受け取った側は、既存の exact slot から初期化して終端まで責務を果たすか、上記の pre-slot 解放を行う。
+
+live root を持つ完結した package は、有限個の到達辺の合流（IF、MATCH、`break`、`continue`）又は関数の出口（tail と `return expression;`）で、そのうち一つを全体として選べる。元の live root は辺ごとに異なってよい。各辺が渡す package は、その辺で Available で、`ptr`・`Allocation`・`LifetimeDomain` の対応を、運ぶ live root ごとに一対一で証明できるものとする。その辺で内容を変えた物、分解して組み直した物、root を作り直した物、新しく確保して作った物も同じに扱う。選ばなかった package の責務は、その辺で既存の操作により終えるか、外側に残して全ての正常辺で可用性を一致させる。結果は一つの package で、責務も一つである。合流の後の操作は、結果、その内容、内容にある `ptr` の対象、選ぶ前に得た `ptr` の対象について、到達し得る全ての辺で成立しなければならない。既存の確保操作のほかによる新しい core grant の発行と、consume 後の refund は Deferred。この制限は、本節の live root と raw grant の package についてのものである。§26.26a の持ち主を運ぶ値の IF・MATCH・Return には §§26.24–26、27.3–4、27.9 を適用する。失敗の腕で持ち主を返すことは refund ではない。呼ばれた側が、消費していない値を、結果として移し返すだけである。§16.3.7 の通常の carrier 構築と §27 の同じ affine package の移転は各節に従う。
 
 ## 18.2 argument passing
 
@@ -8860,7 +8862,7 @@ target layout の公開 query API（`Layout<T>` 等）と、将来の zero-sized
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
 | 完結した non-Copy package の全体移転 | 移転元の value-place が終了し、値に属する元の責務を実際の移転先へ一度渡す。 | 値の同一性、元の権限、依存関係、可用性と置き場所の生存を確認する。 | 既存の発行経路から得た実 whole value を、有限の lexical flow と独立に検査した transparent direct relay の actual、formal、結果に対応させる。同じ Copy 値の不変な別束縛は、その同値が成立する間、選択に使う事実を保つ。 | 静的証明。同じ whole package を対応する正常辺・scope の内側で受け渡す。権限や依存を確定できない場合は手段なし。 |
-| 既存 package の IF と Return | 実際に通る辺で一つの元を返し、走った辺で生じた他の責務を解消する。Return は function exit になる。 | normal edge の可用性、実際の元と result／post-state の相関、各正常出口の責務を確認する。 | 有限の非循環な reachable edges と実 call に対し、同じ live original を伝える経路、互いに素な既存 pre-slot grants を選択・明示解放する経路、又は §18.1e の異なる live package から一つを選び残りを終える経路の相関を追う。選択の条件と結果の由来との相関を使い、選択前に得た ptr の対象が合流後も live であると示すことは、条件が定数の場合も下限に含めない。 | 静的証明。同じ元を明示して分岐内で処理し、各退出の責務を解消する。選んだ後は、結果の package から得た ptr を使う。相関を保てない操作に手段なし。 |
+| package の合流と Return | 実際に通る辺で一つの元を返し、走った辺で生じた他の責務を解消する。Return は function exit になる。 | normal edge の可用性、実際の元と result／post-state の相関、各正常出口の責務を確認する。 | 有限の非循環な reachable edges と実 call に対し、同じ live original を伝える経路、互いに素な既存 pre-slot grants を選択・明示解放する経路、又は §18.1e に従い各辺が一つの live package を渡す経路の相関を追う。元のまま渡す辺と、内容を変えた・組み直した・作り直した・新しく作った物を渡す辺が混ざる場合も含む。合流の後は、結果の `ptr`・`Allocation`・`LifetimeDomain` の対応と一つの責務、全ての辺で示せた内容の事実、全ての辺で同じ live root を渡した時はその root を指す選ぶ前の `ptr` を、後続の証明に使える。root が外側の Domain に属する場合は、全ての辺で同じ Domain の時に限る。package の Domain がその package の責務でない live root も治める場合は含めない。選択の条件と結果の由来との相関を使い、選択前に得た ptr の対象が合流後も live であると示すことは、条件が定数の場合も下限に含めない。 | 静的証明。同じ元を明示して分岐内で処理し、各退出の責務を解消する。選んだ後は、結果の package から得た ptr を使う。相関を保てない操作に手段なし。 |
 
 解析の拡張順と代表観測は [v0 完成判定の設計](../NewLang_v0_Completion_Design.md#第二束の解析拡張と観測) を参照する。
 
@@ -8965,7 +8967,7 @@ let q = n / d;
 
 | 規則 | 意味論 | 静的保証 | v0 の解析能力 | 精度不足時の手段 |
 | --- | --- | --- | --- | --- |
-| Loop・continue・break（§§27.5–8、27.11） | 初期値を parameter 導入前に評価する。continue で実値を同じ loop の fresh parameter に移す。break は loop の正常結果、return は関数の退出を作る。 | 各後退辺の個数・厳密型・affine conservation・iteration scope・捕獲した外側の non-Copy availability を検査する。break の正常 join と Return を分け、fall-through を拒否する。 | 一つの active loop について、entry と全 reachable continue を含む inductive post-fixpoint を必要とする。実到達辺の定数、保たれる Copy 事実、同じ origin の whole carry と有限分岐を扱う。変化する Copy 事実の近似は、全状態に対して sound なときに許す。nested loop production、一般の invariant 推論・複数 owner の循環相関は下限外。 | 静的証明。状態の明示 carry、各 iteration の guard、scope 内の明示処理を使う。静的に追えない循環相関や nested loop を書き直せない場合は手段なし。 |
+| Loop・continue・break（§§27.5–8、27.11） | 初期値を parameter 導入前に評価する。continue で実値を同じ loop の fresh parameter に移す。break は loop の正常結果、return は関数の退出を作る。 | 各後退辺の個数・厳密型・affine conservation・iteration scope・捕獲した外側の non-Copy availability を検査する。break の正常 join と Return を分け、fall-through を拒否する。 | 一つの active loop について、entry と全 reachable continue を含む inductive post-fixpoint を必要とする。実到達辺の定数、保たれる Copy 事実、同じ origin の whole carry と有限分岐を扱う。変化する Copy 事実の近似は、全状態に対して sound なときに許す。§18.1e の package を運ぶ仮引数では、各周の始めに、その周の一つの完結した package で、ほかの仮引数や外側の Available な package とは別の責務である、とだけ仮定する。package が運ぶ Domain の治める live root は、その package が終える責務を持つ root だけであるとする。entry と全ての reachable continue が、これらを満たす同じ型の package を渡すことを示す。内容の事実は、entry と全ての continue で成り立ち、その事実から一周して再び示せる物だけを使う。選ぶ前に得た `ptr` の対象や、仮引数どうしの内容の `ptr` の関係を、周をまたいで示すことは下限に含めない。nested loop production、一般の invariant 推論・複数 owner の循環相関は下限外。 | 静的証明。状態の明示 carry、各 iteration の guard、scope 内の明示処理を使う。静的に追えない循環相関や nested loop を書き直せない場合は手段なし。 |
 
 ## 34.10 名義型の完結と明示適用
 

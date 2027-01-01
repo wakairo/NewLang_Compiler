@@ -573,7 +573,7 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **PROPOSED (unmerged)**。protected main `61e6e706fdf2401929615cf1b2927cdeb2305524`／`spec-v0-draft17.50` から §§18.1d–e を整理する。[C の固定条件](https://github.com/wakairo/NewLang_Compiler/issues/2243) · [従来の条文と正負例](https://github.com/wakairo/NewLang_Compiler/blob/spec-v0-draft17.50/docs/reference/NewLang_v0_spec.md#L7481-L7596)
 - **KEEP**。DI-008 の whole consume、DI-009/010 の元の exact grant と失敗、DI-011 の独立定義検査と実 call、DI-012/013 の元の live root・custody・pre-consume refusal、DI-032 の ordinary Copy product の境界。DI-033 の producer の tail/Return と同一 packet の unit MATCH、DI-034 の同じ live root と異なる pre-slot grants の IF に課された元の権限と出口の責務を保持する。[旧 source 裁定 #2190](https://github.com/wakairo/NewLang_Compiler/issues/2190#issuecomment-7614576076) · [旧 source 裁定 #2198](https://github.com/wakairo/NewLang_Compiler/issues/2198)
 - **INTENTIONALLY REPLACE**。既存 package の移転には実 whole value-use、独立に検査した direct relay、各出口の責務と元の相関を用いる。LiveTail や OneBacking の名前、連続した一回・二回の転送、又は二種類の転送の選択を合格条件に置く案は、同じ責務が保たれる経路にも個別の source 裁定を必要とした。旧 carrier の構成・発行と実測の来歴は既存の固定記録を参照する。ABI、physical copy、証明のデータ構造はこの裁定で指定しない。
-- **DEFER**。任意の異なる live typed root を合流後も追う分析。ただし、完結した二つの live package の一つを lexical IF の腕の tail で選び、残りをその腕で終える形は、オーナーの決定（2026-12-27、[#2560](https://github.com/wakairo/NewLang_Compiler/issues/2560)）で §18.1e に採用した。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。
+- **DEFER**。任意の異なる live typed root を合流後も追う分析。ただし、完結した二つの live package の一つを lexical IF の腕の tail で選び、残りをその腕で終える形は、オーナーの決定（2026-12-27、[#2560](https://github.com/wakairo/NewLang_Compiler/issues/2560)）で §18.1e に採用した。利用者は既存の live root の維持、所有権を明示的に返す先、元の backing や Domain の粒度、配置と終端順を選べる。結果がどの異なる live typed root を保持するかを通常の IF だけで推論する範囲は保留する。この保留と、次の項の MATCH／loop result は、DI-067 で範囲を改めた。
 - **DEFER**。general MATCH／loop result、間接・再帰 relay、新しい構成・issuer、consume 後の refund。利用者が選ぶ allocation と失敗・解放方針は、成立済みの allocation と direct-call／正常出口の経路で明示する。再帰・動的呼出し・loop をまたぐ相関と、consume 後に責務を戻す新しい protocol は範囲外。
 - 旧 §§18.1b–c の carrier 発行・custody の source は現行規範を参照する。旧 Surface/M9 原資料全体と、候補の compiler conformance は未照合。Product GO #624 PAUSED／H1 HOLD。
 
@@ -854,3 +854,14 @@ allocator の具体的な選択を ordinary source で表せる範囲は表層�
 - **KEEP：** 取り出すのは全体分解だけで、field だけの消費は無い（§§3.2c、16.1）。黙った解放は無い。`ptr` を写しても、指す先の権限は増えない。
 - **選び方：** field に置けるか、借りられるか、直和で運べるかは、型の種類で決め、深さや個数で決めない。内側の積を参照越しに入れ替える形は、前から選ばない（§3.2c）。
 - **DEFER：** Copy の積の field の直和、`ptr`、Array（§16.4）。`Allocation`、`Storage`、`LifetimeDomain` を持つ積の field。
+
+### DI-067 — 各辺が渡す完結した持ち主から一つを選ぶ（Issue #2657）
+
+- **決定：** オーナー、2027-01-01（[腕の中で作る・変える・組み直す3形](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8281066126) ）と C（[MATCH・`break`・`continue`・`return`](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281433395) ）。errata の追加 A19。
+- **旧規則との関係：** 旧 Draft 17.49 §18.1e、DI-034、DI-036 は、異なる live root の選択、general MATCH／loop result、腕の中での構成を DEFER とした。2026-12-27 の採用は、`if` の腕の末尾で、元のまま渡す形だけだった。その線は、当時のコンパイラが受理した形に合わせた物で、意味の上の理由は無い。§27.5 の transformed carry は、前から、受け取った物を消費して新しい物を次の周へ渡すことを正しいとしていた。
+- **INTENTIONALLY REPLACE：** 許す形の一覧を、1つの規則に替える。各辺が渡す package が、その辺で完結しているか（同じ live root の `ptr`・`Allocation`・`LifetimeDomain` の対応と、一つの責務）だけを問う。
+- **KEEP：** 責務は一つ。黙った解放は無い。別の辺の部品を混ぜて権限を作らない。条件と由来の相関で、選ぶ前の `ptr` が生きていると示すことは、下限の外。
+- **数え方：** 元が何人かは `Allocation` で決まる。選ぶ前の `ptr` が使えるかは、live root が同じかで決まる。片方の辺だけが同じ領域に作り直すと、`Allocation` は一つでも root は二つある。
+- **Domain：** 持ち主の Domain は、包みの外の live root も治められる。くり返しの始めで「完結した」とだけ仮定すると、外の root を残して Domain を終えるプログラムを通す（Fの反例、[#2657](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281571437) ）。だから、治める root が自分の物だけであることを、entry と全ての continue で示す。
+- **後の拡張への影響：** くり返しは、各周の始めに一つの完結した package とだけ仮定する帰納で足りる。周をまたぐ相関を後で足しても、この規則は変わらない。
+- **DEFER：** 既存の確保操作のほかによる core grant の発行、消費した責務を戻す形。
