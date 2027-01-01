@@ -1367,12 +1367,27 @@ void nl_loop_header_destroy(NLLoopHeader *h)
     }
 }
 
+/* One Continue, as the closing of its loop sees it. */
+typedef struct {
+    const NLSemanticContext *assumed, *supplied;
+    const NLCheckedFragment *body; /* NULL for the entry itself */
+    NLValueId outer;               /* the last value from before the loop */
+} Iteration;
+
+static bool same_outer_length(const Iteration *at, NLValueId outer,
+                              NLValueId supplied)
+{
+    return supplied == outer ||
+           (supplied && at->body &&
+            nl_integer_same_origin(at->body, at->supplied, outer, supplied));
+}
+
 /* What the iteration assumes of a package has to hold of the one that a
  * Continue supplies, member by member. */
-static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
-                             const NLSemanticContext *c, NLValueId supplied,
-                             size_t depth)
+static bool package_includes(const Iteration *at, NLValueId assumed,
+                             NLValueId supplied, size_t depth)
 {
+    const NLSemanticContext *const h = at->assumed, *const c = at->supplied;
     if (!assumed || assumed > h->value_count || !supplied ||
         supplied > c->value_count || depth >= NL_SEMANTIC_MAX_DEPTH)
         return false;
@@ -1404,12 +1419,19 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
              !nl_integer_carried_exclusion(type, *b, nl_integer_mask(type))))
             return false;
     }
+    /* A length from before the loop is assumed to be that very number. */
+    if (a->length_value &&
+        !(a->length_value <= at->outer
+              ? same_outer_length(at, a->length_value, b->length_value)
+              : package_includes(at, a->length_value, b->length_value,
+                                 depth + 1)))
+        return false;
     for (size_t i = 0; i < a->field_count; ++i)
-        if (!package_includes(h, a->fields[i], c, b->fields[i], depth + 1))
+        if (!package_includes(at, a->fields[i], b->fields[i], depth + 1))
             return false;
     if (a->variant)
         return a->variant == b->variant &&
-               (!a->sum_payload || package_includes(h, a->sum_payload, c,
+               (!a->sum_payload || package_includes(at, a->sum_payload,
                                                     b->sum_payload, depth + 1));
     for (size_t v = 1; v <= h->types[a->type - 1].view.variant_count; ++v) {
         const NLValueId bounds = nl_sem_payload_bounds(a, v);
@@ -1418,7 +1440,7 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
         }
         if (nl_sem_absent_variant(a, v) ||
             (bounds &&
-             !package_includes(h, bounds, c,
+             !package_includes(at, bounds,
                                b->variant ? b->sum_payload
                                           : nl_sem_payload_bounds(b, v),
                                depth + 1)))
@@ -1431,10 +1453,12 @@ static bool package_includes(const NLSemanticContext *h, NLValueId assumed,
  * that the iteration already takes as changed. */
 static bool changed_loop_frame(const NLLoopHeader *h,
                                const NLControlState *state,
+                               const NLCheckedFragment *body,
                                const NLOwnerMove *moves, size_t move_count)
 {
     const NLSemanticContext *a = h->entry->context, *b = state->context,
                             *start = h->iteration->context;
+    const Iteration at = {start, b, body, h->entry->origin->values};
     if (state->origin != h->entry->origin)
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
@@ -1450,7 +1474,7 @@ static bool changed_loop_frame(const NLLoopHeader *h,
         if (kept && start->places[i].payload_occurrence == kept &&
             b->places[i].payload_occurrence != kept)
             return false;
-        if (!package_includes(start, start->places[i].current_value, b,
+        if (!package_includes(&at, start->places[i].current_value,
                               b->places[i].current_value, 0))
             return false;
     }
@@ -1460,9 +1484,10 @@ static bool changed_loop_frame(const NLLoopHeader *h,
 static NLCheckStatus loop_header_frame(const NLLoopHeader *,
                                        const NLControlState *);
 
-NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
-                                      const NLControlState *state,
-                                      const NLValueId *ids, size_t count)
+static NLCheckStatus header_includes(const NLLoopHeader *h,
+                                     const NLControlState *state,
+                                     const NLCheckedFragment *body,
+                                     const NLValueId *ids, size_t count)
 {
     if (h == NULL || state == NULL)
         return NL_CHECK_INTERNAL_ERROR;
@@ -1473,6 +1498,8 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
         return status;
     const NLSemanticContext *a = h->entry->context, *b = state->context;
     const Origin *o = h->entry->origin;
+    const Iteration at = {h->iteration ? h->iteration->context : NULL, b, body,
+                          o->values};
     const bool copy_slots_exact_memory = h->wide && !h->wide_memory;
     if (state->origin != o || a->type_count > b->type_count)
         return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
@@ -1494,8 +1521,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
                 !same_owner(a, b, ids[i], 0)) {
                 if (!h->iteration ||
                     !nl_control_same_owner_product(a, h->slots[i], b, ids[i]) ||
-                    !package_includes(h->iteration->context, h->slots[i], b,
-                                      ids[i], 0))
+                    !package_includes(&at, h->slots[i], ids[i], 0))
                     return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
                 moves[move_count++] = (NLOwnerMove){h->slots[i], ids[i]};
             }
@@ -1522,16 +1548,23 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
     NLValueId assumed = o->values;
     for (size_t i = 0; i < count; ++i)
         if (a->types[a->values[h->slots[i] - 1].type - 1].view.is_copy &&
-            !package_includes(h->iteration->context, ++assumed, b, ids[i], 0))
+            !package_includes(&at, ++assumed, ids[i], 0))
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     if (!h->change_count && !move_count) {
         status = loop_header_frame(h, state);
         if (status == NL_CHECK_OK)
             return status;
     }
-    return changed_loop_frame(h, state, moves, move_count)
+    return changed_loop_frame(h, state, body, moves, move_count)
                ? NL_CHECK_OK
                : NL_CHECK_ANALYSIS_PRECISION_LIMIT;
+}
+
+NLCheckStatus nl_loop_header_includes(const NLLoopHeader *h,
+                                      const NLControlState *state,
+                                      const NLValueId *ids, size_t count)
+{
+    return header_includes(h, state, NULL, ids, count);
 }
 
 static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
@@ -1673,6 +1706,7 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
 }
 
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
+                                     const NLCheckedFragment *body,
                                      const NLControlExits *set)
 {
     if (h == NULL)
@@ -1687,7 +1721,7 @@ NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
         for (size_t j = 0; j < e->count; ++j)
             ids[j] = e->values[j].value;
         NLCheckStatus status =
-            nl_loop_header_includes(h, e->state, ids, e->count);
+            header_includes(h, e->state, body, ids, e->count);
         if (status != NL_CHECK_OK)
             return status;
     }
@@ -1777,7 +1811,7 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         previous = arg;
         arg = input->next_argument;
     }
-    if (arg || nl_loop_header_closure(header, body->exits) != NL_CHECK_OK)
+    if (arg || nl_loop_header_closure(header, body, body->exits) != NL_CHECK_OK)
         return false;
     *out = (NLScalarLoopView){.owner = owner,
                               .body = body,

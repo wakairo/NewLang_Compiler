@@ -175,6 +175,7 @@ NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
  * transfer evidence: this API does not prove the caller supplied every source
  * edge or that its transfer is sound for all inputs represented by H. */
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *,
+                                     const NLCheckedFragment *body,
                                      const NLControlExits *);
 
 typedef struct {
