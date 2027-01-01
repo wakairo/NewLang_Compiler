@@ -498,6 +498,16 @@ static void relations_of(const Check *check, NLValueId id,
     if (nl_integer_unentered(v))
         return;
     Relation r = {.path = *path};
+    /* An owner that the function only hands on is the argument itself. What the
+     * check took its variant and its parts to be is no fact about it. */
+    for (size_t i = 0; !path->depth && !integer && i < count; ++i)
+        if (id == values[i] && !summarized_value_type(c, v.type))
+            r.same = i + 1;
+    if (r.same) {
+        if (grow(&out->parts, &out->count, sizeof(r), failed))
+            out->parts[out->count - 1] = r;
+        return;
+    }
     if (integer) {
         const NLIntegerRange all = nl_integer_type_range(integer);
         r.range = nl_integer_value_range(integer, v,
@@ -1613,7 +1623,10 @@ static void compare_relations(const Check *check, const NLFunctionEntry *f,
             compare_origins(check, f, call, r, c->values[id - 1].length_value,
                             r->length_from);
         const NLValueId given = r->same ? call->values[r->same - 1] : 0;
-        if (given) {
+        if (given && !summarized_value_type(c, c->values[id - 1].type)) {
+            relation_count(check, call, f, r, differs(c, id, given),
+                           id == given, "a result that is an argument");
+        } else if (given) {
             const NLIntegerRange now = known_range(c, id),
                                  entry = known_range(c, given);
             relation_count(
@@ -1764,11 +1777,17 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
     const NLFunctionEntry *const f = &c->functions[n.function - 1];
     const FunctionSummary *const s =
         call->function ? summary_of(all, call->function) : NULL;
+    const FunctionSummary *const never = s ? NULL : summary_of(all, n.function);
     const char *const code = check->diagnostic.diagnostic.code;
     if (passed)
         compare_storage(check, f, call, s ? &s->effects : NULL);
     if (s && passed) {
         compare_call(check, &n, f, s, call);
+    } else if (passed && never && never->unused && n.result_count == 1 &&
+               !call->lent.failed && arguments_apart(c, f, &call->lent)) {
+        /* No caller goes by it, but what it says has to be true. */
+        compare_relations(check, f, call, &never->relations,
+                          n.results[0].value);
     } else if (s && (check->status == NL_CHECK_RESOURCE_LIMIT ||
                      check->status == NL_CHECK_OUT_OF_MEMORY ||
                      check->status == NL_CHECK_INTERNAL_ERROR)) {

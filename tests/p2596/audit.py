@@ -169,6 +169,48 @@ assert {c["opened"] for c in calls if c["call"] == "at"} <= {"takes a ptr"}, cal
 assert {c["opened"] for c in calls if not c["from"]} == {"an entry, and C comes from its body"}, calls
 assert {c["call"] for c in calls if c["from"] == "main"} == {"put", "same", "turn", "small", "second", "one"}, calls
 
+# An owner can be empty, or not, or nobody knows. A function that hands it on tells that it is the argument, and never
+# which variant it has. No caller goes by that, but the audit compares it.
+OWNER = """struct Letter { seal: u8, mark: u8 }
+struct Claim { root: ptr<Letter>, room: Allocation, rule: LifetimeDomain, tag: u8 }
+sum Cabinet { Vacant, Sealed(Claim), }
+fn shut(c: Claim) -> u8 {
+    let Claim { root, room, rule, tag } = c;
+    let old = loan_read(rule) { |s| let r = ref_from_ptr(read, root, s); read(r@seal) };
+    let empty = loan_exclusive_read(rule) { |e| destroy(root, e) };
+    let raw = erase_slot<Letter>(empty); finalize_domain(rule); deallocate(room, raw); old
+}
+fn open(v: u8) -> Cabinet {
+    match try_allocate_one<Letter>() {
+        None => { Cabinet::Vacant },
+        Some(grant) => {
+            let OneBacking { allocation: room, raw } = grant; let place = into_slot<Letter>(raw); let rule = lifetime_domain();
+            let root = loan_read(rule) { |s| initialize(place, Letter { seal: v, mark: v }, s) };
+            Cabinet::Sealed(Claim { root: root, room: room, rule: rule, tag: v })
+        },
+    }
+}
+fn relay(c: Cabinet) -> Cabinet { c }
+fn close(c: Cabinet) -> u8 { match c { Vacant => { u8(0) }, Sealed(k) => { shut(k) }, } }
+fn local(c: Cabinet) -> Cabinet { let x = c; x }
+fn again(c: Cabinet) -> Cabinet { relay(local(c)) }
+fn same(c: Cabinet) -> Cabinet { match c { Vacant => { Cabinet::Vacant }, Sealed(k) => { Cabinet::Sealed(k) }, } }
+fn whole(c: Claim) -> Claim { c }
+fn known(p: u8) -> Cabinet { match try_allocate_one<Letter>() { None => { Cabinet::Vacant }, Some(grant) => {
+    let OneBacking { allocation: room, raw } = grant; let place = into_slot<Letter>(raw); let rule = lifetime_domain();
+    let root = loan_read(rule) { |s| initialize(place, Letter { seal: p, mark: p }, s) };
+    let k = whole(Claim { root: root, room: room, rule: rule, tag: p }); @(Cabinet::Sealed(k)) }, } }
+fn full(p: u8) -> u8 { close(known(p)) }
+fn empty(p: u8) -> u8 { close(@(Cabinet::Vacant)) }
+fn either(p: u8) -> u8 { close(@(open(p))) }
+fn main() -> unit { let x = full(u8(7)); let y = empty(u8(7)); let z = either(u8(7)); unit }
+"""
+for name, relation in [("relay", "entry_value_of"), ("local", "entry_value_of"), ("again", "entry_value_of"), ("same", "absent_variants")]:
+    functions, calls, total = audit(OWNER.replace("@(", name + "("))
+    (told,) = functions[name]["relations"]
+    assert set(told) == {"place", relation} and functions[name]["unused"] == "takes another owner or link", functions[name]
+    assert {c["from"] for c in calls if c["call"] == name} >= {"known", "empty", "either"}, calls
+
 # Two arguments that name the same place do not have the summary: `b` holds here what the call wrote through `a`.
 functions, calls, total = audit("""fn f(a: ref<write,usize>, b: ref<read,usize>) -> usize { store(a, usize(1)); read(b) }
 fn g(a: ref<write,usize>) -> usize { f(a, a) }
