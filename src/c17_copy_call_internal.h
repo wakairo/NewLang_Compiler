@@ -2,6 +2,7 @@
 #define NEWLANG_C17_COPY_CALL_INTERNAL_H
 
 #include "c17_grant_internal.h"
+#include "c17_map_internal.h"
 #include "fixed_field_internal.h"
 #include "unchecked_ref_internal.h"
 
@@ -4927,6 +4928,8 @@ static bool copy_call_emit_pattern(FILE *stream, const NLCheckedFragment *f,
     for (NLCheckedNodeId r = item->first_argument; r;) {
         const NLCheckedNodeView *receiver = nl_checked_node_view(f, r);
         if (!v0_indent(stream, depth) ||
+            !c17_map_local(stream, f->context, receiver->symbol,
+                           copy_call_local(plan, receiver->symbol)) ||
             !copy_call_emit_declaration(
                 stream, f->context, receiver->type,
                 copy_call_written(f, receiver->symbol)) ||
@@ -5004,6 +5007,8 @@ static bool copy_call_emit_scalar_loop(FILE *stream, const NLCheckedFragment *f,
         const NLTypeId type =
             iteration->context->bindings[symbol - 1].view.type;
         if (!v0_indent(stream, depth + 1) ||
+            !c17_map_local(stream, iteration->context, symbol,
+                           copy_call_local(plan, symbol)) ||
             !copy_call_emit_declaration(stream, iteration->context, type,
                                         copy_call_written(iteration, symbol)) ||
             fprintf(stream, " nl_local_%zu = ", copy_call_local(plan, symbol)) <
@@ -5092,6 +5097,8 @@ static bool copy_call_emit_take(FILE *stream, const NLCheckedFragment *f,
         nl_checked_node_view(f, old->next_argument);
     return copy_call_emit_expression(stream, f, pointer, depth, plan) &&
            v0_indent(stream, depth) &&
+           c17_map_local(stream, f->context, old->symbol,
+                         copy_call_local(plan, old->symbol)) &&
            copy_call_emit_declaration(stream, f->context, take->type,
                                       copy_call_written(f, old->symbol)) &&
            fprintf(stream, " nl_local_%zu = *(",
@@ -5100,6 +5107,8 @@ static bool copy_call_emit_take(FILE *stream, const NLCheckedFragment *f,
            fputs(" *)", stream) >= 0 &&
            copy_call_emit_value(stream, f, pointer, depth, plan) &&
            fputs(";\n", stream) >= 0 && v0_indent(stream, depth) &&
+           c17_map_local(stream, f->context, empty->symbol,
+                         copy_call_local(plan, empty->symbol)) &&
            copy_call_emit_declaration(stream, f->context, empty->type, false) &&
            fprintf(stream,
                    " nl_local_%zu = ", copy_call_local(plan, empty->symbol)) >=
@@ -5142,6 +5151,8 @@ static bool copy_call_emit_items(FILE *stream, const NLCheckedFragment *f,
             return true;
         if (item->kind == NL_CHECKED_BINDING && value->type != plan->unit) {
             if (!v0_indent(stream, depth) ||
+                !c17_map_local(stream, f->context, item->symbol,
+                               copy_call_local(plan, item->symbol)) ||
                 !copy_call_emit_declaration(
                     stream, f->context, value->type,
                     copy_call_written(f, item->symbol)) ||
@@ -5293,6 +5304,8 @@ static bool copy_call_emit_match(FILE *stream, const NLCheckedFragment *f,
                 borrowed ? arm->context->bindings[root->symbol - 1].view.type
                          : type->variant_types[root->variant - 1];
             if (!v0_indent(stream, inside) ||
+                !c17_map_local(stream, arm->context, root->symbol,
+                               copy_call_local(plan, root->symbol)) ||
                 !copy_call_emit_declaration(
                     stream, arm->context, bound,
                     !borrowed && copy_call_written(arm, root->symbol)) ||
@@ -5833,7 +5846,10 @@ static bool copy_call_emit_grant_match(FILE *stream, const NLCheckedFragment *f,
         if (i) {
             const NLTypeId bundle =
                 arm->context->bindings[root->symbol - 1].view.type;
-            if (!v0_indent(stream, inside) || fputs("const ", stream) < 0 ||
+            if (!v0_indent(stream, inside) ||
+                !c17_map_local(stream, arm->context, root->symbol,
+                               copy_call_local(plan, root->symbol)) ||
+                fputs("const ", stream) < 0 ||
                 !copy_call_emit_type(stream, arm->context, bundle) ||
                 fprintf(
                     stream, " nl_local_%zu = {nl_grant_%zu, nl_grant_%zu};\n",
@@ -5938,6 +5954,8 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
         return false;
     if (!domain &&
         (!v0_indent(stream, depth + 1) ||
+         !c17_map_local(stream, f->context, loan->ref_symbol,
+                        copy_call_local(plan, loan->ref_symbol)) ||
          (loan->access == NL_ACCESS_READ && fputs("const ", stream) < 0) ||
          !copy_call_emit_type(stream, f->context, target) ||
          fprintf(stream, " *const nl_local_%zu = ",
@@ -5966,9 +5984,9 @@ static bool copy_call_emit_loan(FILE *stream, const NLCheckedFragment *f,
     return v0_indent(stream, depth) && fputs("}\n", stream) >= 0;
 }
 
-static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
-                                      NLCheckedNodeId id, size_t depth,
-                                      const CopyCallPlan *plan)
+static bool copy_call_emit_operation(FILE *stream, const NLCheckedFragment *f,
+                                     NLCheckedNodeId id, size_t depth,
+                                     const CopyCallPlan *plan)
 {
     const NLCheckedNodeView *node = nl_checked_node_view(f, id);
     const NLCheckedKind kind = node->kind;
@@ -6084,6 +6102,15 @@ static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
     return true;
 }
 
+static bool copy_call_emit_expression(FILE *stream, const NLCheckedFragment *f,
+                                      NLCheckedNodeId id, size_t depth,
+                                      const CopyCallPlan *plan)
+{
+    const long from = c17_map_at(stream);
+    return copy_call_emit_operation(stream, f, id, depth, plan) &&
+           c17_map_range(stream, from, nl_checked_node_view(f, id)->span);
+}
+
 #include "c17_foreign_internal.h"
 
 static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
@@ -6093,6 +6120,9 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
         *plan->local_names = (CopyCallLocalNames){0};
     const NLCheckedFragment *f = fn->body;
     const NLFunctionEntry *decl = copy_call_declaration(fn);
+    const long from = c17_map_at(stream);
+    if (definition && !c17_map_function(decl, fn->id, fn->instance))
+        return false;
     if (fputs("static ", stream) < 0 ||
         (decl->result == plan->unit
              ? fputs("void", stream) < 0
@@ -6107,6 +6137,9 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
         return false;
     for (size_t i = 0; i < decl->count; ++i)
         if ((i && fputs(", ", stream) < 0) ||
+            (definition &&
+             !c17_map_name(stream, decl->body->parameter_names[i],
+                           copy_call_local(plan, fn->first_formal + i))) ||
             !copy_call_emit_declaration(
                 stream, f->context, decl->parameters[i],
                 copy_call_written(f, fn->first_formal + i)) ||
@@ -6137,7 +6170,8 @@ static bool copy_call_emit_function(FILE *stream, const CopyCallFunction *fn,
     if (!root->terminates &&
         !copy_call_emit_return(stream, f, root->tail, 1, plan))
         return false;
-    return fputs("}\n\n", stream) >= 0;
+    return fputs("}\n\n", stream) >= 0 &&
+           c17_map_range(stream, from, f->nodes[f->root - 1].span);
 }
 
 static bool copy_call_emit_sum_carrier(FILE *stream, const NLSemanticContext *c,
@@ -6334,7 +6368,8 @@ static bool copy_call_emit(FILE *stream, const CopyCallPlan *plan,
 {
     const NLNominalUsizeTarget native = nl_native_usize_target();
     const bool runtime_assert = plan->uses_assertion && !plan->assume_contracts;
-    if (fputs(NL_C17_GCC_VERSION_GUARD, stream) < 0 ||
+    if (!c17_map_types(plan->functions[plan->count - 1].body->context) ||
+        fputs(NL_C17_GCC_VERSION_GUARD, stream) < 0 ||
         !copy_call_emit_promises(stream, plan) ||
         fputs("#include <stdint.h>\n\n" NL_C17_U8_TARGET_GUARD, stream) < 0 ||
         ((runtime_assert || plan->calls_foreign || plan->recurses) &&
