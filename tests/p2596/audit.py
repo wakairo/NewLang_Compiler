@@ -149,10 +149,17 @@ def audit(text, code=0):
     return {line["function"]: line for line in lines if "collected" in line}, calls, total
 
 
+def nothing(summary):
+    """It says that it does not know, and not that there is no effect."""
+    return (summary["holds"] == "unknown" and not summary["effects_known"] and not summary["relations_known"]
+            and summary["returns"] is None and not (summary["premises"] or summary["effects"] or summary["relations"]))
+
+
 functions, calls, total = audit(TYPES + "\n".join(d for d, *_ in SUMMARIES + WITHOUT) + "\n" + CALLS)
 for definition, writes, reads, apart, effects, relations in SUMMARIES:
     summary = functions[definition[3:definition.index("(")]]
-    assert summary["collected"] and summary["unused"] is None and summary["effects_known"], summary
+    assert summary["collected"] and summary["unused"] is None, summary
+    assert summary["effects_known"] and summary["relations_known"], summary
     told = {(kind, name) for p in summary["premises"] for kind, name in p.items() if kind != "apart"}
     assert told == {("live to write", n) for n in writes.split()} | {("live to read", n) for n in reads.split()}, summary
     assert [" ".join(p["apart"]) for p in summary["premises"] if "apart" in p] == apart, summary
@@ -162,12 +169,53 @@ for definition, writes, reads, apart, effects, relations in SUMMARIES:
     assert summary["relations"] == relations, summary
 for definition, why in WITHOUT:
     summary = functions[definition[3:definition.index("(")]]
-    assert summary["unused"] == why and not summary["premises"], summary
+    assert summary["unused"] == why and nothing(summary), summary
 # Each call tells why the check that decides opens the body for it. The summaries prove all that `main` needs here.
 assert all(c["opened"] is None for c in calls if c["from"] == "main"), calls
 assert {c["opened"] for c in calls if c["call"] == "at"} <= {"takes a ptr"}, calls
 assert {c["opened"] for c in calls if not c["from"]} == {"an entry, and C comes from its body"}, calls
 assert {c["call"] for c in calls if c["from"] == "main"} == {"put", "same", "turn", "small", "second", "one"}, calls
+
+# An owner can be empty, or not, or nobody knows. A function that hands it on has no summary for its callers, but the
+# audit compares what the check of its definition found: no variant, as the check only supposes one.
+OWNER = """struct Letter { seal: u8, mark: u8 }
+struct Claim { root: ptr<Letter>, room: Allocation, rule: LifetimeDomain, tag: u8 }
+sum Cabinet { Vacant, Sealed(Claim), }
+fn shut(c: Claim) -> u8 {
+    let Claim { root, room, rule, tag } = c;
+    let old = loan_read(rule) { |s| let r = ref_from_ptr(read, root, s); read(r@seal) };
+    let empty = loan_exclusive_read(rule) { |e| destroy(root, e) };
+    let raw = erase_slot<Letter>(empty); finalize_domain(rule); deallocate(room, raw); old
+}
+fn open(v: u8) -> Cabinet {
+    match try_allocate_one<Letter>() {
+        None => { Cabinet::Vacant },
+        Some(grant) => {
+            let OneBacking { allocation: room, raw } = grant; let place = into_slot<Letter>(raw); let rule = lifetime_domain();
+            let root = loan_read(rule) { |s| initialize(place, Letter { seal: v, mark: v }, s) };
+            Cabinet::Sealed(Claim { root: root, room: room, rule: rule, tag: v })
+        },
+    }
+}
+fn relay(c: Cabinet) -> Cabinet { c }
+fn close(c: Cabinet) -> u8 { match c { Vacant => { u8(0) }, Sealed(k) => { shut(k) }, } }
+fn local(c: Cabinet) -> Cabinet { let x = c; x }
+fn again(c: Cabinet) -> Cabinet { relay(local(c)) }
+fn same(c: Cabinet) -> Cabinet { match c { Vacant => { Cabinet::Vacant }, Sealed(k) => { Cabinet::Sealed(k) }, } }
+fn whole(c: Claim) -> Claim { c }
+fn known(p: u8) -> Cabinet { match try_allocate_one<Letter>() { None => { Cabinet::Vacant }, Some(grant) => {
+    let OneBacking { allocation: room, raw } = grant; let place = into_slot<Letter>(raw); let rule = lifetime_domain();
+    let root = loan_read(rule) { |s| initialize(place, Letter { seal: p, mark: p }, s) };
+    let k = whole(Claim { root: root, room: room, rule: rule, tag: p }); @(Cabinet::Sealed(k)) }, } }
+fn full(p: u8) -> u8 { close(known(p)) }
+fn empty(p: u8) -> u8 { close(@(Cabinet::Vacant)) }
+fn either(p: u8) -> u8 { close(@(open(p))) }
+fn main() -> unit { let x = full(u8(7)); let y = empty(u8(7)); let z = either(u8(7)); unit }
+"""
+for name in ("relay", "local", "again", "same"):
+    functions, calls, total = audit(OWNER.replace("@(", name + "("))
+    assert functions[name]["unused"] == "takes another owner or link" and nothing(functions[name]), functions[name]
+    assert {c["from"] for c in calls if c["call"] == name} >= {"known", "empty", "either"}, calls
 
 # Two arguments that name the same place do not have the summary: `b` holds here what the call wrote through `a`.
 functions, calls, total = audit("""fn f(a: ref<write,usize>, b: ref<read,usize>) -> usize { store(a, usize(1)); read(b) }

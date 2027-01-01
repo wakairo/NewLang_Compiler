@@ -8,6 +8,9 @@ from tempfile import TemporaryDirectory
 
 from cases import materialize
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 
 FUNCTION = re.compile(r"^static \w+ nl_fn_(\d+)\([^\n]*\)\n\{\n(.*?)^\}\n", re.M | re.S)
 LOAN = re.compile(r"^( +)\w+ \*const (nl_local_\d+) = &nl_local_(\d+)(?:\.f(\d+))?;$")
@@ -239,7 +242,7 @@ def main(compiler, probe, cc, sanitizer):
     with TemporaryDirectory(prefix="p2227-") as tmp:
         base = Path(tmp)
         rows = materialize(tests, base)
-        for name, oracle in rows.items():
+        for name, oracle in part(rows.items()):
             path = base / name
             path.mkdir()
             exercise(compiler, probe, cc, sanitizer, base / (name + ".nl"), oracle, path)

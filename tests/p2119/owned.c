@@ -1,6 +1,7 @@
 #include "../../src/h_origin_internal.h"
 #include "../../src/semantic_internal.h"
 #include "../support/node_checked.h"
+#include "../support/parts.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -176,9 +177,10 @@ static bool rollback(const char *path, size_t part, size_t parts)
 int main(int argc, char **argv)
 {
     size_t part = 0, parts = 1;
-    if (argc != 3 && (argc != 5 || strcmp(argv[1], "rollback") != 0 ||
-                      sscanf(argv[3], "%zu", &part) != 1 ||
-                      sscanf(argv[4], "%zu", &parts) != 1 || part >= parts))
+    if (!nl_test_part(&part, &parts) ||
+        (argc != 3 && (argc != 5 || strcmp(argv[1], "rollback") != 0 ||
+                       sscanf(argv[3], "%zu", &part) != 1 ||
+                       sscanf(argv[4], "%zu", &parts) != 1 || part >= parts)))
         return 1;
     return (strcmp(argv[1], "observe") == 0 ? observe(argv[2])
                                             : rollback(argv[2], part, parts))

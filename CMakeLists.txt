@@ -158,6 +158,48 @@ if(BUILD_TESTING)
 exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_guard.py' '$<TARGET_FILE:${target}>' \"$@\"
 " FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ WORLD_READ)
     endforeach()
+    # A test that takes more than 45 s under ASan runs there as several, each on
+    # every parts-th case (tests/support/parts.py and parts.h). The first one
+    # keeps the name. All limits and every case stay (#2676).
+    function(newlang_add_parts parts name)
+        if(NOT NEWLANG_SANITIZER STREQUAL "address")
+            set(parts 1)
+        endif()
+        string(REGEX MATCH "^(.*)(\\.[a-z]+)$" whole "${name}")
+        set(stem "${CMAKE_MATCH_1}")
+        set(kind "${CMAKE_MATCH_2}")
+        add_test(NAME "${name}" ${ARGN})
+        if(parts EQUAL 1)
+            return()
+        endif()
+        set_property(TEST "${name}" PROPERTY ENVIRONMENT_MODIFICATION
+                "NEWLANG_TEST_PART=set:0/${parts}")
+        math(EXPR last "${parts} - 1")
+        foreach(index RANGE 1 ${last})
+            set(other "${stem}_part${index}${kind}")
+            add_test(NAME "${other}" ${ARGN})
+            set_property(TEST "${other}" PROPERTY ENVIRONMENT_MODIFICATION
+                "NEWLANG_TEST_PART=set:${index}/${parts}")
+            set_property(GLOBAL APPEND PROPERTY NEWLANG_PARTS "${other}=${name}")
+        endforeach()
+    endfunction()
+    # The limits are set after the tests. Each part has those of the first one.
+    function(newlang_limit_parts)
+        get_property(pairs GLOBAL PROPERTY NEWLANG_PARTS)
+        foreach(pair IN LISTS pairs)
+            string(REPLACE "=" ";" pair "${pair}")
+            list(GET pair 0 other)
+            list(GET pair 1 name)
+            foreach(limit TIMEOUT PROCESSORS RUN_SERIAL)
+                get_property(known TEST "${name}" PROPERTY ${limit} SET)
+                if(known)
+                    get_property(value TEST "${name}" PROPERTY ${limit})
+                    set_property(TEST "${other}" PROPERTY ${limit} "${value}")
+                endif()
+            endforeach()
+        endforeach()
+    endfunction()
+    cmake_language(DEFER CALL newlang_limit_parts)
     # The OOM-only adapter shares the frozen harness's phase state.
     function(newlang_add_registration_oom target harness hit_flag)
         add_executable(${target} tests/support/function_unit_oom_wrap.c)
@@ -330,7 +372,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalar-comparison.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/two-normal-scalars.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-local-scalars.nl")
-    add_test(NAME p2175_all_return_caller_change_rollback.unit
+    newlang_add_parts(4 p2175_all_return_caller_change_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-caller-change.nl"
@@ -343,7 +385,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "$<TARGET_FILE:p2119_owned>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-unchanged-arm.nl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/all-return-three-targets.nl")
-    add_test(NAME p2175_mixed_return_rollback.unit
+    newlang_add_parts(3 p2175_mixed_return_rollback.unit
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/rollback.py"
         "$<TARGET_FILE:p2119_owned>"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-unit.nl"
@@ -367,7 +409,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2175_mixed_local_scalar_rollback.unit
         COMMAND p2119_owned rollback
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2175/mixed-local-scalars.nl")
-    add_test(NAME p2175_ordinary_if_edges.integration
+    newlang_add_parts(3 p2175_ordinary_if_edges.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2177/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "$<TARGET_FILE:p694_fault_test>")
@@ -1155,11 +1197,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1940/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1945_two_widening_if.integration
+    newlang_add_parts(3 p1945_two_widening_if.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1945/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p1951_selected_byte_helper.integration
+    newlang_add_parts(3 p1951_selected_byte_helper.integration
         COMMAND "${Python3_EXECUTABLE}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p1951/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -1187,7 +1229,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2007/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2011_composed_post_loan_readonly_result_use.integration
+    newlang_add_parts(2 p2011_composed_post_loan_readonly_result_use.integration
         COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2011/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2176,7 +2218,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2099/else-unrendered-29.nl")
     add_executable(p2227_observe tests/p2227/observe.c)
     target_link_libraries(p2227_observe PRIVATE newlang_semantic newlang_parser)
-    add_test(NAME p2227_route7.integration
+    newlang_add_parts(2 p2227_route7.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2227/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2191,7 +2233,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2234/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe> $<TARGET_FILE:p2234_owned>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2234_guarded_division_rollback.unit COMMAND p2119_owned rollback
+    newlang_add_parts(2 p2234_guarded_division_rollback.unit COMMAND p2119_owned rollback
         "${p2234_serial}")
     add_test(NAME p2234_guarded_division_named_output.unit COMMAND p694_fault_test
         "${p2234_serial}" "${CMAKE_CURRENT_BINARY_DIR}/p2234-rollback-output.c")
@@ -2209,7 +2251,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2271_assert_named_output.unit COMMAND p694_fault_test
         "${p2271_quotient}" "${CMAKE_CURRENT_BINARY_DIR}/p2271-rollback-output.c")
     set(p2271_control "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2271/guarded_control.pank")
-    add_test(NAME p2271_assert_perturbation.integration
+    newlang_add_parts(3 p2271_assert_perturbation.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2271/perturbations.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2272,7 +2314,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${p2287_multi_loop}")
     add_test(NAME p2287_multi_carry_named_output.unit COMMAND p694_fault_test
         "${p2287_multi_loop}" "${CMAKE_CURRENT_BINARY_DIR}/p2287-multi-carry-output.c")
-    add_test(NAME p2290_integer_conversions.integration
+    newlang_add_parts(2 p2290_integer_conversions.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2290/run.py"
         $<TARGET_FILE:newlangc> $<TARGET_FILE:p2227_observe>
         "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
@@ -2562,7 +2604,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${p2410_match_input}")
     add_test(NAME p2410_match_named_output.unit COMMAND p694_fault_test
         "${p2410_match_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2410-match.c" resource)
-    add_test(NAME p2421_allocation_sites.integration
+    newlang_add_parts(4 p2421_allocation_sites.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2421/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set(p2421_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2421/borrowed-arm.nl")
@@ -2570,14 +2612,14 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         "${p2421_input}")
     add_test(NAME p2421_allocation_sites_named_output.unit COMMAND p694_fault_test
         "${p2421_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2421-sites.c" resource)
-    add_test(NAME p2422_join.integration
+    newlang_add_parts(2 p2422_join.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/join.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set(p2422_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/join.nl")
     add_test(NAME p2422_join_rollback.unit COMMAND p2119_owned rollback "${p2422_input}")
     add_test(NAME p2422_join_named_output.unit COMMAND p694_fault_test
         "${p2422_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2422-join.c" resource)
-    add_test(NAME p2422_helper.integration
+    newlang_add_parts(2 p2422_helper.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/helper.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set(p2422_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2422/helper.nl")
@@ -2589,11 +2631,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     endforeach()
     add_test(NAME p2422_helper_named_output.unit COMMAND p694_fault_test
         "${p2422_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2422-helper.c" resource)
-    add_test(NAME p2430_carried_proof.integration
+    newlang_add_parts(4 p2430_carried_proof.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2430/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     set(p2430_input "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2430/carry.nl")
-    add_test(NAME p2430_carried_proof_rollback.unit COMMAND p2119_owned rollback "${p2430_input}")
+    newlang_add_parts(4 p2430_carried_proof_rollback.unit COMMAND p2119_owned rollback "${p2430_input}")
     add_test(NAME p2430_carried_proof_named_output.unit COMMAND p694_fault_test
         "${p2430_input}" "${CMAKE_CURRENT_BINARY_DIR}/p2430-carry.c" resource)
     add_test(NAME p2435_value_places.integration
@@ -2665,7 +2707,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2492_span_parameters.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2492/span_parameters.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2492_span_relations.integration
+    newlang_add_parts(3 p2492_span_relations.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2492/span_relations.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2507_heap_arrays.integration
@@ -2727,7 +2769,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         target_link_libraries(newlangc_entries_${entries} PRIVATE
             newlang_checked_c_node newlang_semantic newlang_diagnostic)
     endforeach()
-    add_test(NAME p2557_unchecked.integration
+    newlang_add_parts(2 p2557_unchecked.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/unchecked.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}"
         "$<TARGET_FILE:newlangc_entries_never>" "$<TARGET_FILE:newlangc_entries_always>")
@@ -2756,7 +2798,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/order.py"
         "$<TARGET_FILE:newlangc>")
     foreach(p2567_part levels pairs-1 pairs-2 notes)
-        add_test(NAME p2567_deep_${p2567_part}.integration
+        set(parts 1)
+        if(p2567_part MATCHES "pairs")
+            set(parts 4)
+        endif()
+        newlang_add_parts(${parts} p2567_deep_${p2567_part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/deep.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" ${p2567_part})
     endforeach()
@@ -2772,15 +2818,21 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2557_exchange.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/exchange.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2557_recursion.integration
+    newlang_add_parts(7 p2557_recursion.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2557/recursion.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2567_facts.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2567/facts.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2590_relations.integration
+    newlang_add_parts(3 p2590_relations.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2590/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
+    add_test(NAME p2677_assurance.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2677/assurance.py"
+        "$<TARGET_FILE:newlangc>")
+    add_test(NAME p2677_c_map.integration
+        COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2677/c_map.py"
+        "$<TARGET_FILE:newlangc>")
     add_test(NAME p2596_audit.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2596/audit.py"
         "$<TARGET_FILE:newlangc>")
@@ -2853,7 +2905,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2543_unused_types.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/unused.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2543_old_value.integration
+    newlang_add_parts(3 p2543_old_value.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/old_value.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2543_operands.integration
@@ -2862,7 +2914,7 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2543_quantity.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2543/quantity.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
-    add_test(NAME p2476_specialized_programs.integration
+    newlang_add_parts(3 p2476_specialized_programs.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2476/specialized/run.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2476_pointer_loans.integration
@@ -2905,7 +2957,11 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
     foreach(part 0 1 places)
-        add_test(NAME p2533_owner_sums_${part}.integration
+        set(parts 4)
+        if(part STREQUAL "places")
+            set(parts 1)
+        endif()
+        newlang_add_parts(${parts} p2533_owner_sums_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2533/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
@@ -2915,12 +2971,20 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
     foreach(part 0 1 2 believed owners)
-        add_test(NAME p2555_written_returns_${part}.integration
+        set(parts 2)
+        if(part STREQUAL "believed")
+            set(parts 5)
+        endif()
+        newlang_add_parts(${parts} p2555_written_returns_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2555/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
     foreach(part 0 1 2 3 nested errors)
-        add_test(NAME p2556_element_refs_${part}.integration
+        set(parts 1)
+        if(part STREQUAL "nested")
+            set(parts 3)
+        endif()
+        newlang_add_parts(${parts} p2556_element_refs_${part}.integration
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2556/run.py"
             "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}" "${part}")
     endforeach()
@@ -2930,7 +2994,12 @@ exec '${Python3_EXECUTABLE}' '${CMAKE_CURRENT_SOURCE_DIR}/tests/p2443/before_gua
     add_test(NAME p2584_spelling.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2584/spelling.py"
         "$<TARGET_FILE:newlangc>")
-    add_test(NAME p2670_rotate.integration
+    foreach(part received unentered)
+        add_test(NAME p2676_${part}.integration
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2676/owners.py"
+            "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${part}")
+    endforeach()
+    newlang_add_parts(3 p2670_rotate.integration
         COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/p2670/rotate.py"
         "$<TARGET_FILE:newlangc>" "${CMAKE_C_COMPILER}" "${NEWLANG_SANITIZER}")
     add_test(NAME p2670_same_contents.integration

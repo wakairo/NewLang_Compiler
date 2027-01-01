@@ -744,6 +744,9 @@ void nl_raw_restore_root(NLSemanticContext *c, NLSemanticContext *from,
     }
     if (!region)
         return;
+    const NLValueId model = from->regions[region - 1].definition_allocation;
+    if (model)
+        c->values[model - 1] = from->values[model - 1];
     c->regions[region - 1] = from->regions[region - 1];
     c->raw_interval_count += from->regions[region - 1].count;
     from->raw_interval_count -= from->regions[region - 1].count;

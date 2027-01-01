@@ -50,6 +50,7 @@ static const char help[] =
     "       newlangc --fix SOURCE\n"
     "       newlangc --trace-definition-proofs SOURCE\n"
     "       newlangc --audit-summaries SOURCE\n"
+    "       newlangc --assurance SOURCE\n"
     "       newlangc --emit-c17-to OUTPUT SOURCE\n"
     "       newlangc --emit-c-library OUTPUT SOURCE [--c-header HEADER]...\n"
     "       newlangc --experimental-c17-u8-export FUNCTION SOURCE\n"
@@ -67,6 +68,9 @@ static const char help[] =
     "             check of each call, and tell why --check opens a body for\n"
     "             it. Write one JSON object in each line. The result is that\n"
     "             of --check, or 5 if a summary is wrong.\n"
+    "  --assurance SOURCE\n"
+    "             Write what --audit-summaries does and, where the source is\n"
+    "             accepted, its declarations, tokens and checked operations.\n"
     "  SOURCE          Emit supported checked-profile C17 to stdout.\n"
     "  --contracts=check|assume\n"
     "             Check assertions at runtime by default. Assume mode can\n"
@@ -79,6 +83,8 @@ static const char help[] =
     "  --c-header HEADER\n"
     "             Include HEADER, which declares the extern(c) functions and\n"
     "             types, in OUTPUT_extern.c. Repeat it for more, in order.\n"
+    "  --c-map    With --emit-c-library, also write OUTPUT_map.jsonl, which\n"
+    "             tells the source of each function, local and piece of C.\n"
     "  --errors=one|some\n"
     "             After a refusal, report only that one (the default), or\n"
     "             look for some more. The result stays the same.\n"
@@ -7638,14 +7644,21 @@ static int compile_v0_to_with_contracts(const char *path, bool check_only,
     return result;
 }
 
-static int audit_summaries(const char *path)
+#include "assurance_internal.h"
+
+static int audit_summaries(const char *path, bool assured,
+                           bool assume_contracts)
 {
     NLSource *source = NULL;
     NLRefusal refusal = {0};
     if (nl_source_load(path, &source) != NL_SOURCE_OK)
         return report_error("V0-SOURCE-IO", "cannot read source", path, 1);
-    const int result = compile_unit(path, source, true, NULL, stdout, NULL,
-                                    false, stderr, &refusal, stdout, NULL);
+    int result = compile_unit(path, source, true, NULL, stdout, NULL,
+                              assume_contracts, stderr, &refusal, stdout, NULL);
+    if (assured && result == 0 &&
+        !assurance_render(stdout, source, assume_contracts))
+        result =
+            report_error("ASSURANCE", "cannot tell what was checked", path, 1);
     nl_source_destroy(source);
     return fflush(stdout) == 0 ? result : 1;
 }
@@ -7857,14 +7870,15 @@ static bool library_name_safe(const char *name)
 /* Writes OUTPUT.c and OUTPUT.h, and OUTPUT_extern.c for calls of C. */
 static int emit_c_library(const char *output, const char *source,
                           const char *const *headers, size_t header_count,
-                          bool assume_contracts)
+                          bool assume_contracts, bool mapped)
 {
-    static const char *const suffixes[] = {".c", ".h", "_extern.c"};
-    StagedOutput staged[3] = {{0}};
-    const size_t files = header_count ? 3 : 2;
+    const char *const suffixes[] = {
+        ".c", ".h", header_count ? "_extern.c" : "_map.jsonl", "_map.jsonl"};
+    StagedOutput staged[4] = {{0}};
+    const size_t files = 2 + (header_count != 0) + (mapped != 0);
     const char *const slash = strrchr(output, '/');
     const size_t length = strlen(output);
-    char *const path = malloc(length + sizeof("_extern.c"));
+    char *const path = malloc(length + sizeof("_map.jsonl"));
     int result = 1;
     bool ok = path != NULL && library_name_safe(slash ? slash + 1 : output);
     for (size_t i = 0; ok && i < files; ++i) {
@@ -7873,14 +7887,17 @@ static int emit_c_library(const char *output, const char *source,
         ok = staged_open(&staged[i], path, source);
     }
     if (ok) {
-        const ExportLibrary library = {.source = staged[0].stream,
-                                       .header = staged[1].stream,
-                                       .foreign = staged[2].stream,
-                                       .name = slash ? slash + 1 : output,
-                                       .headers = headers,
-                                       .header_count = header_count};
+        const ExportLibrary library = {
+            .source = staged[0].stream,
+            .header = staged[1].stream,
+            .foreign = header_count ? staged[2].stream : NULL,
+            .name = slash ? slash + 1 : output,
+            .headers = headers,
+            .header_count = header_count};
+        c17_map.out = mapped ? staged[files - 1].stream : NULL;
         result = compile_v0_to_with_contracts(source, false, NULL, NULL,
                                               &library, assume_contracts, NULL);
+        c17_map.out = NULL;
         bool closed = true;
         for (size_t i = 0; i < files; ++i)
             closed = staged_close(&staged[i]) && closed;
@@ -7913,6 +7930,7 @@ int main(int argc, char **argv)
     };
     const char *headers[MAX_C_HEADERS];
     size_t header_count = 0;
+    bool mapped = false;
     int positional = 1;
     for (int i = 1; i < argc; ++i) {
         static const char option[] = "--contracts=";
@@ -7923,6 +7941,10 @@ int main(int argc, char **argv)
                                     "expected the name of a C header",
                                     i < argc ? argv[i] : "--c-header", 2);
             headers[header_count++] = argv[i];
+            continue;
+        }
+        if (strcmp(argv[i], "--c-map") == 0) {
+            mapped = true;
             continue;
         }
         if (strcmp(argv[i], "--errors=some") == 0 ||
@@ -7953,6 +7975,9 @@ int main(int argc, char **argv)
         (argc != 4 || strcmp(arguments[1], "--emit-c-library") != 0))
         return report_error("P0-CLI-C-HEADER",
                             "--c-header needs --emit-c-library", headers[0], 2);
+    if (mapped && (argc != 4 || strcmp(arguments[1], "--emit-c-library") != 0))
+        return report_error("P0-CLI-C-MAP", "--c-map needs --emit-c-library",
+                            "--c-map", 2);
     if (explicit_contracts && argc == 1)
         return report_error("P0-CLI-ARGUMENT", "contracts mode needs a source",
                             "use --help", 2);
@@ -7974,7 +7999,10 @@ int main(int argc, char **argv)
     }
     if (argc == 3 && strcmp(arguments[1], "--audit-summaries") == 0 &&
         arguments[2][0] != '-')
-        return audit_summaries(arguments[2]);
+        return audit_summaries(arguments[2], false, false);
+    if (argc == 3 && strcmp(arguments[1], "--assurance") == 0 &&
+        arguments[2][0] != '-')
+        return audit_summaries(arguments[2], true, assume_contracts);
     if (argc == 4 && strcmp(arguments[1], "--emit-c17-to") == 0 &&
         arguments[2][0] != '-' && arguments[3][0] != '-') {
         return assume_contracts ? emit_c17_to_with_contracts(arguments[2],
@@ -7985,7 +8013,7 @@ int main(int argc, char **argv)
         arguments[2][0] != '-' && arguments[2][0] != '\0' &&
         arguments[3][0] != '-')
         return emit_c_library(arguments[2], arguments[3], headers, header_count,
-                              assume_contracts);
+                              assume_contracts, mapped);
     if (argc == 4 &&
         strcmp(arguments[1], "--experimental-c17-u8-export") == 0 &&
         arguments[3][0] != '-') {

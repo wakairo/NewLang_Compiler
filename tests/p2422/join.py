@@ -9,6 +9,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
@@ -308,15 +311,15 @@ def main(compiler, host, sanitizer):
             SUPPORT["reject"](compiler, source, directory, code)
 
         with ThreadPoolExecutor(4) as pool:
-            for line in pool.map(allocating, ALLOCATING.items()):
+            for line in pool.map(allocating, part(ALLOCATING.items())):
                 print(line, flush=True)
-            list(pool.map(kept, KEPT.items()))
-            for line in pool.map(accepted, [(item, size) for item in JOINS.items() for size in (2, 3)]):
+            list(pool.map(kept, part(KEPT.items())))
+            for line in pool.map(accepted, part((item, size) for item in JOINS.items() for size in (2, 3))):
                 print(line, flush=True)
-            list(pool.map(forgotten, [(item, size) for item in FORGOTTEN.items() for size in (2, 3)]))
-            list(pool.map(rejected, [(item, size) for item in REJECTED.items() for size in (2, 3)]))
+            list(pool.map(forgotten, part((item, size) for item in FORGOTTEN.items() for size in (2, 3))))
+            list(pool.map(rejected, part((item, size) for item in REJECTED.items() for size in (2, 3))))
 
-        for form in FORMS:
+        for form in part(FORMS):
             text = program(form, grant(SPLIT + RELEASE + "@; u8(0)") + "; store(target, u8(5)); u8(0)",
                            ["return u8(1);", "unit"], ("target: ref<write,u8>", "u8(200)", "outside + u8(60)"),
                            after=[4, 4]).replace("let after0", "let result = outside0; let after0")

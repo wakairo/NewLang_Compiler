@@ -7,6 +7,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import INDEX, part  # noqa: E402
+
 HEAD = """struct Pair { a: u8, b: u8 }
 fn pick(p: usize) -> u8 { if (p < usize(4)) { u8(6) } else { u8(9) } }
 fn same(p: usize) -> u8 { u8(7) }
@@ -70,7 +73,7 @@ def succeed(*command):
 def values(compiler, host, sanitizer, work):
     """Every way to write the old value down gives the values of the model."""
     functions, checks = [], []
-    for number, (write, value, turns, end) in enumerate(product(WRITES, VALUES, TURNS, ENDS)):
+    for number, (write, value, turns, end) in part(enumerate(product(WRITES, VALUES, TURNS, ENDS))):
         body = f"let o = Pair {{ a: u8(1), b: u8(2) }}; {loop(write, value, turns, end)}"
         for part, (result, kind, want) in enumerate(zip(
                 ("o@a", "o@b", "r"), ("u8", "u8", "usize" if end == "state" else "u8"),
@@ -136,8 +139,9 @@ def main(compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2543-") as temporary:
         work = Path(temporary)
         values(compiler, host, sanitizer, work)
-        places(compiler, host, work)
-        facts(compiler, work)
+        if INDEX == 0:
+            places(compiler, host, work)
+            facts(compiler, work)
 
 
 if __name__ == "__main__":

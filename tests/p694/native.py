@@ -1,5 +1,6 @@
 """Named output equality, native builds and caught file-failure containment."""
 import hashlib
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -22,6 +23,18 @@ def require(ok, why):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+LIBC = ctypes.CDLL(None, use_errno=True)
+
+
+def obey_modes():
+    """Root gets past the mode of a directory by CAP_DAC_OVERRIDE alone. The
+    compiler starts without it, so that the kernel refuses root as well."""
+    if os.geteuid() == 0:
+        PR_CAPBSET_DROP, CAP_DAC_OVERRIDE = 24, 1
+        if LIBC.prctl(PR_CAPBSET_DROP, CAP_DAC_OVERRIDE, 0, 0, 0):
+            raise OSError(ctypes.get_errno(), 'prctl')
 
 
 def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
@@ -166,7 +179,7 @@ def exercise(compiler, array_compiler, faults, cc, sanitizer, folder):
         blocked_before = blocked.read_bytes()
         sub.chmod(0o555)
         try:
-            deny(blocked, source, 1)
+            deny(blocked, source, 1, preexec_fn=obey_modes)
             require(blocked.read_bytes() == blocked_before and
                     not list(sub.glob('*.tmp.*')), 'readonly artifact damaged')
         finally:

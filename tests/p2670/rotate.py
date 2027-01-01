@@ -12,6 +12,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 newlangc, cc, sanitizer = sys.argv[1:]
 LENGTHS = (2, 3, 8)
 
@@ -163,7 +166,7 @@ def forms():
 def main(work):
     wrong, count, runs = [], 0, TYPES + "fn main() -> unit { unit }\n"
     source, calls = work / "source.nl", []
-    for where in forms():
+    for where in part(forms()):
         name, way, n, function, at, element = where
         kind = KINDS[name]
         sizes = [kind.other] * n

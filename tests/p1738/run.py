@@ -6,10 +6,20 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 tests = Path(__file__).resolve().parents[1]
 support = runpy.run_path(str(tests / "p1722" / "run.py"))
-one, verify = support["one"], support["verify"]
+one, mine = support["one"], turns()
+
+
+def verify(*args):
+    if mine():
+        support["verify"](*args)
+
+
 # Accepted, but its scalar trace is not modelled: the emitted program itself runs.
 SAFE = (0, 0, b"")
 admitted = {

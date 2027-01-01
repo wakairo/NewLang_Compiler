@@ -10,6 +10,9 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 FORMS = runpy.run_path(str(HERE / "forms.py"))
@@ -212,8 +215,9 @@ def main(compiler, host, sanitizer, part):
                 name, codes, result.stderr)
 
         def contracts(index):
+            mine = turns()
             for number, cell in enumerate(FORMS["CELLS"]):
-                if number % 2 != index:
+                if number % 2 != index or not mine():
                     continue
                 form = FORMS["Form"](cell)
                 name, text = "-".join(cell), form.program()

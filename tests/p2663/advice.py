@@ -91,6 +91,19 @@ def cases():
                    if left[0] == "u" and left != "usize" else None)
 
 
+# The message itself shows the form (#2676): code, words, and the program that
+# the words ask for.
+SAID = (
+    (function("u8", "usize", "a != b", "bool"), "ADDR-COMPARISON-TYPE",
+     SAME.removeprefix("note: "),
+     function("u8", "usize", "usize(a) != b", "bool")),
+    *((function(source, "u8", f"{target}(a)", target),
+       "NUMERIC-CONVERSION-TYPE", "go through one, as in m32(usize(x))",
+       function(source, "u8", f"{target}(usize(a))", target))
+      for source, target in (("u8", "m32"), ("m16", "u64"), ("m8", "m64"))),
+)
+
+
 def asked(note, convert, left, right, operator):
     """The expression of the note, for a and b, where its conditions hold."""
     shown = re.search(r"as in (.*)$", note)[1]
@@ -133,6 +146,15 @@ def main():
                 if got.returncode:
                     failures.append(f"{fixed}{got.stderr}")
 
+        for source, code, words, fixed in SAID:
+            got = run("said", source, ["--check"])
+            line = got.stderr.splitlines()[0]
+            if got.returncode != 3 or f"[{code}]" not in line or \
+                    words not in line:
+                failures.append(f"{source}: {got}")
+            got = run("fixed", fixed, ["--check"])
+            if got.returncode:
+                failures.append(f"{fixed}{got.stderr}")
         every = list(cases())
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             list(pool.map(one, enumerate(every)))
