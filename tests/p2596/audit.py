@@ -87,6 +87,9 @@ SUMMARIES = [
     ("fn marked(a: T, n: usize) -> T { let T { data, used } = a; T { data: data, used: used / usize(2) } }",
      "", "", [], [], [{"place": "data", "length_one_of": [{"parameter": "a", "place": "data"}]},
                       {"place": "used", "from": 0, "to": 9223372036854775807}]),
+    # Each variant has its own.
+    ("fn sealed(a: V, b: V, c: bool) -> V { if (c) { a } else { b } }",
+     "", "", [], [], [{"place": "?A", "one_of": [{"parameter": "a", "place": "?A"}, {"parameter": "b", "place": "?A"}]}]),
     # The same callee gives one of other integers in its second call, also where the bodies decide the definition.
     ("fn either_of(a: usize, b: usize, c: bool) -> usize { if (c) { a } else { b } }",
      "", "", [], [], [{"place": ".", "one_of": [{"parameter": "a", "place": "."}, {"parameter": "b", "place": "."}]}]),

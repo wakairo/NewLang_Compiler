@@ -4494,7 +4494,8 @@ static bool affine_sum_relay_signature(const NLSemanticContext *c,
 
 static NLFunctionBody *told_body(const NLSemanticContext *, size_t);
 static bool told_effects(Check *, size_t, const NLValueId *, NLSourceSpan);
-static void told_ranges(const Check *, size_t, const NLValueId *, NLValueId);
+static void told_ranges(Check *, size_t, const NLValueId *, NLValueId,
+                        NLSourceSpan);
 
 /* The expression that enters the program always opens the body. */
 static NLFunctionEntry called_function(const Check *check, size_t function_id)
@@ -7639,7 +7640,7 @@ static NLCheckedNodeId foreign_call(Check *check, const NLSyntaxView *s)
         if (!result)
             return 0;
         if (told)
-            told_ranges(check, function, values, result);
+            told_ranges(check, function, values, result, s->span);
         node.result_count = 1;
         node.results[0] = (NLCheckedResult){type, result};
     }
@@ -12622,7 +12623,7 @@ static bool has_integer_bounds(const NLSemanticContext *c, NLValueId id)
 {
     const NLSemanticValueView *value = &c->values[id - 1];
     bool found =
-        value->scalar_bounds.present ||
+        value->scalar_bounds.present || value->scalar_bounds.from ||
         (nl_heap_array_type(c, value->type) && value->length_value &&
          has_integer_bounds(c, value->length_value)) ||
         (value->sum_payload && has_integer_bounds(c, value->sum_payload));
@@ -24689,7 +24690,9 @@ static bool check_definition_path(Check *registration, size_t function_id,
                             .proof_limit = proofs_left(registration->proofs),
                             .proof_room = registration->proof_room};
     definition.origin_root = definition.artifact;
-    summary_begin(&definition, function_id, values, place_floor, &draft);
+    summary_begin(&definition, function_id, values, place_floor, span, &draft);
+    if (definition.status != NL_CHECK_OK)
+        goto failure;
     if (!host(&definition, nl_h_custody_attach(NULL, definition.artifact),
               span))
         goto failure;

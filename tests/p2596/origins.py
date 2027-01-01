@@ -11,7 +11,9 @@ from pathlib import Path
 
 newlangc, cc, sanitizer = sys.argv[1:]
 PROGRAMS = 40
-PARTS = {("a", "."): "x[0]", ("b", "."): "x[1]", ("p", "i"): "x[2]", ("p", "j"): "x[3]"}
+NONE = 987654
+PARTS = {("a", "."): "x[0]", ("b", "."): "x[1]", ("p", "i"): "x[2]", ("p", "j"): "x[3]",
+         ("s", "?L.i"): "x[4]", ("s", "?L.j"): "x[5]", ("s", "?R"): "x[4]"}
 
 CHOOSE = """struct Claim { data: HeapArray<u8>, tag: u8 }
 fn close(k: Claim) -> u8 { let Claim { data, tag } = k; release_heap(data); tag }
@@ -53,6 +55,56 @@ CASES = [  # the body of `choose`, what the caller needs, and what decides the c
     (OTHER, TAG, None),
 ]
 
+# The same with a sum. What is in each variant has its own origins.
+CABINET = """struct Claim { data: HeapArray<u8>, tag: u8 }
+sum Cabinet { Vacant, Sealed(Claim), Spare(Claim), }
+fn drop(k: Claim) -> u8 { let Claim { data, tag } = k; release_heap(data); tag }
+fn close(c: Cabinet) -> u8 { match c { Vacant => { u8(0) }, Sealed(k) => { drop(k) }, Spare(k) => { drop(k) }, } }
+fn choose(a: Cabinet, b: Cabinet, p: bool) -> Cabinet { @choose@ }
+export(c) fn go(p: bool) -> u8 {
+    match try_heap_array<u8>(usize(8)) { None => { u8(0) }, Some(x) => {
+        match try_heap_array<u8>(usize(4)) { None => { release_heap(x); u8(0) }, Some(y) => {
+            match choose(@first@, Cabinet::Sealed(Claim { data: y, tag: u8(6) }), p) { Vacant => { u8(0) },
+                Sealed(k) => { let Claim { data: kept, tag } = k;
+                    let seen = loan_read(kept) { |h| let s = array_span(h); @use@ }; release_heap(kept); seen },
+                Spare(k) => { let o = drop(k); u8(0) }, }
+        }, }
+    }, }
+}
+fn main() -> unit { unit }
+"""
+SEALED = "Cabinet::Sealed(Claim { data: x, tag: u8(5) })"
+SPARE = "Cabinet::Spare(Claim { data: x, tag: u8(5) })"
+VACANT = "{ release_heap(x); Cabinet::Vacant }"
+NEW = "let Claim { data, tag } = k; Cabinet::Sealed(Claim { data: data, tag: u8(200) })"
+
+
+def opened(name, body):
+    return f"match {name} {{ Vacant => {{ Cabinet::Vacant }}, Sealed(k) => {{ {body} }}, Spare(k) => {{ Cabinet::Spare(k) }}, }}"
+
+
+SUMS = [  # the first argument, and then as above
+    (SEALED, PLAIN, THIRD, "summaries"),
+    (SEALED, PLAIN, TAG, "summaries"),
+    (SEALED, PLAIN, "read(element(s, usize(4)))", None),
+    (SEALED, PLAIN, "tag + u8(250)", None),
+    (SEALED, "let o = close(b); " + opened("a", "Cabinet::Sealed(k)"), TAG, "summaries"),
+    # Only one arm has the variant.
+    (SEALED, "if (p) { let o = close(b); a } else { let o = close(a); let q = close(b); Cabinet::Vacant }", TAG, "summaries"),
+    (SEALED, f"if (p) {{ let o = close(b); a }} else {{ let o = close(a); {opened('b', NEW)} }}", TAG, None),
+    # Another variant.
+    (SEALED, "let o = close(b); " + opened("a", "Cabinet::Spare(k)"), TAG, None),
+    # Other contents.
+    (SEALED, "let o = close(b); " + opened("a", NEW), TAG, None),
+    (SEALED, "let o = close(b); " + opened("a", NEW), THIRD, "summaries"),
+    (SEALED, "let o = close(b); " + opened("a", """match try_heap_array<u8>(usize(1)) { None => { Cabinet::Sealed(k) },
+        Some(n) => { let q = drop(k); Cabinet::Sealed(Claim { data: n, tag: u8(1) }) }, }"""), THIRD, None),
+    # The arguments have different variants.
+    (VACANT, PLAIN, TAG, "bodies"),
+    (SPARE, PLAIN, TAG, "bodies"),
+    (SPARE, PLAIN, "read(element(s, usize(7)))", None),
+]
+
 # An iteration moves each content by one place. The one that is not long enough, or too large, arrives after two.
 SHIFT = """fn nop(n: u8) -> u8 { n }
 fn f(a: u8, b: u8, p: bool) -> u8 { let n = nop(a); loop (x = a, y = a, z = b, i = usize(0)) {
@@ -91,12 +143,12 @@ def lines(source):
 
 
 def choose(source):
-    for body, use, decided in CASES:
-        source.write_text(CHOOSE.replace("@choose@", body).replace("@use@", use))
+    for text, first, body, use, decided in [(CHOOSE, "", *case) for case in CASES] + [(CABINET, *case) for case in SUMS]:
+        source.write_text(text.replace("@choose@", body).replace("@use@", use).replace("@first@", first))
         code = run(newlangc, "--check", source).returncode
-        assert code == (0 if decided else 3), (body, use, code)
+        assert code == (0 if decided else 3), (first, body, use, code)
         made = {line["definition"]: line for line in lines(source)[1] if "definition" in line}
-        assert not decided or made["go"]["decided"] == decided, (body, use, made)
+        assert not decided or made["go"]["decided"] == decided, (first, body, use, made)
 
 
 def loops(source):
@@ -107,18 +159,25 @@ def loops(source):
 
 
 class Writer:
-    """One random program. Its functions get the same parameters and give a pair."""
+    """One random program. Its functions get the same parameters and give a pair or a sum."""
 
     def __init__(self, seed):
         self.random, self.names, self.functions = random.Random(seed), 0, []
-        self.text = ("struct P { i: usize, j: usize }\nfn quarter(n: usize) -> usize { n / usize(4) }\n"
+        self.text = ("struct P { i: usize, j: usize }\nsum S { E, L(P), R(usize), }\nfn quarter(n: usize) -> usize { n / usize(4) }\n"
                      "fn main() -> unit { unit }\n")
         for k in range(self.random.randrange(1, 4)):
-            self.text += f"fn f{k}(a: usize, b: usize, p: P, c: bool, d: bool) -> P {{ {self.body()} }}\n"
+            self.text += f"fn f{k}(a: usize, b: usize, p: P, s: S, c: bool, d: bool) -> P {{ {self.body(self.pair)} }}\n"
+            self.text += f"fn g{k}(a: usize, b: usize, p: P, s: S, c: bool, d: bool) -> S {{ {self.body(self.sum)} }}\n"
             self.functions.append(f"f{k}")
-            for part in "ij":
-                self.text += (f"export(c) fn w{k}{part}(a: usize, b: usize, i: usize, j: usize, c: bool, d: bool) -> usize "
-                              f"{{ let r = f{k}(a, b, P {{ i: i, j: j }}, c, d); r@{part} }}\n")
+            arms = {"i": "L(r) => { r@i }, E => { none }, R(r) => { none },", "j": "L(r) => { r@j }, E => { none }, R(r) => { none },",
+                    "r": "R(r) => { r }, E => { none }, L(r) => { none },"}
+            for part, arm in arms.items():
+                given = (f"(a: usize, b: usize, i: usize, j: usize, k: usize, l: usize, v: u8, c: bool, d: bool) -> usize "
+                         "{ let s = if (v == u8(0)) { S::E } else { if (v == u8(1)) { S::L(P { i: k, j: l }) } else { S::R(k) } }; ")
+                called = "(a, b, P { i: i, j: j }, s, c, d)"
+                if part != "r":
+                    self.text += f"export(c) fn wf{k}{part}{given}let r = f{k}{called}; r@{part} }}\n"
+                self.text += f"export(c) fn wg{k}{part}{given}match g{k}{called} {{ {arm.replace('none', f'usize({NONE})')} }} }}\n"
 
     def name(self):
         self.names += 1
@@ -129,6 +188,16 @@ class Writer:
 
     def pair(self, known):
         return f"P {{ i: {self.pick(known)}, j: {self.pick(known)} }}"
+
+    def sum(self, known):
+        way = self.random.random()
+        if way < 0.3:
+            return "s"
+        if way < 0.4:
+            return f"match s {{ L(z) => {{ S::L(z) }}, E => {{ S::R({self.pick(known)}) }}, R(z) => {{ S::R(z) }}, }}"
+        if way < 0.6:
+            return f"if ({self.truth(known)}) {{ {self.sum(known)} }} else {{ {self.sum(known)} }}"
+        return self.pick([f"S::L({self.pair(known)})", f"S::R({self.pick(known)})", "S::E"])
 
     def truth(self, known):
         return self.pick([f"{self.pick(known)} < {self.pick(known)}", "c", "d", f"{self.pick(known)} == {self.pick(known)}"])
@@ -141,12 +210,15 @@ class Writer:
             return f"usize({self.random.randrange(200)})"
         if way < 0.72:
             return f"{{ {self.value(known, depth + 1)} / usize({self.random.randrange(1, 4)}) }}"
+        if way < 0.77:
+            return (f"match s {{ L(z) => {{ z@{self.pick('ij')} }}, E => {{ {self.pick(known)} }}, "
+                    f"R(z) => {{ {self.pick(['z', *known])} }}, }}")
         if way < 0.9:
             return f"if ({self.truth(known)}) {{ {self.value(known, depth + 1)} }} else {{ {self.value(known, depth + 1)} }}"
         return (f"match if ({self.truth(known)}) {{ Option<usize>::Some({self.pick(known)}) }} else {{ Option<usize>::None }} "
                 f"{{ Some(z) => {{ z }}, None => {{ {self.pick(known)} }}, }}")
 
-    def body(self):
+    def body(self, end):
         known = ["a", "b", "p@i", "p@j"]
         # The summary of `quarter` does not prove this. So the body of every callee is opened.
         out = "let more = { quarter(usize(31)) - usize(2) }; " if self.random.random() < 0.4 else ""
@@ -161,18 +233,18 @@ class Writer:
                 known += [f"{new}@i", f"{new}@j", f"{new}w"]
             elif way < 0.6:
                 if self.random.random() < 0.5:
-                    out += f"if (usize(150) < a || usize(150) < b) {{ return {self.pair(known)}; }} else {{ unit }}; "
+                    out += f"if (usize(150) < a || usize(150) < b) {{ return {end(known)}; }} else {{ unit }}; "
                 step = self.value([f"{new}x", self.pick(known), *known[:2]])
                 out += (f"let {new} = loop ({new}x = {self.pick(known)}, n = usize(0)) {{ if (n < usize(2)) "
                         f"{{ continue({step}, n + usize(1)); }} else {{ break {new}x; }} }}; ")
                 known.append(new)
             elif way < 0.7:
-                out += f"if ({self.truth(known)}) {{ return {self.pair(known)}; }} else {{ unit }}; "
+                out += f"if ({self.truth(known)}) {{ return {end(known)}; }} else {{ unit }}; "
             elif way < 0.95 and self.functions:
                 called, got = self.pick(self.functions), []
                 for call in range(self.random.choice((1, 2, 2))):
                     out += (f"let {new}{call} = {called}({self.pick(known)}, {self.pick(known)}, {self.pair(known)}, "
-                            f"{self.pick('cd')}, {self.pick('cd')}); ")
+                            f"{self.sum(known)}, {self.pick('cd')}, {self.pick('cd')}); ")
                     got += [f"{new}{call}@i", f"{new}{call}@j"]
                 known += got * 3
             else:
@@ -181,7 +253,10 @@ class Writer:
                         f"let {new} = loan_read({new}s) {{ |w| read(element(array_span(w), "
                         f"usize({self.random.randrange(3)}))) }}; ")
                 known.append(new)
-        return out + self.pair(known)
+        return out + end(known)
+
+
+PLACES = {"i": "i", "j": "j", "?L.i": "i", "?L.j": "j", "?R": "r"}
 
 
 def driver(claims):
@@ -190,19 +265,19 @@ def driver(claims):
 #include "library.h"
 int main(void)
 {
-    size_t x[4];
+    size_t x[6];
     unsigned seed = 1;
     for (int k = 0; k < 400; ++k) {
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 6; ++i) {
             seed = seed * 1103515245u + 12345u;
             x[i] = ((seed >> 16) % 9) * (k % 3 ? 1 : 97) + (size_t)i * (k & 4 ? 10 : 0);
         }
-        for (int q = 0; q < 4; ++q) {
+        for (int q = 0; q < 12; ++q) {
             size_t r;
 """
     for function, part, among in claims:
-        out += f"            r = w{function[1:]}{part}(x[0], x[1], x[2], x[3], q & 1, q >> 1);\n"
-        out += f"            if (!({' || '.join('r == ' + PARTS[one] for one in among)}))\n"
+        out += f"            r = w{function}{PLACES[part]}(x[0], x[1], x[2], x[3], x[4], x[5], q >> 2, q & 1, q >> 1 & 1);\n"
+        out += f"            if (!(r == {NONE} || {' || '.join('r == ' + PARTS[one] for one in among)}))\n"
         out += f'                return puts("{function}.{part}"), 1;\n'
     return out + "        }\n    }\n    return 0;\n}\n"
 
@@ -216,7 +291,7 @@ def generated(work):
         code, records, error = lines(source)
         assert code == 0, (seed, error, source.read_text())
         claims = [(line["function"], relation["place"], [(one["parameter"], one["place"]) for one in relation["one_of"]])
-                  for line in records if line.get("function", "").startswith("f")
+                  for line in records if line.get("function", "").startswith(("f", "g"))
                   for relation in line["relations"] if "one_of" in relation]
         if not claims:
             continue
@@ -236,4 +311,4 @@ with tempfile.TemporaryDirectory() as directory:
     choose(Path(directory) / "source.nl")
     loops(Path(directory) / "source.nl")
     count = generated(Path(directory))
-print(f"p2596: {len(CASES)} ways to choose, and {count} results are what the summaries tell")
+print(f"p2596: {len(CASES) + len(SUMS)} ways to choose, and {count} results are what the summaries tell")

@@ -634,6 +634,49 @@ typedef struct {
     EffectPath path;
 } ArgumentInteger;
 
+/* What is known of this variant, or zero. */
+static NLValueId known_payload(const NLSemanticValueView *sum, size_t variant)
+{
+    return !sum->variant             ? nl_sem_payload_bounds(sum, variant)
+           : sum->variant == variant ? sum->sum_payload
+                                     : 0;
+}
+
+/* The part of an unknown package. A payload that nothing is known of gets a
+ * package for what will be. Zero if there is no such part, or on failure. */
+static NLValueId symbolic_part(Check *check, NLValueId id,
+                               const EffectPath *path, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    for (size_t i = 0; id && i < path->depth; ++i) {
+        const NLSemanticValueView v = c->values[id - 1];
+        const size_t step = path->steps[i];
+        if (c->types[v.type - 1].view.kind != NL_TYPE_SUM) {
+            id = step < v.field_count ? v.fields[step] : 0;
+            continue;
+        }
+        const NLTypeEntry *const t = &c->types[v.type - 1];
+        NLValueId part = known_payload(&v, step + 1);
+        if (!part && !v.variant && nl_ordinary_copy_sum_type(c, v.type) &&
+            !nl_sem_absent_variant(&v, step + 1) && t->variant_types[step]) {
+            NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
+            for (size_t k = 0; k < nl_sem_payload_count(&v); ++k)
+                bounds[k] = v.payload_bounds[k];
+            part = bounds[step] =
+                unknown_product_member(check, t->variant_types[step], span, 0);
+            if (!part)
+                return 0;
+            nl_sem_end_value(c, part);
+            if (!host(check,
+                      nl_sem_set_payload_bounds(c, &c->values[id - 1], bounds),
+                      span))
+                return 0;
+        }
+        id = part;
+    }
+    return id;
+}
+
 /* The type alone gives their order. */
 static size_t package_integers(const NLSemanticContext *c, NLTypeId type,
                                NLValueId id, ArgumentInteger *at,
@@ -648,18 +691,27 @@ static size_t package_integers(const NLSemanticContext *c, NLTypeId type,
         out[count++].value = heap ? v->length_value : id;
     }
     const bool array = heap || nl_fixed_array_type(c, type);
+    const bool sum = nl_ordinary_copy_sum_type(c, type);
     const size_t parts = heap    ? 1
                          : array ? t->view.element_count
+                         : sum   ? t->view.variant_count
                          : nl_ordinary_copy_product_type(c, type)
                              ? t->view.field_count
                              : 0;
     for (size_t i = 0;
          i < parts && count < SUMMARY_ORIGINS && at->path.depth < EFFECT_DEPTH;
          ++i) {
+        const NLTypeId part = array ? t->view.target
+                              : sum ? t->variant_types[i]
+                                    : t->field_types[i];
+        if (!part)
+            continue;
         at->path.steps[at->path.depth++] = heap ? EFFECT_ELEMENT : i;
-        count = package_integers(c, array ? t->view.target : t->field_types[i],
-                                 v->field_count == parts ? v->fields[i] : 0, at,
-                                 out, count);
+        count = package_integers(c, part,
+                                 sum && id ? known_payload(v, i + 1)
+                                 : v->field_count == parts ? v->fields[i]
+                                                           : 0,
+                                 at, out, count);
         --at->path.depth;
     }
     return count;
@@ -678,9 +730,9 @@ static size_t argument_integers(const NLSemanticContext *c,
     return count;
 }
 
-static void summary_begin(const Check *definition, size_t function,
+static void summary_begin(Check *definition, size_t function,
                           const NLValueId *values, size_t places,
-                          SummaryDraft *draft)
+                          NLSourceSpan span, SummaryDraft *draft)
 {
     const NLSemanticContext *const c = definition->context;
     if (!c->summaries || !c->summaries->collecting)
@@ -696,10 +748,14 @@ static void summary_begin(const Check *definition, size_t function,
     draft->room = 100000;
     ArgumentInteger origins[SUMMARY_ORIGINS];
     const size_t count = argument_integers(c, f, values, origins);
-    for (size_t i = 0; i < count; ++i)
-        if (origins[i].value)
-            c->values[origins[i].value - 1].scalar_bounds.from = UINT32_C(1)
-                                                                 << i;
+    for (size_t i = 0; i < count; ++i) {
+        NLValueId id = symbolic_part(definition, values[origins[i].parameter],
+                                     &origins[i].path, span);
+        if (id && nl_heap_array_type(c, c->values[id - 1].type))
+            id = c->values[id - 1].length_value;
+        if (id)
+            c->values[id - 1].scalar_bounds.from = UINT32_C(1) << i;
+    }
     c->summaries->draft = draft;
 }
 
@@ -1512,8 +1568,10 @@ static void compare_origins(const Check *check, const NLFunctionEntry *f,
     const NLIntegerRange now = known_range(c, id);
     bool meets = false, inside = false;
     for (size_t i = 0; i < count; ++i) {
-        if (!(from >> i & 1) || !origins[i].value)
+        if (!(from >> i & 1))
             continue;
+        if (!origins[i].value)
+            return; /* this call does not tell it */
         const NLIntegerRange one = known_range(c, origins[i].value);
         meets |= !nl_integer_range_empty(nl_integer_range_intersect(now, one));
         inside |= now.lower >= one.lower && now.upper <= one.upper;

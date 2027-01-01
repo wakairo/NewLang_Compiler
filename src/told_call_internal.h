@@ -221,9 +221,10 @@ static void told_origins(const NLSemanticContext *c, NLValueId id,
     v->scalar_bounds = joined.scalar_bounds;
 }
 
-/* The ranges of the numbers in a result. What is known of a sum is not used. */
-static void told_ranges(const Check *check, size_t function,
-                        const NLValueId *values, NLValueId result)
+/* The ranges of the numbers in a result. Which variant a sum has is not used.
+ */
+static void told_ranges(Check *check, size_t function, const NLValueId *values,
+                        NLValueId result, NLSourceSpan span)
 {
     const NLSemanticContext *const c = check->context;
     ArgumentInteger origins[SUMMARY_ORIGINS];
@@ -233,14 +234,9 @@ static void told_ranges(const Check *check, size_t function,
         &summary_of(c->summaries, function)->relations;
     for (size_t i = 0; i < known->count; ++i) {
         const Relation *const r = &known->parts[i];
-        NLValueId id = result;
-        for (size_t k = 0; id && k < r->path.depth; ++k) {
-            const NLSemanticValueView *const v = &c->values[id - 1];
-            id = c->types[v->type - 1].view.kind != NL_TYPE_SUM &&
-                         r->path.steps[k] < v->field_count
-                     ? v->fields[r->path.steps[k]]
-                     : 0;
-        }
+        const NLValueId id = r->from || r->length_from || r->ranged
+                                 ? symbolic_part(check, result, &r->path, span)
+                                 : 0;
         if (!id)
             continue;
         NLSemanticValueView *const v = &c->values[id - 1];
