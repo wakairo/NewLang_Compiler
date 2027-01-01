@@ -14708,6 +14708,29 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
                               span);
 }
 
+/* Two whole packages from before an IF that share an outer Domain keep what
+ * the condition tells of them, while neither arm changes its package. */
+static bool shared_owner_kept(const NLSemanticContext *before,
+                              const NLSemanticContext *const *post,
+                              const NLCheckedResult *results, size_t count)
+{
+    size_t roles[3];
+    for (size_t i = 0; i < count; ++i) {
+        const NLValueId id = results[i].value;
+        if (!nl_shared_owner_fields(before, results[i].type, roles) ||
+            id > before->value_count)
+            return false;
+        const NLPlaceId root =
+            before->values[before->values[id - 1].fields[roles[0]] - 1]
+                .reference.place;
+        for (size_t j = 0; root && j < before->place_count; ++j)
+            if (nl_fixed_contains(before, root, j + 1) &&
+                !same_current_place(before->places[j], post[i]->places[j]))
+                return false;
+    }
+    return true;
+}
+
 static NLCheckedNodeId source_if_edges(Check *check, const NLSyntaxView *syntax,
                                        SelectedOwner owners[2])
 {
@@ -15004,6 +15027,7 @@ static NLCheckedNodeId source_if_edges(Check *check, const NLSyntaxView *syntax,
     const bool selected =
         !returning && counts[0] == 1 &&
         (nl_custody_sum_type(c, types[0]) || selected_product(c, types[0])) &&
+        !shared_owner_kept(c, post, results, 2) &&
         take_selected_owners(check, types[0], post, results, owners, 2,
                              syntax->span);
     if (check->status != NL_CHECK_OK)
@@ -16128,7 +16152,7 @@ static bool replaceable_owner(const Check *check, const LoopControl *loop,
     const NLTypeId type = loop->types[slot];
     return !check->loan_in_loop && ordinary_loop_control(loop) &&
            (nl_custody_sum_type(c, type) ||
-            (nl_custody_owner_type(c, type) &&
+            (selected_product(c, type) &&
              !nl_control_same_owner_product(
                  nl_control_state_context(loop->entry), loop->slots[slot], c,
                  value)));
@@ -18101,9 +18125,13 @@ done:
     return owner != 0;
 }
 
+/* A Domain that the package carries has to govern its root alone. One from
+ * outside governs every iteration. */
 static bool governs_other_root(const NLSemanticContext *c,
                                const CustodyExit *owner)
 {
+    if (!owner->authority)
+        return false;
     for (size_t i = 0; i < c->place_count; ++i)
         if (c->places[i].live && c->places[i].independent_root &&
             c->places[i].governing_domain == owner->domain &&
@@ -18120,20 +18148,26 @@ static void other_root_precision(Check *check, NLSourceSpan span)
 }
 
 /* One whole owner that is no other one: a root, an Allocation and a Domain
- * that correspond. Its Copy data is unknown apart from these contents. */
+ * that correspond, where the Domain can be this one from outside. Its Copy
+ * data is unknown apart from these contents. */
 static NLValueId issue_whole_owner(Check *check, NLTypeId type,
+                                   NLDomainId domain,
                                    const CopyIncoming *contents,
                                    NLSourceSpan span)
 {
     NLSemanticContext *const c = check->context;
     size_t roles[3] = {0};
-    const NLTypeId target = custody_owner_layout(c, type, roles);
+    const NLTypeId target =
+        (domain ? nl_shared_owner_fields : nl_custody_owner_fields)(c, type,
+                                                                    roles)
+            ? c->types[c->types[type - 1].field_types[roles[0]] - 1].view.target
+            : 0;
     NLReferenceFacts link = {
         .provenance = NL_PROVENANCE_VALID, .readable = true, .writable = true};
-    NLDomainId domain;
-    NLValueId authority, allocation;
+    NLValueId authority = 0, allocation;
     if (!target || !host(check, nl_allocated_prepare_layout(c, target), span) ||
-        !host(check, nl_sem_new_domain(c, &domain, &authority), span))
+        (!domain &&
+         !host(check, nl_sem_new_domain(c, &domain, &authority), span)))
         return 0;
     const NLValueId referent =
         contents ? join_copy_packages(check, contents, 1, span)
@@ -18175,7 +18209,7 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
     NLSemanticContext *const c = check->context;
     const NLTypeId type = loop->types[slot];
     const NLValueId initial = loop->slots[slot];
-    const bool product = nl_custody_owner_type(c, type);
+    const bool product = selected_product(c, type);
     SelectedOwner edge = {0};
     NLValueId filled = 0;
     if (!host(check, nl_sem_clone(c, &edge.checked), span))
@@ -18206,7 +18240,8 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
                                  : 0;
     if (edge.payload) {
         nl_raw_forget_root(c, edge.owner.root);
-        c->domains[edge.owner.domain - 1].live = false;
+        if (edge.owner.authority)
+            c->domains[edge.owner.domain - 1].live = false;
     }
     nl_sem_end_value(c, initial);
     NLValueId payload = 0;
@@ -18216,8 +18251,10 @@ static bool enter_replaced_owner(Check *check, LoopControl *loop, size_t slot,
             edge.payload
                 ? edge.checked->places[edge.owner.root - 1].current_value
                 : 0};
-        payload = issue_whole_owner(check, carried,
-                                    edge.payload ? &contents : NULL, span);
+        payload = issue_whole_owner(
+            check, carried,
+            edge.payload && !edge.owner.authority ? edge.owner.domain : 0,
+            edge.payload ? &contents : NULL, span);
         if (!payload)
             goto done;
     }
@@ -18271,17 +18308,21 @@ static bool received_owner(const NLSemanticContext *entry, NLTypeId type,
     size_t roles[3];
     const NLSemanticValueView value = entry->values[slot - 1];
     const NLValueId payload =
-        nl_custody_owner_type(entry, type) ? slot : value.sum_payload;
+        selected_product(entry, type) ? slot : value.sum_payload;
     *out = (CustodyExit){.sum = slot};
-    if (!payload ||
-        !custody_owner_layout(entry, entry->values[payload - 1].type, roles))
+    if (!payload)
+        return false;
+    const NLTypeId carried = entry->values[payload - 1].type;
+    const bool shared = nl_shared_owner_fields(entry, carried, roles);
+    if (!shared && !custody_owner_layout(entry, carried, roles))
         return false;
     const NLValueId *const fields = entry->values[payload - 1].fields;
     out->allocation = fields[roles[1]];
-    out->authority = fields[roles[2]];
-    out->domain = entry->values[out->authority - 1].domain;
     out->backing = entry->values[out->allocation - 1].allocation_region;
     out->root = entry->values[fields[roles[0]] - 1].reference.place;
+    out->authority = shared ? 0 : fields[roles[2]];
+    out->domain = shared ? entry->places[out->root - 1].governing_domain
+                         : entry->values[out->authority - 1].domain;
     out->incarnation =
         entry->values[fields[roles[0]] - 1].reference.incarnation;
     return true;
@@ -18344,6 +18385,14 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
             other_root_precision(check, span);
             goto cleanup;
         }
+        if (!edges[i].owner.authority && holds[i] &&
+            edges[i].owner.domain != received[i].domain) {
+            fail(check, NL_CHECK_SEMANTIC_ERROR, span,
+                 "ALLOCATED-DOMAIN-MISMATCH",
+                 "a loop can replace this owner only with one that the same "
+                 "LifetimeDomain governs");
+            goto cleanup;
+        }
         same[i] = holds[i] && edges[i].owner.root == received[i].root &&
                   edges[i].owner.incarnation == received[i].incarnation &&
                   edges[i].owner.domain == received[i].domain &&
@@ -18356,7 +18405,8 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
             continue;
         if (edges[i].payload && !same[i]) {
             nl_raw_forget_root(world, edges[i].owner.root);
-            world->domains[edges[i].owner.domain - 1].live = false;
+            if (edges[i].owner.authority)
+                world->domains[edges[i].owner.domain - 1].live = false;
         }
         nl_sem_end_value(world, results[i].value);
     }
@@ -18364,11 +18414,12 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
     for (size_t i = 0; i < loop->count; ++i)
         if (holds[i] && !same[i] &&
             (world->places[received[i].root - 1].live ||
-             world->domains[received[i].domain - 1].live ||
+             (received[i].authority &&
+              (world->domains[received[i].domain - 1].live ||
+               world->values[received[i].authority - 1].carrier !=
+                   NL_CARRIER_ENDED)) ||
              world->regions[received[i].backing - 1].view.live ||
              world->values[received[i].allocation - 1].carrier !=
-                 NL_CARRIER_ENDED ||
-             world->values[received[i].authority - 1].carrier !=
                  NL_CARRIER_ENDED)) {
             fail(check, NL_CHECK_SEMANTIC_ERROR, span, "P5-SCOPE-OBLIGATION",
                  "the owner that this iteration received still has to be "
@@ -18381,8 +18432,9 @@ static bool project_replaced_owners(Check *check, LoopControl *loop,
             continue;
         const NLPlaceId root = received[i].root;
         nl_raw_restore_root(world, from, root);
-        world->domains[received[i].domain - 1] =
-            entry->domains[received[i].domain - 1];
+        if (received[i].authority)
+            world->domains[received[i].domain - 1] =
+                entry->domains[received[i].domain - 1];
         if (!edges[i].payload)
             continue;
         const CopyIncoming contents = {
@@ -18561,7 +18613,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
     const size_t allocations =
         check->allocation_budget ? *check->allocation_budget : 0;
     for (i = 0; ordinary_control && !received && i < count; ++i)
-        if ((nl_custody_owner_type(c, loop.types[i]) ||
+        if ((selected_product(c, loop.types[i]) ||
              nl_custody_sum_type(c, loop.types[i])) &&
             !host(check, nl_sem_clone(c, &received), syntax->span))
             goto cleanup;
@@ -19172,10 +19224,11 @@ static bool function_arm(Check *check, const NLSyntaxView *arm, NLValueId input,
             !forget_owner_package(c, payload))
             c->values[sum - 1].sum_payload = 0;
         nl_sem_end_value(c, sum);
-        payload = payload_type == 0 ? 0
-                  : nl_custody_owner_type(c, payload_type)
-                      ? issue_whole_owner(check, payload_type, NULL, arm->span)
-                      : alternative_payload(check, sum, variant, arm->span);
+        payload =
+            payload_type == 0 ? 0
+            : nl_custody_owner_type(c, payload_type)
+                ? issue_whole_owner(check, payload_type, 0, NULL, arm->span)
+                : alternative_payload(check, sum, variant, arm->span);
         if (check->status != NL_CHECK_OK)
             return false;
         sum = new_value(check,

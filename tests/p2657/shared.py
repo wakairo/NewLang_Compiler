@@ -2,7 +2,7 @@
 
 Each edge of an if, a match, an allocation or a loop ends one owner and hands
 the other one on as it is, rebuilt, changed or initialized again. Wrong edges
-and wrong uses of the result are refused."""
+and wrong uses of the result are refused. A loop can carry both owners and change their places."""
 from itertools import product
 from pathlib import Path
 import sys
@@ -40,6 +40,7 @@ END = ("let gone%s = loan_exclusive_read(%s) { |x| destroy(at%s, x) }; "
 CLOSE = (OPEN % ("K", "K", "k")
          + "let no = loan_read(life) { |x| let r = ref_from_ptr(read, atK, x); read(r@no) }; "
          + END % ("K", "life", "K", "K", "K"))
+DONE = OPEN % ("E", "E", "z") + END % ("E", "life", "E", "E", "E")
 DOMAINS = "finalize_domain(life); finalize_domain(other); no"
 
 
@@ -75,6 +76,21 @@ def join(way, first, second):
             f"if (c) {{ {x}break {a}; }} else {{ {y}break {b}; }} }}")
 
 
+def loop(first, second, before=""):
+    """A loop over both owners, three turns long, that hands these two on."""
+    (x, a), (y, b) = first, second
+    return (f"loop (x = a, z = b, i = u8(0)) {{ if (i >= u8(3)) {{ {DONE}break x; }} else {{ unit }}; "
+            f"{before}{x}{y}continue({a}, {b}, i + u8(1)); }}")
+
+
+def again(name, number, life="life"):
+    """End this owner, and make one in its allocation that `life` governs."""
+    return (OPEN % (name, name, name)
+            + f"let old{name} = loan_exclusive_read(life) {{ |w| destroy(at{name}, w) }}; "
+            f"let new{name} = loan_read({life}) {{ |s| initialize(old{name}, "
+            f"Page {{ no: {number} }}, s) }}; ", f"Bare {{ at: new{name}, mem: mem{name} }}")
+
+
 def main():
     compiler, cc, sanitizer = sys.argv[1:4]
     flags = ["-std=c17", "-O1", "-Wall", "-Wextra", "-Werror"]
@@ -93,6 +109,19 @@ def main():
             turns += ([0] * 4 if fail == 0 else [1] * 4 if fail == 1 else
                       [picked] * 4 if way == "allocation" else [right, left] * 2)
         expected[str(number)] = " " + " ".join(map(str, turns))
+    loops = (
+        (3, 3, loop(("", "z"), ("", "x"))),
+        (2, 2, loop(("", "x"), again("z", "u8(7)"))),
+        (9, 9, loop(again("x", "u8(9)"), again("z", "u8(7)"))),
+        (7, 7, loop(("", "z"), again("x", "u8(7)"))),
+        (6, 5, "if (c) { %s } else { %s }" % (
+            loop(again("x", "u8(5)"), ("", "z")), loop(again("z", "u8(6)"), again("x", "u8(4)")))),
+    )
+    for left, right, body in loops:
+        number = len(sources)
+        sources[number] = ENTRY % (number, "life", body, CLOSE + DOMAINS)
+        expected[str(number)] = " " + " ".join(
+            map(str, [left, right] * 2 + [0] * 4 + [1] * 4 + [left, right] * 12))
     kept = edge("a", "b", "as it is"), edge("b", "a", "as it is")
     wrong = {
         "two Domains": ("other", (edge("a", "b", "as it is", "other"), kept[1]), CLOSE + DOMAINS),
@@ -109,6 +138,22 @@ def main():
             raise SystemExit("\n".join(f"{key}: {numbers.get(key)} {value}"
                                        for key, value in expected.items() if numbers.get(key) != value))
         source = output / "wrong.nl"
+        ended = OPEN % ("x", "x", "x") + END % ("x", "life", "x", "x", "x")
+        first = ("let old = loan_read(life) { |x| let r = ref_from_ptr(read, p, x); "
+                 "let value = read(r@no); unit }; ")
+        for reason, text, code in (
+            ("another Domain", loop(("", "z"), again("x", "u8(7)", "other")), "DOMAIN-MISMATCH"),
+            ("one owner twice", loop(("", "z"), ("", "z")), "P3-USE-AFTER-CONSUME"),
+            ("left behind", loop(("", "z"), again("z", "u8(7)")), "P3-USE-AFTER-CONSUME"),
+            ("ended and handed on", loop((ended, "x"), ("", "z")), "P3-USE-AFTER-CONSUME"),
+            ("pointer from before", loop(("", "z"), ("", "x"), first), "P3-STALE-POINTER"),
+            ("nobody ends one", loop(("", "z"), ("", "x")).replace(DONE, ""), "P5-SCOPE-OBLIGATION"),
+        ):
+            source.write_text(PRELUDE + ENTRY % (0, "life", text, CLOSE + DOMAINS))
+            for mode in (("--check",), ("--emit-c-library", output / "wrong")):
+                result = invoke(compiler, *mode, source)
+                if result.returncode != 3 or code not in result.stderr:
+                    raise SystemExit(f"loop, {reason}: {result}")
         for way, (reason, (life, edges, after)) in product(ways, wrong.items()):
             source.write_text(PRELUDE + ENTRY % (0, life, join(way, *edges), after))
             for mode in (("--check",), ("--emit-c-library", output / "wrong")):
@@ -116,7 +161,7 @@ def main():
                 if result.returncode != 3 or (
                         reason == "two Domains" and "DOMAIN-MISMATCH" not in result.stderr):
                     raise SystemExit(f"{way}, {reason}: {result}")
-    print(f"{len(sources)} selections pass; {len(ways) * len(wrong)} are refused")
+    print(f"{len(sources)} selections pass; {len(ways) * len(wrong) + 6} are refused")
 
 
 if __name__ == "__main__":
