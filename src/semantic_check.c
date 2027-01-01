@@ -18133,7 +18133,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
         goto cleanup;
     }
-    size_t passes = 0;
+    size_t passes = 0, moved = 0;
     bool changes[NL_SEMANTIC_MAX_ENTRIES] = {false};
     const NLHCustodyMark mark = nl_h_custody_mark(check->artifact);
     const size_t allocations =
@@ -18218,7 +18218,18 @@ check_body:
             }
             loop.header = NULL;
             body_artifact = NULL;
-            forget |= !checked || ++passes >= LOOP_FACT_PASSES;
+            /* A pass that only finds another place with new contents weighs no
+             * fact. The passes end, because each takes at least one place from
+             * those that still hold what the entry gave them. */
+            if (!checked) {
+                forget = true;
+                moved = 0;
+            } else if (moved < loop.places &&
+                       !nl_loop_header_keeps_contents(last, previous->exits)) {
+                ++moved;
+            } else {
+                forget |= ++passes >= LOOP_FACT_PASSES;
+            }
             if (check->allocation_budget)
                 *check->allocation_budget = allocations;
             if (!host(check,
@@ -18273,7 +18284,7 @@ check_body:
         loop.header = NULL;
         nl_h_custody_discard(check->artifact, body_artifact, &mark);
         body_artifact = NULL;
-        passes = 0;
+        passes = moved = 0;
         forget = start_forgetting;
         memset(changes, 0, sizeof(changes));
         if (check->allocation_budget)

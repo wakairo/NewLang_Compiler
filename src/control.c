@@ -1449,6 +1449,22 @@ static bool package_includes(const Iteration *at, NLValueId assumed,
     return true;
 }
 
+/* An iteration that starts with the entry's own contents of a place has to
+ * leave those contents, and not only others of which the same is known. What
+ * has parts is as it was if each of them is. */
+static bool keeps_contents(const NLLoopHeader *h, const NLSemanticContext *b)
+{
+    const NLSemanticContext *const a = h->entry->context;
+    for (NLPlaceId i = 1; h->iteration && i <= a->place_count; ++i) {
+        const NLValueFactId held = nl_sem_contents_fact(a, i);
+        if (a->places[i - 1].live && !a->places[i - 1].fixed_field_count &&
+            nl_sem_contents_fact(h->iteration->context, i) == held &&
+            nl_sem_contents_fact(b, i) != held)
+            return false;
+    }
+    return true;
+}
+
 /* A Continue leaves the entry's frame, apart from the contents of the places
  * that the iteration already takes as changed. */
 static bool changed_loop_frame(const NLLoopHeader *h,
@@ -1463,7 +1479,7 @@ static bool changed_loop_frame(const NLLoopHeader *h,
         return false;
     bool updates[NL_SEMANTIC_MAX_ENTRIES] = {false};
     if (!nl_copy_edge_changes(a, b, h->changes, moves, move_count, updates) ||
-        !nl_raw_includes(start, b))
+        !nl_raw_includes(start, b) || !keeps_contents(h, b))
         return false;
     for (size_t i = 0; i < a->place_count; ++i) {
         if (updates[i] && !h->changes[i])
@@ -1703,6 +1719,18 @@ static NLCheckStatus loop_header_frame(const NLLoopHeader *h,
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     }
     return NL_CHECK_OK;
+}
+
+bool nl_loop_header_keeps_contents(const NLLoopHeader *h,
+                                   const NLControlExits *set)
+{
+    for (size_t i = 0; h && i < nl_control_exits_count(set); ++i) {
+        const Exit *const e = &set->edges[i];
+        if (e->view.kind == NL_EXIT_CONTINUE &&
+            !keeps_contents(h, e->view.state->context))
+            return false;
+    }
+    return true;
 }
 
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *h,
