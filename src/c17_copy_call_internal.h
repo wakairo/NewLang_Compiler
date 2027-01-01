@@ -2547,10 +2547,10 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
         !match->terminates && !match->normal_frame_unchanged;
     const bool joined_change =
         changed_normal && nl_h_custody_copy_match_join(f, id);
+    size_t owner[3];
     const bool custody_result =
         changed_normal && match->normal_arms != 1 && match->result_count == 1 &&
-        nl_custody_conditional_sum(f->context, match->results[0].value, NULL,
-                                   NULL);
+        copy_call_carried_owner(f->context, match->results[0], owner);
     bool owned_replay = false;
     if (borrowed) {
         if (!copy_call_ref_type(f->context, input->type, &mode) ||

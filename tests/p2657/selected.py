@@ -65,6 +65,8 @@ def one(body):
 
 
 PICK = "let k = if (p == u8(1)) { let x = shut(b); a } else { let x = shut(a); b }; "
+INDEX = ("let t = Array<u8,4> { u8(1), u8(2), u8(3), u8(4) }; "
+         "loan_read(t) { |s| read(element(array_span(s), ")
 VACANT = ("let w = if (p == u8(1)) { Cabinet::Sealed(a) } else { let x = shut(a); Cabinet::Vacant }; "
           "match w { Vacant => { u8(0) }, Sealed(k) => { ")
 HAND = (
@@ -86,6 +88,14 @@ HAND = (
         "let x = shut(Claim { root: n, room: ko, rule: kd, tag: kt }); b }; shut(k)"), None),
     ("not ended", two("let k = if (p == u8(1)) { a } else { let x = shut(a); b }; shut(k)"),
      "P6-AVAILABILITY-JOIN"),
+    # What the result holds is what every arm that hands it on says.
+    ("changed in one arm", one(
+        "let k = if (p == u8(1)) { Cabinet::Sealed(a) } else { "
+        "let Claim { root, room, rule, tag } = a; loan_read(rule) { |s| let w = ref_from_ptr(write, root, s); "
+        "store(w@seal, u8(200)) }; Cabinet::Sealed(Claim { root: root, room: room, rule: rule, tag: tag }) }; "
+        "let o = close(k); " + INDEX + "usize(o))) }"), "SPAN-ELEMENT-BOUNDS"),
+    ("another member from one arm", two(
+        PICK + OPEN + "let o = " + SHUT + "; " + INDEX + "usize(kt))) }"), "SPAN-ELEMENT-BOUNDS"),
     # Section 18.1e defers a selection of an owner that the arm made or changed.
     ("rebuilt in the arm", two(
         "let k = if (p == u8(1)) { let x = shut(b); let Claim { root: kr, room: ko, rule: kd, tag: kt } = a; "
@@ -185,6 +195,9 @@ MORE = (
     ("given back by both arms of a match", TWO, "",
      "let a = open(u8(2)); let k = if (p == u8(1)) { a } else { let x = close(a); Cabinet::Vacant }; "
      "let j = match open(u8(4)) { Vacant => { k }, Sealed(y) => { let w = shut(y); k }, }; close(j)", None),
+    ("known and given back by both arms of a match", TWO, "",
+     "match open(u8(2)) { Vacant => { u8(0) }, Sealed(a) => { let k = Cabinet::Sealed(a); "
+     "let j = match open(u8(4)) { Vacant => { k }, Sealed(y) => { let w = shut(y); k }, }; close(j) }, }", None),
     ("one arm ends what it carries", TWO, "", ROUND % (
         "a", "if (p == u8(1)) { l } else { let x = close(l); l }"), "P3-USE-AFTER-CONSUME"),
     ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "CUSTODY-MATCH-CONTINUATION"),
