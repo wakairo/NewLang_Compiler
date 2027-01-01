@@ -169,3 +169,22 @@ bool nl_source_view(const NLSource *source, NLSourceSpan span,
     *out_view = (NLSourceView){bytes, span.end_byte - span.start_byte};
     return true;
 }
+
+bool nl_source_position(const NLSource *source, size_t byte, size_t *out_line,
+                        size_t *out_column)
+{
+    NLSourceView before;
+    if (!nl_source_view(source, (NLSourceSpan){0, byte}, &before))
+        return false;
+    size_t line = 1, column = 1;
+    for (size_t i = 0; i < byte; ++i) {
+        ++column;
+        if (before.bytes[i] == '\n') {
+            ++line;
+            column = 1;
+        }
+    }
+    *out_line = line;
+    *out_column = column;
+    return true;
+}

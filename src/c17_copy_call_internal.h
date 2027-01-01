@@ -6410,18 +6410,9 @@ static bool copy_call_emit_stack(FILE *stream, bool recurses)
 static bool copy_call_emit_position(FILE *stream, const NLSource *source,
                                     size_t byte)
 {
-    NLSourceView text;
-    if (!nl_source_view(source, (NLSourceSpan){0, byte}, &text))
-        return false;
-    size_t line = 1, column = 1;
-    for (size_t i = 0; i < byte; ++i) {
-        ++column;
-        if (text.bytes[i] == '\n') {
-            ++line;
-            column = 1;
-        }
-    }
-    return fprintf(stream, "%zu:%zu", line, column) >= 0;
+    size_t line, column;
+    return nl_source_position(source, byte, &line, &column) &&
+           fprintf(stream, "%zu:%zu", line, column) >= 0;
 }
 
 /* What the compiler has not proved, for whoever reviews the program. */
