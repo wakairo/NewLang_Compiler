@@ -14064,6 +14064,7 @@ typedef struct {
     /* Both in the first edge: section 18.1e defers this selection, and an edge
      * has changed the contents of the owner of `before`. */
     bool deferred, changed;
+    NLValueId given; /* a value of `before` that every edge gives back */
 } SelectedOwner;
 
 static void forget_selected_owners(SelectedOwner *edges, size_t count)
@@ -14150,6 +14151,29 @@ static bool kept_owner(const NLSemanticContext *before,
     return true;
 }
 
+/* The value from before the join that every edge gives back, which is then
+ * the result. A sum with one known tag and nothing in it is the same value
+ * wherever an edge wrote it. */
+static NLValueId given_back(const NLSemanticContext *before,
+                            const SelectedOwner *edges,
+                            const NLCheckedResult *results, size_t count)
+{
+    NLValueId given = 0;
+    for (size_t i = 0; i < count; ++i)
+        if (results[i].value <= before->value_count)
+            given = results[i].value;
+    for (size_t i = 0; given && i < count; ++i) {
+        const NLSemanticValueView
+            old = before->values[given - 1],
+            value = edges[i].checked->values[results[i].value - 1];
+        if (results[i].value != given &&
+            (!old.variant || old.variant != value.variant || old.sum_payload ||
+             value.sum_payload))
+            return 0;
+    }
+    return given;
+}
+
 /* Take the result out of the world of each edge. Where edges hand on
  * different owners, each of them has to be there from before the join with
  * the contents that it had (section 18.1e). False, with no diagnostic, where
@@ -14191,7 +14215,8 @@ static bool take_selected_owners(Check *check, NLTypeId type,
     }
     /* The Allocation tells how many owners there are to select from. With one,
      * nothing is selected, whatever the edges did with its contents. */
-    if (first && one && rooted) {
+    edges->given = given_back(entry, edges, results, count);
+    if (first ? one && rooted : edges->given != 0) {
         edges->changed = !kept;
         if (!host(check, nl_sem_clone(entry, &edges->before), span))
             goto none;
@@ -14379,11 +14404,17 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
         ++supplied;
         carried = value.type;
     }
-    if (!carried)
-        return issue_selected_sum(check, type, 0, edges, results, count, span);
+    NLSemanticContext *const before = edges->before;
+    const NLValueId given = before ? edges->given : 0;
+    if (!carried) {
+        if (!given)
+            return issue_selected_sum(check, type, 0, edges, results, count,
+                                      span);
+        restore_owner_product(c, before, given);
+        return host(check, nl_raw_validate(c), span) ? given : 0;
+    }
     NLDomainId domain;
     NLValueId authority, allocation;
-    NLSemanticContext *const before = edges->before;
     if (before) {
         const SelectedOwner *edge = edges;
         while (!edge->payload)
@@ -14400,8 +14431,9 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
             !join_owner_contents(check, edges, count, link.place, span))
             return 0;
         if (whole && product <= before->value_count) {
-            restore_owner_product(c, before, product);
-            return type != carried
+            restore_owner_product(c, before, given ? given : product);
+            return given ? (host(check, nl_raw_validate(c), span) ? given : 0)
+                   : type != carried
                        ? issue_selected_sum(check, type, product, edges,
                                             results, count, span)
                    : host(check, nl_raw_validate(c), span) ? product
@@ -14498,9 +14530,11 @@ static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
         nl_semantic_destroy(joined);
         goto done;
     }
-    nl_semantic_destroy(edges->before);
-    edges->before = given;
-    edges->changed = false;
+    if (given) {
+        nl_semantic_destroy(edges->before);
+        edges->before = given;
+        edges->changed = false;
+    }
     joined->values[matched.sum - 1] = entry->values[matched.sum - 1];
     joined->values[matched.sum - 1].carrier = NL_CARRIER_ENDED;
     nl_sem_commit(entry, joined);

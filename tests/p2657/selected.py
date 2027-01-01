@@ -166,11 +166,22 @@ MADE = ("fn step(p: u8) -> Cabinet { match try_allocate_one<Letter>() { None => 
         "if (p == u8(1)) { Cabinet::Sealed(z) } else { %s Cabinet::%s } }, } }")
 OTHER = ("match open(u8(2)) { Vacant => { u8(0) }, Sealed(b) => { let j = match open(u8(3)) { "
          "Vacant => { %s Cabinet::Vacant }, Sealed(z) => { %s Cabinet::Sealed(b) }, }; close(j) }, }")
+EMPTIED = "{ let x = close(a); Cabinet::Vacant }"
+ROUND = ("let a = open(u8(2)); let k = loop (l = %s, i = u8(0)) { if (i >= u8(3)) { break l; } else { unit }; "
+         "let n = %s; continue(n, i + u8(1)); }; close(k)")
 MORE = (
     ("one other tag", THREE, MADE % ("let x = shut(z);", "Refused(u8(1))"), "close(step(p))", None),
     ("two other tags", THREE, MADE % ("let x = shut(z);", "Vacant"), "close(step(p))", None),
     ("not ended in the arm", THREE, MADE % ("", "Vacant"), "close(step(p))", "P6-AVAILABILITY-JOIN"),
     ("another owner", TWO, "", OTHER % ("let y = shut(b);", "let x = shut(z);"), None),
+    # A value that every arm gives back is that value, also where a loop carries it.
+    ("carried around", TWO, "", ROUND % ("a", "if (p == u8(1)) { l } else { relay(l) }"), None),
+    ("nothing carried around", TWO, "", ROUND % (EMPTIED, "if (p == u8(1)) { l } else { l }"), None),
+    ("nothing carried past an allocation", TWO, "", ROUND % (
+        EMPTIED, "match open(u8(4)) { Vacant => { l }, Sealed(y) => { let x = shut(y); let w = close(l); "
+        "Cabinet::Vacant }, }"), None),
+    ("one arm ends what it carries", TWO, "", ROUND % (
+        "a", "if (p == u8(1)) { l } else { let x = close(l); l }"), "P3-USE-AFTER-CONSUME"),
     ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "CUSTODY-MATCH-CONTINUATION"),
     ("another owner for one that stays", TWO, "", OTHER % ("let y = shut(b);", ""), "P5-SCOPE-OBLIGATION"),
 )
@@ -374,6 +385,8 @@ def stacked(count):
 def main():
     compiler, cc = sys.argv[1:3]
     sanitizer = sys.argv[3] if len(sys.argv) > 3 else "none"
+    # CTest runs the programs in parts at the same time.
+    part, parts = (int(n) for n in sys.argv[4:6]) if len(sys.argv) > 4 else (0, 1)
     flags = ["-std=c17", "-O1", "-Wall", "-Wextra", "-Werror"]
     if sanitizer != "none":
         flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
@@ -384,13 +397,14 @@ def main():
         programs = [(case, TWO + body, code) for case, body, code in (*programs, *one_owner())]
         programs += [(case, f"{prelude}{step}\nfn f(p: u8, q: u8) -> u8 {{ {body} }}", code)
                      for case, prelude, step, body, code in MORE]
-        for case, text, code in programs:
+        for case, text, code in programs[part::parts]:
             check(compiler, cc, flags, output, case, text + call, code, 4)
             # No caller gives a library entry the values that decide the selection.
             library(compiler, cc, flags, output, case, text, code)
-        check(compiler, cc, flags, output, "stacked",
-              THREE + f"fn f(p: u8, q: u8) -> u8 {{ {stacked(8)} }}" + call, None, 3)
-        for seed in range(160):
+        if part == 0:
+            check(compiler, cc, flags, output, "stacked",
+                  THREE + f"fn f(p: u8, q: u8) -> u8 {{ {stacked(8)} }}" + call, None, 3)
+        for seed in range(part, 160, parts):
             program = Program(seed)
             check(compiler, cc, flags, output, f"seed {seed}", program.text,
                   FAULTS[program.fault] if program.broken else None, 3 if seed < 40 else 0)
