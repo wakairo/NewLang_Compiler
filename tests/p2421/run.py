@@ -6,6 +6,9 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 SUPPORT = runpy.run_path(str(HERE.parent / "p2331" / "run.py"))
@@ -135,7 +138,7 @@ def main(compiler, host, sanitizer):
             result = run(directory / "traced")
             return result.returncode, result.stderr
 
-        for name, choice in CHOICES.items():
+        for name, choice in part(CHOICES.items()):
             traces = {}
             for form in FORMS:
                 source, directory = case(f"{name}-{form}", program(form, choice))
@@ -150,7 +153,7 @@ def main(compiler, host, sanitizer):
             assert all(item == traces["value-match"] for item in traces.values()), (name, traces)
             print(f"{name}: same trials and releases in every form", flush=True)
 
-        for form in FORMS:
+        for form in part(FORMS):
             for name, other in (("leak", NORMAL), ("leak-return", RETURN)):
                 source, directory = case(f"{name}-{form}", program(form, (LEAK, other, "")))
                 SUPPORT["reject"](compiler, source, directory, "P5-SCOPE-OBLIGATION")

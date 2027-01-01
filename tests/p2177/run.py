@@ -12,6 +12,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 TESTS = Path(__file__).resolve().parents[1]
 R = TESTS / "r-trial8-check-if"
@@ -482,17 +485,24 @@ def main(compiler, host, sanitizer, fault_driver):
     compiler = Path(compiler).resolve()
     with TemporaryDirectory(prefix="p2177-checked-if-") as directory:
         root = Path(directory)
-        observer(root, compiler, host, sanitizer)
-        negatives(root, compiler)
-        subprocess.run([fault_driver, R / "unilateral.nl", root / "prior.c"],
-                       check=True, capture_output=False, timeout=240)
+        mine = turns()
+        if mine():
+            observer(root, compiler, host, sanitizer)
+        if mine():
+            negatives(root, compiler)
+        if mine():
+            subprocess.run([fault_driver, R / "unilateral.nl", root / "prior.c"],
+                           check=True, capture_output=False, timeout=240)
         for collection, cases in ((R, R_CASES), (P, P_CASES)):
             for case_id, source, changes, returns, expected in cases:
+                if not mine():
+                    continue
                 positive(root / case_id, compiler, host, sanitizer,
                          (collection / f"{source}.nl").read_text(),
                          changes, returns, expected, early=case_id == "M20")
                 print(case_id, source, flush=True)
-        legacy(root / "M07", compiler, host, sanitizer)
+        if mine():
+            legacy(root / "M07", compiler, host, sanitizer)
         original = (TESTS / "p713" / "one_true.nl").read_text()
         anchor = "   loan_write(alarm@threshold)"
         assert original.count(anchor) == 1
@@ -500,17 +510,25 @@ def main(compiler, host, sanitizer, fault_driver):
             ("M37", "   usize(1) < usize(4);\n"),
             ("M38", "   let numerator=usize(23);\n   numerator % usize(5);\n"),
         ):
+            if not mine():
+                continue
             positive(root / case_id, compiler, host, sanitizer,
                      original.replace(anchor, stmt + anchor), 1, 0,
                      {"prior": 8, "present": 64, "retained": 193})
             print(case_id, flush=True)
         for case_id, text, changes, returns, expected in generated_pairwise():
+            if not mine():
+                continue
             positive(root / case_id, compiler, host, sanitizer, text, changes, returns, expected)
             print(case_id, flush=True)
         for label, args in perturbations():
+            if not mine():
+                continue
             positive(root / f"J3-{label}", compiler, host, sanitizer, *args)
             print("J3", label, flush=True)
         for label, args in legacy_coverage():
+            if not mine():
+                continue
             positive(root / f"legacy-{label}", compiler, host, sanitizer, *args)
             print("legacy coverage", label, flush=True)
 

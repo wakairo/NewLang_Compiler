@@ -7,6 +7,9 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 JOIN = runpy.run_path(str(HERE / "join.py"))
@@ -184,8 +187,8 @@ def main(compiler, host, sanitizer):
             refused[f"loop-forgets-{form}"] = (filling(LOOPS["store"][0], form).replace(
                 "    unit\n}", "    let more = byte1 + u8(247);\n    unit\n}"), FORGOTTEN)
         with ThreadPoolExecutor(4) as pool:
-            done = list(pool.map(accepted, cases.items()))
-            list(pool.map(rejected, refused.items()))
+            done = list(pool.map(accepted, part(cases.items())))
+            list(pool.map(rejected, part(refused.items())))
         print(f"{len(done)} programs reach native, {len(refused)} are rejected")
 
 

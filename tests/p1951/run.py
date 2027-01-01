@@ -10,6 +10,9 @@ from tempfile import TemporaryDirectory
 sys.dont_write_bytecode = True
 from fixtures import compositions, controls, negatives
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 ordinary = runpy.run_path(str(Path(__file__).resolve().parents[1] / "p2543" / "ordinary.py"))["runs"]
 
 
@@ -145,17 +148,17 @@ def negative(directory, source, status, compiler):
 
 def suite(args, root):
     accepted = taken = rejected = 0
-    for items in (compositions(), controls()):
-        for name, text, oracle in items:
-            if name in SHARED:
-                continue
-            directory = root / name
-            directory.mkdir()
-            source = directory / (name + ".nl")
-            source.write_bytes(text.encode())
-            positive(directory, source, oracle, args.compiler, args.cc, args.sanitizer)
-            accepted += 1
-    for name, text, status in negatives():
+    cases = [case for items in (compositions(), controls()) for case in items if case[0] not in SHARED]
+    others = list(negatives())
+    assert len(cases) == 104 and len(others) == 17
+    for name, text, oracle in part(cases):
+        directory = root / name
+        directory.mkdir()
+        source = directory / (name + ".nl")
+        source.write_bytes(text.encode())
+        positive(directory, source, oracle, args.compiler, args.cc, args.sanitizer)
+        accepted += 1
+    for name, text, status in part(others):
         directory = root / name
         directory.mkdir()
         source = directory / (name + ".nl")
@@ -166,7 +169,6 @@ def suite(args, root):
         else:
             negative(directory, source, status, args.compiler)
             rejected += 1
-    assert accepted == 104 and taken + rejected == 17
     print(f"{accepted} positive sources, {taken} taken by the ordinary emitter and {rejected} output-preserving refusals")
 
 

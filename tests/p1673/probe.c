@@ -4,6 +4,7 @@
 #include "../../src/copy_body_internal.h"
 #include "../../src/guarded_usize_internal.h"
 #include "../support/node_checked.h"
+#include "../support/parts.h"
 #include "newlang/usize_division.h"
 #include "newlang/usize_remainder.h"
 
@@ -11,6 +12,7 @@
 
 static bool injecting;
 static size_t calls, fail_at, hits;
+static size_t first_point, point_step; /* the part of this run */
 static bool sealing_entry_world;
 static size_t entry_world_failures;
 
@@ -608,8 +610,9 @@ static bool check_oom(const char *path, ProductRoute route)
               NL_PARSE_OK);
     TestState *before = malloc(sizeof(*before));
     CHECK(before);
-    size_t count = 0;
-    for (; count < limit; ++count) {
+    /* A point after the last one ends the sweep and tells their number. */
+    size_t count = first_point;
+    for (; count < limit; count += point_step) {
         NLSemanticContext *c = NULL;
         NLCheckedFragment *out = NULL;
         CHECK(nl_sem_clone(original.context, &c) == NL_CHECK_OK &&
@@ -619,7 +622,8 @@ static bool check_oom(const char *path, ProductRoute route)
             nl_semantic_check_expression(c, call, &out, NULL);
         injecting = false;
         if (!hits) {
-            CHECK(status == NL_CHECK_OK && out && calls == count);
+            CHECK(status == NL_CHECK_OK && out && calls <= count &&
+                  calls + point_step > count);
             nl_checked_destroy(out);
             nl_semantic_destroy(c);
             break;
@@ -646,12 +650,12 @@ static bool check_oom(const char *path, ProductRoute route)
     nl_syntax_tree_destroy(call);
     nl_parser_destroy(parser);
     node_checked_destroy(&original);
-    CHECK(count && count < limit);
+    CHECK(count >= point_step && count < limit);
     printf("CHECK allocation failures=%zu exact state, no artifact, "
            "same-context retry\n",
            count);
     if (byte_mode) {
-        CHECK(entry_world_failures);
+        CHECK(entry_world_failures || point_step > 1);
         printf("Whole-entry world seal allocation failures=%zu, "
                "revalidated whole world and both real child results on retry\n",
                entry_world_failures);
@@ -701,15 +705,15 @@ static bool check_named_failures(const char *input, const char *dir,
     CHECK(!ferror(f) && fclose(f) == 0 && expected_length &&
           expected_length < sizeof(expected));
 
-    size_t count = 0;
-    for (; count < limit; ++count) {
+    size_t count = first_point;
+    for (; count < limit; count += point_step) {
         struct stat before, after;
         CHECK(stat(target, &before) == 0);
         select_failure(count);
         const int result = emit_c17_to(target, input);
         injecting = false;
         if (!hits) {
-            CHECK(result == 0 && calls == count);
+            CHECK(result == 0 && calls <= count && calls + point_step > count);
             break;
         }
         CHECK(hits == 1 && result != 0 && stat(target, &after) == 0 &&
@@ -726,7 +730,7 @@ static bool check_named_failures(const char *input, const char *dir,
         CHECK(emit_c17_to(target, input) == 0 &&
               file_has(target, expected, expected_length));
     }
-    CHECK(unlink(target) == 0 && no_staging_file(dir) && count &&
+    CHECK(unlink(target) == 0 && no_staging_file(dir) && count >= point_step &&
           count < limit);
     printf("named C17 allocation failures=%zu each for existing/absent; "
            "no-clobber and same-process retry\n",
@@ -759,7 +763,7 @@ static bool named_oom(const char *input, size_t limit)
 
 int main(int argc, char **argv)
 {
-    if (argc != 4)
+    if (argc != 4 || !nl_test_part(&first_point, &point_step))
         return 2;
     if (!strcmp(argv[1], "receipt"))
         return receipts(argv[2]) && dependencies(argv[3]) ? 0 : 1;

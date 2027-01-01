@@ -6,6 +6,9 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 generators = runpy.run_path(str(HERE.parent / "p2287" / "cases.py"))
 convert, loop = generators["convert"], generators["loop"]
@@ -381,12 +384,15 @@ def main(compiler, observer, host, sanitizer):
     assert (HERE / "bound.pank").read_text() == cases["usize-u16-bound"][0]
     with TemporaryDirectory(prefix="p2290-conversions-") as directory:
         root = Path(directory)
+        mine = dict(part(cases.items()))
         support["run_cases"](
-            ((name, source, expected) for name, (source, expected) in cases.items()),
+            ((name, source, expected) for name, (source, expected) in mine.items()),
             {}, compiler, observer, host, sanitizer, root,
         )
         runner = support["SUPPORT"]
         for name, (sibling, writes) in loan_writes.items():
+            if name not in mine:
+                continue
             raw = root / name
             source = raw / "source.pank"
             owned = runner["success"](raw, "field-ownership", observer, source)
@@ -401,6 +407,8 @@ def main(compiler, observer, host, sanitizer):
         for edge, expected in (("normal", b"65535\n"), ("taken", b"")):
             for form in ("direct", "bound"):
                 name = f"early-{edge}-{form}"
+                if name not in mine:
+                    continue
                 raw = root / name
                 code = (raw / "emit.stdout").read_text()
                 code, replaced = re.subn(
@@ -415,11 +423,15 @@ def main(compiler, observer, host, sanitizer):
                     ("#include <stdio.h>\n" + code).encode(), expected,
                 )
         for name, expected in product_traces.items():
+            if name not in mine:
+                continue
             trace_evaluation(root / name, host, sanitizer, (
                 (r"^([ ]+)const _Bool nl_binary_\d+ = [^;\n]+ [<>]=? [^;\n]+;$", "l"),
                 (r"^([ ]+)const uint8_t nl_int_\d+_0 = \(uint8_t\)nl_local_\d+;$", "c"),
             ), expected)
         for name, expected in replay_traces.items():
+            if name not in mine:
+                continue
             trace_evaluation(root / name, host, sanitizer, (
                 (r"^([ ]+)const uint16_t nl_binary_\d+ = [^;\n]+ \+ [^;\n]+;$", "a"),
                 (r"^([ ]+)return \(uint8_t\)nl_local_\d+;$", "c"),

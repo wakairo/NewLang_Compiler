@@ -13,6 +13,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part as mine  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 FORMS = runpy.run_path(str(HERE / "forms.py"))
@@ -70,7 +73,7 @@ def main(compiler, host, sanitizer, part):
         work = Path(temporary)
         if part != "errors":
             some = nested() if part == "nested" else list(programs())[int(part)::PARTS]
-            for name, text in some:
+            for name, text in mine(some):
                 path = work / f"{name}.nl"
                 path.write_text(text)
                 observed(work, compiler, host, sanitizer, path, {0: None})

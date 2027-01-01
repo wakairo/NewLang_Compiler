@@ -7,6 +7,9 @@ import tempfile
 
 from before_guard import GCC_GUARD, without_guard
 
+sys.path.append(str(pathlib.Path(__file__).resolve().parents[1] / "support"))
+from parts import COUNT, part  # noqa: E402
+
 compiler, cc, sanitizer = sys.argv[1:]
 source = pathlib.Path(__file__).with_name("pointer_store.nl")
 flags = ["-std=c17", "-Wall", "-Wextra", "-Wpedantic", "-Werror"]
@@ -54,7 +57,7 @@ with tempfile.TemporaryDirectory() as directory:
 # Several emitters write their own first lines. Every source in the test tree
 # that yields C must yield the guard, so a new emitter cannot leave it out.
 emitted_count = 0
-for path in sorted(source.parents[1].rglob("*.nl")):
+for path in part(sorted(source.parents[1].rglob("*.nl"))):
     # The longest, p2492/adler32.nl, needs 6 s with UBSan on a quiet machine,
     # but once passed 60 s on a slow and busy one. Its speed is not the matter
     # here.
@@ -63,4 +66,4 @@ for path in sorted(source.parents[1].rglob("*.nl")):
     if c17:
         without_guard(c17)
         emitted_count += 1
-assert emitted_count > 1000, emitted_count
+assert emitted_count * COUNT > 1000, emitted_count

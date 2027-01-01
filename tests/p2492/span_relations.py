@@ -10,6 +10,9 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import turns  # noqa: E402
+
 
 HERE = Path(__file__).resolve().parent
 RELATIONS = runpy.run_path(str(HERE.parent / "p2493" / "relations.py"))
@@ -56,12 +59,18 @@ def main(compiler, host, sanitizer):
     with TemporaryDirectory(prefix="p2492-relations-") as temporary:
         directory = Path(temporary)
 
+        mine = turns()
+
         def runs(name, text):
+            if not mine():
+                return
             path = directory / f"{name}.nl"
             path.write_text(text)
             SUPPORT["native"](compiler, host, sanitizer, path, directory)
 
         def refuse(name, text, code):
+            if not mine():
+                return
             path = directory / f"{name}.nl"
             path.write_text(text + "fn main() -> unit { unit }\n")
             outputs = directory / name

@@ -22,6 +22,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "support"))
+from parts import part  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[3]
 compiler, host, sanitizer = sys.argv[1:]
 NUMBERS = {"uint8_t", "size_t", "_Bool"}
@@ -103,6 +106,7 @@ def one(row, work, watch):
 
 
 rows = [line.split("\t") for line in (ROOT / "tests/p2476/specialized/programs.tsv").read_text().splitlines()[1:]]
+rows = part(rows)
 with TemporaryDirectory(prefix="newlang-p2476-") as directory:
     work = Path(directory)
     quiet(host, "-std=c17", "-fno-builtin", "-c", ROOT / "tests/p2476/specialized/watch.c", "-o", work / "watch.o")

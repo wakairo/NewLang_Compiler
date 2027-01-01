@@ -7,6 +7,9 @@ import runpy
 import sys
 from tempfile import TemporaryDirectory
 
+sys.path.append(str(Path(__file__).resolve().parents[1] / "support"))
+from parts import part  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 ASSERT_TEST = runpy.run_path(str(HERE / "run.py"))
 SUPPORT = ASSERT_TEST["SUPPORT"]
@@ -328,7 +331,7 @@ def run_cases(inputs, traces, compiler, observer, host, sanitizer, output=None):
 
 
 def main(compiler, observer, host, sanitizer, output=None):
-    run_cases((*cases(), *followup_cases()), TRACE, compiler, observer, host,
+    run_cases(part((*cases(), *followup_cases())), TRACE, compiler, observer, host,
               sanitizer, output)
 
 
