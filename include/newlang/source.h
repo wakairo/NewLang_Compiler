@@ -63,4 +63,9 @@ bool nl_source_span_valid(const NLSource *source, NLSourceSpan span);
 bool nl_source_view(const NLSource *source, NLSourceSpan span,
                     NLSourceView *out_view);
 
+/* The one-based line and byte column of a byte. False if it is no part of the
+ * source, which leaves output untouched. */
+bool nl_source_position(const NLSource *source, size_t byte, size_t *out_line,
+                        size_t *out_column);
+
 #endif

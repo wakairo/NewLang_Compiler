@@ -25445,7 +25445,9 @@ typedef enum {
     CALLS_SUMMARIES /* one has */
 } CallsMade;
 
-static CallsMade calls_made(const NLSemanticContext *c, size_t function)
+/* The callee is the first one without a summary to go by, if it is asked. */
+static CallsMade calls_made(const NLSemanticContext *c, size_t function,
+                            SummaryAsked *callee)
 {
     const NLSummaries *const all = c->summaries;
     const NLFunctionBody *const body = c->functions[function - 1].body;
@@ -25457,9 +25459,18 @@ static CallsMade calls_made(const NLSemanticContext *c, size_t function)
             if (c->functions[i].body &&
                 nl_array4_word(body->source, n->view.data.call.callee,
                                c->functions[i].name)) {
-                if (i < all->function_count && all->functions[i].body)
-                    return CALLS_SUMMARIES;
-                made = CALLS_BODIES;
+                if (i < all->function_count && all->functions[i].body) {
+                    if (!callee)
+                        return CALLS_SUMMARIES;
+                    made = CALLS_SUMMARIES;
+                    continue;
+                }
+                if (callee &&
+                    (!callee->what || n->view.span.start_byte < callee->at))
+                    *callee = (SummaryAsked){never_told(all, i + 1),
+                                             n->view.span.start_byte};
+                if (!made)
+                    made = CALLS_BODIES;
             }
     return made;
 }
@@ -25522,6 +25533,18 @@ static bool try_definition(Check *check, size_t function, bool telling,
     return passes;
 }
 
+/* What a definition asks that the summaries of its calls do not tell. */
+static SummaryAsked summaries_lack(const Check *refused)
+{
+    const NLDiagnostic *const d = &refused->diagnostic.diagnostic;
+    return (SummaryAsked){.what = refused->proofs.used >= refused->proofs.limit
+                                      ? "more questions than one search may ask"
+                                  : !strncmp(d->code, "SUMMARY-", 8)
+                                      ? d->message
+                                      : d->code,
+                          .at = refused->diagnostic.span.start_byte};
+}
+
 /* Decides one definition, by the summaries of what it calls if they prove it.
  * The wide search by the summaries comes before the bodies are opened, because
  * it asks little where it finds the relation that is missing, and opening the
@@ -25530,6 +25553,7 @@ static bool try_definition(Check *check, size_t function, bool telling,
 static bool decide_definition(Check *check, size_t function, CallsMade calls,
                               Check *trial)
 {
+    SummaryAsked *const asked = check->context->summaries->asked;
     if (NL_SUMMARY_RETURN == RETURN_ALWAYS)
         (void)try_definition(check, function, true, SEARCH_PLAIN, false, trial);
     else if (NL_SUMMARY_RETURN == RETURN_NEEDED && calls != CALLS_SUMMARIES)
@@ -25538,6 +25562,8 @@ static bool decide_definition(Check *check, size_t function, CallsMade calls,
         return true;
     if (trial->status == NL_CHECK_OUT_OF_MEMORY)
         return false;
+    if (asked)
+        asked[function - 1] = summaries_lack(trial);
     bool passes = false;
     FunctionSummary *s;
     if (NL_SUMMARY_RETURN != RETURN_ALWAYS &&
@@ -25547,6 +25573,8 @@ static bool decide_definition(Check *check, size_t function, CallsMade calls,
             try_definition(check, function, true, SEARCH_WIDE, true, trial);
         if (passes && (s = summary_of(check->context->summaries, function)))
             s->told_wide = true;
+        if (passes && asked)
+            asked[function - 1].what = NULL;
         if (passes || trial->status == NL_CHECK_OUT_OF_MEMORY)
             return passes;
         *trial = refused;
@@ -25594,7 +25622,7 @@ static bool may_specialize(NLSemanticContext *c)
  * shared. A definition that is refused here has no summary. */
 static bool collect_summaries(Check *check,
                               const FunctionDeclaration *declarations,
-                              size_t total)
+                              size_t total, const NLSource *source)
 {
     NLSummaries *const all = check->context->summaries;
     if (!all)
@@ -25603,6 +25631,15 @@ static bool collect_summaries(Check *check,
     if (!order)
         return false;
     const bool specialized = may_specialize(check->context);
+    bool wide = false;
+    all->source = source;
+    all->asked = calloc(check->context->function_count, sizeof(*all->asked));
+    if (!all->asked) {
+        free(order);
+        return false;
+    }
+    if (specialized)
+        all->opened_all = "a loop of the unit has a route of its own";
     NLUnenteredArms *const told = check->context->unentered;
     all->collecting = true;
     check->context->unentered = NULL;
@@ -25610,12 +25647,36 @@ static bool collect_summaries(Check *check,
         const FunctionDeclaration *const d =
             declared_as(declarations, total, order[i]);
         Check trial;
-        if (d && (specialized ||
-                  !decide_definition(check, d->function,
-                                     calls_made(check->context, d->function),
-                                     &trial)))
+        if (!d)
+            continue;
+        const bool passes =
+            !specialized &&
+            decide_definition(check, d->function,
+                              calls_made(check->context, d->function, NULL),
+                              &trial);
+        /* What decide_by_summaries does with the answer. */
+        wide |=
+            check->context->functions[d->function - 1].wide ||
+            (!specialized && trial.status == NL_CHECK_ANALYSIS_PRECISION_LIMIT);
+        if (!passes && wide && !all->opened_all)
+            all->opened_all = "a definition of the unit needs every body";
+        if (!passes)
             (void)try_definition(check, d->function, false, SEARCH_BOTH, true,
                                  &trial);
+    }
+    for (size_t i = 0; i < check->context->function_count; ++i) {
+        if (!declared_as(declarations, total, i + 1))
+            continue;
+        SummaryAsked callee = {0};
+        const SummaryAsked *const asked = &all->asked[i];
+        const CallsMade calls = calls_made(check->context, i + 1, &callee);
+        definition_write(all, &check->context->functions[i], asked,
+                         calls == CALLS_NONE ? "no calls"
+                         : asked->what || all->opened_all ||
+                                 calls == CALLS_BODIES
+                             ? "bodies"
+                             : "summaries",
+                         &callee);
     }
     all->collecting = false;
     check->context->unentered = told;
@@ -25656,7 +25717,7 @@ static bool decide_by_summaries(Check *check, DefinitionUnit *unit,
         Check trial;
         if (!d)
             continue;
-        const CallsMade calls = calls_made(check->context, d->function);
+        const CallsMade calls = calls_made(check->context, d->function, NULL);
         const bool passes =
             decide_definition(check, d->function, calls, &trial);
         ok = !all->failed && !all->log.failed &&
@@ -27072,7 +27133,8 @@ register_function_unit(NLSemanticContext *context,
     check.answer_types = check.context->type_count;
     const FunctionDeclaration *refused = NULL;
     if (!(check.context->summaries || check.context->with_bodies
-              ? collect_summaries(&check, declarations, total)
+              ? collect_summaries(&check, declarations, total,
+                                  nl_syntax_tree_source(inputs[0]))
               : decide_by_summaries(&check, &unit, &refused))) {
         (void)host(&check, NL_CHECK_OUT_OF_MEMORY, (NLSourceSpan){0});
         goto failure;

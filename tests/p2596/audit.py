@@ -103,6 +103,9 @@ CALLS = """fn main() -> unit {
 """
 
 
+made = {}  # what decides each definition of the last audit
+
+
 def audit(text, code=0):
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "source.nl"
@@ -114,7 +117,9 @@ def audit(text, code=0):
     lines = [json.loads(line) for line in result.stdout.splitlines()]
     total = lines[-1]
     calls = [line for line in lines if "call" in line]
-    skipped = [line for line in calls if line["skipped"]]
+    made.clear()
+    made.update((line["definition"], line) for line in lines if "definition" in line)
+    skipped = [line for line in calls if line["not_compared"]]
     assert "SUMMARY-WRONG" not in result.stdout and not total["wrong"] and not total["denied"], result.stdout
     assert total["calls"] == len(calls) == total["compared"] + len(skipped), total
     assert len(skipped) == sum(sum(total[why].values()) for why in ("unused", "refused", "stopped")), total
@@ -135,6 +140,10 @@ for definition, writes, reads, apart, effects, relations in SUMMARIES:
 for definition, why in WITHOUT:
     summary = functions[definition[3:definition.index("(")]]
     assert summary["unused"] == why and not summary["premises"], summary
+# Each call tells why the check that decides opens the body for it. The summaries prove all that `main` needs here.
+assert all(c["opened"] is None for c in calls if c["from"] == "main"), calls
+assert {c["opened"] for c in calls if c["call"] == "at"} <= {"takes a ptr"}, calls
+assert {c["opened"] for c in calls if not c["from"]} == {"an entry, and C comes from its body"}, calls
 assert {c["call"] for c in calls if c["from"] == "main"} == {"put", "same", "turn", "small", "second", "one"}, calls
 
 # Two arguments that name the same place do not have the summary: `b` holds here what the call wrote through `a`.
@@ -150,6 +159,37 @@ fn user(a: ref<write,usize>) -> usize { bad(a) }
 fn main() -> unit { unit }
 """, 3)
 assert set(functions) == {"main"}, functions
+
+# The summary of `twice` does not tell enough for the subtraction in `user`. So every call in `user` opens the body, and
+# tells the place of the question. The calls in `twice` do not.
+functions, calls, total = audit("""fn small(n: usize) -> usize { if (n < usize(10)) { n } else { usize(10) } }
+fn twice(n: usize) -> usize { small(n) + small(n) }
+fn user(n: usize) -> usize {
+    let t = twice(usize(3));
+    small(n) + { t - usize(5) }
+}
+fn main() -> unit { unit }
+""")
+assert {(c["from"], c["call"], c["place"], c["opened"], c.get("asked")) for c in calls if c["from"]} == {
+    ("twice", "small", "2:31", None, None), ("twice", "small", "2:42", None, None),
+    ("user", "twice", "4:13", "USIZE-SUBTRACTION-PRECISION", "5:20"),
+    ("user", "small", "5:5", "USIZE-SUBTRACTION-PRECISION", "5:20")}, calls
+
+assert made["twice"] == {"definition": "twice", "decided": "summaries", "opened": None}, made
+assert made["user"] == {"definition": "user", "decided": "bodies", "opened": "USIZE-SUBTRACTION-PRECISION", "asked": "5:20"}, made
+assert total["decided"] == {"no calls": 2, "summaries": 1, "bodies": 1}, total
+assert total["opened_definitions"] == {"USIZE-SUBTRACTION-PRECISION": 1}, total
+
+# A definition that calls only functions without a summary opens their bodies. One that has a summary too does not need
+# all of them.
+functions, calls, total = audit("""fn by_ptr(p: ptr<usize>) -> unit { unit }
+fn one() -> usize { usize(1) }
+fn only(p: ptr<usize>) -> unit { by_ptr(p); unit }
+fn both(p: ptr<usize>) -> usize { by_ptr(p); one() }
+fn main() -> unit { unit }
+""")
+assert made["only"] == {"definition": "only", "decided": "bodies", "opened": "takes a ptr", "asked": "3:34"}, made
+assert made["both"] == {"definition": "both", "decided": "summaries", "opened": "takes a ptr", "asked": "4:35"}, made
 
 # The definition of `work` is checked once for each runtime choice. One of them returns 2, and the other one 3.
 functions, calls, total = audit((HERE / "two_paths.nl").read_text())

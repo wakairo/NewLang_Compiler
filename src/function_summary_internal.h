@@ -59,6 +59,12 @@ typedef struct {
     size_t count;
 } SummaryReasons;
 
+/* What the check of a definition asks that no summary of its calls tells. */
+typedef struct {
+    const char *what; /* or NULL: the summaries prove it */
+    size_t at;        /* in the body */
+} SummaryAsked;
+
 /* One place that an argument can name. */
 typedef struct {
     size_t parameter;
@@ -98,10 +104,18 @@ struct NLSummaries {
     size_t function_count;
     bool failed; /* no memory, or no output */
     /* Each call is compared, or counted for the reason why it is not. */
-    size_t calls, compared, answered;
-    SummaryReasons unused;  /* the function has no summary */
-    SummaryReasons refused; /* a premise is not shown */
-    SummaryReasons stopped; /* the check of the body did not decide */
+    size_t calls, compared;
+    size_t reused; /* by the answer of an earlier call, in the audit only */
+    /* Why the check that decides opens the bodies, where nothing is audited. */
+    SummaryReasons opened;
+    SummaryReasons decided;     /* the definitions: by what */
+    SummaryReasons definitions; /* decided by the bodies: why */
+    const NLSource *source;     /* of the definitions, borrowed for the check */
+    SummaryAsked *asked;        /* by each definition; NULL without an audit */
+    const char *opened_all;     /* for every call of the unit, or NULL */
+    SummaryReasons unused;      /* the function has no summary */
+    SummaryReasons refused;     /* a premise is not shown */
+    SummaryReasons stopped;     /* the check of the body did not decide */
     /* The check of the body refused. That is wrong only if the unit is refused
      * in the end: a definition is also tried in ways that give up more. */
     SummaryReasons denied;
@@ -173,6 +187,7 @@ void nl_summaries_destroy(NLSummaries *all)
     for (size_t i = 0; i < all->function_count; ++i)
         summary_forget(&all->functions[i]);
     free(all->functions);
+    free(all->asked);
     if (all->lines)
         fclose(all->lines);
     free(all);
@@ -1501,6 +1516,63 @@ static void compare_call(Check *check, const NLCheckedNodeView *n,
     }
 }
 
+/* Why no caller can go by the summary of a function, or NULL. */
+static const char *never_told(const NLSummaries *all, size_t function)
+{
+    const FunctionSummary none = {0};
+    const FunctionSummary *const s =
+        function <= all->function_count ? &all->functions[function - 1] : &none;
+    return s->unused       ? s->unused
+           : !s->collected ? "its own check is refused"
+           : !s->returns   ? "never returns"
+                           : NULL;
+}
+
+/* Why the check that decides looks at the body for a call, or NULL where the
+ * summary proves what the caller needs. The caller is one-based, or zero for
+ * the entry. */
+static const char *call_opened(const NLSummaries *all, size_t function,
+                               size_t caller)
+{
+    const char *const callee = never_told(all, function);
+    return callee                        ? callee
+           : !caller                     ? "an entry, and C comes from its body"
+           : all->asked[caller - 1].what ? all->asked[caller - 1].what
+                                         : all->opened_all;
+}
+
+/* The line and the column in the input of a byte of a body. */
+static void position_write(const NLSummaries *all, const char *name,
+                           const NLFunctionBody *body, size_t byte)
+{
+    size_t line, column;
+    if (nl_source_position(all->source, body->start + byte, &line, &column))
+        fprintf(all->lines, ",\"%s\":\"%zu:%zu\"", name, line, column);
+}
+
+/* What decides a definition, and why it is not the summaries alone. The
+ * function that it calls without a summary is at the given byte, if any. */
+static void definition_write(NLSummaries *all, const NLFunctionEntry *f,
+                             const SummaryAsked *asked, const char *decided,
+                             const SummaryAsked *callee)
+{
+    const SummaryAsked *const by = asked->what ? asked : callee;
+    const bool calls = strcmp(decided, "no calls") != 0;
+    const char *const opened = !calls ? NULL
+                               : !asked->what && all->opened_all
+                                   ? all->opened_all
+                                   : by->what;
+    fprintf(all->lines, "{\"definition\":\"%s\",\"decided\":\"%s\"", f->name,
+            decided);
+    reason_write(all->lines, "opened", opened);
+    if (opened && opened == by->what)
+        position_write(all, "asked", f->body, by->at);
+    fputs("}\n", all->lines);
+    summary_count(&all->decided, decided);
+    if (opened && !strcmp(decided, "bodies"))
+        summary_count(&all->definitions, opened);
+}
+
 static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
                              SummaryCall *call)
 {
@@ -1532,7 +1604,7 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
     }
     all->compared += !call->skipped;
     all->told_wide += !call->skipped && s && s->told_wide;
-    all->answered += passed && n.answered;
+    all->reused += passed && n.answered;
     all->confirmed += call->confirmed;
     reasons_add(&all->wrong, &call->wrong);
     reasons_add(&all->open, &call->open);
@@ -1540,9 +1612,21 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
             check->body_function ? c->functions[check->body_function - 1].name
                                  : "",
             n.span.start_byte);
-    fprintf(all->lines, "\"passed\":%s,\"answered\":%s",
+    fprintf(all->lines, "\"passed\":%s,\"reused\":%s",
             passed ? "true" : "false", n.answered ? "true" : "false");
-    reason_write(all->lines, "skipped", call->skipped);
+    const char *const opened =
+        call_opened(all, n.function, check->body_function);
+    if (opened)
+        summary_count(&all->opened, opened);
+    const size_t caller = check->body_function;
+    if (caller)
+        position_write(all, "place", c->functions[caller - 1].body,
+                       n.span.start_byte);
+    reason_write(all->lines, "opened", opened);
+    if (opened && caller && opened == all->asked[caller - 1].what)
+        position_write(all, "asked", c->functions[caller - 1].body,
+                       all->asked[caller - 1].at);
+    reason_write(all->lines, "not_compared", call->skipped);
     fprintf(all->lines, ",\"confirmed\":%zu", call->confirmed);
     if (call->denied)
         reason_write(all->lines, "denied", call->denied);
@@ -1562,8 +1646,11 @@ bool nl_summaries_render(NLSummaries *all, bool accepted, FILE *out,
                          size_t *wrong)
 {
     FILE *const lines = all->lines;
-    fprintf(lines, "{\"calls\":%zu,\"compared\":%zu,\"answered\":%zu",
-            all->calls, all->compared, all->answered);
+    fprintf(lines, "{\"calls\":%zu,\"compared\":%zu,\"reused\":%zu", all->calls,
+            all->compared, all->reused);
+    reasons_write(lines, "decided", &all->decided);
+    reasons_write(lines, "opened_definitions", &all->definitions);
+    reasons_write(lines, "opened_calls", &all->opened);
     reasons_write(lines, "unused", &all->unused);
     reasons_write(lines, "refused", &all->refused);
     reasons_write(lines, "stopped", &all->stopped);
