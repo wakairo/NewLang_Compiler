@@ -368,8 +368,6 @@ typedef struct NLJoinRoom {
 } NLJoinRoom;
 struct NLCheckedFragment {
     NLJoinRoom *join_rooms; /* owned, for the joins under way */
-    struct NLCheckedFragment **custody_paths; /* other checked entry worlds */
-    size_t custody_path_count;
     struct NLHOriginOwner *h_origin;
     struct NLIfFieldProof *if_fields;
     void (*destroy_if_fields)(NLCheckedFragment *);
@@ -729,9 +727,14 @@ NLCheckStatus nl_raw_start_root(NLSemanticContext *, NLValueId slot, NLPlaceId);
 /* The target that an unreached arm assumes for a link. */
 NLCheckStatus nl_raw_assume_root(NLSemanticContext *, NLValueId, NLDomainId,
                                  NLPlaceId *out);
+/* One root and backing in place of those of the owners that an IF selects
+ * from. */
+NLCheckStatus nl_raw_issue_selected_root(NLSemanticContext *, NLValueId,
+                                         NLDomainId, NLPlaceId *, NLValueId *);
 NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_model_definition_storage(NLSemanticContext *, NLValueId,
                                               size_t size, size_t alignment);
+void nl_raw_restore_root(NLSemanticContext *, NLSemanticContext *, NLPlaceId);
 void nl_raw_forget_root(NLSemanticContext *, NLPlaceId);
 NLCheckStatus nl_raw_end_root(NLSemanticContext *, NLBackingRange,
                               NLValueId slot);

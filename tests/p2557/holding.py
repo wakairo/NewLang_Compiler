@@ -230,7 +230,7 @@ fn main() -> unit {
     assert(visit(u8(7)) <= u8(6))
 }
 """)
-    reject(compiler, conditional, "CUSTODY-RETURN-ORIGIN", output)
+    reject(compiler, conditional, "OWNER-SELECT-DEFERRED", output)
 
     original = INPUTS / "owner-distinct-return-tags.nl"
     native(compiler, cc, flags, original, output, single)
@@ -346,22 +346,31 @@ def verify_effectful_owner_choice(compiler, cc, flags, output):
     source = output / "owner-effectful-experimental-export.nl"
     source.write_text(declarations + export)
     refused = run(compiler, "--experimental-c17-u8-export", "choose_for_c",
-                  source, expected=3)
-    if refused.stdout or b"[P13-JOIN-PRECISION]" not in refused.stderr:
-        raise SystemExit(f"{source.name}: expected export precision refusal, got {refused}")
+                  source, expected=4)
+    if refused.stdout or b"[V1-BACKEND-UNSUPPORTED]" not in refused.stderr:
+        raise SystemExit(f"{source.name}: expected no experimental export, got {refused}")
 
     source = output / "owner-effectful-c-library.nl"
     source.write_text(declarations + "export(c) " + export)
     library = output / "owner_effectful_c_library"
-    outputs = [library.with_suffix(ext) for ext in (".c", ".h")]
-    for produced in outputs:
-        produced.write_bytes(SENTINEL)
-    for args in (("--check",), ("--emit-c-library", library)):
-        refused = run(compiler, *args, source, expected=3)
-        if refused.stdout or b"[P13-JOIN-PRECISION]" not in refused.stderr:
-            raise SystemExit(f"{source.name}: expected library precision refusal, got {refused}")
-    if any(produced.read_bytes() != SENTINEL for produced in outputs):
-        raise SystemExit(f"{source.name}: changed a named library output on rejection")
+    run(compiler, "--check", source)
+    run(compiler, "--emit-c-library", library, source)
+    driver = output / "owner-effectful-driver.c"
+    driver.write_text("""#include "owner_effectful_c_library.h"
+#include <stdio.h>
+int main(void)
+{
+    printf("R%u", (unsigned)choose_for_c());
+    return 0;
+}
+""")
+    binary = output / "owner-effectful-library-native"
+    run(cc, *flags, library.with_suffix(".c"), driver, TRACE,
+        "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
+    for failed, (trace, answer) in enumerate(zip(tried, (b"R5", b"R0", b"R5", b"R6"))):
+        result = run(binary, env=dict(os.environ, P2507_FAIL=str(failed)))
+        if result.stderr or result.stdout.split() != trace.encode().split() + [answer]:
+            raise SystemExit(f"{source.name} allocation {failed}: expected {trace}, got {result}")
 
 
 def verify_terminal_owner_choice(compiler, cc, flags, output):

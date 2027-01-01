@@ -109,18 +109,20 @@ bool nl_custody_same_copy_payload(const NLSemanticContext *a, NLValueId left,
 }
 
 /* A whole optional owner carries its possible payload before the tag is
- * selected. It has no unconditional payload occurrence. */
+ * selected. It has no unconditional payload occurrence. Without a payload
+ * only tags that own nothing are possible, and the owned variant is 0. */
 bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
                           size_t *owned_variant, uint64_t *other_variants)
 {
     NLSemanticValueView value, payload;
     if (!nl_semantic_value_view(c, id, &value) || value.variant ||
         !nl_custody_sum_type(c, value.type) ||
-        !nl_semantic_value_view(c, value.sum_payload, &payload) ||
-        !nl_custody_owner_type(c, payload.type) ||
-        (value.carrier != NL_CARRIER_ENDED &&
-         (payload.carrier != NL_CARRIER_SUM || payload.sum_owner != id)) ||
-        !custody_payload(c, value.sum_payload, payload))
+        (value.sum_payload &&
+         (!nl_semantic_value_view(c, value.sum_payload, &payload) ||
+          !nl_custody_owner_type(c, payload.type) ||
+          (value.carrier != NL_CARRIER_ENDED &&
+           (payload.carrier != NL_CARRIER_SUM || payload.sum_owner != id)) ||
+          !custody_payload(c, value.sum_payload, payload))))
         return false;
     NLSemanticValueView carrier = value;
     carrier.sum_payload = 0;
@@ -137,7 +139,7 @@ bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
             continue;
         }
         const NLTypeId item = type->variant_types[i];
-        if (item == payload.type && !owned && !proof)
+        if (value.sum_payload && item == payload.type && !owned && !proof)
             owned = i + 1;
         else if (nl_custody_copy_payload(c, item, proof) &&
                  (!proof || c->values[proof - 1].carrier == NL_CARRIER_ENDED))
@@ -145,7 +147,7 @@ bool nl_custody_sum_cases(const NLSemanticContext *c, NLValueId id,
         else
             return false;
     }
-    if (!owned || !other)
+    if (!other || (value.sum_payload ? !owned : !(other & (other - 1))))
         return false;
     if (owned_variant)
         *owned_variant = owned;
@@ -159,7 +161,7 @@ bool nl_custody_conditional_sum(const NLSemanticContext *c, NLValueId id,
 {
     size_t owned;
     uint64_t others;
-    if (!nl_custody_sum_cases(c, id, &owned, &others) ||
+    if (!nl_custody_sum_cases(c, id, &owned, &others) || !owned ||
         (others & (others - 1)))
         return false;
     if (owned_variant)
