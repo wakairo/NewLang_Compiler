@@ -124,20 +124,22 @@ class Loop:
 
 def main():
     compiler, cc, sanitizer = sys.argv[1:4]
+    part, parts = map(int, sys.argv[4:6])
+    seeds = range(part, 100, parts)
     flags = ["-std=c17", "-O1", "-Wall", "-Wextra", "-Werror"]
     if sanitizer != "none":
         flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
     with tempfile.TemporaryDirectory() as name:
-        output, count = Path(name), 100
-        owners = {seed: Loop(seed, "ptr").source(seed) for seed in range(count)}
-        plain = {seed: Loop(seed, "number").source(seed) for seed in range(count)}
+        output = Path(name)
+        owners = {seed: Loop(seed, "ptr").source(seed) for seed in seeds}
+        plain = {seed: Loop(seed, "number").source(seed) for seed in seeds}
         numbers = run(compiler, cc, flags, output, PTR, owners)
         expected = run(compiler, cc, flags, output, NUMBER, plain)
         for number, values in expected.items():
             if numbers[number] != values:
                 raise SystemExit(f"{number}: {values} {numbers[number]}\n{owners[int(number)]}")
         source, refused = output / "loop.nl", 0
-        for seed in range(count):
+        for seed in seeds:
             loop = Loop(seed, "ptr", ("left", "twice", "stale")[seed % 3])
             source.write_text(PTR + loop.source(0))
             if loop.wrong:
@@ -147,7 +149,7 @@ def main():
                 if result.returncode != 3:
                     raise SystemExit(f"wrong {seed}: {result}\n{source.read_text()}")
             refused += 1
-        if len(numbers) != count or refused < count // 2:
+        if len(numbers) != len(seeds) or refused < len(seeds) // 2:
             raise SystemExit(f"{len(numbers)} {refused}")
     print(f"{len(numbers)} loops pass like their numbers; {refused} are refused")
 

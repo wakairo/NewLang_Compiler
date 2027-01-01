@@ -222,6 +222,8 @@ def run(compiler, cc, flags, output, prelude, sources):
 
 def main():
     compiler, cc, sanitizer = sys.argv[1:4]
+    part, parts = map(int, sys.argv[4:6])
+    seeds = range(part, 120, parts)
     flags = ["-std=c17", "-O1", "-Wall", "-Wextra", "-Werror"]
     if sanitizer != "none":
         flags += [f"-fsanitize={sanitizer}", "-fno-sanitize-recover=all"]
@@ -229,7 +231,7 @@ def main():
         output = Path(name)
         source = output / "tree.nl"
         pointers, arrays, refused = {}, {}, 0
-        for seed in range(120):
+        for seed in seeds:
             pointers[seed] = Tree(seed, "ptr").source(seed)
             text = Tree(seed, "heap").source(seed)
             source.write_text(HEAP + text)
@@ -238,12 +240,12 @@ def main():
                 arrays[seed] = text
         numbers = run(compiler, cc, flags, output, PTR, pointers)
         expected = run(compiler, cc, flags, output, HEAP, arrays)
-        if len(numbers) != 120 or len(expected) < 60:
+        if len(numbers) != len(seeds) or len(expected) < len(seeds) // 2:
             raise SystemExit(f"{len(numbers)} {len(expected)}")
         for number, values in expected.items():
             if numbers[number] != values:
                 raise SystemExit(f"{number}: {values} {numbers[number]}\n{pointers[int(number)]}")
-        for seed in range(120):
+        for seed in seeds:
             source.write_text(PTR + Tree(seed, "ptr", True).source(0))
             for mode in (("--check",), ("--emit-c-library", output / "tree")):
                 result = invoke(compiler, *mode, source)
