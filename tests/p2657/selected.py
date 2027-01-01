@@ -242,6 +242,28 @@ def check(compiler, cc, flags, output, name, text, code, runs):
             raise SystemExit(f"{name} allocation {failed}: {result}\n{text}")
 
 
+def library(compiler, cc, flags, output, name, text, code):
+    source, generated = output / "library.nl", output / "library.c"
+    source.write_text(text + "\nexport(c) fn run(p: u8, q: u8) -> u8 { f(p, q) }\n")
+    result = invoke(compiler, "--emit-c-library", output / "library", source)
+    if (result.returncode != (3 if code else 0)
+            or code and f"[{code}]" not in result.stderr):
+        raise SystemExit(f"{name} library: expected {code}, got {result}\n{text}")
+    if code:
+        return
+    binary = output / "library-run"
+    (output / "driver.c").write_text(
+        '#include "library.h"\nint main(void) { (void)run(1, 1); (void)run(2, 1); return 0; }\n')
+    result = invoke(cc, *flags, generated, output / "driver.c", TRACE,
+                    "-Wl,--wrap=malloc,--wrap=calloc,--wrap=free", "-o", binary)
+    if result.returncode:
+        raise SystemExit(f"{name} library: {result.stderr}\n{text}")
+    for failed in range(4):
+        result = invoke(binary, env=dict(os.environ, P2507_FAIL=str(failed)))
+        if result.returncode or result.stderr or not balanced(result.stdout):
+            raise SystemExit(f"{name} library allocation {failed}: {result}\n{text}")
+
+
 def stacked(count):
     """`count` selected owners that are all alive at once."""
     text = ""
@@ -261,8 +283,10 @@ def main():
     with tempfile.TemporaryDirectory() as name:
         output = Path(name)
         for case, body, code in HAND:
-            check(compiler, cc, flags, output, case,
-                  TWO + f"fn f(p: u8, q: u8) -> u8 {{ {body} }}" + call, code, 4)
+            text = TWO + f"fn f(p: u8, q: u8) -> u8 {{ {body} }}"
+            check(compiler, cc, flags, output, case, text + call, code, 4)
+            # No caller gives a library entry the values that decide the selection.
+            library(compiler, cc, flags, output, case, text, code)
         check(compiler, cc, flags, output, "stacked",
               THREE + f"fn f(p: u8, q: u8) -> u8 {{ {stacked(8)} }}" + call, None, 3)
         for seed in range(160):
