@@ -1076,10 +1076,14 @@ static void order_write(FILE *out, const char *name, char *const *names,
         fputc(']', out);
 }
 
+/* Where no caller can go by the summary, it says that the effects, the
+ * relations and whether the function returns are unknown, and not that there
+ * are none. */
 static void summary_write(FILE *out, const NLSemanticContext *c,
                           const NLFunctionEntry *f, const FunctionSummary *s)
 {
     char *const *const names = f->body->parameter_names;
+    const bool known = s->collected && !s->unused;
     fprintf(out, "{\"function\":\"%s\",\"collected\":%s", f->name,
             s->collected ? "true" : "false");
     reason_write(out, "unused", s->unused);
@@ -1088,7 +1092,7 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
     /* The effects and the relations are those of one case: the arguments share
      * storage in no way that can matter. Another case is another summary. */
     bool apart = false;
-    for (size_t i = 0; !s->unused && i < f->count; ++i) {
+    for (size_t i = 0; known && i < f->count; ++i) {
         const NLSemanticTypeView t =
             c->types[foreign_carrier(c, f->parameters[i]) - 1].view;
         if (t.kind != NL_TYPE_REF && t.kind != NL_TYPE_SPAN)
@@ -1105,14 +1109,20 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
             }
     }
     fprintf(out, "],\"holds\":\"%s\",\"effects_known\":%s,\"effects\":[",
-            apart ? "apart" : "always", s->effects.unknown ? "false" : "true");
-    for (size_t i = 0; i < s->effects.count; ++i) {
+            !known  ? "unknown"
+            : apart ? "apart"
+                    : "always",
+            known ? "true" : "false");
+    for (size_t i = 0; known && i < s->effects.count; ++i) {
         fputs(i ? "," : "", out);
         effect_write(out, c, f, &s->effects.effects[i]);
     }
-    fprintf(out, "],\"returns\":%s,\"relations\":[",
-            s->returns ? "true" : "false");
-    for (size_t i = 0; i < s->relations.count; ++i) {
+    fprintf(out, "],\"returns\":%s,\"relations_known\":%s,\"relations\":[",
+            !known       ? "null"
+            : s->returns ? "true"
+                         : "false",
+            known ? "true" : "false");
+    for (size_t i = 0; known && i < s->relations.count; ++i) {
         const Relation *const r = &s->relations.parts[i];
         fputs(i ? ",{" : "{", out);
         place_write(out, c, f->result, &r->path);
