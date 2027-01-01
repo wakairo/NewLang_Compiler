@@ -145,6 +145,8 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *,
                                             const NLValueId *, size_t,
                                             bool wide_slots, bool wide_memory,
                                             NLLoopHeader **);
+/* Say what the operands were where a slot holds its owner as another value. */
+void nl_loop_header_operands(NLLoopHeader *, const NLValueId *);
 /* Record the world in which every iteration starts and the outer places that
  * may already hold what an earlier iteration left. Closure then asks whether
  * each Continue supplies all that this world assumes. */

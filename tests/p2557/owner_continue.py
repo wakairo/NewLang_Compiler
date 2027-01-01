@@ -31,7 +31,7 @@ NEGATIVE = {
     "owner-break-replacement": "P14-LOOP-PRECISION",
     "owner-second-iteration-overflow": "USIZE-ADDITION-PRECISION",
     "owner-counter-overflow": "USIZE-ADDITION-PRECISION",
-    "owner-root-wrong-domain": "P14-LOOP-CARRY",
+    "owner-root-wrong-domain": "P193-CALL-DOMAIN",
     "owner-counter-raw-uninitialized": "P4-UNSPECIFIED-READ",
     "owner-sum-loop-rebuilt": "P14-LOOP-PRECISION",
     "owner-nested-copy-field-overflow": "INTEGER-ARITHMETIC-PRECISION",

@@ -785,15 +785,18 @@ static bool copy_call_closed_owner_exits(const NLSemanticContext *original,
             return false;
         if (edge->kind == NL_EXIT_RETURN && post->unreached_return)
             continue;
-        if (edge->kind != NL_EXIT_CONTINUE) {
+        /* The state of a Continue holds the next owner of a parameter as that
+         * parameter, and the checker settled the one before. */
+        bool kept = false;
+        for (size_t j = 0; !kept && j < edge->count; ++j) {
             size_t fields[3];
-            const NLValueId kept =
-                edge->count == 1
-                    ? copy_call_carried_owner(post, edge->values[0], fields)
-                    : 0;
-            if (kept && copy_call_same_allocation(original, id, post, kept))
-                continue;
+            const NLValueId owner =
+                copy_call_carried_owner(post, edge->values[j], fields);
+            kept =
+                owner && copy_call_same_allocation(original, id, post, owner);
         }
+        if (kept)
+            continue;
         if (!copy_call_closed_owner(original, id, post, original->value_count))
             return false;
     }

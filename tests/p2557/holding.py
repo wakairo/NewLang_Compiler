@@ -538,7 +538,8 @@ def verify_loop_custody(compiler, cc, flags, exact, output):
                     assert(transported_key == u8(17));"""
     source = output / "holding-owner-slot-swap.nl"
     source.write_text(exact.replace(tail, swapped))
-    reject(compiler, source, "P14-LOOP-PRECISION", output)
+    native(compiler, cc, flags, source, output,
+           ("A1:40 A2:40 F2 F1",) + two_allocation_traces(40)[1:])
 
 
 def verify_refusal(compiler, cc, flags, output):

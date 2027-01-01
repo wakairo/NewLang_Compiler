@@ -45,6 +45,7 @@ typedef struct {
     unsigned char node_seal[sizeof(NLCheckedNodeView)];
     SourceOperand operand;
     size_t count;
+    uint32_t replaced; /* operands that the state holds as another value */
     SourceOperand *remaining;
 } SourceBreak;
 typedef struct {
@@ -77,6 +78,8 @@ struct NLLoopHeader {
     NLControlTarget *target;
     size_t count;
     NLValueId slots[NL_CONTROL_MAX_SLOTS];
+    /* The value of each operand. A slot can hold its owner as another one. */
+    NLValueId operands[NL_CONTROL_MAX_SLOTS];
     bool wide, wide_memory;
     /* The world in which every iteration starts, and the outer places whose
      * contents it does not take from the entry. */
@@ -286,7 +289,8 @@ static bool exit_binding_valid(const Exit *record)
         const NLCheckedResult value =
             i ? s->remaining[i - 1].value : s->operand.value;
         if (e->values[i].type != value.type ||
-            e->values[i].value != value.value)
+            (e->values[i].value != value.value &&
+             !(s->replaced & (UINT32_C(1) << i))))
             return false;
     }
     return true;
@@ -516,8 +520,9 @@ NLCheckStatus nl_control_source_break_append(
 
 NLCheckStatus nl_control_source_continue_append(
     NLControlExits **out, NLControlTarget *target, const NLControlState *state,
-    const NLCheckedResult *values, size_t count, const NLCheckedFragment *owner,
-    NLCheckedNodeId node, const NLCheckedFragment *parent)
+    const NLCheckedResult *values, const NLValueId *replaced, size_t count,
+    const NLCheckedFragment *owner, NLCheckedNodeId node,
+    const NLCheckedFragment *parent)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(owner, node);
     if (!owner || !parent || !owner->source || !owner->context || !target ||
@@ -537,9 +542,15 @@ NLCheckStatus nl_control_source_continue_append(
                           .count = count,
                           .remaining = count > 1 ? remaining : NULL};
     memcpy(issued.node_seal, n, sizeof(*n));
+    NLCheckedResult held[NL_CONTROL_MAX_SLOTS];
     NLCheckedNodeId arg = n->initializer, previous = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLCheckedNodeView *operand = nl_checked_node_view(owner, arg);
+        held[i] = values[i];
+        if (replaced[i]) {
+            held[i].value = replaced[i];
+            issued.replaced |= UINT32_C(1) << i;
+        }
         /* An expression of type unit need not have a value of its own. */
         const bool bare =
             operand && !operand->result_count &&
@@ -558,7 +569,7 @@ NLCheckStatus nl_control_source_continue_append(
     }
     if (arg)
         return NL_CHECK_INTERNAL_ERROR;
-    return append(out, NL_EXIT_CONTINUE, target, state, values, count, &issued);
+    return append(out, NL_EXIT_CONTINUE, target, state, held, count, &issued);
 }
 
 /* The bounded cyclic relation uses one IF-arm terminal. Canonical custody
@@ -1315,8 +1326,10 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *entry,
         return NL_CHECK_OUT_OF_MEMORY;
     *h = (NLLoopHeader){
         .count = count, .wide = wide, .wide_memory = wide_memory};
-    if (count != 0)
+    if (count != 0) {
         memcpy(h->slots, ids, count * sizeof(*ids));
+        memcpy(h->operands, ids, count * sizeof(*ids));
+    }
     status = nl_control_state_fork(entry, &h->entry);
     if (status == NL_CHECK_OK)
         status = retain_target(target);
@@ -1332,6 +1345,12 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *entry,
     }
     *out = h;
     return NL_CHECK_OK;
+}
+
+void nl_loop_header_operands(NLLoopHeader *h, const NLValueId *ids)
+{
+    if (h->count)
+        memcpy(h->operands, ids, h->count * sizeof(*ids));
 }
 
 NLCheckStatus nl_loop_header_open(NLLoopHeader *h,
@@ -1837,7 +1856,7 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         if (!input || arg <= previous || arg >= id || input->type != type ||
             (!(unit && !input->result_count) &&
              (input->result_count != 1 || input->results[0].type != type ||
-              input->results[0].value != initial)) ||
+              input->results[0].value != header->operands[i])) ||
             !nl_semantic_binding_view(start, parameter + i, &binding) ||
             binding.type != type ||
             binding.value != (owned ? initial : ++fresh) ||
