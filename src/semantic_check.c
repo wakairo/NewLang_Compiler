@@ -4279,7 +4279,8 @@ static NLCheckedNodeId ordinary_integer_conversion(Check *check,
         !nl_integer_conversion_pair(source, target)) {
         fail(check, NL_CHECK_SEMANTIC_ERROR, call->span,
              "NUMERIC-CONVERSION-TYPE",
-             "a modular integer converts only from a usize and to a usize");
+             "a modular integer converts only from a usize and to a usize; go "
+             "through one, as in m32(usize(x))");
         return 0;
     }
     if (!nl_integer_conversion_pair(source, target) ||
@@ -6598,6 +6599,10 @@ static NLCheckedNodeId scalar_comparison(Check *check,
             : equal   ? "USIZE-EQUALITY-TYPE"
                       : "USIZE-COMPARISON-TYPE",
             point ? "coordinate comparison requires two exact uintptr operands"
+            : address && lhs.type != rhs.type && checked_integer(c, lhs.type) &&
+                    checked_integer(c, rhs.type)
+                ? "both sides need the same integer type; convert one of "
+                  "them, as in usize(x)"
             : address
                 ? "address comparison requires two exact core addr operands"
             : less  ? "< requires two exact core usize operands"
