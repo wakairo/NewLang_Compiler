@@ -1419,6 +1419,11 @@ static bool package_includes(const Iteration *at, NLValueId assumed,
              !nl_integer_carried_exclusion(type, *b, nl_integer_mask(type))))
             return false;
     }
+    /* One of these arguments in every iteration, or not known to be one. */
+    if (a->scalar_bounds.from &&
+        (!b->scalar_bounds.from ||
+         b->scalar_bounds.from & ~a->scalar_bounds.from))
+        return false;
     /* A length from before the loop is assumed to be that very number. */
     if (a->length_value &&
         !(a->length_value <= at->outer

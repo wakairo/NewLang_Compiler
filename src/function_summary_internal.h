@@ -26,6 +26,9 @@ typedef struct {
     size_t same; /* the one-based parameter that it is a Copy of, or zero */
     /* The parameters that it is not above, and not below: one bit for each. */
     uint32_t at_most, at_least;
+    /* The integers of the arguments that it is a Copy of one of, or none if
+     * that is not known, and the same for the length of a heap array. */
+    uint32_t from, length_from;
     size_t variant;  /* the one that the part has, or zero */
     uint64_t absent; /* those that it never has */
 } Relation;
@@ -48,6 +51,7 @@ typedef struct {
 
 enum {
     SUMMARY_RELATIONS = 256, /* parts of one result */
+    SUMMARY_ORIGINS = 32,    /* integers of the arguments of one call */
     SUMMARY_REASONS = 64
 };
 typedef struct {
@@ -476,7 +480,7 @@ static const char *summary_unused(const NLSemanticContext *c,
 static bool relation_told(const Relation *r)
 {
     return r->ranged || r->same || r->variant || r->absent || r->at_most ||
-           r->at_least;
+           r->at_least || r->from || r->length_from;
 }
 
 /* Lists what is known of the parts of a result. */
@@ -507,6 +511,9 @@ static void relations_of(const Check *check, NLValueId id,
         if (!r.same && parameters[i] == v.type && values[i] &&
             nl_integer_same_copy(check->artifact, c, id, values[i]))
             r.same = i + 1;
+    r.from = integer ? v.scalar_bounds.from : 0;
+    if (nl_heap_array_type(c, v.type) && v.length_value)
+        r.length_from = c->values[v.length_value - 1].scalar_bounds.from;
     if (kind == NL_TYPE_SUM) {
         r.variant = v.variant;
         r.absent = v.variant ? 0 : v.absent_variants;
@@ -569,6 +576,9 @@ static Relation relation_meet(Relation r, const Relation *o)
     r.range = nl_integer_range_hull(r.range, o->range);
     if (r.same != o->same)
         r.same = 0;
+    r.from = r.from && o->from ? r.from | o->from : 0;
+    r.length_from =
+        r.length_from && o->length_from ? r.length_from | o->length_from : 0;
     r.at_most &= o->at_most;
     r.at_least &= o->at_least;
     r.absent = variants_absent(r.variant, r.absent) &
@@ -617,6 +627,57 @@ static void summary_restart(const NLSemanticContext *c, size_t function)
     *s = (FunctionSummary){0};
 }
 
+/* An integer of an argument, or the length of a heap array in it. */
+typedef struct {
+    NLValueId value; /* zero if this package does not tell it */
+    size_t parameter;
+    EffectPath path;
+} ArgumentInteger;
+
+/* The type alone gives their order. */
+static size_t package_integers(const NLSemanticContext *c, NLTypeId type,
+                               NLValueId id, ArgumentInteger *at,
+                               ArgumentInteger *out, size_t count)
+{
+    const NLTypeEntry *const t = &c->types[type - 1];
+    const NLSemanticValueView none = {0}, *const v =
+                                              id ? &c->values[id - 1] : &none;
+    const bool heap = nl_heap_array_type(c, type);
+    if (count < SUMMARY_ORIGINS && (heap || nl_integer_kind(t->view.kind))) {
+        out[count] = *at;
+        out[count++].value = heap ? v->length_value : id;
+    }
+    const bool array = heap || nl_fixed_array_type(c, type);
+    const size_t parts = heap    ? 1
+                         : array ? t->view.element_count
+                         : nl_ordinary_copy_product_type(c, type)
+                             ? t->view.field_count
+                             : 0;
+    for (size_t i = 0;
+         i < parts && count < SUMMARY_ORIGINS && at->path.depth < EFFECT_DEPTH;
+         ++i) {
+        at->path.steps[at->path.depth++] = heap ? EFFECT_ELEMENT : i;
+        count = package_integers(c, array ? t->view.target : t->field_types[i],
+                                 v->field_count == parts ? v->fields[i] : 0, at,
+                                 out, count);
+        --at->path.depth;
+    }
+    return count;
+}
+
+static size_t argument_integers(const NLSemanticContext *c,
+                                const NLFunctionEntry *f,
+                                const NLValueId *values, ArgumentInteger *out)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < f->count; ++i) {
+        ArgumentInteger at = {.parameter = i};
+        count =
+            package_integers(c, f->parameters[i], values[i], &at, out, count);
+    }
+    return count;
+}
+
 static void summary_begin(const Check *definition, size_t function,
                           const NLValueId *values, size_t places,
                           SummaryDraft *draft)
@@ -633,6 +694,12 @@ static void summary_begin(const Check *definition, size_t function,
     /* No definition is refused for want of an answer, and none takes much
      * longer for one. */
     draft->room = 100000;
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count = argument_integers(c, f, values, origins);
+    for (size_t i = 0; i < count; ++i)
+        if (origins[i].value)
+            c->values[origins[i].value - 1].scalar_bounds.from = UINT32_C(1)
+                                                                 << i;
     c->summaries->draft = draft;
 }
 
@@ -901,6 +968,30 @@ static void reason_write(FILE *out, const char *name, const char *reason)
         fprintf(out, ",\"%s\":null", name);
 }
 
+static void origins_write(FILE *out, const NLSemanticContext *c,
+                          const NLFunctionEntry *f, const char *name,
+                          uint32_t from)
+{
+    const NLValueId values[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count = argument_integers(c, f, values, origins);
+    if (!from)
+        return;
+    fprintf(out, ",\"%s\":[", name);
+    const char *next = "";
+    for (size_t i = 0; i < count; ++i) {
+        const ArgumentInteger *const o = &origins[i];
+        if (!(from >> i & 1))
+            continue;
+        fprintf(out, "%s{\"parameter\":\"%s\",", next,
+                f->body->parameter_names[o->parameter]);
+        place_write(out, c, f->parameters[o->parameter], &o->path);
+        fputc('}', out);
+        next = ",";
+    }
+    fputc(']', out);
+}
+
 /* The parameters that bound a number, except the one that it is. */
 static void order_write(FILE *out, const char *name, char *const *names,
                         uint32_t parameters, size_t same)
@@ -963,6 +1054,9 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
             fprintf(out, ",\"from\":%llu,\"to\":%llu",
                     (unsigned long long)r->range.lower,
                     (unsigned long long)r->range.upper);
+        if (!r->same)
+            origins_write(out, c, f, "one_of", r->from);
+        origins_write(out, c, f, "length_one_of", r->length_from);
         if (r->same)
             fprintf(out, ",\"entry_value_of\":\"%s\"", names[r->same - 1]);
         if (r->variant)
@@ -1405,6 +1499,29 @@ static void relation_count(const Check *check, SummaryCall *call,
         summary_count(&call->open, what);
 }
 
+/* The result has to be able to be one of the integers that it is a Copy of. */
+static void compare_origins(const Check *check, const NLFunctionEntry *f,
+                            SummaryCall *call, const Relation *r, NLValueId id,
+                            uint32_t from)
+{
+    const NLSemanticContext *const c = check->context;
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count = argument_integers(c, f, call->values, origins);
+    if (!id || !from)
+        return;
+    const NLIntegerRange now = known_range(c, id);
+    bool meets = false, inside = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!(from >> i & 1) || !origins[i].value)
+            continue;
+        const NLIntegerRange one = known_range(c, origins[i].value);
+        meets |= !nl_integer_range_empty(nl_integer_range_intersect(now, one));
+        inside |= now.lower >= one.lower && now.upper <= one.upper;
+    }
+    relation_count(check, call, f, r, !meets, inside,
+                   "an integer of a result that is one of the arguments");
+}
+
 static void compare_relations(const Check *check, const NLFunctionEntry *f,
                               SummaryCall *call, const Relations *known,
                               NLValueId result)
@@ -1433,6 +1550,10 @@ static void compare_relations(const Check *check, const NLFunctionEntry *f,
                                now.upper <= r->range.upper,
                            "the range of a result");
         }
+        compare_origins(check, f, call, r, id, r->from);
+        if (r->length_from)
+            compare_origins(check, f, call, r, c->values[id - 1].length_value,
+                            r->length_from);
         const NLValueId given = r->same ? call->values[r->same - 1] : 0;
         if (given) {
             const NLIntegerRange now = known_range(c, id),

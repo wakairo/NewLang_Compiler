@@ -71,7 +71,7 @@ static bool same_bounds(NLScalarBounds a, NLScalarBounds b)
 {
     return a.present == b.present && a.excludes_zero == b.excludes_zero &&
            a.excludes_ones == b.excludes_ones && a.unentered == b.unentered &&
-           a.lower == b.lower && a.upper == b.upper;
+           a.from == b.from && a.lower == b.lower && a.upper == b.upper;
 }
 
 /* Bounds that leave one number say as much as the number itself. */

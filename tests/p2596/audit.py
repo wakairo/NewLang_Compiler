@@ -56,13 +56,13 @@ SUMMARIES = [
      "", "", [], [], [{"place": ".", "from": 0, "to": 10, "at_most": ["n"]}]),
     # The least of two numbers in four ways. The way to write it does not decide what is told.
     ("fn least(n: usize, m: usize) -> usize { if (n < m) { n } else { m } }",
-     "", "", [], [], [{"place": ".", "at_most": ["n", "m"]}]),
+     "", "", [], [], [{"place": ".", "one_of": [{"parameter": "n", "place": "."}, {"parameter": "m", "place": "."}], "at_most": ["n", "m"]}]),
     ("fn sooner(n: usize, m: usize) -> usize { if (n < m) { return n; } else { unit }; m }",
-     "", "", [], [], [{"place": ".", "at_most": ["n", "m"]}]),
+     "", "", [], [], [{"place": ".", "one_of": [{"parameter": "n", "place": "."}, {"parameter": "m", "place": "."}], "at_most": ["n", "m"]}]),
     ("fn named(n: usize, m: usize) -> usize { let k = if (n < m) { n } else { m }; return k; }",
-     "", "", [], [], [{"place": ".", "at_most": ["n", "m"]}]),
+     "", "", [], [], [{"place": ".", "one_of": [{"parameter": "n", "place": "."}, {"parameter": "m", "place": "."}], "at_most": ["n", "m"]}]),
     ("fn most(n: usize, m: usize) -> usize { if (n < m) { return m; } else { return n; } }",
-     "", "", [], [], [{"place": ".", "at_least": ["n", "m"]}]),
+     "", "", [], [], [{"place": ".", "one_of": [{"parameter": "n", "place": "."}, {"parameter": "m", "place": "."}], "at_least": ["n", "m"]}]),
     ("fn either(n: usize, m: usize) -> usize { if (m == usize(0)) { return n; } else { unit }; n }",
      "", "", [], [], [{"place": ".", "entry_value_of": "n"}]),
     ("fn found(n: usize, m: usize) -> usize { loop (i = usize(0)) { if (i < n) { if (i == m) { return i; } "
@@ -77,7 +77,27 @@ SUMMARIES = [
     ("fn entry(a: ref<write,usize>) -> usize { let o = read(a); store(a, usize(0)); o }", "a", "", [], ["a ."], []),
     # The call moves an owner as it does without a summary, and nothing can still name what is in it.
     ("fn drop(h: HeapArray<usize>) -> unit { release_heap(h) }", "", "", [], [], []),
-    ("fn give(t: T) -> HeapArray<usize> { let T { data, used } = t; data }", "", "", [], [], []),
+    ("fn give(t: T) -> HeapArray<usize> { let T { data, used } = t; data }", "", "", [], [],
+     [{"place": ".", "length_one_of": [{"parameter": "t", "place": "data"}]}]),
+    # What it is one of, for each integer and for the length of each heap array. Not what the other one becomes.
+    ("fn choose(a: T, b: T, c: bool) -> T { if (c) { let T { data, used } = b; release_heap(data); a } "
+     "else { let T { data, used } = a; release_heap(data); b } }",
+     "", "", [], [], [{"place": "data", "length_one_of": [{"parameter": "a", "place": "data"}, {"parameter": "b", "place": "data"}]},
+                      {"place": "used", "one_of": [{"parameter": "a", "place": "used"}, {"parameter": "b", "place": "used"}]}]),
+    ("fn marked(a: T, n: usize) -> T { let T { data, used } = a; T { data: data, used: used / usize(2) } }",
+     "", "", [], [], [{"place": "data", "length_one_of": [{"parameter": "a", "place": "data"}]},
+                      {"place": "used", "from": 0, "to": 9223372036854775807}]),
+    # The same callee gives one of other integers in its second call, also where the bodies decide the definition.
+    ("fn either_of(a: usize, b: usize, c: bool) -> usize { if (c) { a } else { b } }",
+     "", "", [], [], [{"place": ".", "one_of": [{"parameter": "a", "place": "."}, {"parameter": "b", "place": "."}]}]),
+    ("fn quarter(n: usize) -> usize { n / usize(4) }",
+     "", "", [], [], [{"place": ".", "from": 0, "to": 4611686018427387903, "at_most": ["n"]}]),
+    ("fn twice(a: usize, b: usize, e: usize, c: bool) -> usize { let x = either_of(a, b, c); let y = either_of(b, e, c); "
+     "let z = { quarter(usize(31)) - usize(2) }; y }", "", "", [], [], []),
+    # An iteration can have another one.
+    ("fn carried(n: usize, m: usize, o: usize) -> usize { if (usize(50) < m) { return o; } else { unit }; "
+     "loop (x = m, i = usize(0)) { if (i < n) { continue(o, i + usize(1)); } else { break x; } } }",
+     "", "", [], [], []),
     ("fn hold(h: ref<write,Handle>, a: ref<write,usize>) -> unit { store(a, usize(0)) }", "h a", "", ["h a"], ["a ."], []),
 ]
 WITHOUT = [
