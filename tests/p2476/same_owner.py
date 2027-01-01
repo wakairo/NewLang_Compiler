@@ -1,9 +1,11 @@
 """An if whose arms give the same owner (#2476). The result is that owner: each
 arm still has to leave the node, the locals and every other owner alone, and
-the owner is released once. An arm that makes a new owner is refused, and so is
-one that writes the node while its owner is the result.
+the owner is released once. An arm can write the node of a whole owner, which is
+still the same one. Where the result is a part of the owner, an arm that writes
+the node is refused.
 
-An if may also pick one of two owners when each arm releases the other. The
+An if may also pick one of two owners when each arm releases the other, but not
+when an arm writes the one that it gives. The
 specification leaves that choice open (section 18.1e), so it is safe but not a
 form that a program can count on."""
 
@@ -70,7 +72,7 @@ def finish(domain="life", allocation="allocation"):
             f" finalize_domain({domain}); deallocate({allocation}, f);")
 
 
-def two(one, other):
+def two(one, other, *functions):
     """An if on n < 2 between the owner l of a 7 and the owner k of an 8."""
     return lease("""match try_allocate_one<Node>() { None => { end(l, u8(7)); unit }, Some(second) => {
         let OneBacking { allocation: b, raw: t } = second;
@@ -79,7 +81,7 @@ def two(one, other):
             initialize(z, Node { next: Option<ptr<Node>>::None, payload: u8(8) }, x) };
         let k = Lease { p: g, a: b, d: time };
         let m = """ + same(one, other) + """;
-        let w = """ + same("u8(7)", "u8(8)") + """; end(m, w); unit } };""")
+        let w = """ + same("u8(7)", "u8(8)") + """; end(m, w); unit } };""", *functions)
 
 
 SEVEN = "end(m, u8(7));"
@@ -116,7 +118,8 @@ RUNS = {
     "a Storage": storage(f"let q = {same('raw')}; deallocate(allocation, q);"),
     "a Slot": storage(f"let s = into_slot<Node>(raw); let q = {same('s')};"
                       " let f = erase_slot<Node>(q); deallocate(allocation, f);"),
-    "an arm writes the owner's node": lease(f"let m = {same('set(l, u8(7))', 'l')}; {SEVEN}", SET),
+    "an arm writes the owner's node": lease(
+        f"let m = {same('set(l, u8(9))', 'l')}; let w = {same('u8(9)', 'u8(7)')}; end(m, w);", SET),
 }
 STOPS = {
     "the old name after": ("P3-USE-AFTER-CONSUME", lease(f"let m = {same('l')}; end(l, u8(7));")),
@@ -136,6 +139,8 @@ STOPS = {
     "two owners": ("P6-AVAILABILITY-JOIN", node(
         f"let other = lifetime_domain(); let d = {same('life', 'other')}; {finish('d')}")),
     "one of two owners and nobody releases the other": ("P6-AVAILABILITY-JOIN", two("end(k, u8(8)); l", "k")),
+    "one of two owners, which its arm writes": ("OWNER-SELECT-DEFERRED", two(
+        "end(k, u8(8)); set(l, u8(7))", "end(l, u8(7)); k", SET)),
     "one of two owners after its release": ("P3-USE-AFTER-CONSUME", two("end(l, u8(7)); l", "end(l, u8(7)); k")),
     "a domain with a live node": ("P3-GOVERNED-ROOTS-LIVE", node(
         f"let d = {same('life')}; finalize_domain(d); deallocate(allocation, raw);")),
