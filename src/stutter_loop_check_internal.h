@@ -823,7 +823,7 @@ static NLCheckedNodeId source_stutter_loop(Check *check,
             s->entry, target, &initial->results[0].value, 1, true, false,
             &header);
         if (status == NL_CHECK_OK)
-            status = nl_loop_header_closure(header, s->graph->exits);
+            status = nl_loop_header_closure(header, NULL, s->graph->exits);
         if (status != NL_CHECK_OK) {
             nl_loop_header_destroy(header);
             header = NULL;

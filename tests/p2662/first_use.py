@@ -5,10 +5,11 @@
 
 Each type of the table of #2662 that is allowed, in each carrier, is used once
 in a body, and nowhere else. The body stands by itself, in an arm of the match
-of an allocation, in a loop, in an if, or in a match inside a loop. Each pair
-of a type and a carrier takes the next of these places in turn, and a pointer
-in an Option, the pair that failed, takes them all. Every place has the answer
-of the body by itself, and its C builds and runs."""
+of an allocation or of a heap array, in a loop, in an if, or in a match inside
+a loop. Each pair of a type and a carrier takes the next of these places in
+turn. The pairs that failed take them all: a pointer in an Option, and an
+owner in a named sum. Every place has the answer of the body by itself, and
+its C builds and runs."""
 
 import concurrent.futures
 import pathlib
@@ -107,14 +108,19 @@ LOOP = ("loop (i = u8(0)) {{ if (i >= u8(2)) {{ break unit; }} else {{ unit }}; 
 ARM = ("match try_allocate_one<u32>() {{ None => {{ unit }}, Some(o) => {{ "
        "let OneBacking {{ allocation: oa, raw: ow }} = o; deallocate(oa, ow); "
        "{} unit }}, }};")
+HEAP_ARM = ("match try_heap_array<u8>(usize(1)) {{ None => {{ unit }}, "
+            "Some(o) => {{ release_heap(o); {} unit }}, }};")
 PLACES = {
     "itself": "{}",
     "arm": ARM,
+    "heap-arm": HEAP_ARM,
     "loop": LOOP,
     "if": "if (c) {{ {} unit }} else {{ unit }};",
     "loop-arm": LOOP.format(ARM),
     "arm-loop": ARM.format(LOOP),
 }
+OWNERS = ("heap-array", "heap-struct", "domain", "owner", "domain-struct",
+          "grant")
 # The loop variable is the first use, so the type comes from its start.
 CARRY = ("let last = loop (kept = EMPTY, i = u8(0)) { if (i >= u8(2)) "
          "{ break kept; } else { unit }; continue(FULL, i + u8(1)); };")
@@ -179,7 +185,8 @@ def uses():
         for carrier in CARRIERS:
             for carried in (False, True) if carrier != "itself" else (False,):
                 yield kind, carrier, "itself", carried
-                if kind.startswith("ptr") and carrier == "option":
+                if (kind.startswith("ptr") and carrier == "option") or \
+                        (kind in OWNERS and carrier == "sum"):
                     for place in places:
                         yield kind, carrier, place, carried
                 else:

@@ -13162,6 +13162,9 @@ static bool changed_copy_root(const Check *check, const NLSemanticContext *edge,
             return false;
         updates[child - 1] = changed = true;
     }
+    /* Another heap array can have another length. Its elements do not tell. */
+    if (changed && nl_heap_array_type(entry, before.type))
+        updates[place - 1] = true;
     return changed;
 }
 
@@ -13442,6 +13445,9 @@ static bool install_joined_scalar(Check *check, size_t index, NLValueId value,
     c->places[index].current_value = value;
     c->values[value - 1].carrier = NL_CARRIER_PLACE;
     c->values[value - 1].owner_place = index + 1;
+    if (c->places[index].fixed_field_count &&
+        !host(check, nl_fixed_refresh_product(c, index + 1), span))
+        return false;
     refresh_bindings(check, index + 1);
     return true;
 }
@@ -18127,7 +18133,7 @@ static NLCheckedNodeId source_loop(Check *check, const NLSyntaxView *syntax)
         (void)host(check, NL_CHECK_OUT_OF_MEMORY, syntax->span);
         goto cleanup;
     }
-    size_t passes = 0;
+    size_t passes = 0, moved = 0;
     bool changes[NL_SEMANTIC_MAX_ENTRIES] = {false};
     const NLHCustodyMark mark = nl_h_custody_mark(check->artifact);
     const size_t allocations =
@@ -18192,8 +18198,8 @@ check_body:
          * with those fields forgotten, including its previously dead arms. */
         const bool closed =
             checked && loop.rebuilt_owners == widened_owners &&
-            nl_loop_header_closure(loop.header, body_artifact->exits) ==
-                NL_CHECK_OK;
+            nl_loop_header_closure(loop.header, body_artifact,
+                                   body_artifact->exits) == NL_CHECK_OK;
         /* A body can fail on a fact of the entry alone. Without facts it fails
          * for a reason that holds for every iteration. */
         const bool again =
@@ -18212,7 +18218,18 @@ check_body:
             }
             loop.header = NULL;
             body_artifact = NULL;
-            forget |= !checked || ++passes >= LOOP_FACT_PASSES;
+            /* A pass that only finds another place with new contents weighs no
+             * fact. The passes end, because each takes at least one place from
+             * those that still hold what the entry gave them. */
+            if (!checked) {
+                forget = true;
+                moved = 0;
+            } else if (moved < loop.places &&
+                       !nl_loop_header_keeps_contents(last, previous->exits)) {
+                ++moved;
+            } else {
+                forget |= ++passes >= LOOP_FACT_PASSES;
+            }
             if (check->allocation_budget)
                 *check->allocation_budget = allocations;
             if (!host(check,
@@ -18242,12 +18259,12 @@ check_body:
         if (nl_control_exit_view(body.artifact->exits, i)->kind ==
             NL_EXIT_CONTINUE)
             recurrent = true;
-    status =
-        recurrent
-            ? (loop.header == NULL
-                   ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
-                   : nl_loop_header_closure(loop.header, body.artifact->exits))
-            : NL_CHECK_OK;
+    status = recurrent
+                 ? (loop.header == NULL
+                        ? NL_CHECK_ANALYSIS_PRECISION_LIMIT
+                        : nl_loop_header_closure(loop.header, body.artifact,
+                                                 body.artifact->exits))
+                 : NL_CHECK_OK;
     if (status != NL_CHECK_OK) {
         if (status == NL_CHECK_ANALYSIS_PRECISION_LIMIT)
             loop_precision(&body, syntax->span);
@@ -18267,7 +18284,7 @@ check_body:
         loop.header = NULL;
         nl_h_custody_discard(check->artifact, body_artifact, &mark);
         body_artifact = NULL;
-        passes = 0;
+        passes = moved = 0;
         forget = start_forgetting;
         memset(changes, 0, sizeof(changes));
         if (check->allocation_budget)
@@ -20995,7 +21012,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         !c->types[type - 1].variant_types[value.variant - 1];
     const bool selected_case = custody_case || known_empty;
     if (check->in_match_arm && !check->allocated_slice && !result_match &&
-        !(owned_match && nl_custody_sum_type(c, type))) {
+        !(owned_match && owner_sum_type(c, type))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
