@@ -234,6 +234,15 @@ bool nl_selectable_product_type(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
+/* An owner that is the payload of a named sum (sections 14.5 and 26.3). Each
+ * of its members stays one linear value, in the sum and out of it. */
+bool nl_sum_owner_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return type == nl_semantic_domain_type(c) ||
+           (nl_owner_product_type(c, type) &&
+            !c->types[type - 1].view.owns_heap);
+}
+
 /* A concrete carrier for section 18.1c. This is a layout test only. The
  * terminal operations still check the actual pointer and its authorities. */
 bool nl_custody_owner_type(const NLSemanticContext *c, NLTypeId type)

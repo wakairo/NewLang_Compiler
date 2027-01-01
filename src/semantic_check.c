@@ -1528,23 +1528,27 @@ static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
-static bool domain_terminal_sum(const NLSemanticContext *c, NLTypeId type)
+/* A named sum that carries an owner. The scope obligations of its members
+ * prove its end, so no variant needs more than the sum itself. */
+static bool owner_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!nl_ordinary_sum_type(c, type))
         return false;
     const NLTypeEntry *const entry = &c->types[type - 1];
-    if (!entry->name || entry->view.is_copy || entry->view.variant_count < 2)
+    if (!entry->name || entry->view.is_copy)
         return false;
-    bool domain = false;
+    bool owner = false;
     for (size_t i = 0; i < entry->view.variant_count; ++i) {
         const NLTypeId payload = entry->variant_types[i];
         if (!payload)
             continue;
-        if (domain || payload != nl_semantic_domain_type(c))
+        if (c->types[payload - 1].view.is_copy)
+            continue;
+        if (!nl_sum_owner_type(c, payload))
             return false;
-        domain = true;
+        owner = true;
     }
-    return domain;
+    return owner;
 }
 
 /* Non-custody inputs retain their Copy contracts in every variant world. */
@@ -1554,7 +1558,7 @@ static size_t custody_owner_formals(const NLSemanticContext *c,
     size_t formals = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
-        if (nl_custody_sum_type(c, type)) {
+        if (owner_sum_type(c, type)) {
             ++formals;
         } else if (!(nl_ordinary_scalar_loan_type(c, type) ||
                      nl_ordinary_copy_product_type(c, type) ||
@@ -1569,19 +1573,12 @@ static size_t custody_terminal_formals(const NLSemanticContext *c,
                                        const NLTypeId *parameters, size_t count,
                                        NLTypeId result)
 {
-    const bool unit = result == nl_semantic_unit_type(c);
-    if (unit && count == 1 && domain_terminal_sum(c, parameters[0]))
-        return 1;
-    return unit || nl_ordinary_scalar_loan_type(c, result) ||
+    return result == nl_semantic_unit_type(c) ||
+                   nl_ordinary_scalar_loan_type(c, result) ||
                    nl_ordinary_copy_product_type(c, result) ||
                    nl_ordinary_copy_sum_type(c, result)
                ? custody_owner_formals(c, parameters, count)
                : 0;
-}
-
-static bool custody_input(const NLSemanticContext *c, NLTypeId type)
-{
-    return nl_custody_sum_type(c, type) || domain_terminal_sum(c, type);
 }
 
 static bool affine_sum_relay_signature(const NLSemanticContext *,
@@ -1759,6 +1756,10 @@ static bool custody_terminal_actual(Check *check, NLTypeId type,
     const size_t variant = optional ? owned : sum.variant;
     const NLTypeId payload = c->types[type - 1].variant_types[variant - 1];
     if (!payload || c->types[payload - 1].view.is_copy)
+        return true;
+    /* The members of any other owner have no relation to keep here. */
+    if (payload != nl_semantic_domain_type(c) &&
+        !nl_custody_owner_type(c, payload))
         return true;
     if (payload == nl_semantic_domain_type(c)) {
         const NLValueId authority = sum.sum_payload;
@@ -11320,7 +11321,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                                       function->result))
             return host(caller, NL_CHECK_INTERNAL_ERROR, call_span);
         for (size_t i = 0; i < function->count; ++i)
-            if (custody_input(c, function->parameters[i]) &&
+            if (owner_sum_type(c, function->parameters[i]) &&
                 !custody_terminal_actual(caller, function->parameters[i],
                                          one_result(caller, arguments[i]),
                                          source->custody_cases, call_span,
@@ -20850,7 +20851,7 @@ static bool custody_formal_match(const Check *check, NLCheckedNodeId input,
         return false;
     const size_t formal = actual->symbol - check->function_binding_floor - 1;
     return formal < function->count && function->parameters[formal] == type &&
-           custody_input(c, type);
+           owner_sum_type(c, type);
 }
 
 static bool enter_optional_custody(Check *check, NLValueId input,
@@ -24143,7 +24144,7 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
 {
     if (body_plain_type(c, type))
         return true;
-    if ((!parameter && nl_custody_sum_type(c, type)) ||
+    if ((!parameter && owner_sum_type(c, type)) ||
         nl_fixed_array_type(c, type) ||
         nl_ordinary_copy_product_type(c, type) ||
         nl_ordinary_copy_sum_type(c, type) || ordinary_resource_owner(c, type))
@@ -24459,7 +24460,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         const NLTypeId type = function.parameters[i];
         const NLSemanticTypeView t = c->types[type - 1].view;
         NLSemanticValueView value = {.type = type};
-        if (custody_body && custody_input(c, type)) {
+        if (custody_body && owner_sum_type(c, type)) {
             const size_t variant = custody_case % t.variant_count;
             custody_case /= t.variant_count;
             value.variant = variant + 1;
@@ -24472,7 +24473,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
                     goto failure;
             } else if (payload) {
                 value.sum_payload =
-                    nl_custody_owner_type(c, payload)
+                    nl_sum_owner_type(c, payload)
                         ? unknown_owner_product(&definition, payload, span)
                         : unknown_product_member(&definition, payload, span, 0);
                 if (!value.sum_payload)
@@ -24621,7 +24622,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     CustodyExit custody[NL_SEMANTIC_MAX_PARAMETERS];
     size_t custody_count = 0;
     for (size_t i = 0; custody_body && i < function.count; ++i) {
-        if (!custody_input(c, function.parameters[i]))
+        if (!owner_sum_type(c, function.parameters[i]))
             continue;
         const NLSemanticValueView sum = c->values[values[i] - 1];
         const NLValueId payload = sum.sum_payload;
@@ -25010,7 +25011,7 @@ static bool check_definition_searching(Check *registration, size_t function_id)
         uint64_t cases = 0;
         for (size_t i = 0; i < entry->count; ++i) {
             const NLTypeId type = entry->parameters[i];
-            if (!custody_input(registration->context, type))
+            if (!owner_sum_type(registration->context, type))
                 continue;
             const size_t count =
                 registration->context->types[type - 1].view.variant_count;

@@ -705,6 +705,7 @@ bool nl_link_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_root_pointer_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_type(const NLSemanticContext *, NLTypeId);
 bool nl_pointer_sum_type(const NLSemanticContext *, NLTypeId);
+bool nl_sum_owner_type(const NLSemanticContext *, NLTypeId);
 bool nl_link_pointer_package(const NLSemanticContext *, NLTypeId,
                              NLSemanticValueView);
 NLCheckStatus nl_link_header(NLSemanticContext *, const char *, NLTypeId *);
