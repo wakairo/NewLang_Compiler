@@ -80,6 +80,22 @@ bool nl_link_type(const NLSemanticContext *c, NLTypeId type)
            nl_link_pointer_type(c, c->types[type - 1].option_target);
 }
 
+/* A Copy sum that can hold a pointer, in one of its payloads or in a sum among
+ * them. Where paths meet, each pointer keeps the originals that it can name. */
+bool nl_pointer_sum_type(const NLSemanticContext *c, NLTypeId type)
+{
+    if (!nl_ordinary_copy_sum_type(c, type))
+        return false;
+    const NLTypeEntry *t = &c->types[type - 1];
+    for (size_t i = 0; i < t->view.variant_count; ++i) {
+        const NLTypeId payload = t->variant_types[i];
+        if (payload && (nl_root_pointer_type(c, payload) ||
+                        nl_pointer_sum_type(c, payload)))
+            return true;
+    }
+    return false;
+}
+
 bool nl_link_pointer_package(const NLSemanticContext *c, NLTypeId type,
                              NLSemanticValueView value)
 {
@@ -216,6 +232,15 @@ bool nl_selectable_product_type(const NLSemanticContext *c, NLTypeId type)
 {
     return nl_ordinary_copy_product_type(c, type) ||
            nl_owner_product_type(c, type);
+}
+
+/* An owner that is the payload of a named sum (sections 14.5 and 26.3). Each
+ * of its members stays one linear value, in the sum and out of it. */
+bool nl_sum_owner_type(const NLSemanticContext *c, NLTypeId type)
+{
+    return type == nl_semantic_domain_type(c) ||
+           (nl_owner_product_type(c, type) &&
+            !c->types[type - 1].view.owns_heap);
 }
 
 /* A concrete carrier for section 18.1c. This is a layout test only. The

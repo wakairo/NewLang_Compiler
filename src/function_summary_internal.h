@@ -26,6 +26,9 @@ typedef struct {
     size_t same; /* the one-based parameter that it is a Copy of, or zero */
     /* The parameters that it is not above, and not below: one bit for each. */
     uint32_t at_most, at_least;
+    /* The integers of the arguments that it is a Copy of one of, or none if
+     * that is not known, and the same for the length of a heap array. */
+    uint32_t from, length_from;
     size_t variant;  /* the one that the part has, or zero */
     uint64_t absent; /* those that it never has */
 } Relation;
@@ -48,6 +51,7 @@ typedef struct {
 
 enum {
     SUMMARY_RELATIONS = 256, /* parts of one result */
+    SUMMARY_ORIGINS = 32,    /* integers of the arguments of one call */
     SUMMARY_REASONS = 64
 };
 typedef struct {
@@ -58,6 +62,12 @@ typedef struct {
     SummaryReason of[SUMMARY_REASONS];
     size_t count;
 } SummaryReasons;
+
+/* What the check of a definition asks that no summary of its calls tells. */
+typedef struct {
+    const char *what; /* or NULL: the summaries prove it */
+    size_t at;        /* in the body */
+} SummaryAsked;
 
 /* One place that an argument can name. */
 typedef struct {
@@ -98,10 +108,18 @@ struct NLSummaries {
     size_t function_count;
     bool failed; /* no memory, or no output */
     /* Each call is compared, or counted for the reason why it is not. */
-    size_t calls, compared, answered;
-    SummaryReasons unused;  /* the function has no summary */
-    SummaryReasons refused; /* a premise is not shown */
-    SummaryReasons stopped; /* the check of the body did not decide */
+    size_t calls, compared;
+    size_t reused; /* by the answer of an earlier call, in the audit only */
+    /* Why the check that decides opens the bodies, where nothing is audited. */
+    SummaryReasons opened;
+    SummaryReasons decided;     /* the definitions: by what */
+    SummaryReasons definitions; /* decided by the bodies: why */
+    const NLSource *source;     /* of the definitions, borrowed for the check */
+    SummaryAsked *asked;        /* by each definition; NULL without an audit */
+    const char *opened_all;     /* for every call of the unit, or NULL */
+    SummaryReasons unused;      /* the function has no summary */
+    SummaryReasons refused;     /* a premise is not shown */
+    SummaryReasons stopped;     /* the check of the body did not decide */
     /* The check of the body refused. That is wrong only if the unit is refused
      * in the end: a definition is also tried in ways that give up more. */
     SummaryReasons denied;
@@ -173,6 +191,7 @@ void nl_summaries_destroy(NLSummaries *all)
     for (size_t i = 0; i < all->function_count; ++i)
         summary_forget(&all->functions[i]);
     free(all->functions);
+    free(all->asked);
     if (all->lines)
         fclose(all->lines);
     free(all);
@@ -461,7 +480,7 @@ static const char *summary_unused(const NLSemanticContext *c,
 static bool relation_told(const Relation *r)
 {
     return r->ranged || r->same || r->variant || r->absent || r->at_most ||
-           r->at_least;
+           r->at_least || r->from || r->length_from;
 }
 
 /* Lists what is known of the parts of a result. */
@@ -492,6 +511,9 @@ static void relations_of(const Check *check, NLValueId id,
         if (!r.same && parameters[i] == v.type && values[i] &&
             nl_integer_same_copy(check->artifact, c, id, values[i]))
             r.same = i + 1;
+    r.from = integer ? v.scalar_bounds.from : 0;
+    if (nl_heap_array_type(c, v.type) && v.length_value)
+        r.length_from = c->values[v.length_value - 1].scalar_bounds.from;
     if (kind == NL_TYPE_SUM) {
         r.variant = v.variant;
         r.absent = v.variant ? 0 : v.absent_variants;
@@ -554,6 +576,9 @@ static Relation relation_meet(Relation r, const Relation *o)
     r.range = nl_integer_range_hull(r.range, o->range);
     if (r.same != o->same)
         r.same = 0;
+    r.from = r.from && o->from ? r.from | o->from : 0;
+    r.length_from =
+        r.length_from && o->length_from ? r.length_from | o->length_from : 0;
     r.at_most &= o->at_most;
     r.at_least &= o->at_least;
     r.absent = variants_absent(r.variant, r.absent) &
@@ -602,9 +627,112 @@ static void summary_restart(const NLSemanticContext *c, size_t function)
     *s = (FunctionSummary){0};
 }
 
-static void summary_begin(const Check *definition, size_t function,
+/* An integer of an argument, or the length of a heap array in it. */
+typedef struct {
+    NLValueId value; /* zero if this package does not tell it */
+    size_t parameter;
+    EffectPath path;
+} ArgumentInteger;
+
+/* What is known of this variant, or zero. */
+static NLValueId known_payload(const NLSemanticValueView *sum, size_t variant)
+{
+    return !sum->variant             ? nl_sem_payload_bounds(sum, variant)
+           : sum->variant == variant ? sum->sum_payload
+                                     : 0;
+}
+
+/* The part of an unknown package. A payload that nothing is known of gets a
+ * package for what will be. Zero if there is no such part, or on failure. */
+static NLValueId symbolic_part(Check *check, NLValueId id,
+                               const EffectPath *path, NLSourceSpan span)
+{
+    NLSemanticContext *const c = check->context;
+    for (size_t i = 0; id && i < path->depth; ++i) {
+        const NLSemanticValueView v = c->values[id - 1];
+        const size_t step = path->steps[i];
+        if (c->types[v.type - 1].view.kind != NL_TYPE_SUM) {
+            id = step < v.field_count ? v.fields[step] : 0;
+            continue;
+        }
+        const NLTypeEntry *const t = &c->types[v.type - 1];
+        NLValueId part = known_payload(&v, step + 1);
+        if (!part && !v.variant && nl_ordinary_copy_sum_type(c, v.type) &&
+            !nl_sem_absent_variant(&v, step + 1) && t->variant_types[step]) {
+            NLValueId bounds[NL_SEMANTIC_MAX_VARIANTS] = {0};
+            for (size_t k = 0; k < nl_sem_payload_count(&v); ++k)
+                bounds[k] = v.payload_bounds[k];
+            part = bounds[step] =
+                unknown_product_member(check, t->variant_types[step], span, 0);
+            if (!part)
+                return 0;
+            nl_sem_end_value(c, part);
+            if (!host(check,
+                      nl_sem_set_payload_bounds(c, &c->values[id - 1], bounds),
+                      span))
+                return 0;
+        }
+        id = part;
+    }
+    return id;
+}
+
+/* The type alone gives their order. */
+static size_t package_integers(const NLSemanticContext *c, NLTypeId type,
+                               NLValueId id, ArgumentInteger *at,
+                               ArgumentInteger *out, size_t count)
+{
+    const NLTypeEntry *const t = &c->types[type - 1];
+    const NLSemanticValueView none = {0}, *const v =
+                                              id ? &c->values[id - 1] : &none;
+    const bool heap = nl_heap_array_type(c, type);
+    if (count < SUMMARY_ORIGINS && (heap || nl_integer_kind(t->view.kind))) {
+        out[count] = *at;
+        out[count++].value = heap ? v->length_value : id;
+    }
+    const bool array = heap || nl_fixed_array_type(c, type);
+    const bool sum = nl_ordinary_copy_sum_type(c, type);
+    const size_t parts = heap    ? 1
+                         : array ? t->view.element_count
+                         : sum   ? t->view.variant_count
+                         : nl_ordinary_copy_product_type(c, type)
+                             ? t->view.field_count
+                             : 0;
+    for (size_t i = 0;
+         i < parts && count < SUMMARY_ORIGINS && at->path.depth < EFFECT_DEPTH;
+         ++i) {
+        const NLTypeId part = array ? t->view.target
+                              : sum ? t->variant_types[i]
+                                    : t->field_types[i];
+        if (!part)
+            continue;
+        at->path.steps[at->path.depth++] = heap ? EFFECT_ELEMENT : i;
+        count = package_integers(c, part,
+                                 sum && id ? known_payload(v, i + 1)
+                                 : v->field_count == parts ? v->fields[i]
+                                                           : 0,
+                                 at, out, count);
+        --at->path.depth;
+    }
+    return count;
+}
+
+static size_t argument_integers(const NLSemanticContext *c,
+                                const NLFunctionEntry *f,
+                                const NLValueId *values, ArgumentInteger *out)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < f->count; ++i) {
+        ArgumentInteger at = {.parameter = i};
+        count =
+            package_integers(c, f->parameters[i], values[i], &at, out, count);
+    }
+    return count;
+}
+
+static void summary_begin(Check *definition, size_t function,
                           const NLValueId *values, size_t places,
-                          SummaryDraft *draft)
+                          NLSourceSpan span, SummaryDraft *draft)
 {
     const NLSemanticContext *const c = definition->context;
     if (!c->summaries || !c->summaries->collecting)
@@ -618,6 +746,16 @@ static void summary_begin(const Check *definition, size_t function,
     /* No definition is refused for want of an answer, and none takes much
      * longer for one. */
     draft->room = 100000;
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count = argument_integers(c, f, values, origins);
+    for (size_t i = 0; i < count; ++i) {
+        NLValueId id = symbolic_part(definition, values[origins[i].parameter],
+                                     &origins[i].path, span);
+        if (id && nl_heap_array_type(c, c->values[id - 1].type))
+            id = c->values[id - 1].length_value;
+        if (id)
+            c->values[id - 1].scalar_bounds.from = UINT32_C(1) << i;
+    }
     c->summaries->draft = draft;
 }
 
@@ -886,6 +1024,30 @@ static void reason_write(FILE *out, const char *name, const char *reason)
         fprintf(out, ",\"%s\":null", name);
 }
 
+static void origins_write(FILE *out, const NLSemanticContext *c,
+                          const NLFunctionEntry *f, const char *name,
+                          uint32_t from)
+{
+    const NLValueId values[NL_SEMANTIC_MAX_PARAMETERS] = {0};
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count = argument_integers(c, f, values, origins);
+    if (!from)
+        return;
+    fprintf(out, ",\"%s\":[", name);
+    const char *next = "";
+    for (size_t i = 0; i < count; ++i) {
+        const ArgumentInteger *const o = &origins[i];
+        if (!(from >> i & 1))
+            continue;
+        fprintf(out, "%s{\"parameter\":\"%s\",", next,
+                f->body->parameter_names[o->parameter]);
+        place_write(out, c, f->parameters[o->parameter], &o->path);
+        fputc('}', out);
+        next = ",";
+    }
+    fputc(']', out);
+}
+
 /* The parameters that bound a number, except the one that it is. */
 static void order_write(FILE *out, const char *name, char *const *names,
                         uint32_t parameters, size_t same)
@@ -948,6 +1110,9 @@ static void summary_write(FILE *out, const NLSemanticContext *c,
             fprintf(out, ",\"from\":%llu,\"to\":%llu",
                     (unsigned long long)r->range.lower,
                     (unsigned long long)r->range.upper);
+        if (!r->same)
+            origins_write(out, c, f, "one_of", r->from);
+        origins_write(out, c, f, "length_one_of", r->length_from);
         if (r->same)
             fprintf(out, ",\"entry_value_of\":\"%s\"", names[r->same - 1]);
         if (r->variant)
@@ -1390,6 +1555,31 @@ static void relation_count(const Check *check, SummaryCall *call,
         summary_count(&call->open, what);
 }
 
+/* The result has to be able to be one of the integers that it is a Copy of. */
+static void compare_origins(const Check *check, const NLFunctionEntry *f,
+                            SummaryCall *call, const Relation *r, NLValueId id,
+                            uint32_t from)
+{
+    const NLSemanticContext *const c = check->context;
+    ArgumentInteger origins[SUMMARY_ORIGINS];
+    const size_t count = argument_integers(c, f, call->values, origins);
+    if (!id || !from)
+        return;
+    const NLIntegerRange now = known_range(c, id);
+    bool meets = false, inside = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!(from >> i & 1))
+            continue;
+        if (!origins[i].value)
+            return; /* this call does not tell it */
+        const NLIntegerRange one = known_range(c, origins[i].value);
+        meets |= !nl_integer_range_empty(nl_integer_range_intersect(now, one));
+        inside |= now.lower >= one.lower && now.upper <= one.upper;
+    }
+    relation_count(check, call, f, r, !meets, inside,
+                   "an integer of a result that is one of the arguments");
+}
+
 static void compare_relations(const Check *check, const NLFunctionEntry *f,
                               SummaryCall *call, const Relations *known,
                               NLValueId result)
@@ -1418,6 +1608,10 @@ static void compare_relations(const Check *check, const NLFunctionEntry *f,
                                now.upper <= r->range.upper,
                            "the range of a result");
         }
+        compare_origins(check, f, call, r, id, r->from);
+        if (r->length_from)
+            compare_origins(check, f, call, r, c->values[id - 1].length_value,
+                            r->length_from);
         const NLValueId given = r->same ? call->values[r->same - 1] : 0;
         if (given) {
             const NLIntegerRange now = known_range(c, id),
@@ -1501,6 +1695,63 @@ static void compare_call(Check *check, const NLCheckedNodeView *n,
     }
 }
 
+/* Why no caller can go by the summary of a function, or NULL. */
+static const char *never_told(const NLSummaries *all, size_t function)
+{
+    const FunctionSummary none = {0};
+    const FunctionSummary *const s =
+        function <= all->function_count ? &all->functions[function - 1] : &none;
+    return s->unused       ? s->unused
+           : !s->collected ? "its own check is refused"
+           : !s->returns   ? "never returns"
+                           : NULL;
+}
+
+/* Why the check that decides looks at the body for a call, or NULL where the
+ * summary proves what the caller needs. The caller is one-based, or zero for
+ * the entry. */
+static const char *call_opened(const NLSummaries *all, size_t function,
+                               size_t caller)
+{
+    const char *const callee = never_told(all, function);
+    return callee                        ? callee
+           : !caller                     ? "an entry, and C comes from its body"
+           : all->asked[caller - 1].what ? all->asked[caller - 1].what
+                                         : all->opened_all;
+}
+
+/* The line and the column in the input of a byte of a body. */
+static void position_write(const NLSummaries *all, const char *name,
+                           const NLFunctionBody *body, size_t byte)
+{
+    size_t line, column;
+    if (nl_source_position(all->source, body->start + byte, &line, &column))
+        fprintf(all->lines, ",\"%s\":\"%zu:%zu\"", name, line, column);
+}
+
+/* What decides a definition, and why it is not the summaries alone. The
+ * function that it calls without a summary is at the given byte, if any. */
+static void definition_write(NLSummaries *all, const NLFunctionEntry *f,
+                             const SummaryAsked *asked, const char *decided,
+                             const SummaryAsked *callee)
+{
+    const SummaryAsked *const by = asked->what ? asked : callee;
+    const bool calls = strcmp(decided, "no calls") != 0;
+    const char *const opened = !calls ? NULL
+                               : !asked->what && all->opened_all
+                                   ? all->opened_all
+                                   : by->what;
+    fprintf(all->lines, "{\"definition\":\"%s\",\"decided\":\"%s\"", f->name,
+            decided);
+    reason_write(all->lines, "opened", opened);
+    if (opened && opened == by->what)
+        position_write(all, "asked", f->body, by->at);
+    fputs("}\n", all->lines);
+    summary_count(&all->decided, decided);
+    if (opened && !strcmp(decided, "bodies"))
+        summary_count(&all->definitions, opened);
+}
+
 static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
                              SummaryCall *call)
 {
@@ -1532,7 +1783,7 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
     }
     all->compared += !call->skipped;
     all->told_wide += !call->skipped && s && s->told_wide;
-    all->answered += passed && n.answered;
+    all->reused += passed && n.answered;
     all->confirmed += call->confirmed;
     reasons_add(&all->wrong, &call->wrong);
     reasons_add(&all->open, &call->open);
@@ -1540,9 +1791,21 @@ static void summary_call_end(Check *check, NLCheckedNodeId id, bool passed,
             check->body_function ? c->functions[check->body_function - 1].name
                                  : "",
             n.span.start_byte);
-    fprintf(all->lines, "\"passed\":%s,\"answered\":%s",
+    fprintf(all->lines, "\"passed\":%s,\"reused\":%s",
             passed ? "true" : "false", n.answered ? "true" : "false");
-    reason_write(all->lines, "skipped", call->skipped);
+    const char *const opened =
+        call_opened(all, n.function, check->body_function);
+    if (opened)
+        summary_count(&all->opened, opened);
+    const size_t caller = check->body_function;
+    if (caller)
+        position_write(all, "place", c->functions[caller - 1].body,
+                       n.span.start_byte);
+    reason_write(all->lines, "opened", opened);
+    if (opened && caller && opened == all->asked[caller - 1].what)
+        position_write(all, "asked", c->functions[caller - 1].body,
+                       all->asked[caller - 1].at);
+    reason_write(all->lines, "not_compared", call->skipped);
     fprintf(all->lines, ",\"confirmed\":%zu", call->confirmed);
     if (call->denied)
         reason_write(all->lines, "denied", call->denied);
@@ -1562,8 +1825,11 @@ bool nl_summaries_render(NLSummaries *all, bool accepted, FILE *out,
                          size_t *wrong)
 {
     FILE *const lines = all->lines;
-    fprintf(lines, "{\"calls\":%zu,\"compared\":%zu,\"answered\":%zu",
-            all->calls, all->compared, all->answered);
+    fprintf(lines, "{\"calls\":%zu,\"compared\":%zu,\"reused\":%zu", all->calls,
+            all->compared, all->reused);
+    reasons_write(lines, "decided", &all->decided);
+    reasons_write(lines, "opened_definitions", &all->definitions);
+    reasons_write(lines, "opened_calls", &all->opened);
     reasons_write(lines, "unused", &all->unused);
     reasons_write(lines, "refused", &all->refused);
     reasons_write(lines, "stopped", &all->stopped);

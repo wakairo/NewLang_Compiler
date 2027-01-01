@@ -170,11 +170,16 @@ void nl_loop_header_destroy(NLLoopHeader *);
 NLCheckStatus nl_loop_header_includes(const NLLoopHeader *,
                                       const NLControlState *, const NLValueId *,
                                       size_t count);
+/* Whether every Continue leaves the contents that the iteration took over from
+ * the entry. */
+bool nl_loop_header_keeps_contents(const NLLoopHeader *,
+                                   const NLControlExits *);
 /* Every supplied Continue must target this header and pass inclusion. Return /
  * Break remain separate and do not feed recurrence. Must supply COMPLETE body
  * transfer evidence: this API does not prove the caller supplied every source
  * edge or that its transfer is sound for all inputs represented by H. */
 NLCheckStatus nl_loop_header_closure(const NLLoopHeader *,
+                                     const NLCheckedFragment *body,
                                      const NLControlExits *);
 
 typedef struct {

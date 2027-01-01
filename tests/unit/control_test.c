@@ -199,7 +199,7 @@ static bool header(void)
           NL_CHECK_OK);
     CHECK(nl_control_exit_append(&zero_edges, NL_EXIT_CONTINUE, f.loop, f.entry,
                                  NULL, 0) == NL_CHECK_OK);
-    CHECK(nl_loop_header_closure(zero, zero_edges) == NL_CHECK_OK);
+    CHECK(nl_loop_header_closure(zero, NULL, zero_edges) == NL_CHECK_OK);
     nl_loop_header_destroy(zero);
     nl_control_exits_destroy(zero_edges);
     NLLoopHeader *strict = NULL, *wide = NULL, *unchanged = NULL;
@@ -233,22 +233,22 @@ static bool header(void)
     NLControlExits *both = NULL;
     CHECK(edge(&both, &f, NL_EXIT_CONTINUE, a, x));
     CHECK(edge(&both, &f, NL_EXIT_CONTINUE, b, y));
-    CHECK(nl_loop_header_closure(wide, both) == NL_CHECK_OK);
-    CHECK(nl_loop_header_closure(strict, both) ==
+    CHECK(nl_loop_header_closure(wide, NULL, both) == NL_CHECK_OK);
+    CHECK(nl_loop_header_closure(strict, NULL, both) ==
           NL_CHECK_ANALYSIS_PRECISION_LIMIT);
     /* A valid first edge does not excuse the invalid second successor. */
     NLControlExits *bad = NULL;
     CHECK(edge(&bad, &f, NL_EXIT_CONTINUE, f.entry, f.initial));
     CHECK(edge(&bad, &f, NL_EXIT_CONTINUE, a, x));
-    CHECK(nl_loop_header_closure(strict, bad) ==
+    CHECK(nl_loop_header_closure(strict, NULL, bad) ==
           NL_CHECK_ANALYSIS_PRECISION_LIMIT);
     CHECK(edge(&bad, &f, NL_EXIT_RETURN, f.entry, 0));
     CHECK(edge(&bad, &f, NL_EXIT_BREAK, f.entry, f.owner));
-    CHECK(nl_loop_header_closure(wide, bad) == NL_CHECK_OK);
+    CHECK(nl_loop_header_closure(wide, NULL, bad) == NL_CHECK_OK);
     NLCheckedResult inner = {f.copy, f.initial};
     CHECK(nl_control_exit_append(&bad, NL_EXIT_CONTINUE, f.inner, f.entry,
                                  &inner, 1) == NL_CHECK_OK);
-    CHECK(nl_loop_header_closure(wide, bad) == NL_CHECK_INTERNAL_ERROR);
+    CHECK(nl_loop_header_closure(wide, NULL, bad) == NL_CHECK_INTERNAL_ERROR);
     NLControlState *fork_owner_a = NULL, *fork_owner_b = NULL;
     CHECK(nl_control_state_fork(f.entry, &fork_owner_a) == NL_CHECK_OK);
     CHECK(nl_control_state_fork(f.entry, &fork_owner_b) == NL_CHECK_OK);

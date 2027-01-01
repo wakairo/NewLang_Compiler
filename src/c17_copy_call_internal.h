@@ -827,7 +827,7 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
         b.sum_owner = a.sum_owner;
         return nl_node_value_same(a, b);
     }
-    if (nl_link_type(c, a.type) && !a.variant &&
+    if (nl_pointer_sum_type(c, a.type) && !a.variant &&
         (a.absent_variants != b.absent_variants ||
          a.payload_bounds != b.payload_bounds))
         return false;
@@ -2738,7 +2738,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                     return false;
             }
             if (!borrowed && !value.variant &&
-                nl_link_pointer_type(f->context, type)) {
+                nl_root_pointer_type(f->context, type)) {
                 const NLValueId proof =
                     nl_sem_payload_bounds(&value, root->variant);
                 NLSemanticBindingView binding;
@@ -6301,18 +6301,9 @@ static bool copy_call_emit_stack(FILE *stream, bool recurses)
 static bool copy_call_emit_position(FILE *stream, const NLSource *source,
                                     size_t byte)
 {
-    NLSourceView text;
-    if (!nl_source_view(source, (NLSourceSpan){0, byte}, &text))
-        return false;
-    size_t line = 1, column = 1;
-    for (size_t i = 0; i < byte; ++i) {
-        ++column;
-        if (text.bytes[i] == '\n') {
-            ++line;
-            column = 1;
-        }
-    }
-    return fprintf(stream, "%zu:%zu", line, column) >= 0;
+    size_t line, column;
+    return nl_source_position(source, byte, &line, &column) &&
+           fprintf(stream, "%zu:%zu", line, column) >= 0;
 }
 
 /* What the compiler has not proved, for whoever reviews the program. */

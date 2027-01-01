@@ -151,7 +151,10 @@ typedef struct {
     bool excludes_zero;
     bool excludes_ones;
     bool unentered; /* this call does not reach the evaluation */
-    uint32_t reserved;
+    /* The integers of the arguments that this one can be a Copy of: one bit
+     * for each, and none if it can be something else. Only the check that
+     * collects the summary of a definition sets them, also without bounds. */
+    uint32_t from;
     uint64_t lower;
     uint64_t upper;
 } NLScalarBounds;
@@ -267,6 +270,10 @@ typedef struct {
     NLDiagnostic diagnostic;
     NLSourceSpan span;
     NLArithmeticProofDiagnostic arithmetic;
+    /* Set where an operator is refused although its two sides have one type,
+     * which has the kind operand_type. */
+    bool same_operands;
+    NLSemanticTypeKind operand_type;
 } NLCheckDiagnostic;
 
 /* Draft17.27 §18.1a closed conditional definition of a terminal receiver.
