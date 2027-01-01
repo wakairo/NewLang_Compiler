@@ -21012,7 +21012,7 @@ static NLCheckedNodeId checked_match(Check *check, const NLSyntaxView *syntax,
         !c->types[type - 1].variant_types[value.variant - 1];
     const bool selected_case = custody_case || known_empty;
     if (check->in_match_arm && !check->allocated_slice && !result_match &&
-        !(owned_match && nl_custody_sum_type(c, type))) {
+        !(owned_match && owner_sum_type(c, type))) {
         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
              "P6-NESTED-MATCH", "nested match needs an ordinary Copy sum");
         return 0;
