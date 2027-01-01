@@ -1742,7 +1742,7 @@ bool nl_ordinary_sum_payload_layout(const NLSemanticContext *c, NLTypeId type,
     }
     return (nl_ordinary_copy_sum_type(c, type) ||
             nl_ordinary_copy_member_type(c, type) ||
-            nl_custody_owner_type(c, type) || nl_link_pointer_type(c, type)) &&
+            nl_sum_owner_type(c, type) || nl_root_pointer_type(c, type)) &&
            nl_nominal_layout(c, &type, 1, layout);
 }
 
@@ -1794,7 +1794,7 @@ static NLCheckStatus complete_ordinary_sum(const NLSemanticContext *c,
         const NLTypeId payload = variants[i].payload;
         if (payload) {
             if (payload > c->type_count ||
-                (!entry->name && payload == nl_semantic_domain_type(c)))
+                (!entry->name && nl_sum_owner_type(c, payload)))
                 return NL_CHECK_SEMANTIC_UNSUPPORTED;
             const NLSemanticTypeView view = c->types[payload - 1].view;
             const bool owner = nl_custody_owner_type(c, payload);

@@ -825,7 +825,7 @@ static bool copy_call_same_package(const NLSemanticContext *c, NLValueId left,
         b.sum_owner = a.sum_owner;
         return nl_node_value_same(a, b);
     }
-    if (nl_link_type(c, a.type) && !a.variant &&
+    if (nl_pointer_sum_type(c, a.type) && !a.variant &&
         (a.absent_variants != b.absent_variants ||
          a.payload_bounds != b.payload_bounds))
         return false;
@@ -2849,7 +2849,7 @@ static bool copy_call_sum_match(CopyCallPlan *plan, CopyCallFrame *frame,
                     return false;
             }
             if (!borrowed && !value.variant &&
-                nl_link_pointer_type(f->context, type)) {
+                nl_root_pointer_type(f->context, type)) {
                 const NLValueId proof =
                     nl_sem_payload_bounds(&value, root->variant);
                 NLSemanticBindingView binding;

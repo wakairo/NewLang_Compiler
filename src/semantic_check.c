@@ -891,6 +891,20 @@ static bool span_parameter_element(const NLSemanticContext *c, NLTypeId type,
     return true;
 }
 
+/* The established type that Option<ptr<T>> names as T, or 0. */
+static NLTypeId option_ptr_target(Check *check, const NLSyntaxView *node)
+{
+    const NLSyntaxView *target =
+        nl_syntax_node_view(node->data.ptr_type.target);
+    NLTypeId header = 0;
+    for (size_t i = 0; i < check->context->type_count; ++i)
+        if (check->context->types[i].name != NULL &&
+            !check->context->types[i].foreign &&
+            equal_name(check, target->data.name, check->context->types[i].name))
+            header = i + 1;
+    return header;
+}
+
 static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
 {
     const NLSyntaxView *const node = nl_syntax_node_view(syntax);
@@ -978,13 +992,7 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
     } else if (node->kind == NL_SYNTAX_OPTION_PTR) {
         const NLSyntaxView *target =
             nl_syntax_node_view(node->data.ptr_type.target);
-        NLTypeId header = 0;
-        for (size_t i = 0; i < check->context->type_count; ++i)
-            if (check->context->types[i].name != NULL &&
-                !check->context->types[i].foreign &&
-                equal_name(check, target->data.name,
-                           check->context->types[i].name))
-                header = i + 1;
+        NLTypeId header = option_ptr_target(check, node);
         for (size_t i = 0; !header && i < check->unit_type_count; ++i) {
             UnitTypeDeclaration *d = &check->unit_types[i];
             if (d->syntax->kind == NL_SYNTAX_AVS_STRUCT &&
@@ -1001,7 +1009,7 @@ static NLTypeId check_type(Check *check, const NLSyntaxNode *syntax)
                 fail(check, NL_CHECK_SEMANTIC_ERROR, target->span,
                      "P3-UNKNOWN-TYPE", "unknown recursive target name");
         } else if (!entry->recursive_header && !entry->linked &&
-                   !nl_ordinary_copy_product_type(check->context, header)) {
+                   !nl_ordinary_copy_member_type(check->context, header)) {
             fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, target->span,
                  "REC-SELF-TARGET",
                  "exact Option target requires the bounded nominal header");
@@ -1520,23 +1528,27 @@ static bool ordinary_resource_owner(const NLSemanticContext *c, NLTypeId type)
            nl_owner_product_type(c, type);
 }
 
-static bool domain_terminal_sum(const NLSemanticContext *c, NLTypeId type)
+/* A named sum that carries an owner. The scope obligations of its members
+ * prove its end, so no variant needs more than the sum itself. */
+static bool owner_sum_type(const NLSemanticContext *c, NLTypeId type)
 {
     if (!nl_ordinary_sum_type(c, type))
         return false;
     const NLTypeEntry *const entry = &c->types[type - 1];
-    if (!entry->name || entry->view.is_copy || entry->view.variant_count < 2)
+    if (!entry->name || entry->view.is_copy)
         return false;
-    bool domain = false;
+    bool owner = false;
     for (size_t i = 0; i < entry->view.variant_count; ++i) {
         const NLTypeId payload = entry->variant_types[i];
         if (!payload)
             continue;
-        if (domain || payload != nl_semantic_domain_type(c))
+        if (c->types[payload - 1].view.is_copy)
+            continue;
+        if (!nl_sum_owner_type(c, payload))
             return false;
-        domain = true;
+        owner = true;
     }
-    return domain;
+    return owner;
 }
 
 /* Non-custody inputs retain their Copy contracts in every variant world. */
@@ -1546,7 +1558,7 @@ static size_t custody_owner_formals(const NLSemanticContext *c,
     size_t formals = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLTypeId type = parameters[i];
-        if (nl_custody_sum_type(c, type)) {
+        if (owner_sum_type(c, type)) {
             ++formals;
         } else if (!(nl_ordinary_scalar_loan_type(c, type) ||
                      nl_ordinary_copy_product_type(c, type) ||
@@ -1561,19 +1573,12 @@ static size_t custody_terminal_formals(const NLSemanticContext *c,
                                        const NLTypeId *parameters, size_t count,
                                        NLTypeId result)
 {
-    const bool unit = result == nl_semantic_unit_type(c);
-    if (unit && count == 1 && domain_terminal_sum(c, parameters[0]))
-        return 1;
-    return unit || nl_ordinary_scalar_loan_type(c, result) ||
+    return result == nl_semantic_unit_type(c) ||
+                   nl_ordinary_scalar_loan_type(c, result) ||
                    nl_ordinary_copy_product_type(c, result) ||
                    nl_ordinary_copy_sum_type(c, result)
                ? custody_owner_formals(c, parameters, count)
                : 0;
-}
-
-static bool custody_input(const NLSemanticContext *c, NLTypeId type)
-{
-    return nl_custody_sum_type(c, type) || domain_terminal_sum(c, type);
 }
 
 static bool affine_sum_relay_signature(const NLSemanticContext *,
@@ -1751,6 +1756,10 @@ static bool custody_terminal_actual(Check *check, NLTypeId type,
     const size_t variant = optional ? owned : sum.variant;
     const NLTypeId payload = c->types[type - 1].variant_types[variant - 1];
     if (!payload || c->types[payload - 1].view.is_copy)
+        return true;
+    /* The members of any other owner have no relation to keep here. */
+    if (payload != nl_semantic_domain_type(c) &&
+        !nl_custody_owner_type(c, payload))
         return true;
     if (payload == nl_semantic_domain_type(c)) {
         const NLValueId authority = sum.sum_payload;
@@ -11312,7 +11321,7 @@ static bool walk_body(Check *caller, NLCheckedNodeId call_id,
                                       function->result))
             return host(caller, NL_CHECK_INTERNAL_ERROR, call_span);
         for (size_t i = 0; i < function->count; ++i)
-            if (custody_input(c, function->parameters[i]) &&
+            if (owner_sum_type(c, function->parameters[i]) &&
                 !custody_terminal_actual(caller, function->parameters[i],
                                          one_result(caller, arguments[i]),
                                          source->custody_cases, call_span,
@@ -11892,15 +11901,31 @@ static NLTypeId ordinary_sum_payload_type(Check *check,
                                           const char *code)
 {
     const NLSyntaxView *type = nl_syntax_node_view(syntax);
-    const bool ref = type->kind == NL_SYNTAX_TYPE_REF;
-    if (!ref && type->kind != NL_SYNTAX_TYPE_PTR)
-        return check_type(check, syntax);
-    /* A capability's referent is not a by-value containment edge. Neither
-     * capability qualifies for this carrier. The selected recursive
-     * Option<ptr<H>> has its own registration path. */
+    if (type->kind == NL_SYNTAX_TYPE_REF) {
+        fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, type->span, code,
+             "ref is not a storable sum payload");
+        return 0;
+    }
+    bool sum = false;
+    if (type->kind == NL_SYNTAX_TYPE_PTR) {
+        /* What a pointer refers to is not contained by value, so a sum there
+         * is no cycle. It is not a target that a payload can have yet. */
+        const NLSyntaxView *target =
+            nl_syntax_node_view(type->data.ptr_type.target);
+        for (size_t i = 0; i < check->unit_type_count; ++i)
+            sum |=
+                target->kind == NL_SYNTAX_TYPE_NAME &&
+                check->unit_types[i].syntax->kind ==
+                    NL_SYNTAX_SUM_DECLARATION &&
+                equal_name(check, target->data.name, check->unit_types[i].name);
+    }
+    const NLTypeId result = sum ? 0 : check_type(check, syntax);
+    if (type->kind != NL_SYNTAX_TYPE_PTR || check->status != NL_CHECK_OK ||
+        nl_root_pointer_type(check->context, result))
+        return result;
     fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, type->span, code,
-         ref ? "ref is not a storable sum payload"
-             : "ptr is outside the ordinary Copy sum payload profile");
+         "a ptr payload needs a scalar or a struct of Copy members as its "
+         "target");
     return 0;
 }
 
@@ -12507,6 +12532,8 @@ static bool incoming_payload(const CopyIncoming *incoming, size_t count,
 
 static NLReferenceFacts join_link_target(const NLSemanticContext *,
                                          const CopyIncoming *, size_t);
+static NLValueId join_copy_packages(Check *, const CopyIncoming *, size_t,
+                                    NLSourceSpan);
 
 /* Import the link origins of a choice. The state that a loop carries keeps
  * its own rule. */
@@ -12541,7 +12568,24 @@ static NLValueId join_link_result(Check *check, const CopyIncoming *incoming,
             continue;
         size_t supplied;
         NLSemanticValueView proof = {.type = type};
-        if (incoming_payload(incoming, count, v, members, &supplied)) {
+        const bool known =
+            incoming_payload(incoming, count, v, members, &supplied);
+        if (!nl_root_pointer_type(c, type)) {
+            if (!known)
+                continue;
+            const NLValueId part =
+                join_copy_packages(check, members, supplied, span);
+            if (!part)
+                return 0;
+            if (value.variant)
+                value.sum_payload = part;
+            else {
+                nl_sem_end_value(c, part);
+                bounds[v - 1] = part;
+            }
+            continue;
+        }
+        if (known) {
             proof.reference = join_link_target(c, members, supplied);
             if (!proof.reference.place &&
                 !join_read_links(check, &proof, members, supplied, span))
@@ -12726,7 +12770,7 @@ static NLValueId alternative_payload(Check *check, NLValueId sum,
         part.carrier = NL_CARRIER_LOOSE;
         return new_value(check, part, span);
     }
-    if (bounds && nl_link_pointer_type(c, type)) {
+    if (bounds && nl_root_pointer_type(c, type)) {
         const NLSemanticValueView proof = c->values[bounds - 1];
         if (proof.carrier != NL_CARRIER_ENDED ||
             !nl_link_pointer_package(c, type, proof))
@@ -12803,7 +12847,7 @@ static bool different_links(const NLSemanticContext *c, CopyIncoming a,
                 return true;
         return false;
     }
-    if (nl_link_type(c, x->type)) {
+    if (nl_pointer_sum_type(c, x->type)) {
         for (size_t v = 1; v <= c->types[x->type - 1].view.variant_count; ++v) {
             const CopyIncoming edge[] = {a, b};
             CopyIncoming payload[2] = {{0}};
@@ -12841,7 +12885,7 @@ static bool different_objects(const NLSemanticContext *c,
         const NLTypeId type = c->places[i].type;
         if (x->live && y->live &&
             (c->types[type - 1].view.kind == NL_TYPE_PTR ||
-             nl_link_type(c, type)) &&
+             nl_pointer_sum_type(c, type)) &&
             different_links(c, (CopyIncoming){a, x->current_value},
                             (CopyIncoming){b, y->current_value}))
             return true;
@@ -12867,7 +12911,7 @@ static NLValueId join_copy_packages(Check *check, const CopyIncoming *incoming,
     NLSemanticValueView value = {.type = first->type,
                                  .field_count = first->field_count};
     /* A stored link keeps each original that an edge can have left there. */
-    if (!check->loop && nl_link_type(check->context, value.type))
+    if (!check->loop && nl_pointer_sum_type(check->context, value.type))
         return join_link_result(check, incoming, count, span);
     CopyIncoming *const members =
         join_room(check, count, sizeof(*members), span);
@@ -14901,7 +14945,7 @@ static NLCheckedNodeId source_if_with_consumer(Check *check,
                          (nl_ordinary_copy_product_type(c, types[0]) ||
                           nl_fixed_array_type(c, types[0]));
     const bool link = !returning && counts[0] == 1 && !check->loop &&
-                      nl_link_type(c, types[0]);
+                      nl_pointer_sum_type(c, types[0]);
     bool returning_field_update =
         returning && nl_ordinary_copy_member_type(c, types[0]);
     bool caller_field_changed = false;
@@ -15836,7 +15880,7 @@ static bool join_if_function_exits(Check *check,
         }
     } else if (final.value &&
                !nl_control_exits_count(check->artifact->loop_returns) &&
-               (nl_link_type(check->context, final.type) ||
+               (nl_pointer_sum_type(check->context, final.type) ||
                 ordinary_root_pointer(check->context, final.type))) {
         CopyIncoming *const edges =
             join_room(check, nl_control_exits_count(exits) + 1, sizeof(*edges),
@@ -19725,9 +19769,9 @@ static bool join_normal_arms(Check *check, NLCheckedNodeId id,
     if (match->type != nl_semantic_unit_type(c)) {
         for (size_t i = 0; i < edges; ++i)
             incoming[i] = (CopyIncoming){post[i], result[i].value};
-        const bool link =
-            nl_root_pointer_type(c, match->type) ||
-            (!check->loop && !match->borrowed && nl_link_type(c, match->type));
+        const bool link = nl_root_pointer_type(c, match->type) ||
+                          (!check->loop && !match->borrowed &&
+                           nl_pointer_sum_type(c, match->type));
         const bool imported = changed || match->borrowed;
         if (link)
             joined = join_copy_packages(check, incoming, edges, span);
@@ -20629,7 +20673,7 @@ static bool assume_link_target(Check *arm, NLSymbolId binder, NLPlaceId *target,
                                NLSourceSpan span)
 {
     NLSemanticContext *c = arm->context;
-    if (!binder || !nl_link_pointer_type(c, c->bindings[binder - 1].view.type))
+    if (!binder || !nl_root_pointer_type(c, c->bindings[binder - 1].view.type))
         return true;
     const NLValueId link = c->bindings[binder - 1].view.value;
     if (c->values[link - 1].reference.provenance != NL_PROVENANCE_UNKNOWN)
@@ -20807,7 +20851,7 @@ static bool custody_formal_match(const Check *check, NLCheckedNodeId input,
         return false;
     const size_t formal = actual->symbol - check->function_binding_floor - 1;
     return formal < function->count && function->parameters[formal] == type &&
-           custody_input(c, type);
+           owner_sum_type(c, type);
 }
 
 static bool enter_optional_custody(Check *check, NLValueId input,
@@ -24100,7 +24144,7 @@ static bool body_signature_type(const NLSemanticContext *c, NLTypeId type,
 {
     if (body_plain_type(c, type))
         return true;
-    if ((!parameter && nl_custody_sum_type(c, type)) ||
+    if ((!parameter && owner_sum_type(c, type)) ||
         nl_fixed_array_type(c, type) ||
         nl_ordinary_copy_product_type(c, type) ||
         nl_ordinary_copy_sum_type(c, type) || ordinary_resource_owner(c, type))
@@ -24416,7 +24460,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
         const NLTypeId type = function.parameters[i];
         const NLSemanticTypeView t = c->types[type - 1].view;
         NLSemanticValueView value = {.type = type};
-        if (custody_body && custody_input(c, type)) {
+        if (custody_body && owner_sum_type(c, type)) {
             const size_t variant = custody_case % t.variant_count;
             custody_case /= t.variant_count;
             value.variant = variant + 1;
@@ -24429,7 +24473,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
                     goto failure;
             } else if (payload) {
                 value.sum_payload =
-                    nl_custody_owner_type(c, payload)
+                    nl_sum_owner_type(c, payload)
                         ? unknown_owner_product(&definition, payload, span)
                         : unknown_product_member(&definition, payload, span, 0);
                 if (!value.sum_payload)
@@ -24578,7 +24622,7 @@ static bool check_definition_path(Check *registration, size_t function_id,
     CustodyExit custody[NL_SEMANTIC_MAX_PARAMETERS];
     size_t custody_count = 0;
     for (size_t i = 0; custody_body && i < function.count; ++i) {
-        if (!custody_input(c, function.parameters[i]))
+        if (!owner_sum_type(c, function.parameters[i]))
             continue;
         const NLSemanticValueView sum = c->values[values[i] - 1];
         const NLValueId payload = sum.sum_payload;
@@ -24967,7 +25011,7 @@ static bool check_definition_searching(Check *registration, size_t function_id)
         uint64_t cases = 0;
         for (size_t i = 0; i < entry->count; ++i) {
             const NLTypeId type = entry->parameters[i];
-            if (!custody_input(registration->context, type))
+            if (!owner_sum_type(registration->context, type))
                 continue;
             const size_t count =
                 registration->context->types[type - 1].view.variant_count;
@@ -26826,6 +26870,22 @@ register_function_unit(NLSemanticContext *context,
         for (size_t i = 0; i < type_count; ++i)
             if (!complete_unit_type(&check, &types[i]))
                 goto failure;
+        /* Every world of a body names an Option of a pointer by one type, so
+         * the unit completes it, and not the first branch that uses it. The
+         * field that links a struct has completed the one to that struct. */
+        for (input = 0; input < count; ++input) {
+            check.source = nl_syntax_tree_source(inputs[input]);
+            for (const NLSyntaxNode *n = inputs[input]->nodes; n;
+                 n = n->owned_next) {
+                const NLSyntaxView *v = nl_syntax_node_view(n);
+                if (v->kind != NL_SYNTAX_OPTION_PTR)
+                    continue;
+                const NLTypeId target = option_ptr_target(&check, v);
+                if ((!target || !check.context->types[target - 1].linked) &&
+                    !check_type(&check, n))
+                    goto failure;
+            }
+        }
         check.unit_types = NULL;
         check.unit_type_count = 0;
         input = 0;
