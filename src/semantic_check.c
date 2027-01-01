@@ -1938,6 +1938,40 @@ static bool custody_normal_producer(const Check *function, NLValueId result)
     return false;
 }
 
+/* A single explicit Return on the checked function's own statement sequence
+ * has an exact exit state. A Return nested under control is not that site. */
+static bool custody_explicit_producer(const Check *function, NLValueId result,
+                                      const NLControlState *post)
+{
+    const NLCheckedFragment *f = function->artifact;
+    const NLCheckedNodeView *block = nl_checked_node_view(f, f->root);
+    if (!block || block->kind != NL_CHECKED_BLOCK || !block->terminates ||
+        block->tail || !block->item_count ||
+        nl_control_exits_count(f->exits) != 1 ||
+        nl_control_exits_count(f->loop_returns) ||
+        !nl_control_exits_only_return(f->exits, function->function_target))
+        return false;
+    const NLControlExitView *exit = nl_control_exit_view(f->exits, 0);
+    if (!exit || exit->state != post || exit->count != 1 ||
+        exit->values[0].type != function->function_result ||
+        exit->values[0].value != result ||
+        block->returned.type != exit->values[0].type ||
+        block->returned.value != result)
+        return false;
+    NLCheckedNodeId last = block->first_item;
+    for (size_t i = 1; i < block->item_count; ++i) {
+        const NLCheckedNodeView *item = nl_checked_node_view(f, last);
+        if (!item || item->terminates)
+            return false;
+        last = item->next_item;
+    }
+    const NLCheckedNodeView *ret = nl_checked_node_view(f, last);
+    return ret && ret->kind == NL_CHECKED_RETURN && ret->terminates &&
+           !ret->next_item && ret->returned.type == exit->values[0].type &&
+           ret->returned.value == result &&
+           custody_producer_call(function, ret->initializer, result);
+}
+
 /* A producer result can leave a call once the received owners are finished.
  * Authenticate its actual region and Domain in this exit world. A symbolic
  * formal's modeled backing is not a grant issued by the function. */
@@ -2009,7 +2043,9 @@ static bool custody_owner_outcome(const NLSemanticContext *c, NLTypeId type,
     }
     if (empty || retained)
         return retained == (size_t)!empty;
-    return function && !exit && custody_normal_producer(function, id) &&
+    return function &&
+           (exit ? custody_explicit_producer(function, id, exit)
+                 : custody_normal_producer(function, id)) &&
            custody_issued_in_function(function, c, value.sum_payload);
 }
 
@@ -2063,7 +2099,7 @@ static bool custody_outcome_exits(Check *check, const CustodyExit *original,
                 (edge->count != 1 ||
                  !custody_owner_outcome(post, check->function_result,
                                         edge->values[0].value, original, count,
-                                        edge->state, NULL)))
+                                        edge->state, set == 0 ? check : NULL)))
                 goto refused;
         }
     return true;
