@@ -184,7 +184,7 @@ static bool ordinary_transport_package(const NLSemanticContext *c,
         !nl_semantic_value_view(c, id, &value) || value.type != type)
         return false;
     const bool sum = nl_ordinary_sum_type(c, type);
-    const bool pointer = nl_link_pointer_type(c, type);
+    const bool pointer = nl_root_pointer_type(c, type);
     const bool domain = type == nl_semantic_domain_type(c);
     const bool span = c->types[type - 1].view.kind == NL_TYPE_SPAN;
     const bool custody = nl_custody_owner_type(c, type);
