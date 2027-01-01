@@ -238,6 +238,9 @@ typedef struct {
 typedef struct {
     bool live;
     NLValueId value;
+    /* Of an owner that an IF selected: the newest Domain that one of the
+     * owners had which it can be. Zero for any other Domain. */
+    NLDomainId selected_origin;
 } NLSemanticDomainView;
 typedef struct {
     bool active;

@@ -1,0 +1,29 @@
+--- a/src/semantic_check.c
++++ b/src/semantic_check.c
+@@ -14414,11 +14414,11 @@
+     choice->results[0] = (NLCheckedResult){type, result};
+     if (check->result_world)
+         retain_entry_world(check, check->result_world);
+-    same = edges[0].payload || edges[1].payload ||
+-           host(check,
+-                nl_h_custody_record_copy_match_join(check->artifact, id, entry,
+-                                                    0),
+-                span);
++    same =
++        edges[0].payload || edges[1].payload ||
++        host(check,
++             nl_h_custody_record_copy_match_join(check->artifact, id, entry, 0),
++             span);
+ done:
+     forget_selected_owners(edges, 2);
+     return same;
+@@ -15027,7 +15027,8 @@
+         check->status = NL_CHECK_OK;
+         fail(check, NL_CHECK_SEMANTIC_UNSUPPORTED, syntax->span,
+              "OWNER-SELECT-DEFERRED",
+-             "this version does not select between two owners when an arm makes, "
++             "this version does not select between two owners when an arm "
++             "makes, "
+              "changes or rebuilds one of them; do that before the if, and let "
+              "each arm end one owner and give the other as its result");
+     }

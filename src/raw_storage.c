@@ -619,8 +619,9 @@ static bool model_backing_available(const NLSemanticContext *c)
            c->raw_interval_count < NL_SEMANTIC_MAX_ENTRIES;
 }
 
-/* This models a backing only in an isolated definition or an unreachable arm.
- * Neither use makes an allocator event or a source-issued grant. */
+/* This stands for a backing in an isolated definition or an unreachable arm,
+ * or for the one that an IF selected. None of these uses makes an allocator
+ * event or a source-issued grant. */
 static NLCheckStatus model_backing(NLSemanticContext *c, size_t size,
                                    size_t alignment, NLBackingRange *range,
                                    NLValueId *allocation)
@@ -676,6 +677,18 @@ NLCheckStatus nl_raw_assume_root(NLSemanticContext *c, NLValueId value,
     return status;
 }
 
+NLCheckStatus nl_raw_issue_selected_root(NLSemanticContext *c, NLValueId value,
+                                         NLDomainId domain, NLPlaceId *place,
+                                         NLValueId *allocation)
+{
+    if (!model_backing_available(c))
+        return NL_CHECK_RESOURCE_LIMIT;
+    const NLCheckStatus status = nl_sem_new_place(c, c->values[value - 1].type,
+                                                  domain, true, value, place);
+    return status == NL_CHECK_OK ? model_root_backing(c, *place, allocation)
+                                 : status;
+}
+
 NLCheckStatus nl_raw_model_definition_root(NLSemanticContext *c,
                                            NLPlaceId place)
 {
@@ -705,6 +718,37 @@ NLCheckStatus nl_raw_model_definition_storage(NLSemanticContext *c,
     c->values[storage - 1].occupancy = range;
     c->regions[c->region_count - 1].definition_allocation = allocation;
     return NL_CHECK_OK;
+}
+
+/* Take a root that `from` still has, with its contents and its backing. Both
+ * worlds have the same one under this number, and `from` loses it. */
+void nl_raw_restore_root(NLSemanticContext *c, NLSemanticContext *from,
+                         NLPlaceId place)
+{
+    const NLBackingRegionId region = from->places[place - 1].placement.region;
+    for (size_t i = 0; i < from->place_count; ++i)
+        if (nl_fixed_contains(from, place, i + 1))
+            c->places[i] = from->places[i];
+    for (size_t i = 0; i < from->occurrence_count; ++i)
+        if (nl_fixed_contains(from, place, from->occurrences[i].root))
+            c->occurrences[i] = from->occurrences[i];
+    for (size_t i = 0; i < from->value_count; ++i) {
+        NLSemanticValueView holder = from->values[i];
+        while (holder.sum_owner || holder.aggregate_owner)
+            holder = from->values[(holder.sum_owner ? holder.sum_owner
+                                                    : holder.aggregate_owner) -
+                                  1];
+        if (holder.owner_place &&
+            nl_fixed_contains(from, place, holder.owner_place))
+            c->values[i] = from->values[i];
+    }
+    if (!region)
+        return;
+    c->regions[region - 1] = from->regions[region - 1];
+    c->raw_interval_count += from->regions[region - 1].count;
+    from->raw_interval_count -= from->regions[region - 1].count;
+    from->regions[region - 1].intervals = NULL;
+    from->regions[region - 1].count = 0;
 }
 
 void nl_raw_forget_root(NLSemanticContext *c, NLPlaceId place)

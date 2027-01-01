@@ -139,9 +139,6 @@ void nl_checked_leave_joins(NLCheckedFragment *fragment, NLJoinRoom *room)
 void nl_checked_destroy(NLCheckedFragment *fragment)
 {
     if (fragment != NULL) {
-        for (size_t i = 0; i < fragment->custody_path_count; ++i)
-            nl_checked_destroy(fragment->custody_paths[i]);
-        free(fragment->custody_paths);
         if (fragment->destroy_if_fields != NULL)
             fragment->destroy_if_fields(fragment);
         if (fragment->destroy_linear_breaks != NULL)

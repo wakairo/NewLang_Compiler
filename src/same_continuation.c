@@ -25,7 +25,7 @@ _Static_assert(sizeof(size_t) != 8 || (sizeof(NLSemanticValueView) == 328 &&
                                        sizeof(NLBindingEntry) == 48 &&
                                        sizeof(NLReferenceFacts) == 40 &&
                                        sizeof(NLScalarBounds) == 24 &&
-                                       sizeof(NLSemanticDomainView) == 16 &&
+                                       sizeof(NLSemanticDomainView) == 24 &&
                                        sizeof(NLSemanticScopeView) == 24 &&
                                        sizeof(NLSemanticOccurrenceView) == 32 &&
                                        sizeof(NLRawInterval) == 24 &&
@@ -421,6 +421,7 @@ static bool same_world(Pairing *p, NLValueId left, NLValueId right)
             return false;
     for (size_t i = 0; i < entry->domain_count; ++i)
         if (a->domains[i].live != b->domains[i].live ||
+            a->domains[i].selected_origin != b->domains[i].selected_origin ||
             !same_value(p, a->domains[i].value, b->domains[i].value))
             return false;
     for (size_t i = 0; i < entry->scope_count; ++i)
