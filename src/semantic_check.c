@@ -14314,7 +14314,8 @@ static NLValueId issue_selected_sum(Check *check, NLTypeId type,
     return host(check, nl_raw_validate(c), span) ? id : 0;
 }
 
-/* Take a product that `from` still has, with its members. */
+/* Take a product or a sum that `from` still has, with its members. It is a
+ * result here, and no place holds it or its payload. */
 static void restore_owner_product(NLSemanticContext *c,
                                   const NLSemanticContext *from,
                                   NLValueId product)
@@ -14331,6 +14332,11 @@ static void restore_owner_product(NLSemanticContext *c,
     c->values[product - 1].carrier = NL_CARRIER_LOOSE;
     c->values[product - 1].owner_place = 0;
     c->values[product - 1].sum_owner = 0;
+    const NLValueId payload = c->values[product - 1].sum_payload;
+    if (payload) {
+        c->values[payload - 1].carrier = NL_CARRIER_SUM;
+        c->values[payload - 1].owner_place = 0;
+    }
 }
 
 /* Bring what the edges that hand on one owner prove about its contents into
@@ -14498,9 +14504,10 @@ static void same_ended_roots(NLSemanticContext *a, NLSemanticContext *b,
     }
 }
 
-/* A match on an owner whose two normal arms give a sum. At most one of them
- * hands on an owner, which is the one that it took apart or one that it made.
- * That is the rule of the IF with one supplying edge. */
+/* A match on an owner whose two normal arms give a sum. Both give back one
+ * value from before, or at most one of them hands on an owner, which is the one
+ * that it took apart or one that it made. That is the rule of the IF with one
+ * supplying edge. */
 static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
                                const NLSemanticContext *const post[2],
                                const NLCheckedResult results[2],
@@ -14511,7 +14518,7 @@ static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
     NLSemanticContext *joined = NULL, *given = NULL;
     bool same = false;
     if (!take_selected_owners(check, type, post, results, edges, 2, span) ||
-        (edges[0].payload && edges[1].payload))
+        (edges[0].payload && edges[1].payload && !edges->given))
         goto done;
     same_ended_roots(edges[0].rest, edges[1].rest, entry->place_count);
     if (!host(check,
@@ -14525,7 +14532,7 @@ static bool join_matched_owner(Check *check, NLCheckedNodeId id, NLTypeId type,
      * the same one there, also where that arm has changed it. */
     const SelectedOwner *const edge = &edges[edges[1].payload ? 1 : 0];
     if (!host(check, nl_sem_clone(edge->rest, &joined), span) ||
-        (edge->payload &&
+        (edge->payload && !edges->given &&
          !host(check, nl_sem_clone(edge->checked, &given), span))) {
         nl_semantic_destroy(joined);
         goto done;

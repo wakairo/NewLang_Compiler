@@ -180,6 +180,11 @@ MORE = (
     ("nothing carried past an allocation", TWO, "", ROUND % (
         EMPTIED, "match open(u8(4)) { Vacant => { l }, Sealed(y) => { let x = shut(y); let w = close(l); "
         "Cabinet::Vacant }, }"), None),
+    ("given back by a whole body", TWO, "fn step(s: Cabinet, p: u8) -> Cabinet { if (p == u8(1)) { s } else { s } }",
+     "close(step(open(u8(2)), p))", None),
+    ("given back by both arms of a match", TWO, "",
+     "let a = open(u8(2)); let k = if (p == u8(1)) { a } else { let x = close(a); Cabinet::Vacant }; "
+     "let j = match open(u8(4)) { Vacant => { k }, Sealed(y) => { let w = shut(y); k }, }; close(j)", None),
     ("one arm ends what it carries", TWO, "", ROUND % (
         "a", "if (p == u8(1)) { l } else { let x = close(l); l }"), "P3-USE-AFTER-CONSUME"),
     ("another owner that stays", TWO, "", OTHER % ("", "let x = shut(z);"), "CUSTODY-MATCH-CONTINUATION"),
