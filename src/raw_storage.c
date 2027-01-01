@@ -754,6 +754,63 @@ void nl_raw_restore_root(NLSemanticContext *c, NLSemanticContext *from,
     from->regions[region - 1].count = 0;
 }
 
+/* Everything that this world has had since `entry` is over, and everything
+ * from before is as `entry` has it. The numbers of this world stay in use, so
+ * what was checked in it keeps its meaning. `entry` loses its backings. */
+void nl_raw_return_to_entry(NLSemanticContext *c, NLSemanticContext *entry)
+{
+    for (size_t i = 0; i < c->value_count; ++i)
+        if (i < entry->value_count)
+            c->values[i] = entry->values[i];
+        else
+            end_value(c, i + 1);
+    for (size_t i = 0; i < c->place_count; ++i)
+        if (i < entry->place_count) {
+            c->places[i] = entry->places[i];
+        } else {
+            NLSemanticPlaceView *const place = &c->places[i];
+            place->live = false;
+            place->placement = (NLBackingRange){0};
+            place->current_value = 0;
+            place->current_fact = 0;
+            place->governing_domain = 0;
+        }
+    for (size_t i = 0; i < c->occurrence_count; ++i)
+        if (i < entry->occurrence_count)
+            c->occurrences[i] = entry->occurrences[i];
+        else
+            c->occurrences[i].live = false;
+    for (size_t i = 0; i < c->domain_count; ++i)
+        if (i < entry->domain_count)
+            c->domains[i] = entry->domains[i];
+        else
+            c->domains[i].live = false;
+    for (size_t i = 0; i < c->scope_count; ++i)
+        if (i < entry->scope_count)
+            c->scopes[i] = entry->scopes[i];
+        else
+            c->scopes[i].active = false;
+    for (size_t i = 0; i < c->binding_count; ++i)
+        if (i < entry->binding_count) {
+            c->bindings[i].view = entry->bindings[i].view;
+            c->bindings[i].hidden = entry->bindings[i].hidden;
+        } else {
+            c->bindings[i].hidden = true;
+            c->bindings[i].view.availability = NL_CONSUMED;
+        }
+    for (size_t i = 0; i < c->region_count; ++i) {
+        nl_raw_end_region(c, i + 1);
+        if (i >= entry->region_count)
+            continue;
+        NLRawRegionEntry *const from = &entry->regions[i];
+        c->regions[i] = *from;
+        c->raw_interval_count += from->count;
+        entry->raw_interval_count -= from->count;
+        from->intervals = NULL;
+        from->count = 0;
+    }
+}
+
 void nl_raw_forget_root(NLSemanticContext *c, NLPlaceId place)
 {
     NLSemanticPlaceView *const root = &c->places[place - 1];

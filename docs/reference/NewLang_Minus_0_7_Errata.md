@@ -47,10 +47,11 @@ E3 の `usize` と `mN` の変換は、§5.6 の「`usize` と他の数値型の
 | A15 | 商で確かめた積の範囲 | §34.7 | [C](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8118386818) |
 | A16 | 生きている二つの持ち主の一つを、`if` の腕の末尾で選んで返す形 | §18.1e（§34.2） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2560#issuecomment-8119178097) |
 | A17 | 循環する関数の呼出しの解析の下限と、深さの上限 | §34.8（§§27.5、29） | [オーナー](https://github.com/wakairo/NewLang_Compiler/issues/2557#issuecomment-8120690124) |
+| A19 | 腕や周の中で変えた・組み直した・作り直した・新しく作った持ち主と、異なる持ち主を、IF・MATCH・`break`・`continue`・`return` で選んで渡す形 | §§18.1e、34.2、34.9 | オーナー（ [3形](https://github.com/wakairo/NewLang_Compiler/issues/2136#issuecomment-8281066126) ）と [C](https://github.com/wakairo/NewLang_Compiler/issues/2657#issuecomment-8281433395) |
 
-A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。
+A9 は、§18.1e の「別 origin を相関させる汎用 MATCH／loop の ownership result は Deferred」に、「この制限は、本節の live root と raw grant の package についてのもの」と範囲を書き足した。`Allocation` などを運ぶ値の扱いは、版から変わらない。その Deferred の文は、A19 で外した。
 
-A10〜A17 は、版の適合の残りに数えない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
+A10〜A17 と A19 は、版の適合の残りに数えない。A18 の番号は使っていない。A11 は、E4 の「具体的な直和への `ref` は §18.1c に従う」を追加として広げる。版の分母では E4 のまま読む。
 
 ### 追加の中の直し（本文に反映済み）
 
@@ -59,6 +60,14 @@ A10〜A17 は、版の適合の残りに数えない。A11 は、E4 の「具体
 ### 追加の中の直し（本文に未反映）
 
 - **A6：** §§25.2b と 34.6 は、まだ「一般の ref parameter は Deferred」とだけ書く。E4 を入れる時に、固定 Array への `ref` を除く。
+
+## 実装の不具合の知らせ
+
+仕様の変更ではない。適合の分母も変わらない。
+
+| 影響する版 | 起きたこと | 直した版 | 利用者がすること |
+| --- | --- | --- | --- |
+| main `73012644`（2026-12-27）から `1eeda388` まで。`compiler-minus-0.7`（`e3295614`）を含む。長さの種類は `73012644` から、関係の種類は `8d58c902`（2026-12-29）から（ [調べ方と限界](https://github.com/wakairo/NewLang_Compiler/issues/2670#issuecomment-8281481259) ） | 合流とくり返しの後に、成り立たない事実を残した。`HeapArray` を入れ替えた後の古い長さと、くり返しで変わる値どうしの関係の2種類。範囲外の読取りをするプログラムを受理した（ [#2670](https://github.com/wakairo/NewLang_Compiler/issues/2670) ） | main `62e6b4e3` 以後 | 更新し、前の版で受理した結果を全部検査し直す。それまでは、この2つの形を含む受理を、メモリと算術の安全の根拠にしない |
 
 ## 言い換えだけの変更
 

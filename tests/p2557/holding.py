@@ -211,7 +211,7 @@ def verify_owner_result_origins(compiler, cc, flags, output):
     source.write_text(text[:start] + finish_first + fresh + after)
     reject(compiler, source, "P5-SCOPE-OBLIGATION", output)
 
-    # An issued call in a selected arm does not precede the owner selection.
+    # An arm can also hand on an owner that it makes (section 18.1e).
     declarations = text[:text.index("fn choose(")]
     conditional = output / "owner-origin-result-producer-in-arm.nl"
     conditional.write_text(declarations + """fn choose(original: Cabinet, i: u8) -> Cabinet {
@@ -226,11 +226,14 @@ fn visit(i: u8) -> u8 {
 }
 
 fn main() -> unit {
-    assert(visit(u8(1)) <= u8(6));
-    assert(visit(u8(7)) <= u8(6))
+    let kept = visit(u8(1));
+    let made = visit(u8(7));
+    unit
 }
 """)
-    reject(compiler, conditional, "OWNER-SELECT-DEFERRED", output)
+    native(compiler, cc, flags, conditional, output,
+           ("A1:1 F1 A2:1 F2 A3:1 F3", "N1:1 A2:1 F2 A3:1 F3", "A1:1 F1 N2:1 A3:1 F3",
+            "A1:1 F1 A2:1 F2 N3:1"))
 
     original = INPUTS / "owner-distinct-return-tags.nl"
     native(compiler, cc, flags, original, output, single)
@@ -535,7 +538,8 @@ def verify_loop_custody(compiler, cc, flags, exact, output):
                     assert(transported_key == u8(17));"""
     source = output / "holding-owner-slot-swap.nl"
     source.write_text(exact.replace(tail, swapped))
-    reject(compiler, source, "P14-LOOP-PRECISION", output)
+    native(compiler, cc, flags, source, output,
+           ("A1:40 A2:40 F2 F1",) + two_allocation_traces(40)[1:])
 
 
 def verify_refusal(compiler, cc, flags, output):

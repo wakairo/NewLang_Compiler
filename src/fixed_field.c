@@ -251,8 +251,10 @@ bool nl_custody_owner_type(const NLSemanticContext *c, NLTypeId type)
     return nl_custody_owner_fields(c, type, fields);
 }
 
-bool nl_custody_owner_fields(const NLSemanticContext *c, NLTypeId type,
-                             size_t fields[3])
+/* The places of the pointer, the Allocation and the Domain in the package. A
+ * role that no member has gets the number of members. */
+static bool package_fields(const NLSemanticContext *c, NLTypeId type,
+                           size_t fields[3])
 {
     if (!nl_owner_product_type(c, type))
         return false;
@@ -281,8 +283,21 @@ bool nl_custody_owner_fields(const NLSemanticContext *c, NLTypeId type,
         fields[role] = i;
     }
     return fields[0] < entry->view.field_count &&
-           fields[1] < entry->view.field_count &&
-           fields[2] < entry->view.field_count;
+           fields[1] < entry->view.field_count;
+}
+
+bool nl_custody_owner_fields(const NLSemanticContext *c, NLTypeId type,
+                             size_t fields[3])
+{
+    return package_fields(c, type, fields) &&
+           fields[2] < c->types[type - 1].view.field_count;
+}
+
+bool nl_shared_owner_fields(const NLSemanticContext *c, NLTypeId type,
+                            size_t fields[3])
+{
+    return package_fields(c, type, fields) &&
+           fields[2] == c->types[type - 1].view.field_count;
 }
 
 /* A result is loose and an installed aggregate names its actual local place.

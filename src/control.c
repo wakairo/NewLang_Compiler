@@ -45,6 +45,7 @@ typedef struct {
     unsigned char node_seal[sizeof(NLCheckedNodeView)];
     SourceOperand operand;
     size_t count;
+    uint32_t replaced; /* operands that the state holds as another value */
     SourceOperand *remaining;
 } SourceBreak;
 typedef struct {
@@ -77,6 +78,8 @@ struct NLLoopHeader {
     NLControlTarget *target;
     size_t count;
     NLValueId slots[NL_CONTROL_MAX_SLOTS];
+    /* The value of each operand. A slot can hold its owner as another one. */
+    NLValueId operands[NL_CONTROL_MAX_SLOTS];
     bool wide, wide_memory;
     /* The world in which every iteration starts, and the outer places whose
      * contents it does not take from the entry. */
@@ -185,7 +188,7 @@ NLCheckStatus nl_control_state_capture(const NLControlState *entry,
     return NL_CHECK_OK;
 }
 NLCheckStatus nl_control_state_project(const NLControlState *entry,
-                                       const NLSemanticContext *c,
+                                       const NLSemanticContext *c, bool roots,
                                        NLControlState **out)
 {
     if (entry == NULL || c == NULL || out == NULL || *out != NULL)
@@ -204,7 +207,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
             return NL_CHECK_ANALYSIS_PRECISION_LIMIT;
     /* A changed outer sum installs its payload in a new place. That place
      * belongs to the sum and not to the scope that ends here. A payload
-     * that depends on a place could depend on that scope. */
+     * that depends on a place could depend on that scope. An allocated root
+     * belongs to its owner, which the edge can hand on. */
     size_t places = a->place_count;
     for (size_t i = a->place_count; i < c->place_count; ++i) {
         if (!c->places[i].live)
@@ -212,6 +216,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
         NLPlaceId holder = i + 1;
         while (holder > a->place_count) {
             const NLSemanticPlaceView p = c->places[holder - 1];
+            if (roots && p.independent_root && p.placement.region)
+                break;
             holder = p.parent_sum ? p.parent_sum : p.parent_aggregate;
         }
         const NLValueId value = c->places[i].current_value;
@@ -236,6 +242,8 @@ NLCheckStatus nl_control_state_project(const NLControlState *entry,
      * later place can get the same ID. */
     for (size_t i = 0; i < b->value_count; ++i)
         if (b->values[i].reference.place > a->place_count &&
+            !(b->values[i].reference.place <= places &&
+              b->places[b->values[i].reference.place - 1].live) &&
             nl_root_pointer_type(b, b->values[i].type))
             b->values[i].reference = (NLReferenceFacts){0};
     return NL_CHECK_OK;
@@ -281,7 +289,8 @@ static bool exit_binding_valid(const Exit *record)
         const NLCheckedResult value =
             i ? s->remaining[i - 1].value : s->operand.value;
         if (e->values[i].type != value.type ||
-            e->values[i].value != value.value)
+            (e->values[i].value != value.value &&
+             !(s->replaced & (UINT32_C(1) << i))))
             return false;
     }
     return true;
@@ -511,8 +520,9 @@ NLCheckStatus nl_control_source_break_append(
 
 NLCheckStatus nl_control_source_continue_append(
     NLControlExits **out, NLControlTarget *target, const NLControlState *state,
-    const NLCheckedResult *values, size_t count, const NLCheckedFragment *owner,
-    NLCheckedNodeId node, const NLCheckedFragment *parent)
+    const NLCheckedResult *values, const NLValueId *replaced, size_t count,
+    const NLCheckedFragment *owner, NLCheckedNodeId node,
+    const NLCheckedFragment *parent)
 {
     const NLCheckedNodeView *n = nl_checked_node_view(owner, node);
     if (!owner || !parent || !owner->source || !owner->context || !target ||
@@ -532,9 +542,15 @@ NLCheckStatus nl_control_source_continue_append(
                           .count = count,
                           .remaining = count > 1 ? remaining : NULL};
     memcpy(issued.node_seal, n, sizeof(*n));
+    NLCheckedResult held[NL_CONTROL_MAX_SLOTS];
     NLCheckedNodeId arg = n->initializer, previous = 0;
     for (size_t i = 0; i < count; ++i) {
         const NLCheckedNodeView *operand = nl_checked_node_view(owner, arg);
+        held[i] = values[i];
+        if (replaced[i]) {
+            held[i].value = replaced[i];
+            issued.replaced |= UINT32_C(1) << i;
+        }
         /* An expression of type unit need not have a value of its own. */
         const bool bare =
             operand && !operand->result_count &&
@@ -553,7 +569,7 @@ NLCheckStatus nl_control_source_continue_append(
     }
     if (arg)
         return NL_CHECK_INTERNAL_ERROR;
-    return append(out, NL_EXIT_CONTINUE, target, state, values, count, &issued);
+    return append(out, NL_EXIT_CONTINUE, target, state, held, count, &issued);
 }
 
 /* The bounded cyclic relation uses one IF-arm terminal. Canonical custody
@@ -1310,8 +1326,10 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *entry,
         return NL_CHECK_OUT_OF_MEMORY;
     *h = (NLLoopHeader){
         .count = count, .wide = wide, .wide_memory = wide_memory};
-    if (count != 0)
+    if (count != 0) {
         memcpy(h->slots, ids, count * sizeof(*ids));
+        memcpy(h->operands, ids, count * sizeof(*ids));
+    }
     status = nl_control_state_fork(entry, &h->entry);
     if (status == NL_CHECK_OK)
         status = retain_target(target);
@@ -1327,6 +1345,12 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *entry,
     }
     *out = h;
     return NL_CHECK_OK;
+}
+
+void nl_loop_header_operands(NLLoopHeader *h, const NLValueId *ids)
+{
+    if (h->count)
+        memcpy(h->operands, ids, h->count * sizeof(*ids));
 }
 
 NLCheckStatus nl_loop_header_open(NLLoopHeader *h,
@@ -1832,7 +1856,7 @@ bool nl_control_scalar_loop(const NLCheckedFragment *owner, NLCheckedNodeId id,
         if (!input || arg <= previous || arg >= id || input->type != type ||
             (!(unit && !input->result_count) &&
              (input->result_count != 1 || input->results[0].type != type ||
-              input->results[0].value != initial)) ||
+              input->results[0].value != header->operands[i])) ||
             !nl_semantic_binding_view(start, parameter + i, &binding) ||
             binding.type != type ||
             binding.value != (owned ? initial : ++fresh) ||

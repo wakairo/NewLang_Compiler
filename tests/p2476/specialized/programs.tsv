@@ -159,7 +159,7 @@ tests/p1227/sources/A-postH.nl	LiveTail	a loop changes a field to what a helper 
 tests/p1227/sources/A-preH.nl	LiveTail	a loop changes a field to what a helper gives: the helper returns early on true, struct before the nodes	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 167 ) F1( - 41 ) 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 149 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 149 149 203 149 203 3 3 149 203 3 | N1:24 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 149 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 149 149 203 149 203 3 3 149 203 3 | A1:24 0 N2:24 F1( - 41 ) 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 149 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 149 149 203 149 203 3 3 149 203 3
 tests/p1227/sources/B-postH.nl	LiveTail	a loop changes a field to what a helper gives: both arms of the helper are normal, struct after the nodes	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 167 ) F1( - 41 ) 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 203 149 203 3 3 149 203 3 | N1:24 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 203 149 203 3 3 149 203 3 | A1:24 0 N2:24 F1( - 41 ) 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 203 149 203 3 3 149 203 3
 tests/p1227/sources/B-preH.nl	LiveTail	a loop changes a field to what a helper gives: both arms of the helper are normal, struct before the nodes	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 167 ) F1( - 41 ) 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 203 149 203 3 3 149 203 3 | N1:24 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 203 149 203 3 3 149 203 3 | A1:24 0 N2:24 F1( - 41 ) 0 0 0 0 0 53 31 31 31 53 203 53 203 1 1 1 149 53 53 53 149 203 149 203 2 2 2 149 149 149 149 149 203 149 203 3 3 149 203 3
-tests/p1227/sources/N-foreign-owner.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P4-ALLOCATION-MISMATCH	-
+tests/p1227/sources/N-foreign-owner.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P193-CALL-BACKING	-
 tests/p1227/sources/N-loan-escape.nl	LiveTail	a reference leaves its loan	P8-EXIT-DEPENDENCY	P8-EXIT-DEPENDENCY	-
 tests/p1227/sources/N-return-type.nl	LiveTail	a function returns another type	P9-RETURN-TYPE	P9-RETURN-TYPE	-
 tests/p1236/sources/A-bound-old-u8.nl	LiveTail	break gives the old value of the last write: the old value has a name	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 181 ) F1( - 43 ) 0 0 79 37 37 37 79 223 79 223 1 1 157 79 79 79 157 223 157 223 2 157 157 157 157 239 223 | N1:24 0 0 79 37 37 37 79 223 79 223 1 1 157 79 79 79 157 223 157 223 2 157 157 157 157 239 223 | A1:24 0 N2:24 F1( - 43 ) 0 0 79 37 37 37 79 223 79 223 1 1 157 79 79 79 157 223 157 223 2 157 157 157 157 239 223
@@ -296,10 +296,10 @@ tests/p733/missing_member.nl	LiveTail	an owner lacks a member	P208-DEFINITION-RE
 tests/p733/no_cleanup.nl	LiveTail	an owner is still held when its scope ends	P5-SCOPE-OBLIGATION	P5-SCOPE-OBLIGATION	-
 tests/p733/pending.nl	LiveTail	an owner waits in a local before it is returned: the base form	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 67 ) F1( - 11 ) | N1:24 | A1:24 0 N2:24 F1( - 11 )
 tests/p733/reuse_donor.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
-tests/p733/wrong_backing.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P4-ALLOCATION-MISMATCH	-
+tests/p733/wrong_backing.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P193-CALL-BACKING	-
 tests/p733/wrong_domain.nl	LiveTail	a node ends while a loan of it is live	P3-REF-CONFLICT	P3-REF-CONFLICT	-
 tests/p733/wrong_receiver.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
-tests/p733/wrong_root.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
+tests/p733/wrong_root.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	P193-CALL-DOMAIN	-
 tests/p738/active_loan.nl	LiveTail	a node ends while a loan of it is live	P3-REF-CONFLICT	P3-REF-CONFLICT	-
 tests/p738/double_consume.nl	LiveTail	an owner is used after it moved	P193-DEFINITION-CONSUMED	P3-USE-AFTER-CONSUME	-
 tests/p738/missing_initial_some.nl	LiveTail	outside the old route: missing initial some	P208-CALL-HEAD-VALUE	accepted	A1:24 0 A2:24 0 - 0 - 0 0 F2( - 149 ) F1( - 17 ) | N1:24 | A1:24 0 N2:24 F1( - 17 )
@@ -311,11 +311,11 @@ tests/p738/read_actual.nl	LiveTail	a value has another type	P3-TYPE-MISMATCH	P3-
 tests/p738/reuse_donor.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
 tests/p738/sprout.nl	LiveTail	an owner is returned without a read of its node before: other names and values	accepted	accepted	A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 149 ) F1( - 17 ) | N1:24 | A1:24 0 N2:24 F1( - 17 )
 tests/p738/ticket.nl	LiveTail	an owner is returned without a read of its node before: the releasing function does not read it either	accepted	accepted	A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 199 ) F1( - 23 ) | N1:24 | A1:24 0 N2:24 F1( - 23 )
-tests/p738/wrong_backing.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P4-ALLOCATION-MISMATCH	-
+tests/p738/wrong_backing.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P193-CALL-BACKING	-
 tests/p738/wrong_domain.nl	LiveTail	a node ends while a loan of it is live	P3-REF-CONFLICT	P3-REF-CONFLICT	-
 tests/p738/wrong_initial_target.nl	LiveTail	outside the old route: wrong initial target	P208-CALL-HEAD-VALUE	accepted	A1:24 0 A2:24 0 - 0 @1 0 0 F2( - 149 ) F1( - 17 ) | N1:24 | A1:24 0 N2:24 F1( - 17 )
 tests/p738/wrong_receiver.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
-tests/p738/wrong_root.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
+tests/p738/wrong_root.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	P193-CALL-DOMAIN	-
 tests/p752/history/archive_window.nl	LiveTail	outside the old route: archive window	V1-BACKEND-UNSUPPORTED	accepted	A1:24 0 A2:24 0 - 71 193 193 88 71 12 193 88 71 12 193 0 @2 0 0 F2( - 211 ) F1( - 59 ) | N1:24 | A1:24 0 N2:24 F1( - 59 )
 tests/p752/history/calibration_batch.nl	LiveTail	heap nodes and a Copy struct in one program: the struct is read and written by one function	accepted	accepted	63 26 26 202 63 118 26 202 63 118 26 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 151 ) F1( - 37 ) | 63 26 26 202 63 118 26 202 63 118 26 N1:24 | 63 26 26 202 63 118 26 202 63 118 26 A1:24 0 N2:24 F1( - 37 )
 tests/p774/sources/negative_consumed_allocation.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
@@ -330,14 +330,14 @@ tests/p774/sources/pump_reserve.nl	LiveTail	a function that takes an owner calls
 tests/p774/sources/scale_reserve.nl	LiveTail	a function that takes an owner calls a Copy function: another set of names and values	accepted	accepted	69 218 218 218 8 8 69 31 218 8 69 31 218 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 229 ) F1( - 76 ) | 69 218 218 218 8 8 69 31 218 8 69 31 218 N1:24 | 69 218 218 218 8 8 69 31 218 8 69 31 218 A1:24 0 N2:24 F1( - 76 )
 tests/p774/supplement/negative_read_reference.nl	LiveTail	a value has another type	P3-TYPE-MISMATCH	P3-TYPE-MISMATCH	-
 tests/p774/supplement/negative_scoped_binding.nl	LiveTail	a name is not bound	P3-UNKNOWN-BINDING	P3-UNKNOWN-BINDING	-
-tests/p774/supplement/negative_wrong_owner_ptr.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
+tests/p774/supplement/negative_wrong_owner_ptr.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	P193-CALL-DOMAIN	-
 tests/p774/supplement/negative_wrong_reloan_domain.nl	LiveTail	a pointer is used with the domain of another node	ALLOCATED-DOMAIN-MISMATCH	ALLOCATED-DOMAIN-MISMATCH	-
 tests/p778/external_r776/negative_double_consume.nl	LiveTail	an owner is used after it moved	P3-USE-AFTER-CONSUME	P3-USE-AFTER-CONSUME	-
 tests/p778/external_r776/negative_read_to_write.nl	LiveTail	a value has another type	P3-TYPE-MISMATCH	P3-TYPE-MISMATCH	-
 tests/p778/external_r776/negative_stale_link.nl	LiveTail	outside the old route: stale link	P208-CALL-HEAD-VALUE	accepted	96 41 41 209 96 149 41 11 A1:24 0 A2:24 0 - @2 0 - 0 0 F2( - 173 ) F1( - 61 ) | 96 41 41 209 96 149 41 11 N1:24 | 96 41 41 209 96 149 41 11 A1:24 0 N2:24 F1( - 61 )
 tests/p778/external_r776/negative_two_t_nominals.nl	LiveTail	outside the old route: two t nominals	P208-TYPE-PROFILE	accepted	96 41 41 209 96 149 41 11 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 173 ) F1( - 61 ) | 96 41 41 209 96 149 41 11 N1:24 | 96 41 41 209 96 149 41 11 A1:24 0 N2:24 F1( - 61 )
 tests/p778/external_r776/negative_unknown_field.nl	LiveTail	a struct has no such field	FIELD-UNKNOWN-FIELD	FIELD-UNKNOWN-FIELD	-
-tests/p778/external_r776/negative_wrong_allocation.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P4-ALLOCATION-MISMATCH	-
+tests/p778/external_r776/negative_wrong_allocation.nl	LiveTail	a node is released with the Allocation of another node	P193-CALL-BACKING	P193-CALL-BACKING	-
 tests/p778/external_r776/positive_h_first.nl	LiveTail	a Copy struct is written after the owner has moved: the node type is declared first	accepted	accepted	96 41 41 209 96 149 41 11 A1:24 0 A2:24 0 - 0 @2 0 0 F2( - 173 ) F1( - 61 ) | 96 41 41 209 96 149 41 11 N1:24 | 96 41 41 209 96 149 41 11 A1:24 0 N2:24 F1( - 61 )
 tests/p778/external_r776/positive_t_interposed.nl	LiveTail	a Copy struct is written after the owner has moved: the struct lies between the two node steps	accepted	accepted	A1:24 0 A2:24 0 - 0 @2 27 184 184 66 27 7 184 118 0 0 F2( - 237 ) F1( - 83 ) | N1:24 | A1:24 0 N2:24 F1( - 83 )
 tests/p778/sources/negative_copy_ref.nl	LiveTail	a value has another type	P3-TYPE-MISMATCH	P3-TYPE-MISMATCH	-
@@ -448,7 +448,7 @@ tests/p2476/specialized/made/retained-policy-some.nl	LiveTail	the caller keeps t
 tests/p2476/specialized/made/retained-scope-escape.nl	LiveTail	a reference leaves its loan	P8-EXIT-DEPENDENCY	P8-EXIT-DEPENDENCY	-
 tests/p2476/specialized/made/retained-stale-reloan.nl	LiveTail	a pointer is used after its node ended	P3-STALE-POINTER	P3-STALE-POINTER	-
 tests/p2476/specialized/made/retained-wrong-domain.nl	LiveTail	a pointer is used with the domain of another node	P193-CALL-DOMAIN	ALLOCATED-DOMAIN-MISMATCH	-
-tests/p2476/specialized/made/return-branch-result-precision.nl	LiveTail	the arms of a match inside a loan give an owner	P9-CONTINUATION-PRECISION	RESULT-MATCH-CONTINUATION	-
+tests/p2476/specialized/made/return-branch-result-precision.nl	LiveTail	the arms of a match inside a loan give an owner	P9-CONTINUATION-PRECISION	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/return-caller-partial-destructure.nl	LiveTail	an owner lacks a member	P5-AGGREGATE-FIELD-COUNT	P5-AGGREGATE-FIELD-COUNT	-
 tests/p2476/specialized/made/return-declaration-order.nl	LiveTail	a function detaches a node and returns its owner: declaration order	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/return-discard-live-tail.nl	LiveTail	an owner is dropped as a statement	P5-DISCARDABLE-REQUIRED	P5-DISCARDABLE-REQUIRED	-
@@ -470,9 +470,9 @@ tests/p2476/specialized/made/return-result-placement.nl	LiveTail	a function deta
 tests/p2476/specialized/made/return-reversed-constructor-fields.nl	LiveTail	a function detaches a node and returns its owner: reversed constructor fields	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/return-reversed-inner-arms.nl	LiveTail	a function detaches a node and returns its owner: reversed inner arms	accepted	accepted	A1:24 0 A2:24 0 - @2 0 @2 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
 tests/p2476/specialized/made/return-tail-argument-aliases.nl	LiveTail	a function detaches a node and returns its owner: tail argument aliases	accepted	accepted	A1:24 0 A2:24 0 - @2 0 0 @2 0 0 F2( - 2 ) F1( - 1 ) | N1:24 | A1:24 0 N2:24 F1( - 1 )
-tests/p2476/specialized/made/return-wrong-backing-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P193-CALL-BACKING	RESULT-MATCH-CONTINUATION	-
+tests/p2476/specialized/made/return-wrong-backing-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P193-CALL-BACKING	P6-AVAILABILITY-JOIN	-
 tests/p2476/specialized/made/return-wrong-detach-operand.nl	LiveTail	replace takes a value that is not a write reference	P208-DEFINITION-DETACH	P3-WRITE-REF-REQUIRED	-
-tests/p2476/specialized/made/return-wrong-domain-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P3-REF-CONFLICT	RESULT-MATCH-CONTINUATION	-
-tests/p2476/specialized/made/return-wrong-root-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P193-CALL-DOMAIN	RESULT-MATCH-CONTINUATION	-
+tests/p2476/specialized/made/return-wrong-domain-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P3-REF-CONFLICT	P3-REF-CONFLICT	-
+tests/p2476/specialized/made/return-wrong-root-sibling-good.nl	LiveTail	the arms of a match inside a loan give an owner	P193-CALL-DOMAIN	P193-CALL-DOMAIN	-
 tests/p2476/specialized/none-return.nl	-	the arm for a refused allocation ends the function	accepted	accepted	A1:24 0 41 F1( - 41 ) | N1:24
 tests/p2476/specialized/loop-saved-choice.nl	-	the last turn of a loop stores a value that a call chose before the loop	accepted	accepted	0 43 43 0 0 103 67 67 67 103 181 103 181 1 1 167 103 103 103 167 181 167 181 2 167 167 167 167 43 181

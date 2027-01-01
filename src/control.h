@@ -34,7 +34,7 @@ NLCheckStatus nl_control_state_capture(const NLControlState *,
 /* Drop only ended iteration-local bindings/places/scopes after escape checking.
  */
 NLCheckStatus nl_control_state_project(const NLControlState *,
-                                       const NLSemanticContext *,
+                                       const NLSemanticContext *, bool roots,
                                        NLControlState **);
 /* A projected tail contained only ended places. Non-projected states provide
  * no evidence for an absent historical place. */
@@ -145,6 +145,8 @@ NLCheckStatus nl_loop_header_create_bounded(const NLControlState *,
                                             const NLValueId *, size_t,
                                             bool wide_slots, bool wide_memory,
                                             NLLoopHeader **);
+/* Say what the operands were where a slot holds its owner as another value. */
+void nl_loop_header_operands(NLLoopHeader *, const NLValueId *);
 /* Record the world in which every iteration starts and the outer places that
  * may already hold what an earlier iteration left. Closure then asks whether
  * each Continue supplies all that this world assumes. */
