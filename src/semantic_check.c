@@ -14259,6 +14259,15 @@ static void forget_selected_owners(SelectedOwner *edges, size_t count)
     }
 }
 
+/* An owner product that a join can select: a package with its own Domain, or
+ * one that shares a Domain from outside. */
+static bool selected_product(const NLSemanticContext *c, NLTypeId type)
+{
+    size_t roles[3];
+    return nl_custody_owner_type(c, type) ||
+           nl_shared_owner_fields(c, type, roles);
+}
+
 /* Find the whole owner that this edge hands on, if it hands on one. */
 static bool selected_owner(Check *edge_check, NLTypeId type, NLValueId id,
                            SelectedOwner *edge, NLSourceSpan span)
@@ -14269,6 +14278,27 @@ static bool selected_owner(Check *edge_check, NLTypeId type, NLValueId id,
     if (nl_custody_owner_type(c, type)) {
         edge->payload = id;
         return custody_owner_actual(edge_check, id, id, span, &edge->owner);
+    }
+    size_t roles[3];
+    if (nl_shared_owner_fields(c, type, roles)) {
+        const NLValueId *const parts = c->values[id - 1].fields;
+        const NLValueId members[] = {parts[roles[0]], parts[roles[1]], 0};
+        const NLTypeId pointer = c->types[type - 1].field_types[roles[0]];
+        const NLReferenceFacts link = c->values[members[0] - 1].reference;
+        NLCheckDiagnostic unused;
+        if (nl_owner_package_relations(c, members,
+                                       c->types[pointer - 1].view.target, id,
+                                       span, &unused) != NL_CHECK_OK)
+            return false;
+        edge->payload = id;
+        edge->owner = (CustodyExit){
+            .sum = id,
+            .allocation = members[1],
+            .root = link.place,
+            .incarnation = link.incarnation,
+            .domain = c->places[link.place - 1].governing_domain,
+            .backing = c->values[members[1] - 1].allocation_region};
+        return true;
     }
     size_t variant = 0;
     if (!nl_custody_sum_cases(c, id, &variant, &edge->tags)) {
@@ -14395,7 +14425,16 @@ static bool take_selected_owners(Check *check, NLTypeId type,
             kept &= kept_owner(entry, edge);
             rooted &= same_owner_root(entry, edge);
             nl_raw_forget_root(edge->rest, edge->owner.root);
-            edge->rest->domains[edge->owner.domain - 1].live = false;
+            if (edge->owner.authority)
+                edge->rest->domains[edge->owner.domain - 1].live = false;
+            else if (edge->owner.domain != first->owner.domain) {
+                fail(check, NL_CHECK_SEMANTIC_ERROR, span,
+                     "ALLOCATED-DOMAIN-MISMATCH",
+                     "the edges hand on owners that different LifetimeDomains "
+                     "govern; no single one governs the result");
+                goto none;
+            } else if (edge->owner.domain > entry->domain_count)
+                goto none;
         }
         nl_sem_end_value(edge->rest, results[i].value);
         const NLCheckStatus rest = nl_raw_validate(edge->rest);
@@ -14568,16 +14607,19 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
     NLValueId product = 0;
     size_t roles[3] = {0};
     bool whole = true;
+    NLDomainId shared = 0; /* the Domain from outside that governs it */
     for (size_t i = 0; i < count; ++i) {
         if (!edges[i].payload)
             continue;
         const NLSemanticContext *const world = edges[i].checked;
         const NLSemanticValueView value = world->values[edges[i].payload - 1];
         if ((carried && carried != value.type) ||
-            !custody_owner_layout(c, value.type, roles)) {
+            (!custody_owner_layout(c, value.type, roles) &&
+             !nl_shared_owner_fields(c, value.type, roles))) {
             (void)host(check, NL_CHECK_INTERNAL_ERROR, span);
             return 0;
         }
+        shared = edges[i].owner.authority ? 0 : edges[i].owner.domain;
         const NLReferenceFacts old =
             world->values[value.fields[roles[0]] - 1].reference;
         link.readable &= old.readable;
@@ -14606,8 +14648,10 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
         allocation = edge->owner.allocation;
         link.place = edge->owner.root;
         nl_raw_restore_root(c, before, link.place);
-        c->domains[domain - 1] = before->domains[domain - 1];
-        c->values[authority - 1] = before->values[authority - 1];
+        if (!shared) {
+            c->domains[domain - 1] = before->domains[domain - 1];
+            c->values[authority - 1] = before->values[authority - 1];
+        }
         c->values[allocation - 1] = before->values[allocation - 1];
         if (edges->changed &&
             !join_owner_contents(check, edges, count, link.place, span))
@@ -14622,7 +14666,10 @@ static NLValueId issue_selected_owner(Check *check, NLTypeId type,
                                                            : 0;
         }
     } else {
-        if (!host(check, nl_sem_new_domain(c, &domain, &authority), span))
+        authority = 0;
+        domain = shared;
+        if (!shared &&
+            !host(check, nl_sem_new_domain(c, &domain, &authority), span))
             return 0;
         const NLValueId referent =
             join_selected_member(check, edges, count, 0, span);
@@ -14954,11 +15001,11 @@ static NLCheckedNodeId source_if_edges(Check *check, const NLSyntaxView *syntax,
      * joined like the edges of an IF without a result, and the owner comes
      * back as one value of the world after them. */
     const NLCheckedResult given[2] = {results[0], results[1]};
-    const bool selected = !returning && counts[0] == 1 &&
-                          (nl_custody_sum_type(c, types[0]) ||
-                           nl_custody_owner_type(c, types[0])) &&
-                          take_selected_owners(check, types[0], post, results,
-                                               owners, 2, syntax->span);
+    const bool selected =
+        !returning && counts[0] == 1 &&
+        (nl_custody_sum_type(c, types[0]) || selected_product(c, types[0])) &&
+        take_selected_owners(check, types[0], post, results, owners, 2,
+                             syntax->span);
     if (check->status != NL_CHECK_OK)
         return 0;
     for (size_t i = 0; selected && i < 2; ++i) {
@@ -17995,8 +18042,7 @@ static bool join_break_owners(Check *check, NLTypeId type,
                               NLValueId *result, NLSourceSpan span)
 {
     NLSemanticContext *const entry = check->context;
-    if (!nl_custody_sum_type(entry, type) &&
-        !nl_custody_owner_type(entry, type))
+    if (!nl_custody_sum_type(entry, type) && !selected_product(entry, type))
         return false;
     SelectedOwner *const edges = join_room(check, count, sizeof(*edges), span);
     const NLSemanticContext **const rest =
@@ -19418,7 +19464,7 @@ static bool normal_match_value(const NLSemanticContext *c,
     if (type == nl_semantic_unit_type(c))
         return true;
     /* The join of the arms proves what such a result hands on. */
-    if (nl_custody_sum_type(c, type) || nl_custody_owner_type(c, type))
+    if (nl_custody_sum_type(c, type) || selected_product(c, type))
         return result->result_count == 1 &&
                c->values[result->results[0].value - 1].carrier ==
                    NL_CARRIER_LOOSE;
@@ -20244,8 +20290,8 @@ static bool join_arm_edges(Check *check, NLCheckedNodeId id,
     /* As for an IF, the owner is taken out of each edge here and comes back as
      * one value after the join. Which arm runs makes no difference to it. */
     NLCheckedResult given[NL_SEMANTIC_MAX_VARIANTS];
-    const bool selected = nl_custody_sum_type(c, match->type) ||
-                          nl_custody_owner_type(c, match->type);
+    const bool selected =
+        nl_custody_sum_type(c, match->type) || selected_product(c, match->type);
     const NLTypeId type = selected ? nl_semantic_unit_type(c) : match->type;
     if (selected) {
         if (!take_selected_owners(check, match->type, post, result, owners,
@@ -20808,7 +20854,7 @@ static NLCheckedNodeId allocated_match(Check *check, const NLSyntaxView *syntax,
     }
     if (ordinary && carries && normal_type != 1 &&
         !nl_custody_sum_type(c, normal_type) &&
-        !nl_custody_owner_type(c, normal_type)) {
+        !selected_product(c, normal_type)) {
         fail(check, NL_CHECK_ANALYSIS_PRECISION_LIMIT, syntax->span,
              "ALLOCATED-ORIGIN-JOIN-PRECISION",
              "several normal allocation outcomes cannot select one carried "
