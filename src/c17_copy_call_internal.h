@@ -710,10 +710,12 @@ static bool copy_call_same_closed_sum(const NLSemanticContext *a,
 /* The owner `id` of one world has ended in another one. The world that
  * `post` comes from has its values up to `prefix`, so an owner that got a new
  * Domain after that is judged there by its Allocation alone. Nothing can still
- * be placed in the backing, whatever place the owner used last. */
-static bool copy_call_closed_owner(const NLSemanticContext *original,
-                                   NLValueId id, const NLSemanticContext *post,
-                                   size_t prefix)
+ * be placed in the backing, whatever place the owner used last. Its Domain can
+ * go on as the one of the owner `heir` that the other world hands on. */
+static bool copy_call_closed_owner_beside(const NLSemanticContext *original,
+                                          NLValueId id,
+                                          const NLSemanticContext *post,
+                                          size_t prefix, NLValueId heir)
 {
     const NLSemanticValueView payload = original->values[id - 1];
     size_t fields[3];
@@ -729,7 +731,12 @@ static bool copy_call_closed_owner(const NLSemanticContext *original,
         post->regions[backing - 1].view.live ||
         post->values[allocation - 1].carrier != NL_CARRIER_ENDED)
         return false;
-    if (authority <= prefix &&
+    size_t roles[3];
+    const bool inherited =
+        heir &&
+        nl_custody_owner_fields(post, post->values[heir - 1].type, roles) &&
+        post->values[heir - 1].fields[roles[2]] == authority;
+    if (authority <= prefix && !inherited &&
         (authority > post->value_count || domain > post->domain_count ||
          post->domains[domain - 1].live ||
          post->domains[domain - 1].value != authority ||
@@ -739,6 +746,13 @@ static bool copy_call_closed_owner(const NLSemanticContext *original,
         if (post->places[i].placement.region == backing)
             return false;
     return true;
+}
+
+static bool copy_call_closed_owner(const NLSemanticContext *original,
+                                   NLValueId id, const NLSemanticContext *post,
+                                   size_t prefix)
+{
+    return copy_call_closed_owner_beside(original, id, post, prefix, 0);
 }
 
 /* The owner product of a result, which can be a sum that carries one. */
@@ -2259,7 +2273,8 @@ static bool copy_call_selected_custody(const NLSemanticContext *c,
                 copy_call_carried_owner(other, edges[j].given, roles);
             if (!(peer &&
                   copy_call_same_allocation(post, payload, other, peer)) &&
-                !copy_call_closed_owner(post, payload, other, prefix))
+                !copy_call_closed_owner_beside(post, payload, other, prefix,
+                                               peer))
                 return false;
         }
     }

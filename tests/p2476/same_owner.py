@@ -122,6 +122,9 @@ RUNS = {
         f"let m = {same('set(l, u8(9))', 'l')}; let w = {same('u8(9)', 'u8(7)')}; end(m, w);", SET),
     "one of two owners, which its arm writes": two(
         "end(k, u8(8)); set(l, u8(7))", "end(l, u8(7)); k", SET),
+    "an arm writes the node": node(
+        f"let l = Part {{ p: p, a: allocation }}; let m = {same(f'let old = {WRITE} l', 'l')};"
+        f" {READ} let want = if (n < usize(2)) {{ u8(9) }} else {{ u8(7) }}; assert(got == want); let Part {{ p: q, a }} = m; {finish(allocation='a')}", PART),
 }
 STOPS = {
     "the old name after": ("P3-USE-AFTER-CONSUME", lease(f"let m = {same('l')}; end(l, u8(7));")),
@@ -133,9 +136,6 @@ STOPS = {
     "a reference leaves": ("P8-EXIT-DEPENDENCY", lease(
         f"let m = {same('l')}; let Lease {{ p: q, a, d }} = m;"
         " let r = loan_read(d) { |x| ref_from_ptr(read, q, x) }; end(Lease { p: q, a: a, d: d }, u8(7));")),
-    "an arm writes the node": ("P6-JOIN-PRECISION", node(
-        f"let l = Part {{ p: p, a: allocation }}; let m = {same(f'let old = {WRITE} l', 'l')};"
-        f" {READ} assert(got == u8(7)); let Part {{ p: q, a }} = m; {finish(allocation='a')}", PART)),
     "an arm writes the node of a domain": ("P6-JOIN-PRECISION", node(
         f"let d = {same(f'let old = {WRITE} life', 'life')}; {finish('d')}", PART)),
     "two owners": ("P6-AVAILABILITY-JOIN", node(

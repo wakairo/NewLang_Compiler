@@ -12,6 +12,7 @@ from edges import invoke, run
 
 PRELUDE = """struct Page { no: u8 }
 struct Bare { at: ptr<Page>, mem: Allocation }
+struct Full { at: ptr<Page>, mem: Allocation, life: LifetimeDomain }
 sum Side { Left, Right, }
 fn main() -> unit { unit }
 """
@@ -36,6 +37,9 @@ ENTRY = """%sexport(c) fn go%d(c: bool, d: bool) -> u8 {
 FUNCTION = """fn pick%d(a: Bare, b: Bare, life: LifetimeDomain, c: bool%s) -> u8 {
     let p = a@at; let k = %s; %s
 }
+"""
+GIVE = """fn give%d(ata: ptr<Page>, mema: Allocation, atb: ptr<Page>, memb: Allocation,
+    life: LifetimeDomain, c: bool) -> Full { %s }
 """
 OPEN = "let Bare { at: at%s, mem: mem%s } = %s; "
 END = ("let gone%s = loan_exclusive_read(%s) { |x| destroy(at%s, x) }; "
@@ -107,6 +111,20 @@ def again(name, number, life="life"):
             f"Page {{ no: {number} }}, s) }}; ", f"Bare {{ at: new{name}, mem: mem{name} }}")
 
 
+def give(number, way):
+    """An entry whose function takes the parts of both owners and the Domain."""
+    edges = [(END % (ended, "life", ended, ended, ended),
+              f"Full {{ at: at{kept}, mem: mem{kept}, life: life }}") for kept, ended in ("ab", "ba")]
+    (x, a), (y, b) = edges
+    body = (f"if (c) {{ {x}return {a}; }} else {{ unit }}; {y}{b}" if way == "return"
+            else join(way, *edges))
+    call = (OPEN % ("a", "a", "a") + OPEN % ("b", "b", "b")
+            + "let Full { at, mem, life: kept } = "
+            f"give{number}(ata, mema, atb, memb, life, c); let k = Bare {{ at: at, mem: mem }}; ")
+    return ENTRY % (GIVE % (number, body), number, "life",
+                    call + (CLOSE + DOMAINS).replace("(life)", "(kept)"))
+
+
 def main():
     compiler, cc, sanitizer = sys.argv[1:4]
     flags = ["-std=c17", "-O1", "-Wall", "-Wextra", "-Werror"]
@@ -143,6 +161,9 @@ def main():
     for number, body in bodies.items():
         sources[number + 100] = entry(number + 100, "life", body, CLOSE + DOMAINS, True)
         expected[str(number + 100)] = expected[str(number)]
+    for number, way in enumerate((*ways, "return"), 200):
+        sources[number] = give(number, way)
+        expected[str(number)] = expected[str(4 * 4 * ways.index(way) if way in ways else 0)]
     kept = edge("a", "b", "as it is"), edge("b", "a", "as it is")
     wrong = {
         "two Domains": ("other", (edge("a", "b", "as it is", "other"), kept[1]), CLOSE + DOMAINS),
